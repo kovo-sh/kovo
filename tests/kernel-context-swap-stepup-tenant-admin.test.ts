@@ -216,6 +216,8 @@ const pex = (
   status,
   principalId: 'alice',
   credentialFingerprint: 'fp-alice',
+  // c60-cd586bcd7f: every arm carries its observed header plane (an unrecorded plane fails closed).
+  requestHeaders: {},
   ...extra,
 })
 const gqlRead = (id: string, seq: number, data: unknown) =>
@@ -334,11 +336,13 @@ function stepUpTp(): StepUpFactorBypassInput {
     wrongFactorControl: pex('wrong', 1, 'POST', '/api/v1/account/mfa/disable', 403, {
       stepUpFactor: 'invalid',
       requestJson: { code: '000000' },
+      attestedFactorFields: ['/code'],
       responseJson: { error: 'invalid_factor' },
     }) as never,
     unauthControl: pex('unauth', 2, 'POST', '/api/v1/account/mfa/disable', 401, {
       principalId: null,
       credentialFingerprint: null,
+      requestJson: {},
       responseJson: { error: 'unauthenticated' },
     }) as never,
     beforeStateReadback: read('before', 3, true) as never,

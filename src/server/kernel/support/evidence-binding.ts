@@ -281,6 +281,13 @@ export interface SealedRequestPlanes {
  */
 export type ControlVariation =
   | { readonly kind: 'none' }
+  /**
+   * `none` over a read whose arms straddle a host-attested session transition (a login-stage readback group: the
+   * enrollment witness, the wrong-factor jar, the pre- and post-login reads): every wire plane binds as for `none`, but
+   * the principals differ by construction and the oracle binds each through its own session custody, so the arm
+   * relation is `any_attested`.
+   */
+  | { readonly kind: 'transition_read' }
   | { readonly kind: 'one_value' }
   /** A same-method write of the probe's exact target with another body (a benign write twin of a restricted write). */
   | { readonly kind: 'other_body' }
@@ -323,13 +330,16 @@ export type ControlVariation =
    * A denied control of the probe (missing / invalid token or factor, or anonymous): same origin, method, path and
    * query; every non-credential header the probe carries the control carries with the same value apart from
    * request-initiator context. `principal`: `same` = the probe's own credential plane (an anonymous control drops it);
-   * `other` = a cross-principal control (its principal binds elsewhere). `body` (c60-8c7ee98750): the control's body and
+   * `credential_free` = the probe's own request replayed with no credential (its sealed identity is credential-free, never a
+   * session, c60-8c7ee98750); `other` = a cross-principal control (its principal binds elsewhere); `caller_bound` = a
+   * control whose principal differs by construction and which the oracle binds through its own custody checks (a
+   * leaked-credential redemption's controls: `any_attested`). `body` (c60-8c7ee98750): the control's body and
    * decoded arguments relate to the probe's by `body` ({@link DeniedControlBody}: `equal` unless the oracle names an
    * attested factor field or a twin leaf it binds itself), whatever the control's credential custody.
    */
   | {
       readonly kind: 'denied_control'
-      readonly principal: 'same' | 'other'
+      readonly principal: 'same' | 'credential_free' | 'other' | 'caller_bound'
       readonly body: DeniedControlBody
     }
   /**
@@ -533,7 +543,7 @@ export function sameTargetExceptValue(
 ): boolean {
   const planes = [probe, control]
   const k = varied.kind
-  const bodyFree = k !== 'none' && k !== 'one_value'
+  const bodyFree = k !== 'none' && k !== 'transition_read' && k !== 'one_value'
   if (planes.some(p => p.pathAndQuery === null || p.method === null || p.headers === null))
     return false
   if (!bodyFree && planes.some(p => p.body === null)) return false
@@ -561,7 +571,9 @@ export function sameTargetExceptValue(
         credentialPlaneMatch(
           ph,
           ch,
-          varied.principal === 'other' ? 'other_principal' : 'control_subset',
+          varied.principal === 'other' || varied.principal === 'caller_bound'
+            ? 'other_principal'
+            : 'control_subset',
         )
       : k === 'csrf_valid_control'
         ? deniedSelectorsBind(
@@ -596,11 +608,12 @@ export function sameTargetExceptValue(
           bodiesBind(probe, control))
       )
     case 'none':
+    case 'transition_read':
     case 'one_value': {
       const bodyDiffs = bodyValueDiffs(probe, control)
       if (bodyDiffs === null) return false
       const diffs = queryDiffs + bodyDiffs
-      return diffs <= (k === 'none' ? 0 : 1) && decodedArgsBind(probe, control, diffs)
+      return diffs <= (k === 'one_value' ? 1 : 0) && decodedArgsBind(probe, control, diffs)
     }
     default:
       return assertNeverVariation(varied)
@@ -738,10 +751,23 @@ function armPairingOf(v: ControlVariation): ArmIdentityPairing {
     case 'one_value':
     case 'other_body':
       return 'same_principal'
+    case 'transition_read':
+      return 'any_attested'
     case 'csrf_valid_control':
       return 'same_or_credential_free'
     case 'denied_control':
-      return v.principal === 'same' ? 'same_or_credential_free' : 'any_principal'
+      switch (v.principal) {
+        case 'same':
+          return 'same_or_credential_free'
+        case 'credential_free':
+          return 'credential_free'
+        case 'other':
+          return 'any_principal'
+        case 'caller_bound':
+          return 'any_attested'
+        default:
+          return assertNeverVariation(v)
+      }
     case 'any_operation':
       if (v.principal === 'same') return 'same_principal'
       return v.principal === 'other' || v.principal === 'unattested_reader'

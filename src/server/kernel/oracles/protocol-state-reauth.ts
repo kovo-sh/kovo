@@ -52,6 +52,7 @@ import { sealedBodyText } from '../wire-leaves.ts'
 import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/denied-control-body.ts'
 
 const CALLER_BOUND_LEAF: DeniedControlBody = Object.freeze({ kind: 'one_leaf_caller_bound' })
+const CALLER_BOUND_SHAPE: DeniedControlBody = Object.freeze({ kind: 'shape_caller_bound' })
 
 /** Host-minted canary / marker entropy floor. */
 export const MIN_CANARY_CHARS = 12
@@ -572,16 +573,16 @@ const outsideWindow = (x: H.ProtocolExchange, open: LifecycleArm, close: Lifecyc
 
 /**
  * C-BIND-2 / c60-fce987ea7f G3: `ctrl` is a bound control arm of the probe (`controlArmBound`) running its decoded
- * operation. c60-8c7ee98750: a redemption twin differs from its anchor in at most its one presented credential / secret
- * leaf, which the oracle binds itself (`requestTextModulo`, `requestCarries`); any other body key or value binds.
+ * operation. c60-8c7ee98750: a redemption twin keeps its anchor's body keys and shape; its client / secret leaf values
+ * and its principal differ by construction and the oracle binds each itself (`requestTextModulo`, `requestCarries`,
+ * the actor / anonymous / registered-principal custody checks), so the arm relation is `caller_bound`.
  */
 function boundOperation(
   ctrl: ProtocolReadArm,
   probe: ProtocolReadArm,
 ): 'target_mismatch' | 'operation_unbound' | 'operation_unobserved' | null {
-  // Redemption controls are other principals by design (each principal binds through the oracle's custody checks).
   if (
-    controlArmBound(probe, ctrl, 'other', CALLER_BOUND_LEAF) &&
+    controlArmBound(probe, ctrl, 'caller_bound', CALLER_BOUND_SHAPE) &&
     bindEvidence([armOperation(probe, ctrl)]).bound
   )
     return null

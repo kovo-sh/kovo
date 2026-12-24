@@ -5,4 +5,6 @@
  */
 import type { HostArmIdentity } from '../../src/server/core/ports/arm-identity-port.ts'
 
-export const PRE_W1_ARM_IDENTITY: Readonly<HostArmIdentity> = Object.freeze({ kind: 'legacy_pre_w1' })
+export const PRE_W1_ARM_IDENTITY: Readonly<HostArmIdentity> = Object.freeze({
+  kind: 'legacy_pre_w1',
+})

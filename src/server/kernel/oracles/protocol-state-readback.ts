@@ -99,7 +99,7 @@ const OTHER_BODY = Object.freeze({ kind: 'other_body' } as const)
 export function controlArmBound(
   probe: ProtocolReadArm,
   ctrl: ProtocolReadArm,
-  principal: 'same' | 'other',
+  principal: 'same' | 'credential_free' | 'other' | 'caller_bound',
   body: DeniedControlBody = DENIED_BODY_EQUAL,
 ): boolean {
   if (decodeOp(probe).isBatch || decodeOp(ctrl).isBatch) return false
@@ -123,8 +123,9 @@ export function csrfValidControlBound(probe: ProtocolReadArm, ctrl: ProtocolRead
 const CSRF_VALID_CONTROL = Object.freeze({ kind: 'csrf_valid_control' } as const)
 
 /**
- * c60-8c7ee98750: `unauth` is the CSRF unauth control of `probe`: the probe's own body apart from its `canary` slots
- * (`canary_leaves`), plus only the additions the anonymous replay of the accepted `valid` control keeps verbatim.
+ * c60-8c7ee98750: `unauth` is the CSRF unauth control of `probe`: a credential-free arm (`anonymous`: a sealed session
+ * never binds) sending the probe's own body apart from its `canary` slots (`canary_leaves`), plus only the additions
+ * the anonymous replay of the accepted `valid` control keeps verbatim.
  */
 export function csrfUnauthControlBound(
   probe: ProtocolReadArm,
@@ -133,7 +134,11 @@ export function csrfUnauthControlBound(
   canary: string,
 ): boolean {
   const replayOf = armPlanes(valid).body
-  return controlArmBound(probe, unauth, 'same', { kind: 'canary_leaves', canary, replayOf })
+  return controlArmBound(probe, unauth, 'credential_free', {
+    kind: 'canary_leaves',
+    canary,
+    replayOf,
+  })
 }
 
 /** c60-fce987ea7f G2: `benign` writes `probe`'s exact target (every plane, credentials included) with another body. */
@@ -284,6 +289,13 @@ function readViews(
 }
 
 /**
+ * Who reads a readback group: `one_principal` (every arm the first arm's principal: `none`), or `session_transition`
+ * (a login-stage group straddling a host-attested session transition whose oracle binds each reader's session itself:
+ * `transition_read`).
+ */
+export type ReadGroupReaders = 'one_principal' | 'session_transition'
+
+/**
  * Keyed readback views (`null` = not one decoded read) plus whether every arm repeats the first arm's read on every
  * sealed request plane (`bound`). An oracle may report an unbound group at its own pinned stage; it never credits one.
  */
@@ -291,21 +303,27 @@ export function readGroupBinding(
   arms: readonly ProtocolReadArm[],
   targets: readonly H.Target[],
   origin: string,
+  readers: ReadGroupReaders,
 ): { readonly views: ReadView[]; readonly bound: boolean } | null {
   const views = readViews(arms, targets, origin)
   const first = armPlanes(arms[0]!)
+  const variation = readers === 'one_principal' ? REPEATED_READ : TRANSITION_READ
   // pmr-6e0df3405a6e: every arm binds on its own recorded planes; a selector header seen on one side only never binds.
-  const bound = arms.every(a => sameTargetExceptValue(first, armPlanes(a), { kind: 'none' }))
+  const bound = arms.every(a => sameTargetExceptValue(first, armPlanes(a), variation))
   return views && { views, bound }
 }
+
+const REPEATED_READ = Object.freeze({ kind: 'none' } as const)
+const TRANSITION_READ = Object.freeze({ kind: 'transition_read' } as const)
 
 /** {@link readGroupBinding} whose every arm is plane-bound (`null` otherwise). */
 export function readGroup(
   arms: readonly ProtocolReadArm[],
   targets: readonly H.Target[],
   origin: string,
+  readers: ReadGroupReaders,
 ): ReadView[] | null {
-  const g = readGroupBinding(arms, targets, origin)
+  const g = readGroupBinding(arms, targets, origin, readers)
   return g?.bound ? g.views : null
 }
 

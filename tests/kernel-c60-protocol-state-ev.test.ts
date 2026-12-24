@@ -126,6 +126,9 @@ describe('raw wire bodies win over pre-parsed records (@kernel)', () => {
     assert.equal(run(json).confirmed, false)
     const form = twin('csrf-stamped-form-clean-twin')
     form.input.crossOriginProbe.requestBody = `bio=${CANARY}&bio=plain`
+    // The controls replay the probe's own pairs (c60-8c7ee98750), so only the probe body read refuses it.
+    form.input.unauthControl.requestBody = 'bio=anon&bio=plain'
+    form.input.validCsrfControl.requestBody = 'bio=ctrl&bio=plain'
     // QA-365D135ED: an unobserved probe body is missing evidence (inconclusive), never an observed canary absence.
     assert.equal(run(form).rejectedBy, 'csrf_bypass_probe_canary_unobserved')
   })
@@ -133,10 +136,17 @@ describe('raw wire bodies win over pre-parsed records (@kernel)', () => {
   it('a record holding the canary never stands in for a raw body without it', () => {
     const t = twin('csrf-stamped-form-clean-twin')
     t.input.crossOriginProbe.requestBody = 'bio=plain'
+    // The unauth control re-sends the probe's raw pairs (no canary slot to differ in), so the body read decides.
+    t.input.unauthControl.requestBody = 'bio=plain'
     assert.equal(run(t).rejectedBy, 'csrf_bypass_probe_missing_canary')
     const json = twin('csrf-stamped-form-clean-twin')
     json.input.crossOriginProbe.requestHeaders = { 'content-type': 'text/plain;charset=UTF-8' }
     json.input.crossOriginProbe.requestBody = JSON.stringify({ bio: CANARY })
+    // The controls send the probe's JSON encoding (c60-8c7ee98750: mixed encodings never bind).
+    for (const [k, bio] of [['unauthControl', 'anon'], ['validCsrfControl', 'ctrl']] as const) {
+      json.input[k].requestHeaders = { 'content-type': 'application/json' }
+      json.input[k].requestBody = JSON.stringify({ bio })
+    }
     assert.equal(run(json).confirmed, true, run(json).reason)
   })
 

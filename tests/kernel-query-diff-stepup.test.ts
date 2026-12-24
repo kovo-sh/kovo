@@ -115,6 +115,7 @@ function loginEvidence(control: LoginControl) {
     origin,
     method: 'GET',
     pathAndQuery: '/profile',
+    requestHeaders: {},
     ...extra,
   })
   const wrongFactorControl = arm('wrong-factor', 1, 403, {
@@ -124,7 +125,12 @@ function loginEvidence(control: LoginControl) {
     requestJson: { account: control.enrolledAccount },
   })
   const wrongFactorReadback = arm('wrong-factor-readback', 2, 401, {})
-  const unauthControl = arm('unauth', 3, 401, { method: 'POST', pathAndQuery: '/login' })
+  // The host's anonymous replay of the wrong-factor control re-sends its body.
+  const unauthControl = arm('unauth', 3, 401, {
+    method: 'POST',
+    pathAndQuery: '/login',
+    requestJson: { account: control.enrolledAccount },
+  })
   const beforeStateReadback = arm('before', 4, 401, {})
   const factorlessProbe = arm('probe', 5, 200, {
     method: 'POST',
@@ -212,7 +218,12 @@ describe('C53 K4 clean-twin negative controls (@kernel)', () => {
         effect: 'factor_removal',
       })
       assert.equal(verdict.confirmed, false)
-      assert.equal(verdict.rejectedBy, 'step_up_bypass_session_custody')
+      // c60-8c7ee98750: a wrong-factor control for another account is a swapped body selector (another object).
+      const swapped = control.enrolledAccount !== control.probeAccount
+      assert.equal(
+        verdict.rejectedBy,
+        swapped ? 'step_up_bypass_target_mismatch' : 'step_up_bypass_session_custody',
+      )
     })
   }
 })

@@ -19,12 +19,18 @@ import {
   isProactiveNegotiationHeader,
   negotiationPlanesBind,
 } from '../src/server/kernel/support/negotiation-binding.ts'
+import { targetOf } from '../src/server/kernel/oracles/protocol-state-helpers.ts'
+import {
+  readGroupBinding,
+  type ProtocolReadArm,
+} from '../src/server/kernel/oracles/protocol-state-readback.ts'
 import { sameRequestPlane } from '../src/server/kernel/oracles/tenancy-peer-unauth.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { KERNEL_SUPPORT_REJECT_CODES } from '../src/server/verify/leads/reject-codes/kernel-support.ts'
 import { probeAnonReplayHeaders } from '../src/server/verify/coding-prove/prove-anon-replay-headers.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 
 const ANY_MEDIA = '*/*'
@@ -283,5 +289,41 @@ describe('broker wire Accept parity (c60-54db0bb06b)', () => {
       negotiationPlanesBind(lines(omitted.reqHeaders), lines(omittedAgain.reqHeaders)),
       { ok: true },
     )
+  })
+})
+
+describe('protocol-state readbacks: an unrecorded header plane is unobserved negotiation (c60-cd586bcd7f)', () => {
+  const read = (
+    exchangeId: string,
+    seq: number,
+    requestHeaders?: Record<string, string>,
+  ): ProtocolReadArm => ({
+    exchangeId,
+    seq,
+    origin: 'https://app-a.test',
+    method: 'GET',
+    pathAndQuery: '/api/me',
+    status: 200,
+    principalId: 'alice',
+    credentialFingerprint: 'fp-alice',
+    responseJson: { role: 'member' },
+    ...(requestHeaders === undefined ? {} : { requestHeaders }),
+    armIdentity: PRE_W1_ARM_IDENTITY,
+  })
+  const bound = (arms: readonly ProtocolReadArm[]) =>
+    readGroupBinding(
+      arms,
+      arms.map(a => targetOf(a)!),
+      'https://app-a.test',
+      'one_principal',
+    )?.bound
+  const json = { accept: 'application/json' }
+
+  it('two readbacks recording one Accept line bind; an absent record beside it, or on both, never does', () => {
+    assert.equal(bound([read('before', 1, json), read('after', 2, json)]), true)
+    assert.equal(bound([read('before', 1, {}), read('after', 2, {})]), true)
+    assert.equal(bound([read('before', 1, json), read('after', 2)]), false)
+    assert.equal(bound([read('before', 1, {}), read('after', 2)]), false)
+    assert.equal(bound([read('before', 1), read('after', 2)]), false)
   })
 })

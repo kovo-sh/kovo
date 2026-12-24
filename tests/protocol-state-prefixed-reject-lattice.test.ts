@@ -122,6 +122,7 @@ const arm = (exchangeId: string, seq: number, method: string, extra: Record<stri
   method,
   pathAndQuery: '/api/v1/profile',
   status: 200,
+  requestHeaders: {},
   ...who,
   ...extra,
 })

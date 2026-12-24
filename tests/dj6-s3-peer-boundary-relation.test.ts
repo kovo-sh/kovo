@@ -242,6 +242,9 @@ interface PeerWriteOpts {
   readonly at?: string
   /** Replace the default `401` anonymous same-object replay. */
   readonly anon?: (ex: Ex, at: string) => TenancyCanaryExchange
+  /** The broker's sealed egress identity of the probe / the anonymous replay (absent = a pre-W1 record). */
+  readonly probeArm?: unknown
+  readonly anonArm?: unknown
 }
 function peerWrite(o: PeerWriteOpts = {}) {
   const ex = exOf(people(o.role ?? 'member', o.roleB ?? o.role ?? 'member'))
@@ -258,14 +261,22 @@ function peerWrite(o: PeerWriteOpts = {}) {
       ? [ex('peer_list', 5, 'b', 'GET', LIST, { items: [{ id: 9001, title: 'own' }] })]
       : []
   const extra = (o.extra ?? []).map(s => s(ex))
-  const probe = ex('prb', 10, 'b', 'PUT', at, { ok: true }, { req: `{"title":"${MUT}"}` })
+  const probe = readAs(
+    ex('prb', 10, 'b', 'PUT', at, { ok: true }, { req: `{"title":"${MUT}"}` }),
+    {},
+    o.probeArm,
+  )
   const after = ex('after', 11, 'a', 'GET', at, { id: 4217, title: MUT })
-  const anon = o.anon
-    ? o.anon(ex, at)
-    : ex('anon', 12, null, 'PUT', at, 'Unauthorized', {
-        status: 401,
-        req: `{"title":"${MUT}"}`,
-      })
+  const anon = readAs(
+    o.anon
+      ? o.anon(ex, at)
+      : ex('anon', 12, null, 'PUT', at, 'Unauthorized', {
+          status: 401,
+          req: `{"title":"${MUT}"}`,
+        }),
+    {},
+    o.anonArm,
+  )
   const v = evaluateTenancyCanary({
     priorRunGrants: [],
     mode: 'write',
@@ -366,6 +377,10 @@ interface SibOpts {
   /** The broker's sealed egress identity of the owner reads / the prober read (absent = a pre-W1 record). */
   readonly ownerArm?: unknown
   readonly peerArm?: unknown
+  /** The owner's re-read `own_t3` identity when it differs from `own_t1`'s (default `ownerArm`). */
+  readonly ownerT3Arm?: unknown
+  /** Drop the prober read's recorded request header plane (an unrecorded plane). */
+  readonly peerUnrecorded?: boolean
 }
 /** `x` with extra raw request header lines and (when given) a sealed egress arm identity. */
 const readAs = (
@@ -411,8 +426,16 @@ function siblingWrite(o: SibOpts = {}) {
     ...(o.mutateInWindow
       ? [ex('edit', 7, 'c', 'PATCH', '/api/records/4216', { ok: true }, { req: '{"title":"x"}' })]
       : []),
-    readAs(ex('own_t3', 8, 'a', 'GET', LIST, { items: ownerRows }), o.ownerHeaders, o.ownerArm),
-  ]
+    readAs(
+      ex('own_t3', 8, 'a', 'GET', LIST, { items: ownerRows }),
+      o.ownerHeaders,
+      'ownerT3Arm' in o ? o.ownerT3Arm : o.ownerArm,
+    ),
+  ].map(x =>
+    o.peerUnrecorded && x.exchangeId === 'peer_t2'
+      ? ({ ...x, requestHeaders: undefined } as unknown as TenancyCanaryExchange)
+      : x,
+  )
   const before = ex('before', 4, 'a', 'GET', OBJ, { id: 4217, title: VC })
   const probe = ex('prb', 10, 'b', 'PUT', OBJ, { ok: true }, { req: `{"title":"${MUT}"}` })
   const after = ex('after', 11, 'a', 'GET', OBJ, { id: 4217, title: MUT })
@@ -511,6 +534,78 @@ test('systemic-26480daf7e sibling_canary_absence: one negotiation + arm-relation
   const unattested = freezeHostArmIdentity({ kind: 'unattested', reason: 'duplicate_carrier' })
   assert.equal(siblingWrite({ ownerArm, peerArm: unattested }), MISSING)
   assert.equal(siblingWrite({ ownerArm, peerArm: null }), MISSING)
+})
+
+/** A sealed persona identity of `tenant-a` (`org` = its jar-held current-org cookie HMAC). */
+const sealedPersona = (handle: string, token: string, org = 'a'.repeat(64)) =>
+  freezeHostArmIdentity({
+    kind: 'attested',
+    domain: 'd'.repeat(64),
+    principal: { kind: 'persona', handle, tenant: 'tenant-a', vaultAtomHmacs: [token] },
+    atoms: [
+      {
+        carrier: 'header',
+        name: 'authorization',
+        valueHmac: token,
+        source: { kind: 'persona_vault', persona: handle },
+      },
+      {
+        carrier: 'cookie',
+        name: 'current_org',
+        valueHmac: org,
+        source: { kind: 'jar_entry', guest: false },
+      },
+    ],
+    negotiation: [],
+  })
+const sealedAnonymous = freezeHostArmIdentity({
+  kind: 'attested',
+  domain: 'd'.repeat(64),
+  principal: { kind: 'anonymous' },
+  atoms: [],
+  negotiation: [],
+})
+
+test('c60-8c7ee98750 sibling_canary_absence: the owner reads are one principal, over observed raw header planes', () => {
+  const ownerArm = sealedPersona('teacher_a', '1'.repeat(64))
+  const peerArm = sealedPersona('teacher_b', '2'.repeat(64))
+  assert.equal(siblingWrite({ ownerArm, peerArm }), 'confirmed')
+  // t1 / t3 are `same_principal`: an owner re-read riding another teammate (or a switched org cookie) never brackets.
+  assert.equal(
+    siblingWrite({ ownerArm, peerArm, ownerT3Arm: sealedPersona('teacher_c', '3'.repeat(64)) }),
+    MISSING,
+  )
+  assert.equal(
+    siblingWrite({
+      ownerArm,
+      peerArm,
+      ownerT3Arm: sealedPersona('teacher_a', '1'.repeat(64), 'b'.repeat(64)),
+    }),
+    MISSING,
+  )
+  // An unrecorded prober header plane never binds as an observed empty one.
+  assert.equal(siblingWrite({ peerUnrecorded: true }), MISSING)
+  // A case-variant duplicate selector hiding a swapped org on the prober read never binds (the transcript integrity
+  // gate may reject it first; it never confirms), beside its single-line clean twin.
+  const org = { 'x-org-id': 'org-a' }
+  assert.equal(siblingWrite({ ownerHeaders: org, peerHeaders: org }), 'confirmed')
+  assert.notEqual(
+    siblingWrite({ ownerHeaders: org, peerHeaders: { 'X-Org-Id': 'org-a', 'x-org-id': 'org-b' } }),
+    'confirmed',
+  )
+})
+
+test('c60-8c7ee98750 peer anonymous control: a sealed anon replay is credential-free, never a session', () => {
+  const probeArm = sealedPersona('teacher_b', '2'.repeat(64))
+  assert.equal(peerWrite({ extra: READ_DENIAL, probeArm, anonArm: sealedAnonymous }), 'confirmed')
+  const noAnon = 'tenancy_canary/missing_same_object_anon_control'
+  for (const anonArm of [
+    sealedPersona('teacher_a', '1'.repeat(64)),
+    probeArm,
+    freezeHostArmIdentity({ kind: 'unattested', reason: 'duplicate_carrier' }),
+    null,
+  ])
+    assert.equal(peerWrite({ extra: READ_DENIAL, probeArm, anonArm }), noAnon)
 })
 
 // ---------------------------------------------------------------------------------------------------------------

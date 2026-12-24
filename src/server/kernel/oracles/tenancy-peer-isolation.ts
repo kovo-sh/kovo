@@ -556,7 +556,11 @@ export function assessPeerIsolation(w: PeerIsolationInput): string | null {
       rf = refIn(av, f)
     return (
       // c60-8c7ee98750: the anon control's sealed identity is credential-free beside the probe's (never a session).
-      armIdentitiesAdmit(recordedIdentity(w.input.probeExchange), recordedIdentity(a), 'credential_free') &&
+      armIdentitiesAdmit(
+        recordedIdentity(w.input.probeExchange),
+        recordedIdentity(a),
+        'credential_free',
+      ) &&
       !!av &&
       !!ra &&
       !!rf &&

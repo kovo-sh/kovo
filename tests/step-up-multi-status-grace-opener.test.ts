@@ -74,7 +74,17 @@ const arm = (
 function stepUpInput(prior: readonly StepUpArm[]): InSessionStepUp {
   // The host-attested wrong factor (`stepUpFactorTwinOf` field twin): the one body field the control adds.
   const wrong: StepUpArm = {
-    ...arm('wrong', 2, 'POST', '/2fa/remove', 403, 'fay', '{"code":"000000"}', '{"error":"bad_code"}', 'invalid'),
+    ...arm(
+      'wrong',
+      2,
+      'POST',
+      '/2fa/remove',
+      403,
+      'fay',
+      '{"code":"000000"}',
+      '{"error":"bad_code"}',
+      'invalid',
+    ),
     attestedFactorFields: ['/code'],
   }
   const unauth = arm('unauth', 3, 'POST', '/2fa/remove', 401, null, '{}', '{"error":"login"}')

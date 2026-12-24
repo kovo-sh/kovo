@@ -17,6 +17,10 @@ import { describe, it } from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
 import { verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
 import type { CompositeProofReceipt, HostTranscriptEntry } from '../src/server/composite-receipt.ts'
+import {
+  freezeHostArmIdentity,
+  type HostArmIdentity,
+} from '../src/server/core/ports/arm-identity-port.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { OobBoundaryEvidence } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
@@ -259,8 +263,10 @@ interface DirectShape {
   readonly path: string
   readonly headers: Record<string, string>
 }
+/** The broker's sealed egress identity per recorded row id (absent = the fact log's unprojected reading). */
+type Arms = Readonly<Record<string, Readonly<HostArmIdentity>>>
 
-function oobRound(direct: DirectShape): OobCausalHostRound {
+function oobRound(direct: DirectShape, arms: Arms = {}): OobCausalHostRound {
   const log = new HostFactLog()
   const rows = [
     { id: 'cx-fetch', path: '/api/preview', url: `https://${CONTROL}.invalid/`, at: 200 },
@@ -287,6 +293,7 @@ function oobRound(direct: DirectShape): OobCausalHostRound {
       rawResponseBody: r.id === DIRECT_ID ? '{"error":"forbidden"}' : '{"ok":true}',
       startedAt: r.at,
       durationMs: 10,
+      ...(arms[r.id] ? { armIdentity: arms[r.id] } : {}),
     })
   const facts = log.orderedExchanges()
   return {
@@ -357,6 +364,40 @@ describe('OOB direct-internal refusal twin binds every sealed request plane (@ke
         'oob_redirect_direct_internal_unrefused',
         JSON.stringify(direct),
       )
+  })
+
+  it("c60-cd586bcd7f: the twin rides the probe arm's own sealed identity; another persona or a missing one never binds", () => {
+    const member = (handle: string, token: string) =>
+      freezeHostArmIdentity({
+        kind: 'attested',
+        domain: 'd'.repeat(64),
+        principal: { kind: 'persona', handle, tenant: 'org-a', vaultAtomHmacs: [token] },
+        atoms: [
+          {
+            carrier: 'cookie',
+            name: 'sid',
+            valueHmac: token,
+            source: { kind: 'persona_vault', persona: handle },
+          },
+        ],
+        negotiation: [],
+      })
+    const m = member('m', '1'.repeat(64))
+    const same = { 'cx-fetch': m, 'ex-fetch': m, [DIRECT_ID]: m }
+    const direct = { path: '/api/preview', headers: {} }
+    assert.equal(settled(oobRound(direct, same)), 'confirmed:internal_redirect_boundary')
+    for (const [label, arms] of [
+      ['another persona', { ...same, [DIRECT_ID]: member('n', '2'.repeat(64)) }],
+      [
+        'unattested twin',
+        {
+          ...same,
+          [DIRECT_ID]: freezeHostArmIdentity({ kind: 'unattested', reason: 'duplicate_carrier' }),
+        },
+      ],
+      ['pre-W1 twin beside an attested probe', { 'cx-fetch': m, 'ex-fetch': m }],
+    ] as const)
+      assert.equal(settled(oobRound(direct, arms)), 'oob_redirect_direct_internal_unrefused', label)
   })
 })
 
@@ -969,9 +1010,10 @@ describe('G3: a denied control repeats the probe plane and its decoded arguments
     assert.equal(sameTargetExceptValue(p, del({ id: 'i-1', org: 'org-b' }), DENIED), false)
     assert.equal(sameTargetExceptValue(p, del({ id: { ref: 'i-1' } }), DENIED), false)
     assert.equal(sameTargetExceptValue(p, del({ id: '[redacted]' }), DENIED), false)
-    // True positive control: the same operation over the same argument shape (a CSRF control writes its own value).
+    // True positive control: the same operation over the same arguments. c60-8c7ee98750: a denied control binds every
+    // argument by value, so a swapped id is another object (a CSRF control's own value rides `canary_leaves` only).
     assert.equal(sameTargetExceptValue(p, del({ id: 'i-1' }), DENIED), true)
-    assert.equal(sameTargetExceptValue(p, del({ id: 'ctrl' }), DENIED), true)
+    assert.equal(sameTargetExceptValue(p, del({ id: 'ctrl' }), DENIED), false)
   })
 })
 

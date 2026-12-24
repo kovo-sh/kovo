@@ -296,6 +296,8 @@ const protocolArm = (s: Sent, extra: Record<string, unknown> = {}) => ({
   responseJson: s.responseJson,
   startedAtMs: s.startedAtMs,
   endedAtMs: s.endedAtMs,
+  // An observed empty request header plane unless the arm records its own (never an unrecorded one).
+  requestHeaders: {},
   ...extra,
 })
 

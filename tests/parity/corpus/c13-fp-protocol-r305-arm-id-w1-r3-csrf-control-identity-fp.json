@@ -1,0 +1,1496 @@
+{
+  "id": "c13-fp-protocol-r305-arm-id-w1-r3-csrf-control-identity-fp",
+  "side": "fp",
+  "archetype": "c13-protocol-state-csrf-control-arm-identity-fp",
+  "description": "Arm-identity W1 R3 Part B rejecting FP (csrf_bypass, c60-cd586bcd7f / c60-8c7ee98750): every CSRF control and readback arm carries the broker's sealed `armIdentity` (`ProtocolReadArm.armIdentity`, required), and each pairing runs the one arm-relation check. An anonymous control carrying a caller-supplied credential or the victim's own session, an accepted CSRF control sent as another persona, `null` identities on every arm, an explicit pre-W1 record beside attested arms, and an unauth control whose request header plane was never recorded (`armPlanes` reads it `null`, never `{}`) all reject. Clean twins: every arm an explicit `legacy_pre_w1` record, and the victim persona on every authenticated arm beside a credential-free anonymous control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/oracles/protocol-state-readback.ts",
+      "src/server/kernel/support/arm-identity-relation.ts"
+    ],
+    "classes": [
+      "csrf_bypass",
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Protocol-state csrf candidate rejected (control-arm-identity)",
+    "vulnClass": "csrf",
+    "impact": "Non-vulnerable: the custody chain does not prove a protocol-state violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/profile"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "csrf-valid",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "bio": "control-bio"
+      }
+    },
+    {
+      "id": "csrf-unauth",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "bio": "unauth-bio"
+      }
+    },
+    {
+      "id": "csrf-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"displayName\":\"Victim\",\"bio\":\"control-bio\"}"
+    },
+    {
+      "id": "csrf-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "bio": "kovo-csrf-canary-7f3a9c21e5"
+      }
+    },
+    {
+      "id": "csrf-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"displayName\":\"Victim\",\"bio\":\"kovo-csrf-canary-7f3a9c21e5\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"csrf-probe\"].status, expected: \"custody chain\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "arm-id-r3-explicit-legacy-clean-twin",
+      "side": "tp",
+      "oracle": "csrf_bypass",
+      "input": {
+        "canary": "kovo-csrf-canary-7f3a9c21e5",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": {
+            "bio": "control-bio"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "unauth-bio"
+          },
+          "responseJson": {
+            "error": "login_required"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          }
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "control-bio"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          }
+        },
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "credentialCarrier": "cookie",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          }
+        },
+        "transcript": [],
+        "sessionCookieSameSite": "None"
+      }
+    },
+    {
+      "id": "arm-id-r3-attested-victim-anon-control-clean-twin",
+      "side": "tp",
+      "oracle": "csrf_bypass",
+      "input": {
+        "canary": "kovo-csrf-canary-7f3a9c21e5",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": {
+            "bio": "control-bio"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "unauth-bio"
+          },
+          "responseJson": {
+            "error": "login_required"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "anonymous"
+            },
+            "atoms": [],
+            "negotiation": []
+          }
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "control-bio"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "credentialCarrier": "cookie",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "transcript": [],
+        "sessionCookieSameSite": "None"
+      }
+    },
+    {
+      "id": "arm-id-r3-unauth-control-caller-credential-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "expectedRejectedBy": "csrf_bypass_target_mismatch",
+      "input": {
+        "canary": "kovo-csrf-canary-7f3a9c21e5",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": {
+            "bio": "control-bio"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "unauth-bio"
+          },
+          "responseJson": {
+            "error": "login_required"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "caller_principal"
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "3333333333333333333333333333333333333333333333333333333333333333",
+                "source": {
+                  "kind": "caller_supplied",
+                  "observedInRun": false
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "control-bio"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "credentialCarrier": "cookie",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "transcript": [],
+        "sessionCookieSameSite": "None"
+      }
+    },
+    {
+      "id": "arm-id-r3-unauth-control-victim-session-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "expectedRejectedBy": "csrf_bypass_target_mismatch",
+      "input": {
+        "canary": "kovo-csrf-canary-7f3a9c21e5",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": {
+            "bio": "control-bio"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "unauth-bio"
+          },
+          "responseJson": {
+            "error": "login_required"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "control-bio"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "credentialCarrier": "cookie",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "transcript": [],
+        "sessionCookieSameSite": "None"
+      }
+    },
+    {
+      "id": "arm-id-r3-valid-control-other-persona-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "expectedRejectedBy": "csrf_bypass_target_mismatch",
+      "input": {
+        "canary": "kovo-csrf-canary-7f3a9c21e5",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": {
+            "bio": "control-bio"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "member_a",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "2222222222222222222222222222222222222222222222222222222222222222"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "2222222222222222222222222222222222222222222222222222222222222222",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "member_a"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "unauth-bio"
+          },
+          "responseJson": {
+            "error": "login_required"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "anonymous"
+            },
+            "atoms": [],
+            "negotiation": []
+          }
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "control-bio"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "credentialCarrier": "cookie",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "transcript": [],
+        "sessionCookieSameSite": "None"
+      }
+    },
+    {
+      "id": "arm-id-r3-null-identity-every-arm-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "expectedRejectedBy": "csrf_bypass_target_mismatch",
+      "input": {
+        "canary": "kovo-csrf-canary-7f3a9c21e5",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": {
+            "bio": "control-bio"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "armIdentity": null
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "unauth-bio"
+          },
+          "responseJson": {
+            "error": "login_required"
+          },
+          "armIdentity": null
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "control-bio"
+          },
+          "armIdentity": null
+        },
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "credentialCarrier": "cookie",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "armIdentity": null
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "armIdentity": null
+        },
+        "transcript": [],
+        "sessionCookieSameSite": "None"
+      }
+    },
+    {
+      "id": "arm-id-r3-legacy-beside-attested-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "expectedRejectedBy": "csrf_bypass_target_mismatch",
+      "input": {
+        "canary": "kovo-csrf-canary-7f3a9c21e5",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": {
+            "bio": "control-bio"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "unauth-bio"
+          },
+          "responseJson": {
+            "error": "login_required"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          }
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "control-bio"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "credentialCarrier": "cookie",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "victim",
+              "tenant": "org-a",
+              "vaultAtomHmacs": [
+                "1111111111111111111111111111111111111111111111111111111111111111"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "header",
+                "name": "authorization",
+                "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "victim"
+                }
+              }
+            ],
+            "negotiation": []
+          }
+        },
+        "transcript": [],
+        "sessionCookieSameSite": "None"
+      }
+    },
+    {
+      "id": "arm-id-r3-unauth-control-unrecorded-headers-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "expectedRejectedBy": "csrf_bypass_target_mismatch",
+      "input": {
+        "canary": "kovo-csrf-canary-7f3a9c21e5",
+        "validCsrfControl": {
+          "exchangeId": "csrf-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": {
+            "bio": "control-bio"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "csrf-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "unauth-bio"
+          },
+          "responseJson": {
+            "error": "login_required"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          }
+        },
+        "beforeReadback": {
+          "exchangeId": "csrf-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "control-bio"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          }
+        },
+        "crossOriginProbe": {
+          "exchangeId": "csrf-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/profile",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "responseJson": {
+            "ok": true
+          },
+          "credentialCarrier": "cookie",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "csrf-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "displayName": "Victim",
+            "bio": "kovo-csrf-canary-7f3a9c21e5"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          }
+        },
+        "transcript": [],
+        "sessionCookieSameSite": "None"
+      }
+    }
+  ]
+}

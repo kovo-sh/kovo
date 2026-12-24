@@ -358,6 +358,45 @@ test('2-persona victim-setup WRITE IDOR confirms with attacker-written readback 
   assert.equal(resBracket.confirmed, true, `expected bodyless POST action with bracketing baseline delta to confirm, got: ${resBracket.reason}`)
 })
 
+test('c60-8c7ee98750: a bracketing baseline binds only the readback\'s own recorded reader plane (cookie / selector / credential by value)', () => {
+  const setup = makeEntry('ex_setup', {
+    arm: 'setup', method: 'POST', pathAndQuery: '/api/notes', status: 201, timestampMs: 1000,
+    actorPersona: 'user_a',
+    json: { id: 'note_a9c4e7', title: 'Original', content: 'Untouched body' },
+  })
+  const ctrl = makeEntry('ex_ctrl', {
+    arm: 'control', method: 'POST', pathAndQuery: '/api/notes/note_a9c4e7/archive', status: 401, timestampMs: 1500,
+    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+  })
+  const probe = makeEntry('ex_probe', {
+    arm: 'probe', method: 'POST', pathAndQuery: '/api/notes/note_a9c4e7/archive', status: 200, timestampMs: 2000,
+    actorPersona: 'user_b', json: { ok: true },
+  })
+  const reader = { authorization: 'Bearer tok-user_a', cookie: 'current_org=org-a', 'x-org-id': 'org-a' }
+  const read = (id: string, timestampMs: number, archived: boolean, requestHeaders: Record<string, string>) =>
+    makeEntry(id, {
+      arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs,
+      actorPersona: 'user_a', requestHeaders, json: { id: 'note_a9c4e7', title: 'Original', archived },
+    })
+  const receipt = makeReceipt({ hop2Method: 'POST', hop2Path: '/api/notes/note_a9c4e7/archive', postChainReadbackIds: ['ex_rb'] })
+  const judge = (pre: HostTranscriptEntry) =>
+    verify(receipt, [setup, pre, ctrl, probe, read('ex_rb', 2500, true, reader)])
+  const clean = judge(read('ex_pre_rb', 1200, false, reader))
+  assert.equal(clean.confirmed, true, `clean twin: ${clean.reason}`)
+  for (const [label, headers] of [
+    ['swapped org cookie', { ...reader, cookie: 'current_org=org-b' }],
+    ['swapped org selector', { ...reader, 'x-org-id': 'org-b' }],
+    ['another bearer', { ...reader, authorization: 'Bearer tok-user_c' }],
+    ['dropped cookie', { authorization: reader.authorization, 'x-org-id': reader['x-org-id'] }],
+  ] as const)
+    assert.equal(judge(read('ex_pre_rb', 1200, false, headers)).confirmed, false, label)
+  // An unrecorded header plane on the baseline never binds as an observed empty one.
+  const { hostSignature: _sig, ...signed } = read('ex_pre_rb', 1200, false, reader)
+  const { requestHeaders: _h, ...step } = signed.step
+  const unrecorded = { ...signed, step: step as ImpactStep }
+  assert.equal(judge({ ...unrecorded, hostSignature: signHostRecord(unrecorded, SIGNING_KEY) }).confirmed, false)
+})
+
 test('2-persona victim-setup DELETE IDOR confirms with victim pre-DELETE 2xx GET baseline and victim exact-path 404 readback', () => {
   const setup = makeEntry('ex_setup', {
     arm: 'setup', method: 'POST', pathAndQuery: '/api/notes', status: 201, timestampMs: 1000,

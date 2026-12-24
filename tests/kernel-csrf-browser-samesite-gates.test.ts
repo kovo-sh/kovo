@@ -150,7 +150,8 @@ describe('csrf_bypass browser-delivery gates (@kernel)', () => {
     rejects(csrf({ headers: { ...FORM, accept: 'text/html(' } }), PREFLIGHT)
     const noHeaders = csrf({})
     delete (noHeaders.crossOriginProbe as Arm).requestHeaders
-    rejects(noHeaders, PREFLIGHT)
+    // c60-cd586bcd7f: an unrecorded probe header plane is unobserved (`null`), so no control pairs with it.
+    rejects(noHeaders, 'target_mismatch')
   })
 
   it('(d) PATCH + JSON + SameSite=None + host-attested credentialed preflight confirms', () => {
@@ -381,13 +382,15 @@ async function runtimeFor(t: TestContext) {
     }) as Promise<ProofScriptOutcome>
 }
 
+// The controls share the probe's body encoding (c60-8c7ee98750: mixed JSON / urlencoded bodies never bind).
 const script = (probe: string): string => `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/item'
   const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
   const ctl = token ? { 'x-csrf-token': token } : {}
-  kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: ctl, form: { name: 'ctl-name-1' } }) })
-  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', form: { name: 'anon-name-1' } }) })
+  const enc = ${probe.startsWith('json') ? "'json'" : "'form'"}
+  kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: ctl, [enc]: { name: 'ctl-name-1' } }) })
+  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', [enc]: { name: 'anon-name-1' } }) })
   kovo.bind({ beforeRead: await kovo.http('victim', url) })
   const headers = { origin: 'https://fixture-s8.invalid' }
   await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', headers, ${probe}, csrf: 'omit' }) })

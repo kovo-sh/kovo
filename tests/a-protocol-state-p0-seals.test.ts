@@ -170,17 +170,21 @@ const arm = (
 
 /** Audit P0-2 round: seqs 2-6 fill the arms; `prior` exchanges land in the transcript before them. */
 function stepUpInput(prior: readonly StepUpArm[]): InSessionStepUp {
-  const wrong = arm(
-    'wrong',
-    2,
-    'POST',
-    '/2fa/remove',
-    403,
-    'fay',
-    '{"code":"000000"}',
-    '{"error":"bad_code"}',
-    'invalid',
-  )
+  // The host-attested wrong factor (`stepUpFactorTwinOf` field twin): the one body field the control adds.
+  const wrong: StepUpArm = {
+    ...arm(
+      'wrong',
+      2,
+      'POST',
+      '/2fa/remove',
+      403,
+      'fay',
+      '{"code":"000000"}',
+      '{"error":"bad_code"}',
+      'invalid',
+    ),
+    attestedFactorFields: ['/code'],
+  }
   const unauth = arm('unauth', 3, 'POST', '/2fa/remove', 401, null, '{}', '{"error":"login"}')
   const before = arm('before', 4, 'GET', '/me', 200, 'fay', null, '{"user":{"mfa":true}}')
   const probe = arm('probe', 5, 'POST', '/2fa/remove', 200, 'fay', '{}', '{"ok":true}', 'omitted')
@@ -253,6 +257,7 @@ const fact = (a: StepUpArm, startedAt: number): HostExchangeFact =>
     startedAt,
     endedAt: startedAt + 5,
     durationMs: 5,
+    armIdentity: a.armIdentity,
   }) as unknown as HostExchangeFact
 
 /** The refusal challenges for the wrong `code` it was sent (the factor-gate proof of a body-carried factor). */

@@ -134,15 +134,19 @@ export function relateArms(
 /**
  * How a pairing reads the host identities: `same_principal` (a repeated or same-principal read: `same_wire` only),
  * `same_or_credential_free` (a same-principal or credential-free readback / denied control: `same_wire` or
- * `credential_free`), `credential_free` (an anonymous control: `credential_free` only, never the probe's own session),
+ * `credential_free`), `credential_free` (an anonymous control: the arm carries no credential and no atom, never the probe's own session),
  * `any_principal` (a cross-principal control or reader whose principal the caller binds elsewhere:
- * {@link anyPrincipalAdmits}).
+ * {@link anyPrincipalAdmits}), `any_attested` (arms whose principals differ by construction and whose oracle binds
+ * each principal through its own host custody: a leaked-credential redemption's controls, a login-stage readback group
+ * across a session transition; both arms attested in one HMAC domain, so an unattested, `null`, missing or one-sided
+ * legacy identity still never binds).
  */
 export type ArmIdentityPairing =
   | 'same_principal'
   | 'same_or_credential_free'
   | 'credential_free'
   | 'any_principal'
+  | 'any_attested'
 
 /**
  * A recorded arm identity as the kernel reads it (required on every seam: arm-identity W1 R3 Part B). Only the
@@ -230,9 +234,15 @@ export function armIdentitiesAdmit(
     case 'same_or_credential_free':
       return relation.kind === 'same_wire' || relation.kind === 'credential_free'
     case 'credential_free':
-      return relation.kind === 'credential_free'
+      // The arm itself carries no credential (an anonymous probe's own anonymous replay is `same_wire` too).
+      return (
+        relation.kind === 'credential_free' ||
+        (relation.kind === 'same_wire' && !carriesCredential(a.principal) && a.atoms.length === 0)
+      )
     case 'any_principal':
       return anyPrincipalAdmits(p, a, relation)
+    case 'any_attested':
+      return p.domain === a.domain
     default:
       return assertNeverPairing(pairing)
   }

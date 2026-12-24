@@ -202,8 +202,16 @@ describe('relateArms: one total relation over sealed host identities', () => {
     assert.equal(armIdentitiesAdmit(unbound, unbound, 'same_or_credential_free'), false)
     assert.equal(armIdentitiesAdmit(ownerA, MISSING, 'same_principal'), false)
     // Two unattested arms never admit, under any pairing.
-    const unattested = freezeHostArmIdentity({ kind: 'unattested', reason: 'unclassified_credential' })
-    for (const pairing of ['same_principal', 'same_or_credential_free', 'any_principal', 'credential_free'] as const)
+    const unattested = freezeHostArmIdentity({
+      kind: 'unattested',
+      reason: 'unclassified_credential',
+    })
+    for (const pairing of [
+      'same_principal',
+      'same_or_credential_free',
+      'any_principal',
+      'credential_free',
+    ] as const)
       assert.equal(armIdentitiesAdmit(unattested, unattested, pairing), false, pairing)
     const dup = freezeHostArmIdentity({ kind: 'unattested', reason: 'duplicate_carrier' })
     assert.equal(armIdentitiesAdmit(dup, dup, 'same_principal'), false)
@@ -483,7 +491,11 @@ describe('systemic-26480daf7e: ONE required arm-relation check on every sameTarg
     // Credential-free custody never relaxes the body: a swapped selector, an empty or `{}` body never binds.
     const attested = req(auth, '{"org":"org-b","title":"x"}', ownerA)
     for (const body of ['', '{}', '{"org":"org-a","title":"x"}'])
-      assert.equal(sameTargetExceptValue(attested, req({}, body, credentialFree()), denied), false, body)
+      assert.equal(
+        sameTargetExceptValue(attested, req({}, body, credentialFree()), denied),
+        false,
+        body,
+      )
     assert.equal(
       sameTargetExceptValue(attested, req(auth, '{"org":"org-a","title":"x"}', ownerA), denied),
       false,
@@ -500,13 +512,20 @@ describe('systemic-26480daf7e: ONE required arm-relation check on every sameTarg
     assert.equal(sameTargetExceptValue(formProbe, req(form, 'org=org-a&title=x'), denied), false)
     assert.equal(sameTargetExceptValue(formProbe, req(auth, 'title=x&org=org-b'), denied), false)
     // Clean twins: the probe's own fields under any custody, reordered.
-    assert.equal(sameTargetExceptValue(probe, req(auth, '{"title":"x","org":"org-b"}'), denied), true)
+    assert.equal(
+      sameTargetExceptValue(probe, req(auth, '{"title":"x","org":"org-b"}'), denied),
+      true,
+    )
     assert.equal(
       sameTargetExceptValue(attested, req(auth, '{"title":"x","org":"org-b"}', ownerA), denied),
       true,
     )
     assert.equal(
-      sameTargetExceptValue(attested, req({}, '{"title":"x","org":"org-b"}', credentialFree()), denied),
+      sameTargetExceptValue(
+        attested,
+        req({}, '{"title":"x","org":"org-b"}', credentialFree()),
+        denied,
+      ),
       true,
     )
     // A step-up wrong-factor control adds exactly the host-attested factor field, never another value.
@@ -599,9 +618,167 @@ describe('systemic-26480daf7e: ONE required arm-relation check on every sameTarg
       body: { kind: 'canary_leaves', canary, replayOf: 'bio=ctrl&org=org-b&_csrf=tok-1' },
     }
     const fctl = (b: string) => planes('POST', '/api/profile', form, b)
-    assert.equal(sameTargetExceptValue(fprobe, fctl('bio=ctrl&org=org-b&_csrf=tok-1'), freplay), true)
-    assert.equal(sameTargetExceptValue(fprobe, fctl('bio=ctrl&org=org-b&_csrf=tok-2'), freplay), false)
-    assert.equal(sameTargetExceptValue(fprobe, fctl('bio=ctrl&org=org-a&_csrf=tok-1'), freplay), false)
+    assert.equal(
+      sameTargetExceptValue(fprobe, fctl('bio=ctrl&org=org-b&_csrf=tok-1'), freplay),
+      true,
+    )
+    assert.equal(
+      sameTargetExceptValue(fprobe, fctl('bio=ctrl&org=org-b&_csrf=tok-2'), freplay),
+      false,
+    )
+    assert.equal(
+      sameTargetExceptValue(fprobe, fctl('bio=ctrl&org=org-a&_csrf=tok-1'), freplay),
+      false,
+    )
+    // A cross-site form probe beside the app's JSON write and its anonymous JSON replay: one flat field reading each.
+    const jsonReplay: ControlVariation = {
+      kind: 'denied_control',
+      principal: 'same',
+      body: { kind: 'canary_leaves', canary, replayOf: '{"bio":"ctrl","org":"org-b"}' },
+    }
+    const jctl = (b: string) => planes('POST', '/api/profile', {}, b)
+    assert.equal(
+      sameTargetExceptValue(fprobe, jctl('{"bio":"ctrl","org":"org-b"}'), jsonReplay),
+      true,
+    )
+    for (const body of [
+      '{"bio":"ctrl","org":"org-a"}',
+      '{"bio":"ctrl"}',
+      '{"bio":"ctrl","org":"org-b","role":"admin"}',
+      '{"bio":"ctrl","org":{"id":"org-b"}}',
+      '{"bio":"ctrl","org":7}',
+    ])
+      assert.equal(sameTargetExceptValue(fprobe, jctl(body), jsonReplay), false, body)
+    // Strict relations never read across encodings.
+    const equal: ControlVariation = { kind: 'denied_control', principal: 'same', body: EQUAL }
+    assert.equal(
+      sameTargetExceptValue(fprobe, jctl(`{"bio":"${canary}","org":"org-b"}`), equal),
+      false,
+    )
+  })
+
+  it('c60-cd586bcd7f: an anonymous control binds only a credential-free arm, never the probe session or a caller credential', () => {
+    const victim = persona('victim', 'org-a', OWNER_A_TOKEN)
+    const anon: ControlVariation = {
+      kind: 'denied_control',
+      principal: 'credential_free',
+      body: EQUAL,
+    }
+    const req = (id: SealedRequestPlanes['armIdentity']) =>
+      planes('POST', '/api/profile', {}, '{"bio":"x"}', id)
+    assert.equal(sameTargetExceptValue(req(victim), req(credentialFree()), anon), true)
+    // Two sessionless zero-atom arms read `same_wire`: still credential-free.
+    assert.equal(sameTargetExceptValue(req(credentialFree()), req(credentialFree()), anon), true)
+    for (const control of [
+      persona('victim', 'org-a', OWNER_A_TOKEN),
+      callerBearer(ORG_B_BEARER),
+      MISSING,
+      null,
+      KERNEL_LEGACY_MARKER,
+    ])
+      assert.equal(sameTargetExceptValue(req(victim), req(control), anon), false)
+    // Two explicit pre-W1 records still defer to the wire planes.
+    assert.equal(
+      sameTargetExceptValue(req(KERNEL_LEGACY_MARKER), req(KERNEL_LEGACY_MARKER), anon),
+      true,
+    )
+  })
+
+  it('c60-cd586bcd7f: caller_bound and transition_read admit any attested pair of one HMAC domain, never an unattested arm', () => {
+    const caller = callerBearer(ORG_B_BEARER)
+    const ownerA = persona('owner_a', 'org-a', OWNER_A_TOKEN)
+    const req = (id: SealedRequestPlanes['armIdentity']) =>
+      planes('POST', '/oauth/token', {}, '{"client":"c1","secret":"s1"}', id)
+    const bound: ControlVariation = {
+      kind: 'denied_control',
+      principal: 'caller_bound',
+      body: { kind: 'shape_caller_bound' },
+    }
+    const read = (id: SealedRequestPlanes['armIdentity']) => planes('GET', '/api/me', {}, '', id)
+    const transition: ControlVariation = { kind: 'transition_read' }
+    const otherDomain = persona('owner_a', 'org-a', OWNER_A_TOKEN, [], hex('e'))
+    assert.equal(sameTargetExceptValue(req(caller), req(ownerA), bound), true)
+    assert.equal(sameTargetExceptValue(read(credentialFree()), read(ownerA), transition), true)
+    for (const control of [otherDomain, MISSING, null, KERNEL_LEGACY_MARKER]) {
+      assert.equal(sameTargetExceptValue(req(caller), req(control), bound), false)
+      assert.equal(sameTargetExceptValue(read(credentialFree()), read(control), transition), false)
+    }
+  })
+
+  it('c60-8c7ee98750: shape_caller_bound frees leaf values only; not_credited skips the body, never the identity', () => {
+    const shape: ControlVariation = {
+      kind: 'denied_control',
+      principal: 'same',
+      body: { kind: 'shape_caller_bound' },
+    }
+    const req = (body: string, id?: SealedRequestPlanes['armIdentity']) =>
+      id === undefined
+        ? planes('POST', '/oauth/token', {}, body)
+        : planes('POST', '/oauth/token', {}, body, id)
+    const probe = req('{"client":"c1","secret":"s1"}')
+    assert.equal(sameTargetExceptValue(probe, req('{"client":"c2","secret":"s2"}'), shape), true)
+    assert.equal(sameTargetExceptValue(probe, req('{"client":"c2"}'), shape), false)
+    assert.equal(
+      sameTargetExceptValue(probe, req('{"client":"c2","secret":"s2","scope":"admin"}'), shape),
+      false,
+    )
+    const loose: ControlVariation = {
+      kind: 'denied_control',
+      principal: 'credential_free',
+      body: { kind: 'not_credited' },
+    }
+    const victim = persona('victim', 'org-a', OWNER_A_TOKEN)
+    const login = req('{"account":"alice"}', victim)
+    assert.equal(sameTargetExceptValue(login, req('{}', credentialFree()), loose), true)
+    assert.equal(sameTargetExceptValue(login, req('{}', victim), loose), false)
+    assert.equal(
+      sameTargetExceptValue(
+        login,
+        { ...req('{}', credentialFree()), pathAndQuery: '/oauth/other' },
+        loose,
+      ),
+      false,
+    )
+  })
+
+  it('recall pin: a step-up wrong-factor control adds exactly the attested factor field to the probe body', () => {
+    const wrong: ControlVariation = {
+      kind: 'denied_control',
+      principal: 'same',
+      body: { kind: 'factor_added', fields: ['/code'] },
+    }
+    const req = (body: string) => planes('PATCH', '/api/account/email', {}, body)
+    const probe = req('{"email":"new@app-a.test"}')
+    assert.equal(
+      sameTargetExceptValue(probe, req('{"email":"new@app-a.test","code":"000000"}'), wrong),
+      true,
+    )
+    for (const body of [
+      '{"email":"other@app-a.test","code":"000000"}',
+      '{"code":"000000"}',
+      '{"email":"new@app-a.test","code":"000000","role":"admin"}',
+      '{"email":"new@app-a.test","otp":"000000"}',
+    ])
+      assert.equal(sameTargetExceptValue(probe, req(body), wrong), false, body)
+    // A factorless probe sending its own empty factor varies only the attested factor slot; a control dropping it, a
+    // container in the slot or any other drift never binds.
+    const empty = req('{"email":"new@app-a.test","code":""}')
+    assert.equal(
+      sameTargetExceptValue(empty, req('{"email":"new@app-a.test","code":"000000"}'), wrong),
+      true,
+    )
+    for (const body of [
+      '{"email":"new@app-a.test"}',
+      '{"email":"new@app-a.test","code":{"v":"000000"}}',
+      '{"email":"other@app-a.test","code":"000000"}',
+    ])
+      assert.equal(sameTargetExceptValue(empty, req(body), wrong), false, body)
+    const form = { 'content-type': 'application/x-www-form-urlencoded' }
+    const fp = planes('PATCH', '/api/account/email', form, 'email=new&code=')
+    const fc = (b: string) => planes('PATCH', '/api/account/email', form, b)
+    assert.equal(sameTargetExceptValue(fp, fc('email=new&code=000000'), wrong), true)
+    assert.equal(sameTargetExceptValue(fp, fc('email=other&code=000000'), wrong), false)
+    assert.equal(sameTargetExceptValue(fp, fc('email=new'), wrong), false)
   })
 
   it('systemic-26b15aeae5: two unrecorded request header planes never bind as observed empty ones', () => {

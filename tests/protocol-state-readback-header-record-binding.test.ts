@@ -44,7 +44,9 @@ function input(before: Headers, twin: Headers, after: Headers): AuthorityTwinMas
       responseJson: { theme: 'light', locale: 'en' },
       ...withHeaders(before),
     }),
+    // The twin writes record an observed empty header plane (only the readbacks' records vary here).
     benignControlWrite: arm('pp-benign', 2, 'PATCH', {
+      requestHeaders: {},
       requestJson: { theme: 'dark' },
       responseJson: { ok: true },
     }),
@@ -53,6 +55,7 @@ function input(before: Headers, twin: Headers, after: Headers): AuthorityTwinMas
       ...withHeaders(twin),
     }),
     probeWrite: arm('pp-probe', 4, 'PATCH', {
+      requestHeaders: {},
       // JSON.parse keeps `__proto__` an own key (a literal would set the prototype instead).
       requestJson: JSON.parse(`{"__proto__":{"kovoPolluted":"${CANARY}"}}`),
       responseJson: { ok: true },
@@ -98,18 +101,20 @@ describe('protocol-state readback header-record binding (pmr-6e0df3405a6e, @kern
     }
   })
 
-  it('clean twins: the same selector header on every readback, or no header record on any, still confirm', () => {
-    for (const h of [SELECTOR, undefined]) {
-      const v = evaluateAuthorityTwinMassAssign(input(h, h, h))
-      assert.equal(v.confirmed, true, `${JSON.stringify(h)}: ${v.rejectedBy} ${v.reason}`)
-    }
+  it('clean twin: the same selector header on every readback confirms; no header record on any never does', () => {
+    const v = evaluateAuthorityTwinMassAssign(input(SELECTOR, SELECTOR, SELECTOR))
+    assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
+    // Arm-identity W1 R3 Part B (c60-cd586bcd7f): an unrecorded request header plane is unobserved (`null`), never
+    // an observed empty one, so readbacks recording none never prove their request carried no echo.
+    const unrecorded = evaluateAuthorityTwinMassAssign(input(undefined, undefined, undefined))
+    assert.equal(unrecorded.confirmed, false)
   })
 
   it('readGroupBinding keeps the views but marks a one-sided header record unbound (the readGroup feed)', () => {
     const i = input(SELECTOR, SELECTOR, undefined)
     const arms = [i.beforeReadback!, i.cleanTwinReadback!, i.afterReadback!]
     const targets = arms.map(a => H.targetOf(a)!)
-    const g = readGroupBinding(arms, targets, ORIGIN)
+    const g = readGroupBinding(arms, targets, ORIGIN, 'one_principal')
     assert.ok(g, 'one decoded read')
     assert.equal(g.bound, false)
     const all = input(SELECTOR, SELECTOR, SELECTOR)
@@ -119,6 +124,7 @@ describe('protocol-state readback header-record binding (pmr-6e0df3405a6e, @kern
         bound,
         bound.map(a => H.targetOf(a)!),
         ORIGIN,
+        'one_principal',
       )?.bound,
       true,
     )

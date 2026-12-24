@@ -21,6 +21,7 @@ import {
 } from '../../host-fact-log.ts'
 import { type ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
 import { type TimingDoseUnsat } from '../../kernel/oracles/timing-dose.ts'
+import { armIdentityOfRecord } from '../../kernel/support/arm-identity-relation.ts'
 import { raceBatchStateOf, type RaceStateCustody } from './non-authz-custody-observations.ts'
 import {
   raceArmRequestIdentity,
@@ -264,8 +265,9 @@ function stepUpArmOf(
     startedAtMs: f.startedAt ?? null,
     endedAtMs: f.endedAt ?? null,
     ...stepUpFactorFields(tag),
-    // Arm-identity W1 R3 Part B: the broker's sealed egress identity (`null` when the fact recorded none).
-    armIdentity: f.armIdentity ?? null,
+    // Arm-identity W1 R3 Part B: the broker's sealed egress identity (a fact the broker projected none onto is that
+    // record format's explicit pre-W1 record, `armIdentityOfRecord`).
+    armIdentity: armIdentityOfRecord(f.armIdentity),
   }
 }
 

@@ -145,6 +145,8 @@ const ledgerRowOf =
     // The hop's broker-attested credential header names and wire-auth custody (never the scrubbed header plane).
     attestedAuthHeaders: attestedAuthHeadersOf(f),
     wireAuthCustody: round.wireAuthCustody(f.exchangeId),
+    // Arm-identity W1 R3 Part B (c60-cd586bcd7f): the broker's sealed egress identity (absent = an unprojected fact).
+    ...(f.armIdentity === undefined ? {} : { armIdentity: f.armIdentity }),
     requestBody: f.rawRequestBody,
     responseHeaders: { ...f.responseHeaders },
     responseBody: f.rawResponseBody,

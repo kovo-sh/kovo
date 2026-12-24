@@ -52,6 +52,7 @@ function csrfListInput(
     method,
     pathAndQuery: p,
     status,
+    requestHeaders: {},
     ...extra,
   })
   const victim = { principalId: 'victim', credentialFingerprint: 'fp-victim' }

@@ -29,6 +29,7 @@ const arm = (
   pathAndQuery,
   status: 200,
   ...who,
+  requestHeaders: {},
   ...extra,
 })
 

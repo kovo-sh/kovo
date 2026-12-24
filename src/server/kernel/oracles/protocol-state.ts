@@ -368,6 +368,7 @@ export function evaluateAuthorityTwinMassAssign(
     [before, twin, after],
     [arms.beforeReadback, arms.cleanTwinReadback, arms.afterReadback],
     arms.probeWrite.origin,
+    'one_principal',
   )
   if (!group) return fail('readback_mismatch')
   const views = group.views
@@ -518,7 +519,7 @@ function loginCustody(
   if (H.isReject(t)) return t
   const [enroll, wrongRb] = [input.enrollmentWitness!, input.wrongFactorReadback!]
   const rb = [t.enrollmentWitness, t.wrongFactorReadback, t.before, t.after]
-  const views = readGroup([enroll, wrongRb, before!, after!], rb, origin)
+  const views = readGroup([enroll, wrongRb, before!, after!], rb, origin, 'session_transition')
   if (!views) return 'readback_mismatch'
   const leads = H.spanPrecedes(enroll, wrong) && H.spanPrecedes(enroll, unauth)
   if (!leads || !H.spanPrecedes(wrong, wrongRb) || !H.spanPrecedes(wrongRb, probe))
@@ -575,6 +576,8 @@ function loginElevated(
 }
 
 /** The wrong-factor control's attested body factor field(s) as a denied-control body relation (`equal`: none). */
+const NOT_CREDITED: DeniedControlBody = Object.freeze({ kind: 'not_credited' })
+
 const factorAddedBody = (wrong: StepUpArm): DeniedControlBody =>
   wrong.attestedFactorFields && wrong.attestedFactorFields.length > 0
     ? { kind: 'factor_added', fields: wrong.attestedFactorFields }
@@ -604,16 +607,21 @@ export function evaluateStepUpFactorBypass(
   const [probe, after] = [input.factorlessProbe!, input.afterStateReadback!]
   const t = arms.factorlessProbe
   if (!H.isMutating(t)) return fail('probe_not_mutating')
+  const login = input.effect === 'session_elevation' ? input : null
   // c60-8c7ee98750: both denied controls re-send the probe's body, adding only the wrong-factor control's host-attested
-  // factor field(s) (`stepUpFactorTwinOf` `field`; the unauth control is its anonymous replay).
+  // factor field(s) (`stepUpFactorTwinOf` `field`; the unauth control is its anonymous replay). A login-stage unauth
+  // control beside a sessionless probe proves no missing credential, so its body is never credited (`not_credited`).
   const factorBody = factorAddedBody(wrong)
-  const deniedBound = [wrong, unauth].every(c => controlArmBound(probe, c, 'same', factorBody))
+  const deniedBound =
+    controlArmBound(probe, wrong, 'same', factorBody) &&
+    controlArmBound(probe, unauth, 'credential_free', login ? NOT_CREDITED : factorBody)
   const op = controlOp([wrong, unauth], probe, deniedBound)
   if (op) return fail(op)
   const rbTargets = [arms.beforeStateReadback, arms.afterStateReadback]
-  const views = readGroup([before, after], rbTargets, t.origin)
+  // A login-stage elevation's before / after reads straddle the probe's session transition (`loginCustody` binds them).
+  const readers = login ? 'session_transition' : 'one_principal'
+  const views = readGroup([before, after], rbTargets, t.origin, readers)
   if (!views) return fail('readback_mismatch')
-  const login = input.effect === 'session_elevation' ? input : null
   const lv = login ? loginCustody(login, [before, wrong, unauth, probe, after], t.origin) : []
   if (!Array.isArray(lv)) return loginFail(lv)
   const actor = H.principal(probe)

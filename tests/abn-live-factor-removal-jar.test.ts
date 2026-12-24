@@ -124,13 +124,24 @@ describe('factor_removal never confirms from a jar login consequence (@kernel)',
   })
 
   it('the same chain with a refused same-operation wrong-factor twin still confirms (5-arm path)', () => {
-    const base = LEGACY.confirming
+    // c60-cd586bcd7f / c60-8c7ee98750: the 5-arm path reads each arm's observed header plane and the unauth
+    // control's re-sent probe body; the legacy jar fixture recorded neither, so the confirming chain carries both.
+    const withPlane = <T extends object>(a: T) => ({ ...a, requestHeaders: {} })
+    const legacy = LEGACY.confirming
+    const base = {
+      ...legacy,
+      factorlessProbe: withPlane(legacy.factorlessProbe),
+      unauthControl: { ...withPlane(legacy.unauthControl), requestJson: {} },
+      beforeStateReadback: withPlane(legacy.beforeStateReadback),
+      afterStateReadback: withPlane(legacy.afterStateReadback),
+    }
     const wrongFactorControl = {
       ...base.factorlessProbe,
       exchangeId: 'wrong-factor',
       seq: 5,
       status: 403,
       requestJson: { code: '000000' },
+      attestedFactorFields: ['/code'],
       responseJson: { error: 'invalid_step_up_code' },
       stepUpFactor: 'invalid',
     }

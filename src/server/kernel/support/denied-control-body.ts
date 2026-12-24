@@ -29,12 +29,24 @@ export type DeniedControlBody =
   /** Every probe body key, value and array element, nothing added (the default denied control). */
   | { readonly kind: 'equal' }
   /**
-   * The probe's body plus only (any of) these host-attested factor fields the probe omits (RFC 6901 pointers through
-   * object keys to a scalar leaf): a step-up wrong-factor control, or its anonymous replay.
+   * The probe's body plus only (any of) these host-attested factor fields (RFC 6901 pointers through object keys to a
+   * scalar leaf), which the probe omits or fills with its own scalar factor value (an empty factor): a step-up
+   * wrong-factor control, or its anonymous replay. Every other key, value and element binds by value.
    */
   | { readonly kind: 'factor_added'; readonly fields: readonly string[] }
   /** Same keys and shape; at most one leaf value differs, and the calling oracle binds that value itself. */
   | { readonly kind: 'one_leaf_caller_bound' }
+  /**
+   * Same keys, arity and containers; every leaf value is the calling oracle's to bind (a leaked-credential redemption's
+   * own-client / wrong-secret twins differ in the client and secret leaves the oracle binds through its custody checks).
+   */
+  | { readonly kind: 'shape_caller_bound' }
+  /**
+   * The calling oracle credits nothing to this control's body (a login-stage step-up unauth control: every arm is
+   * sessionless, so its refusal proves no missing credential; the attested wrong-factor twin, the enrollment witness
+   * and the host-attested jar transition carry the proof). Its target, headers and identity still bind.
+   */
+  | { readonly kind: 'not_credited' }
   /**
    * Same keys and shape; a leaf may differ only where the probe's value is exactly the host-minted `canary` (a CSRF
    * unauth control writes its own value in the probe's canary slots; the oracle refuses a control carrying the canary).
@@ -46,6 +58,9 @@ export type DeniedControlBody =
 
 /** {@link DeniedControlBody}, or the accepted same-origin CSRF control (keys and arity bound, values free). */
 export type DeniedBodyRelation = DeniedControlBody | { readonly kind: 'csrf_valid' }
+
+/** A relation that reads the bodies (every one but `not_credited`). */
+type ReadBodyRelation = Exclude<DeniedBodyRelation, { readonly kind: 'not_credited' }>
 
 export const DENIED_BODY_EQUAL: DeniedControlBody = Object.freeze({ kind: 'equal' })
 
@@ -59,8 +74,7 @@ interface BodyPlanes {
 }
 
 const declaresForm = (p: BodyPlanes): boolean =>
-  p.headers !== null &&
-  hasMediaType(p.headers.requestHeaders, 'application/x-www-form-urlencoded')
+  p.headers !== null && hasMediaType(p.headers.requestHeaders, 'application/x-www-form-urlencoded')
 
 const operationOf = (p: BodyPlanes) =>
   p.method === null || p.pathAndQuery === null || p.headers === null
@@ -76,7 +90,7 @@ const operationOf = (p: BodyPlanes) =>
 /** Differing leaves within `relation`'s budget (`equal`: none; `one_leaf_caller_bound`: at most one). */
 const withinLeafBudget = (
   diffs: number | null,
-  relation: Extract<DeniedBodyRelation, { readonly kind: 'equal' | 'one_leaf_caller_bound' }>,
+  relation: Extract<ReadBodyRelation, { readonly kind: 'equal' | 'one_leaf_caller_bound' }>,
 ): boolean => diffs !== null && diffs <= (relation.kind === 'one_leaf_caller_bound' ? 1 : 0)
 
 /**
@@ -126,13 +140,14 @@ export function deniedBodyBinds(
   control: BodyPlanes,
   relation: DeniedBodyRelation,
 ): boolean {
-  if (probe.body === null || control.body === null) return true
+  if (probe.body === null || control.body === null || relation.kind === 'not_credited') return true
   const [a, b] = [operationOf(probe), operationOf(control)]
   if (a?.transport === 'rest' && b?.transport === 'rest')
     return restBodyBinds(probe, control, relation)
   if (!isObservedOperation(a) || !isObservedOperation(b) || !operationsAgree(a, b)) return true
   switch (relation.kind) {
     case 'csrf_valid':
+    case 'shape_caller_bound':
       return jsonLeafDiffs(a.args, b.args) !== null
     case 'factor_added':
       return probe.body === control.body || restBodyBinds(probe, control, relation)
@@ -154,29 +169,69 @@ const NO_NUMERALS: ReadonlyMap<string, string> = new Map()
  * relate as urlencoded pairs only when BOTH sealed `content-type`s declare it; a repeated JSON key, a masked body, or
  * any other reading (mixed encodings, multipart, text, malformed or budget-cut JSON) never binds.
  */
-function restBodyBinds(probe: BodyPlanes, control: BodyPlanes, relation: DeniedBodyRelation): boolean {
+function restBodyBinds(
+  probe: BodyPlanes,
+  control: BodyPlanes,
+  relation: ReadBodyRelation,
+): boolean {
   const [a, b] = [probe.body!, control.body!]
   if (isMaskedWireValue(a) || isMaskedWireValue(b)) return false
   if (a === b) return true
   if (a === '' || b === '') return false
   const [ja, jb] = [parseWireJsonText(a), parseWireJsonText(b)]
   if (ja.kind === 'unique' && jb.kind === 'unique') return jsonBodiesRelate(ja, jb, relation)
+  if (relation.kind === 'csrf_valid' || relation.kind === 'canary_leaves') {
+    // A CSRF probe is a cross-site form (a CORS simple request) beside the app's own JSON write and its anonymous
+    // replay: one flat field reading each (a urlencoded body, or a flat all-string JSON object) relates pair by pair.
+    const [pa, pb] = [fieldPairsOf(probe, ja), fieldPairsOf(control, jb)]
+    return pa !== null && pb !== null && formBodiesRelate(pa, pb, relation)
+  }
   if (ja.kind !== 'invalid_or_truncated' || jb.kind !== 'invalid_or_truncated') return false
   if (!declaresForm(probe) || !declaresForm(control)) return false
   return formBodiesRelate(sortedPairs(a), sortedPairs(b), relation)
 }
 
+/**
+ * The body's one flat field reading as sorted urlencoded pairs: a body its sealed `content-type` declares urlencoded
+ * that is no JSON, or an undeclared flat JSON object of string leaves (`URLSearchParams` serialization); `null` = any
+ * other reading (nested / non-string JSON, a JSON text declared urlencoded, multipart, text, malformed or cut JSON).
+ */
+function fieldPairsOf(p: BodyPlanes, json: WireJson): Pairs | null {
+  const form = declaresForm(p)
+  if (json.kind === 'invalid_or_truncated') return form ? sortedPairs(p.body!) : null
+  return form || json.kind !== 'unique' ? null : jsonFieldPairs(json.value)
+}
+
+/** A flat all-string JSON object as sorted urlencoded pairs (`null` = nested, non-string or no object). */
+function jsonFieldPairs(value: unknown): Pairs | null {
+  if (!isPlainObject(value)) return null
+  const entries = Object.entries(value)
+  if (entries.length === 0 || !entries.every(([, v]) => typeof v === 'string')) return null
+  return sortedPairs(new URLSearchParams(entries as [string, string][]).toString())
+}
+
 type UniqueJson = Extract<WireJson, { readonly kind: 'unique' }>
 
-function jsonBodiesRelate(probe: UniqueJson, control: UniqueJson, relation: DeniedBodyRelation): boolean {
+function jsonBodiesRelate(
+  probe: UniqueJson,
+  control: UniqueJson,
+  relation: ReadBodyRelation,
+): boolean {
   switch (relation.kind) {
     case 'csrf_valid':
       return jsonShapeCovers(control.value, probe.value, 'free')
+    case 'shape_caller_bound':
+      return jsonLeafDiffs(probe.value, control.value) !== null
     case 'factor_added': {
       const stripped = withoutFactorFields(control.value, probe.value, relation.fields)
       return (
         stripped !== null &&
-        jsonLeafDiffs(probe.value, stripped, probe.exactNumerals, control.exactNumerals) === 0
+        jsonLeafDiffs(
+          stripped.probe,
+          stripped.control,
+          probe.exactNumerals,
+          control.exactNumerals,
+        ) === 0
       )
     }
     case 'canary_leaves': {
@@ -206,22 +261,30 @@ function jsonBodiesRelate(probe: UniqueJson, control: UniqueJson, relation: Deni
 
 type Pairs = readonly (readonly [string, string])[]
 
-function formBodiesRelate(probe: Pairs, control: Pairs, relation: DeniedBodyRelation): boolean {
+function formBodiesRelate(probe: Pairs, control: Pairs, relation: ReadBodyRelation): boolean {
   if (relation.kind === 'csrf_valid') return pairKeysCover(control, probe, 'free')
+  if (relation.kind === 'shape_caller_bound') return pairValueDiffs(probe, control) !== null
   if ([...probe, ...control].some(([, v]) => isMaskedWireValue(v))) return false
   if (relation.kind === 'canary_leaves') {
-    const replayed = new Set(
-      (relation.replayOf === null ? [] : sortedPairs(relation.replayOf)).map(([k, v]) => `${k}${v}`),
-    )
+    const replayed = new Set(replayedPairs(relation.replayOf).map(([k, v]) => `${k}${v}`))
     const probeKeys = new Set(probe.map(([k]) => k))
     const kept = control.filter(([k, v]) => probeKeys.has(k) || !replayed.has(`${k}${v}`))
     return pairsDifferOnlyAtCanary(probe, kept, relation.canary)
   }
-  if (relation.kind !== 'factor_added') return withinLeafBudget(pairValueDiffs(probe, control), relation)
-  const probeKeys = new Set(probe.map(([k]) => k))
-  const factor = (k: string): boolean =>
-    !probeKeys.has(k) && relation.fields.includes(`/${escapePointerToken(k)}`)
-  return pairValueDiffs(probe, control.filter(([k]) => !factor(k))) === 0
+  if (relation.kind !== 'factor_added')
+    return withinLeafBudget(pairValueDiffs(probe, control), relation)
+  // The attested factor pair(s) the control carries: dropped from both sides (the probe omits them or sends its own).
+  const factor = (k: string): boolean => relation.fields.includes(`/${escapePointerToken(k)}`)
+  const sent = new Set(control.filter(([k]) => factor(k)).map(([k]) => k))
+  const rest = (pairs: Pairs) => pairs.filter(([k]) => !sent.has(k))
+  return pairValueDiffs(rest(probe), rest(control)) === 0
+}
+
+/** The replayed accepted control's field pairs (a flat all-string JSON body reads as its urlencoded pairs). */
+function replayedPairs(raw: string | null): Pairs {
+  if (raw === null) return []
+  const json = parseWireJsonText(raw)
+  return json.kind === 'unique' ? (jsonFieldPairs(json.value) ?? []) : sortedPairs(raw)
 }
 
 /** Key-aligned pairs (`sortedPairs`: each value keeps its leading `=`) differing only where the probe's is the canary. */
@@ -247,23 +310,29 @@ const isPlainObject = (v: unknown): v is Readonly<Record<string, unknown>> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /**
- * `control` without each attested factor field it carries as a scalar leaf the probe omits (`null` = a field is no
- * RFC 6901 pointer). A field the control omits, the probe carries too, or that holds a container stays in place, so it
- * still compares (and an added container never binds).
+ * Both bodies without each attested factor field the control carries as a scalar leaf (`null` = a field is no RFC 6901
+ * pointer). The probe either omits it, or carries its own scalar factor value there (a factorless probe sending an
+ * empty factor: the factor slot is the one host-attested variation). A field the control omits, or that holds a
+ * container on either side, stays in place, so it still compares (an added container never binds).
  */
 function withoutFactorFields(
   control: unknown,
   probe: unknown,
   fields: readonly string[],
-): unknown | null {
-  let out: unknown = control
+): { readonly control: unknown; readonly probe: unknown } | null {
+  let [c, p] = [control, probe]
   for (const field of fields) {
     const tokens = pointerTokens(field)
     if (tokens === null) return null
-    if (reaches(probe, tokens)) continue
-    out = removedAt(out, tokens) ?? out
+    const cut = removedAt(c, tokens)
+    if (cut === null) continue
+    if (!reaches(p, tokens)) c = cut
+    else {
+      const probeCut = removedAt(p, tokens)
+      if (probeCut !== null) [c, p] = [cut, probeCut]
+    }
   }
-  return out
+  return { control: c, probe: p }
 }
 
 /**
@@ -274,14 +343,14 @@ function withoutFactorFields(
 function withoutReplayedAdditions(control: unknown, probe: unknown, source: unknown): unknown {
   if (!isPlainObject(control) || !isPlainObject(probe)) return control
   const src = isPlainObject(source) ? source : null
-  const out: Record<string, unknown> = {}
+  const out = new Map<string, unknown>()
   for (const [k, v] of Object.entries(control)) {
     if (!Object.hasOwn(probe, k)) {
       if (src !== null && Object.hasOwn(src, k) && jsonLeafDiffs(src[k], v) === 0) continue
-      out[k] = v
-    } else out[k] = withoutReplayedAdditions(v, probe[k], src?.[k])
+      out.set(k, v)
+    } else out.set(k, withoutReplayedAdditions(v, probe[k], src?.[k]))
   }
-  return out
+  return Object.fromEntries(out)
 }
 
 /** Whether `v` carries an own value at `tokens` (object keys only). */
