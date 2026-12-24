@@ -42,7 +42,7 @@ import {
   CANARY_WITNESS,
   RouteLedgerSettlement,
 } from './route-ledger-settlement.ts'
-import { dispatchQueryOf } from './route-dispatch-identity.ts'
+import { dispatchQueryOf } from '../../core/http/request-dispatch-identity.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import {
   discoveredWriteShapeMatcher,
