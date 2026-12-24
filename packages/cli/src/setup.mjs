@@ -4,6 +4,7 @@ import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { JOB_STARTING } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { LAB_COMPOSE_FILE } from './lab-boot.mjs'
+import { labBootConsent } from './lab-boot-consent.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { withCrlfWarning } from './line-endings.mjs'
 import { pendingKeyFile } from './openrouter-signin.mjs'
@@ -346,6 +347,12 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         }
         const repo = state.app.path
         const live = liveLabBoot(home, repo, ctx.now())
+        const consent = live ? { kind: 'boot' } : labBootConsent(state, repo)
+        if (consent.kind === 'ask') {
+          const fixes = [remediation('Boot the lab once its files are written', LAB_BOOT)]
+          outcome = { kind: 'pending', status: 'ok', reason: consent.reason, fixes }
+          break
+        }
         const source = live?.source ?? (await labSource(ctx, deps, runtime, repo))
         if (source.kind === 'blocked') {
           outcome = failed(redactText(source.reason), [remediation('Retry the lab boot', LAB_BOOT)])
@@ -387,7 +394,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
       outcome.kind === 'needs_human'
         ? 'needs_human'
         : outcome.kind === 'pending'
-          ? 'lab_file_needed'
+          ? outcome.status
           : step === 'lab_boot'
             ? 'lab_boot_failed'
             : step === 'runtime' || step === 'preflight'
@@ -421,11 +428,22 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   ])
 }
 
-/** A lab revival that did not end live. @param {Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'live' | 'unrecorded' }>} lab */
+/** A lab revival that did not end live. @param {Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'live' | 'unrecorded' }>
+ *   | Extract<import('./lab-boot-consent.mjs').LabBootConsent, { kind: 'ask' }>} lab */
 function emitLabRevival(emit, state, lab) {
   if (lab.kind === 'running') return emitRunning(emit, state, 'lab_boot', lab.poll)
+  if (lab.kind === 'ask') {
+    const next = { kind: 'run', step: 'lab_boot', command: LAB_BOOT }
+    return emit('ok', lab.reason, { ...statusData(state), complete: false, next }, [
+      remediation('Boot the lab once its files are written', LAB_BOOT),
+    ])
+  }
   if (lab.kind !== 'failed') throw new CliError('Unexpected lab revival result.')
   const data = { ...statusData(state), ...labData(lab.result), restored: false }
+  if (lab.result.kind === 'cancelled') {
+    const next = { kind: 'run', step: 'lab_boot', command: LAB_BOOT }
+    return emit('ok', lab.result.reason, { ...statusData(state), ...labData(lab.result), complete: false, next }, labBootFixes(lab.result))
+  }
   if (lab.result.kind === 'lab_file_missing') {
     const gone = `The lab stopped, and its lab file ${lab.result.path} is gone. Write it again.`
     return emit('lab_file_needed', gone, data, labBootFixes(lab.result))
@@ -441,7 +459,8 @@ function emitLabRevival(emit, state, lab) {
  * Restore a booted lab that went down; boot it again (reusing setup's project) when Kovo has no record of it. A poll
  * of a reboot under way keeps its task and source: the repo is copied (into the WSL distro) only when a boot starts.
  * @param {import('./setup-jobs.mjs').JobReader} reader
- * @returns {Promise<Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'unrecorded' }>>}
+ * @returns {Promise<Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'unrecorded' }>
+ *   | Extract<import('./lab-boot-consent.mjs').LabBootConsent, { kind: 'ask' }>>} `ask`: its files changed since that boot
  */
 async function reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce, reader) {
   const lab = await reviveLab(local, home, state, deps, deadline, announce, reader)
@@ -449,6 +468,8 @@ async function reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadlin
   const repo = state.app.path
   const live = liveLabBoot(home, repo, ctx.now())
   if (live) return rebootLab(local, home, live.task, deps, deadline, announce, reader)
+  const consent = labBootConsent(state, repo)
+  if (consent.kind === 'ask') return consent
   const source = await labSource(ctx, deps, runtime, repo)
   if (source.kind === 'blocked') return { kind: 'failed', result: { kind: 'error', reason: redactText(source.reason), fixes: [] } }
   const projectId = labProjectId(state, repo)

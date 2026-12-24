@@ -44,7 +44,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S1-04 [ref:troubleshooting] Default npm source with integrity checks. «`npm audit signatures`»
 - S1-05 [ref:troubleshooting] A git ref installs from GitHub source. «downloads that git ref's source from GitHub instead»
 - S1-06 [ref:troubleshooting] Server image matches the CLI; on mismatch run the remediation. «`ghcr.io/kovo-sh/kovo:sha-<7 hex>`» «`kovo up --pull --json`»
-- S1-07 [cli:stack-upgrade.mjs] On a git install, upgrading means re-running the installer. «To upgrade, re-run the installer from https://kovo.sh/llms-install.md»
+- S1-07 [cli:stack-upgrade.mjs] On a git install, upgrading means re-running the installer it came from. «re-run the installer this Kovo came from»
 - S1-08 [ref:troubleshooting] A failed install changes nothing and never switches source. «it never switches to the other source»
 - S1-09 [ref:troubleshooting] An npm `min-release-age`/`before` setting can hide a new release; tell the user. «If the error names an npm setting such as `min-release-age` or `before`»
 - S1-10 [core] If the installer fails, show the user its error. «If the installer fails, show the user its error»
@@ -133,7 +133,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-06 [core] Read the lab-file page before writing the lab file. «**Before writing the lab file, read** https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/lab-file.md»
 - S4-07 [core] Read the external-services page before pointing the app at any third-party service. «https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md»
 - S4-08 [ref:lab-file] Read the repo's own build files to write the lab file. «Read the repo's README, Dockerfile and existing compose files to write it.»
-- S4-22 [ref:lab-file] List every env var the app reads first; placeholders for vendors set to off, in one pass. «list every environment variable the app reads» «a made-up placeholder (such as `lab-placeholder`) for every variable of a vendor set to `off`»
+- S4-22 [ref:lab-file] List every env var the app reads first; leave those of vendors set to off unset, in one pass. «list every environment variable the app reads» «Give one a made-up placeholder (such as `lab-placeholder`) only when the app refuses to build or start without it.»
 - S4-09 [ref:lab-file] Relative paths are relative to `.kovo/`. «Relative paths in it are relative to `<repo>/.kovo/` (so the repo root is `..`).»
 - S4-10 [ref:lab-file] Seed with a one-shot service the app waits for; make it re-runnable. «`condition: service_completed_successfully`» «Make the seed safe to run again»
 - S4-11 [ref:lab-file] A seed that waits for the app carries the one-shot label. «`sh.kovo.one-shot: 'true'`»

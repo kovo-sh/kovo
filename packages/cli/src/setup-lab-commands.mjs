@@ -82,6 +82,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     if (result.kind === 'needs_human' || result.kind === 'vendor_choice')
       return emit('needs_human', result.reason, data, outcome.fixes)
     if (result.kind === 'lab_file_missing') return emit('lab_file_needed', outcome.reason, data, outcome.fixes)
+    if (result.kind === 'cancelled') return emit('ok', outcome.reason, data, outcome.fixes)
     if (result.kind === 'failed' || result.kind === 'error') {
       if (!flags.json)
         for (const entry of data.logs)
@@ -92,7 +93,10 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       result.hostPorts.kind === 'ports'
         ? result.hostPorts.ports.flatMap(p => (p.kind === 'forwarded' || p.kind === 'published' ? [p] : []))
         : []
-    const local = opened.length ? ` Open it on this computer at ${opened.map(p => p.url).join(', ')}.` : ''
+    const local = opened.length
+      ? ` Open it on this computer at ${opened.map(p => p.url).join(', ')} (signing in through the lab's own sign-in provider ` +
+        'does not work there: that provider answers only inside the lab).'
+      : ''
     const vendors = result.vendors.map(v => ` ${v.note}.`).join('')
     const routes = result.vendors.flatMap(v => v.routes)
     const routed = routes.length ? ` Routed inside the lab: ${routes.join(', ')}.` : ''

@@ -25,9 +25,10 @@
  *     retires ALONE (`llm.failure.isolated`), and so does a child dying on ANY other unexpected throw (a `TypeError`,
  *     an `AggregateError` of socket resets, ...: `worker.failed_isolated.unexpected`). Either way its report `summary`
  *     names every unwrapped cause (`describeFailure`: `AggregateError.errors[]` + `cause` chains) and the Root is woken;
- *     siblings keep going. Only a non-isolatable typed provider failure (a request-level status, a hard auth / quota
- *     dead pool: the same provider every session shares) or a dead worker sandbox (`sandbox_unavailable`, or a shell
- *     that died mid-run: `shell-health.ts`) fails the run closed through `failRun`.
+ *     siblings keep going. A child whose own shell stays dead through replacement containers while the run's other shells
+ *     are healthy also retires alone (`worker.failed_isolated.sandbox_dead`). Only a non-isolatable typed provider failure (a request-level status, a hard auth / quota
+ *     dead pool: the same provider every session shares) or a dead worker sandbox (`sandbox_unavailable`, or shells
+ *     dead run-wide: `shell-health.ts`) fails the run closed through `failRun`.
  *   - The run's peak live-agent count (the Root + running children) is recorded as `PEAK_CONCURRENCY_COUNTER`.
  *   - `drain()` awaits live children while the run runs; once the run signal is aborted (deadline timer, stop, failure)
  *     the unwind is bounded by the registered physical flush grace (`SWARM_DRAIN_FLUSH_GRACE_MS`): a child still
@@ -152,16 +153,18 @@ export function describeFailure(err: unknown): string {
 type ChildFailureDisposition =
   | { readonly kind: 'provider_outage'; readonly status: number }
   | { readonly kind: 'unexpected' }
+  | { readonly kind: 'isolated_sandbox' }
   | { readonly kind: 'fatal_provider' }
   | { readonly kind: 'fatal_sandbox' }
 
 /**
- * Typed fields only: a dead worker sandbox (never started, or died mid-run: `shell-health.ts`) and any non-isolatable
+ * Typed fields only: a dead run sandbox (never started, or shells dead run-wide: `shell-health.ts`) and any non-isolatable
  * typed provider leaf fail the run; every other child throw is isolated.
  */
 function childFailureDisposition(err: unknown): ChildFailureDisposition {
-  if (workerSandboxStartupFailureOf(err) !== null || sandboxDeadShellOf(err) !== null)
-    return { kind: 'fatal_sandbox' }
+  if (workerSandboxStartupFailureOf(err) !== null) return { kind: 'fatal_sandbox' }
+  const dead = sandboxDeadShellOf(err)
+  if (dead !== null) return { kind: dead.scope === 'run' ? 'fatal_sandbox' : 'isolated_sandbox' }
   const leaves = aggregateLeaves(err)
   const provider = leaves.filter(l => l instanceof ProviderFailureError)
   const statuses = provider.map(isolatableOutageStatus)
@@ -630,6 +633,10 @@ export class SwarmWorkerPool {
           o.counter('worker.failed_isolated.unexpected')
           if (err instanceof AggregateError)
             o.counter('worker.failed_isolated.aggregate_causes', failureCausesOf(err).length)
+          break
+        case 'isolated_sandbox':
+          w.status = 'failed_isolated'
+          o.counter('worker.failed_isolated.sandbox_dead')
           break
         case 'fatal_sandbox':
           o.counter('worker.failed.sandbox_dead')

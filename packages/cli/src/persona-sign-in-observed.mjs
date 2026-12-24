@@ -168,14 +168,24 @@ function errorResponseFix(r, again) {
   }]
 }
 
+/** The refused request that stopped the sign-in: the first needed one, which the server's message names. @param {SignInObservation} o */
+const stoppedBy = o => o.blockedRequests.find(blocked => blocked.needed)
+
+/** Kovo's own fault stopped the sign-in, not an origin the persona was added without. @param {SignInObservation} o */
+export const blockedByKovo = o => {
+  const stopped = stoppedBy(o)
+  return stopped !== undefined && stopped.refusedBy !== 'origin_limit'
+}
+
 /**
  * The concrete next step for a sign-in that failed at the observed step, or for the app's or identity provider's error
  * answer when there was one. `null`: the outcome's own remediation applies (the completion check is a refusal of the
  * credentials, which `rejected` already handles).
  * @param {SignInObservation} o @param {string[]} handles every persona that stopped this way @param {string} projectId
+ * @param {import('./install-update.mjs').InstallUpdate} update whether a newer Kovo exists, for a failure that is Kovo's
  * @returns {Fix[] | null}
  */
-export function signInObservationFix(o, handles, projectId) {
+export function signInObservationFix(o, handles, projectId, update) {
   // The password form was the wrong way in for an account of the provider, whatever the app answered it.
   if (o.providerControl !== null) {
     return removeEach(handles, projectId,
@@ -187,8 +197,7 @@ export function signInObservationFix(o, handles, projectId) {
   // The last error answer is the one the sign-in stopped on; it names its owner's fix at any step.
   const answer = o.errorResponses.at(-1)
   if (answer !== undefined) return errorResponseFix(answer, `kovo persona test ${handles.join(' ')} --project ${projectId}`)
-  // The first needed one is the cause the message names.
-  const stopped = o.blockedRequests.find(blocked => blocked.needed)
+  const stopped = stoppedBy(o)
   if (stopped?.refusedBy === 'origin_limit') {
     const at = stopped.url !== null && URL.canParse(stopped.url) ? new URL(stopped.url).origin : 'that origin'
     return removeEach(handles, projectId,
@@ -197,11 +206,14 @@ export function signInObservationFix(o, handles, projectId) {
         + `--origin ${at}`)
   }
   // Kovo's own proxy refused a request of the page, and the app answered no error: nothing in the persona can fix that.
-  if (stopped !== undefined) {
+  if (blockedByKovo(o)) {
+    const [next, command] = update.kind === 'current'
+      ? ['This Kovo is already the newest, so updating does not help:', null]
+      : ['Update Kovo and test again. Until it signs in,', 'kovo upgrade']
     return [{
-      text: 'Kovo itself refused what data.check.signIn.blockedRequests lists, so do not change --login-url or the secret: '
-        + 'update Kovo and test again. Until it signs in, add the account with --storage-state <file> or --kind cookie',
-      command: 'kovo upgrade',
+      text: 'Kovo itself refused what data.check.signIn.blockedRequests lists, so do not change --login-url or the secret. '
+        + `${next} add the account with --storage-state <file> or --kind cookie`,
+      command,
     }]
   }
   switch (o.step) {

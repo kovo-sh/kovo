@@ -258,9 +258,12 @@ export class RunActor {
    *  2. Aborts all supervised tasks & drains them via `TaskSupervisor` + `RunContext.drainAndDispose()`.
    *  3. Executes every registered disposer (vault RAM+disk eviction, OOB unsubscribe, lab stop, etc.).
    *  4. Settles actor into `terminalState` (default `'canceled'`).
+   * Without `options.timeoutMs` a deadline review holding the drain window keeps its own registered budget; an explicit
+   * `timeoutMs` is the caller's bound and cuts it there, also on a drain already in flight.
    */
   drainAndDispose(options: RunActorDisposeOptions = {}): Promise<RunDrainReport> {
     if (this.disposePromise) {
+      if (options.timeoutMs !== undefined) void this.context.drainAndDispose(options.timeoutMs)
       return this.disposePromise.then(report => ({ ...report, alreadyDisposed: true }))
     }
     this.draining = true
@@ -283,7 +286,10 @@ export class RunActor {
     this.supervisor.abortAll(abortError)
     this.context.abort(abortError)
 
-    const report = await this.context.drainAndDispose(options.timeoutMs)
+    const report = await this.context.drainAndDispose(
+      options.timeoutMs,
+      options.timeoutMs === undefined ? 'honor_hold_budget' : 'cut_at_timeout',
+    )
 
     if (!this.isTerminal && canTransition(this.currentState, terminalState)) {
       this.transition(terminalState, reason)

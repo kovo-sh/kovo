@@ -499,8 +499,9 @@ pages route the same way (`checkout.stripe.com`, `billing.stripe.com`), so a Che
 stays in Kovo's own folder, never in the repo; do not copy any certificate into the repo.
 
 Every lab service trusts that CA: Kovo mounts it read-only at `/etc/kovo/lab-ca.pem` and sets `NODE_EXTRA_CA_CERTS`
-to it, and sets `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` to `/etc/kovo/ca-bundle.pem` (the public
-roots plus the lab CA, so real hosts listed below keep working). That covers Node, Bun, Python (`requests`, `httpx`,
+to it, and sets `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` to `/etc/kovo/ca-bundle.pem` (the public roots plus the lab CA,
+so real hosts listed below keep working) and `SSL_CERT_DIR` to `/etc/kovo/certs` (the same certificates, one per file).
+It sets no `SSL_CERT_FILE`, which some apps read as a secret file. That covers Node, Bun, Python (`requests`, `httpx`,
 `ssl`), curl, Go, Ruby, PHP and .NET on Linux. Other stacks need one line in the lab file, never a change that turns
 TLS checks off:
 

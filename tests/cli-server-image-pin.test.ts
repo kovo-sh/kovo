@@ -276,7 +276,7 @@ test('kovo upgrade on a git install refuses and points at the installer, pulling
   const home = tempHome(t)
   stack.materializeStack(home)
   const docker = fakeDocker({ [REVISION]: CLI_COMMIT })
-  const { ctx, output } = context(EXACT, docker)
+  const { ctx, output } = context(EXACT, docker, { KOVO_OFFLINE: '1' })
   const code = await stack.cmdUpgrade(ctx, { dir: home, json: true })
   assert.equal(code, 1)
   const out = JSON.parse(output())
@@ -288,7 +288,7 @@ test('kovo upgrade on a git install refuses and points at the installer, pulling
   )
   assert.match(
     out.remediation[0].message,
-    /re-run the installer from https:\/\/kovo\.sh\/llms-install\.md/,
+    /re-run the installer this Kovo came from .*KOVO_INSTALL_REF=agent\/branch/,
   )
   assert.deepEqual(docker.calls, [], 'never pulls or restarts a different server alone')
 })

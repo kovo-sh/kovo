@@ -23,9 +23,11 @@
 //   fakes    transparent mode: for a vendor the lab fakes (`lab-vendors.mjs`), the gate resolves the vendor's API host
 //            names to itself and sends their TLS (by SNI, or a proxy CONNECT to 443) to the Emulate sidecar's HTTPS
 //            front, which serves a lab-CA certificate for the name (`lab-ca.mjs`). App services trust the lab CA: it is
-//            mounted read-only at /etc/kovo and named by NODE_EXTRA_CA_CERTS, plus SSL_CERT_FILE / REQUESTS_CA_BUNDLE /
-//            CURL_CA_BUNDLE on a bundle of public roots and the lab CA (those variables replace the system store, so
-//            listed real hosts keep working). The app keeps calling https://api.stripe.com; nothing of a faked host
+//            mounted read-only at /etc/kovo and named by NODE_EXTRA_CA_CERTS, plus REQUESTS_CA_BUNDLE / CURL_CA_BUNDLE on
+//            a bundle of public roots and the lab CA, and SSL_CERT_DIR on the same bundle as a certificate directory
+//            (`lab-ca-dir.mjs`; those variables can replace the system store, so listed real hosts keep working). Never a
+//            `<NAME>_FILE` variable: apps read those as Docker secrets. The app keeps calling https://api.stripe.com; nothing
+//            of a faked host
 //            leaves the lab.
 //            delivery: compose copies `configs` into a container through the engine API (no host path has to be shared
 //            with the engine, which a VM engine may not do), but refuses to copy into a `read_only: true` service. So a
@@ -38,6 +40,7 @@
 // names in that lab's browser contexts (`lab-vendor-routes.mjs`); every other name keeps Kovo's normal lookups.
 // Blocks never fail a boot: the boot result lists them (`blockedHosts`, one entry per host) and the agent decides.
 import { readFileSync } from 'node:fs'
+import { certDirNames } from './lab-ca-dir.mjs'
 import { LAB_EXT_ALIASES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { LAB_EXT_VOLUME } from './lab-ext-state.mjs'
 import { isPublicDnsShape, labDnsNames, labNetworkModeAllowed, locateLine } from './lab-compose-policy.mjs'
@@ -93,6 +96,7 @@ const GATE_FORWARDS = Object.freeze({ tls: { port: 443, upstreamPort: 443 }, htt
 const TRUST_DIR = '/etc/kovo'
 const CA_FILE = 'lab-ca.pem'
 const CA_BUNDLE_FILE = 'ca-bundle.pem'
+const CA_CERT_DIR = 'certs'
 const FAKE_TLS_FILE = 'fake-tls.json'
 const LAB_CA_PATH = `${TRUST_DIR}/${CA_FILE}`
 const LAB_CA_BUNDLE_PATH = `${TRUST_DIR}/${CA_BUNDLE_FILE}`
@@ -101,7 +105,7 @@ const FAKE_TLS_ENV = 'KOVO_COMPAT_TLS'
 export const FAKE_TLS_PORT = 9443
 const CA_ENV = Object.freeze({
   NODE_EXTRA_CA_CERTS: LAB_CA_PATH,
-  SSL_CERT_FILE: LAB_CA_BUNDLE_PATH,
+  SSL_CERT_DIR: `${TRUST_DIR}/${CA_CERT_DIR}`,
   REQUESTS_CA_BUNDLE: LAB_CA_BUNDLE_PATH,
   CURL_CA_BUNDLE: LAB_CA_BUNDLE_PATH,
 })
@@ -117,15 +121,26 @@ export const TRUST_SERVICE = 'kovo-trust'
 const TRUST_IN = '/kovo/in'
 const TRUST_OUT = '/kovo/out'
 const TRUST_COPY_ENV = 'KOVO_TRUST_COPY'
+/** The bundle to split into certificate directories: `{ from, names, dirs }`, one name per certificate in bundle order. */
+const TRUST_SPLIT_ENV = 'KOVO_TRUST_SPLIT'
 /** @param {string | null} sidecar */
 const trustVolume = sidecar => (sidecar === null ? TRUST_SERVICE : `${TRUST_SERVICE}-${sidecar}`)
-/** Copies each [from, to] pair (replacing a file an earlier boot left, which is read-only). No dollar sign. */
+/** Copies each [from, to] pair and splits the bundle (replacing what an earlier boot left, which is read-only). No dollar sign. */
 const TRUST_COPY_SCRIPT = [
   "const fs = process.getBuiltinModule('node:fs')",
   'for (const [from, to] of JSON.parse(process.env.' + TRUST_COPY_ENV + ')) {',
   '  fs.rmSync(to, { force: true })',
   '  fs.copyFileSync(from, to)',
   '  fs.chmodSync(to, 0o444)',
+  '}',
+  'const { from, names, dirs } = JSON.parse(process.env.' + TRUST_SPLIT_ENV + ')',
+  "const end = '-----END CERTIFICATE-----'",
+  "const certs = fs.readFileSync(from, 'utf8').split(end).slice(0, -1)",
+  "if (certs.length !== names.length) throw new Error('the trust bundle has ' + certs.length + ' certificates, not ' + names.length)",
+  'for (const dir of dirs) {',
+  '  fs.rmSync(dir, { recursive: true, force: true })',
+  '  fs.mkdirSync(dir)',
+  "  certs.forEach((cert, i) => fs.writeFileSync(dir + '/' + names[i], cert.trim() + '\\n' + end + '\\n', { mode: 0o444 }))",
   '}',
 ].join('\n')
 /** Lets the gate (non-root, no capabilities) listen on ports below 1024 inside its own network namespace. */
@@ -486,6 +501,11 @@ function trustDelivery(transparent, out) {
   const configs = new Map(files.flatMap(v => v.entries).map(e => [e.config, e]))
   const source = config => `${TRUST_IN}/${config}`
   const copies = files.flatMap(v => v.entries.map(e => [source(e.config), `${TRUST_OUT}/${v.volume}/${e.file}`]))
+  const split = {
+    from: source(CA_BUNDLE_CONFIG),
+    names: certDirNames(transparent.bundlePem),
+    dirs: files.map(v => `${TRUST_OUT}/${v.volume}/${CA_CERT_DIR}`),
+  }
   out[TRUST_SERVICE] = {
     image: GATE_IMAGE,
     network_mode: 'none',
@@ -494,7 +514,7 @@ function trustDelivery(transparent, out) {
     configs: [...configs.keys()].map(config => ({ source: config, target: source(config) })),
     volumes: files.map(v => ({ type: 'volume', source: v.volume, target: `${TRUST_OUT}/${v.volume}` })),
     entrypoint: ['node', '-e', literal(TRUST_COPY_SCRIPT)],
-    environment: { [TRUST_COPY_ENV]: literal(JSON.stringify(copies)) },
+    environment: { [TRUST_COPY_ENV]: literal(JSON.stringify(copies)), [TRUST_SPLIT_ENV]: literal(JSON.stringify(split)) },
   }
   return {
     configs: Object.fromEntries([...configs.values()].map(e => [e.config, { content: literal(e.content) }])),

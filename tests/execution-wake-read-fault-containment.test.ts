@@ -176,6 +176,6 @@ test('the wake after a stop aborts the run task with the reason carrying the dra
   let expired = false
   reason.drainWindow.hold(() => {
     expired = true
-  })
+  }, 1_000)
   assert.equal(expired, true, 'it is the window of the disposed run: later work ends at once')
 })

@@ -72,6 +72,9 @@ export const TIER2_JUDGED_WALL_DEFAULTS = {
   minMs: 180_000, wallFraction: 0.35, perLeadMs: 120_000, closeGraceMs: 15_000,
 } as const
 export const TIER2_JUDGED_WALL_HARD_CEILINGS = { maxWallMs: 1_800_000 } as const
+/** How long a run drain waits for a deadline review (its wall ceiling + close grace); the review's own wall ends it sooner. */
+export const TIER2_JUDGED_DRAIN_HOLD_MS =
+  TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs + TIER2_JUDGED_WALL_DEFAULTS.closeGraceMs
 export function resolveTier2JudgedWallMs(maxDurationMs: number, caseCount: number): number {
   const { minMs, wallFraction, perLeadMs } = TIER2_JUDGED_WALL_DEFAULTS
   const runWallMs = Number.isNaN(maxDurationMs) ? 0 : Math.max(0, Math.floor(maxDurationMs)) // +Infinity: the ceiling

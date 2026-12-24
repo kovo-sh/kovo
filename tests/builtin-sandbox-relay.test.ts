@@ -325,8 +325,10 @@ test('seam workspace: each sticky lease gets the shim PATH + a fresh token; rele
   })
   const ws = await sandbox.openWorkspace('w1', new AbortController().signal)
   scratch = ws.scratchDir
-  await assert.rejects(ws.sandbox.execBash({ command: 'true' }), /container died/)
+  // The first container dies under the command: it runs again, once, in the replacement.
   await ws.sandbox.execBash({ command: 'true', env: { KOVO_SCRATCH: '/kovo-scratch' } })
+  assert.equal(envs.length, 2)
+  assert.equal(c.counts['workspace.shell_replaced'], 1)
   assert.equal(envs[0]?.PATH?.startsWith(`/kovo-scratch/${RELAY_DIRNAME}/bin:`), true)
   assert.equal(envs[1]?.KOVO_SCRATCH, '/kovo-scratch')
   assert.equal(envs[1]?.PATH, envs[0]?.PATH)

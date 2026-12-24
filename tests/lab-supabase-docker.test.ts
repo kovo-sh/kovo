@@ -190,15 +190,20 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
       deadline: Date.now() + 30_000,
       ...probe,
     })
-  /** One request from the app's container, to the gateway unless `path` is a whole URL. Follows no redirect. */
-  const ask = async (path: string, init: object = {}) => {
+  /**
+   * One request from the app's container, to the gateway unless `path` is a whole URL. Follows no redirect. `openssl`:
+   * trusting only what OpenSSL finds by itself (as Python and Ruby do), not Node's own CA variable.
+   */
+  const ask = async (path: string, init: object = {}, trust: 'node' | 'openssl' = 'node') => {
     const script =
       "let raw='';process.stdin.on('data',d=>raw+=d).on('end',async()=>{const{url,init}=JSON.parse(raw);" +
       "const r=await fetch(url,{redirect:'manual',...init});" +
       'console.log(JSON.stringify({status:r.status,headers:[...r.headers],body:await r.text()}))})'
     const url = new URL(path, supabase.url).href
     const input = Buffer.from(JSON.stringify({ url, init }))
-    const res = await run(['exec', '-i', kovoId, 'node', '-e', script], { input })
+    const own = trust === 'openssl' ? ['--env', 'NODE_EXTRA_CA_CERTS='] : []
+    const flags = trust === 'openssl' ? ['--use-openssl-ca'] : []
+    const res = await run(['exec', '-i', ...own, kovoId, 'node', ...flags, '-e', script], { input })
     assert.equal(res.code, 0, res.stderr)
     return JSON.parse(res.stdout) as { status: number; headers: [string, string][]; body: string }
   }
@@ -440,6 +445,8 @@ test(
     const page = await ask(github.href)
     assert.equal(page.status, 200)
     assert.match(page.body, /grace/)
+    // Supabase Auth (Go) reaches the faked host below; an OpenSSL client trusts the lab CA through SSL_CERT_DIR too.
+    assert.equal((await ask(github.href, {}, 'openssl')).status, 200)
     // The button of the fake's page, as a browser posts it.
     const picked = await ask('https://github.com/login/oauth/callback', {
       method: 'POST',

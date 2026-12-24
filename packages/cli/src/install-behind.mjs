@@ -10,7 +10,7 @@ const SHOWN_MARKER = '.install-behind-shown'
  * The installer line that updates a git-ref install, for this OS. `ref` passed the install.json ref check (no quoting).
  * @param {{ platform: string }} ctx @param {string} ref
  */
-function reinstallCommand(ctx, ref) {
+export function reinstallCommand(ctx, ref) {
   const base = `https://raw.githubusercontent.com/kovo-sh/kovo/${ref}/install`
   return ctx.platform === 'win32'
     ? `$env:KOVO_INSTALL_NO_SETUP='1'; $env:KOVO_INSTALL_REF='${ref}'; irm ${base}/install.ps1 | iex`

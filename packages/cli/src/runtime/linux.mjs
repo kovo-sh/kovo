@@ -48,7 +48,7 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  * @typedef {Ready | { kind: 'missing', plan: string } | { kind: 'blocked', reason: string, remediation: Remediation[] }}
  *   DetectResult
  * @typedef {Ready
- *   | { kind: 'needs_human', reason: string, action: string, resumeCommand: string,
+ *   | { kind: 'needs_human', reason: string, action: string, resumeCommand: string, later: Remediation[],
  *     script: { changes: { change: string, undo: string }[] } }
  *   | { kind: 'restart_required', resumeCommand: string }
  *   | { kind: 'blocked', reason: string, remediation: Remediation[] }} InstallResult
