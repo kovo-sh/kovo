@@ -298,9 +298,7 @@ export async function installFormLoginRouteGuard(
         return
       }
       // Judged last: what ends a step while the checks above run ends it for this write too.
-      const judged = exact
-        ? await judgeExact(route.request(), route.fulfill !== undefined)
-        : null
+      const judged = exact ? await judgeExact(route.request(), route.fulfill !== undefined) : null
       if (judged?.kind === 'refuse') {
         // Said once per method and origin: a refused long-polling fallback retries for as long as the page is open.
         const refused = `${method} ${origin}`

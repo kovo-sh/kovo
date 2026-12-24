@@ -28,8 +28,9 @@ export interface HostFetchAnswer {
 /** Rejects when there is no whole answer within the sign-in's step timeout. */
 export type SignInHostFetch = (request: HostSentRequest) => Promise<HostFetchAnswer>
 
-/** They describe the bytes on the wire, which Playwright decoded. */
-const WIRE_FRAMING = new Set([...CONNECTION_SPECIFIC, 'content-encoding', 'content-length'])
+/** Whether it describes the bytes on the wire (RFC 9110 §8.4, §8.6), which Playwright decoded. */
+const isWireFraming = (lower: string): boolean =>
+  CONNECTION_SPECIFIC.has(lower) || lower === 'content-encoding' || lower === 'content-length'
 
 function answerHeaders(
   lines: readonly { readonly name: string; readonly value: string }[],
@@ -40,7 +41,7 @@ function answerHeaders(
   for (const { name, value } of lines) {
     const lower = name.toLowerCase()
     if (lower === 'set-cookie') setCookie.push(value)
-    else if (!WIRE_FRAMING.has(lower)) {
+    else if (!isWireFraming(lower)) {
       const before = joined.get(lower)
       joined.set(lower, before === undefined ? value : `${before}, ${value}`)
     }

@@ -27,7 +27,9 @@ async function tunnel(server: string, credentials: Credentials, authority: strin
   const status = Number(got.split(' ')[1])
   got = ''
   if (status === 200)
-    socket.write(`POST /write HTTP/1.1\r\nHost: ${authority}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`)
+    socket.write(
+      `POST /write HTTP/1.1\r\nHost: ${authority}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`,
+    )
   await closed
   return { status, inside: got.split('\r\n')[0] }
 }
@@ -46,10 +48,7 @@ async function signInProxy(t: TestContext, resolved?: string[]) {
   const origin = resolved ? `http://app-a-web:${port}` : app.origin
   const asked: string[] = []
   const policy = formPolicy({ origin, allowLocalLab: true })
-  const proxy = await authProxy(
-    policy,
-    async host => (asked.push(host), resolved ?? ['127.0.0.1']),
-  )
+  const proxy = await authProxy(policy, async host => (asked.push(host), resolved ?? ['127.0.0.1']))
   t.after(() => proxy.close())
   return { app, asked, origin, policy, proxy, authority: new URL(origin).host }
 }

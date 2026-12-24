@@ -227,7 +227,10 @@ describe('a form login in a page that writes in the background', () => {
       keep('visit', '1')
       assert.deepEqual(await route(login), ['abort:aborted'])
     })
-    assert.match(reason() ?? '', /^Kovo blocked a request .*\/login: an earlier response had already/)
+    assert.match(
+      reason() ?? '',
+      /^Kovo blocked a request .*\/login: an earlier response had already/,
+    )
   })
 
   test('a write the host cannot get an answer to fails for the page, and ends nothing', async t => {
