@@ -107,7 +107,8 @@ function routeRowOf(load: SourceLoader, raw: string): SourceRouteRow | string {
   if (route === null || at === '') return 'not METHOD /path file:line [guard]'
   const space = route.indexOf(' ')
   const verb = route.slice(0, space)
-  if (!METHODS.includes(verb)) return `'${method}' is not one HTTP method (write one row per method)`
+  if (!METHODS.includes(verb))
+    return `'${method}' is not one HTTP method (write one row per method)`
   const read = anchorPacketOf(load, at)
   if (read.kind === 'refused') return read.reason
   return {

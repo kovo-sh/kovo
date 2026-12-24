@@ -294,7 +294,13 @@ describe('(e) browser coverage leads', () => {
       llm: scripted(() => 'unused'),
       kernel: { postSourceLead: () => {} },
     })
-    const sink = { rt, board, workerId: 'host', area: WHOLE_TARGET_LEASE_AREA, sources: new SourceRouteSink() }
+    const sink = {
+      rt,
+      board,
+      workerId: 'host',
+      area: WHOLE_TARGET_LEASE_AREA,
+      sources: new SourceRouteSink(),
+    }
     const { ledger, round, dir } = harness(a => postWireFactLead(sink, a))
     const wireIndexFile = join(dir, 'wire-index.jsonl')
     const frame = { method: 'GET', url: `${TARGET}/api/exports/3`, persona: 'alice', status: 200 }

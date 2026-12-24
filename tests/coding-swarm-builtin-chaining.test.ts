@@ -227,7 +227,13 @@ describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
     const description = CODING_SWARM_TOOLS.find(t => t.function.name === 'bash')!.function
       .description
     assert.equal(description.split('\n').filter(line => line === `  ${KOVO_BOARD_USAGE}`).length, 1)
-    const r = runKovoBoardCommand(new SwarmBoard(() => undefined), 'w1', ['list'], undefined, new SourceRouteSink())
+    const r = runKovoBoardCommand(
+      new SwarmBoard(() => undefined),
+      'w1',
+      ['list'],
+      undefined,
+      new SourceRouteSink(),
+    )
     assert.deepEqual(r, { exitCode: 2, text: `usage: ${KOVO_BOARD_USAGE}` })
   })
 
@@ -240,6 +246,10 @@ describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
       ['fact', 'b'],
       ['lead', 'orders', 'c'],
     ])
-      assert.equal(runKovoBoardCommand(board, 'w1', argv, undefined, new SourceRouteSink()).exitCode, 0, argv.join(' '))
+      assert.equal(
+        runKovoBoardCommand(board, 'w1', argv, undefined, new SourceRouteSink()).exitCode,
+        0,
+        argv.join(' '),
+      )
   })
 })

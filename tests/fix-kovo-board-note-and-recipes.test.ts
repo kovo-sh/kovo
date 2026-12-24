@@ -26,7 +26,10 @@ describe('kovo-board verbs match the rendered board 1:1', () => {
     )
     assert.equal(withArea.exitCode, 0, withArea.text)
     assert.match(withArea.text, /^posted note #1 /)
-    assert.equal(runKovoBoardCommand(b, 'w13', ['note'], 'from stdin\n', new SourceRouteSink()).exitCode, 0)
+    assert.equal(
+      runKovoBoardCommand(b, 'w13', ['note'], 'from stdin\n', new SourceRouteSink()).exitCode,
+      0,
+    )
     assert.equal(
       runKovoBoardCommand(b, 'w13', ['note'], undefined, new SourceRouteSink()).exitCode,
       2,
@@ -45,7 +48,11 @@ describe('kovo-board verbs match the rendered board 1:1', () => {
       ['note', 'y'],
       ['lead', 'orders', 'z'],
     ])
-      assert.equal(runKovoBoardCommand(b, 'w1', argv, undefined, new SourceRouteSink()).exitCode, 0, argv.join(' '))
+      assert.equal(
+        runKovoBoardCommand(b, 'w1', argv, undefined, new SourceRouteSink()).exitCode,
+        0,
+        argv.join(' '),
+      )
     const verbs = b.readDeltaSince(0).events.map(e => renderSwarmBoardEvent(e).split(' ')[1]!)
     assert.deepEqual(verbs, ['fact', 'note', 'lead'])
     const usage = runKovoBoardCommand(b, 'w1', ['list'], undefined, new SourceRouteSink())

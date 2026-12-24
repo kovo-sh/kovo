@@ -110,7 +110,10 @@ export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
   const { rt, board, workerId, area, sources } = sink
   const text = renderWireAnomaly(a)
   const anchor = { route: leadRouteOf(`${a.method} ${a.pathTemplate}`), oracle: null }
-  const targetArea = a.kind === 'unexplored_template' ? ROOT_ONLY_LEAD_AREA : (sources.areaOfRoute(anchor.route) ?? area)
+  const targetArea =
+    a.kind === 'unexplored_template'
+      ? ROOT_ONLY_LEAD_AREA
+      : (sources.areaOfRoute(anchor.route) ?? area)
   if (board.postLead(workerId, targetArea, text, anchor).kind === 'duplicate') return
   rt.kernel.postSourceLead({
     workerId,

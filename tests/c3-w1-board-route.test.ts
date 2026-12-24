@@ -224,7 +224,8 @@ describe('kovo-board lead --at', () => {
 
   it('clips the window at both ends of the file', t => {
     const h = harness(t)
-    for (const line of [1, 60]) assert.equal(h.run(['lead', '--at', `${VIEW}:${line}`, 'x']).exitCode, 0)
+    for (const line of [1, 60])
+      assert.equal(h.run(['lead', '--at', `${VIEW}:${line}`, 'x']).exitCode, 0)
     const spans = [1, 2].map(seq => h.sourceRoutes.leadPacket(seq))
     assert.deepEqual(
       spans.map(p => [p?.startLine, p?.endLine]),
@@ -282,7 +283,10 @@ describe('kovo-board fact --prelude', () => {
     const prelude = () => readFileSync(join(h.hostDir, APP_PRELUDE_FILE), 'utf8')
     const first = h.run(['fact', '--prelude', 'CSRF token in meta[name=csrf]'])
     assert.equal(first.exitCode, 0)
-    assert.match(first.text, /^posted fact #1 .*froze it into \/kovo-shared\/app-prelude\.md \(sha256=/)
+    assert.match(
+      first.text,
+      /^posted fact #1 .*froze it into \/kovo-shared\/app-prelude\.md \(sha256=/,
+    )
     assert.ok(prelude().endsWith('CSRF token in meta[name=csrf]'))
     const frozen = prelude()
     const later = h.run(['fact', '--prelude', '-'], 'JWT in X-Auth')
@@ -327,7 +331,11 @@ describe('production wiring', () => {
         return {
           text: '',
           toolCalls: [
-            { id: `c${turn}`, type: 'function', function: { name, arguments: JSON.stringify(args) } },
+            {
+              id: `c${turn}`,
+              type: 'function',
+              function: { name, arguments: JSON.stringify(args) },
+            },
           ],
           finishReason: 'tool_calls',
           usage: { inputTokens: 20, cachedInputTokens: 0, outputTokens: 5, costUsd: 0.001 },

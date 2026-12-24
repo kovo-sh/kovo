@@ -58,7 +58,8 @@ export function runKovoBoardCommand(
       text: `posted note #${seq} (Root-only; kovo-board fact <text...> shares a fact with every sibling worker)`,
     }
   }
-  if (kind === 'lead' && rest.length >= 1) return postBoardLead(board, workerId, rest, stdin, sources)
+  if (kind === 'lead' && rest.length >= 1)
+    return postBoardLead(board, workerId, rest, stdin, sources)
   return boardUsageError(`usage: ${KOVO_BOARD_USAGE}`)
 }
 
@@ -149,7 +150,9 @@ function registerSourceRoutes(
   const r = sources.registerRoutes(workerId, batch)
   if (r.kind === 'refused')
     return boardUsageError(
-      ['kovo-board route: nothing was registered (fix and resend the batch)', ...r.reasons].join('\n'),
+      ['kovo-board route: nothing was registered (fix and resend the batch)', ...r.reasons].join(
+        '\n',
+      ),
     )
   const known = r.known === 0 ? '' : `, ${r.known} already registered`
   return {
