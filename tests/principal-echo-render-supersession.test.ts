@@ -202,6 +202,8 @@ type Corpus = {
 const CASES = [
   'r305-gap2a-render-supersession-7323f09b0b6b-fp',
   'r305-gap2a-setcookie-rotation-fp',
+  'r305-gap2a-credential-free-lossy-request-4692fec7394d-fp',
+  'r305-review-b290722ecd-contradicted-lossy-request-fp',
 ] as const
 const verdictOf = (r: CausalProofFacadeResult): string => {
   if (r.ok) return 'confirmed'

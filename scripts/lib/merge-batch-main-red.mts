@@ -533,6 +533,7 @@ export function createMainRedClassifier(opts: {
 }) {
   const checksOnBase = createBaseCheckClassifier(opts)
   const memo = new Map<string, Map<string, BaseTally>>() // baseSha -> test file -> base fails / runs
+  const redChecks = new Map<string, Set<string>>() // baseSha -> gate checks a MAIN_RED verdict found red on it
   const short = (sha: string) => sha.slice(0, 8)
   const confirmedRun = (t: BaseTally) => t.confirmed
   /** Kernel: any reproduction. Else N/N on base with no open FLAKY record (`open`: openFor). */
@@ -634,10 +635,17 @@ export function createMainRedClassifier(opts: {
     const files = failingTestFilesFromGateLog(log)
     const t = files.length ? await classifyTests(req, log, files) : null
     const phases = failedGatePhases(log)
-    return withBaseChecks(
-      t,
-      phases.length ? await checksOnBase(req.baseSha, phases) : { kind: 'none' },
-    )
+    const c: BaseCheckVerdict = phases.length
+      ? await checksOnBase(req.baseSha, phases)
+      : { kind: 'none' }
+    const v = withBaseChecks(t, c)
+    // A check-only MAIN_RED names no test: remember its red checks so redOn's lock names them (else nothing locks).
+    if (v.mainRed && c.kind === 'red') {
+      const seen = redChecks.get(req.baseSha) ?? new Set<string>()
+      for (const p of c.red) seen.add(p)
+      redChecks.set(req.baseSha, seen)
+    }
+    return v
   }
   /**
    * Fold the base check verdict into the test verdict `t` (null: no failing test file). A check passing on base is
@@ -762,8 +770,9 @@ export function createMainRedClassifier(opts: {
    * Tests confirmed red on `baseSha` this run (the MAIN_RED lock's tests): N/N with no open FLAKY record (re-read
    * now, so a FLAKY row this run ledgered counts), kernel: any. An unreadable ledger confirms nothing: no lock.
    */
-  const redOn = (baseSha: string): string[] => {
+  const redOn = (baseSha: string): RedOnBase => {
     const known = memo.get(baseSha) ?? new Map<string, BaseTally>()
+    const checks = [...(redChecks.get(baseSha) ?? [])].sort()
     let open: ReadonlySet<string>
     try {
       open = openFor([...known.keys()], known, short(baseSha))
@@ -771,14 +780,41 @@ export function createMainRedClassifier(opts: {
       opts.say(
         `merge-batch: MAIN_RED lock not written: flaky ledger unreadable (${(err as Error).message})`,
       )
-      return []
+      return { tests: [], checks: [] }
     }
-    return [...known]
+    const tests = [...known]
       .filter(([f, t]) => isRed(f, t, open))
       .map(([f]) => f)
       .sort()
+    return { tests, checks }
   }
   return { classify, redOn }
+}
+
+/** What is red on one base this run: confirmed red test files and gate checks a MAIN_RED verdict found red there. */
+export interface RedOnBase {
+  readonly tests: readonly string[]
+  readonly checks: readonly string[]
+}
+
+/**
+ * merge-batch's post-run lock step: red tests or red gate checks on the CURRENT base (no green landing since) lock
+ * main (checks are named in `failed_jobs`), so a check-only MAIN_RED stops the drain instead of re-gating forever.
+ */
+export function lockRedBase(
+  red: RedOnBase,
+  req: {
+    readonly lockFile: string
+    readonly base: string
+    readonly baseSha: string
+    readonly at: string
+    readonly dryRun: boolean
+  },
+): void {
+  if (!red.tests.length && !red.checks.length) return
+  const checks = red.checks.length ? ` checks=${red.checks.join(' | ')}` : ''
+  process.stderr.write(`MAIN_RED base=${req.baseSha} tests=${red.tests.join(',')}${checks}\n`)
+  if (!req.dryRun) writeMainRedLock(req.lockFile, { ...req, tests: red.tests, checks: red.checks })
 }
 
 /**
@@ -795,12 +831,18 @@ export function writeMainRedLock(
     readonly base: string
     readonly baseSha: string
     readonly tests: readonly string[]
+    readonly checks: readonly string[]
     readonly at: string
   },
 ): void {
-  const reason = `merge-batch MAIN_RED: ${req.tests.length} gate-failing test(s) also fail on ${req.base}@${req.baseSha.slice(0, 8)}`
+  const what = [
+    ...(req.tests.length ? [`${req.tests.length} gate-failing test(s)`] : []),
+    ...(req.checks.length ? [`${req.checks.length} gate check(s)`] : []),
+  ].join(' and ')
+  const reason = `merge-batch MAIN_RED: ${what} also fail on ${req.base}@${req.baseSha.slice(0, 8)}`
   const head = `locked_at=${req.at}\nbase=${req.base}\nsha=${req.baseSha}\nreason=${reason}\nsource=${MAIN_RED_LOCK_SOURCE}\n`
-  const body = head + redLockFields({ failedJobs: [], failedTests: [...req.tests], error: '' })
+  const body =
+    head + redLockFields({ failedJobs: [...req.checks], failedTests: [...req.tests], error: '' })
   const r = stampRedLock(lockFile, body, 'refresh-own')
   if (r.outcome === 'kept') keptForeignLock(lockFile, r.lock.source)
 }

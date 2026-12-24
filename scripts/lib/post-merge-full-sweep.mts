@@ -680,6 +680,7 @@ async function sweepOnce(
           base,
           sha,
           tests: red.tests,
+          checks: [],
           heads: () => baseHeads(repo, base),
           say,
         })

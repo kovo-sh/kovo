@@ -30,6 +30,7 @@ import {
   corpusTenancyInput,
   type PinnedCorpusCase,
 } from '../../tests/helpers/ep-corpus-tenancy-input.ts'
+import { withSinkCustody } from '../../tests/helpers/browser-sink-custody.ts'
 import {
   FRONTIER,
   OWNER,
@@ -91,6 +92,14 @@ function isBrowserExecMessage(request: unknown): boolean {
     return false
   const execution = request.sinkCustody.execution
   return isRec(execution) && execution.kind === 'cross_origin_message'
+}
+
+/** An app-frame (non-message) `browser_exec` request whose boundary control is the peer's own denial. */
+function isBrowserExecPeerDenied(request: unknown): boolean {
+  if (!isRec(request) || request.family !== 'browser_exec' || isBrowserExecMessage(request))
+    return false
+  const control = isRec(request.boundary) ? request.boundary.control : null
+  return isRec(control) && control.kind === 'peer_denied'
 }
 
 /** A recorded causal request: the facade's own `family` discriminant plus the sealed `ledger`. */
@@ -282,6 +291,12 @@ export interface CorpusSeeds {
   readonly sqlContainment: FuzzFixture[]
   /** Every confirming TP Mode-2 `browser_exec` (`cross_origin_message`) sealer pin, as a causal capsule. */
   readonly browserExecMessage: FuzzFixture[]
+  /**
+   * Every confirming TP app-frame `browser_exec` sealer pin whose control is a `peer_denied` denial (sink custody
+   * attached as the corpus suites replay it, `withSinkCustody`), as a causal capsule: Family AN's seeds (the H1
+   * principal-echo forgery-plane custody of the peer's re-armed token).
+   */
+  readonly browserExecPeerDenied: FuzzFixture[]
 }
 
 /**
@@ -320,6 +335,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const ownerDemotion: FuzzFixture[] = []
   const sqlContainment: FuzzFixture[] = []
   const browserExecMessage: FuzzFixture[] = []
+  const browserExecPeerDenied: FuzzFixture[] = []
   for (const file of readdirSync(dir)
     .filter(f => f.endsWith('.json'))
     .sort()) {
@@ -357,6 +373,13 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       if (message) browserExecMessage.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
       if (lifecycleFamily) lifecycle.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
     }
+    for (const pin of pins) {
+      if (pin.side !== 'tp' || !isBrowserExecPeerDenied(pin.request)) continue
+      const snapshot = confirmedCapsuleOf(withSinkCustody(pin.request))
+      if (snapshot === null) continue
+      const fixture = `${CORPUS_REL}/${file}#${pin.id}`
+      browserExecPeerDenied.push({ fixture, subject: { kind: 'kis', snapshot } })
+    }
   }
   return {
     causal,
@@ -368,6 +391,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     ownerDemotion,
     sqlContainment,
     browserExecMessage,
+    browserExecPeerDenied,
   }
 }
 

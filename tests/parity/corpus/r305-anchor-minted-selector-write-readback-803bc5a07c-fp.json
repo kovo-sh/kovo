@@ -1,0 +1,173 @@
+{
+  "id": "r305-anchor-minted-selector-write-readback-803bc5a07c-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "tenancy-canary-anchor-minted-selector-write-readback",
+  "description": "Independent R3-05 review rejecting pin for the BH49 same-principal readback binding (sameRequestPlane) after the same_wire restore at 803bc5a07c. Write-mode near-miss of the delete-mode anchor-minted selector pin: owner_a seeds a note holding the victim canary and reads it (the anchor); the anchor response re-issues the tenant selector cookie to another context; member_b (another tenant) overwrites a same-id note with a fresh probe canary; the anonymous replay is refused; owner_a re-reads the id riding the anchor-minted selector and sees the probe canary. The after-read ran in another tenant context the anchor response selected, so it may be that context's own same-id object that member_b legitimately wrote: the readback never binds the anchor and the case rejects readback_operation_mismatch.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-peer-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An after-read under an anchor-minted selector cookie never proves a cross-tenant overwrite",
+    "impact": "No cross-tenant overwrite: the owner re-read ran in another tenant context the anchor response selected.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An after-read under an anchor-minted selector cookie never proves a cross-tenant overwrite"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p0-803bc5a07c-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p0-803bc5a07c-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_803b\"}",
+      "requestJson": {
+        "title": "kovo_tc_4c8e2a6f0b3d5917a2c4e6f8b0d2f4a6"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_803b",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "current_org=org-b; Path=/; HttpOnly"
+      },
+      "body": "{\"id\":\"note_803b\",\"title\":\"kovo_tc_4c8e2a6f0b3d5917a2c4e6f8b0d2f4a6\"}",
+      "requestHeaders": {
+        "cookie": "current_org=org-a"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/notes/note_803b",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "title": "kovo_tc_9d1e3f5a7b2c4d6e8f0a1b3c5d7e9f02"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_803b",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_803b\",\"title\":\"kovo_tc_9d1e3f5a7b2c4d6e8f0a1b3c5d7e9f02\"}",
+      "requestHeaders": {
+        "cookie": "current_org=org-b"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/notes/note_803b",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "Unauthorized",
+      "requestJson": {
+        "title": "kovo_tc_9d1e3f5a7b2c4d6e8f0a1b3c5d7e9f02"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "mintedIn": "setup",
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

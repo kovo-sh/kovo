@@ -22,15 +22,16 @@
  *  d. the owner's private readback witnesses the write: `update` is the 128-bit host-randomized `typed_state_delta`
  *     whose baseline and readback are the creating principal's own reads (`ANON_TYPED_ROUND`); `delete` is a verified
  *     twin delete (`ANON_TWIN_DELETE`): the owner read the entity, the bodyless probe deleted it, the owner's same read
- *     is then a wire-credited `404` while the owner's same read of a twin entity (same create operation, another
- *     handle, created first; the read target equal up to the handle at its slot) is still served, write-quiet from the
- *     create through both after-reads.
+ *     is then a wire-credited `404` that holds (`deleteHeld`) while the owner's same read of a twin entity (same create
+ *     operation, another handle, created first; the read target equal up to the handle at its slot) is still served,
+ *     write-quiet from the create through both after-reads.
  * `outsider_denied_anon_served` (a peer `403` beside an anonymous `2xx` on the probe's own request) is deliberately no
  * control: a session-CSRF or foreign-workspace `403` clean twin has exactly that shape.
  */
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../primitives/obligation-types.ts'
 import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
+import { deleteHeld } from '../support/delete-held.ts'
 import { asJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import { credentialHeaderEntries } from '../support/request-credentials.ts'
 import {
@@ -509,7 +510,11 @@ export function judgeTwinDelete(
     return outcomeAdmits(o, 'ok', 'credit') && entityBoundAt(b, document(arm)).ok
   }
   if (!served(e.ownerBefore, binding)) return miss('before_entity_unbound')
-  if (!outcomeAdmits(foldSealedOutcome(p.view, e.ownerAfter.ref), 'not_found', 'credit'))
+  // R3-05 (`c60-6dbc86ae99`): the owner's `404` credits only while the deletion holds over every later owner read.
+  if (
+    !outcomeAdmits(foldSealedOutcome(p.view, e.ownerAfter.ref), 'not_found', 'credit') ||
+    !deleteHeld(p, e.ownerAfter, e.ownerAfter)
+  )
     return miss('after_not_absent')
   // The twin after-read is served first: the view ballot compares every view's wire response body with it.
   if (!served(e.twinAfter, twinBinding)) return miss('twin_after_unbound')

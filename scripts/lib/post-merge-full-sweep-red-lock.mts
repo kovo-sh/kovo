@@ -16,6 +16,8 @@ export function stampSweptRedLock(o: {
   readonly base: string
   readonly sha: string
   readonly tests: readonly string[]
+  /** Red gate checks (merge-batch-main-red.mts `writeMainRedLock`); the sweep stamps tests only. */
+  readonly checks: readonly string[]
   /** The base's current heads (post-merge-full-sweep.mts `baseHeads`); a throw is a read fault. */
   readonly heads: () => readonly string[]
   readonly say: (line: string) => void
@@ -36,6 +38,6 @@ export function stampSweptRedLock(o: {
     return { kind: 'not_locked', reason: 'base_moved', heads }
   }
   const at = new Date().toISOString()
-  writeMainRedLock(o.lockFile, { base: o.base, baseSha: o.sha, tests: o.tests, at })
+  writeMainRedLock(o.lockFile, { base: o.base, baseSha: o.sha, tests: o.tests, checks: o.checks, at })
   return { kind: 'locked', file: o.lockFile }
 }

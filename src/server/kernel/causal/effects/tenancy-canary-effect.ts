@@ -65,6 +65,7 @@ import {
   type TenantHierarchyAttestation,
 } from '../../support/tenant-boundary-relation.ts'
 import { exchangeRefusal } from '../../support/canonical-refusal.ts'
+import { deleteHeld } from '../../support/delete-held.ts'
 import { normStr } from '../../support/tenant-identity.ts'
 import {
   exchangeIsPostRedirectGet,
@@ -737,7 +738,8 @@ const postRedirectGet = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
 
 /**
  * `delete`: principal_a's probe landed (served, or a same-origin Post-Redirect-Get bounce) and principal_b's identical
- * whole readback of the live anchor is a wire `404` / `410` that never shows the seed. The quiet grant window over
+ * whole readback of the live anchor is a wire `404` / `410` that never shows the seed and holds (`deleteHeld`: every
+ * later sealed owner read of it is gone too). The quiet grant window over
  * `[anchor, readback]` already vetoes every other unrefused write (an owner self-delete, a cascade, a second actor).
  */
 function deleteMiss(
@@ -749,7 +751,8 @@ function deleteMiss(
   if (
     !ownedBy(e.seed, m.readback) ||
     !wireGone(p, m.readback) ||
-    responseShows(p, m.readback, e.seed.canary)
+    responseShows(p, m.readback, e.seed.canary) ||
+    !deleteHeld(p, m.readback, m.readback)
   )
     return unwitnessed('readback_not_gone')
   return null
