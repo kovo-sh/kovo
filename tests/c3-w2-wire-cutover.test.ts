@@ -23,6 +23,7 @@ import {
   bindSeamWorkspace,
   disposeSeamWorkspace,
 } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import type { LeadPacketRead } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import {
   labStandbyReserveBytes,
   seamHostFactsOf,
@@ -242,9 +243,16 @@ describe('the production engine over the W2 wiring', () => {
 })
 
 describe('leadPacketReader', () => {
-  it('withholds a packet over the tool-result bound whole, and counts it', () => {
+  it('withholds an oversize packet whole and an unreadable anchor, and counts both', () => {
     const packet = { path: 'dist/app.js', line: 1, startLine: 1, endLine: 1, text: 'x'.repeat(500) }
-    const sources = { leadPacket: (seq: number) => (seq === 1 ? packet : null) }
+    const sources = {
+      leadPacket: (seq: number): LeadPacketRead =>
+        seq === 1
+          ? { kind: 'read', packet }
+          : seq === 2
+            ? { kind: 'unanchored' }
+            : { kind: 'refused', reason: 'file not found' },
+    }
     const counts: string[] = []
     const bytes = Buffer.byteLength(renderAnchorPacket(packet))
     const reader = (max: number) => leadPacketReader(sources, max, name => void counts.push(name))
@@ -252,7 +260,11 @@ describe('leadPacketReader', () => {
     assert.equal(reader(bytes)(2), null)
     assert.deepEqual(counts, [])
     assert.equal(reader(bytes - 1)(1), null)
-    assert.deepEqual(counts, ['root.spawn.anchor_packet_withheld_oversize'])
+    assert.equal(reader(bytes)(3), null)
+    assert.deepEqual(counts, [
+      'root.spawn.anchor_packet_withheld_oversize',
+      'root.spawn.anchor_packet_unreadable',
+    ])
   })
 })
 

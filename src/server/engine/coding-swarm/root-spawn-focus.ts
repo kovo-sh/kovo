@@ -14,7 +14,7 @@ import {
   type SwarmBoard,
   type SwarmBoardEvent,
 } from './swarm-board.ts'
-import type { SourceAnchorPacket } from './source-route-sink.ts'
+import type { LeadSourcePacket } from './source-route-sink.ts'
 
 /** A parsed `spawn_worker` focus (every member `null` = a plain spawn). */
 export interface SpawnFocus {
@@ -24,8 +24,8 @@ export interface SpawnFocus {
     SwarmBoardEvent,
     { readonly kind: 'note'; readonly audience: 'lead' }
   > | null
-  /** The source lines the followed lead was anchored on (`null`: none cached). */
-  readonly packet: SourceAnchorPacket | null
+  /** The source lines the followed lead was anchored on (`null`: none attached). */
+  readonly packet: LeadSourcePacket | null
 }
 
 const USAGE =
