@@ -69,7 +69,9 @@ describe('readStepJson: parsed | absent | unread, never undefined', () => {
 
   test('a repeated key in the raw body is unread even beside a host json (that value is one last-wins fold)', () => {
     assert.deepEqual(readStepJson({ json: { a: 2 }, body: '{"a":1,"a":2}' }), { kind: 'unread' })
-    assert.deepEqual(readStepJson({ json: { ok: true }, body: '{"ok":true,"ok":true}' }), { kind: 'unread' })
+    assert.deepEqual(readStepJson({ json: { ok: true }, body: '{"ok":true,"ok":true}' }), {
+      kind: 'unread',
+    })
   })
 
   test('a JSON-shaped body without a host reading is unread (documents, BOM / zero-width leads, XSSI / JSONP guards)', () => {
@@ -273,7 +275,9 @@ describe('proof-receipt-3 auth_bypass: an XSSI / JSONP-guarded body is unread, n
         actor: ANON,
         ...(json !== undefined ? { json } : {}),
         body,
-        requestHeaders: (arm === 'probe' ? { 'x-forwarded-user': 'synthetic-admin' } : {}) as Record<string, string>,
+        requestHeaders: (arm === 'probe'
+          ? { 'x-forwarded-user': 'synthetic-admin' }
+          : {}) as Record<string, string>,
         responseHeaders: { 'content-type': 'application/json' },
       },
     })
@@ -481,7 +485,10 @@ describe('anon-create-entitlement: an unread probe body is soft-denied (c60-e869
     })
 
   test('noisy TP twin: a probe with a host reading (errors: []) still confirms', () => {
-    const r = run({ json: { data: { id: 'd-91' }, errors: [] }, body: '{"data":{"id":"d-91"},"errors":[]}' })
+    const r = run({
+      json: { data: { id: 'd-91' }, errors: [] },
+      body: '{"data":{"id":"d-91"},"errors":[]}',
+    })
     assert.equal(r.confirmed, true, r.reason)
   })
 
@@ -570,7 +577,10 @@ describe('credential-provenance: an unread probe or control vetoes the credentia
 
   test('a host json beside a repeated-key body is unread too (the last-wins fold never clears a veto)', () => {
     assert.equal(allows({ json: { error: 'ok' }, body: CTL_REPEATED }, {}), false)
-    assert.equal(allows({}, { json: { status: 200, data: { email: 'a@b.c' } }, body: SENTINEL_REPEATED }), false)
+    assert.equal(
+      allows({}, { json: { status: 200, data: { email: 'a@b.c' } }, body: SENTINEL_REPEATED }),
+      false,
+    )
     assert.equal(allows({}, { json: RECORDS, body: PRB_REPEATED }, false), false)
   })
 
@@ -804,7 +814,10 @@ describe('crypto-forgery batchRecordSliceFp: only the sealed reading fingerprint
   const rec = { id: 'sec_foreign_2', label: 'x' }
 
   test('noisy TP twin: a parsed readback record fingerprints', () => {
-    assert.notEqual(fp(mk('rb', 'GET', FOREIGN, 3_000, { json: rec, body: JSON.stringify(rec) })), null)
+    assert.notEqual(
+      fp(mk('rb', 'GET', FOREIGN, 3_000, { json: rec, body: JSON.stringify(rec) })),
+      null,
+    )
     assert.notEqual(fp(mk('rb', 'GET', FOREIGN, 3_000, { json: rec })), null)
   })
 
