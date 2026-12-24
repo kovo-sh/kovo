@@ -5,6 +5,7 @@ import { runDoctor } from './doctor.mjs'
 import { cmdTargetClear, cmdTargetConfirm, cmdTargetShow } from './live-target.mjs'
 import { cmdMcp } from './mcp.mjs'
 import { cmdPersonaAdd, cmdPersonaList, cmdPersonaRemove, cmdPersonaTest } from './persona.mjs'
+import { SIGN_IN_VIA } from './persona-add-input.mjs'
 import { cmdPersonaSubscribe } from './persona-subscribe.mjs'
 import {
   cmdRunsApprovals, cmdRunsApprove, cmdRunsBudget, cmdRunsDeny, cmdRunsPause, cmdRunsResume, cmdRunsStop,
@@ -375,8 +376,10 @@ Options:
                         a username, cookie or token account)
   --username <name>     Account to sign in as, when the app signs in by username (--kind login, instead of --email)
   --login-url <url>     Sign-in page or login API URL (--kind login; optional)
-  --sign-in-via <v>     sso (the lab's sign-in provider) or form (the app's own form); default: sso when
-                        signIn.accounts lists the email
+  --sign-in-via <v>     ${SIGN_IN_VIA.join(' | ')} (--kind login)
+                        sso: the lab's sign-in provider; form: the app's own form; mail-*: the app mails the account
+                        a link or a code, so it has no password (lab only, needs --email and no secret).
+                        Default: what signIn.accounts or signIn.mail in .kovo/lab.json lists for the email, else form
   --adapter <a>         browser_session (fill the sign-in form, default) or json (POST a JSON login API)
   --header-name <name>  Header that carries the secret (--kind header)
   --tenant <ref>        Tenant, organization or workspace the account belongs to
