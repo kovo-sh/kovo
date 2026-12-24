@@ -224,7 +224,8 @@ function isVictimScopedCollection(
   // alone never does: a page number or cache-buster (`?_=1703000000`) is id-shaped yet scopes nothing, and skipping
   // the listing on it would drop the prober's E2 veto. Only a path segment is a param by shape.
   const scopes = [...new URLSearchParams(query).values()].filter(Boolean)
-  if (pathname.split('/').some(s => s !== '' && normalizePathTemplate(`/${s}`) === '/:id')) return true
+  if (pathname.split('/').some(s => s !== '' && normalizePathTemplate(`/${s}`) === '/:id'))
+    return true
   const segments = [...pathSegmentsOf(pathname).filter(Boolean).slice(0, -1), ...scopes]
   if (segments.length === 0) return false
   try {
