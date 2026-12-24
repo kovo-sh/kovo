@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { isDeepStrictEqual } from 'node:util'
 import type { FaultPlan } from '../../scripts/lib/synth-llm/types.ts'
 import { createSimTapes, overridesOf, type SimProfile, type SimTapes } from './sim-provider.ts'
 import { assertSound, type SimScan, type SimScanOptions, simulateScan } from './sim-scan.ts'
@@ -57,35 +58,60 @@ describe('ksim2 over whole scans', () => {
     maxDurationMs: 600_000,
   }
 
+  type Forced = ReadonlyMap<string, number>
+  interface ScanWorld {
+    readonly tapes: SimTapes
+    /** This world's one scan: a later call returns the first one's result. */
+    readonly run: () => Promise<SimScan>
+    /** Set once a case has seen the scan finish. */
+    scan: SimScan | null
+  }
+  const createWorld = (forced?: Forced): ScanWorld => {
+    const tapes = createSimTapes(
+      options.seed,
+      forced === undefined ? {} : { forced, canonicalDefault: true },
+    )
+    let running: Promise<SimScan> | undefined
+    return { tapes, run: () => (running ??= scan({ ...options, tapes })), scan: null }
+  }
+  const forcedOf = (world: ScanWorld): Forced =>
+    new Map(overridesOf(world.tapes).map(o => [o.key, o.value]))
+
+  /**
+   * The two worlds both cases start from: the seeded one, and the canonical one with every choice the seed drew forced.
+   * Each is scanned once per file. Every other world, the token's replays included, is always scanned afresh.
+   */
+  const seededWorld = createWorld()
+  let forcedWorld: ScanWorld | undefined
+  /** Needs the seeded scan to have finished: only then are its choices drawn. */
+  const everyChoiceForced = (): ScanWorld => (forcedWorld ??= createWorld(forcedOf(seededWorld)))
+
   test('forcing the drawn choices over a canonical world replays the seeded schedule', async () => {
-    const tapes = createSimTapes(options.seed)
-    const seeded = await scan({ ...options, tapes })
-    const forced = new Map(overridesOf(tapes).map(o => [o.key, o.value]))
+    const seeded = await seededWorld.run()
+    const forced = forcedOf(seededWorld)
     assert.ok([...forced.keys()].some(key => key.startsWith('target\0')))
     assert.ok([...forced.keys()].some(key => key.endsWith('\0fault.model')))
-    const replayed = createSimTapes(options.seed, { forced, canonicalDefault: true })
-    assert.deepEqual(scheduleOf(await scan({ ...options, tapes: replayed })), scheduleOf(seeded))
-    assert.deepEqual(overridesOf(replayed), overridesOf(tapes))
+    const replayed = everyChoiceForced()
+    assert.deepEqual(scheduleOf(await replayed.run()), scheduleOf(seeded))
+    assert.deepEqual(overridesOf(replayed.tapes), overridesOf(seededWorld.tapes))
   })
 
   test('a planted scan failure shrinks to its one fault and replays from the token', async () => {
-    interface ScanWorld {
-      readonly tapes: SimTapes
-      scan: SimScan | null
-    }
     const model: StatefulModel<ScanWorld> = {
       name: 'dst-scan',
       worldConfig: { seed: options.seed, twin: options.twin, faults: 'model requests 1-4: 429' },
       actions: [
         {
           name: 'scan',
-          run: async world => void (world.scan = await scan({ ...options, tapes: world.tapes })),
+          run: async world => void (world.scan = await world.run()),
         },
       ],
-      setup: replay => ({
-        tapes: createSimTapes(options.seed, { ...replay, canonicalDefault: replay !== undefined }),
-        scan: null,
-      }),
+      setup: replay => {
+        if (replay === undefined) return seededWorld
+        return isDeepStrictEqual(replay.forced, forcedOf(seededWorld))
+          ? everyChoiceForced()
+          : createWorld(replay.forced)
+      },
       teardown: () => {},
       overridesOf: world => overridesOf(world.tapes),
       invariants: world => {

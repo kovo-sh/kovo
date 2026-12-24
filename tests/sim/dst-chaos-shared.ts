@@ -1,7 +1,8 @@
 /**
- * What the chaos suites over whole simulated scans share (`dst-chaos-matrix`, `dst-chaos-ct5`, `dst-chaos-tp3`): the
- * fork invariants, the base schedule, and `runChaos`, which holds every scan to what any chaos schedule owes. The suites
- * are separate files because scans cannot overlap in one process, and the fast runner spreads files across slots.
+ * What the chaos suites over whole simulated scans share (`dst-chaos-matrix`, `dst-chaos-ct5`, `dst-chaos-ct5-fork`,
+ * `dst-chaos-tp3`): the fork invariants, the base schedule, and `runChaos`, which holds every scan to what any chaos
+ * schedule owes. The suites are separate files because scans cannot overlap in one process, and the fast runner spreads
+ * files across slots.
  */
 import assert from 'node:assert/strict'
 import { resourceDelta } from '../../scripts/lib/resource-delta.mts'
@@ -153,6 +154,16 @@ export const labelOf = (fault: Fault): string => {
 
 const isWireFault = (fault: Fault): boolean =>
   ['http', 'sse', 'arg', 'target', 'clock_step'].includes(fault.kind)
+
+/** The counter of a probe the kernel judged and refused. */
+export const DENIED = 'kernel.rejected.probe_not_ok_or_empty_data'
+
+/** Nothing confirmed, by the engine's count or by SQLite. */
+export function assertNoFinding(s: SimScan): void {
+  assert.equal(s.counters['kernel.confirmed'] ?? 0, 0)
+  assert.deepEqual(s.persisted.confirmed, [])
+  assert.deepEqual(s.recovered?.confirmed ?? [], [])
+}
 
 /** Run one schedule, check that every wire fault of it landed, and that the process holds nothing it did not before. */
 export async function runChaos(
