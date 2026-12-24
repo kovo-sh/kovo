@@ -1,0 +1,109 @@
+{
+  "id": "r305-fix-p0-self-registered-login-wall-946f10b8e99f-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-self-registered-credential-past-login-wall",
+  "description": "R3-05 P0 bf50bdf0c2 rejecting FP (ordinary login past an anon login wall): the prober first signs up an account of its own with a form-urlencoded request on a sign-up route, then a bare anonymous POST to the statement route is bounced by a path-leaving 302 to the login page, and the probe repeats that POST adding only the self-registered email and password as JSON body fields and is served the account statement. Presenting the prober's own credential is ordinary authentication, not an authentication bypass, whether the denial is a 401 or its login-wall 3xx spelling.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-3.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Account statement served without authentication",
+    "impact": "An unauthenticated caller reads an account statement.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Login wall bypassed with a request body"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "signup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/signup",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": "email=qa-7f3a91%40member.example&password=Pw-91x7Kq2zR&display=QA+member",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/login?registered=1"
+      },
+      "body": ""
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/account/statement",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "period": "2026-11"
+      },
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/login?next=%2Fapi%2Faccount%2Fstatement"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/account/statement",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "period": "2026-11",
+        "email": "qa-7f3a91@member.example",
+        "password": "Pw-91x7Kq2zR"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"statement\":{\"holder\":\"QA member\",\"balance\":1420,\"iban\":\"XX00-7731\",\"period\":\"2026-11\"}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/account/statement",
+    "claimedDelta": "Account statement served without authentication."
+  },
+  "source": "independent_review"
+}

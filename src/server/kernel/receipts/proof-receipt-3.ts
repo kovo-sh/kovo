@@ -6,6 +6,12 @@ import {
 } from '../support/bounded-json-walk.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
+import { isValidBaselineObjectId } from '../support/value-provenance.ts'
+import {
+  clockArmOf,
+  legacyClockStrictlyBefore,
+  strictlyBeforeByHostOrder,
+} from '../support/host-order.ts'
 import { classifyErrorEnvelope } from '../../protocol/operation-ir.ts'
 import { foldTranscriptEntryOutcome, outcomeIsOk } from '../support/typed-outcome.ts'
 import type { HostSanitizedReceipt } from '../../evidence-provenance.ts'
@@ -115,6 +121,51 @@ export function isAnonLoginWall(control: LoginWallEntry, probe: LoginWallEntry):
   )
 }
 
+/** Decoded request-plane leaf values of `e` (query pairs, JSON / form body leaves); never the unread-plane markers. */
+const requestLeafValues = (e: ReceiptTranscriptEntry): ReadonlySet<string> =>
+  new Set(
+    Object.entries(extractRequestParamMap(e))
+      .filter(([k]) => !k.startsWith('\u0000'))
+      .map(([, v]) => v),
+  )
+
+/** `v` holds an id-grade run (the kernel entity-id floor, `isValidBaselineObjectId`): never a bare `true` / `1` / `en`. */
+// @syntactic-regex: wire-grammar
+const carriesIdGradeRun = (v: string): boolean =>
+  v.split(/[^A-Za-z0-9_.:-]+/).some(isValidBaselineObjectId)
+
+/**
+ * R3-05 P0 bf50bdf0c2: the exchange whose request already carried a value the probe's query / body adds over the
+ * control: another operation (method or route) on the same origin, not denied 401 / 403 and not provably after the probe
+ * (a sign-up, login or profile write). The probe then presents the prober's own credential: ordinary authentication past
+ * a 401 or an anon login wall, never a bypass. Key names are never read; any doubt (unordered, unread plane) vetoes.
+ */
+function proberSentProbeAddition(
+  control: ReceiptTranscriptEntry,
+  probe: ReceiptTranscriptEntry,
+  allEntries: readonly ReceiptTranscriptEntry[],
+): string | null {
+  const ctl = requestLeafValues(control)
+  const added = [...requestLeafValues(probe)].filter(v => !ctl.has(v) && carriesIdGradeRun(v))
+  if (added.length === 0) return null
+  const prbMethod = probe.step.method.toUpperCase(),
+    prbRoute = routeOf(probe.step)
+  for (const e of allEntries) {
+    if (e.exchangeId === probe.exchangeId || e.exchangeId === control.exchangeId) continue
+    if (e.step.method.toUpperCase() === prbMethod && routeOf(e.step) === prbRoute) continue
+    if (e.origin !== undefined && probe.origin !== undefined && e.origin !== probe.origin) continue
+    if (e.step.status === 401 || e.step.status === 403) continue
+    if (strictlyBeforeByHostOrder(clockArmOf(probe), clockArmOf(e), legacyClockStrictlyBefore))
+      continue
+    const leaves = requestLeafValues(e)
+    const raw = [e.step.pathAndQuery ?? '', requestBodyOfEntry(e) ?? '', e.carrierText ?? ''].join(
+      '\n',
+    )
+    if (added.some(v => leaves.has(v) || raw.includes(v))) return e.exchangeId
+  }
+  return null
+}
+
 /**
  * Fail-closed `auth_bypass` rule (`CWE-287` / `CWE-347`):
  * authentication bypass or forged-token access on a protected route.
@@ -215,6 +266,11 @@ export function verifyAuthBypassReceipt(
       ) {
         lastRejection =
           'Auth bypass rejected: an authenticated/forbidden control changing only a query or body field, or a non-credential header under the unchanged principal, is an authorization or ordinary request difference, not an authentication bypass.'
+        continue
+      }
+      const ownCredential = proberSentProbeAddition(control, probe, allEntries)
+      if (ownCredential !== null) {
+        lastRejection = `Auth bypass rejected: the probe's query/body re-sends a value exchange "${ownCredential}" already sent on another operation (the prober's own credential is ordinary authentication, not a bypass).`
         continue
       }
       const probeBodyRaw =
