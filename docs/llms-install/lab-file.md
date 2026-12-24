@@ -74,6 +74,10 @@ the app answers: exiting 0 means done, and any other exit fails the boot with it
 The app holds only the data your lab file seeds, so seed the test data and test accounts there (see
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md).
 
+`kovo lab down` deletes all lab data, and the next boot starts from the seed. Create every membership and role a test
+account relies on in the lab's seed or migrations, never by hand in the app (such as by accepting an invite): one made in
+the app is gone after `kovo lab down`, while `kovo persona test` still shows the tenant and role the account was added with.
+
 ## The lab lives in the repo
 
 Write the whole lab setup into `<repo>/.kovo/`, so the user or a teammate can boot the same lab again from a fresh

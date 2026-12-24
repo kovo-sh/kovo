@@ -3,9 +3,11 @@ import { redactText } from './fix-prompt.mjs'
 import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
+import { signInOrigins } from './lab-idp.mjs'
 import { planLab } from './lab-plan.mjs'
 import { saveLabEntry } from './lab-state.mjs'
 import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
+import { SUPABASE_NAME } from './lab-supabase.mjs'
 import { scopeVendorQuestions } from './lab-vendors.mjs'
 import { resolveHome } from './rpc.mjs'
 import { labProjectId, loadSetupState, nextStep, runStep } from './setup-state.mjs'
@@ -25,6 +27,38 @@ import {
 } from './setup-jobs.mjs'
 import { CliError } from './util.mjs'
 import { setupDeps } from './setup-deps.mjs'
+
+/** @typedef {Extract<import('./setup-jobs.mjs').LabJobResult, { kind: 'ready' }>} ReadyLab */
+
+/**
+ * The addresses the app's pages may call that this computer's browser cannot use: the lab's Supabase gateway and sign-in
+ * fakes answer only inside the lab, and so does the app's own origin when its port is not among the opened ones.
+ * @param {ReadyLab} result @param {number[]} openedPorts @returns {string[]}
+ */
+function labOnlyAddresses(result, openedPorts) {
+  const app = new URL(result.origin)
+  const appPort = Number(app.port || (app.protocol === 'https:' ? 443 : 80))
+  return [
+    ...(openedPorts.includes(appPort) ? [] : [`the app's lab address (${app.origin})`]),
+    ...result.vendors.flatMap(v => (v.vendor === SUPABASE_NAME ? [`the Supabase gateway (${v.url})`] : [])),
+    ...signInOrigins(result.vendors).map(({ label, origin }) => `the lab's fake ${label} (${origin})`),
+  ]
+}
+
+/**
+ * Where the user can open the lab on this computer and what does not work there, or '' when no port is published.
+ * @param {ReadyLab} result
+ */
+function openHereText(result) {
+  if (result.hostPorts.kind !== 'ports') return ''
+  const opened = result.hostPorts.ports.flatMap(p => (p.kind === 'forwarded' || p.kind === 'published' ? [p] : []))
+  if (opened.length === 0) return ''
+  const open = ` Open it on this computer at ${opened.map(p => p.url).join(', ')}.`
+  const labOnly = labOnlyAddresses(result, opened.map(p => p.port))
+  if (labOnly.length === 0) return open
+  return `${open} Pages that call any of these work only through Kovo's own browser, because they answer only inside the lab: ` +
+    `${labOnly.join(', ')}.`
+}
 
 export async function cmdLabBoot(ctx, flags, overrides = {}) {
   return onboardingCommand(ctx, flags, 'lab boot', async plainEmit => {
@@ -89,18 +123,10 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
           for (const line of entry.lines) ctx.err(`  ${entry.name}: ${line}`)
       return emit('lab_boot_failed', outcome.reason, data, outcome.remediation)
     }
-    const opened =
-      result.hostPorts.kind === 'ports'
-        ? result.hostPorts.ports.flatMap(p => (p.kind === 'forwarded' || p.kind === 'published' ? [p] : []))
-        : []
-    const local = opened.length
-      ? ` Open it on this computer at ${opened.map(p => p.url).join(', ')} (signing in through the lab's own sign-in provider ` +
-        'does not work there: that provider answers only inside the lab).'
-      : ''
     const vendors = result.vendors.map(v => ` ${v.note}.`).join('')
     const routes = result.vendors.flatMap(v => v.routes)
     const routed = routes.length ? ` Routed inside the lab: ${routes.join(', ')}.` : ''
-    const notes = `${local}${vendors}${routed}${buildHostsNote(result.buildHosts)}${commitOfferText(labCommitOffer(repo))}`
+    const notes = `${openHereText(result)}${vendors}${routed}${buildHostsNote(result.buildHosts)}${commitOfferText(labCommitOffer(repo))}`
     return emit('ok', `The lab is healthy and Kovo reaches it at ${data.origin}.${notes}`, data, [
       remediation('Continue setup'),
     ])

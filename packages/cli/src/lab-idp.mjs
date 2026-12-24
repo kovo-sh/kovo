@@ -262,6 +262,17 @@ export function signInReports(signIn) {
 }
 
 /**
+ * Where a browser signs in at each provider these reports turn on: only the lab's own network answers there as the fake.
+ * @param {import('./lab-vendors.mjs').VendorReport[]} reports @returns {{ label: string, origin: string }[]}
+ */
+export function signInOrigins(reports) {
+  return KINDS.filter(kind => reports.some(r => r.vendor === kind && r.routes.length > 0)).map(kind => {
+    const { label, issuer } = SIGN_IN_PROVIDERS[kind]
+    return { label, origin: new URL(issuer).origin }
+  })
+}
+
+/**
  * Accounts that can only sign in through Google although they list roles or groups: Google's ID token and userinfo carry
  * neither, so the app would silently see an account without them. @param {LabSignIn} signIn @returns {SignInWarning[]}
  */
