@@ -237,7 +237,12 @@ export function createS3({ buckets: seeded, keys, endpointHost, now }) {
     const bytes = Buffer.from(typeof file === 'string' ? file : await file.arrayBuffer())
     const name = typeof file === 'string' ? '' : file.name
     const fields = new Map([['bucket', bucketName]])
-    for (const [field, value] of form) if (field !== 'file' && typeof value === 'string') fields.set(field.toLowerCase(), value)
+    for (const [field, value] of form) {
+      const fieldName = field.toLowerCase()
+      // The URL names the bucket written to, so the policy is checked against it: a form's own `bucket` may only repeat it.
+      if (fieldName === 'bucket' && value !== bucketName) throw ERRORS.accessDenied()
+      if (field !== 'file' && typeof value === 'string') fields.set(fieldName, value)
+    }
     const verdict = verifyPostPolicy(fields, bytes.length, keys, now())
     if (verdict.kind === 'refused') throw new S3Error(verdict.failure)
     const bucket = bucketOf(bucketName)
