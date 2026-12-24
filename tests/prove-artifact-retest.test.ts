@@ -250,7 +250,11 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
     'sealed',
     'a credential-free script persists verbatim and replayable',
   )
-  assert.equal(artifact.queryEvidence, 'wire_windows', 'the seam records what confirmed the finding')
+  assert.equal(
+    artifact.queryEvidence,
+    'wire_windows',
+    'the seam records what confirmed the finding',
+  )
   assert.equal(artifact.targetOrigin, target.origin)
   assert.ok(artifact.mintSpecs.length > 0)
   assert.ok(artifact.mintSpecs.every(s => s.mintKinds.includes('booleanPair')))
