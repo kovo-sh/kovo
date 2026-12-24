@@ -87,9 +87,14 @@ const ipv4Literal = z
   )
 
 const vendorHost = z.object({
-  host: z.string().trim().min(1).max(253).refine(h => h === LAB_OIDC_URL.hostname || isBareDnsHost(h), {
-    message: 'A faked vendor host is not a bare lowercase DNS host name.',
-  }),
+  host: z
+    .string()
+    .trim()
+    .min(1)
+    .max(253)
+    .refine(h => h === LAB_OIDC_URL.hostname || isBareDnsHost(h), {
+      message: 'A faked vendor host is not a bare lowercase DNS host name.',
+    }),
   vendor: z.string().trim().min(1).max(64),
   label: z.string().trim().min(1).max(64),
 })

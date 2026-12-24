@@ -24,9 +24,7 @@ const service = await startLabExtService({
   pipes: loopback === undefined ? LAB_EXT_PIPES : LAB_EXT_PIPES.map(p => ({ ...p, port: 0 })),
   config: labExtConfigSchema.parse(JSON.parse(process.env['KOVO_LAB_EXT'] ?? 'null')),
   tls:
-    tlsFile === undefined
-      ? null
-      : labExtTlsSchema.parse(JSON.parse(readFileSync(tlsFile, 'utf8'))),
+    tlsFile === undefined ? null : labExtTlsSchema.parse(JSON.parse(readFileSync(tlsFile, 'utf8'))),
   nowMs: Date.now,
   onFailure: err => {
     say(err)
@@ -46,4 +44,6 @@ const stop = (): void => {
 }
 process.once('SIGTERM', stop)
 process.once('SIGINT', stop)
-console.info(JSON.stringify({ kovoExt: 'listening', ports: service.ports, tlsPort: service.tlsPort }))
+console.info(
+  JSON.stringify({ kovoExt: 'listening', ports: service.ports, tlsPort: service.tlsPort }),
+)
