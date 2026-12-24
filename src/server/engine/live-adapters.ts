@@ -529,7 +529,7 @@ function bindLiveTurnDriver(
   horizon: ReturnType<typeof createStallCreditedRunTimeHorizon>,
   onEvent: SeamEventSink,
 ): V9SeamLlm {
-  const { graph: host, run, metrics, maxDurationMs, secrets } = session
+  const { graph: host, run, metrics, secrets } = session
   assertV9ModelConfigured(host.storage, run, host.profiles)
   // Dual-role routing: a `reasoning` conversation (`role` on every turn request) is admitted to the
   // distinct reasoning pool once, run-constant, under the registered reasoning USD ceiling.
@@ -548,7 +548,6 @@ function bindLiveTurnDriver(
         secrets,
         metrics,
         horizon,
-        maxDurationMs,
         turnTimeouts: host.config.turnTimeouts,
         ...deps,
         checkRunLimit: () => checkRunLimit(host, run.id, metrics, horizon.deadlineMs),

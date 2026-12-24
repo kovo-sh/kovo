@@ -55,7 +55,7 @@ export function inspectMiss(dbPath: string): MissInspection {
         kernelConfirmed: total(r => r.kernelSnapshots.confirmed),
         kernelRejected: total(r => r.kernelSnapshots.rejected),
         verificationLeads: total(r => r.verificationLeadsRowCount),
-        leadsEvaluated: total(r => r.leadEvaluatedEvents),
+        leadsEvaluated: total(r => r.leadsEvaluated),
         hostPremisesAttested: total(
           r => r.hostPremisesAttested.total - r.hostPremisesAttested.unattested,
         ),
