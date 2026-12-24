@@ -11,6 +11,8 @@
  *   - a WebSocket message nothing proves read-only (it need not name its subject: the socket's session is one);
  *   - a WebSocket upgrade or tunnel whose client bytes no host reads.
  * An upgrade whose messages ARE judged is a `GET` and is admitted.
+ * What makes a hop unfit, and the copy its script is told, is the one reading every live-target guard applies
+ * (`protocol/live-hop-concern.ts`); this judge owns only where a broker hop lands, the seal, and the round's revert exemption.
  *
  * A run nobody sealed, or a disposed one, sends nothing at all: every hop of it is refused. Only a flow that names no run
  * keeps its scope admission alone.
@@ -38,7 +40,11 @@ import type {
 } from '../../core/ports/target-forkability.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
-import { isProvenReadOnlyClientMessage } from '../../protocol/ws-client-message-proof.ts'
+import {
+  liveHopAdvice,
+  liveHopConcern,
+  liveHopRefusalMessage,
+} from '../../protocol/live-hop-concern.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { classifyHostLiteral } from '../egress/gateway-address.ts'
@@ -63,32 +69,6 @@ export interface RunEgressSeal {
 }
 
 export type EgressRefusal = Extract<EgressVerdict, { readonly kind: 'refuse' }>
-
-const FORK_ADVICE =
-  'It was not sent. Wrap the whole script (setup, probe, revert) in kovo.fork, or aim it at an account this round created.'
-/** `kovo.crossSite` never runs on a fork, so a cross-site hop has no fork to move to. */
-const CROSS_SITE_ADVICE =
-  'It was not sent. Aim the page at a record or account this round created: a cross-site page never runs on a fork.'
-
-/** What a hop does that a forkable live target may not take. */
-type LiveConcern = Exclude<EgressRefusalCode, 'forkability_unsettled' | 'read_only_write_refused'>
-
-const REFUSED: Readonly<Record<LiveConcern, string>> = {
-  live_principal_write:
-    'this write addresses the account of a persona every other round shares, on the live target, and this target can fork.',
-  cross_site_principal_write:
-    'this cross-site request changes the account of a persona every other round shares, on the live target.',
-  ws_frame_shared_principal:
-    'this WebSocket message goes to the live target, this target can fork, and the host cannot prove the message ' +
-    'read-only: it may change an account every other round shares, even when it names none.',
-  opaque_live_tunnel:
-    'this tunnel goes to the live target, this target can fork, and the host cannot read what the tunnel writes.',
-  untapped_page_ws:
-    'this WebSocket goes to the live target, this target can fork, and the host cannot read its client messages.',
-}
-
-const crossSite = (plane: EgressPlane): boolean =>
-  plane === 'cross_site_http' || plane === 'cross_site_ws' || plane === 'cross_site_tunnel'
 
 /** The broker's `reasonCode` of a refusal: the target is forkable, or its forkability did not settle. */
 export const egressRefusalReasonCode = (
@@ -153,26 +133,6 @@ export function brokerDialOf(hop: {
   }
 }
 
-/** What makes `hop` unfit for a forkable live target (`null`: nothing does). */
-function liveConcern(
-  hop: EgressHop,
-  addressesShared: (path: string) => boolean,
-): LiveConcern | null {
-  switch (hop.kind) {
-    case 'http_request':
-      if (isReplaySafeReadMethod(hop.method) || !addressesShared(hop.url.pathname)) return null
-      return crossSite(hop.plane) ? 'cross_site_principal_write' : 'live_principal_write'
-    case 'ws_upgrade':
-      return hop.frameInterception === 'untapped_opaque' ? 'untapped_page_ws' : null
-    case 'ws_c2s_frame':
-      return isProvenReadOnlyClientMessage(hop) ? null : 'ws_frame_shared_principal'
-    case 'opaque_tunnel':
-      return hop.wsPermit === null ? 'opaque_live_tunnel' : null
-    default:
-      return assertNever(hop, 'EgressHop')
-  }
-}
-
 const ADMITTED = (hop: EgressHop): EgressVerdict =>
   ({ kind: 'admit', ticket: { hop } }) as EgressVerdict
 
@@ -223,10 +183,8 @@ function mintJudge(
   const refuse = (
     hop: EgressHop,
     code: EgressRefusalCode,
-    problem: string,
-    advice = crossSite(hop.plane) ? CROSS_SITE_ADVICE : FORK_ADVICE,
+    message: string,
   ): EgressRefusal => {
-    const message = `${problem} ${advice}`
     // A withheld write reads as "the target changed nothing", which is what a negative control must prove.
     const refusal = { kind: 'refuse', code, message, plane: hop.plane, voidsRound: true } as const
     first ??= refusal
@@ -244,7 +202,7 @@ function mintJudge(
             : null
     return problem === null
       ? null
-      : refuse(hop, 'forkability_unsettled', problem, 'It was not sent.')
+      : refuse(hop, 'forkability_unsettled', `${problem} It was not sent.`)
   }
   const judge = async (hop: EgressHop, signal: AbortSignal): Promise<EgressVerdict> => {
     const state = stateOf()
@@ -259,7 +217,7 @@ function mintJudge(
         ? `${hop.method.toUpperCase()} ${reached}${hop.url.pathname}${hop.url.search}`
         : null
     if (written !== null && liveWrites.has(written)) return ADMITTED(hop)
-    const concern = liveConcern(hop, path => addressesShared(seal, path))
+    const concern = liveHopConcern(hop, path => addressesShared(seal, path))
     if (concern === null) {
       if (written !== null && scope.kind === 'round') liveWrites.add(written)
       return ADMITTED(hop)
@@ -273,7 +231,7 @@ function mintJudge(
       return refuse(
         hop,
         'forkability_unsettled',
-        `the target's forkability could not be read (${why}).`,
+        `the target's forkability could not be read (${why}). ${liveHopAdvice(hop.plane)}`,
       )
     }
     // The round or the run may have ended while the attestation was read.
@@ -283,13 +241,14 @@ function mintJudge(
       return refuse(
         hop,
         'forkability_unsettled',
-        `whether this target can fork did not settle (${reading.fault}), so the live target stays closed.`,
+        `whether this target can fork did not settle (${reading.fault}), so the live target stays closed. ` +
+          liveHopAdvice(hop.plane),
       )
     switch (reading.value.kind) {
       case 'permanently_unforkable':
         return ADMITTED(hop)
       case 'forkable':
-        return refuse(hop, concern, REFUSED[concern])
+        return refuse(hop, concern, liveHopRefusalMessage(concern, hop.plane))
       default:
         return assertNever(reading.value, 'TargetForkability')
     }

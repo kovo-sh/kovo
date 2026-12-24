@@ -27,6 +27,7 @@ import {
   sessionEndingRoundsOver,
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
+import { liveHopRefusalMessage } from '../src/server/protocol/live-hop-concern.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
 
@@ -200,6 +201,21 @@ describe('a forkable target: a shared principal is never changed on the live tar
       })
     await assert.rejects(pageWrite('PATCH'), /fork_scope_unsupported/)
     await pageWrite('GET')
+  })
+
+  it("the prove-side seal tells the broker judge's refusal: one concern, one copy", async t => {
+    const lab = await labOf(t, 'forkable')
+    await lab.identify()
+    const core = buildProveHostCore(lab.opts)
+    const [io, ids] = [{ args: {} }, new Set<string>()]
+    const { state } = openRoundSandbox(core, 1, 1, io, ids, new Map(), [], PROOF_ROUND_IO, null)
+    const recorder = openPlaywrightRoundRecorder(core, state)
+    const send = recorder.beforeSend({
+      ...{ persona: 'admin', method: 'PATCH', url: new URL(BOB, lab.live.origin) },
+      ...{ headers: asRawCallerHeaders({}), body: { kind: 'none' } },
+    })
+    const broker = liveHopRefusalMessage('live_principal_write', 'script_http').slice(0, -1)
+    await assert.rejects(send, (err: Error) => err.message.startsWith(`fork_scope_unsupported — ${broker}. Usage:`))
   })
 
   it('a checkout that breaks is no proof the target cannot fork: the write fails closed', async t => {
