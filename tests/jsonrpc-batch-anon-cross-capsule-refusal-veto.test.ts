@@ -23,12 +23,22 @@ const reqFor = (recordId: string): string =>
   ])
 const NOTICES = [{ id: 'n-1', text: 'maintenance window' }]
 const served = (id: number, result: unknown) => ({ jsonrpc: '2.0', id, result })
-const refused = (id: number) => ({ jsonrpc: '2.0', id, error: { code: -32001, message: 'Forbidden' } })
+const refused = (id: number) => ({
+  jsonrpc: '2.0',
+  id,
+  error: { code: -32001, message: 'Forbidden' },
+})
 const probeReply = (recordId: string): string =>
   JSON.stringify([served(1, { id: recordId, title: 'tenant-a settings' }), served(2, NOTICES)])
 const ANON_REFUSED = JSON.stringify([refused(1), served(2, NOTICES)])
 
-const fact = (id: string, persona: string | null, req: string, body: string, seq: number): KisFact => ({
+const fact = (
+  id: string,
+  persona: string | null,
+  req: string,
+  body: string,
+  seq: number,
+): KisFact => ({
   exchangeId: id,
   seq,
   origin: ORIGIN,

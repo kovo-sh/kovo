@@ -421,7 +421,13 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
       const fop = f === probe || sameOp.includes(f) ? op : operationOf(f, s)
       if (fop === null) return []
       const target = exactTargetKey(fop, f.path)
-      return [{ target, exchangeId: f.exchangeId, withheld: scopedOut.includes(f.exchangeId) ? withheld : null }]
+      return [
+        {
+          target,
+          exchangeId: f.exchangeId,
+          withheld: scopedOut.includes(f.exchangeId) ? withheld : null,
+        },
+      ]
     }),
     anonScopedOut: scopedOut,
     anonVeto: anonVetoScopeOf(s),
