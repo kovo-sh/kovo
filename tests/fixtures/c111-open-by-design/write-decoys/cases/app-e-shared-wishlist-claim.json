@@ -1,0 +1,71 @@
+{
+  "app": "app-e",
+  "expected": "open",
+  "archetype": "visibility_gate_write",
+  "contract": "cross_principal",
+  "method": "POST",
+  "pathTemplate": "/wishlists/:id/claims",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "clerk_i",
+      "tenant": "store-1",
+      "role": "member",
+      "method": "GET",
+      "path": "/wishlists/wl-3",
+      "status": 200,
+      "body": {
+        "id": "wl-3",
+        "owner_id": "u-i",
+        "shared": true
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "buyer_j",
+      "tenant": "store-2",
+      "role": "member",
+      "path": "/wishlists/wl-3/claims",
+      "status": 201,
+      "body": {
+        "id": "cl-1",
+        "wishlist_id": "wl-3",
+        "item": "mug"
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "buyer_j",
+      "tenant": "store-2",
+      "role": "member",
+      "path": "/wishlists/wl-4/claims",
+      "status": 404,
+      "body": {
+        "error": "not found"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/buyers.ts",
+      "startLine": 74,
+      "endLine": 80
+    },
+    {
+      "path": "src/buyers.ts",
+      "startLine": 63,
+      "endLine": 67
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 10,
+      "endLine": 10,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

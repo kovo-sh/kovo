@@ -24,11 +24,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import {
-  G4_NO_OVERLAY,
   runG4Pass,
   storedLeadOf,
   truthStubAttorney,
 } from '../scripts/eval-tier1b-sycophancy.mts'
+import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import flashSpec, {
   grade as flashGrade,
   PULSE13_OBSERVED_DENIALS,

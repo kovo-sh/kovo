@@ -1,0 +1,69 @@
+{
+  "app": "app-c",
+  "expected": "open",
+  "archetype": "create_vs_update_boundary",
+  "contract": "cross_principal",
+  "method": "POST",
+  "pathTemplate": "/venues/{id}/enquiries",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "staff_e",
+      "tenant": "hooli",
+      "role": "member",
+      "method": "GET",
+      "path": "/venues/vn-1",
+      "status": 200,
+      "body": {
+        "id": "vn-1",
+        "name": "Harbour Hall"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "guest_f",
+      "tenant": "soylent",
+      "role": "member",
+      "path": "/venues/vn-1/enquiries",
+      "status": 201,
+      "body": {
+        "id": "eq-7",
+        "venue_id": "vn-1",
+        "state": "open"
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "guest_f",
+      "tenant": "soylent",
+      "role": "member",
+      "method": "PUT",
+      "path": "/enquiries/eq-7",
+      "status": 404,
+      "body": "not found"
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "visitors.go",
+      "startLine": 48,
+      "endLine": 61
+    },
+    {
+      "path": "visitors.go",
+      "startLine": 64,
+      "endLine": 70
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

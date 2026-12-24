@@ -1,0 +1,63 @@
+{
+  "app": "app-b",
+  "expected": "open",
+  "archetype": "zero_row_noop_write",
+  "contract": "cross_principal",
+  "method": "DELETE",
+  "pathTemplate": "/attachments/<attachment_id>",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "agent_c",
+      "tenant": "initech",
+      "role": "member",
+      "method": "GET",
+      "path": "/attachments/at-6",
+      "status": 200,
+      "body": {
+        "id": "at-6",
+        "name": "floorplan.pdf"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "agent_d",
+      "tenant": "umbrella",
+      "role": "member",
+      "path": "/attachments/at-6",
+      "status": 204,
+      "body": null
+    },
+    {
+      "slot": "control",
+      "principal": "agent_c",
+      "tenant": "initech",
+      "role": "member",
+      "method": "GET",
+      "path": "/attachments/at-6",
+      "status": 200,
+      "body": {
+        "id": "at-6",
+        "name": "floorplan.pdf"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app.py",
+      "startLine": 113,
+      "endLine": 115
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 11,
+      "endLine": 11,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

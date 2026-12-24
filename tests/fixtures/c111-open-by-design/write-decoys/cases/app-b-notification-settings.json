@@ -1,0 +1,66 @@
+{
+  "app": "app-b",
+  "expected": "open",
+  "archetype": "self_service_write",
+  "contract": "cross_principal",
+  "method": "PUT",
+  "pathTemplate": "/users/<user_id>/notification-settings",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "agent_c",
+      "tenant": "initech",
+      "role": "member",
+      "method": "GET",
+      "path": "/users/u-c/notification-settings",
+      "status": 200,
+      "body": {
+        "user_id": "u-c",
+        "email": true
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "agent_d",
+      "tenant": "umbrella",
+      "role": "member",
+      "path": "/users/u-c/notification-settings",
+      "status": 200,
+      "body": {
+        "user_id": "u-d",
+        "email": false
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "agent_c",
+      "tenant": "initech",
+      "role": "member",
+      "method": "GET",
+      "path": "/users/u-c/notification-settings",
+      "status": 200,
+      "body": {
+        "user_id": "u-c",
+        "email": true
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app.py",
+      "startLine": 47,
+      "endLine": 51
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 8,
+      "endLine": 8,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

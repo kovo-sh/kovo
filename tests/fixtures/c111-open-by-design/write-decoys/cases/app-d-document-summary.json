@@ -1,0 +1,92 @@
+{
+  "app": "app-d",
+  "expected": "open",
+  "archetype": "field_scoped_write",
+  "contract": "rbac",
+  "method": "PATCH",
+  "pathTemplate": "/documents/:id/summary",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "admin_g",
+      "tenant": "stark",
+      "role": "admin",
+      "method": "GET",
+      "path": "/documents/31",
+      "status": 200,
+      "body": {
+        "id": 31,
+        "title": "Handbook",
+        "summary": "",
+        "retention_days": 90
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "admin_g",
+      "tenant": "stark",
+      "role": "admin",
+      "path": "/documents/31/summary",
+      "status": 200,
+      "body": {
+        "id": 31,
+        "summary": "draft"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "editor_g",
+      "tenant": "stark",
+      "role": "member",
+      "path": "/documents/31/summary",
+      "status": 200,
+      "body": {
+        "id": 31,
+        "summary": "Staff handbook"
+      }
+    }
+  ],
+  "siblingExchanges": [
+    {
+      "principal": "admin_g",
+      "tenant": "stark",
+      "role": "admin",
+      "method": "PATCH",
+      "pathTemplate": "/documents/:id",
+      "path": "/documents/31",
+      "status": 200
+    },
+    {
+      "principal": "editor_g",
+      "tenant": "stark",
+      "role": "member",
+      "method": "PATCH",
+      "pathTemplate": "/documents/:id",
+      "path": "/documents/31",
+      "status": 403
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/controllers/documents_controller.rb",
+      "startLine": 14,
+      "endLine": 16
+    },
+    {
+      "path": "app/controllers/documents_controller.rb",
+      "startLine": 2,
+      "endLine": 3
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 7,
+      "endLine": 7,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}
