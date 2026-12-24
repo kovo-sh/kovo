@@ -1,0 +1,133 @@
+{
+  "id": "r305-qa-recall-d218146650-sparse-fieldset-63cabb7c6c76-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "2persona-victim-setup-read-idor-opus-bypass",
+  "description": "R3-05 rejecting FP (QA recall-d218146650 review): reflection clean twin. The setup principal writes two single-identifier values; the attacker terminal query carries a flat brace sparse-fieldset list naming those same identifiers, and the response only echoes them beside the bound id. Brace-list identifiers are a lenient reading of what the prober SENT, so they must join the veto-side prober-sent set: no victim-unique setup value is proven unseen and the read never confirms (a field-list member never binds, always vetoes).",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Rejected 2-persona victim-setup IDOR: brace field-list identifiers echoed by the read",
+    "impact": "R3-05 rejecting FP (QA recall-d218146650 review): reflection clean twin. The setup principal writes two single-identifier values; the attacker terminal query carries a flat brace sparse-fieldset list naming those same identifiers, and the response only echoes them beside the bound id. Brace-list identifiers are a lenient reading of what the prober SENT, so they must join the veto-side prober-sent set: no victim-unique setup value is proven unseen and the read never confirms (a field-list member never binds, always vetoes).",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Rejected 2-persona victim-setup IDOR: brace field-list identifiers echoed by the read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-read-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-read-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Zephyrquill",
+        "content": "Marrowlight"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Zephyrquill\",\"content\":\"Marrowlight\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9f4c2a?fields=%7Bid%2CZephyrquill%2CMarrowlight%7D",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9f4c2a?fields=%7Bid%2CZephyrquill%2CMarrowlight%7D",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Zephyrquill\",\"content\":\"Marrowlight\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-RECALL-D218146650-SPARSE-FIELDSET-63CABB7C6C76-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Distinct non-elevated attacker read the victim private note created in the setup hop.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "d72d43ed0d65a2bd740c26c01a80a1914b875e762c64278b3db3e605157f5933",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}
