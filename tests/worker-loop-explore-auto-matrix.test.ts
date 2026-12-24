@@ -5,7 +5,8 @@
  *   a. vulnerable app: the worker only reads the owner's record, yet the cross-tenant leak confirms and boards once, and
  *      a later round over the same route template is never re-proved;
  *   b. clean twins (tenant ownership enforced, a public route): the sweep runs, strict 0 confirmations;
- *   c. an abort, a passed deadline or a spent budget after the first proof: the next row is refused, not proved.
+ *   c. an abort, a passed deadline, a spent budget or an operator `turn_budget` drain trip after the first proof: the
+ *      next row is refused, not proved (the session reads the real run stop gate's `admits()`, as the floor's `open()`).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -13,6 +14,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { RunStopGate } from '../src/server/engine/coding-swarm/run-stop-gate.ts'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
@@ -46,7 +49,7 @@ const PERSONAS: readonly LoopbackPersona[] = [
 const MARKERS = ['kovo_tc_WkExAm00Rw7q2wE9rT5yU1', 'kovo_tc_WkExAm01Rw7q2wE9rT5yU1'] as const
 
 type Twin = 'vulnerable' | 'clean' | 'public'
-type StopFact = 'none' | 'aborted' | 'deadline' | 'budget'
+type StopFact = 'none' | 'aborted' | 'deadline' | 'budget' | 'turn_budget'
 
 const recordRoute =
   (twin: Twin) =>
@@ -91,22 +94,29 @@ async function runWorker(
   const origin = await startJsonFixture(t, PERSONAS, recordRoute(o.twin))
   const factLog = createHostFactLog()
   const ac = new AbortController()
-  const deadline = { ms: Date.now() + 60_000 }
+  const cfg = { target: origin, budgetUsd: 50, deadlineMs: Date.now() + 60_000 } // mutable: the live deadline
   let spendUsd = 0
+  const counters = new Map<string, number>()
+  const count = (name: string, delta = 1) =>
+    void counters.set(name, (counters.get(name) ?? 0) + delta)
+  const gateRt = {
+    hostRuntime: liveHostRuntime,
+    telemetry: { recordCounter: count, spendUsd: () => spendUsd },
+  }
+  const gate = new RunStopGate(gateRt as unknown as KovoScanRuntime, cfg) // reads `cfg.deadlineMs` live
+  t.after(() => gate.dispose())
   let persisted = 0
   const sink: FindingSink = {
     confirm: () => {
       persisted += 1
       if (o.stopAfterFirstReceipt === 'aborted') ac.abort()
-      if (o.stopAfterFirstReceipt === 'deadline') deadline.ms = Date.now() - 1
+      if (o.stopAfterFirstReceipt === 'deadline') cfg.deadlineMs = Date.now() - 1
       if (o.stopAfterFirstReceipt === 'budget') spendUsd = 50
+      if (o.stopAfterFirstReceipt === 'turn_budget') gate.stop('turn_budget') // a drain: no signal aborts
       return { findingId: `finding-${persisted}`, created: true }
     },
     confirmedPersisted: 0,
   }
-  const counters = new Map<string, number>()
-  const count = (name: string, delta = 1) =>
-    void counters.set(name, (counters.get(name) ?? 0) + delta)
   const kernel = createSeamKernelPort(
     {
       runId: 'run-worker-explore',
@@ -186,12 +196,13 @@ async function runWorker(
     target: origin,
     sessionId: 's-w1',
     scratchDir: join(dir, 'w1'),
-    signal: ac.signal,
+    signal: AbortSignal.any([gate.signal, ac.signal]),
     admitTurn: () => true,
+    admitsWork: () => gate.admits(),
     contextWindow: 32_000,
     toolOutputMaxBytes: 16_384,
     budgetUsd: 50,
-    deadlineMs: () => deadline.ms,
+    deadlineMs: () => cfg.deadlineMs,
   })
   const counter = (name: string) => counters.get(name) ?? 0
   return {
@@ -240,7 +251,7 @@ describe('worker explore auto-matrix: the gate stops firing on a stop fact', () 
     assert.deepEqual([r.typedRequests, r.unadmitted, r.persisted, r.boarded], [2, 0, 2, 2])
   })
 
-  for (const stop of ['aborted', 'deadline', 'budget'] as const)
+  for (const stop of ['aborted', 'deadline', 'budget', 'turn_budget'] as const)
     it(`${stop} after the first receipt: the second row is refused, the first stays boarded`, async t => {
       const r = await runWorker(t, { twin: 'vulnerable', scripts, stopAfterFirstReceipt: stop })
       assert.deepEqual([r.typedRequests, r.unadmitted, r.persisted, r.boarded], [1, 1, 1, 1])

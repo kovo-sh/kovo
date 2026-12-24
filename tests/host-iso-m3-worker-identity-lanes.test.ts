@@ -161,6 +161,7 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
       sessionPrefix: 'm3-test',
       signal: controller.signal,
       admitTurn: () => !controller.signal.aborted,
+      admitsWork: () => !controller.signal.aborted,
       budgetUsd: 1,
       deadlineMs: () => null,
       contextWindow: 200_000,

@@ -175,6 +175,7 @@ describe('kovo-run explore: confirmed auto-matrix receipts board like a --prove 
       scratchDir,
       signal: ac.signal,
       admitTurn: () => true,
+      admitsWork: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 50,

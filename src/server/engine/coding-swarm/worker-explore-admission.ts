@@ -1,28 +1,16 @@
 /**
  * Auto-matrix admission of a swarm session's own explore round (`kovo-run`): the run seam consults it before EACH
- * two-round proof of the round's pending rows, as the Turn-0 floor's `gate.open()` does. A pure read of the session's
- * live stop facts: it never trips the run stop gate and never reserves an LLM turn (`admitTurn` does both).
+ * two-round proof of the round's pending rows. It is the Turn-0 floor's `gate.open()` admission read through the run
+ * stop gate's ONE predicate (`RunStopGate.admits()`: refused from the first trip on — `turn_budget` included — or on a
+ * spent USD budget / passed deadline), plus this session's own abort (the Root's `stop_worker`). A pure read: it never
+ * trips the gate and never reserves an LLM turn (`admitTurn` does both).
  */
 import type { ExploreAutoMatrixAdmission } from '../../core/ports/explore-auto-matrix.ts'
 import type { MinimalWorkerOptions } from './worker-loop.ts'
 
-/** The session facts the admission reads: abort signal, live operator deadline and USD budget. */
-type WorkerStopFacts = Pick<MinimalWorkerOptions, 'signal' | 'deadlineMs' | 'budgetUsd'> & {
-  readonly rt: {
-    readonly hostRuntime: Pick<MinimalWorkerOptions['rt']['hostRuntime'], 'wallNow'>
-    readonly telemetry: Pick<MinimalWorkerOptions['rt']['telemetry'], 'spendUsd'>
-  }
-}
-
-/** Admits a row's proof while the session is live, before its deadline and under its budget (re-read per row). */
+/** Admits a row's proof while this session is live and the run stop gate admits new work (re-read per row). */
 export function workerExploreAdmission(
-  o: WorkerStopFacts,
+  o: Pick<MinimalWorkerOptions, 'signal' | 'admitsWork'>,
 ): Extract<ExploreAutoMatrixAdmission, { readonly kind: 'gated' }> {
-  const admit = (): boolean => {
-    if (o.signal.aborted) return false
-    if (o.budgetUsd !== undefined && o.rt.telemetry.spendUsd() >= o.budgetUsd) return false
-    const deadline = o.deadlineMs?.() ?? null // `null`: the operator set no deadline
-    return deadline === null || o.rt.hostRuntime.wallNow() < deadline
-  }
-  return { kind: 'gated', admit }
+  return { kind: 'gated', admit: () => !o.signal.aborted && o.admitsWork() }
 }

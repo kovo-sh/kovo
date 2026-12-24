@@ -145,6 +145,7 @@ async function runSteps(
     scratchDir,
     signal: new AbortController().signal,
     admitTurn: () => true,
+    admitsWork: () => true,
     contextWindow: 32_000,
     toolOutputMaxBytes: 16_384,
   })

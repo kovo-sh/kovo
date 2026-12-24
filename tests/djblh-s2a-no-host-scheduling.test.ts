@@ -322,12 +322,11 @@ function scriptedLlm(): SwarmLlmPort {
 }
 
 describe('(d) worker-explore auto_matrix is gated on the session stop facts', () => {
-  it('admits a row only while the session is live, before its deadline and under its USD budget', async () => {
+  it('admits a row only while the session is live and the run stop gate admits new work', async () => {
     const explores: KernelExploreInput[] = []
     const llm = scriptedLlm()
     const ac = new AbortController()
-    let spendUsd = 0
-    let deadlineMs: number | null = null
+    let gateAdmits = true // the run stop gate's pure `admits()` read (any trip, spent USD, passed deadline)
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),
       allowedOrigins: [TARGET],
@@ -352,7 +351,7 @@ describe('(d) worker-explore auto_matrix is gated on the session stop facts', ()
       telemetry: {
         recordEvent: () => undefined,
         recordCounter: () => {},
-        spendUsd: () => spendUsd,
+        spendUsd: () => 0,
         elapsedSec: () => 1,
       },
       surface: { read: () => null },
@@ -371,24 +370,20 @@ describe('(d) worker-explore auto_matrix is gated on the session stop facts', ()
       scratchDir: join(tempDir('worker'), 'w1'),
       signal: ac.signal,
       admitTurn: () => true,
+      admitsWork: () => gateAdmits,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
       budgetUsd: 50,
-      deadlineMs: () => deadlineMs,
+      deadlineMs: () => null,
     })
     assert.equal(explores.length, 1)
     const admission = explores[0]!.autoMatrix
     assert.ok(admission.kind === 'gated')
-    assert.equal(admission.admit(), true, 'live session, no deadline, budget left')
-    deadlineMs = Date.now() + 60_000
-    assert.equal(admission.admit(), true, 'before the deadline')
-    deadlineMs = Date.now() - 1
-    assert.equal(admission.admit(), false, 'past the deadline')
-    deadlineMs = null
-    spendUsd = 50
-    assert.equal(admission.admit(), false, 'USD budget spent')
-    spendUsd = 0
-    assert.equal(admission.admit(), true, 'the facts are re-read per row')
+    assert.equal(admission.admit(), true, 'live session, the run gate admits')
+    gateAdmits = false
+    assert.equal(admission.admit(), false, 'the run stop gate refuses new work')
+    gateAdmits = true
+    assert.equal(admission.admit(), true, 'the gate is re-read per row')
     ac.abort()
     assert.equal(admission.admit(), false, 'aborted')
     assert.equal(board.confirmedCount, 0)

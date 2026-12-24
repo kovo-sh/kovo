@@ -365,6 +365,7 @@ describe('(f) a child re-reads the board before it exits', () => {
       sessionPrefix: 'link3',
       signal: run.signal,
       admitTurn: () => true,
+      admitsWork: () => true,
       budgetUsd: 1,
       deadlineMs: () => null,
       contextWindow: 200_000,

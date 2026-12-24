@@ -42,6 +42,7 @@ function idlePool() {
     sessionPrefix: 'wait-delta-test',
     signal: controller.signal,
     admitTurn: () => !controller.signal.aborted,
+    admitsWork: () => !controller.signal.aborted,
     budgetUsd: 1,
     deadlineMs: () => null,
     contextWindow: 200_000,
