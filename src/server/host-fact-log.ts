@@ -2044,6 +2044,8 @@ export class HostFactLog {
           ? exchange.secretMatches.slice(0, 16).map(m => m.sha256Prefix)
           : undefined,
         jarLineage: exchange.jarLineage,
+        // The broker's egress arm identity by default (as `jarLineage`); an explicit `meta.armIdentity` wins.
+        armIdentity: meta?.armIdentity ?? exchange.armIdentity,
         responseSetCookieHeaderTruncated:
           exchange.responseSetCookieHeaderTruncated === true || undefined,
       }),

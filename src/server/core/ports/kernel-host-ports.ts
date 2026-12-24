@@ -11,6 +11,8 @@
  */
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
+import type { HostArmIdentity } from './arm-identity-port.ts'
+
 /** Container mount point of the per-session verify RPC directory. */
 export const VERIFY_RPC_CONTAINER_DIR = '/kovo-rpc'
 /** Unix socket file name inside the verify RPC directory. */
@@ -163,6 +165,8 @@ export interface KernelBrokerExchangePort {
    * `wireHeaders(ref, 'response', 'set-cookie')` read `Unobserved`; independent of the body cut (`x-kovo-truncated`).
    */
   readonly responseSetCookieHeaderTruncated?: boolean
+  /** COUNCIL-ARM-IDENTITY W1: the broker's egress arm identity; absent = no H1/H2 projection (seals absent). */
+  readonly armIdentity?: Readonly<HostArmIdentity>
 }
 
 /**
