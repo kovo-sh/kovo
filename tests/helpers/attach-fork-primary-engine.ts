@@ -92,6 +92,7 @@ export async function attachedStack(
     if (format === '{{json .}}')
       return JSON.stringify({
         ...{ Id: PRIMARY_ID, Name: '/app-a-web-1', Image: PRIMARY_IMAGE, Mounts: [DATA_MOUNT] },
+        State: { Status: 'running', Running: true },
         Config: { Env: env, Cmd: ['/server'], User: opts.user },
         NetworkSettings: { Ports: portsOn('18080'), Networks: { 'app-a_backend': {} } },
       })

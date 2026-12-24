@@ -385,6 +385,7 @@ export class LabForkRouter {
       label: 'lab fork',
       now: () => performance.now(),
       start: (runId, signal, meter) => this.#startUniverse(runId, signal, meter),
+      originOf: runId => this.#deps.templateFor(runId)?.liveOrigin,
       s0: deps.s0,
       exec: deps.exec,
       survey: (runId, started, exec, signal) => this.#survey(runId, started, exec, signal),
@@ -452,7 +453,10 @@ export class LabForkRouter {
     const { primaryContainer: primary } = template
     const selected = selectForkDbConnections(discovery.conns)
     if (selected.kind === 'unavailable') {
-      if (selected.reason === 'no_lab_db') return noLabDbFinding(exec, { runId, primary, signal })
+      if (selected.reason === 'no_lab_db') {
+        const rediscover = () => this.#deps.discover(runId, signal)
+        return noLabDbFinding(exec, { runId, primary, signal, rediscover })
+      }
       const holders = discovery.conns.map(conn => conn.container)
       return ambiguousDbFinding(exec, { runId, primary, holders, signal })
     }

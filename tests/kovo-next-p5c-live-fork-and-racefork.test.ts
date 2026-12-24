@@ -21,7 +21,7 @@ import { describe, it, type TestContext } from 'node:test'
 import { exchangeOriginRemapOf } from '../src/server/boundary/transport/broker-origin-remap.ts'
 import type { WireRequest } from '../src/server/boundary/transport/spi.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
+import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
 import type { LabForkPort, LabForkUniverse } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import {
@@ -269,13 +269,14 @@ describe("P5C kovo.prove({ twins: 'race' }) through a real seam + broker (kernel
     })
   }
 
-  it('twins without a lab fork universe run in order on the live target (each setup serves a new code)', async t => {
+  it('twins of a run bound to no lab run in order on the live target (each setup serves a new code)', async t => {
     const liveLog: string[] = []
     const live = await listen(
       t,
       couponApp('vulnerable', () => canonicalOf(live.origin), liveLog),
     )
-    const rt = await createSeamScanRuntime({ target: live.origin, personas: MEMBER })
+    const forkUniverse = remoteForkUniverse()
+    const rt = await createSeamScanRuntime({ target: live.origin, personas: MEMBER, forkUniverse })
     t.after(() => rt.dispose())
     const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script: RACE_TWINS })
     assert.equal(out.confirmed, true, JSON.stringify(out))

@@ -82,6 +82,7 @@ function fakeEngine(forkHostPort: number, opts: EngineOptions = {}) {
       return JSON.stringify({
         Id: PRIMARY_ID,
         Name: '/app-a-web-1',
+        State: { Status: 'running', Running: true },
         Image: IMAGE,
         Config: {
           Env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb'],

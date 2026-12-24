@@ -148,6 +148,7 @@ function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOpt
       return JSON.stringify({
         Id: PRIMARY_ID,
         Name: '/app-a-web-1',
+        State: { Status: 'running', Running: true },
         Image: `sha256:${'c'.repeat(64)}`,
         Config: {
           Env: primary.env,

@@ -12,7 +12,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { getAppRuntime } from '../src/server/app-runtime.ts'
-import type { InProcessPersonaConfig } from '../src/server/app/in-process-execution-seam.ts'
+import { createInProcessExecutionSeam } from '../src/server/app/in-process-execution-seam.ts'
+import type {
+  InProcessExecutionSeamOptions,
+  InProcessPersonaConfig,
+} from '../src/server/app/in-process-execution-seam.ts'
 import { runCell } from '../src/server/app/run-cell.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -214,5 +218,59 @@ describe('runCell over createInProcessExecutionSeam', () => {
       assert.match(result.error ?? '', /LLM budget exhausted/)
       assert.equal(result.hostCounters['seam.in_process.cells_bound'], 1)
     })
+  })
+})
+
+describe('the fork universe of an in-process cell', () => {
+  type Target = Pick<InProcessExecutionSeamOptions, 'target' | 'environment' | 'fsSentinel'>
+
+  async function forkUniverseOf(cell: Target) {
+    const { dir, storage } = await dataDirWithProfile()
+    const runtime = getAppRuntime({ dataDir: dir, store: storage })
+    const { canaryBroker } = runtime
+    try {
+      const cellSeam = await createInProcessExecutionSeam({
+        storage,
+        repo: { kind: 'blackbox' },
+        services: {
+          broker: new RequestBroker({ storage, canaryBroker }),
+          personaAuth: new PersonaAuthManager(),
+          canaryBroker,
+        },
+        ...cell,
+        ...{ capabilityTier: 2, goal: 'In-process fork universe', personas: PERSONAS },
+        ...{ budgetUsd: 1, maxDurationMs: 30_000, signal: new AbortController().signal },
+      })
+      await cellSeam.dispose()
+      return cellSeam.seam.v9ForkUniverse
+    } finally {
+      await runtime.dispose()
+      storage.close()
+    }
+  }
+  const REMOTE = 'https://app-a.example.com'
+  const mounted = {
+    kind: 'mounted_lab',
+    port: { kind: 'unavailable', reason: 'test_no_mount' },
+  } as const
+  const reason = 'in_process_cell_no_lab_fork'
+
+  it('a lab target attests nothing: loopback, declared local-lab, or with a mounted sentinel', async () => {
+    const labs: Target[] = [
+      { target: origin, environment: 'local-lab' },
+      { target: REMOTE, environment: 'local-lab' },
+      { target: REMOTE, environment: 'public', fsSentinel: mounted },
+    ]
+    for (const lab of labs)
+      assert.deepEqual(await forkUniverseOf(lab), { kind: 'unavailable', reason }, lab.target)
+  })
+
+  it('a remote target attests that the run has no lab', async () => {
+    const universe = await forkUniverseOf({ target: REMOTE, environment: 'public' })
+    assert.ok(universe.kind === 'no_lab')
+    assert.equal(universe.reason, reason)
+    const reading = await universe.forkability(new AbortController().signal)
+    assert.ok(reading.kind === 'attested' && reading.value.kind === 'permanently_unforkable')
+    assert.equal(reading.value.standingReason, 'run_has_no_lab')
   })
 })
