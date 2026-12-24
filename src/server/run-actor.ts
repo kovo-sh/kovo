@@ -300,6 +300,7 @@ export const MAX_VERIFICATION_WORKER_ATTEMPTS = 2
  * Record a verification or retest worker failure (`H-27`):
  *  - Verification workers retry up to `MAX_VERIFICATION_WORKER_ATTEMPTS` before marking `failed`.
  *  - Exhausted verification workers durably mark pending findings `inconclusive`.
+ *  - Only the live claim may fail: a settled (e.g. `canceled`) or re-leased worker is left untouched, with no event.
  */
 export function recordVerificationOrRetestFailure(
   storage: Store,
@@ -312,6 +313,10 @@ export function recordVerificationOrRetestFailure(
   const isVerification = eventPrefix === 'worker' && claimed.phase === 'verification'
   const nextAttempt = (claimed.attempt ?? 0) + 1
   storage.transaction(() => {
+    const current = storage.worker(claimed.id)
+    const ownsClaim =
+      (current.status === 'running' || current.status === 'waiting_approval') && current.lease === claimed.lease
+    if (!ownsClaim) return
     if (isVerification && nextAttempt < MAX_VERIFICATION_WORKER_ATTEMPTS) {
       storage.updateWorker(claimed.id, {
         status: 'queued',
