@@ -274,6 +274,7 @@ export async function probeObservedMountSpecs(
           method: 'GET',
           url: new URL(path, origin).href,
           followRedirects: true,
+          round: { kind: 'no_round', reason: 'mount_spec_probe' },
         })
       } catch (err) {
         s.mountProbed.delete(key) // no response drawn: the pair stays open for the next round

@@ -24,7 +24,7 @@ import type {
   WsHandshakeCookieCustody,
 } from '../egress/exact-origin-proxy.ts'
 import type { CrossSiteLoopbackProxy } from '../egress/gateway-types.ts'
-import { virtualUpstreamKey } from '../egress/gateway-virtual-upstream.ts'
+import { CROSS_SITE_VIRTUAL_HOST, virtualUpstreamKey } from '../egress/gateway-virtual-upstream.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import { acquireUnderSignal } from './browser-resource-custody.ts'
 
@@ -55,7 +55,8 @@ const CERT_LIFETIME_MS = 24 * 60 * 60 * 1000
 
 /** Mint a fresh `kovo-xs-<hex>.invalid` virtual host (`.invalid` is reserved: it can never name a real host). */
 export function mintCrossSiteVirtualHost(): string {
-  return `kovo-xs-${randomBytes(8).toString('hex')}.invalid`
+  const { prefix, suffix } = CROSS_SITE_VIRTUAL_HOST
+  return `${prefix}${randomBytes(8).toString('hex')}${suffix}`
 }
 
 /** HTTPS virtual origin for an `https:` or loopback `http:` target; plain HTTP only for a non-loopback `http:` one. */

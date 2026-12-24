@@ -1,20 +1,25 @@
 /**
  * The live principal-write seal of one scoped browser page (`layer: verify`): the ONE request guard `kovo.browser`
  * visits and sessions, `user.newPage()` pages, sealed arm renders and the reflected inert control open with. Every request
- * the page sends (a redirect that repeats a write included) is judged by `assertNoLivePrincipalWrite`, and every
- * WebSocket or CONNECT tunnel, which the host cannot read, by `assertNoOpaqueLiveTunnel`, before the target is dialed.
+ * the page sends (a redirect that repeats a write included) is judged by `assertNoLivePrincipalWrite`, every WebSocket
+ * message by `assertNoUnprovenLiveMessage`, and every CONNECT tunnel the host cannot read by `assertNoOpaqueLiveTunnel`,
+ * before the target sees it.
  *
  * A withheld write would read as "the target changed nothing", which is what a negative control must prove, so a
  * refusal is never silent: it fails the `kovo.diff` phase that opened the page closed, `refused` hands it to a caller
  * that reads the page itself as evidence, and `withheldPageWriteOf` voids the proof round whatever its script caught.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import type { BrowserRequestGuard } from '../../boundary/browser/wire-tap-request-guard.ts'
+import type {
+  BrowserRequestGuard,
+  PageClientMessage,
+} from '../../boundary/browser/wire-tap-request-guard.ts'
 import { noteDiffArmUnrecordedPageHop } from './prove-diff.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
   assertNoLivePrincipalWrite,
   assertNoOpaqueLiveTunnel,
+  assertNoUnprovenLiveMessage,
 } from './prove-live-principal-seal.ts'
 import type { RoundState } from './prove-round-state.ts'
 
@@ -64,6 +69,8 @@ export function openLivePageWriteSeal(core: ProveHostCore, state: RoundState): L
         judged(() => assertNoLivePrincipalWrite(core, state, { dial, method, url: new URL(url) })),
       admitTunnel: (url: URL) =>
         judged(() => assertNoOpaqueLiveTunnel(core, state, url, 'forkable')),
+      admitClientMessage: (message: PageClientMessage) =>
+        judged(() => assertNoUnprovenLiveMessage(core, state, message, 'forkable')),
     }),
     refused: () => first,
   })

@@ -77,6 +77,8 @@ export type EgressHop =
         | 'render_sweep'
         | 'cross_site_ws'
       readonly upgradeUrl: URL
+      /** The `Sec-WebSocket-Protocol` the server selected (`null`: none, or unknown). */
+      readonly negotiatedSubprotocol: string | null
       readonly dial: EgressDialTarget
       readonly opcode: 'text' | 'binary'
       readonly payload: Buffer

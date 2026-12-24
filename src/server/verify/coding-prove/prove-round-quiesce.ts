@@ -18,7 +18,7 @@ import {
   type ProveHostCore,
   type RoundQuietWindow,
 } from './prove-host-core.ts'
-import type { HopCustody } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { HopCustody, RuntimeHopRound } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { assertCanonicalUniverse, hopCustodyOf } from './prove-fork-universe.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -41,12 +41,12 @@ export type ProveHopQuiesce =
   | { readonly kind: 'round_lease'; readonly leaseToken: string }
 
 /**
- * A round's admission resolver for the origin a broker entry targets (`kovo.browser` subrequests), with the round's
- * host-stamped {@link HopCustody} every page hop carries to the broker's local-lab recon guard.
+ * A round's admission resolver for the origin a broker entry targets (`kovo.browser` subrequests), with what the host
+ * stamps on every page hop: the round's {@link HopCustody} (the broker's local-lab recon guard) and the round itself.
  */
 export type ProveRoundQuiesceOf = (
   origin: string,
-) => Promise<ProveHopQuiesce & { readonly hopCustody: HopCustody }>
+) => Promise<ProveHopQuiesce & { readonly hopCustody: HopCustody; readonly round: RuntimeHopRound }>
 
 const HOP_LEASE: ProveHopQuiesce = Object.freeze({ kind: 'hop_lease' })
 /** An unarmed proof round (no claim at round open) holds the origin exactly as before C100: never lock-free. */
@@ -229,6 +229,10 @@ export function roundBrowserQuiesceOf(core: ProveHostCore, state: RoundState): P
     assertCanonicalUniverse(state, 'kovo.browser')
     const signal = effectiveRoundSignal(state.signal)
     const quiesce = await roundHopQuiesceOf(core, state, origin, signal, UNPLANTED_HOP)
-    return { ...quiesce, hopCustody: hopCustodyOf(core, state.explore, { kind: 'canonical' }) }
+    return {
+      ...quiesce,
+      hopCustody: hopCustodyOf(core, state.explore, { kind: 'canonical' }),
+      round: { kind: 'round', session: state.session },
+    }
   }
 }

@@ -174,6 +174,7 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
   const ex1 = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: targetOrigin, method: 'GET', pathAndQuery: '/cross', persona: 'user_a', followRedirects: true },
     grant,
     AbortSignal.timeout(5_000),

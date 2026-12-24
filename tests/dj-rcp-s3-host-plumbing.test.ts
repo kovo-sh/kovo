@@ -313,7 +313,11 @@ describe('FIX2 main scan path: toRuntimeResponse keeps the lineage and the Set-C
       bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     }
     const { send } = createSeamSend(st, new Set(), () => {}, transport)
-    return send('anonymous', { method: 'GET', url: `${ORIGIN}/api/me` })
+    return send('anonymous', {
+      method: 'GET',
+      url: `${ORIGIN}/api/me`,
+      round: { kind: 'no_round', reason: 'test' },
+    })
   }
 
   test('an attested lineage and a cut Set-Cookie line survive unchanged', async () => {

@@ -222,6 +222,7 @@ async function warmControlJar(
           ANONYMOUS_PERSONA,
           {
             ...{ method: 'GET', url: current, headers, session, caller: state.caller },
+            round: { kind: 'round', session: state.session },
             ...{ ...lease, ...forkDialWireOf(dial) },
             // The warm-up rides its round's custody (an explore round's canonical warm-up is shared recon).
             hopCustody: hopCustodyOf(core, state.explore, dial),

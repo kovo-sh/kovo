@@ -99,6 +99,7 @@ test('vault-sent Basic and API-key headers bind host custody; only the Basic use
     const res = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method: 'GET',
         pathAndQuery: '/api/me',

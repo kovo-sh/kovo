@@ -5,10 +5,12 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { Socket as NetSocket } from 'node:net'
 import { connect as tlsConnect, type TLSSocket } from 'node:tls'
+import { assertNever } from '../../../shared/run-status.ts'
 import { STREAM_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { hasFieldValueCtl, parseStatusLine } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { WS_HANDSHAKE_OWNED } from '../../core/http/hop-by-hop.ts'
+import { selectedSubprotocolOf } from '../../protocol/ws-client-message-proof.ts'
 import type { PublicAddress } from './broker.ts'
 import { isValidWebsocketSubprotocol } from './request-admission.ts'
 import { canonicalizeUniqueHeaders, TransportConfigError } from './transport-config.ts'
@@ -51,6 +53,8 @@ export type WsSessionOptions = {
   readonly maxBufferedBytes: number
   /** Read-only caller header plane (absent = none); canonicalized before the upgrade request is framed. */
   headers?: HeaderBag
+  /** `Host` of a socket dialed elsewhere (a lab fork answers as the target); absent or `null`: the dialed authority. */
+  logicalHost?: string | null
   /** Convenience cookie attachment: appended as a `Cookie` header when no Cookie header is set. */
   cookie?: string
   subprotocols?: string[] | undefined
@@ -189,8 +193,11 @@ export class WebSocketSession {
     headers: Record<string, string>
     /** Raw upgrade response header lines in wire order: never folded, duplicates and name case kept. */
     headerLines: readonly string[]
+    /** The one offered subprotocol the server selected; `null` when it named none, or the client failed the answer. */
     subprotocol: string | null
     accepted: boolean
+    /** Why the client failed a `101` (`null`: it stands, or the server did not upgrade). */
+    refusal: string | null
   }
 
   private constructor(
@@ -239,7 +246,7 @@ export class WebSocketSession {
       .digest('base64')
     const headers = canonicalizeUniqueHeaders(
       {
-        host: url.host,
+        host: options.logicalHost ?? url.host,
         upgrade: 'websocket',
         connection: 'Upgrade',
         'sec-websocket-key': key,
@@ -292,7 +299,9 @@ export class WebSocketSession {
     const status = parseStatusLine(lines[0] ?? '') ?? 0
     const headerLines = Object.freeze(lines.slice(1))
     const responseHeaders = foldHeaderLines(headerLines)
-    const accepted = status === 101 && responseHeaders['sec-websocket-accept'] === expectedAccept
+    const answer = upgradeAnswerOf(responseHeaders, expectedAccept, subprotocols)
+    const accepted = status === 101 && answer.kind === 'accepted'
+    // Read as frames only behind an accepted handshake: a failed one opens no conversation.
     const leftover = reader.takeBuffered()
     const session = new WebSocketSession(
       socket,
@@ -300,12 +309,13 @@ export class WebSocketSession {
         status,
         headers: responseHeaders,
         headerLines,
-        subprotocol: responseHeaders['sec-websocket-protocol'] ?? null,
+        subprotocol: accepted ? answer.subprotocol : null,
         accepted,
+        refusal: status === 101 && answer.kind === 'refused' ? answer.reason : null,
       },
       options.maxBufferedBytes,
     )
-    if (leftover.length > 0) {
+    if (accepted && leftover.length > 0) {
       session.buffer = leftover
       session.drain()
     }
@@ -554,6 +564,40 @@ export class WebSocketSession {
     this.socket.destroy()
   }
 }
+
+type UpgradeAnswer =
+  | { readonly kind: 'accepted'; readonly subprotocol: string | null }
+  | { readonly kind: 'refused'; readonly reason: string }
+
+/** RFC 6455 §4.1: the client fails a `101` whose key, extensions or subprotocol do not answer what it offered. */
+function upgradeAnswerOf(
+  headers: FoldedUpgradeHeaders,
+  expectedAccept: string,
+  offered: readonly string[],
+): UpgradeAnswer {
+  if (headers['sec-websocket-accept'] !== expectedAccept)
+    return refusedUpgrade('Invalid Sec-WebSocket-Accept header during handshake.')
+  // The client offers no extension, and one it did not agree to changes what the frames mean.
+  if (headers['sec-websocket-extensions'])
+    return refusedUpgrade('The target answered a WebSocket extension nobody offered.')
+  const answered = headers['sec-websocket-protocol']
+  const settled = selectedSubprotocolOf(offered, answered === undefined ? [] : [answered])
+  switch (settled.kind) {
+    case 'selected':
+      return { kind: 'accepted', subprotocol: settled.protocol }
+    case 'none':
+      return { kind: 'accepted', subprotocol: null }
+    case 'unoffered':
+      // Its length alone: a client may offer a credential as a subprotocol.
+      return refusedUpgrade(
+        `The target answered a WebSocket subprotocol nobody offered (${settled.raw.length} characters).`,
+      )
+    default:
+      return assertNever(settled, 'SelectedSubprotocol')
+  }
+}
+
+const refusedUpgrade = (reason: string): UpgradeAnswer => ({ kind: 'refused', reason })
 
 declare const foldedUpgradeHeadersBrand: unique symbol
 

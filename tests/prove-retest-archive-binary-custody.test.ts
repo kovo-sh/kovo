@@ -11,7 +11,7 @@ import { createServer } from 'node:http'
 import { describe, test } from 'node:test'
 import { crc32 } from 'node:zlib'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { responseBinaryCustodyOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -28,6 +28,7 @@ import {
 } from '../src/server/verify/replay/replay-prove-retest.ts'
 import type { VerifyReplaySpecParams } from '../src/server/verify/replay/replay-verifier.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const SCRIPT = `
 const k = kovo.mint('archiveEntryCanary')
@@ -159,7 +160,7 @@ async function replayRetest(origin: string, grant: Grant, artifact: PersistedPro
   const storage = { findingsRepo: { proveArtifact: () => row } } as unknown as Store
   const params: VerifyReplaySpecParams = {
     spec: { kind: 'http_chain', origin, steps: [] },
-    broker: new RequestBroker({ rejectUnauthorized: false }),
+    broker: new SealedRunBroker({ rejectUnauthorized: false }),
     backend: {} as WorkerBackend,
     grant,
     signal: AbortSignal.timeout(4_000),
@@ -176,7 +177,7 @@ async function replayRetest(origin: string, grant: Grant, artifact: PersistedPro
 async function gate6Retest(grant: Grant, artifact: PersistedProveArtifact) {
   const deps = gate6ProveRetestDeps({
     runId: 'g6-archive-custody',
-    broker: new RequestBroker({ rejectUnauthorized: false }),
+    broker: new SealedRunBroker({ rejectUnauthorized: false }),
     grant,
     artifact,
     sanitizedRepoDir: null,

@@ -79,12 +79,6 @@ export const createProveHostFactLog = (): HostFactLog =>
 export type ProveSessionEnd = (session: string) => void
 
 /**
- * The prove host holds no session jars of its own: the transport (the run broker) owns every round session jar and
- * releases it with its per-run state, so round end has nothing host-side to dispose.
- */
-export const NO_SESSION_JARS: ProveSessionEnd = () => undefined
-
-/**
  * The run transport's session-ending shield (`persona-round-lease.ts` `sessionEndingSharedPrincipalDenial`): `open`
  * marks one temporal-revocation round open, protecting the shared persona ids it names, until the returned release; the
  * broker then refuses every state-changing hop of the run (any transport) naming one of their attested own principal
@@ -182,8 +176,8 @@ export function bindRecordedEvidence(
     switch (port.kind) {
       case 'bound': {
         const inner = port.send
-        const send: CodingProveWsSend = async (persona, req, quiesce, eventId) => {
-          const res = await inner(persona, req, quiesce, eventId)
+        const send: CodingProveWsSend = async (persona, req, quiesce, eventId, round) => {
+          const res = await inner(persona, req, quiesce, eventId, round)
           if (factLog.getExchange(eventId) !== undefined) recordedIds.add(eventId)
           return res
         }

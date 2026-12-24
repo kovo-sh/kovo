@@ -195,6 +195,7 @@ const wireOptions = (
   rejectUnauthorized: false,
   egress,
   live: recordingWsLiveHooks().live,
+  logicalHost: null,
 })
 
 let material: MtlsMaterial | undefined
@@ -353,7 +354,7 @@ test('the broker stages its TransportConfig proxy + mTLS on every WebSocket wire
     })
     try {
       await broker.probeWebsocket(
-        { origin, pathAndQuery: '/socket' },
+        { custody: { kind: 'grant' }, origin, pathAndQuery: '/socket' },
         grant,
         AbortSignal.timeout(3_000),
       )

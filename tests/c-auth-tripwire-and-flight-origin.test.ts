@@ -18,10 +18,11 @@ import type { AddressInfo } from 'node:net'
 import { describe, test, type TestContext } from 'node:test'
 import type { ReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { evaluateReadOnlyPrivilegedGuard } from '../src/server/core/scope/policy.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -121,7 +122,7 @@ function lab(t: TestContext, apps: readonly App[], relogin: Relogin) {
   }
   const mints: { readonly origin: string; readonly sid: string }[] = []
   const gate = { mint: async (_origin: string): Promise<void> => {} }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     transportConfig: { http2: false },
     storage: {
       insertSecondOrderCanary: () => assert.fail('no canary'),
@@ -145,7 +146,13 @@ function lab(t: TestContext, apps: readonly App[], relogin: Relogin) {
   const send = (a: App, pathAndQuery: string, extra: Partial<BrokerHttpRequest> = {}) =>
     broker.executeHttp(
       {
-        ...{ hopCustody: 'host_choreography', origin: a.origin, method: 'GET', pathAndQuery },
+        ...{
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null } as const,
+          origin: a.origin,
+          method: 'GET',
+          pathAndQuery,
+        },
         ...{ persona: persona.handle, runId, followRedirects: false, ...extra },
       },
       grant,

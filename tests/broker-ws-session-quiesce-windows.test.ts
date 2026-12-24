@@ -57,6 +57,7 @@ async function openSession(t: TestContext, reply: (text: string) => string | nul
   const hooks = recordingWsLiveHooks()
   const session = await BrokerWsSession.open(url, LOOPBACK, {
     session: {
+      logicalHost: null,
       egress: { proxy: null, mtls: null },
       maxBufferedBytes: 64 * 1024,
       timeoutMs: 2_000,

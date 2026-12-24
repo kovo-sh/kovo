@@ -18,7 +18,6 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import { responseCredentialAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -43,6 +42,7 @@ import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding
 import { custodySeedsOf } from './helpers/planted-seed-custody.ts'
 import { seedVisitArchiveOf } from '../src/server/engine/coding-swarm/depth-zero-seed.ts'
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const seedDirs: string[] = []
 after(() => {
@@ -173,7 +173,7 @@ function harness(runId: string, mode: Mode, opts: { readonly loginProvider: bool
     personas: vault,
   }
   // The composition root's mint: a real login for a login-recipe persona, `null` (unisolatable) for a static one.
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     mintIsolatedSession: async input => {
       if (vault.get(input.personaHandle)?.authKind !== 'login') return null

@@ -60,6 +60,7 @@ describe('sendBrokerProveHop projects the live-seam exact wire view', () => {
     method: 'GET',
     pathAndQuery: '/records',
     hopCustody: 'isolated_prove',
+    egress: { plane: 'script_http', roundId: null } as const,
   } as const
   // Only the fields the hop tail reads: the broker's redacted projection beside the wire's own header plane.
   const response = {
@@ -77,7 +78,11 @@ describe('sendBrokerProveHop projects the live-seam exact wire view', () => {
     sendBrokerProveHop({
       factLog,
       exchangeIdOf: () => 'x1',
-      scriptRequest: { method: 'GET', url: `${brokerRequest.origin}/records` },
+      scriptRequest: {
+        method: 'GET',
+        url: `${brokerRequest.origin}/records`,
+        round: { kind: 'no_round', reason: 'test' },
+      },
       brokerRequest,
       execute: async req => {
         if (raw) req.onRawResponse?.(raw)

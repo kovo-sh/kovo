@@ -20,7 +20,7 @@ import {
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   bindHostReceiptPersistence,
@@ -39,6 +39,7 @@ import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { loopbackBrokerSend, loopbackPersonaInfos } from './helpers/universal-prove-loopback.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const RUN_ID = 'cswsh-receipt-persist'
 const SESSION = 'principal-a-session-0123456789abcdef'
@@ -180,7 +181,7 @@ async function proveAndPersist(t: TestContext, policy: OriginPolicy) {
   t.after(() => labEnv[Symbol.dispose]())
   const origin = await startNotesApp(t, policy)
   const { recorded, factLog, persist, findingOf } = await receiptSink(t, origin)
-  const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  const broker = new SealedRunBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   const browser = new ScopedBrowser(broker)
   t.after(async () => {
     await browser.close()

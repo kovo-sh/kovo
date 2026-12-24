@@ -129,6 +129,7 @@ const wireOptions = (over: Partial<Parameters<typeof defaultWsTransport>[3]> = {
   rejectUnauthorized: true,
   egress: { proxy: null, mtls: null },
   live: recordingWsLiveHooks().live,
+  logicalHost: null,
   ...over,
 })
 
@@ -347,7 +348,8 @@ test('kovo.ws record: host-minted exchange id (target header ignored) and per-fr
     script: `kovo.bind({ probe: await kovo.ws('alice', { url: '/ws', subscribeMessage: { op: 'sub' } }) })`,
   })
   assert.equal(out.confirmed, false)
-  assert.deepEqual(rejections[0]?.exchangeIds, ['vs5b:r1:1:ws1'])
+  assert.equal(rejections[0]?.exchangeIds?.length, 1)
+  assert.match(rejections[0]!.exchangeIds![0]!, /^vs5b:r1:1@[0-9a-f]{12}:ws1$/)
   // Each received frame parses on its own (no newline-joined document): a multi-frame conversation projects to
   // `{ frames: [...] }`, so both frames' leaves are visible under `frames.N`.
   const trace = out.trace?.[0] ?? ''

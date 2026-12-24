@@ -59,6 +59,7 @@ export async function runFocusReportAuthPreflight(i: FocusReportPreflightInput):
       ;({ status } = await i.rt.broker.send(p.id, {
         method: 'GET',
         url,
+        round: { kind: 'no_round', reason: 'focus_report_preflight' },
         caller: HOST_PROBE_CALLER,
       }))
     } catch (err) {

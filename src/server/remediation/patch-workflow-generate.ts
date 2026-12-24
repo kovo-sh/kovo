@@ -331,6 +331,7 @@ async function replayHopAblationControls(
             ...(abBody !== undefined && abBody !== null ? { body: abBody } : {}),
             followRedirects: false,
             hopCustody: 'host_choreography',
+            egress: { plane: 'retest_replay', roundId: null },
             sessionGroupRole: 'control',
             ...(ctx.runId ? { runId: ctx.runId } : {}),
             ...(ctx.assignmentId ? { assignmentId: ctx.assignmentId } : {}),

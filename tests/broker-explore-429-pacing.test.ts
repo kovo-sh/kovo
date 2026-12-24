@@ -12,9 +12,9 @@ import {
   BrokerCircuitOpen,
   BrokerThrottled,
   type Grant,
-  RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import { brokerThrottleOf } from '../src/server/boundary/transport/broker-types.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://explore-429.example.test'
 const BACKOFF_MS = 120
@@ -32,7 +32,7 @@ function grantFor(origin: string): Grant {
 /** Fake wire: `/ok*` answers 200, `/down*` answers 502, every other path answers 429 (no Retry-After). */
 function exploreBroker(threshold429: number) {
   const dials: Array<{ path: string; at: number }> = []
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async url => {
       dials.push({ path: url.pathname, at: performance.now() })
@@ -50,6 +50,7 @@ function exploreBroker(threshold429: number) {
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: path,

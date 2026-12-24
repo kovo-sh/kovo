@@ -182,6 +182,7 @@ const wsOptions = (maxFrames: number) => ({
   rejectUnauthorized: true,
   egress: { proxy: null, mtls: null },
   live: recordingWsLiveHooks().live,
+  logicalHost: null,
 })
 
 test(

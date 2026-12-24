@@ -23,14 +23,11 @@ import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.
 import { UNGUARDED_REQUESTS } from '../../src/server/boundary/browser/wire-tap-request-guard.ts'
 import type { PersonaSignIn } from '../../src/server/boundary/custody/lab-sign-in-providers.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
-import {
-  RequestBroker,
-  type BrokerExchangeResult,
-  type Grant,
-} from '../../src/server/boundary/transport/broker.ts'
+import type { BrokerExchangeResult, Grant } from '../../src/server/boundary/transport/broker.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../src/server/run-safety-budgets.ts'
 import { listenDisposable, type DisposableListener } from '../helpers/disposable.ts'
 import { withEnv } from '../helpers/with-env.ts'
+import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
 
 const EMAIL = 'ada@app-a.test'
 const PASSWORD = 'large-asset-pass-41be'
@@ -184,7 +181,7 @@ test('the scan browser renders the page and records the script as a cut capture'
     canRead: o => o === origin,
     audit: () => undefined,
   }
-  const browser = new ScopedBrowser(new RequestBroker({ rejectUnauthorized: false }))
+  const browser = new ScopedBrowser(new SealedRunBroker({ rejectUnauthorized: false }))
   try {
     const visit = await browser.visitPage(
       {

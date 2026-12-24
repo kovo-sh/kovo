@@ -59,7 +59,7 @@ import {
   type RootNavAttempt,
 } from '../src/server/boundary/browser/wire-tap-nav-ledger.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
   Grant,
   PublicAddress,
@@ -68,6 +68,7 @@ import type {
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { openLiveEntryCustody } from '../src/server/boundary/browser/scoped-browser-live-page-entry.ts'
 import type { LiveNavCustody } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP = 'https://app.example'
 /** No CDP navigation-request log (every root attempt `unattested`) and no submit responses. */
@@ -114,7 +115,7 @@ function wireBroker(reply: (path: string) => BrokerReply): RequestBroker {
     const headers = { 'content-type': 'text/html', ...(r === 'ok' ? {} : { location: r.redirect }) }
     return { status: r === 'ok' ? 200 : 302, headers, body, bodyBytes: Buffer.byteLength(body) }
   }
-  return new RequestBroker({ resolve: async () => [publicAddr], transport })
+  return new SealedRunBroker({ resolve: async () => [publicAddr], transport })
 }
 
 function ledgerSite(reply: (path: string) => BrokerReply, tier: 1 | 2 = 2) {

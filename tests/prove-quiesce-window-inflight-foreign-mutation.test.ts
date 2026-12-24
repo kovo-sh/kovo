@@ -19,7 +19,7 @@ import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, describe, it, type TestContext } from 'node:test'
 
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -37,6 +37,7 @@ import {
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('prove-quiesce-window-inflight-foreign-mutation', after)
 
@@ -120,7 +121,7 @@ function liveTransport(origin: string, factLog: HostFactLog) {
     host: {
       runtime: liveHostRuntime,
       signal: new AbortController().signal,
-      broker: new RequestBroker({
+      broker: new SealedRunBroker({
         rejectUnauthorized: false,
         storage: brokerStore,
       }),
@@ -144,6 +145,7 @@ function liveTransport(origin: string, factLog: HostFactLog) {
   const transport = createV9BrokerTransport(egress)
   return (method: string, path: string): Promise<EngineHttpResponse> =>
     transport({
+      round: { kind: 'no_round', reason: 'test' },
       hopCustody: 'isolated_prove',
       origin,
       method,

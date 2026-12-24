@@ -3,17 +3,15 @@
  * `interactive_capture` policy from the call shapes the refresh and capture tests already use, evaluate a verdict,
  * and open the shared auth loopback proxy on the default egress boundary.
  */
-import {
-  createAuthLoopbackProxy,
-  resolveAuthOriginPolicy,
-} from '../../src/server/boundary/auth/auth-origin-policy.ts'
+import { createAuthLoopbackProxy } from '../../src/server/boundary/auth/auth-loopback-proxy.ts'
+import { resolveAuthOriginPolicy } from '../../src/server/boundary/auth/auth-origin-policy.ts'
 import type {
   AuthOriginPolicy,
   EgressVerdict,
 } from '../../src/server/boundary/auth/auth-origin-policy.ts'
 import type { ObservedCustodyManifest } from '../../src/server/boundary/auth/observed-custody-manifest.ts'
 import type { EgressLoopbackProxy } from '../../src/server/boundary/egress/gateway.ts'
-import { defaultEgressBoundary } from '../../src/server/boundary/egress/spi.ts'
+import { defaultEgressBoundary, type EgressBoundary } from '../../src/server/boundary/egress/spi.ts'
 import type { ScopePolicy } from '../../src/server/core/scope/policy.ts'
 
 export interface RefreshPolicyInput {
@@ -35,6 +33,20 @@ export function refreshPolicy(p: RefreshPolicyInput): AuthOriginPolicy {
     assetOrigins: undefined,
     scopePolicy: p.scopePolicy,
     custodyManifest: p.custodyManifest,
+  })
+}
+
+/** The scripted sign-in of a persona whose allowlist is `origin` alone. */
+export function formPolicy(p: { origin: string; allowLocalLab: boolean }): AuthOriginPolicy {
+  return resolveAuthOriginPolicy({
+    profile: 'form_login',
+    targetUrl: new URL('/login', p.origin),
+    allowLocalLab: p.allowLocalLab,
+    allowlist: [p.origin],
+    idpOrigins: undefined,
+    assetOrigins: undefined,
+    scopePolicy: undefined,
+    custodyManifest: undefined,
   })
 }
 
@@ -70,12 +82,21 @@ export function egressVerdict(
 export async function refreshProxy(
   p: RefreshPolicyInput & { resolveHost?: (hostname: string) => Promise<string[]> },
 ): Promise<EgressLoopbackProxy> {
+  return await authProxy(refreshPolicy(p), p.resolveHost)
+}
+
+/** The auth loopback proxy of `policy`. */
+export async function authProxy(
+  policy: AuthOriginPolicy,
+  resolveHost?: (hostname: string) => Promise<string[]>,
+  egress: EgressBoundary = defaultEgressBoundary,
+): Promise<EgressLoopbackProxy> {
   return await createAuthLoopbackProxy(
-    { current: refreshPolicy(p) },
+    { current: policy },
     {
-      egress: defaultEgressBoundary,
+      egress,
       timeoutMs: 20_000,
-      resolveHost: p.resolveHost,
+      resolveHost,
       labVendorUpstreams: new Map(),
       onDenied: undefined,
     },

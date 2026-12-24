@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { createSecretNeedleBuilder } from '../../src/server/boundary/custody/vault-secret-needles.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -19,6 +19,7 @@ import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { proveHostTestPorts } from './prove-host-test-ports.ts'
+import { SealedRunBroker } from './sealed-run-broker.ts'
 
 /**
  * The real prove stack (broker -> live egress -> fact log -> prove host) over one origin: one bearer persona per
@@ -57,7 +58,7 @@ export function exportedArtifactLiveHost<Who extends string>(
   const counters = new Map<string, number>()
   const bump = (name: string, delta = 1) =>
     void counters.set(name, (counters.get(name) ?? 0) + delta)
-  const broker = new RequestBroker({ rejectUnauthorized: false })
+  const broker = new SealedRunBroker({ rejectUnauthorized: false })
   const factLog = new HostFactLog()
   let n = 0
   const egress = {

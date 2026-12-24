@@ -23,6 +23,7 @@ import {
   type BrowserGuardContext,
   type PlaywrightChromiumLaunchOptions,
 } from '../../boundary/browser/launch.ts'
+import { UNRECORDED_WS_TAP } from '../../boundary/browser/scoped-browser-ws-tap.ts'
 import { createExactOriginLoopbackProxy } from '../../boundary/egress/exact-origin-proxy.ts'
 import type { EgressLoopbackProxy } from '../../boundary/egress/gateway-types.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -145,9 +146,11 @@ async function runSeedBrowserStep(
         passthroughPrefixes: ['about:', 'data:', 'blob:'],
         allow: url => url.origin === lab.origin,
       },
-      wsFrames: {
-        kind: 'auto_forward',
-        reason: 'seed browser port: lab seeding owns no run event sink',
+      // A seed step writes by design, and its sockets reach the lab origin only.
+      wsRelay: {
+        tap: UNRECORDED_WS_TAP,
+        admitClientMessage: async () => undefined,
+        dial: { kind: 'open', reason: 'the seed proxy admits the lab origin alone' },
       },
     })
     const urls = [lab.origin]

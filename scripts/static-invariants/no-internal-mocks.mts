@@ -276,7 +276,8 @@ const INTERNAL_SEAM_TYPES: ReadonlySet<string> = new Set([
 const MODULE_MOCKERS: ReadonlySet<string> = new Set(['mock', 'doMock'])
 const MOCK_FRAMEWORKS: ReadonlySet<string> = new Set(['vi', 'jest'])
 const NODE_MOCK_TARGETERS: ReadonlySet<string> = new Set(['method', 'getter', 'setter', 'property'])
-const INTERNAL_ROOTS = ['src/', 'worker/']
+/** `sealed-run-broker.ts` hands tests the real `RequestBroker`: faking or patching it is faking that seam. */
+const INTERNAL_ROOTS = ['src/', 'worker/', 'tests/helpers/sealed-run-broker.ts']
 
 /** `local`: a value born in the test itself (a parameter, `this`, an object literal) whose seam is unknown. */
 type Origin = 'internal' | 'local' | 'edge'

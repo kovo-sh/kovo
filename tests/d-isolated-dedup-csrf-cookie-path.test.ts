@@ -16,7 +16,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net'
 import { after, before, beforeEach, test, type TestContext } from 'node:test'
 import type { MintedPersonaSession, ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import {
   cookieHeaderPairs,
@@ -29,6 +29,7 @@ import {
   isolatedSessionToPersonaHeaders,
   mintedSessionToIsolatedResult,
 } from '../src/server/broker-session-isolation.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -149,7 +150,7 @@ function harness(
     isStateChangeApproved: () => ({ kind: 'approved' as const }),
     personas: new Map([[HANDLE, persona]]),
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     transportConfig: { http2: false },
     reauth: async () => {
       persona.session = cookieSession(`sid=${await login(origin)}`)
@@ -164,7 +165,13 @@ function harness(
   const send = (pathAndQuery: string, extra: Partial<BrokerHttpRequest> = {}) =>
     broker.executeHttp(
       {
-        ...{ hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery },
+        ...{
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null } as const,
+          origin,
+          method: 'GET',
+          pathAndQuery,
+        },
         ...{ personaHandle: HANDLE, runId },
         ...extra,
       },

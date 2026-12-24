@@ -174,8 +174,19 @@ async function restartingOrigin(t: TestContext, resets: number) {
 describe('real broker against a loopback origin that resets mid-flight', () => {
   it('a GET or POST reset mid-flight reaches the target once and is never re-sent', async t => {
     const reqs: ReadonlyArray<Omit<BrokerHttpRequest, 'origin'>> = [
-      { hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/api/o' },
-      { hopCustody: 'host_choreography', method: 'POST', pathAndQuery: '/api/o', body: '{"n":1}' },
+      {
+        hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
+        method: 'GET',
+        pathAndQuery: '/api/o',
+      },
+      {
+        hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
+        method: 'POST',
+        pathAndQuery: '/api/o',
+        body: '{"n":1}',
+      },
     ]
     for (const req of reqs) {
       const origin = await restartingOrigin(t, 1)

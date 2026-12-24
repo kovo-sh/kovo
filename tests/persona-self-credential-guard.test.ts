@@ -17,7 +17,6 @@ import test from 'node:test'
 import type { ReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import {
   BrokerDenied,
@@ -26,6 +25,7 @@ import {
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import { PersonaSelfPrincipalLedger } from '../src/server/boundary/transport/persona-self-principal.ts'
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP_ORIGIN = 'https://app.self-credential.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -70,7 +70,7 @@ function harness(reauth?: () => Promise<ReauthOutcome>) {
     ]),
   }
   const wire: string[] = []
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
     mintIsolatedSession: async () => ({
@@ -104,6 +104,7 @@ function harness(reauth?: () => Promise<ReauthOutcome>) {
         (
           await send(persona, {
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             method: 'GET',
             pathAndQuery: '/api/user/current',
           })
@@ -135,6 +136,7 @@ test('A: shared persona session rotating its OWN attested principal credential i
   await assert.rejects(
     h.send('owner', {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       method: 'PUT',
       pathAndQuery: '/api/user/2/password',
       ...PASSWORD_BODY,
@@ -163,7 +165,13 @@ test('A wordlist-free: own-principal secret routes in any naming scheme or langu
   ]
   for (const [method, pathAndQuery] of routes)
     await assert.rejects(
-      h.send('owner', { hopCustody: 'host_choreography', method, pathAndQuery, ...PASSWORD_BODY }),
+      h.send('owner', {
+        hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
+        method,
+        pathAndQuery,
+        ...PASSWORD_BODY,
+      }),
       (e: unknown) => e instanceof BrokerDenied && /OWN principal \(principal id 2/.test(e.message),
       `${method} ${pathAndQuery}`,
     )
@@ -175,6 +183,7 @@ test('A wordlist-free: own-principal secret routes in any naming scheme or langu
     (
       await h.send('owner', {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         method: 'POST',
         pathAndQuery: '/api/user/3/api-key',
       })
@@ -189,6 +198,7 @@ test('B: shared persona session mutating ANOTHER principal credential stays admi
   await h.readIdentities()
   const res = await h.send('owner', {
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     method: 'PUT',
     pathAndQuery: '/api/user/3/password',
     ...PASSWORD_BODY,
@@ -205,6 +215,7 @@ test('C: an isolated prove session rotating its own principal credential is refu
   await assert.rejects(
     h.send('owner', {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       method: 'PUT',
       pathAndQuery: '/api/user/2/password',
       session: brokerSessionHandle('r1:7'),
@@ -226,6 +237,7 @@ test('D: prior-2xx persona answering 401 with no replayable refresh emits a raw 
   h.dead.add('owner_tok_aaaaaaaaaaaa')
   const res = await h.send('owner', {
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     method: 'GET',
     pathAndQuery: '/api/user/current',
   })
@@ -241,6 +253,7 @@ test('D: prior-2xx persona answering 401 with no replayable refresh emits a raw 
     (
       await h.send('member', {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         method: 'GET',
         pathAndQuery: '/api/user/current',
       })
@@ -256,6 +269,7 @@ test('D clean twin: a typed failed re-auth stays refresh_failed (only typed no_h
   h.dead.add('owner_tok_aaaaaaaaaaaa')
   await h.send('owner', {
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     method: 'GET',
     pathAndQuery: '/api/user/current',
   })

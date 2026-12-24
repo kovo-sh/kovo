@@ -54,6 +54,7 @@ async function fetchSized(totalBytes: number) {
   const result = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin,
       method: 'GET',
       pathAndQuery: '/assets/application.css',

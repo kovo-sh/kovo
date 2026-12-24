@@ -2,7 +2,7 @@
  * `user.loginAs` spec surface for `prove-auth-handshake.ts`: the closed `AuthHandshakeSpec` ADT and its fail-closed
  * parser (every malformed spec throws `ProveSandboxApiMisuseError`).
  */
-import type { RuntimeHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
+import type { RoundlessHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 const USAGE =
@@ -25,7 +25,7 @@ export type CredentialCapture =
   | { readonly kind: 'id_token'; readonly path: readonly string[] }
 
 export interface HandshakeStep {
-  readonly request: RuntimeHttpRequest
+  readonly request: RoundlessHttpRequest
   readonly captures: readonly CredentialCapture[]
 }
 
@@ -72,7 +72,7 @@ function parseCapture(raw: unknown): CredentialCapture {
   throw misuse("capture.kind must be 'set_cookie', 'json_leaf' or 'id_token'")
 }
 
-function parseRequest(raw: unknown): RuntimeHttpRequest {
+function parseRequest(raw: unknown): RoundlessHttpRequest {
   if (!isRecord(raw)) throw misuse('step.request must be an object')
   const headers = raw['headers']
   if (headers !== undefined) {

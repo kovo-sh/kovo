@@ -545,6 +545,7 @@ test('R2-H-19: truncated gzip HTTP/1.1 response settles cleanly and releases per
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin, method: 'GET', pathAndQuery: '/truncated-gzip', timeoutMs: 30_000 }, grant, deadline),
       /premature|aborted|unexpected end|closed/i,
     )
@@ -556,6 +557,7 @@ test('R2-H-19: truncated gzip HTTP/1.1 response settles cleanly and releases per
     // Subsequent request on the same origin succeeds cleanly!
     const ok = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin, method: 'GET', pathAndQuery: '/healthy' }, grant, AbortSignal.timeout(3_000))
     assert.equal(ok.status, 200)
     assert.equal(ok.body, 'recovered-ok')
@@ -591,12 +593,14 @@ test('R2-H-19: hung transport respects withAbort(deadline) and releases the per-
   await assert.rejects(
     broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/hang', timeoutMs: 1_000 }, grant, ctrl.signal),
     /deadline-fired/,
   )
   assert.equal(broker.getOriginInFlight(APP_ORIGIN), 0)
   const fresh = await broker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/after' }, grant, AbortSignal.timeout(5_000))
   assert.equal(fresh.body, 'fast')
 })
@@ -642,7 +646,8 @@ test('H-14: broker exchanges return wireCredentialProvenance with names/sources 
 
   // 1. Unauthenticated exchange
   const unauth = await broker.executeHttp(
-    { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/public' },
+    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/public' },
     grant,
     AbortSignal.timeout(5_000),
   )
@@ -653,12 +658,14 @@ test('H-14: broker exchanges return wireCredentialProvenance with names/sources 
 
   // 2. Populate session jar via /login, then send persona + jar exchange
   await broker.executeHttp(
-    { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/login', persona: 'alice', session: 'sess1' },
+    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/login', persona: 'alice', session: 'sess1' },
     grant,
     AbortSignal.timeout(5_000),
   )
   const authed = await broker.executeHttp(
-    { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/me', persona: 'alice', session: 'sess1' },
+    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/me', persona: 'alice', session: 'sess1' },
     grant,
     AbortSignal.timeout(5_000),
   )
@@ -689,6 +696,7 @@ test('H-14: broker exchanges return wireCredentialProvenance with names/sources 
   const selfMinted = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/me', headers: { Authorization: `Bearer ${hdr}.${pay}.` } },
     grant,
     AbortSignal.timeout(5_000),

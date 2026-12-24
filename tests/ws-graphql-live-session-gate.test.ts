@@ -75,6 +75,7 @@ test(
       url,
       LOOPBACK,
       {
+        logicalHost: null,
         headers: {},
         sendMessages: [],
         maxFrames: 20,

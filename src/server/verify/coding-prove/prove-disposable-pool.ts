@@ -39,7 +39,7 @@
  * container and volume; an exhausted pool on a retest settles `inconclusive` (`retest-prove-script.ts`).
  */
 import { randomBytes } from 'node:crypto'
-import type { RuntimeHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
+import type { RoundlessHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
 import type { PersonaLifecycle } from '../../../domain.ts'
 import { assertNever } from '../../run-status.ts'
 import type { RoundRetryAfterPolicy } from './prove-rate-limit-probe.ts'
@@ -238,7 +238,7 @@ export interface RoundDisposablePool {
   /** `kovo.users.disposable()`: the round's live lease (leased on first call, re-leased after an exclusion). */
   readonly account: () => DisposableAccount
   /** One external-flow hop as sent (placeholders substituted) and its status: a `429` excludes the leases it carried. */
-  readonly observeHop: (sent: RuntimeHttpRequest, status: number) => void
+  readonly observeHop: (sent: RoundlessHttpRequest, status: number) => void
   /**
    * `kovo.users.disposableUser`: the vault pool persona id this round holds (`undefined`: pool empty / none, or the
    * round already ended). Allocated on the first read, so a round that never reads it holds (and drains) no pool slot.
@@ -360,7 +360,7 @@ export function openRoundDisposablePool(deps: RoundDisposableDeps): RoundDisposa
       if (current === null || current.lease.state.kind !== 'leased') current = lease()
       return current.account
     },
-    observeHop: (sent: RuntimeHttpRequest, status: number) => {
+    observeHop: (sent: RoundlessHttpRequest, status: number) => {
       if (status !== 429) return
       const carried = [
         ...Object.values(sent.headers ?? {}),

@@ -68,6 +68,8 @@ import {
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { UNRECORDED_WS_TAP } from '../src/server/boundary/browser/scoped-browser-ws-tap.ts'
+import { WsConnectPermits } from '../src/server/boundary/browser/ws-connect-permits.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
@@ -514,9 +516,10 @@ describe('C5, H9, H10-egress: EgressGateway proxy auth, limits, HTTP/2 decompres
     assert.match(badPortConnect.statusLine, /^HTTP\/1\.1 403 /)
     assert.equal(badPortConnect.headers['x-kovo-egress-denied'], 'proxy_connect_denied')
 
-    const okConnect = await sendProxyConnect(proxy.port, `app.local:${tcpPort}`, proxy.authorizationHeader, 'HI')
+    // It opens as a TLS record does: any other first byte is read as a plaintext upgrade.
+    const okConnect = await sendProxyConnect(proxy.port, `app.local:${tcpPort}`, proxy.authorizationHeader, '\x16HI')
     assert.match(okConnect.statusLine, /^HTTP\/1\.1 200 /)
-    assert.equal(okConnect.body, 'ECHO:HI')
+    assert.equal(okConnect.body, 'ECHO:\x16HI')
   })
 })
 
@@ -767,7 +770,12 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
   })
 
   test('H9: installScopedBrowserEgressGuards enforces connect ports, allowedPorts, and ScopePolicy', async () => {
-    let wsHandler: ((ws: { url(): string; close(o?: { code?: number; reason?: string }): Promise<void>; connectToServer(): Promise<void> }) => Promise<void>) | null = null
+    type SocketEdge = {
+      url(): string
+      close(o?: { code?: number; reason?: string }): Promise<void>
+      connectToServer(): void
+    }
+    let wsHandler: ((ws: SocketEdge) => Promise<void>) | null = null
     const initScripts: string[] = []
     const ctx: Parameters<typeof installScopedBrowserEgressGuards>[0] = {
       addInitScript: async script => { initScripts.push(String(script)) },
@@ -789,17 +797,19 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     await installScopedBrowserEgressGuards(
       ctx,
       () => ({ grant, allowLocalLab: false, assetScope: undefined, requestGuard: UNGUARDED_REQUESTS }),
-      { kind: 'auto_forward', reason: 'test: socket admission only' },
+      { tap: UNRECORDED_WS_TAP, permits: new WsConnectPermits() },
     )
     assert.ok(initScripts.some(script => script.includes('RTCPeerConnection')), 'canonical WebRTC guard is installed')
 
+    const side = { protocols: () => [], send: () => undefined, onMessage: () => undefined, onClose: () => undefined }
     const runWs = async (url: string) => {
       let connected = false
       let closedCode: number | undefined
       await wsHandler!({
         url: () => url,
         close: async o => { closedCode = o?.code },
-        connectToServer: async () => { connected = true },
+        ...side,
+        connectToServer: () => { connected = true; return side as never },
       })
       return { connected, closedCode }
     }

@@ -20,13 +20,13 @@ import type {
   WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
   Grant,
   PublicAddress,
   RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP = 'https://app.da2.example'
 
@@ -141,7 +141,7 @@ function harness(runId: string, respHeaders: Record<string, string>) {
       bodyBytes: Buffer.byteLength(body),
     }
   }
-  const broker = new RequestBroker({ resolve: async () => [publicAddr], transport })
+  const broker = new SealedRunBroker({ resolve: async () => [publicAddr], transport })
   const grant: Grant = {
     origin: APP,
     tier: 2,

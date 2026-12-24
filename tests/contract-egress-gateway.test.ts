@@ -489,9 +489,9 @@ describe('EgressGateway: createLoopbackProxy HTTP + CONNECT enforcement', () => 
     assert.equal(offScopeHttp.headers['x-kovo-egress-denied'], 'scope_denied')
 
     // 4) Allowed CONNECT tunnel establishes 200 and tunnels traffic via pinned IP
-    const okConnect = await sendProxyConnect(proxy.port, `tunnel.local:${tcpPort}`, 'PING_H2', proxy.authorizationHeader)
+    const okConnect = await sendProxyConnect(proxy.port, `tunnel.local:${tcpPort}`, '\x16PING_H2', proxy.authorizationHeader)
     assert.match(okConnect.statusLine, /^HTTP\/1\.1 200 /)
-    assert.equal(okConnect.body, 'TUNNEL_ECHO:PING_H2')
+    assert.equal(okConnect.body, 'TUNNEL_ECHO:\x16PING_H2')
 
     // 5) Cloud metadata CONNECT refused
     const metaConnect = await sendProxyConnect(proxy.port, '169.254.169.254:443', undefined, proxy.authorizationHeader)
@@ -756,6 +756,7 @@ describe('RequestBroker & VerifyRpcServer: migrated to EgressGateway', () => {
 
     const ex = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: `http://broker-pin.local:${srv.port}`,
       method: 'GET',
       pathAndQuery: '/check?via=egress',
@@ -768,6 +769,7 @@ describe('RequestBroker & VerifyRpcServer: migrated to EgressGateway', () => {
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: 'http://meta.local:80',
         method: 'GET',
         pathAndQuery: '/latest/meta-data/',

@@ -187,6 +187,7 @@ test('graphql-ws round trip rides the broker: vault persona headers, forced subp
     const result = await withLab(broker =>
       broker.probeWebsocket(
         {
+          custody: { kind: 'grant' },
           origin,
           pathAndQuery: '/graphql',
           persona: 'alice',
@@ -263,6 +264,7 @@ test('subscriptions-transport-ws dialect handles keepalive, data, complete, and 
     const result = await withLab(broker =>
       broker.probeWebsocket(
         {
+          custody: { kind: 'grant' },
           origin,
           pathAndQuery: '/subscriptions',
           graphqlSubscription: {
@@ -304,6 +306,7 @@ test('untilFirstNext completes after one event; a silent server ends on the wire
     await withLab(async broker => {
       const first = await broker.probeWebsocket(
         {
+          custody: { kind: 'grant' },
           origin,
           pathAndQuery: '/graphql',
           graphqlSubscription: {
@@ -322,6 +325,7 @@ test('untilFirstNext completes after one event; a silent server ends on the wire
       const silent = await broker
         .probeWebsocket(
           {
+            custody: { kind: 'grant' },
             origin,
             pathAndQuery: '/graphql',
             timeoutMs: 600,
@@ -351,7 +355,13 @@ test('frame budget fails closed with counted truncation; invalid plans and out-o
       const plan = { dialect: 'graphql-ws' as const, query: 'subscription { a }' }
       // maxFrames 1 -> 2 recorded frames (init + ack); the subscribe frame exhausts the budget.
       const capped = await broker.probeWebsocket(
-        { origin, pathAndQuery: '/graphql', maxFrames: 1, graphqlSubscription: plan },
+        {
+          custody: { kind: 'grant' },
+          origin,
+          pathAndQuery: '/graphql',
+          maxFrames: 1,
+          graphqlSubscription: plan,
+        },
         labGrant(origin),
         AbortSignal.timeout(10_000),
       )
@@ -371,6 +381,7 @@ test('frame budget fails closed with counted truncation; invalid plans and out-o
       await assert.rejects(
         broker.probeWebsocket(
           {
+            custody: { kind: 'grant' },
             origin,
             pathAndQuery: '/graphql',
             graphqlSubscription: { dialect: 'bogus' as 'graphql-ws', query: 'subscription { a }' },
@@ -382,7 +393,12 @@ test('frame budget fails closed with counted truncation; invalid plans and out-o
       )
       await assert.rejects(
         broker.probeWebsocket(
-          { origin, pathAndQuery: '/graphql', graphqlSubscription: { ...plan, query: '  ' } },
+          {
+            custody: { kind: 'grant' },
+            origin,
+            pathAndQuery: '/graphql',
+            graphqlSubscription: { ...plan, query: '  ' },
+          },
           labGrant(origin),
           AbortSignal.timeout(10_000),
         ),
@@ -391,6 +407,7 @@ test('frame budget fails closed with counted truncation; invalid plans and out-o
       await assert.rejects(
         broker.probeWebsocket(
           {
+            custody: { kind: 'grant' },
             origin: `http://127.0.0.1:${lb.port + 1}`,
             pathAndQuery: '/graphql',
             graphqlSubscription: plan,

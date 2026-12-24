@@ -85,6 +85,7 @@ const wireOptions = {
   rejectUnauthorized: true,
   egress: { proxy: null, mtls: null },
   live: recordingWsLiveHooks().live,
+  logicalHost: null,
 }
 
 test('endless continuation frames are cut off at the broker byte budget', TEST_OPTS, async t => {

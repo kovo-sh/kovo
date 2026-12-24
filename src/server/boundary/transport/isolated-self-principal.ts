@@ -73,6 +73,7 @@ export class IsolatedSelfPrincipalLedger {
       const address = this.ledger.sharedPrincipalAddressedBy(
         roundScope(runKey, isolatedKey),
         pathname,
+        'any_persona',
       )
       if (address.kind === 'addressed') return address
     }

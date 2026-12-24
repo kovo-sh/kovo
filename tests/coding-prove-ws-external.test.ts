@@ -214,7 +214,11 @@ test('kovo.ws carries a script-composed graphql-transport-ws conversation with p
       sendWebsocket: {
         kind: 'bound',
         send: (_persona, req) =>
-          broker.probeWebsocket(req, labGrant(lb.origin), AbortSignal.timeout(10_000)),
+          broker.probeWebsocket(
+            { ...req, custody: { kind: 'grant' } },
+            labGrant(lb.origin),
+            AbortSignal.timeout(10_000),
+          ),
       },
     })
     const outcome = await host.runProofScript({

@@ -11,7 +11,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../../src/server/boundary/transport/broker.ts'
 import type {
   BrokerHttpRequest,
@@ -20,6 +19,7 @@ import type {
 import type { JarIsolationScope } from '../../src/server/boundary/transport/broker-jar-key.ts'
 import type { MintIsolatedSessionHandler } from '../../src/server/broker-session-isolation.ts'
 import { openPrimedStore } from './store-template.ts'
+import { SealedRunBroker } from './sealed-run-broker.ts'
 
 export const LAB_ORIGIN = 'https://app.persona-lab.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -89,7 +89,7 @@ export function personaBrokerLab(
   })
   let offsetMs = 0
   const wire: LabWireRequest[] = []
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
     runtime: liveRuntimeAtWall(() => Date.now() + offsetMs),
@@ -139,7 +139,11 @@ export function personaBrokerLab(
     broker.executeHttp(
       {
         ...{ origin: LAB_ORIGIN, persona, runId, assignmentId: 'a1', method, pathAndQuery },
-        ...{ hopCustody: 'host_choreography' as const, ...extras },
+        ...{
+          hopCustody: 'host_choreography' as const,
+          egress: { plane: 'script_http', roundId: null } as const,
+          ...extras,
+        },
       },
       grant,
       AbortSignal.timeout(5_000),

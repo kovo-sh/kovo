@@ -274,7 +274,7 @@ describe('recorder join (fail closed)', () => {
 })
 
 describe('cross-site loopback proxy tap (real sockets)', () => {
-  test('observes the target upgrade and its refusal while both ends receive the identical bytes', async () => {
+  test('observes the target upgrade and its refusal while both ends receive the bytes the other sent', async () => {
     let received = ''
     const target = http.createServer()
     target.on('upgrade', (req, socket: Socket) => {
@@ -294,13 +294,17 @@ describe('cross-site loopback proxy tap (real sockets)', () => {
     )
     try {
       const key = mintKey()
+      const upgradeOfTunnel = upgrade(key, 'Cookie: sid=abc', 'Sec-WebSocket-Version: 13').replace(
+        'Host: 127.0.0.1:4000',
+        `Host: ${authority}`,
+      )
       const answer = await new Promise<string>((resolve, reject) => {
         const socket = connect(proxy.port, '127.0.0.1')
         let seen = ''
         socket.on('error', reject)
         socket.on('close', () => resolve(seen))
         socket.on('data', chunk => {
-          if (seen === '') socket.write(upgrade(key, 'Cookie: sid=abc'))
+          if (seen === '') socket.write(upgradeOfTunnel)
           seen += chunk.toString('latin1')
         })
         socket.write(

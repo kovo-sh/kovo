@@ -189,7 +189,11 @@ async function sharedHost(t: TestContext) {
 }
 
 const send = (r: OpenRun, path: string) =>
-  r.bridge.runtime.broker.send('member', { method: 'GET', url: `${origin}${path}?run=${r.tag}` })
+  r.bridge.runtime.broker.send('member', {
+    method: 'GET',
+    url: `${origin}${path}?run=${r.tag}`,
+    round: { kind: 'no_round', reason: 'test' },
+  })
 
 /** The exchange id the broker stamped on a response (its key in the run's `HostFactLog`). */
 function exchangeId(res: { readonly headers: Readonly<Record<string, string>> }): string {

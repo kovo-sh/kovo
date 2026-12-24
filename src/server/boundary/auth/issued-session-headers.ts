@@ -10,7 +10,11 @@
  * tenant or role selector is a candidate like any other name; if one were ever proven, the kernel's never-credential
  * deny-set (`NON_CREDENTIAL_SHAPING_HEADERS`) still reads it as request shaping.
  */
-import { bearerToken68, credentialRemainder } from '../../core/http/auth-credentials.ts'
+import {
+  bearerToken68,
+  credentialBareForms,
+  credentialRemainder,
+} from '../../core/http/auth-credentials.ts'
 import { isRfcShapingHeader } from '../../core/http/credential-headers.ts'
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
@@ -19,6 +23,7 @@ import {
   readSpelledLeaf,
   spelledJsonReading,
 } from '../../core/json/wire-json.ts'
+import { decodeCanonicalText } from './auth-credential-codec.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
 
@@ -36,7 +41,7 @@ const headerKey = (name: string, value: string): string => `${name.toLowerCase()
  * The string and number leaves of a JSON body as they crossed the wire; none when it is not one unambiguous JSON
  * document (the response headers are then the only issue sites). Iterative: a target controls the nesting.
  */
-function jsonLeaves(body: string | undefined): string[] {
+export function jsonLeaves(body: string | undefined): string[] {
   const document = body === undefined ? null : parseWireJsonText(body)
   if (document?.kind !== 'unique') return []
   const out: string[] = []
@@ -51,13 +56,39 @@ function jsonLeaves(body: string | undefined): string[] {
   return out
 }
 
-/** Add every response header value and scalar JSON body leaf of a sign-in response to `issued`. */
+/**
+ * Add every response header value and scalar JSON body leaf of a sign-in response to `issued`, each also without its auth
+ * scheme: an app that answers `"Bearer abc"` may read `abc` from a header of its own.
+ */
 function recordIssued(issued: Set<string>, exchange: CapturedExchange): void {
+  const issue = (value: string): void => {
+    issued.add(value)
+    const remainder = credentialRemainder(value)
+    if (remainder !== null) issued.add(remainder)
+  }
   for (const [name, raw] of Object.entries(exchange.responseHeaders)) {
     if (name.toLowerCase() === 'set-cookie') continue
-    for (const value of typeof raw === 'string' ? raw.split('\n') : raw) issued.add(value.trim())
+    for (const value of typeof raw === 'string' ? raw.split('\n') : raw) issue(value.trim())
   }
-  for (const value of jsonLeaves(exchange.responseBody)) issued.add(value)
+  for (const value of jsonLeaves(exchange.responseBody)) issue(value)
+}
+
+/** What RFC 7617 packs into one `token68`: the user-id before the first `:` and the password after it; or nothing. */
+function packedPair(value: string): readonly [userId: string, password: string] | null {
+  const packed = credentialRemainder(value) ?? value
+  const text = decodeCanonicalText(packed, 'base64') ?? decodeCanonicalText(packed, 'base64url')
+  if (text === null) return null
+  const colon = text.indexOf(':')
+  return colon < 0 ? null : [text.slice(0, colon), text.slice(colon + 1)]
+}
+
+/**
+ * Every value `value` may stand for on the wire: itself, what follows an auth scheme (RFC 9110 §11.4), and what a
+ * `Basic` pair packs (RFC 7617), whatever the scheme or the header. They are only ever compared for equality with a
+ * value an answer gave, so a form that is no such thing matches nothing.
+ */
+export function carriedForms(value: string): string[] {
+  return [value, ...credentialBareForms(value), ...(packedPair(value) ?? [])].filter(Boolean)
 }
 
 /** A request header that may carry a session credential this module owns (see the module doc for the exclusions). */
@@ -74,16 +105,17 @@ function sessionHeadersOf(
   exchange: CapturedExchange,
   issued: ReadonlySet<string>,
   signedOut: ReadonlySet<string>,
+  typed: ReadonlySet<string>,
 ): Array<[string, string]> {
   const out: Array<[string, string]> = []
   for (const [rawName, rawValue] of Object.entries(exchange.requestHeaders)) {
     const name = rawName.toLowerCase()
     const value = rawValue.trim()
     if (!isCandidate(name, value) || signedOut.has(headerKey(name, value))) continue
-    // `Token abc` / `ApiKey abc`: the server issued the part after the scheme.
-    const credential =
-      name === 'authorization' && !issued.has(value) ? (credentialRemainder(value) ?? value) : value
-    if (!issued.has(credential)) continue
+    // `Token abc`, `Basic <user:abc>`: the server issued a part of it, in whatever header the page sends it. What Kovo
+    // typed is no such part: an answer that repeats the account name does not make the typed pair a session.
+    const parts = carriedForms(value).filter(form => form !== value && !typed.has(form))
+    if (![value, ...parts].some(form => issued.has(form))) continue
     out.push([name === 'authorization' ? 'Authorization' : name, value])
   }
   return out
@@ -120,7 +152,7 @@ export function issuedSessionHeaders(input: {
       if ((exchange.status ?? 0) < 400 && input.issuesSessions(origin))
         recordIssued(issued, exchange)
     } else if (signInSent && input.receivesCredentials(origin)) {
-      const headers = sessionHeadersOf(exchange, issued, signedOut)
+      const headers = sessionHeadersOf(exchange, issued, signedOut, typed)
       if (headers.length === 0) continue
       const seen = byOrigin.get(origin)
       const isWitness =

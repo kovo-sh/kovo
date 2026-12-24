@@ -222,8 +222,9 @@ export interface LoopbackProxyPolicy
    */
   tapConnectTunnel?: (authority: string) => ConnectTunnelTap | null
   /**
-   * Host admission of one already validated flow, awaited right before its dial (never asked for a virtual upstream).
-   * A rejection severs the client connection unanswered: no status a page or a wire recorder could read as the target's.
+   * Host admission of one already validated hop, awaited before any of its bytes leave (never asked for a virtual
+   * upstream). A rejection answers a CONNECT `403` and severs every other hop unanswered: no status a page or a wire
+   * recorder could read as the target's.
    */
   admitForward: (hop: LoopbackForwardHop) => Promise<void>
 }

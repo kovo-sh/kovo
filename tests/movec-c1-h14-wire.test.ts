@@ -67,6 +67,7 @@ test('H-14: HostFactLog.recordBrokerExchange signs wireCredentialProvenance dire
 
   const req: BrokerHttpRequest = {
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin: ORIGIN, method: 'GET', pathAndQuery: '/admin/stats', persona: 'bob' }
   const ex = await broker.executeHttp(req, grant, AbortSignal.timeout(5_000))
 

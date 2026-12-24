@@ -133,6 +133,7 @@ function siblingTransport(
       },
       { kind: 'hop_lease' },
       id,
+      'explore:1',
     )
 }
 

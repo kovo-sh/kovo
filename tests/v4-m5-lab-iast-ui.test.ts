@@ -8,11 +8,11 @@ import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { parseCliArgs } from '../scripts/cli.ts'
 import { createApp } from './app.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { assertLocalLabAllowed, LabRunner, parseAndSanitizeComposeYaml } from '../src/server/lab-runner.ts'
 import { listProjectPersonas } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const exec = promisify(execFile)
 
@@ -174,7 +174,7 @@ test('M5-4 LabRunner multi-service --internal stack boots unseeded + 0 orphans',
     assert.deepEqual(handle.seededPersonas, [])
     assert.deepEqual(listProjectPersonas(storage, projectId), [])
 
-    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
     const traceId = `m5-trace-${randomUUID().slice(0, 8)}`
     const ex = await broker.executeHttp(
       { origin: handle.origin, method: 'GET', pathAndQuery: "/api/items?id=1'", traceId } as never,

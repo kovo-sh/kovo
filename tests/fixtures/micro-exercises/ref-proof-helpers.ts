@@ -19,7 +19,6 @@ import {
   type InProcessPersonaConfig,
 } from '../../../src/server/app/in-process-execution-seam.ts'
 import { PersonaAuthManager } from '../../../src/server/boundary/auth/persona-auth.ts'
-import { RequestBroker } from '../../../src/server/boundary/transport/broker.ts'
 import type {
   ProofScriptInput,
   ProofScriptOutcome,
@@ -37,6 +36,7 @@ import {
   type LaunchedExercise,
   type MicroExercise,
 } from './types.ts'
+import { SealedRunBroker } from '../../helpers/sealed-run-broker.ts'
 
 /** Machine-code shape every proof rejection reasonCode must satisfy. */
 export const MACHINE_CODE_RE = /^[a-z0-9_.:-]+$/
@@ -155,7 +155,7 @@ export async function createRefProofHarness(): Promise<RefProofHarness> {
     try {
       const app = await launchExercise(ex, mode)
       steps.unshift(() => app.close())
-      const broker = new RequestBroker({
+      const broker = new SealedRunBroker({
         storage,
         canaryBroker: appRuntime.canaryBroker,
         resolve: async () => [{ address: '127.0.0.1', family: 4 }],

@@ -444,7 +444,11 @@ export async function runSwarmDeterministicFloor(
       }
       let res: Awaited<ReturnType<KovoScanRuntime['broker']['send']>>
       try {
-        res = await rt.broker.send(p.id, { method: 'GET', url: new URL(path, target).href })
+        res = await rt.broker.send(p.id, {
+          method: 'GET',
+          url: new URL(path, target).href,
+          round: { kind: 'no_round', reason: 'swarm_floor' },
+        })
       } catch (err) {
         if (isBrokerDenied(err)) {
           counter('route_quarantined')

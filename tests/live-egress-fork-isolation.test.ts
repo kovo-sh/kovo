@@ -12,7 +12,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -29,6 +29,7 @@ import {
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -102,7 +103,7 @@ async function harness(t: TestContext) {
     host: {
       runtime: liveHostRuntime,
       signal: new AbortController().signal,
-      broker: new RequestBroker({ rejectUnauthorized: false }),
+      broker: new SealedRunBroker({ rejectUnauthorized: false }),
       storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
       exchangeRecorder: { record: () => ({ id: `${runId}:bx-${++n}` }) },
       trace,
@@ -135,6 +136,7 @@ async function harness(t: TestContext) {
       headers: {},
       principalId: who,
       hopCustody: 'isolated_prove',
+      round: { kind: 'no_round', reason: 'test' },
       ...(universe === 'fork' ? { forkDial: dial } : {}),
     }
     return (await transport(req)).status

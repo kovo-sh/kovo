@@ -259,6 +259,7 @@ test('a real loopback broker hop stamps its vault header pre_run_vault and its j
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method: 'GET',
         pathAndQuery: '/api/me',

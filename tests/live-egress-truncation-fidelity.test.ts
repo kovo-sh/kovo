@@ -15,7 +15,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -25,6 +25,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { sealFactCustodyView } from '../src/server/kernel/evidence-view/custody-view.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('live-egress-truncation-fidelity', after)
 
@@ -60,7 +61,7 @@ function egressCtx(maxBodyBytes: number | null, factLog: HostFactLog): V9EgressC
     audit: () => {},
     personas: new Map(),
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     rejectUnauthorized: false,
     storage: brokerStore,
   })
@@ -96,6 +97,7 @@ async function sendOnce(maxBodyBytes: number | null) {
   const factLog = new HostFactLog()
   const ctx = egressCtx(maxBodyBytes, factLog)
   const res = await createV9BrokerTransport(ctx)({
+    round: { kind: 'no_round', reason: 'test' },
     hopCustody: 'isolated_prove',
     origin,
     method: 'GET',

@@ -5,8 +5,14 @@
  * sandboxing, DNS pinning, WebRTC/QUIC hardening, and Playwright resolution error handling
  * never drift across browser entrypoints.
  */
-import { isTappablePageWebSocketRoute, relayTappedWebSocket } from './scoped-browser-ws-tap.ts'
-import type { BrowserWsFrameMode } from './scoped-browser-ws-tap.ts'
+import {
+  httpEquivalentOf,
+  isTappablePageWebSocketRoute,
+  relayTappedWebSocket,
+  WS_POLICY_VIOLATION,
+} from './scoped-browser-ws-tap.ts'
+import { ROUTED_SOCKET_SEAL_SCRIPT } from './routed-socket-seal.ts'
+import type { BrowserWsRelay } from './scoped-browser-ws-tap.ts'
 
 /** Playwright launch options produced by Kovo's authoritative Chromium launch builders. */
 /**
@@ -104,6 +110,8 @@ export function buildChromiumLaunchArgs(options: ChromiumLaunchArgOptions = {}):
     // WebTransport is HTTP/3 over UDP and bypasses HTTP interception and WebRTC flags.
     '--disable-quic',
     '--disable-features=WebTransport',
+    // Playwright detaches from a SharedWorker, so no route would see what one sends, cookies included.
+    '--disable-shared-workers',
   ]
   if (insecureNoSandbox) {
     args.push('--no-sandbox')
@@ -223,32 +231,36 @@ export function formatChromiumSandboxError(error: unknown): Error {
 }
 
 /**
- * Dynamically load Playwright's `chromium` launcher, preferring `playwright-core` and falling back
+ * Dynamically load one export of Playwright, preferring `playwright-core` and falling back
  * to `@playwright/test` ONLY when `playwright-core` itself cannot be resolved (`MODULE_NOT_FOUND` /
  * `ERR_MODULE_NOT_FOUND`). Real runtime/permission/syntax errors are always rethrown.
  */
-export async function loadPlaywrightChromium<TBrowser>(deps?: {
+async function loadPlaywrightExport<T>(name: 'chromium' | 'request', deps?: {
   importModule?: (specifier: string) => Promise<unknown>
-}): Promise<ChromiumPlaywrightLauncher<TBrowser>> {
+}): Promise<T | undefined> {
   const importMod = deps?.importModule ?? ((specifier: string) => import(/* @vite-ignore */ specifier))
   try {
-    const coreMod = await importMod('playwright-core') as {
-      chromium?: ChromiumPlaywrightLauncher<TBrowser>
-    }
-    if (coreMod?.chromium) return coreMod.chromium
+    const coreMod = await importMod('playwright-core') as Partial<Record<typeof name, T>> | undefined
+    if (coreMod?.[name]) return coreMod[name]
   } catch (err) {
     const code = (err as { code?: string } | null)?.code
     if (code !== 'ERR_MODULE_NOT_FOUND' && code !== 'MODULE_NOT_FOUND') {
       throw err
     }
   }
-  const pw = await importMod('@playwright/test') as {
-    chromium?: ChromiumPlaywrightLauncher<TBrowser>
-  }
-  if (!pw?.chromium) {
+  const pw = await importMod('@playwright/test') as Partial<Record<typeof name, T>> | undefined
+  return pw?.[name]
+}
+
+/** Playwright's `chromium` launcher ({@link loadPlaywrightExport}). */
+export async function loadPlaywrightChromium<TBrowser>(deps?: {
+  importModule?: (specifier: string) => Promise<unknown>
+}): Promise<ChromiumPlaywrightLauncher<TBrowser>> {
+  const chromium = await loadPlaywrightExport<ChromiumPlaywrightLauncher<TBrowser>>('chromium', deps)
+  if (!chromium) {
     throw new Error('Playwright chromium launcher is unavailable from both playwright-core and @playwright/test.')
   }
-  return pw.chromium
+  return chromium
 }
 
 /**
@@ -292,12 +304,16 @@ export async function launchPlaywrightChromium<TBrowser>(
 // only their scope decisions; the guard mechanics (init scripts, socket protocol rules, HTTP(S)
 // equivalent scope evaluation, fail-closed close/abort) live here exactly once.
 
-/** Disables in-page WebRTC/WebTransport constructors (raw UDP would bypass the loopback proxy). */
+/**
+ * Disables in-page WebRTC/WebTransport constructors (raw UDP would bypass the loopback proxy), and takes `SharedWorker`
+ * away as `--disable-shared-workers` does: a page asks whether it exists.
+ */
 const WEBRTC_GUARD_SCRIPT = `(() => {
   const deny = function () { throw new Error('WebRTC/WebTransport are disabled inside Kovo browser sessions.'); };
   for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) {
     try { Object.defineProperty(window, name, { configurable: false, writable: false, value: deny }); } catch (e) { void e; }
   }
+  try { Object.defineProperty(window, 'SharedWorker', { configurable: false, writable: false, value: undefined }); } catch (e) { void e; }
 })();`
 
 /**
@@ -312,8 +328,15 @@ const SOCKET_DENY_SCRIPT = `(() => {
   }
 })();`
 
-/** Close code for policy-blocked WebSocket upgrades (RFC 6455 "policy violation"). */
-const WS_POLICY_VIOLATION = 1008
+/**
+ * Disables Workers in every document of a context whose `wss:` dials are the relay's to grant: no route sees a Worker's
+ * socket and the proxy cannot read its tunnel. The page's own scheme settles nothing: an `http:` page's Worker may dial
+ * `wss:` too.
+ */
+const SECURE_WORKER_DENY_SCRIPT = `(() => {
+  const deny = function () { throw new DOMException('Workers are disabled inside Kovo browser sessions.', 'SecurityError'); };
+  if ('Worker' in window) Object.defineProperty(window, 'Worker', { configurable: false, writable: false, value: deny });
+})();`
 
 export interface BrowserGuardWebSocketRoute {
   url(): string
@@ -350,25 +373,8 @@ export interface BrowserContextEgressGuardOptions {
   allowWebSocket(httpEquivalent: URL): boolean | Promise<boolean>
   /** Optional shared HTTP route gate; omit when the caller installs its own `context.route` handler. */
   readonly requestGate?: BrowserRequestGate
-  /** How an admitted socket is connected: host `browser_observed` frame relay tap, or Playwright auto-forwarding. */
-  readonly wsFrames: BrowserWsFrameMode
-}
-
-async function connectAdmittedWebSocket(ws: BrowserGuardWebSocketRoute, mode: BrowserWsFrameMode): Promise<boolean> {
-  switch (mode.kind) {
-    case 'auto_forward':
-      await ws.connectToServer?.()
-      return true
-    case 'relay_tap':
-      // Fail closed: a socket whose frames cannot be relayed through the tap is never connected unobserved.
-      if (!isTappablePageWebSocketRoute(ws)) return false
-      relayTappedWebSocket(ws, mode.tap)
-      return true
-    default: {
-      const unhandled: never = mode
-      throw new Error(`unhandled WebSocket frame mode: ${JSON.stringify(unhandled)}`)
-    }
-  }
+  /** The host relay every admitted socket is connected through. */
+  readonly wsRelay: BrowserWsRelay
 }
 
 async function guardBrowserWebSocket(ws: BrowserGuardWebSocketRoute, options: BrowserContextEgressGuardOptions): Promise<void> {
@@ -378,10 +384,10 @@ async function guardBrowserWebSocket(ws: BrowserGuardWebSocketRoute, options: Br
     const plaintextAllowed = url.protocol === 'ws:' && options.allowPlaintextWebSocket?.(url) === true
     if (url.protocol !== 'wss:' && !plaintextAllowed) return await block()
     if (typeof ws.connectToServer !== 'function') return await block()
-    const httpEquivalent = new URL(url.href)
-    httpEquivalent.protocol = url.protocol === 'wss:' ? 'https:' : 'http:'
-    if (await options.allowWebSocket(httpEquivalent) !== true) return await block()
-    if (!(await connectAdmittedWebSocket(ws, options.wsFrames))) return await block()
+    if (await options.allowWebSocket(httpEquivalentOf(url)) !== true) return await block()
+    // Fail closed: a socket whose frames cannot be relayed is never connected unread.
+    if (!isTappablePageWebSocketRoute(ws)) return await block()
+    await relayTappedWebSocket(ws, options.wsRelay, options.blockedReason)
   } catch (err) {
     // Fail closed: any parse/scope/connect error closes the socket instead of letting it through.
     void err
@@ -414,12 +420,15 @@ export async function installBrowserContextEgressGuards(
   options: BrowserContextEgressGuardOptions,
 ): Promise<void> {
   await context.addInitScript?.(WEBRTC_GUARD_SCRIPT)
+  if (options.wsRelay.dial.kind !== 'open') await context.addInitScript?.(SECURE_WORKER_DENY_SCRIPT)
   const gate = options.requestGate
   if (gate && typeof context.route === 'function') {
     await context.route('**/*', route => guardBrowserRequest(route, gate))
   }
   if (typeof context.routeWebSocket === 'function') {
     await context.routeWebSocket('**/*', ws => guardBrowserWebSocket(ws, options))
+    // After the routing itself, whose page-side socket it wraps.
+    await context.addInitScript?.(ROUTED_SOCKET_SEAL_SCRIPT)
   } else if (context.addInitScript) {
     await context.addInitScript(SOCKET_DENY_SCRIPT)
   } else {

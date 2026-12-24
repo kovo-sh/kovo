@@ -66,6 +66,7 @@ async function runPersonas(cookies: Readonly<Record<string, string>>) {
     try {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin, method: 'GET', pathAndQuery: '/api/v1/me', persona: handle }, grant, signal)
       outcomes[handle] = 'ok'
     } catch (err) {

@@ -65,7 +65,12 @@ describe('connection-header table + projections', () => {
     }
     // Handshake-owned names belong to the WebSocket purpose only.
     const wsOnly = [...WS_HANDSHAKE_OWNED].filter(h => h.startsWith('sec-websocket-'))
-    assert.equal(wsOnly.length, 3)
+    assert.deepEqual(wsOnly.sort(), [
+      'sec-websocket-extensions',
+      'sec-websocket-key',
+      'sec-websocket-protocol',
+      'sec-websocket-version',
+    ])
     for (const h of wsOnly) {
       for (const set of [H2_FORBIDDEN, REPLAY_REWRITTEN, PROFILE_FORBIDDEN, CONNECTION_SPECIFIC]) {
         assert.equal(set.has(h), false, h)
@@ -205,6 +210,7 @@ describe('WebSocket handshake keeps WS_HANDSHAKE_OWNED', () => {
             'Sec-WebSocket-Key': 'AAAAAAAAAAAAAAAAAAAAAA==',
             'Sec-WebSocket-Version': '8',
             'Sec-WebSocket-Protocol': 'caller',
+            'Sec-WebSocket-Extensions': 'permessage-deflate',
             'Proxy-Authorization': 'Basic cGFyaXR5OmZpeHR1cmU=',
             Origin: 'http://127.0.0.1',
             'X-Trace': 'kept',
@@ -224,9 +230,57 @@ describe('WebSocket handshake keeps WS_HANDSHAKE_OWNED', () => {
       assert.equal(values('sec-websocket-key').length, 1)
       assert.notEqual(values('sec-websocket-key')[0], 'AAAAAAAAAAAAAAAAAAAAAA==')
       assert.deepEqual(values('sec-websocket-protocol'), [])
+      assert.deepEqual(values('sec-websocket-extensions'), [])
       assert.deepEqual(values('proxy-authorization'), [])
       assert.deepEqual(values('origin'), ['http://127.0.0.1'])
       assert.deepEqual(values('x-trace'), ['kept'])
     },
   )
+
+  test('a 101 that names an extension, or a subprotocol nobody offered, opens no session', async t => {
+    let answer: readonly string[] = []
+    const lb = await listenDisposable(t, (_req, res) => res.writeHead(404).end())
+    lb.server.on('upgrade', (req: IncomingMessage, socket: Duplex) => {
+      const accept = createHash('sha1')
+        .update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+        .digest('base64')
+      const lines = ['Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`]
+      socket.on('error', () => undefined)
+      socket.write(['HTTP/1.1 101 Switching Protocols', ...lines, ...answer, '\r\n'].join('\r\n'))
+    })
+    const connect = async (...lines: string[]) => {
+      answer = lines
+      const session = await WebSocketSession.connect(
+        new URL(`http://127.0.0.1:${lb.port}/socket`),
+        { address: '127.0.0.1', family: 4 },
+        {
+          ...{ egress: { proxy: null, mtls: null }, maxBufferedBytes: 64 * 1024 },
+          ...{ timeoutMs: 2_000, subprotocols: ['app.v1', 'app.v2'] },
+        },
+      )
+      t.after(() => session.close())
+      const { accepted, subprotocol, refusal } = session.handshake
+      assert.equal(session.isOpen, accepted, lines.join())
+      return { accepted, subprotocol, refusal }
+    }
+    const open = { accepted: true, refusal: null }
+    assert.deepEqual(await connect(), { ...open, subprotocol: null })
+    assert.deepEqual(await connect('Sec-WebSocket-Protocol: app.v2'), {
+      ...{ ...open, subprotocol: 'app.v2' },
+    })
+    for (const [reason, ...lines] of [
+      [/extension nobody offered/, 'Sec-WebSocket-Extensions: permessage-deflate'],
+      [/subprotocol nobody offered \(8 characters\)/, 'Sec-WebSocket-Protocol: app.v666'],
+      [/subprotocol nobody offered/, 'Sec-WebSocket-Protocol: app.v1, app.v2'],
+      [
+        /subprotocol nobody offered/,
+        ...['Sec-WebSocket-Protocol: app.v1', 'Sec-WebSocket-Protocol: app.v2'],
+      ],
+    ] as const) {
+      const { accepted, subprotocol, refusal } = await connect(...lines)
+      assert.deepEqual({ accepted, subprotocol }, { accepted: false, subprotocol: null })
+      assert.match(refusal ?? '', reason)
+      assert.doesNotMatch(refusal ?? '', /app\.v/, 'the answer itself is not logged')
+    }
+  })
 })

@@ -32,7 +32,7 @@ import {
   replayStepSchema,
   sqlBooleanDiffReplaySpecSchema,
 } from '../src/replay-spec.ts'
-import { BrokerApprovalRequired, BrokerCircuitOpen, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerApprovalRequired, BrokerCircuitOpen, BrokerDenied, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { normalizeEndpointTemplate } from '../src/server/core/dedup/dedupe.ts'
 import { Execution, extractPersonaResourcesFromExchange } from '../src/server/execution.ts'
@@ -82,6 +82,7 @@ import type {
   V4StoreContract,
 } from './v4-tier-helpers.ts'
 import { runScopeKey } from '../src/server/boundary/transport/broker-jar-scope.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const exec = promisify(execFile)
 
@@ -108,12 +109,13 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
 
   test('T1-03a: session jar handle regex BVA ("a" and 32-char valid; "", 33-char, "../x" rejected)', async (t) => {
     const fx = await startHttpFixture(t, (_req, _b, res) => res.end('ok'))
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin)
 
     const ok1 = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/', session: 'a' }, grant, AbortSignal.timeout(5000)),
     )
     assert.equal(ok1.status, 200)
@@ -121,6 +123,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     const ok32 = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/', session: 'jar_0123456789abcdef0123456789ab' }, grant,
           AbortSignal.timeout(5000)),
     )
@@ -131,6 +134,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
         () => withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
           broker.executeHttp({
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin: fx.origin, method: 'GET', pathAndQuery: '/', session: bad }, grant, AbortSignal.timeout(5000)),
         ),
         BrokerDenied,
@@ -148,15 +152,17 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       }
       res.end(req.headers.cookie ?? '')
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin)
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/bake-many', session: 'cap-jar', assignmentId: 'a1' }, grant,
           AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/echo', session: 'cap-jar', assignmentId: 'a1' }, grant, AbortSignal.timeout(5000))
       const sentCookie = String(fx.requests.at(-1)?.headers.cookie ?? '')
       const count = sentCookie.split(';').filter(s => s.trim().length > 0).length
@@ -173,18 +179,21 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       }
       res.end(req.headers.cookie ?? 'none')
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin)
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/api/login', session: 'path-jar' }, grant, AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', session: 'path-jar' }, grant, AbortSignal.timeout(5000))
       assert.match(String(fx.requests.at(-1)?.headers.cookie ?? ''), /api_sid=/)
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/public', session: 'path-jar' }, grant, AbortSignal.timeout(5000))
       assert.equal(fx.requests.at(-1)?.headers.cookie ?? undefined, undefined)
     })
@@ -204,15 +213,17 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       seeds: [fx.origin],
       personas: [{ handle: 'vault_user', roleLabel: 'Admin', authKind: 'bearer', secret: 'VAULT_JWT_AUTHORITATIVE' }],
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin, { personas: personaMap, secrets: [{ placeholder: '[redacted]', value: 'VAULT_JWT_AUTHORITATIVE' }] })
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'prec-jar', persona: 'vault_user' }, grant,
           AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'prec-jar', persona: 'vault_user' }, grant,
           AbortSignal.timeout(5000))
       const last = fx.requests.at(-1)!
@@ -228,17 +239,19 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       }
       res.end('ok')
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     let allow = true
     const grant = makeLabGrant(fx.origin, { canRead: o => allow && o === fx.origin })
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'rev-jar' }, grant, AbortSignal.timeout(5000))
       allow = false
       await assert.rejects(
         () => broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'rev-jar' }, grant, AbortSignal.timeout(5000)),
         /denied|revoked|scope/i,
       )
@@ -246,6 +259,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       allow = true
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'rev-jar' }, grant, AbortSignal.timeout(5000))
       assert.equal(fx.requests.at(-1)?.headers.cookie ?? undefined, undefined, 'Revoked origin cookie was not purged')
     })
@@ -263,14 +277,16 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       }
       res.end('posted')
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin)
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/form', session: 'csrf-a' }, grant, AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/submit', session: 'csrf-a', csrfBind: true,
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q: 'hello' }),
       }, grant, AbortSignal.timeout(5000))
@@ -289,14 +305,16 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       }
       res.end('ok')
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin)
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/page', session: 'csrf-b' }, grant, AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/api/action', session: 'csrf-b', csrfBind: true,
         headers: { 'Content-Type': 'application/json' }, body: '{}',
       }, grant, AbortSignal.timeout(5000))
@@ -315,14 +333,16 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       }
       res.end('ok')
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin)
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'csrf-c' }, grant, AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/login', session: 'csrf-c', csrfBind: true,
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'user=alice',
       }, grant, AbortSignal.timeout(5000))
@@ -341,14 +361,16 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       }
       res.end('ok')
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin)
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/init', session: 'csrf-d' }, grant, AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/save', session: 'csrf-d',
         csrfBind: { headerName: 'X-Custom-Csrf', cookieName: 'MY_ANTI_CSRF', fieldName: 'custom_csrf' },
         headers: { 'Content-Type': 'application/json' }, body: '{}',
@@ -359,11 +381,12 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
 
   test('T1-04e: csrfBind performs clean no-op when no CSRF token was observed in jar', async (t) => {
     const fx = await startHttpFixture(t, (_req, _b, res) => res.end('ok'))
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin)
     const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/ping', session: 'csrf-e', csrfBind: true,
         headers: { 'Content-Type': 'application/json' }, body: '{"ping":1}',
       }, grant, AbortSignal.timeout(5000)),
@@ -435,11 +458,12 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
 
   test('T1-06b: RequestBroker rejects authMutation without persona handle (BrokerDenied)', async (t) => {
     const fx = await startHttpFixture(t, (_req, _b, res) => res.end('ok'))
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     await assert.rejects(
       () => withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
         broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'GET', pathAndQuery: '/api/me',
           authMutation: { kind: 'alg_none' },
         }, makeLabGrant(fx.origin), AbortSignal.timeout(5000)),
@@ -459,6 +483,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await assert.rejects(
       () => broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: pubOrigin, method: 'GET', pathAndQuery: '/api/admin', persona: 'u1',
         authMutation: { kind: 'claim_swap', claims: { role: 'admin' } },
       }, makePublicGrant(pubOrigin, { tier: 2, personas }), AbortSignal.timeout(5000)),
@@ -474,11 +499,12 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       seeds: [fx.origin],
       personas: [{ handle: 'u1', roleLabel: 'User', authKind: 'bearer', secret: jwt }],
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     await assert.rejects(
       () => withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
         broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'u1',
           authMutation: { kind: 'kid_inject', value: '; rm -rf /' },
         }, makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(5000)),
@@ -496,10 +522,11 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       seeds: [fx.origin],
       personas: [{ handle: 'u1', roleLabel: 'User', authKind: 'bearer', secret: jwt }],
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'u1',
         authMutation: { kind: 'expired_replay', skewSeconds: 7200 },
       }, makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(5000)),
@@ -528,6 +555,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     const grant = makePublicGrant(origin, { tier: 2, sandboxWriteAllowlist: allowlist })
     const okRes = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin, method: 'POST', pathAndQuery: '/api/v1/search',
       headers: { 'Content-Type': 'application/json' }, body: '{"q":"test"}',
     }, grant, AbortSignal.timeout(5000))
@@ -536,6 +564,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await assert.rejects(
       () => broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin, method: 'POST', pathAndQuery: '/api/admin/nuke',
         headers: { 'Content-Type': 'application/json' }, body: '{}',
       }, grant, AbortSignal.timeout(5000)),
@@ -555,6 +584,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       await assert.rejects(
         () => broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin, method, pathAndQuery: '/api/items/1' }, grant, AbortSignal.timeout(5000)),
         BrokerDenied,
       )
@@ -569,6 +599,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await assert.rejects(
       () => broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin, method: 'POST', pathAndQuery: '/api/upload',
         multipartParts: [{ name: 'file', filename: 'a.txt', contentType: 'text/plain', content: 'hi' }],
       }, grant, AbortSignal.timeout(5000)),
@@ -584,6 +615,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await assert.rejects(
       () => broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin, method: 'POST', pathAndQuery: '/api/search',
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q: '1; DROP TABLE users;--' }),
       }, grant, AbortSignal.timeout(5000)),
@@ -841,10 +873,11 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
 
   test('T1-15d: X-Kovo-Trace-Id is injected on local-lab IAST requests and omitted on public projects', async (t) => {
     const fx = await startHttpFixture(t, (_req, _b, res) => res.end('ok'))
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp(
-        { hopCustody: 'host_choreography', origin: fx.origin, method: 'GET', pathAndQuery: '/traced', traceId: 'trace-abc-123' },
+        { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+          origin: fx.origin, method: 'GET', pathAndQuery: '/traced', traceId: 'trace-abc-123' },
         makeLabGrant(fx.origin),
         AbortSignal.timeout(5000),
       )
@@ -858,6 +891,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await pubBroker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: 'https://pub.example.invalid', method: 'GET', pathAndQuery: '/', traceId: 'trace-should-not-send' },
       makePublicGrant('https://pub.example.invalid'),
       AbortSignal.timeout(5000),
@@ -886,7 +920,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
             { id: 'p1', role: 'probe', description: 'Probe', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/search?q=1%27' } },
           ],
         },
-        broker: new RequestBroker({ rejectUnauthorized: false }),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         backend: new LinuxWorkerBackend(),
         storage,
         runId,
@@ -1023,7 +1057,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       delayMs: 2000,
       assertionsJq: '{ controlPassed: (.sqlTimeDiff.controlPassed // true), confirmed: (.sqlTimeDiff.passed // false), observed: "timing_diff", expected: "no timing overlap" }',
     }
-    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
     const backend = new LinuxWorkerBackend()
     const grant = makeLabGrant(fx.origin, { tier: 3 })
 
@@ -1204,16 +1238,18 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       runId, assignmentId: aid, marker,
       injectedOrigin: fx.origin, injectedEndpoint: '/search', injectedParam: 'q', injectedPersona: 'user_a',
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false, storage }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false, storage }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin, { personas: personaMap })
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/search', persona: 'user_a', runId, assignmentId: aid }, grant,
           AbortSignal.timeout(5000))
       assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 0, 'Same-endpoint + same-persona reflection must not mark surfaced')
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/admin/users', persona: 'admin', runId, assignmentId: aid }, grant,
           AbortSignal.timeout(5000))
       assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 1)
@@ -1233,11 +1269,12 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       runId, assignmentId: aid, marker,
       injectedOrigin: inScope.origin, injectedEndpoint: '/p', injectedParam: 'q',
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     await assert.rejects(
       () => broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: 'https://unapproved.invalid', method: 'GET', pathAndQuery: '/leak', runId, assignmentId: aid },
         makeLabGrant(inScope.origin),
         AbortSignal.timeout(5000),
@@ -1956,15 +1993,17 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     const aid = randomUUID()
     storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
       .run(aid, runId, randomUUID(), Date.now())
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin)
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       const ex1 = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'jar-main', runId, assignmentId: aid }, grant,
           AbortSignal.timeout(5000))
       const ex2 = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'jar-main', runId, assignmentId: aid }, grant,
           AbortSignal.timeout(5000))
       assert.equal(JSON.parse(ex2.body).authed, true)
@@ -1994,7 +2033,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
             { id: 'p1', role: 'probe', description: 'Probe isolated', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/check', session: 'shared-name' } as never },
           ],
         },
-        broker: new RequestBroker({ rejectUnauthorized: false }),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin),
         signal: AbortSignal.timeout(30_000),
@@ -2019,14 +2058,16 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       }
       res.end('ok')
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const grant = makeLabGrant(originA.origin, { canRead: o => o === originA.origin || o === originB.origin })
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: originA.origin, method: 'GET', pathAndQuery: '/login', session: 'redir-jar' }, grant, AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: originA.origin, method: 'GET', pathAndQuery: '/redir', session: 'redir-jar', followRedirects: true }, grant,
           AbortSignal.timeout(5000))
       assert.equal(originB.requests.at(-1)?.headers.cookie ?? undefined, undefined)
@@ -2044,10 +2085,11 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     const aid = randomUUID()
     storage.client.prepare(`INSERT INTO assignments (id, run_id, phase, status, scope_revision, goal_revision, session_id, parent_fact_ids, source_origins, title, objective, created_at) VALUES (?, ?, 'investigation', 'running', 1, 0, ?, '[]', '[]', 't', 'o', ?)`)
       .run(aid, runId, randomUUID(), Date.now())
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       const ex = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/1', session: 'scrub-jar' }, makeLabGrant(fx.origin), AbortSignal.timeout(5000))
       storage.recordExchange({
         runId,
@@ -2105,14 +2147,16 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       res.statusCode = body.includes(`_csrf=${csrfToken}`) ? 200 : 403
       res.end(res.statusCode === 200 ? 'accepted' : 'bad-csrf')
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin)
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/form', session: 'f-csrf' }, grant, AbortSignal.timeout(5000))
       const post = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/submit', session: 'f-csrf', csrfBind: true,
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'item=1',
       }, grant, AbortSignal.timeout(5000))
@@ -2131,14 +2175,16 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       res.statusCode = req.headers['x-csrf-token'] === tok ? 200 : 403
       res.end('ok')
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin)
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/', session: 'j-csrf' }, grant, AbortSignal.timeout(5000))
       const post = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/api/save', session: 'j-csrf', csrfBind: true,
         headers: { 'Content-Type': 'application/json' }, body: '{"ok":true}',
       }, grant, AbortSignal.timeout(5000))
@@ -2159,14 +2205,16 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       res.statusCode = hasCookie && hasHdr ? 200 : 403
       res.end('done')
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin)
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/init', session: 'ds-jar' }, grant, AbortSignal.timeout(5000))
       const post = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/act', session: 'ds-jar', csrfBind: true,
         headers: { 'Content-Type': 'application/json' }, body: '{}',
       }, grant, AbortSignal.timeout(5000))
@@ -2202,7 +2250,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
             { id: 'p1', role: 'probe', description: 'POST with CSRF', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/admin', session: 'rvjar', csrfBind: true, jsonBody: { a: 1 } } as never },
           ],
         },
-        broker: new RequestBroker({ rejectUnauthorized: false }),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin),
         signal: AbortSignal.timeout(30_000),
@@ -2223,17 +2271,20 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       res.statusCode = (req.headers['x-xsrf-token'] ?? req.headers['x-csrf-token']) === `rot_${counter}` ? 200 : 403
       res.end('ok')
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin)
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/t1', session: 'rot-jar' }, grant, AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/t2', session: 'rot-jar' }, grant, AbortSignal.timeout(5000))
       const post = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/act', session: 'rot-jar', csrfBind: true,
         headers: { 'Content-Type': 'application/json' }, body: '{}',
       }, grant, AbortSignal.timeout(5000))
@@ -2251,11 +2302,12 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       seeds: [fx.origin],
       personas: [{ handle: 'jwt_u', roleLabel: 'User', authKind: 'bearer', secret: jwt }],
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin, { personas: personaMap, secrets: [{ placeholder: '[redacted]', value: jwt }] })
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/1', persona: 'jwt_u', authMutation: { kind: 'alg_none' } }, grant,
           AbortSignal.timeout(5000))
       const tok1 = String(fx.requests[0].headers.authorization).slice(7)
@@ -2264,6 +2316,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
 
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/2', persona: 'jwt_u', authMutation: { kind: 'strip_signature' } }, grant,
           AbortSignal.timeout(5000))
       const tok2 = String(fx.requests[1].headers.authorization).slice(7)
@@ -2289,10 +2342,11 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       seeds: [fx.origin],
       personas: [{ handle: 'rs_u', roleLabel: 'User', authKind: 'bearer', secret: jwt }],
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'rs_u',
         authMutation: { kind: 'rs256_to_hs256_jwks', jwksUrl: `${fx.origin}/.well-known/jwks.json` },
       }, makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(5000)),
@@ -2321,10 +2375,11 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       personas: [{ handle: 'jku_u', roleLabel: 'User', authKind: 'bearer', secret: jwt }],
     })
     const minted = canaryBroker.mintCanary(runId, 'jku-test', fx.origin, { storage })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'jku_u',
         authMutation: { kind: 'jku_x5u_canary', header: 'jku', value: minted.httpUrl },
       }, makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(5000)),
@@ -2344,10 +2399,11 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       seeds: [fx.origin],
       personas: [{ handle: 'sec_u', roleLabel: 'User', authKind: 'bearer', secret: origJwt }],
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const ex = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/echo', persona: 'sec_u',
         authMutation: { kind: 'alg_none' },
       }, makeLabGrant(fx.origin, { personas: personaMap, secrets: [{ placeholder: '[redacted]', value: origJwt }] }), AbortSignal.timeout(5000)),
@@ -2388,7 +2444,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
             { id: 'p1', role: 'probe', description: 'alg:none mutation', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'jwt_user', authMutation: { kind: 'alg_none' } } as never },
           ],
         } as unknown,
-        broker: new RequestBroker({ rejectUnauthorized: false }),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin, { personas: personaMap, secrets: [{ placeholder: '[redacted]', value: jwt }] }),
         signal: AbortSignal.timeout(30_000),
@@ -2424,6 +2480,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     for (const p of payloads) {
       const res = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin, method: 'POST', pathAndQuery: p.path, headers: p.headers, body: p.body }, grant, AbortSignal.timeout(5000))
       assert.equal(res.status, 200)
     }
@@ -2437,6 +2494,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       () => broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin, method: 'POST', pathAndQuery: '/api/billing/charge', headers: { 'Content-Type': 'application/json' }, body: '{}' },
         makePublicGrant(origin, { tier: 2, sandboxWriteAllowlist: allowlist }),
         AbortSignal.timeout(5000),
@@ -2447,11 +2505,12 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
 
   test('T2-07d: local-lab environment auto-allows safe non-destructive POST at Tier 2', async (t) => {
     const fx = await startHttpFixture(t, (_req, _b, res) => res.end('{"created":true}'))
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'POST', pathAndQuery: '/api/orders', headers: { 'Content-Type': 'application/json' }, body: '{"item":1}' },
         makeLabGrant(fx.origin, { tier: 2 }),
         AbortSignal.timeout(5000),
@@ -2465,24 +2524,27 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       res.statusCode = 503
       res.end('unavailable')
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false, circuit5xxThreshold: 3 }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false, circuit5xxThreshold: 3 }) as unknown as V4BrokerContract
     const grant = makeLabGrant(fx.origin, { tier: 2, sandboxWriteAllowlist: [{ origin: fx.origin, method: 'POST', pathPattern: '/*' }] })
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       for (let i = 0; i < 2; i += 1) {
         const res = await broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{}' }, grant, AbortSignal.timeout(5000))
         assert.equal(res.status, 503)
       }
       await assert.rejects(
         () => broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{}' }, grant, AbortSignal.timeout(5000)),
         BrokerCircuitOpen,
       )
       await assert.rejects(
         () => broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{}' }, grant, AbortSignal.timeout(5000)),
         BrokerCircuitOpen,
       )
@@ -2826,7 +2888,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
             quoteStyle: 'numeric',
             assertionsJq: '{ controlPassed: (.sqlDiff.controlPassed == true), confirmed: (.sqlDiff.passed == true), observed: ("passed=" + (.sqlDiff.passed | tostring)), expected: "sqlDiff.passed=false" }',
           } as unknown,
-          broker: new RequestBroker({ rejectUnauthorized: false }),
+          broker: new SealedRunBroker({ rejectUnauthorized: false }),
           backend: new LinuxWorkerBackend(),
           grant: makeLabGrant(fx.origin),
           signal: AbortSignal.timeout(30_000),
@@ -2860,7 +2922,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       verifyReplaySpec({
         spec: parsed.data,
-        broker: new RequestBroker({ rejectUnauthorized: false }),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin, { tier: 3 }),
         signal: AbortSignal.timeout(30_000),
@@ -2893,7 +2955,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
             { id: 'p1', role: 'probe', description: 'Skip payment directly to refund', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/api/orders/o1/refund', jsonBody: {} } },
           ],
         },
-        broker: new RequestBroker({ rejectUnauthorized: false }),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin),
         signal: AbortSignal.timeout(30_000),
@@ -2922,7 +2984,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
           burst: Array.from({ length: 5 }, () => ({ origin: fx.origin, method: 'POST', pathAndQuery: '/api/coupon/redeem', jsonBody: { code: 'SAVE50' } })),
           postCheckStep: { id: 'chk', role: 'probe', description: 'Check wallet', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/wallet' } },
         },
-        broker: new RequestBroker({ rejectUnauthorized: false }),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin),
         signal: AbortSignal.timeout(30_000),
@@ -2961,7 +3023,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
             { id: 'p1', role: 'probe', description: 'Cross-tenant nested org', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/graphql', persona: 'persona_b', jsonBody: { query: '{ org(id:"tenant_a") { secretKey } }' } } },
           ],
         },
-        broker: new RequestBroker({ rejectUnauthorized: false }),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin, { personas: personaMap }),
         signal: AbortSignal.timeout(30_000),
@@ -2991,10 +3053,11 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       runId, assignmentId: aid, marker,
       injectedOrigin: fx.origin, injectedEndpoint: '/profile', injectedParam: 'bio', injectedPersona: 'user_a',
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false, storage }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false, storage }) as unknown as V4BrokerContract
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/admin/audit', runId, assignmentId: aid }, makeLabGrant(fx.origin),
           AbortSignal.timeout(5000)),
     )
@@ -3024,7 +3087,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       runId, assignmentId: aid, marker,
       injectedOrigin: fx.origin, injectedEndpoint: '/profile', injectedParam: 'name', injectedPersona: 'user_a',
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false, storage })
+    const broker = new SealedRunBroker({ rejectUnauthorized: false, storage })
     const browser = new ScopedBrowser(broker)
     t.after(() => browser.close()) // the warm pooled Chromium lives until close()
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
@@ -3056,11 +3119,12 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       runId, assignmentId: aid, marker,
       injectedOrigin: fx.origin, injectedEndpoint: '/comments', injectedParam: 'body', injectedPersona: 'user_a',
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false, storage }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false, storage }) as unknown as V4BrokerContract
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'GET', pathAndQuery: '/admin/export', persona: 'admin', runId, assignmentId: aid },
         makeLabGrant(fx.origin, { personas: personaMap }),
         AbortSignal.timeout(5000),
@@ -3756,7 +3820,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
             { id: 'p1', role: 'probe', description: 'Authenticated admin access', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/admin/records', session: 'e2ejar' } as never },
           ],
         },
-        broker: new RequestBroker({ rejectUnauthorized: false }),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         backend: new LinuxWorkerBackend(),
         storage,
         runId,
@@ -3797,7 +3861,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
             { id: 'p1', role: 'probe', description: 'Other tenant', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/api/export', session: 'cjar', csrfBind: true, jsonBody: { tenant: 'other' } } as never },
           ],
         },
-        broker: new RequestBroker({ rejectUnauthorized: false }),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin),
         signal: AbortSignal.timeout(30_000),
@@ -3832,7 +3896,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
             { id: 'p1', role: 'probe', description: 'Unsigned alg:none', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/admin', persona: 'alice', authMutation: { kind: 'alg_none' } } as never },
           ],
         } as unknown,
-        broker: new RequestBroker({ rejectUnauthorized: false }),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin, { personas: personaMap, secrets: [{ placeholder: '[redacted]', value: origJwt }] }),
         signal: AbortSignal.timeout(30_000),
@@ -3863,7 +3927,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
             { id: 'p1', role: 'probe', description: 'Other tenant invoice action', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/dashboard', headers: { 'Next-Action': 'act_get_invoice' }, textBody: '["inv_a"]' } },
           ],
         },
-        broker: new RequestBroker({ rejectUnauthorized: false }),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin, { tier: 2, sandboxWriteAllowlist: allowlist }),
         signal: AbortSignal.timeout(30_000),
@@ -3911,7 +3975,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
             { id: 'p1', role: 'probe', description: 'Attacker reads invoice', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/api/invoices/{{invId}}', persona: 'persona_b' } },
           ],
         },
-        broker: new RequestBroker({ rejectUnauthorized: false }),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         backend: new LinuxWorkerBackend(),
         storage,
         runId,
@@ -3994,7 +4058,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
     }
     const confirmed = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       verifyReplaySpec({
-        spec: vulnSpec, broker: new RequestBroker({ rejectUnauthorized: false }),
+        spec: vulnSpec, broker: new SealedRunBroker({ rejectUnauthorized: false }),
         backend: new LinuxWorkerBackend(), grant: makeLabGrant(handle.origin), signal: AbortSignal.timeout(30_000),
       }),
     )
@@ -4014,7 +4078,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
     const { retestReplaySpec } = await import('../src/server/verify/replay/replay-verifier.ts')
     const after = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       retestReplaySpec({
-        spec: vulnSpec, broker: new RequestBroker({ rejectUnauthorized: false }),
+        spec: vulnSpec, broker: new SealedRunBroker({ rejectUnauthorized: false }),
         backend: new LinuxWorkerBackend(), grant: makeLabGrant(handle.origin), signal: AbortSignal.timeout(30_000),
       }),
     )
@@ -4041,7 +4105,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
           paramName: 'q', paramLocation: 'query', baselineValue: '1', quoteStyle: 'numeric',
           assertionsJq: '{ controlPassed: (.sqlDiff.controlPassed == true), confirmed: (.sqlDiff.passed == true), observed: ("passed=" + (.sqlDiff.passed | tostring)), expected: "sqlDiff.passed=false" }',
         } as unknown,
-        broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
         storage, runId, grant: makeLabGrant(fx.origin), signal: AbortSignal.timeout(30_000),
       }),
     )
@@ -4069,7 +4133,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
           paramName: 'id', paramLocation: 'xml', baselineValue: '1', quoteStyle: 'numeric',
           assertionsJq: '{ controlPassed: (.sqlDiff.controlPassed == true), confirmed: (.sqlDiff.passed == true), observed: ("passed=" + (.sqlDiff.passed | tostring)), expected: "sqlDiff.passed=false" }',
         } as unknown,
-        broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin, { tier: 3 }), signal: AbortSignal.timeout(30_000),
       }),
     )
@@ -4083,7 +4147,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
           paramName: 'id', paramLocation: 'xml', delayMs: 1500,
           assertionsJq: '{ controlPassed: (.sqlTimeDiff.controlPassed // true), confirmed: (.sqlTimeDiff.passed // true), observed: "time_diff", expected: "no delay" }',
         } as unknown,
-        broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin, { tier: 3 }), signal: AbortSignal.timeout(30_000),
       }),
     )
@@ -4118,7 +4182,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
             { id: 'p1', role: 'probe', description: 'Patch as B', request: { origin: fx.origin, method: 'PATCH', pathAndQuery: '/api/orders/{{oid}}', persona: 'persona_b', jsonBody: { status: 'hijacked' } } },
           ],
         },
-        broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin, { tier: 3, personas: personaMap, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         signal: AbortSignal.timeout(30_000),
       }),
@@ -4151,7 +4215,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
             { id: 'p1', role: 'probe', description: 'Nested resolver leak', request: { origin: fx.origin, method: 'POST', pathAndQuery: '/graphql', persona: 'persona_b', jsonBody: { query: '{ me { org(id:"org_a") { billingInvoices { id amount } } } }' } } },
           ],
         },
-        broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin, { personas: personaMap }),
         signal: AbortSignal.timeout(30_000),
       }),
@@ -4192,7 +4256,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
         res.end('<ok/>')
       }
     })
-    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
     const backend = new LinuxWorkerBackend()
     const grant = makeLabGrant(fx.origin)
 
@@ -4480,7 +4544,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
     })
     const { storage } = makeStore(t)
     const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin] })
-    const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
+    const broker = new SealedRunBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     let inScope = true
     let postRevokeRequests = 0
     const grant = makeLabGrant(fx.origin, { canRead: o => inScope && o === fx.origin })
@@ -4488,6 +4552,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'storm-jar', runId }, grant, AbortSignal.timeout(5000))
       const countBeforeRevoke = fx.requests.length
 
@@ -4501,6 +4566,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
       const storm = Array.from({ length: 10 }, (_, i) =>
         broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'GET', pathAndQuery: `/probe/${i}`, session: 'storm-jar', runId }, grant, AbortSignal.timeout(5000))
           .then(() => { postRevokeRequests += 1 })
           .catch(() => 'blocked'),
@@ -4513,6 +4579,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
       inScope = true
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/after', session: 'storm-jar', runId }, grant, AbortSignal.timeout(5000))
       assert.equal(fx.requests.at(-1)?.headers.cookie ?? undefined, undefined)
     })
@@ -4527,7 +4594,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
     })
     const { storage } = makeStore(t)
     const { runId } = await setupApprovedRun(storage, { seeds: [fx.origin], maxRpsPerOrigin: 5 })
-    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
     const grant = makeLabGrant(fx.origin, { maxRpsPerOrigin: 5 })
 
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
@@ -4535,6 +4602,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
       for (let i = 0; i < 12; i += 1) {
         await broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'GET', pathAndQuery: `/rps/${i}` }, grant, AbortSignal.timeout(15_000))
       }
       const elapsedMs = Date.now() - rpsStart
@@ -4731,7 +4799,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
     }
     const before = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       verifyReplaySpec({
-        spec, broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        spec, broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(handle.origin), signal: AbortSignal.timeout(30_000),
       }),
     )
@@ -4753,7 +4821,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
     const { retestReplaySpec } = await import('../src/server/verify/replay/replay-verifier.ts')
     const after = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       retestReplaySpec({
-        spec, broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        spec, broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(handle.origin), signal: AbortSignal.timeout(30_000),
       }),
     )
@@ -4793,17 +4861,19 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
     const v4 = storage as unknown as V4StoreContract
     v4.insertSecondOrderCanary({ runId, assignmentId: aid, marker, injectedOrigin: fx.origin, injectedEndpoint: '/comments', injectedParam: 'text', injectedPersona: 'persona_a' })
 
-    const broker = new RequestBroker({ rejectUnauthorized: false, storage })
+    const broker = new SealedRunBroker({ rejectUnauthorized: false, storage })
     const grant = makeLabGrant(fx.origin, { personas: personaMap })
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/comments', persona: 'persona_a',
           body: JSON.stringify({ text: `<img src=x onerror=1>${marker}` }), runId, assignmentId: aid }), grant, AbortSignal.timeout(5000))
       await Promise.all(
         Array.from({ length: 18 }, (_, i) =>
           broker.executeHttp(asBrokerRequest({
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin: fx.origin, method: 'GET', pathAndQuery: `/neutral/${i}`, persona: i % 2 === 0 ? 'persona_a' : 'persona_b', runId,
               assignmentId: aid }), grant, AbortSignal.timeout(5000)),
         ),
@@ -4811,6 +4881,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
       assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 0, 'Neutral endpoints must not surface canary')
       await broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/admin/reports', persona: 'persona_b', runId, assignmentId: aid }), grant,
           AbortSignal.timeout(5000))
       const surfacedRows = listSecondOrderCanaryRows(storage, runId, 'surfaced')
@@ -4868,7 +4939,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
             { id: 'cl1', role: 'cleanup', description: 'Delete synthetic order', request: { origin: fx.origin, method: 'DELETE', pathAndQuery: '/orders/{{oid}}', persona: 'persona_a' } },
           ],
         },
-        broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin, { tier: 3, personas: personaMap, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         signal: AbortSignal.timeout(30_000),
       }),
@@ -4885,7 +4956,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
           burst: Array.from({ length: 5 }, () => ({ origin: fx.origin, method: 'POST', pathAndQuery: '/orders/race_1/refund', persona: 'persona_b', jsonBody: {} })),
           postCheckStep: { id: 'chk', role: 'probe', description: 'Check credits', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/wallet', persona: 'persona_a' } },
         },
-        broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
         grant: makeLabGrant(fx.origin, { tier: 3, personas: personaMap, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         signal: AbortSignal.timeout(30_000),
       }),

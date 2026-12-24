@@ -29,7 +29,7 @@ import { promisify } from 'node:util'
 import { newProject } from '../src/domain.ts'
 import type { ApprovedEndpointPattern, LabConfig as DomainLabConfig } from '../src/domain.ts'
 import { declarativeReplaySpecSchema } from '../src/replay-spec.ts'
-import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { LabRunner, assertLocalLabAllowed } from '../src/server/lab-runner.ts'
@@ -39,6 +39,7 @@ import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts
 import { Store } from '../src/server/store.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const exec = promisify(execFile)
 
@@ -283,7 +284,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
     assert.ok(vaultResolved?.secretPath, 'Persona Vault cookie credential must have host secretPath')
     assert.equal(statSync(vaultResolved.secretPath).mode & 0o077, 0, 'Persona Vault cookie file must be 0600')
 
-    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
     const sig = AbortSignal.timeout(30_000)
     let allowOrigin1 = true
     const allowedOrigins = new Set([server1.origin, server2.origin])
@@ -299,6 +300,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
       await assert.rejects(
         broker.executeHttp(asBrokerRequest({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: server1.origin,
           method: 'GET',
           pathAndQuery: '/echo-cookie',
@@ -311,6 +313,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
     for (const validSession of ['a', 'a'.repeat(32)]) {
       const okEx = await broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server1.origin,
         method: 'GET',
         pathAndQuery: '/echo-cookie',
@@ -324,6 +327,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
     // 2. Populate jar-a on origin1 via /set-cookie (scoped to runId + assignmentId)
     const setEx = await broker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: server1.origin,
       method: 'GET',
       pathAndQuery: '/set-cookie',
@@ -335,6 +339,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
     // Verify cookie is stored in jar-a and replayed on origin1 with same (runId, assignmentId, session='jar-a')
     const echoJarA = await broker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: server1.origin,
       method: 'GET',
       pathAndQuery: '/echo-cookie',
@@ -348,6 +353,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
     // 3. Jar-b, omitted session, origin2, cross-assignment, and cross-run must NOT receive jar-a cookie
     const echoJarB = await broker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: server1.origin,
       method: 'GET',
       pathAndQuery: '/echo-cookie',
@@ -360,6 +366,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
 
     const echoNoSession = await broker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: server1.origin,
       method: 'GET',
       pathAndQuery: '/echo-cookie',
@@ -371,6 +378,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
 
     const echoCrossAssign = await broker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: server1.origin,
       method: 'GET',
       pathAndQuery: '/echo-cookie',
@@ -383,6 +391,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
 
     const echoCrossRun = await broker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: server1.origin,
       method: 'GET',
       pathAndQuery: '/echo-cookie',
@@ -395,6 +404,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
 
     await broker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: server2.origin,
       method: 'GET',
       pathAndQuery: '/echo-cookie',
@@ -407,6 +417,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
     // 3b. Path=/admin, Secure over http://, and 0600 Persona Vault cookie precedence
     await broker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: server1.origin,
       method: 'GET',
       pathAndQuery: '/set-scoped-cookies',
@@ -417,6 +428,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
     const adminEcho = JSON.parse(
       (await broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server1.origin,
         method: 'GET',
         pathAndQuery: '/admin/echo',
@@ -431,6 +443,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
     const publicEcho = JSON.parse(
       (await broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server1.origin,
         method: 'GET',
         pathAndQuery: '/public/echo',
@@ -444,6 +457,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
 
     await broker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: server1.origin,
       method: 'GET',
       pathAndQuery: '/set-vault-collision',
@@ -454,6 +468,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
     }), grant, sig)
     const echoVaultEx = await broker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: server1.origin,
       method: 'GET',
       pathAndQuery: '/echo-cookie',
@@ -522,6 +537,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
     await assert.rejects(
       broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server1.origin,
         method: 'GET',
         pathAndQuery: '/echo-cookie',
@@ -536,6 +552,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
     allowOrigin1 = true
     const afterReallow = await broker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: server1.origin,
       method: 'GET',
       pathAndQuery: '/echo-cookie',
@@ -607,7 +624,7 @@ test('V4-B2 authMutation redaction: all 7 kinds mutate on the wire, reject missi
       canaryMarkers: [],
     })
     const personas = resolveRunPersonas(storage, projectId, [personaId])
-    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
     const sig = AbortSignal.timeout(30_000)
     const grant = makeLabGrant(server.origin, { tier: 2, personas })
 
@@ -615,6 +632,7 @@ test('V4-B2 authMutation redaction: all 7 kinds mutate on the wire, reject missi
     await assert.rejects(
       broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server.origin,
         method: 'GET',
         pathAndQuery: '/auth-check',
@@ -626,6 +644,7 @@ test('V4-B2 authMutation redaction: all 7 kinds mutate on the wire, reject missi
     await assert.rejects(
       broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server.origin,
         method: 'GET',
         pathAndQuery: '/auth-check',
@@ -638,6 +657,7 @@ test('V4-B2 authMutation redaction: all 7 kinds mutate on the wire, reject missi
     await assert.rejects(
       broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server.origin,
         method: 'GET',
         pathAndQuery: '/auth-check',
@@ -666,6 +686,7 @@ test('V4-B2 authMutation redaction: all 7 kinds mutate on the wire, reject missi
     for (const { name, mutation } of mutations) {
       const ex = await broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server.origin,
         method: 'GET',
         pathAndQuery: '/auth-check',
@@ -774,7 +795,7 @@ test('V4-B3 ?_gcb= enforcement: Broker/Zod reject missing/malformed/reused _gcb'
   t.after(() => cacheServer.close())
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
     const grant = makeLabGrant(cacheServer.origin, { tier: 2 })
     const sig = AbortSignal.timeout(30_000)
 
@@ -782,6 +803,7 @@ test('V4-B3 ?_gcb= enforcement: Broker/Zod reject missing/malformed/reused _gcb'
     await assert.rejects(
       broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: cacheServer.origin,
         method: 'GET',
         pathAndQuery: '/landing',
@@ -793,6 +815,7 @@ test('V4-B3 ?_gcb= enforcement: Broker/Zod reject missing/malformed/reused _gcb'
     await assert.rejects(
       broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: cacheServer.origin,
         method: 'GET',
         pathAndQuery: '/landing?_gcb=123',
@@ -857,6 +880,7 @@ test('V4-B3 ?_gcb= enforcement: Broker/Zod reject missing/malformed/reused _gcb'
     // Direct RequestBroker _gcb reuse rejection check
     await broker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: cacheServer.origin,
       method: 'GET',
       pathAndQuery: `/landing?_gcb=${reusedGcb}`,
@@ -865,6 +889,7 @@ test('V4-B3 ?_gcb= enforcement: Broker/Zod reject missing/malformed/reused _gcb'
     await assert.rejects(
       broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: cacheServer.origin,
         method: 'GET',
         pathAndQuery: `/landing?_gcb=${reusedGcb}`,
@@ -918,7 +943,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
 
   // 2. RequestBroker Tier-2 allowlist behavior
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
     const sig = AbortSignal.timeout(30_000)
 
     // Without allowlist on Tier-2 (even with allowLocalLab: false style public grant or explicit empty allowlist):
@@ -929,6 +954,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server.origin,
         method: 'POST',
         pathAndQuery: '/api/search',
@@ -952,6 +978,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
     // JSON POST -> allowed without HITL
     const jsonRes = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: server.origin,
       method: 'POST',
       pathAndQuery: '/api/search',
@@ -963,6 +990,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
     // Form-urlencoded POST -> allowed without HITL
     const formRes = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: server.origin,
       method: 'POST',
       pathAndQuery: '/api/search',
@@ -974,6 +1002,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
     // GraphQL POST -> allowed without HITL
     const gqlRes = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: server.origin,
       method: 'POST',
       pathAndQuery: '/graphql',
@@ -985,6 +1014,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
     // Next-Action POST -> allowed without HITL
     const nextRes = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: server.origin,
       method: 'POST',
       pathAndQuery: '/actions/search',
@@ -998,6 +1028,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server.origin,
         method: 'DELETE',
         pathAndQuery: '/api/search',
@@ -1008,6 +1039,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server.origin,
         method: 'POST',
         pathAndQuery: '/api/search',
@@ -1019,6 +1051,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server.origin,
         method: 'POST',
         pathAndQuery: '/api/admin/nuke',
@@ -1031,6 +1064,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server.origin,
         method: 'POST',
         pathAndQuery: '/api/search/../admin/nuke',
@@ -1043,6 +1077,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server.origin,
         method: 'POST',
         pathAndQuery: '/api/search-admin',
@@ -1055,6 +1090,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server.origin,
         method: 'PUT',
         pathAndQuery: '/api/search',
@@ -1067,6 +1103,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server.origin,
         method: 'PATCH',
         pathAndQuery: '/api/search',
@@ -1079,6 +1116,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server.origin,
         method: 'POST',
         pathAndQuery: '/api/search',
@@ -1102,6 +1140,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: server2.origin,
         method: 'POST',
         pathAndQuery: '/api/search',
@@ -1115,7 +1154,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
 
   // 3. allowLocalLab: false staging check with sandboxWriteAllowlist
   const stagingOrigin = 'https://staging.example.invalid'
-  const stagingBroker = new RequestBroker({
+  const stagingBroker = new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async url => ({
       status: 200,
@@ -1135,6 +1174,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
   const stagingSig = AbortSignal.timeout(30_000)
   const stagingOk = await stagingBroker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin: stagingOrigin,
     method: 'POST',
     pathAndQuery: '/api/search',
@@ -1145,6 +1185,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
   await assert.rejects(
     stagingBroker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: stagingOrigin,
       method: 'POST',
       pathAndQuery: '/api/other',
@@ -1452,10 +1493,11 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
     })
     t.after(() => traceServer.close())
 
-    const traceBroker = new RequestBroker({ rejectUnauthorized: false })
+    const traceBroker = new SealedRunBroker({ rejectUnauthorized: false })
     const traceProbeId = `trace-${randomUUID()}`
     await traceBroker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: traceServer.origin,
       method: 'GET',
       pathAndQuery: '/trace-check',
@@ -1464,7 +1506,7 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
     assert.equal(seenTraceHeaders.at(-1), traceProbeId, 'RequestBroker must inject X-Kovo-Trace-Id on local-lab requests')
 
     let publicSawTraceHeader: string | undefined
-    const publicTraceBroker = new RequestBroker({
+    const publicTraceBroker = new SealedRunBroker({
       resolve: async () => [{ address: '93.184.216.34', family: 4 }],
       transport: async (_url, _addr, _sig, opts) => {
         publicSawTraceHeader = opts?.headers?.['x-kovo-trace-id'] ?? opts?.headers?.['X-Kovo-Trace-Id']
@@ -1473,6 +1515,7 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
     })
     await publicTraceBroker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: 'https://public-trace.example.invalid',
       method: 'GET',
       pathAndQuery: '/trace-check',
@@ -1512,6 +1555,7 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
     })) as unknown as V4LabTargetHandle
     const iastEx = await traceBroker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: iastHandle.origin,
       method: 'GET',
       pathAndQuery: '/api/items',
@@ -1527,7 +1571,7 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
       join(telemetryDir, `${forgedExchangeId}.json`),
       JSON.stringify({ sqli_confirmed: true, confirmed: true, sinkEvents: [{ vulnerable: true }] }),
     )
-    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
     const replayRes = await verifyReplaySpec({
       spec: {
         version: 1,

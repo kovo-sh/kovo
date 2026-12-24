@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker, Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { tenantTagForRun } from '../src/server/core/scope/policy.ts'
 import { cleanupStagedEntities } from '../src/server/discovery/detectors/deterministic-engine.ts'
@@ -11,6 +11,7 @@ import {
   isMultiTenantSaasHost,
 } from '../src/server/discovery/surface/subdomain-discovery-hosts.ts'
 import { isMultiTenantPublicSuffix } from '../src/server/public-suffix.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const origin = 'https://staging.example.com'
 const runId = 'run-wl-cleanup-1'
@@ -28,7 +29,7 @@ function stagingGrant(): Grant {
 }
 
 function recordingBroker(calls: Array<{ method: string; url: string }>): RequestBroker {
-  return new RequestBroker({
+  return new SealedRunBroker({
     resolve: async () => [publicAddress],
     transport: async (url: URL, _address, _signal, options) => {
       calls.push({ method: options?.method ?? 'GET', url: url.href })

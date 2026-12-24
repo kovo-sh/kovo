@@ -35,7 +35,7 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -109,6 +109,7 @@ import {
   type MetaRoundSpec,
 } from './helpers/wire-codec-fuzz-cases.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('wire-shape-live-egress-parity', after)
 
@@ -266,7 +267,7 @@ function liveEgress(
     host: {
       runtime: liveHostRuntime,
       signal: new AbortController().signal,
-      broker: new RequestBroker({
+      broker: new SealedRunBroker({
         rejectUnauthorized: false,
         storage: brokerStore,
       }),
@@ -295,6 +296,7 @@ function liveEgress(
       // Host order is strict on the wire clock: the next hop is sent strictly after the previous one completed.
       while (Date.now() <= lastEndedAt) await new Promise(r => setImmediate(r))
       const res = await transport({
+        round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
         origin,
         method: 'GET',

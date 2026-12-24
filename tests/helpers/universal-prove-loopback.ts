@@ -8,7 +8,7 @@ import type { TestContext } from 'node:test'
 import type { HttpMethod } from '../../src/domain.ts'
 import type { PersonaPlantedRow } from '../../src/domain/persona.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import {
@@ -31,6 +31,7 @@ import {
 import { listenDisposable } from './disposable.ts'
 import { recordingWsSend } from './recording-ws-send.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
+import { SealedRunBroker } from './sealed-run-broker.ts'
 
 type T = Pick<TestContext, 'after'>
 
@@ -114,7 +115,7 @@ export const loopbackPersonaInfos = (personas: readonly LoopbackPersona[]) =>
 
 /** A real `RequestBroker` resolving every host to 127.0.0.1, closed after the test. */
 function loopbackBroker(t: T): RequestBroker {
-  const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  const broker = new SealedRunBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   t.after(() => broker.closeTransport())
   return broker
 }
@@ -151,7 +152,12 @@ function loopbackWsSend(
   const actors = Object.fromEntries(personas.map(p => [p.handle, { tenant: p.tenant }]))
   const send = recordingWsSend(
     factLog,
-    (_persona, req) => broker.probeWebsocket(req, grant, AbortSignal.timeout(5_000)),
+    (_persona, req) =>
+      broker.probeWebsocket(
+        { ...req, custody: { kind: 'grant' } },
+        grant,
+        AbortSignal.timeout(5_000),
+      ),
     actors,
     sessionSecrets(personas),
   )
@@ -175,6 +181,7 @@ export function loopbackBrokerSend(
     const url = new URL(req.url)
     const brokerReq: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: url.origin,
       method: req.method.toUpperCase() as HttpMethod,
       pathAndQuery: `${url.pathname}${url.search}`,

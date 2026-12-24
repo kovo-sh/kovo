@@ -31,7 +31,7 @@ import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type {
   BrokerExchangeResult,
   BrokerHttpRequest,
-  BrokerWebsocketRequest,
+  BrokerWebsocketSend,
   BrokerWebsocketResult,
   Grant,
   PublicAddress,
@@ -39,6 +39,7 @@ import type {
   Transport as HttpWireTransport,
   WebsocketTransport,
 } from './broker.ts'
+import type { AdmittedHop } from '../../core/ports/egress-judge.ts'
 import { websocketResultToExchange } from './wire-helpers.ts'
 import type { GraphqlWsSubscriptionPlan } from './ws-broker.ts'
 
@@ -73,7 +74,7 @@ export type ExchangeRequest =
   }
   | {
     readonly protocol: 'ws'
-    readonly websocket: BrokerWebsocketRequest
+    readonly websocket: BrokerWebsocketSend
     readonly grant: Grant
     readonly signal: AbortSignal
   }
@@ -95,6 +96,8 @@ export type WireRequest = WireRequestBase & (
 interface WireRequestBase {
   readonly url: URL
   readonly address: PublicAddress
+  /** The live egress judge's ticket for this hop (`openWire` holds the dial to it). */
+  readonly admitted: AdmittedHop
   readonly deadline: AbortSignal
   /** Origin recorded in the `allowed` audit entry (H1: hop origin; WS: admitted origin). */
   readonly auditOrigin: string
@@ -250,7 +253,7 @@ export type TransportRegistry = ReadonlyMap<Protocol, Transport>
 /** Narrow port over the broker capabilities consumers rely on (`RequestBroker implements BrokerPort`). */
 export interface BrokerPort {
   executeHttp(req: BrokerHttpRequest, grant: Grant, signal: AbortSignal): Promise<BrokerExchangeResult>
-  probeWebsocket(req: BrokerWebsocketRequest, grant: Grant, signal: AbortSignal): Promise<BrokerWebsocketResult>
+  probeWebsocket(req: BrokerWebsocketSend, grant: Grant, signal: AbortSignal): Promise<BrokerWebsocketResult>
   disposeRun(runId: string): void
 }
 

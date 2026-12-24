@@ -369,7 +369,7 @@ describe('cross-site-ws-recorder sealed CDP facts (real Chromium, write -> seal 
       {
         targetOrigin: app.origin,
         upstreams: new Map(),
-        custody: { kind: 'read_only' },
+        custody: { kind: 'guarded', admit: async () => undefined }, // the recorder is the subject, not the judge
         signal: AbortSignal.timeout(30_000),
       },
       grantFor(app.origin, 'None'),

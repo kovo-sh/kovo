@@ -26,7 +26,7 @@ import {
   type HarVisitMeta,
 } from '../src/server/boundary/browser/har-scratch-sink.ts'
 import type { WireTapCapturedFrame } from '../src/server/boundary/browser/wire-tap.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -34,6 +34,7 @@ import {
 import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('inspect-s2-join-worker-visit', after)
 
@@ -73,7 +74,7 @@ function egressCtx(rows: RecordedRow[]): V9EgressCtx {
     audit: () => {},
     personas: new Map(),
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     rejectUnauthorized: false,
     storage: brokerStore,
   })
@@ -129,6 +130,7 @@ describe('live egress: per-worker worker_id attribution', () => {
     const send = createV9BrokerTransport(egressCtx(rows))
     const results = await Promise.all([
       send({
+        round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
         origin,
         method: 'GET',
@@ -137,6 +139,7 @@ describe('live egress: per-worker worker_id attribution', () => {
         caller: worker('w-1'),
       }),
       send({
+        round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
         origin,
         method: 'GET',
@@ -145,6 +148,7 @@ describe('live egress: per-worker worker_id attribution', () => {
         caller: worker('w-2'),
       }),
       send({
+        round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
         origin,
         method: 'GET',
@@ -152,7 +156,14 @@ describe('live egress: per-worker worker_id attribution', () => {
         headers: {},
         caller: worker('w-1'),
       }),
-      send({ hopCustody: 'isolated_prove', origin, method: 'GET', path: '/session', headers: {} }),
+      send({
+        hopCustody: 'isolated_prove',
+        origin,
+        method: 'GET',
+        path: '/session',
+        headers: {},
+        round: { kind: 'no_round', reason: 'test' },
+      }),
     ])
     assert.equal(rows.length, 4)
     const byPath = new Map(rows.map(r => [r.path, r]))
@@ -176,6 +187,7 @@ describe('live egress: per-worker worker_id attribution', () => {
     )
     try {
       await createV9BrokerTransport(ctx)({
+        round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
         origin,
         method: 'GET',

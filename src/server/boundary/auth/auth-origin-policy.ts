@@ -1,6 +1,6 @@
 /**
  * The ONE auth origin policy: host/URL admission, origin + cookie-domain scope, egress verdicts, CONNECT admission,
- * and the loopback proxy for every auth browser/fetch profile. Each `AuthEgressProfile` keeps its own fail-closed
+ * for every auth browser/fetch profile (their loopback proxy is `auth-loopback-proxy.ts`). Each `AuthEgressProfile` keeps its own fail-closed
  * rule set (the profiles differ on purpose; they share one home, one interface, and one proxy factory):
  *
  * - `interactive_capture`: the operator-driven sign-in browser. Any admissible public HTTPS origin (SSO, CDNs,
@@ -8,7 +8,8 @@
  * - `headless_refresh`: the unattended `storageState` refresher. Exactly the persona origins (+ `apex <-> www.`
  *   sibling) and approved IdP origins, intersected with the ScopePolicy; mutations only to IdP POST or an exact
  *   custody-manifest minter tuple.
- * - `form_login`: the form/OIDC login browser. Exact allowlisted auth origins, read-only in-scope subresources.
+ * - `form_login`: the form/OIDC login browser. Exact allowlisted auth origins, read-only in-scope subresources; what it
+ *   may write there is `form-login-write-guard.ts`'s to decide.
  * - `credential_fetch`: a direct credential request. HTTPS in-scope credential-scope hosts; loopback only when
  *   exactly allowlisted. DNS resolution and pinning stay with the caller (`persona-auth-manager-base.ts`).
  *
@@ -21,10 +22,7 @@ import { defaultScopeEvaluator as scopeEvaluator } from '../../core/scope/spi.ts
 import { isCredentialScopeHost, isIpLiteralHost, normalizeHostname } from '../../public-suffix.ts'
 import type { PlaywrightStorageState } from '../custody/vault.ts'
 import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
-import type { EgressLoopbackProxy, EgressPolicy } from '../egress/gateway.ts'
-import type { LoopbackForwardHop } from '../egress/gateway-types.ts'
-import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
-import type { EgressBoundary } from '../egress/spi.ts'
+import { SignInCustodyGate } from './form-login-write-guard.ts'
 import { isRefreshRequestAllowed } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
 import {
@@ -34,7 +32,6 @@ import {
   isOriginInScope,
 } from './persona-auth-cookies.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { keepLabSecureCookies } from './lab-secure-cookie.ts'
 import {
   isLocalLabAutoApprovalOrigin,
   stripBracketsAndZone,
@@ -87,6 +84,8 @@ export interface AuthOriginPolicy {
   readonly allowLocalLab: boolean
   readonly scopePolicy: ScopePolicy | undefined
   readonly custodyManifest: ObservedCustodyManifest | undefined
+  /** `form_login` only (one policy per sign-in): the writes its browser may send to an exact origin. */
+  readonly signInWrites: SignInCustodyGate | null
   /** Admit a browser navigation/origin-list URL under this policy's local-lab mode (throws a labelled refusal). */
   admitUrl(raw: string, label: string): URL
   /** Header/bearer capture scope (non-exact profiles) and the egress admission set of `headless_refresh`. */
@@ -294,6 +293,7 @@ function interactiveCapturePolicy(
     allowLocalLab,
     scopePolicy,
     custodyManifest: undefined,
+    signInWrites: null,
     admitUrl: (raw: string, label: string) => admitBrowserHttpUrl(raw, allowLocalLab, label),
     isInScope,
     isExactAllowlisted,
@@ -468,6 +468,7 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
     allowLocalLab,
     scopePolicy: scope,
     custodyManifest,
+    signInWrites: null,
     admitUrl: (raw: string, label: string) => admitBrowserHttpUrl(raw, allowLocalLab, label),
     isInScope: isAllowed,
     isExactAllowlisted: (origin: string) => {
@@ -495,8 +496,9 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
 // ---------------------------------------------------------------------------
 
 /**
- * Form/OIDC login browser: exact origins (allowlist + login origin) are reachable with any method; other in-scope
- * origins (the allowlist + login origin scope) only read-only; plaintext only exactly. `idpOrigins` are the lab sign-in
+ * Form/OIDC login browser: exact origins (allowlist + login origin) are reachable with any method, each write only as
+ * `signInWrites` admits it (asked by the CDP gate and by the proxy, beside this policy); other in-scope
+ * origins (the allowlist + login origin scope) only read-only; plaintext only exactly; no unproven socket message (`WS`). `idpOrigins` are the lab sign-in
  * identity providers the host registered for the persona (`lab-sign-in-providers.ts`): HTTPS only, any method (the
  * sign-in widget navigates and submits there), and never an exact credential origin (no cookie, storage or bearer
  * capture, no lab plaintext grant). `assetOrigins` are those providers' declared asset hosts: HTTPS reads only.
@@ -532,6 +534,13 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
     if (isValidPort(port)) ports.add(port)
   }
   const evaluateEgress = ({ origin, method, url }: AuthEgressRequest): EgressVerdict => {
+    // A socket message nothing proves read-only (`auth-loopback-proxy.ts`): this browser signs in over HTTP alone.
+    if (method === 'WS') {
+      return {
+        allowed: false,
+        reason: `Form-login proxy denied an unproven WebSocket message to "${origin}".`,
+      }
+    }
     if (signInProviders.has(origin) && url.protocol === 'https:') return ALLOWED
     const assetRead = method === 'CONNECT' || method === 'GET' || method === 'HEAD'
     if (signInAssets.has(origin) && url.protocol === 'https:' && assetRead) return ALLOWED
@@ -564,6 +573,7 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
     allowLocalLab: p.allowLocalLab,
     scopePolicy: p.scopePolicy,
     custodyManifest: undefined,
+    signInWrites: new SignInCustodyGate(lab),
     admitUrl: (raw: string, label: string) => admitBrowserHttpUrl(raw, false, label),
     // Wire-bearer capture scope is the persona allowlist itself (never the login-origin-widened subresource list).
     isInScope: (origin: string) => isOriginInScope(origin, allowlist),
@@ -630,6 +640,7 @@ function credentialFetchPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
     allowLocalLab: p.allowLocalLab,
     scopePolicy: p.scopePolicy,
     custodyManifest: undefined,
+    signInWrites: null,
     admitUrl: (raw: string, label: string) => admitBrowserHttpUrl(raw, false, label),
     isInScope: (origin: string) => isOriginInScope(origin, allowlist),
     isExactAllowlisted: exactAllowlisted,
@@ -682,95 +693,5 @@ export function resolveAuthOriginPolicy(p: ResolveAuthOriginPolicyParams): AuthO
       return credentialFetchPolicy(p)
     default:
       return assertNever(p.profile)
-  }
-}
-
-/** A policy slot the proxy and context guards read per request; `interactive_capture` swaps in operator grants. */
-export interface AuthPolicyCell {
-  current: AuthOriginPolicy
-}
-
-/** A request must still pass the live policy at its dial; a tunnel was admitted by `connectAllowed` and is unreadable. */
-async function admitAuthForward(cell: AuthPolicyCell, hop: LoopbackForwardHop): Promise<void> {
-  if (hop.kind === 'tunnel') return
-  const { method, url } = hop
-  const verdict = cell.current.evaluateEgress({ origin: url.origin, method, url })
-  if (!verdict.allowed) throw new Error(verdict.reason)
-}
-
-/**
- * The ONE auth loopback proxy (`EgressGateway.createLoopbackProxy`): every HTTP request and CONNECT tunnel is
- * admitted by `cell.current`. `credential_fetch` dials through `egressFetch` and never opens a browser proxy.
- */
-export async function createAuthLoopbackProxy(
-  cell: AuthPolicyCell,
-  opts: {
-    readonly egress: EgressBoundary
-    readonly timeoutMs: number
-    readonly resolveHost: ((hostname: string) => Promise<string[]>) | undefined
-    /** The lab vendor relay's upstreams (`browser/lab-vendor-relay.ts`): empty outside a lab sign-in. */
-    readonly labVendorUpstreams: VirtualUpstreamMap
-    /** Every request or tunnel the proxy refused; `undefined` = the caller does not report them. */
-    readonly onDenied: EgressPolicy['onDenied']
-  },
-): Promise<EgressLoopbackProxy> {
-  const policy = cell.current
-  const shared = {
-    allowConnectPort: (port: number, hostname: string) =>
-      cell.current.connectAllowed(hostname, port),
-    allowOrigin: (origin: string, method: string, url: URL) =>
-      cell.current.evaluateEgress({ origin, method, url }),
-    // Asked again right before the dial: the policy cell may have changed while the host resolved.
-    admitForward: (hop: LoopbackForwardHop) => admitAuthForward(cell, hop),
-    ...(opts.resolveHost ? { resolveHost: opts.resolveHost } : {}),
-    timeoutMs: opts.timeoutMs,
-    ...(opts.onDenied ? { onDenied: opts.onDenied } : {}),
-  }
-  const lab = policy.allowLocalLab
-  switch (policy.profile) {
-    case 'interactive_capture':
-      return await opts.egress.createLoopbackProxy({
-        ...shared,
-        allowLocalLab: lab,
-        ...(lab ? { allowHttp: true } : {}),
-        allowLocalLabOrigin: origin => cell.current.isExactAllowlisted(origin),
-      })
-    case 'headless_refresh':
-      return await opts.egress.createLoopbackProxy({
-        ...shared,
-        allowLocalLab: lab,
-        ...(lab ? { allowHttp: true } : {}),
-        allowedOrigins: [...policy.personaOrigins, ...policy.idpOrigins],
-      })
-    case 'form_login': {
-      const loopbackHosts = [...policy.personaOrigins].flatMap(origin => {
-        const host = URL.canParse(origin) ? normalizeHostname(new URL(origin).hostname) : ''
-        return host && isLoopbackLiteral(host) ? [host] : []
-      })
-      const labOrigins = new Set(
-        [...policy.personaOrigins].filter(origin => isLabCredentialOrigin(cell.current, origin)),
-      )
-      return await opts.egress.createLoopbackProxy({
-        ...shared,
-        // No `allowHttp` override: the gateway admits plaintext only for the exact allowlisted loopback hosts
-        // (the JSON-login loopback grant) and, on a local-lab project, the exact lab origins the policy's
-        // `evaluateEgress` admits; every other `http:` origin stays refused.
-        allowLocalLab: labOrigins.size > 0,
-        allowLocalLabOrigin: origin => labOrigins.has(origin),
-        // A lab origin's `Secure` session cookie survives plain HTTP in the sign-in browser (`lab-secure-cookie.ts`).
-        transformResponseHeaders: keepLabSecureCookies(origin => labOrigins.has(origin)),
-        ...(loopbackHosts.length > 0
-          ? { allowedLoopbackOnlyHosts: [...new Set(loopbackHosts)] }
-          : {}),
-        // Every connection to a faked vendor host (redirect hops included) goes to the lab vendor relay, never DNS.
-        virtualUpstreams: opts.labVendorUpstreams,
-      })
-    }
-    case 'credential_fetch':
-      throw new Error(
-        'credential_fetch policies dial through egressFetch; they never open a loopback proxy.',
-      )
-    default:
-      return assertNever(policy.profile)
   }
 }

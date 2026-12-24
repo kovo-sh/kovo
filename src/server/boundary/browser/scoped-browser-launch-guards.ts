@@ -5,7 +5,8 @@ import {
 } from './launch.ts'
 import { labVendorRelayPin } from './lab-vendor-relay.ts'
 import type { ChromiumPlaywrightLauncher } from './launch.ts'
-import type { BrowserWsFrameMode } from './scoped-browser-ws-tap.ts'
+import type { BrowserWsFrameTap } from './scoped-browser-ws-tap.ts'
+import type { WsConnectPermits } from './ws-connect-permits.ts'
 import type { Grant } from '../transport/broker.ts'
 import { evaluateBrowserScopeRequest, isRouteDenylisted } from '../../core/scope/policy.ts'
 import type {
@@ -14,7 +15,11 @@ import type {
   PlaywrightBrowserLike,
 } from './scoped-browser-types.ts'
 import { isAssetOriginAllowed } from './scoped-browser-request-policy.ts'
-import { tunnelGuardRefuses, type BrowserRequestGuard } from './wire-tap-request-guard.ts'
+import {
+  admitVisitHop,
+  wireGuardRefuses,
+  type BrowserRequestGuard,
+} from './wire-tap-request-guard.ts'
 import { BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 
 /**
@@ -77,7 +82,7 @@ export interface ScopedSocketScope {
   readonly grant: Pick<Grant, 'canRead' | 'allowedPorts' | 'scopePolicy' | 'audit'>
   readonly allowLocalLab: boolean
   readonly assetScope: AssetOriginScope | undefined
-  /** The context's own request guard: it also decides every socket, whose frames no request check reads. */
+  /** The context's own request guard: it also judges every socket's upgrade and each message its page sends. */
   readonly requestGuard: BrowserRequestGuard
 }
 
@@ -134,7 +139,8 @@ async function admitsWebSocket(
   scope: ScopedSocketScope | null,
 ): Promise<boolean> {
   if (scope === null || !isScopedWebSocketAllowed(httpEquivalent, scope)) return false
-  if (!(await tunnelGuardRefuses(scope.requestGuard, httpEquivalent))) return true
+  const upgrade = { method: 'GET', url: httpEquivalent.href, setCookie: false }
+  if (!(await wireGuardRefuses(scope.requestGuard, upgrade))) return true
   scope.grant.audit('denied', httpEquivalent.origin)
   return false
 }
@@ -147,7 +153,7 @@ async function admitsWebSocket(
 export async function installScopedBrowserEgressGuards(
   context: Pick<PlaywrightContext, 'addInitScript' | 'routeWebSocket'>,
   scope: () => ScopedSocketScope | null,
-  wsFrames: BrowserWsFrameMode,
+  socket: { readonly tap: BrowserWsFrameTap; readonly permits: WsConnectPermits },
 ): Promise<void> {
   // HTTP routing is owned by WireTap (fulfill-only, 100% broker-routed), so only the init-script and socket
   // surfaces are handed to the canonical guard; it never installs a second `context.route` handler here.
@@ -164,7 +170,21 @@ export async function installScopedBrowserEgressGuards(
       return false
     },
     allowWebSocket: httpEquivalent => admitsWebSocket(httpEquivalent, scope()),
-    wsFrames,
+    wsRelay: {
+      tap: socket.tap,
+      admitClientMessage: async message => {
+        const current = scope()
+        if (current === null) throw new Error('no active grant: the message was not sent')
+        await admitVisitHop(current.requestGuard, socket.permits, {
+          kind: 'ws_c2s_frame',
+          ...message,
+        })
+      },
+      dial:
+        scope()?.requestGuard.kind === 'unguarded'
+          ? { kind: 'open', reason: 'the visit judges no request' }
+          : { kind: 'permitted', permits: socket.permits },
+    },
   })
 }
 

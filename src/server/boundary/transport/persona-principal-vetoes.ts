@@ -8,10 +8,6 @@
  *    demote or re-key an account every other round rides);
  *  - the persona's own-session vetoes (`ownSessionVeto`): the self-brick quarantine and the own-principal mutation veto.
  */
-import {
-  type SharedPrincipalAddress,
-  UNADDRESSED_SHARED_PRINCIPAL,
-} from './broker-session-generations.ts'
 import type { IsolatedSelfPrincipalLedger } from './isolated-self-principal.ts'
 import type { CustodyPreWireHop, CustodyPreWireRequest } from './persona-auth-custody-types.ts'
 import type { PersonaDeathAttribution } from './persona-death-attribution.ts'
@@ -47,8 +43,8 @@ export function sharedPrincipalAddressedAmong(
   pathname: string,
   sharedHandles: ReadonlySet<string>,
 ): boolean {
-  const at = custody.selfPrincipals.sharedPrincipalAddressedBy(runKey, pathname)
-  return at.kind === 'addressed' && sharedHandles.has(at.handle)
+  const at = custody.selfPrincipals.sharedPrincipalAddressedBy(runKey, pathname, sharedHandles)
+  return at.kind === 'addressed'
 }
 
 /** The persona's self-brick quarantine (`PersonaAuthCustody.selfBrickDenial`) beside both self-principal ledgers. */
@@ -96,12 +92,8 @@ export function principalAddressVeto(
   const active = () => custody.leases.activeProofHandles(runKey, hop.origin)
   const protectedHandles = custody.leases.sessionEndingShared(runKey)
   // Only a shared persona the open round protects (a round-provisioned pool user attested there stays revocable).
-  const shared = (): SharedPrincipalAddress => {
-    const at = custody.selfPrincipals.sharedPrincipalAddressedBy(runKey, pathname)
-    return at.kind === 'addressed' && protectedHandles.has(at.handle)
-      ? at
-      : UNADDRESSED_SHARED_PRINCIPAL
-  }
+  const shared = () =>
+    custody.selfPrincipals.sharedPrincipalAddressedBy(runKey, pathname, protectedHandles)
   return (
     laneIsolationDenial(hop, addressed, active) ??
     sessionEndingSharedPrincipalDenial(

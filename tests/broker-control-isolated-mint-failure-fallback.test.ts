@@ -11,7 +11,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
@@ -26,6 +25,7 @@ import {
   type CustodyHost,
   PersonaAuthCustody,
 } from '../src/server/boundary/transport/persona-auth-custody.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP_ORIGIN = 'https://app.control-mint-failure.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -64,7 +64,7 @@ function harness(mint: MintIsolatedSessionHandler) {
   }
   const wire: Array<{ path: string; auth: string }> = []
   let mintCalls = 0
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     mintIsolatedSession: async input => {
       mintCalls += 1
@@ -84,6 +84,7 @@ function harness(mint: MintIsolatedSessionHandler) {
   } as const
   const controlReq: BrokerHttpRequest = {
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     ...base,
     pathAndQuery: '/api/items/control',
     sessionGroupRole: 'control',
@@ -91,6 +92,7 @@ function harness(mint: MintIsolatedSessionHandler) {
   }
   const sharedReq: BrokerHttpRequest = {
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     ...base,
     pathAndQuery: '/api/items/shared',
   }
