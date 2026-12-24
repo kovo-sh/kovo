@@ -6,7 +6,7 @@
  * when a boundary control was denied. The foreign tenant's pre-delete 2xx and post-delete 404/410 must both be reads of
  * the deleted object itself (`exactResourceKey`). A 404 on the id after an unrelated listing is tenant isolation, so a
  * caller deleting its own record never becomes a cross-tenant delete. Clean twin: the other tenant read the object
- * before the delete and gets 404 after it, which still confirms.
+ * (which names its tenant-two owner, c60-9cadf70954) before the delete and gets 404 after it, which still confirms.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -107,7 +107,12 @@ describe('BH48 deletion victim tenant: readbacks bind the deleted object', () =>
   it('clean twin: the other tenant read the object before the delete and gets 404 after it', () => {
     const steps = [
       step('ctl_peer', 'control', B, 'DELETE', FOREIGN_NOTE, 403, { error: 'forbidden' }),
-      step('ctl_c_before', 'control', C, 'GET', FOREIGN_NOTE, 200, { id: 'n_c1', title: 'C note' }),
+      // c60-9cadf70954: the record names its tenant-two owner (host provenance); the readback pair alone binds none.
+      step('ctl_c_before', 'control', C, 'GET', FOREIGN_NOTE, 200, {
+        id: 'n_c1',
+        title: 'C note',
+        owner: 'member_c',
+      }),
       step('prb_del', 'probe', A, 'DELETE', FOREIGN_NOTE, 204),
       step('ctl_c_after', 'control', C, 'GET', FOREIGN_NOTE, 404, { error: 'not found' }),
     ]

@@ -187,7 +187,8 @@ describe('assessBusinessLogicImpact: an unrelated target pair never hides the pr
 
 describe('findPersistence: the removal readback is chosen by reader as well as object', () => {
   const ITEM = '/api/items/it_5'
-  const record = { id: 'it_5', title: 'victim record' }
+  // c60-9cadf70954: the record names its owner (host provenance); a removal readback pair alone binds none.
+  const record = { id: 'it_5', title: 'victim record', owner: 'member_b' }
   const notFound = { error: 'not_found' }
   const authz = (steps: ImpactStep[]) =>
     assessAuthorizationImpact({ impactClass: 'authorization', steps })
