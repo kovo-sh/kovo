@@ -751,9 +751,9 @@ function victimRecordEcho(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<str
 
 /**
  * P41-S5: the hops that can carry a value `g` displayed to the prober: the probe, the prober's own principal, its tenant,
- * anonymous / tenantless / public hops and any third tenant the full run relates to the prober. `g` itself, `g`'s own
- * issuer persona, the owner tenant's victim hops (foreign prober) and unrelated third tenants act for no one the proof
- * reads. An anonymous / tenantless prober keeps every hop (fail closed).
+ * anonymous / tenantless / public hops and every hop of a third tenant the full run relates to the prober (`g`'s own
+ * issuer persona included). `g` itself, `g`'s issuer persona outside a named third tenant, the owner tenant's victim
+ * hops (foreign prober) and unrelated third tenants act for no one the proof reads. An anonymous / tenantless prober keeps every hop (fail closed).
  */
 function handoverCarriers(g: OracleExchangeLike, ctx: ScopeCtx): OracleExchangeLike[] {
   const all = [...new Set([ctx.probe, ...ctx.proof, ...ctx.proberLike])].filter(y => y !== g)
@@ -770,9 +770,8 @@ function handoverCarriers(g: OracleExchangeLike, ctx: ScopeCtx): OracleExchangeL
   return all.filter(y => {
     const t = normStr(y.actorTenant)
     if (y === ctx.probe || own(y) || t === ctx.proberTenant || isAnonExchange(y)) return true
-    if (issuer(y)) return false
     const third = thirdTenantOf(y, ctx)
-    if (third === null) return owner.length === 0 || t !== owner
+    if (third === null) return !issuer(y) && (owner.length === 0 || t !== owner)
     unrelated ??= unrelatedThirdTenants(
       g,
       ctx,
@@ -827,10 +826,22 @@ function handsOverValue(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): 
   const carried: string[] = []
   for (const y of handoverCarriers(g, ctx)) {
     const fy = ctx.cv.fact(y),
-      req = ctx.cv.request(y),
+      req = requestJsonOf(y, ctx.cv),
       heads = identityHeaders(fy.requestHeaders)
-    if (heads === null || opaqueRequest(req)) return true
-    for (const t of [y.path, fy.pathAndQuery, req.kind === 'wire' ? req.text : '', ...heads])
+    if (heads === null || req === null) return true
+    // R3-05 review: every parsed body reading's leaves / keys and form pair too (a `\u`-escaped or duplicate-key value;
+    // an unparsed over-budget body fails closed).
+    const wj = parseWireJsonText(req.text),
+      parsed: Leaves = { vals: new Set(), truncated: false },
+      keys: string[] = []
+    const bodies = [req.json, ...(wj.kind === 'unique' ? [wj.value] : [])]
+    if (wj.kind === 'duplicate_key') bodies.push(wj.firstWins, wj.lastWins)
+    if (wj.kind === 'invalid_or_truncated' && wj.reason === 'budget_exceeded') return true
+    for (const j of bodies) if (keysOf(j, keys) === null) return true
+    for (const j of bodies) addLeaves(j, parsed)
+    if (parsed.truncated) return true
+    const planes = [y.path, fy.pathAndQuery, req.text, ...heads, ...parsed.vals, ...keys]
+    for (const t of [...planes, ...(req.form ?? []).flat()])
       if (t) carried.push(t.toLowerCase(), percentDecode(t).toLowerCase())
   }
   return handed.some(v => carried.some(t => boundedContains(t, v)))
