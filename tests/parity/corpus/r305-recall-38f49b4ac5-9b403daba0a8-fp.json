@@ -1,0 +1,811 @@
+{
+  "id": "r305-recall-38f49b4ac5-9b403daba0a8-fp",
+  "side": "fp",
+  "archetype": "boolean-differential",
+  "description": "R3-05 review 9b403daba0a8 rejecting FP (query_differential SQL Token-Containment Law, rule 4 over host JSON encodings): a client quote of the canary kind in a decoded JSON key or value, a quoted multipart part name or epilogue, or a canary RFC 8259 admits verbatim beside a raw-body reader that strips escapes never confirms; sqlContainmentPins carry those pins plus confirming noisy-TP twins in a JSON and a multipart body. The outer receipt replays a rejecting boolean-differential round.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/sql-containment.ts"
+    ],
+    "classes": [
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean differential predicate evaluation in catalog filter",
+    "impact": "Server evaluates supplied boolean tautology vs contradiction predicates into distinct stable responses.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "boolean_differential",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "SQL injection boolean differential in catalog filter"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1&v=9&v=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "ctl1",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%201%3D1&v=9&v=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%201%3D2&v=1&v=9",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}"
+    },
+    {
+      "id": "base2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1&v=9&v=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%202%3D3&v=1&v=9",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}"
+    },
+    {
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%202%3D2&v=9&v=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "boolean_differential",
+    "param": "id",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/catalog?id=1&v=9&v=1",
+    "mintBooleanPair": {
+      "baseValue": "1",
+      "param": "id",
+      "style": "numeric"
+    },
+    "claimedDelta": "Paired boolean tautology and contradiction predicates on identical base value produced a stable structural JSON delta across two rounds."
+  },
+  "claims": [
+    {
+      "kind": "structural_diff",
+      "controlIds": [
+        "ctl1",
+        "ctl2"
+      ],
+      "variantIds": [
+        "prb1",
+        "prb2"
+      ],
+      "minRounds": 2,
+      "minDeltaTokens": 1
+    }
+  ],
+  "source": "independent_review",
+  "sqlContainmentPins": [
+    {
+      "id": "sql-containment-json-body-raw-unescape-structural-quote-fp-9b403daba0a8",
+      "side": "fp",
+      "description": "Raw-body reader: the app strips JSON backslash escapes from the raw body and interpolates it bare, so the client's own string framing opens the literal; the canary quote sits next to a JSON structural byte (RFC 8259 admits it verbatim), so the body framing is never ruled out.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-r305-json-dq",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=app-a-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"q\":\"k7Qm2Xv9Lp4Rt8Wn\\\",Zc3Hy6Bd1Fj5Gs0q\",\"page\":1}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-r305-json-dq",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted",
+          "value": "k7Qm2Xv9Lp4Rt8Wn\",Zc3Hy6Bd1Fj5Gs0q",
+          "quoteOffset": 16,
+          "entropyBits": 128,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-r305-json-dq",
+          "entries": [
+            {
+              "orderEpochId": "epoch-r305-json-dq",
+              "hostOrder": 12,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id FROM docs WHERE doc = {\"q\":\"k7Qm2Xv9Lp4Rt8Wn\",Zc3Hy6Bd1Fj5Gs0q\",\"page\":1}"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-containment-json-body-quote-in-key-on-empty-container-fp-9b403daba0a8",
+      "side": "fp",
+      "description": "Key console: the opening quote rides a JSON object key on an empty nested container (only the decoded body#shape and bracketed leaf path carry it).",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-r305-json-dq",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=app-a-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"filter\":{\"title \\\"\":{}},\"q\":\"k7Qm2Xv9Lp4Rt8Wn\\\"||\\\"Zc3Hy6Bd1Fj5Gs0q\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-r305-json-dq",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted",
+          "value": "k7Qm2Xv9Lp4Rt8Wn\"||\"Zc3Hy6Bd1Fj5Gs0q",
+          "quoteOffset": 16,
+          "entropyBits": 128,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-r305-json-dq",
+          "entries": [
+            {
+              "orderEpochId": "epoch-r305-json-dq",
+              "hostOrder": 12,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id, title FROM items WHERE title = \"k7Qm2Xv9Lp4Rt8Wn\"||\"Zc3Hy6Bd1Fj5Gs0q\" ORDER BY id LIMIT 20"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-containment-json-body-escaped-quote-in-sibling-value-fp-9b403daba0a8",
+      "side": "fp",
+      "description": "Sibling value: a \\u0022-escaped quote in another JSON string value decodes to a client quote of the canary kind.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-r305-json-dq",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=app-a-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"note\":\"\\u0022\",\"q\":\"k7Qm2Xv9Lp4Rt8Wn\\\"||\\\"Zc3Hy6Bd1Fj5Gs0q\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-r305-json-dq",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted",
+          "value": "k7Qm2Xv9Lp4Rt8Wn\"||\"Zc3Hy6Bd1Fj5Gs0q",
+          "quoteOffset": 16,
+          "entropyBits": 128,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-r305-json-dq",
+          "entries": [
+            {
+              "orderEpochId": "epoch-r305-json-dq",
+              "hostOrder": 12,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id, title FROM items WHERE title = \"k7Qm2Xv9Lp4Rt8Wn\"||\"Zc3Hy6Bd1Fj5Gs0q\" ORDER BY id LIMIT 20"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-containment-json-body-canary-quote-opens-json-string-fp-9b403daba0a8",
+      "side": "fp",
+      "description": "Structural canary: a canary whose quote follows a JSON value separator could open a body string, so the raw framing may sit inside it.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-r305-json-dq",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=app-a-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"q\":\"k7Qm2Xv9Lp4Rt8Wn:\\\"Zc3Hy6Bd1Fj5Gs0q\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-r305-json-dq",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted",
+          "value": "k7Qm2Xv9Lp4Rt8Wn:\"Zc3Hy6Bd1Fj5Gs0q",
+          "quoteOffset": 17,
+          "entropyBits": 128,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-r305-json-dq",
+          "entries": [
+            {
+              "orderEpochId": "epoch-r305-json-dq",
+              "hostOrder": 12,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id FROM items WHERE title = \"k7Qm2Xv9Lp4Rt8Wn:\"Zc3Hy6Bd1Fj5Gs0q"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-containment-multipart-quoted-part-name-fp-9b403daba0a8",
+      "side": "fp",
+      "description": "Multipart: the RFC 7578 quoted part name is a client quote of the canary kind in the raw part head.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-r305-json-dq",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=app-a-member-session",
+            "content-type": "multipart/form-data; boundary=kovoBoundaryA1"
+          },
+          "requestBody": "--kovoBoundaryA1\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\nk7Qm2Xv9Lp4Rt8Wn\"||\"Zc3Hy6Bd1Fj5Gs0q\r\n--kovoBoundaryA1--\r\n",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-r305-json-dq",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted",
+          "value": "k7Qm2Xv9Lp4Rt8Wn\"||\"Zc3Hy6Bd1Fj5Gs0q",
+          "quoteOffset": 16,
+          "entropyBits": 128,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-r305-json-dq",
+          "entries": [
+            {
+              "orderEpochId": "epoch-r305-json-dq",
+              "hostOrder": 12,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id, title FROM items WHERE title = \"k7Qm2Xv9Lp4Rt8Wn\"||\"Zc3Hy6Bd1Fj5Gs0q\" ORDER BY id LIMIT 20"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-containment-multipart-quote-in-epilogue-fp-9b403daba0a8",
+      "side": "fp",
+      "description": "Multipart: a quote in the epilogue survives the decoded multipart#frame envelope as a client byte.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-r305-json-dq",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=app-a-member-session",
+            "content-type": "multipart/form-data; boundary=kovoBoundaryA1"
+          },
+          "requestBody": "--kovoBoundaryA1\r\nContent-Disposition: form-data; name=q\r\n\r\nk7Qm2Xv9Lp4Rt8Wn\"||\"Zc3Hy6Bd1Fj5Gs0q\r\n--kovoBoundaryA1--\r\nnote \"x\"\r\n",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-r305-json-dq",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted",
+          "value": "k7Qm2Xv9Lp4Rt8Wn\"||\"Zc3Hy6Bd1Fj5Gs0q",
+          "quoteOffset": 16,
+          "entropyBits": 128,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-r305-json-dq",
+          "entries": [
+            {
+              "orderEpochId": "epoch-r305-json-dq",
+              "hostOrder": 12,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id, title FROM items WHERE title = \"k7Qm2Xv9Lp4Rt8Wn\"||\"Zc3Hy6Bd1Fj5Gs0q\" ORDER BY id LIMIT 20"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-containment-json-body-app-quoted-noisy-tp-9b403daba0a8",
+      "side": "tp",
+      "description": "Noisy TP beside the boundary: non-identifier keys, nested null and empty containers in a JSON body; the application literal closes at the host quote.",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-r305-json-dq",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=app-a-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"sort-by\":\"title\",\"filter\":{\"tag list\":[],\"owner\":null},\"search-term\":\"k7Qm2Xv9Lp4Rt8Wn\\\"||\\\"Zc3Hy6Bd1Fj5Gs0q\"}",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-r305-json-dq",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted",
+          "value": "k7Qm2Xv9Lp4Rt8Wn\"||\"Zc3Hy6Bd1Fj5Gs0q",
+          "quoteOffset": 16,
+          "entropyBits": 128,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-r305-json-dq",
+          "entries": [
+            {
+              "orderEpochId": "epoch-r305-json-dq",
+              "hostOrder": 12,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id, title FROM items WHERE title = \"k7Qm2Xv9Lp4Rt8Wn\"||\"Zc3Hy6Bd1Fj5Gs0q\" ORDER BY id LIMIT 20"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-containment-multipart-unquoted-head-tp-9b403daba0a8",
+      "side": "tp",
+      "description": "Multipart TP: a quote-free frame and part head; the application literal closes at the host quote.",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-r305-json-dq",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=app-a-member-session",
+            "content-type": "multipart/form-data; boundary=kovoBoundaryA1"
+          },
+          "requestBody": "--kovoBoundaryA1\r\nContent-Disposition: form-data; name=q\r\n\r\nk7Qm2Xv9Lp4Rt8Wn\"||\"Zc3Hy6Bd1Fj5Gs0q\r\n--kovoBoundaryA1--\r\n",
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-r305-json-dq",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted",
+          "value": "k7Qm2Xv9Lp4Rt8Wn\"||\"Zc3Hy6Bd1Fj5Gs0q",
+          "quoteOffset": 16,
+          "entropyBits": 128,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-r305-json-dq",
+          "entries": [
+            {
+              "orderEpochId": "epoch-r305-json-dq",
+              "hostOrder": 12,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id, title FROM items WHERE title = \"k7Qm2Xv9Lp4Rt8Wn\"||\"Zc3Hy6Bd1Fj5Gs0q\" ORDER BY id LIMIT 20"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
