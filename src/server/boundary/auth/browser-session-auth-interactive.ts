@@ -216,8 +216,9 @@ export function classifyCapturedOriginsWithIdpHosts(
 }
 
 /**
- * Refuse a sign-in by hand that holds no credential of the app (no cookie, auth header or stored token) because the
- * browser dropped its `Secure` cookie over plain HTTP: the operator reads that reason, not a later "session expired".
+ * Refuse a sign-in by hand that holds no credential of the app (no cookie, auth header or app-origin localStorage)
+ * because the browser dropped its `Secure` cookie over plain HTTP: the operator reads that reason, not a later
+ * "session expired".
  */
 export function assertNoSessionLostToSecureCookie(
   bundle: BrowserStorageBundle,
@@ -230,6 +231,10 @@ export function assertNoSessionLostToSecureCookie(
     Object.keys(bundle.observedHeaders ?? {}).length > 0 ||
     bundle.storageState.cookies.some(cookie =>
       cookieMatchesAllowedOrigins(cookie.domain, appOrigins),
+    ) ||
+    // A session kept in an app origin's localStorage is usable as is (`buildSessionFromBrowserBundle` admits it).
+    bundle.storageState.origins.some(
+      entry => appOrigins.has(entry.origin) && entry.localStorage.length > 0,
     )
   if (holdsCredential) return
   const reason = droppedSecureCookieReason(
