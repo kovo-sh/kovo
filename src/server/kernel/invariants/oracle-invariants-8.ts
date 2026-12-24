@@ -516,28 +516,31 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     const ids = (a: Actor) => [a.handle?.toLowerCase() ?? '', ...actorTenants(a)].filter(Boolean)
     const mine = new Set(ids(mutatingProbe.actor))
     const personas = new Set(allSteps.flatMap(s => ids(s.actor)))
-    // c60-9cadf70954 (pmr-bb43d312fe7f): a keyed field binds the record; a scalar list item (a share list) only grants.
-    const leafValues = (b: ImpactStep, keyedOnly: boolean): string[] =>
+    // c60-9cadf70954 (pmr-bb43d312fe7f): a keyed field binds the record; a scalar list item (a share list) only grants,
+    // so it never stands in for the probe's ownership either (recall-62d47746f7: no share-list fallback).
+    const leafValues = (b: ImpactStep, protectedOnly = false): string[] =>
       [...flattenJson(probeReadView(b)).entries()]
-        .filter(([k]) => !keyedOnly || !k.endsWith(']'))
+        .filter(([k]) => !k.endsWith(']') && (!protectedOnly || isProtectedField(k)))
         .map(([, v]) => v.trim().toLowerCase())
     const ownTenantBaseline = (b: ImpactStep): boolean => {
       const asProbe: ImpactStep = { ...b, actor: mutatingProbe.actor, json: probeReadView(b) }
-      const keyedWho = leafValues(b, true).filter(v => personas.has(v))
-      const who = keyedWho.length ? keyedWho : leafValues(b, false).filter(v => personas.has(v))
+      const who = leafValues(b).filter(v => personas.has(v))
       return (
         responseScopedToOwnTenant(asProbe, steps, resourceTenant) ||
         probeOwnsServedRecord(asProbe, steps) ||
         (who.length > 0 && who.every(v => mine.has(v)))
       )
     }
-    // c60-9cadf70954: a 2xx -> 404/410 readback shows only that a record its reader could see is gone. It binds an owner
-    // only by host provenance: created in-run by another principal or, cross-tenant, a keyed field naming a foreign
-    // persona / foreign tenant label / tenant-attributed host canary, never beside a keyed probe identity. Opaque owners
-    // fail closed. p0-0898b97ffd: same-tenant, a keyed persona leaf may be a share/assignee/viewer grant, not ownership.
+    // c60-9cadf70954: a removal readback (2xx -> 404/410, or a 200 collection without the row) shows only that a record
+    // its reader could see is gone. It binds an owner only by host provenance: created in-run by another principal or,
+    // cross-tenant, a tenant-attributed host canary or protected keyed fields (the class a removal credits) all naming a
+    // foreign persona / tenant, never beside a keyed probe identity. Opaque owners fail closed. c60-5f8a77e32f: a peer
+    // handle in an unprotected field (`updated_by`, `share.with`) is a mention, not ownership. p0-0898b97ffd: same-tenant,
+    // only in-run creation binds.
     const removedRecordOwnedByPeer = (b: ImpactStep | null, cross: boolean): boolean => {
       if (!b) return false
-      const keyed = new Set(leafValues(b, true))
+      const keyed = new Set(leafValues(b))
+      const owners = new Set(leafValues(b, true))
       const peer = (a: Actor): boolean =>
         isNamedNonAnonymousActor(a) &&
         !isUnknownDerivedPrincipal(a) &&
@@ -546,24 +549,30 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
       const named = cross
         ? allSteps
             .map(s => s.actor)
-            .filter(a => peer(a) && keyed.has(a.handle!.trim().toLowerCase()))
+            .filter(a => peer(a) && owners.has(a.handle!.trim().toLowerCase()))
         : []
       const foreignTenant =
         cross &&
-        allSteps.some(s => [...actorTenants(s.actor)].some(t => keyed.has(t) && !mine.has(t)))
+        allSteps.some(s => [...actorTenants(s.actor)].some(t => owners.has(t) && !mine.has(t)))
       const canary =
         cross &&
         [...flattenJson(probeReadView(b)).values()].some(v => {
           const t = matchRegisteredCanary(v, hostCanaries)?.tenant?.trim().toLowerCase()
           return Boolean(t) && !mine.has(t!)
         })
+      // A collection readback never addresses the row; the removed row is the probe target's record, so bind its path.
       const created = allSteps.some(
-        c => peer(c.actor) && readsCreatedObject(allSteps, c, b, resourceIdsInJson),
+        c =>
+          peer(c.actor) &&
+          [b, mutatingProbe].some(r => readsCreatedObject(allSteps, c, r, resourceIdsInJson)),
       )
       const probeNamed = [...mine].some(
         v => keyed.has(v) && !named.some(a => actorTenants(a).has(v)),
       )
-      return !probeNamed && (named.length > 0 || foreignTenant || canary || created)
+      const label =
+        (named.length > 0 || foreignTenant) &&
+        [...owners].every(v => !mine.has(v) && personas.has(v))
+      return !probeNamed && (label || canary || created)
     }
     const victimReadMatchesObserved = (b: ImpactStep, a: ImpactStep): boolean => {
       if (
@@ -592,7 +601,10 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     }
     // c60-36ccd3e148: either reader proves a crossing only on an object the probe does not own (an owner deleting its
     // own shared record, read back by another tenant's reader, is in policy).
-    const removalRead = persistence.after !== null && !isSuccess(persistence.after.status)
+    // c60-a33c940763: a 200 collection readback whose row is gone is the same removal as a 2xx -> 404 item read.
+    const removalRead =
+      (persistence.after !== null && !isSuccess(persistence.after.status)) ||
+      Boolean(persistence.delta?.deleted)
     const crossTenantObserved = Boolean(
       crossTenant &&
       persistence.after &&
