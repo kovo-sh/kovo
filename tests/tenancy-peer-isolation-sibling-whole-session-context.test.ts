@@ -28,6 +28,8 @@ import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-ty
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 
 const CASE_ID = 'r305-sibling-whole-session-context-11f57fe1cb58-fp'
+/** Independent R3-05 review near-miss: shared context atoms, but a prober principal the kernel cannot tell apart. */
+const REVIEW_CASE_ID = 'r305-sibling-prober-shared-context-unbound-principal-de6bed2b06-fp'
 const MISSING = 'missing_peer_isolation_denial_witness'
 interface ArmPin {
   readonly id: string
@@ -47,19 +49,19 @@ type Case = PinnedCorpusCase & {
     readonly pins: readonly ArmPin[]
   }
 }
-const CASE = JSON.parse(
-  readFileSync(new URL(`./parity/corpus/${CASE_ID}.json`, import.meta.url), 'utf8'),
-) as Case
+const loadCase = (id: string): Case =>
+  JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as Case
+const CASE = loadCase(CASE_ID)
 const ARMS = CASE.siblingAbsenceArms
 const kernel = createKernel()
 
 /** The pinned case's exact parity-harness input (identity-less pre-W1 arms, no sibling mints). */
-function legacyInput(): TenancyCanaryInput {
-  const { runGrantCustody: _custody, ...input } = corpusTenancyInput(CASE)
+function legacyInput(c: Case = CASE): TenancyCanaryInput {
+  const { runGrantCustody: _custody, ...input } = corpusTenancyInput(c)
   return structuredClone(input)
 }
-const identity = (name: string) => {
-  const raw = ARMS.identities[name]
+const identity = (name: string, arms: Case['siblingAbsenceArms'] = ARMS) => {
+  const raw = arms.identities[name]
   assert.ok(raw !== undefined, `unknown identity ${name}`)
   const sealed = freezeHostArmIdentity(raw)
   assert.equal(sealed.kind, 'attested', `${name} must seal attested`)
@@ -67,12 +69,12 @@ const identity = (name: string) => {
 }
 
 /** The pinned input with the sibling mints and every exchange's sealed arm identity (owner / prober read / probe). */
-function attestedInput(pin: ArmPin): TenancyCanaryInput {
-  const base = legacyInput()
+function attestedInput(pin: ArmPin, c: Case = CASE): TenancyCanaryInput {
+  const base = legacyInput(c)
   const owner = base.beforeReadExchange?.actorPersona
   const probeId = base.probeExchange.exchangeId
   const ownerTenant = base.beforeReadExchange?.actorTenant ?? ''
-  const mints = ARMS.siblingMints.map(m => ({
+  const mints = c.siblingAbsenceArms.siblingMints.map(m => ({
     canary: m.canary,
     ownerPersona: owner ?? '',
     ownerTenant,
@@ -89,7 +91,7 @@ function attestedInput(pin: ArmPin): TenancyCanaryInput {
           : ex.exchangeId === probeId
             ? pin.probe
             : pin.prober
-    return { ...ex, armIdentity: identity(name) }
+    return { ...ex, armIdentity: identity(name, c.siblingAbsenceArms) }
   }) as TenancyCanaryInput
   return { ...armed, hostMintLedger: [...armed.hostMintLedger, ...mints] }
 }
@@ -117,6 +119,23 @@ describe('P0 11f57fe1cb58: a prober listing read in another sub-tenant context n
   for (const p of ARMS.pins)
     it(`${p.side} ${p.id}`, () => {
       assert.equal(signature(attestedInput(p)), want(p))
+    })
+})
+
+describe('R3-05 review near-miss: shared context atoms never bind an unrelatable prober principal', () => {
+  const c = loadCase(REVIEW_CASE_ID)
+  it('the review case is a rejecting FP pin with a confirming shared-context control', () => {
+    assert.equal(c.id, REVIEW_CASE_ID)
+    assert.equal(c.side, 'fp')
+    assert.equal(c.expected.confirmed, false)
+    assert.ok(c.siblingAbsenceArms.pins.some(p => p.side === 'tp'))
+    for (const p of c.siblingAbsenceArms.pins)
+      assert.equal(p.expected.confirmed, p.side === 'tp', p.id)
+    assert.equal(signature(legacyInput(c)), `tenancy_canary/${MISSING}`)
+  })
+  for (const p of c.siblingAbsenceArms.pins)
+    it(`${p.side} ${p.id}`, () => {
+      assert.equal(signature(attestedInput(p, c)), want(p))
     })
 })
 
