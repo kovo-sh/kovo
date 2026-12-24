@@ -71,6 +71,7 @@ import {
   type RecordedHeaders,
 } from '../support/browser-stack-custody.ts'
 import { compareSchemefulSite } from '../support/schemeful-site.ts'
+import { foldStatus, outcomeIsClientRejection } from '../support/typed-outcome.ts'
 
 /** One host-brokered request and its lossless response. */
 export interface SsoExchange {
@@ -197,6 +198,16 @@ const JSON_MEDIA = 'application/json'
 const strongCanary = (v: unknown): v is string =>
   typeof v === 'string' && v.trim().length >= CANARY_MIN_CHARS
 const is2xx = (s: unknown): boolean => typeof s === 'number' && isHttp2xx(s)
+/**
+ * An anonymous baseline status that is the server's decision about the artifact-less request: a 2xx read or a 4xx
+ * client rejection (400 invalid grant, 401 / 403 / 404 refusal). A throttled (429), failed (5xx), redirected or
+ * non-integer status is inconclusive: it never proves the endpoint withholds the canary from anonymous callers.
+ */
+const authoritativeAnonymousControl = (s: unknown): boolean => {
+  if (is2xx(s)) return true
+  const o = foldStatus(typeof s === 'number' ? s : null)
+  return o.kind !== 'throttled' && outcomeIsClientRejection(o)
+}
 
 /** Unique decoded pairs of one plane (`null`: malformed escapes or a repeated key a server may read either way). */
 function uniquePairs(
@@ -454,6 +465,12 @@ function credentialLeak(input: SsoCredentialLeakInput): ClassVerdict {
     return [
       'sso_baseline_leaks_canary',
       'the anonymous baseline already discloses the victim canary',
+    ]
+  }
+  if (!authoritativeAnonymousControl(baseline.status)) {
+    return [
+      'sso_baseline_invalid',
+      `anonymous baseline status ${String(baseline.status)} is an inconclusive control`,
     ]
   }
   return 'confirmed'
