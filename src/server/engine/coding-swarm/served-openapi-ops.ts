@@ -26,6 +26,7 @@ import {
   type MountedSpecFetchOutcome,
 } from '../../discovery/providers/runtime-spec-discovery.ts'
 import { readCompleteBrokerBody } from '../../boundary/transport/broker-captured-body.ts'
+import { isRedirectStatus } from '../../boundary/egress/gateway-headers.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
@@ -105,8 +106,11 @@ export interface ServedSpecFold {
   readonly plane: string
 }
 
-/** `refused`: this persona may not read the location (the next one is asked); `answered`: it drew any other response. */
-type SpecProbeAnswer = 'refused' | 'answered'
+/**
+ * `refused`: this persona may not read the location (the next one is asked); `redirected`: it drew a `3xx` + `Location`
+ * (the next one is asked, and it follows the redirect only if no persona answers directly); `answered`: any other response.
+ */
+type SpecProbeAnswer = 'refused' | 'redirected' | 'answered'
 
 /** The run-scoped state `servedSpecOpsOf` reads and grows (owned and disposed by the run's route ledger). */
 export interface ServedSpecScan {
@@ -231,8 +235,10 @@ export function phase0ServedSpecOn(rows: readonly OpenapiRouteRow[], target: str
  * loop Phase-0 uses (`walkMountedSpecPlan`: direct locations, each body's same-origin linked locations followed). The
  * walk ends on its first new spec, so it repeats until `absent`: one document never hides another of the batch.
  *
- * A location is asked as `anonymous` first; a `401` / `403` (or a refusal of that persona alone) asks it as the next
- * persona of `port.auth`, any other answer settles it. Later locations start at the persona that last drew an answer (the
+ * A location is asked single-hop as `anonymous` first; a `401` / `403`, a `3xx` + `Location` (a login-wall redirect
+ * never settles a guarded spec as its login page) or a refusal of that persona alone asks it as the next persona of
+ * `port.auth`, any other answer settles it. When no persona answers directly, the first redirected one follows the
+ * redirect (a moved spec is still read, at one extra GET). Later locations start at the persona that last drew an answer (the
  * refused ones are asked last), so a target that refuses `anonymous` everywhere costs one GET per location, not two.
  * An answered `(persona, path)` is never sent again
  * (`mountProbed`). Another non-`2xx` or a broker-cut body (the reserved cut mark, or fewer bytes than its
@@ -255,6 +261,55 @@ export async function probeObservedMountSpecs(
   let sendFailed = false
   /** Ladder index of the persona that last drew an answer: the next location starts there, not at a refused rung. */
   let lead = 0
+  type Sent =
+    | { readonly kind: 'response'; readonly res: Awaited<ReturnType<MountSpecProbePort['send']>> }
+    | { readonly kind: 'persona_refused' }
+    | { readonly kind: 'skip' }
+    | { readonly kind: 'stop'; readonly reason: MountSpecProbeStop }
+  /** One GET of `path` as `persona` (`follow`: the broker follows its redirects); the pair is claimed before the send. */
+  const sendAs = async (persona: string, path: string, follow: boolean): Promise<Sent> => {
+    const key = probeKeyOf(persona, path)
+    s.mountProbed.set(key, 'answered') // claimed before the send: a concurrent walk never repeats it
+    s.counter('route_ledger.mount_spec_probe_sends')
+    try {
+      const url = new URL(path, origin).href
+      return { kind: 'response', res: await port.send(persona, { method: 'GET', url, followRedirects: follow }) }
+    } catch (err) {
+      s.mountProbed.delete(key) // no response drawn: the pair stays open for the next round
+      if (port.signal.aborted) return { kind: 'stop', reason: 'aborted' }
+      const refusal = readBrokerRefusalCode(err)
+      if (refusal !== null && refusesOnlyPersona(refusal)) {
+        s.counter(`route_ledger.mount_spec_probe_persona_refused.${refusal}`)
+        s.mountProbed.set(key, 'refused')
+        return { kind: 'persona_refused' }
+      }
+      if (refusal !== null) return { kind: 'stop', reason: refusal }
+      s.counter('route_ledger.mount_spec_probe_send_failed') // transport error: counted, skipped, retried
+      sendFailed = true
+      return { kind: 'skip' }
+    }
+  }
+  /** A drawn, non-refusing answer as `persona`: a complete `2xx` body is read, anything else skips the location. */
+  const answerOf = (
+    persona: string,
+    res: Awaited<ReturnType<MountSpecProbePort['send']>>,
+  ): SpecLocationAnswer => {
+    lead = personas.indexOf(persona)
+    if (statusBucketOf(res.status) !== '2xx') return { kind: 'skip' }
+    const declared = Number(res.headers['content-length'])
+    const captured = readCompleteBrokerBody({
+      body: res.body,
+      bodyTruncated:
+        carriesBrokerCutMark(res.headers) ||
+        (Number.isFinite(declared) && Buffer.byteLength(res.body) < declared),
+    })
+    if (captured.kind === 'truncated') {
+      s.counter('route_ledger.mount_spec_probe_body_truncated')
+      return { kind: 'skip' }
+    }
+    const linkHeader = headerCI(res.headers, 'link')
+    return { kind: 'body', text: captured.text, linkHeader, persona }
+  }
   const askLocation = async (
     path: string,
   ): Promise<
@@ -262,54 +317,36 @@ export async function probeObservedMountSpecs(
   > => {
     if (personas.some(p => s.mountProbed.get(probeKeyOf(p, path)) === 'answered'))
       return { kind: 'skip' }
+    /** The first persona the location redirected (a login wall, or a plain move): it reads the redirect if no one else answers. */
+    let redirectedAs: string | null = null
     for (const persona of [...personas.slice(lead), ...personas.slice(0, lead)]) {
       if (port.signal.aborted) return { kind: 'stop', reason: 'aborted' }
-      const key = probeKeyOf(persona, path)
-      if (s.mountProbed.has(key)) continue // refused earlier this run
-      s.mountProbed.set(key, 'answered') // claimed before the send: a concurrent walk never repeats it
-      s.counter('route_ledger.mount_spec_probe_sends')
-      let res: Awaited<ReturnType<MountSpecProbePort['send']>>
-      try {
-        res = await port.send(persona, {
-          method: 'GET',
-          url: new URL(path, origin).href,
-          followRedirects: true,
-        })
-      } catch (err) {
-        s.mountProbed.delete(key) // no response drawn: the pair stays open for the next round
-        if (port.signal.aborted) return { kind: 'stop', reason: 'aborted' }
-        const refusal = readBrokerRefusalCode(err)
-        if (refusal !== null && refusesOnlyPersona(refusal)) {
-          s.counter(`route_ledger.mount_spec_probe_persona_refused.${refusal}`)
-          s.mountProbed.set(key, 'refused')
-          continue
-        }
-        if (refusal !== null) return { kind: 'stop', reason: refusal }
-        s.counter('route_ledger.mount_spec_probe_send_failed') // transport error: counted, skipped, retried
-        sendFailed = true
-        return { kind: 'skip' }
-      }
+      const prior = s.mountProbed.get(probeKeyOf(persona, path))
+      if (prior === 'redirected') redirectedAs ??= persona
+      if (prior !== undefined) continue // refused or redirected earlier this run
+      const sent = await sendAs(persona, path, false)
+      if (sent.kind === 'persona_refused') continue
+      if (sent.kind !== 'response') return sent
+      const { res } = sent
       if (res.status === 401 || res.status === 403) {
-        s.mountProbed.set(key, 'refused')
+        s.mountProbed.set(probeKeyOf(persona, path), 'refused')
         continue
       }
-      lead = personas.indexOf(persona)
-      if (statusBucketOf(res.status) !== '2xx') return { kind: 'skip' }
-      const declared = Number(res.headers['content-length'])
-      const captured = readCompleteBrokerBody({
-        body: res.body,
-        bodyTruncated:
-          carriesBrokerCutMark(res.headers) ||
-          (Number.isFinite(declared) && Buffer.byteLength(res.body) < declared),
-      })
-      if (captured.kind === 'truncated') {
-        s.counter('route_ledger.mount_spec_probe_body_truncated')
-        return { kind: 'skip' }
+      if (isRedirectStatus(res.status) && headerCI(res.headers, 'location') !== '') {
+        s.counter('route_ledger.mount_spec_probe_redirect_climbs')
+        s.mountProbed.set(probeKeyOf(persona, path), 'redirected')
+        redirectedAs ??= persona
+        continue
       }
-      const linkHeader = headerCI(res.headers, 'link')
-      return { kind: 'body', text: captured.text, linkHeader, persona }
+      return answerOf(persona, res)
     }
-    return { kind: 'skip' } // every persona was refused
+    if (redirectedAs === null) return { kind: 'skip' } // every persona was refused
+    // No persona drew a direct answer: the first redirected one follows the redirect to whatever it serves.
+    if (port.signal.aborted) return { kind: 'stop', reason: 'aborted' }
+    const followed = await sendAs(redirectedAs, path, true)
+    if (followed.kind === 'persona_refused') return { kind: 'skip' }
+    if (followed.kind !== 'response') return followed
+    return answerOf(redirectedAs, followed.res)
   }
   const fetchBody = async (path: string): Promise<MountedSpecFetchOutcome<MountSpecProbeStop>> => {
     const held = settled.get(path)
