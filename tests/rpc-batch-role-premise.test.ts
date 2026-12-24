@@ -27,7 +27,11 @@ const TENANT = 'acme'
 type Who = 'ada' | 'mia'
 const ROLES: Readonly<Record<Who, string>> = { ada: 'admin', mia: 'member' }
 type Variant = 'vulnerable' | 'clean_twin'
-type Call = { readonly id?: unknown; readonly method?: unknown; readonly params?: Record<string, unknown> }
+type Call = {
+  readonly id?: unknown
+  readonly method?: unknown
+  readonly params?: Record<string, unknown>
+}
 
 function rpcApp(variant: Variant) {
   const secretOf = {} as Record<Who, string>
@@ -37,7 +41,8 @@ function rpcApp(variant: Variant) {
     tokens.set(secretOf[who], who)
   }
   const roles = new Map<string, string>(Object.entries(ROLES))
-  const may = (who: Who, method: string) => method !== 'member.setRole' || roles.get(who) === 'admin'
+  const may = (who: Who, method: string) =>
+    method !== 'member.setRole' || roles.get(who) === 'admin'
   const fail = (id: unknown, code: number, message: string) => ({
     jsonrpc: '2.0',
     id: id ?? null,
@@ -51,8 +56,10 @@ function rpcApp(variant: Variant) {
     const results = calls.map(c => {
       const m = String(c.method ?? '')
       const p = c.params ?? {}
-      if (!(variant === 'clean_twin' ? may(who, m) : allowed)) return fail(c.id, -32003, 'forbidden')
-      if (m === 'profile.get') return { jsonrpc: '2.0', id: c.id, result: { id: who, role: roles.get(who) } }
+      if (!(variant === 'clean_twin' ? may(who, m) : allowed))
+        return fail(c.id, -32003, 'forbidden')
+      if (m === 'profile.get')
+        return { jsonrpc: '2.0', id: c.id, result: { id: who, role: roles.get(who) } }
       if (m === 'member.get')
         return { jsonrpc: '2.0', id: c.id, result: { id: p.id, role: roles.get(String(p.id)) } }
       if (m === 'member.setRole') {
@@ -108,7 +115,8 @@ function liveHost(origin: string, secretOf: Record<Who, string>) {
     personas: new Map(personas.map(p => [p.handle, p] as const)),
   }
   const counters = new Map<string, number>()
-  const bump = (name: string, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta)
+  const bump = (name: string, delta = 1) =>
+    void counters.set(name, (counters.get(name) ?? 0) + delta)
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const factLog = new HostFactLog()
   const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
