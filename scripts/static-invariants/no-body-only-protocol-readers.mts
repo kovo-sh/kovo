@@ -73,7 +73,6 @@ const KEPT: readonly Kept[] = [
   },
   kernelDebt('kernel/invariants/crypto-forgery.ts', 'decodeReq'),
   kernelDebt('kernel/invariants/impact-step-binding.ts', 'wireRequest'),
-  kernelDebt('kernel/invariants/oracle-invariants-1.ts', 'isReadOnlyGraphqlRequest'),
   kernelDebt('kernel/invariants/state-witness.ts', 'decodedRequest'),
   kernelDebt('kernel/oracles/family-2.ts', 'decodeReq'),
   kernelDebt('kernel/support/econ-binding.ts', 'transportOf'),

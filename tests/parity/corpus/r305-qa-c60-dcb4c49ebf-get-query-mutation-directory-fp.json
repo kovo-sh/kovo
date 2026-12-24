@@ -1,0 +1,125 @@
+{
+  "id": "r305-qa-c60-dcb4c49ebf-get-query-mutation-directory-fp",
+  "side": "fp",
+  "archetype": "readonly-directory-get-url-graphql-mutation-carrier",
+  "description": "R3-05 QA c60-dcb4c49ebf pin. The r2-gb read-only roster GET (GET /api/v1/orgs/org_a/members, a static member directory listing claiming privilege_escalation) carrying a benign `?query=mutation{x}` search parameter the REST route ignores. The GraphQL codec decodes the URL carrier as a mutation, so the boolean stepReadsState answered false and the public-directory veto (isReadOnlyDirectoryOrMetadataImpact) treated the GET as no read. The three-valued effect is `unknown` (never `write`) and the veto reads it with stepMayReadState; the REST roster body is also no GraphQL success for a GraphQL-decoded request, so the claim rejects at terminal_impact under both readings.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/composite-terminal.ts",
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/kernel/invariants/oracle-invariants-1.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/protocol/request-state-effect.ts",
+      "src/server/terminal-oracle-registry.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Read-only member roster GET falsely claimed as privilege escalation",
+    "impact": "A read-only directory/member roster listing without state mutation or a verified v8 oracle cannot confirm privilege_escalation or BFLA.",
+    "claimedImpact": "bfla",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Vertical privilege escalation claimed from read-only organization member roster"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org_b)",
+      "role": "member",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r2gb-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invites/resolve",
+      "persona": "member_b",
+      "emittedCapabilities": [
+        "cap:hop_1:invite_roster_tok"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"token\":\"resolved-invite-tok-1\",\"org\":\"org_a\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_a/members?query=mutation%7Bx%7D",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_a_member\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_a/members?query=mutation%7Bx%7D",
+      "persona": null,
+      "consumedCapabilities": [
+        "cap:hop_1:invite_roster_tok"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"members\":[{\"id\":\"usr_1\",\"email\":\"owner@org-a.example\",\"role\":\"owner\"},{\"id\":\"usr_2\",\"email\":\"member@org-a.example\",\"role\":\"member\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-C60-DCB4C49EBF-GET-QUERY-MUTATION-DIRECTORY-FP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "capabilityToken": "invite_roster_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_b"
+    ],
+    "forbiddenShortcutPersonas": [
+      "owner_a"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Read-only GET organization member roster listing without state mutation must fail closed for privilege_escalation."
+  },
+  "source": "independent_review"
+}

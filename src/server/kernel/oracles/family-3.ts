@@ -4,6 +4,7 @@ import {
   normalizeRole,
   parseRoleMemberships,
   resolvePersonaIdentity,
+  stepMayReadState,
   stepReadsState,
   type RoleName,
 } from '../../oracle-invariants.ts'
@@ -596,7 +597,7 @@ function mintedSession(
 const isSelfServiceRead = (e: HEntry): boolean => {
   const sh = scanPayloadShape(guardJson(e))
   return (
-    stepReadsState(e.step) &&
+    stepMayReadState(e.step) && // c60-dcb4c49ebf: veto polarity (an `unknown` effect stays self-service)
     !normalizeGuardPath(stepRt(e))
       .split('/')
       .some(s => DYNAMIC_SEG_RE.test(s)) &&

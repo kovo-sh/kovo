@@ -9,6 +9,7 @@
  * envelope or a repeated response JSON key is unobserved, and a repeated request JSON key never canonicalises.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import { TRACE_CORRELATION_REQUEST_HEADERS } from '../../core/http/header-read.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import { isTransportHeaderKey } from '../fact-graph/predicates.ts'
@@ -299,10 +300,25 @@ function queryPlaneIdentity(pathAndQuery: string): string | null {
 }
 
 /**
+ * c60-7b04425a97: the per-request volatile trace headers both parity checks exempt: W3C trace context and the de-facto
+ * request / correlation ids (`TRACE_CORRELATION_REQUEST_HEADERS`), plus the two exact host-volatile `x-kovo-*` names
+ * the broker rotates per send. Never the open `x-kovo-` prefix: a host staging tag (`x-kovo-tenant-tag`,
+ * `x-kovo-run-id`) that differs between the arms names another staged run, so it must match like any other header.
+ */
+// @syntactic-regex: wire-grammar W3C Trace Context Level 1 + host broker trace / verify-nonce field names
+const HOST_VOLATILE_REQUEST_HEADERS: ReadonlySet<string> = new Set([
+  'x-kovo-trace-id',
+  'x-kovo-verify-nonce',
+])
+const isVolatileTraceHeader = (name: string): boolean =>
+  TRACE_CORRELATION_REQUEST_HEADERS.includes(name) || HOST_VOLATILE_REQUEST_HEADERS.has(name)
+
+/**
  * Request-plane parity for the `unauth_write_mint` negative control: both arms must carry the same query parameters and
  * non-transport headers (API key, token, tenant selector, ...), so a 401/403 -> 2xx flip can never be explained by a
- * credential only the probe sent, nor the 401 by a bad credential only the control sent. Host-injected `x-kovo-*`
- * trace headers are excluded. Returns the first differing carrier, or null when the arms are request-plane equivalent.
+ * credential only the probe sent, nor the 401 by a bad credential only the control sent. Only the per-request volatile
+ * trace headers (`isVolatileTraceHeader`) are excluded. Returns the first differing carrier, or null when the arms are
+ * request-plane equivalent.
  */
 export function requestPlaneParityGap(
   control: SignedUrlMintExchange,
@@ -317,7 +333,7 @@ export function requestPlaneParityGap(
   const identityHeaders = (ex: SignedUrlMintExchange): string =>
     Object.entries(ex.requestHeaders ?? {})
       .map(([k, v]): [string, string] => [k.trim().toLowerCase(), String(v).trim()])
-      .filter(([k]) => !isTransportHeaderKey(k) && !k.startsWith('x-kovo-'))
+      .filter(([k]) => !isTransportHeaderKey(k) && !isVolatileTraceHeader(k))
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(p => JSON.stringify(p))
       .join(',')
@@ -327,23 +343,21 @@ export function requestPlaneParityGap(
 /**
  * Request headers exempt from the `unauth_write_mint` raw header parity (c60-9e0b6c170a): the credential carriers
  * `isUnauthenticatedExchange` already screens on both arms, and the derived / volatile transport fields a client or the
- * host rotates per request (`Date`, `Content-Length` (the bodies are already bound), W3C trace context, host-injected
- * `x-kovo-*`). Every OTHER header — `Host`, `Accept*`, `Content-Type`, `User-Agent`, custom app headers — can select a
+ * host rotates per request (`Date`, `Content-Length` (the bodies are already bound), the volatile trace headers
+ * `isVolatileTraceHeader` names). Every OTHER header — `Host`, `Accept*`, `Content-Type`, `User-Agent`, custom app headers — can select a
  * handler, vhost or bot/login gate, so it must match byte-for-byte. (`requestPlaneParityGap`, run first, still binds the
  * non-transport members of this set; this list only keeps them out of the raw-header comparison.)
  */
-// @syntactic-regex: rfc RFC 9110 §11.6.2 Authorization, §11.7.2 Proxy-Authorization, §6.6.1 Date, §8.6 Content-Length; RFC 6265 Cookie; W3C Trace Context
+// @syntactic-regex: rfc RFC 9110 §11.6.2 Authorization, §11.7.2 Proxy-Authorization, §6.6.1 Date, §8.6 Content-Length; RFC 6265 Cookie
 const PARITY_EXEMPT_HEADERS: ReadonlySet<string> = new Set([
   'authorization',
   'proxy-authorization',
   'cookie',
   'date',
   'content-length',
-  'traceparent',
-  'tracestate',
 ])
 const isParityExemptHeader = (name: string): boolean =>
-  PARITY_EXEMPT_HEADERS.has(name) || name.startsWith('x-kovo-')
+  PARITY_EXEMPT_HEADERS.has(name) || isVolatileTraceHeader(name)
 
 /**
  * The first (sorted lower-cased name) non-exempt request header whose raw wire values (every case-variant field,
@@ -397,7 +411,7 @@ export function isUnauthenticatedExchange(exchange: SignedUrlMintExchange): bool
     return false
   }
   for (const [k, v] of Object.entries(exchange.requestHeaders ?? {})) {
-    const lk = k.toLowerCase()
+    const lk = k.trim().toLowerCase() // c60-7b04425a97: a padded wire name is still the credential header
     if (
       (lk === 'authorization' || lk === 'cookie' || lk === 'proxy-authorization') &&
       v.trim().length > 0

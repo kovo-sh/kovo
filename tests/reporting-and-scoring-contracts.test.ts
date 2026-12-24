@@ -256,6 +256,8 @@ describe('boolean-branch false-positive triage', () => {
       arm: overrides.arm ?? 'probe',
       method: overrides.method ?? 'POST',
       route: overrides.route ?? '/api/v1/bags/:cartId/coupons/reapply',
+      // c60-dcb4c49ebf: production steps always carry their recorded target (`HostFactLog.toImpactStep`).
+      pathAndQuery: overrides.route ?? '/api/v1/bags/:cartId/coupons/reapply',
       status: overrides.status ?? 200,
       actor: overrides.actor ?? { handle: 'member_a', role: 'member', tenant: 'store-a', auth: 'cookie', sameSite: 'lax' },
       ...overrides,
@@ -387,7 +389,8 @@ describe('status-diff confirmation guard', () => {
       status: partial.status,
       actor: partial.actor ?? viewer,
       route: partial.route ?? '/api/journals/filter',
-      ...(partial.pathAndQuery !== undefined ? { pathAndQuery: partial.pathAndQuery } : {}),
+      // c60-dcb4c49ebf: production steps always carry their recorded target (`HostFactLog.toImpactStep`).
+      pathAndQuery: partial.pathAndQuery ?? partial.route ?? '/api/journals/filter',
       ...(partial.json !== undefined ? { json: partial.json } : {}),
       ...(partial.body !== undefined ? { body: partial.body } : {}),
       ...(partial.requestJson !== undefined ? { requestJson: partial.requestJson } : {}),

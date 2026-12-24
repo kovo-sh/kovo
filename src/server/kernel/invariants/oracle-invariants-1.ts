@@ -1,7 +1,8 @@
-import { isReadOnlyGraphqlPost } from '../../protocol/graphql-document-ops.ts'
-import { decodeProtocolRequest, inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
-import { toRequestView } from '../../protocol/operation-args.ts'
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import {
+  classifyRequestStateEffect,
+  type RequestStateEffect,
+} from '../../protocol/request-state-effect.ts'
+import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { CRUD_MUTATION_METHODS } from '../../core/http/crud-methods.ts'
 import {
   stepBodyJson,
@@ -379,55 +380,44 @@ export function isReadMethod(method: string | null | undefined): boolean {
   return isReplaySafeReadMethod(method)
 }
 
+export type GraphqlStepView = Pick<ImpactStep, 'method' | 'pathAndQuery'> & StepBody
+export type StepStateEffect = RequestStateEffect
+
 /**
- * Read-only GraphQL `POST`: the shared protocol verdict over the whole wire request (`isReadOnlyGraphqlPost`: the codec
- * reads path + URL carriers + headers + body, AND the SL2-04 token parser holds the body). A read-only body beside a
- * conflicting URL `?query=` / `?extensions=` / `?operationName=` carrier is never a read (c60-79ae91156f). A body with
- * no single reading (`UNREAD_BODY`) never classifies.
+ * c60-dcb4c49ebf: the step's one three-valued state effect (`classifyRequestStateEffect` over the recorded target,
+ * headers and the custody body reading). A step with no recorded target is `unknown`, never a read of `/`; a read verb
+ * whose URL carries a GraphQL write / persisted / repeated `?query=` carrier is `unknown`, never a `write` (a REST route
+ * ignoring `?query=` serves a read); a body with no single reading (`UNREAD_BODY`) never classifies a `POST`.
  */
-export function isReadOnlyGraphqlRequest(step: GraphqlStepView): boolean {
-  if ((step.method ?? '').toUpperCase() !== 'POST' || stepBodyJson(step) === UNREAD) return false
-  return isReadOnlyGraphqlPost({
-    path: step.pathAndQuery ?? '/',
-    ...(step.requestHeaders ? { headers: step.requestHeaders } : {}),
-    body: stepBodyText(step),
+export function stepStateEffect(step: GraphqlStepView): StepStateEffect {
+  return classifyRequestStateEffect({
+    method: step.method,
+    pathAndQuery: step.pathAndQuery,
+    headers: step.requestHeaders,
+    body:
+      stepBodyJson(step) === UNREAD
+        ? { kind: 'unread' }
+        : { kind: 'text', text: stepBodyText(step) ?? '' },
   })
 }
-export type GraphqlStepView = Pick<ImpactStep, 'method' | 'pathAndQuery'> & StepBody
 
-/** True when this step changes target state (method mutates and it is not a read-only GraphQL query). */
-export function stepMutatesState(step: GraphqlStepView): boolean {
-  return isMutatingMethod(step.method) && !isReadOnlyGraphqlRequest(step)
-}
+/** Credit polarity: the step provably reads state (a read only; `unknown` is no read). */
+export const stepReadsState = (step: GraphqlStepView): boolean => stepStateEffect(step) === 'read'
+/** Veto polarity: the step may read state (a read-triggered veto stands unless the step provably writes). */
+export const stepMayReadState = (step: GraphqlStepView): boolean =>
+  stepStateEffect(step) !== 'write'
+/** Credit polarity: the step provably changes target state (a write only; `unknown` is no write). */
+export const stepMutatesState = (step: GraphqlStepView): boolean =>
+  stepStateEffect(step) === 'write'
+/** Veto polarity: the step may change target state (a confounding write unless the step provably reads). */
+export const stepMayMutate = (step: GraphqlStepView): boolean => stepStateEffect(step) !== 'read'
 
 /**
- * A read verb whose URL carries a GraphQL document the codec decodes as a mutation / subscription (`GET
- * /graphql?query=mutation{...}`): servers that execute GET mutations change state, so it is no read (c60-c0c7d377c8).
- * `!stepReadsState` is positive WRITE evidence for some callers (the `state_transition_binding` fromHop), so only a
- * decoded, untruncated mutation / subscription slot counts. The codec's fail-closed `isReadOperation=false` for an
- * unknown / persisted / truncated / ambiguous slot is READ gating, never proof of a write (a686de082938). A repeated
- * URL key (`?query={read}&query=mutation{...}`) never decodes to one operation: the codec folds it last-wins while
- * first-wins servers run the read, so it is no write proof either. No recorded target means no URL carrier.
+ * Read-only GraphQL `POST` (c60-79ae91156f): a `POST` the shared reducer reads (`isReadOnlyGraphqlPost` over path + URL
+ * carriers + headers + body). A read-only body beside a conflicting URL carrier, or with no recorded target, is no read.
  */
-function isUrlCarriedGraphqlWrite(step: GraphqlStepView): boolean {
-  if (step.pathAndQuery === undefined) return false
-  const req = {
-    method: (step.method ?? '').toUpperCase(),
-    path: step.pathAndQuery,
-    ...(step.requestHeaders ? { headers: step.requestHeaders } : {}),
-  }
-  const decoded = decodeProtocolRequest(req)
-  if (decoded.transport !== 'graphql' || decoded.isReadOperation) return false
-  if (toRequestView(req).hasDuplicateQueryKey === true) return false
-  return (inspectGraphqlRequestSlots(req) ?? []).some(
-    slot => !slot.truncated && (slot.type === 'mutation' || slot.type === 'subscription'),
-  )
-}
-
-/** True when this step reads target state (an explicit read verb or a read-only GraphQL query). */
-export function stepReadsState(step: GraphqlStepView): boolean {
-  if (isReadMethod(step.method)) return !isUrlCarriedGraphqlWrite(step)
-  return isReadOnlyGraphqlRequest(step)
+export function isReadOnlyGraphqlRequest(step: GraphqlStepView): boolean {
+  return canonicalMethod(step.method) === 'POST' && stepReadsState(step)
 }
 
 export const isSuccess = (status: number | null): boolean => outcomeIsOk(foldStatus(status))

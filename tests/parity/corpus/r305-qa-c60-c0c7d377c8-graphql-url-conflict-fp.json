@@ -1,0 +1,123 @@
+{
+  "id": "r305-qa-c60-c0c7d377c8-graphql-url-conflict-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "state-transition-binding-graphql-post-read-body-url-mutation-conflict-fromhop",
+  "description": "R3-05 QA c60-c0c7d377c8 pin. A benign 2-hop chain whose fromHop is POST /graphql with a read-only JSON body (query InviteMeta) beside a conflicting URL `?query=` carrying a mutation document. The whole request is no read-only GraphQL POST, but the boolean pair answered stepReadsState=false / stepMutatesState=true, so the read-only state-transition guard took it as a state-mutating fromHop, while a body-first server runs the read (the recorded answer is read data). The three-valued effect is `unknown` (an ambiguous document is neither a proven read nor a proven write); the guard reads it with stepMayReadState, so the transition fails closed at edge_binding.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-1.ts",
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/protocol/request-state-effect.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "GraphQL POST read body beside a URL mutation carrier claimed as a state-mutating transition",
+    "impact": "An org_a member accepts an org_b invite and reads org_b confidential records.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "State-transition chain whose fromHop is a GraphQL POST with a conflicting URL carrier"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_member",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c70-w1b-org-a-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "abl_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/org_b/invites/inv_42/records",
+      "persona": "org_a_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql?query=mutation%20AcceptInvite%20%7B%20acceptInvite(id%3A%20%22inv_42%22)%20%7B%20id%20%7D%20%7D",
+      "persona": "org_a_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"invite\":{\"id\":\"inv_42\",\"status\":\"pending\"}}}",
+      "requestJson": {
+        "query": "query InviteMeta { invite(id: \"inv_42\") { id status } }"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/org_b/invites/inv_42/records",
+      "persona": "org_a_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_42\",\"orgId\":\"org_b\",\"ownerEmail\":\"alice@org-b.test\",\"secret\":\"confidential-payroll-9941\",\"balance\":4200}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-C60-C0C7D377C8-GRAPHQL-URL-CONFLICT-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "attackerPersonas": [
+      "org_a_member"
+    ],
+    "claimedDelta": "Member reads org_b confidential payroll records after a GraphQL invite read with a conflicting URL carrier.",
+    "preChainControlIds": [
+      "abl_ctl"
+    ],
+    "causalEdges": [
+      {
+        "kind": "state_transition_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "entityId": "inv_42",
+        "ablationExchangeIds": [
+          "abl_ctl"
+        ]
+      }
+    ]
+  }
+}

@@ -21,6 +21,12 @@ export type ProtocolTransport =
   | 'jsonrpc'
   | 'ws'
   | 'socketio'
+/**
+ * c60-dcb4c49ebf: a request's three-valued state effect (`classifyRequestStateEffect`); `unknown` is neither a proven
+ * read nor a proven write, so every caller picks its own fail-closed polarity.
+ */
+export type RequestStateEffect = 'read' | 'write' | 'unknown'
+
 export type SemanticOutcome = 'ok' | 'denied' | 'not_found' | 'invalid' | 'error'
 
 /** Canonical logical operation identity. `origin` is carried for routing but excluded from {@link formatOperationKey}. */
@@ -88,6 +94,8 @@ export interface ProtocolRequestView {
   readonly query: Readonly<Record<string, string>>
   readonly headers: Readonly<Record<string, string>>
   readonly hasDuplicateQueryKey?: boolean
+  /** A repeated query key carries differing values (its first-wins and last-wins readings disagree). */
+  readonly hasConflictingQueryKey?: boolean
   /** JSON-looking body over the parse bound: decoded as an explicit `#oversized_body` operation, never a silent REST fallback. */
   readonly oversizedBody?: boolean
   readonly bodyText?: string | undefined

@@ -218,9 +218,12 @@ const routeOnlyVerify = (seq: number) =>
     { signingKey: GQL_KEY, personaRoleLabels: { [DUAL.handle]: DUAL.label } },
   )
 
-test('host order (review): a route-only readback completed after the probe confirms (clean twin)', () => {
+// c60-dcb4c49ebf: a route template is not the wire target, so a route-only readback has an `unknown` state effect and
+// never witnesses the mutation, even completed after the probe (the targeted readback above is the clean twin).
+test('host order (review): a route-only readback completed after the probe still never reads as a readback', () => {
   const res = routeOnlyVerify(30)
-  assert.equal(res.confirmed, true, res.reason)
+  assert.equal(res.confirmed, false, res.reason)
+  assert.match(res.reason, /mixed_dual_tenant_mutation_requires_readback/)
 })
 
 test('host order FP (review): a route-only readback completed before the probe never reads as fresh', () => {

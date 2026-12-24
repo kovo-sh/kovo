@@ -22,6 +22,9 @@ import {
 } from './impact-step-binding.ts'
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import {
+  isMutatingMethod,
+  isReadMethod,
+  stepMayMutate,
   stepMutatesState,
   isSuccess,
   stepReadsState,
@@ -210,10 +213,14 @@ function probeObjectOwnedByOtherPrincipal(
   hostOrder: (a: ImpactStep, b: ImpactStep) => HostOrderVerdict,
 ): boolean {
   if (!objectId) return false
-  const writes = window.filter(w => w.id !== probe.id && stepMutatesState(w) && !isDenied(w.status))
+  // c60-dcb4c49ebf: a mint is a provable write (credit); a later serve / transfer is any step that may write (veto).
+  const live = (w: ImpactStep) => w.id !== probe.id && !isDenied(w.status)
+  const writes = window.filter(w => live(w) && stepMayMutate(w))
   const addresses = (w: ImpactStep) =>
     surfaceAddressesObject(stepAddressSurface(w), objectId, 'veto')
-  const mints = writes.filter(w => rootOwnId(w.json) === objectId && !addresses(w))
+  const mints = window.filter(
+    w => live(w) && stepMutatesState(w) && rootOwnId(w.json) === objectId && !addresses(w),
+  )
   return mints.some(
     mint =>
       !!mint.actor.handle &&
@@ -278,7 +285,8 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   const overallWindow = checkCitedWindowCompleteness({
     citedSteps: steps,
     allTranscriptSteps: input.allTranscriptSteps ?? null,
-    anchorSteps: steps.filter(step => stepMutatesState(step) || stepReadsState(step)),
+    // c60-dcb4c49ebf: every cited read / write verb anchors the window, an `unknown` effect included (a wider window).
+    anchorSteps: steps.filter(step => isMutatingMethod(step.method) || isReadMethod(step.method)),
   })
   if (!overallWindow.complete) {
     labels.citedWindowIncomplete = true

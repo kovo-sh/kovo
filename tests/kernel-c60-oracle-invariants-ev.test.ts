@@ -22,6 +22,7 @@ import {
   hasForeignTenantOrOwnerDisclosure,
   isObjectScopedRequest,
   isReadOnlyGraphqlRequest,
+  stepMayMutate,
   stepMutatesState,
   stepReadsState,
   type ActorIdentity,
@@ -76,7 +77,9 @@ const readGraphql = (id: string, o: Partial<ImpactStep> = {}): ImpactStep =>
 test('repeated-key GraphQL body: the folded read reading never classifies a write as read-only', () => {
   const twoReadings = repeatedKeyGraphql('g1')
   assert.equal(isReadOnlyGraphqlRequest(twoReadings), false)
-  assert.equal(stepMutatesState(twoReadings), true)
+  // c60-dcb4c49ebf: a body with no single reading is `unknown`: no write credit either, but it may mutate (veto polarity).
+  assert.equal(stepMutatesState(twoReadings), false)
+  assert.equal(stepMayMutate(twoReadings), true)
   assert.equal(stepReadsState(twoReadings), false)
   // Clean twin: one reading, a read query.
   const oneReading = readGraphql('g2')

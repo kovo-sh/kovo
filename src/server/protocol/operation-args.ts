@@ -55,20 +55,25 @@ export function lowerHeaders(
 }
 
 export function toRequestView(req: ProtocolRequestInput): ProtocolRequestView {
-  const rawPath =
-    (typeof req.path === 'string' ? req.path : '/').replace(ABSOLUTE_URL_PREFIX_RE, '') || '/'
+  const hasTarget = typeof req.path === 'string'
+  const rawPath = (hasTarget ? req.path : '/').replace(ABSOLUTE_URL_PREFIX_RE, '') || '/'
   const qIdx = rawPath.indexOf('?'),
     query = new Map<string, string>()
-  let dup = false
+  // c60-7b04425a97: a body-carrying request with no recorded target has an unseen URL query plane (a `?query=` /
+  // `?extensions=` carrier may ride beside the body), so its query plane has no single reading: fail closed like a
+  // repeated query key instead of reading the target as a bare `/`.
+  let dup = !hasTarget && req.body !== undefined && req.body !== null && req.body !== ''
+  let conflicting = false
   if (qIdx >= 0) {
     for (const [k, v] of new URLSearchParams(rawPath.slice(qIdx + 1).split('#')[0])) {
       if (query.has(k)) dup = true
+      if (query.has(k) && query.get(k) !== v) conflicting = true
       query.set(k, v)
     }
   }
   for (const [k, v] of Object.entries(req.query ?? {})) {
     if (typeof v !== 'string') continue
-    if (query.has(k) && query.get(k) !== v) dup = true
+    if (query.has(k) && query.get(k) !== v) dup = conflicting = true
     query.set(k, v)
   }
   const bodyText = typeof req.body === 'string' ? req.body : undefined
@@ -83,6 +88,7 @@ export function toRequestView(req: ProtocolRequestInput): ProtocolRequestView {
     query: Object.fromEntries(query),
     headers: lowerHeaders(req.headers),
     ...(dup ? { hasDuplicateQueryKey: true } : {}),
+    ...(conflicting ? { hasConflictingQueryKey: true } : {}),
     ...(bodyJson === undefined && isOversizedJsonText(bodyText) ? { oversizedBody: true } : {}),
     ...(bodyText !== undefined ? { bodyText } : {}),
     ...(bodyJson !== undefined ? { bodyJson } : {}),
