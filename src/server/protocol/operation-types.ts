@@ -94,8 +94,11 @@ export interface ProtocolRequestView {
   readonly query: Readonly<Record<string, string>>
   readonly headers: Readonly<Record<string, string>>
   readonly hasDuplicateQueryKey?: boolean
-  /** A repeated query key carries differing values (its first-wins and last-wins readings disagree). */
-  readonly hasConflictingQueryKey?: boolean
+  /**
+   * Repeated query keys whose copies carry differing values (first-wins and last-wins readings disagree), each mapped to
+   * every copy in wire order; never empty. `query` keeps only the last-wins fold, so a codec judges each copy here.
+   */
+  readonly conflictingQueryCopies?: Readonly<Record<string, readonly string[]>>
   /** JSON-looking body over the parse bound: decoded as an explicit `#oversized_body` operation, never a silent REST fallback. */
   readonly oversizedBody?: boolean
   readonly bodyText?: string | undefined
