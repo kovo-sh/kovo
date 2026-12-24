@@ -82,7 +82,10 @@ describe('deleteHeld: the one predicate (unit)', () => {
     requestHeaders: { accept: 'application/json', cookie: `sid=${who}` },
     ...wire(status, body),
   })
-  function round(later: readonly Raw[]): { p: FactEvidenceProjection; readback: CustodyArm } {
+  function round(
+    later: readonly Raw[],
+    gone: Raw = get('owner', 404, NOT_FOUND),
+  ): { p: FactEvidenceProjection; readback: CustodyArm } {
     const raws = [
       { tag: 'before', raw: get('owner', 200, { id: '42' }) },
       {
@@ -94,7 +97,7 @@ describe('deleteHeld: the one predicate (unit)', () => {
           ...wire(200, { ok: true }),
         },
       },
-      { tag: 'readback', raw: get('owner', 404, NOT_FOUND) },
+      { tag: 'readback', raw: gone },
       ...later.map(raw => ({ tag: 'later', raw })),
     ]
     const facts = buildEvidenceFactGraph({ exchanges: ordered(ORIGIN, raws) }).exchanges
@@ -151,8 +154,13 @@ describe('deleteHeld: the one predicate (unit)', () => {
   const goneList = { items: [], page: 1 }
   const listedAgain = { items: [{ id: '42' }], page: 1 }
   const readsGone = (f: FactExchange): boolean => f.responseBody === JSON.stringify(goneList)
-  const heldUnder = (later: readonly Raw[], stillGone = readsGone): boolean => {
-    const { p, readback } = round(later)
+  // recall-de00face97: the polarity rides only on a credit that is itself a whole `2xx` gone read (the emptied list).
+  const heldUnder = (
+    later: readonly Raw[],
+    stillGone = readsGone,
+    gone: Raw = get('owner', 200, goneList),
+  ): boolean => {
+    const { p, readback } = round(later, gone)
     return deleteHeld(p, readback, readback, { kind: 'whole_ok_gone', stillGone })
   }
   test('whole_ok_gone: a repeated whole 200 owner read the caller reads gone holds; a reappearing object does not', () => {
@@ -162,6 +170,18 @@ describe('deleteHeld: the one predicate (unit)', () => {
     assert.equal(heldUnder([get('owner', 200, goneList), get('owner', 200, { id: '42' })]), false)
     // The wire-only default never credits a served read.
     assert.equal(held([get('owner', 200, goneList)]), false)
+  })
+  test('recall-de00face97: a wire 404 / 410 credit stays wire-only under a whole_ok_gone polarity', () => {
+    const always = () => true
+    for (const gone of [get('owner', 404, NOT_FOUND), get('owner', 410, { error: 'gone' })]) {
+      assert.equal(heldUnder([], always, gone), true)
+      assert.equal(heldUnder([get('owner', 404, NOT_FOUND)], always, gone), true)
+      assert.equal(heldUnder([get('owner', 200, goneList)], always, gone), false)
+      assert.equal(
+        heldUnder([get('owner', 200, { id: '42', title: 'untitled' })], always, gone),
+        false,
+      )
+    }
   })
   test('whole_ok_gone fails closed on a 207, a denial, a truncated body even when the caller check passes', () => {
     const always = () => true

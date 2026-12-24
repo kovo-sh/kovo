@@ -7,12 +7,14 @@ import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { transcriptDeleteHeld } from '../support/delete-held.ts'
 import {
+  dataPayloadContainsCanary,
   dataPayloadMayContainCanary,
   emptyEvidence,
   hasEmptyReqBody,
   anonStateRefusal,
   anyPublicVeto,
   isValidBaselineObjectId,
+  rawResponseContainsCanary,
   stripErrorSubtrees,
   targetsExactObject,
 } from './tenancy-secondary-fk.ts'
@@ -399,17 +401,29 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
   // R3-05 (`c60-df78002554`): a gone first post-probe owner read credits nothing a later one contradicts (`deleteHeld`;
   // judged last, veto-only, so every earlier settled reject keeps its code).
   // recall-66fc7a5ad3: a later whole `2xx` owner read holds it only as the same owner's readback of the anchor that
-  // still reads the victim canary deleted (a reappearing canary fails it).
+  // still reads the victim canary deleted (a reappearing canary fails it). `deleteHeld` hands it over only when the
+  // credit is itself a whole `2xx` (recall-de00face97: a `404` / `410` credit stays wire-only).
+  // recall-de00face97: nor does a later read that names the victim record a credit without it (a listing that serves
+  // the row again with its canary edited), or carries the canary on its response header plane.
+  const namesVictim = (x: TenancyCanaryExchange, f: FactExchange): boolean =>
+    dataPayloadContainsCanary(x, f, victimId) || rawResponseContainsCanary(x, victimId)
+  const headerCanary = (f: FactExchange): boolean =>
+    Object.entries(f.responseHeaders).some(([k, v]) => `${k}:${v}`.includes(input.victimCanary))
   const stillGone = (later: FactExchange): boolean => {
     const ex = pending.find(x => graph.exchangesById.get(oracleFactId(x)) === later)
+    const after = input.afterReadExchange
     return (
       ex !== undefined &&
+      after !== undefined &&
+      deletedReadback !== null &&
       !isAnonExchange(ex) &&
       normStr(ex.actorTenant) === victimTenant &&
       normStr(ex.actorPersona) === normStr(anchor.actorPersona) &&
       !isStaleGenerationEvidence(ex) &&
       isReadbackOfAnchor(anchor, ex, anchorFact, later) &&
-      victimCanaryDeleted(ex, anchorFact, later, input.victimCanary)
+      victimCanaryDeleted(ex, anchorFact, later, input.victimCanary) &&
+      !headerCanary(later) &&
+      (namesVictim(after, deletedReadback) || !namesVictim(ex, later))
     )
   }
   const polarity = { kind: 'whole_ok_gone', stillGone } as const
