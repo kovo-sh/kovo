@@ -3,9 +3,9 @@
  * owner canary (no seed mint, no adopted baseline) cannot reach the legacy tenancy kernel, but a served write that
  * flips a small-domain field of an entity another principal created is still a causal claim: this module settles it
  * through `armCausalTenancyDelta` -> `evaluateCausalProofWithKis` (the untouched pure causal kernel), BEFORE the
- * settlement's `missing_host_victim_canary` exit. A round with an HTTP `victimSetup` that minted a `mutationCanary` which
- * never bound keeps the legacy canary diagnostics (that round is the canary-write lane: its own binding gap is the
- * actionable fault), as does an owner `victimCanary` whose setup the app refused (non-2xx); one minted into a served
+ * settlement's `missing_host_victim_canary` exit. A round with an HTTP `victimSetup` whose probe carried a
+ * `mutationCanary` keeps the legacy canary diagnostics (that round is the canary-write lane: its own binding gap is the
+ * actionable fault; a mint the probe never sent claims no canary write in either mode), as does an owner `victimCanary` whose setup the app refused (non-2xx); one minted into a served
  * setup alone (PULSE4: a state-transition probe carries no attacker mint) still settles here on that setup anchor. The host only cites recorded exchanges:
  *  - the probe is the script's ONE `role: 'probe'` exchange; the owner's create is the UNIQUE pre-probe non-read the
  *    script tagged `role: 'victimSetup'` (several: `unarmed`). With none, a pre-seeded entity anchors on the owner's
@@ -66,6 +66,7 @@ import { evidenceFactLog } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import { carriesMutationCanary } from './support/prove-exchange-custody-leaves.ts'
 import { selectOwnerReadbacks } from './support/settlement-probe.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { plantedWriteAnchorOf } from './prove-transition-target-derivation.ts'
@@ -101,16 +102,11 @@ export async function settleCanarylessCausalWrite(
   )
   const unarmed = (reason: string): CanarylessWriteSettlement =>
     unarmedSettlement(core, state, probe, pathTemplate, reason)
-  // PULSE4: an unbound `mutationCanary` is the canary-write lane's own claim (its binding gap is the actionable fault),
-  // and so is an owner `victimCanary` whose setup the app refused (non-2xx: the legacy `setup_rejected_non2xx`); an
+  // PULSE4: a `mutationCanary` the probe carried is the canary-write lane's own claim (its binding gap is the actionable
+  // fault); one the probe never sent claims no canary write, whatever the mode. So is an owner `victimCanary` whose setup the app refused (non-2xx: the legacy `setup_rejected_non2xx`); an
   // owner `victimCanary` minted into a served HTTP `victimSetup` alone is still a canary-less causal claim on it.
-  // A bodiless delete carries no mutationCanary: one its probe never sent claims no canary write, so a bracketed delete
-  // still reaches the DB row-diff plane (no bracket: the legacy diagnostics stand, `deleteSeedPairLine`).
-  const mutationMints = state.canaries.filter(c => c.kind === 'mutationCanary')
-  const probeCarriedMint = mutationMints.some(c => probe.usedHandles.includes(c.handle))
-  const canaryWrite = mode === 'delete' ? probeCarriedMint : mutationMints.length > 0
+  const canaryWrite = carriesMutationCanary(state.canaries, probe.usedHandles)
   const refusedSetup = minted && setups.some(e => !isHttp2xx(e.status))
-  const unusedDeleteMint = mode === 'delete' && mutationMints.length > 0 && !probeCarriedMint
   // DJ-DBDIFF: a probe the host bracketed with lab DB row snapshots settles on the kernel's DB row-diff plane where no
   // HTTP owner anchor (a blind write) or no owner readback exists (`not_applicable`: no bracket, the exit stands).
   // Judged at most ONCE per round (DJ-DBOP G3b): the peer's own-row run is sent once, every later exit relays it.
@@ -118,18 +114,19 @@ export async function settleCanarylessCausalWrite(
   const dbRowDiff = () =>
     (judged ??= settleBracketedDbRowDiff(core, state, probe, pathTemplate, mode))
   if ((canaryWrite || refusedSetup) && setups.length > 0) return NOT_APPLICABLE
-  if (unusedDeleteMint && setups.length > 0) return (await dbRowDiff()) ?? NOT_APPLICABLE
-  if (setups.length > 1) return unarmed('victim_setup_ambiguous')
+  // S2-R7: the DB plane cites its own row custody, not the HTTP setup, so a named setup miss never shadows a bracket.
+  const setupMiss = async (reason: string) => (await dbRowDiff()) ?? unarmed(reason)
+  if (setups.length > 1) return setupMiss('victim_setup_ambiguous')
   const [setup] = setups
   const seeded =
     setup === undefined
       ? seededAnchorOf(core, state, probe, minted)
       : { anchor: setup, planted: false }
   if (seeded === null) return (await dbRowDiff()) ?? NOT_APPLICABLE
-  if (typeof seeded === 'string') return unarmed(seeded)
+  if (typeof seeded === 'string') return setupMiss(seeded)
   const { anchor: create, planted } = seeded
   const owner = toAuthenticatedPersona(create.actorPersona)
-  if (owner === null) return unarmed('victim_setup_unauthenticated')
+  if (owner === null) return setupMiss('victim_setup_unauthenticated')
   // F2c P0-B: a planted map-key probe with no citable pre-anchor key control can only miss causally; its DB row diff
   // settles FIRST, before any live arm below (anon replay, broker readback) lands inside the bracket window (s0, s3).
   if (planted && bodyKeyControlUncitable(core, state, create, probe)) {

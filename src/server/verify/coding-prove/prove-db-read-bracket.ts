@@ -573,6 +573,7 @@ export async function replayBracketedDbRowRead(
     resolvedHeaders: headers,
     resolvedBody: body,
     resolvedWireBody: undefined,
+    usedHandles: new Set(probe.usedHandles),
   }
   // Nothing is re-sent unless the probe addresses exactly one located row of another principal (the bracket's own bar)
   // among the rows whose canary the served probe disclosed (the kernel judges the replay's response for that canary):

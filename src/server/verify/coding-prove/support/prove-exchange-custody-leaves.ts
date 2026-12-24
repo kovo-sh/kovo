@@ -56,6 +56,18 @@ export interface ProveCanaryMint {
 }
 
 /**
+ * The canary-write lane's one premise, in every mutating mode: a minted `mutationCanary` whose handle the probe's
+ * request carries (`usedHandles`). A mint the probe never sent claims no canary write.
+ */
+export const carriesMutationCanary = (
+  canaries: readonly ProveCanaryMint[],
+  usedHandles: Iterable<string>,
+): boolean => {
+  const used = new Set(usedHandles)
+  return canaries.some(c => c.kind === 'mutationCanary' && used.has(c.handle))
+}
+
+/**
  * Provisionally bind owner canaries to authenticated non-probe senders whose exchange the target accepted (2xx): a
  * rejected setup write never owns a mint. Mutation mints wait for settlement's selected cross-tenant probe, so an
  * earlier setup send cannot claim them.

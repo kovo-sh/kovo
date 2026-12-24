@@ -711,6 +711,7 @@ describe('DJ-BHW S3 DB row-diff bracket targeting (kernel probeAddressSlot parit
       resolvedHeaders: ex.requestHeaders,
       resolvedBody: ex.requestBody,
       resolvedWireBody: undefined,
+      usedHandles: new Set(),
     }
   }
 
