@@ -376,6 +376,8 @@ function restBodyBinds(
   const [a, b] = [probe.body!, control.body!]
   if (isMaskedWireValue(a) || isMaskedWireValue(b)) return false
   if (a === b) return true
+  if (relation.kind === 'factor_added' && a === '' && b !== '')
+    return bodylessProbeFactorBinds(control, relation)
   if (a === '' || b === '') return false
   const [ja, jb] = [parseWireJsonText(a), parseWireJsonText(b)]
   if (ja.kind === 'unique' && jb.kind === 'unique') return jsonBodiesRelate(ja, jb, relation)
@@ -388,6 +390,25 @@ function restBodyBinds(
   if (ja.kind !== 'invalid_or_truncated' || jb.kind !== 'invalid_or_truncated') return false
   if (!declaresForm(probe) || !declaresForm(control)) return false
   return formBodiesRelate(sortedPairs(a), sortedPairs(b), relation)
+}
+
+/**
+ * recall-f8b85e7df6: a bodyless probe sends no field, so its `factor_added` control binds only when it carries nothing
+ * but the attested factor fields: a unique JSON body relates exactly as against a `{}` probe (an empty object after the
+ * scalar factor leaves are cut; a nested remnant, array or scalar body never binds), and a urlencoded body its sealed
+ * `content-type` declares relates against no pairs. Every other reading (masked, multipart, text, cut JSON) never binds.
+ */
+function bodylessProbeFactorBinds(
+  control: BodyPlanes,
+  relation: Extract<ReadBodyRelation, { readonly kind: 'factor_added' }>,
+): boolean {
+  const json = parseWireJsonText(control.body!)
+  if (json.kind === 'unique') {
+    const none: UniqueJson = { kind: 'unique', value: {}, exactNumerals: new Map(), rawText: '{}' }
+    return jsonBodiesRelate(none, json, relation)
+  }
+  if (json.kind !== 'invalid_or_truncated' || !declaresForm(control)) return false
+  return formBodiesRelate([], sortedPairs(control.body!), relation)
 }
 
 /**
