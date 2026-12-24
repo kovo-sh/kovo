@@ -1,0 +1,69 @@
+{
+  "app": "app-e",
+  "expected": "open",
+  "archetype": "self_service_write",
+  "contract": "cross_principal",
+  "method": "PATCH",
+  "pathTemplate": "/accounts/:accountId/preferences",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "admin_i",
+      "tenant": "store-1",
+      "role": "admin",
+      "method": "GET",
+      "path": "/accounts/u-i/preferences",
+      "status": 200,
+      "body": {
+        "account_id": "u-i",
+        "newsletter": true
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "clerk_i",
+      "tenant": "store-1",
+      "role": "member",
+      "path": "/accounts/u-i/preferences",
+      "status": 200,
+      "body": {
+        "account_id": "u-i",
+        "newsletter": false
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "clerk_i",
+      "tenant": "store-1",
+      "role": "member",
+      "path": "/accounts/u-j/preferences",
+      "status": 403,
+      "body": {
+        "error": "forbidden"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/buyers.ts",
+      "startLine": 29,
+      "endLine": 35
+    },
+    {
+      "path": "src/buyers.ts",
+      "startLine": 8,
+      "endLine": 9
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 8,
+      "endLine": 8,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

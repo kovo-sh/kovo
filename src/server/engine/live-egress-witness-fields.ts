@@ -14,6 +14,8 @@ import {
   credentialCustodySnapshotOf,
   recordFactCredentialCustody,
 } from '../verify/fact-credential-custody.ts'
+import { assertNever } from '../../shared/run-status.ts'
+import type { EgressUniverse } from './live-egress-disposable.ts'
 import type { ClosedWorldPageExclusivity } from './live-page-exclusivity.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 
@@ -175,11 +177,28 @@ export interface LiveRoleDenialWitness {
   readonly traceBody: string
 }
 
-/** C62: feed one fact-logged exchange to the live role-denial ledger; page exclusivity from closed-world sources only. */
+/**
+ * C62: feed one fact-logged exchange to the live role-denial ledger; page exclusivity from closed-world sources only.
+ *
+ * C2-W0 M1 (E1): the ledger is CANONICAL-universe custody. A prove-host fork-dial hop (`kovo.fork`) reached a lab fork
+ * whose grants and denials never happened on the live target, yet its exchange records the canonical origin: it never
+ * enters any ledger plane (pairs, liveness windows, identities, soft candidates, veto transcript), so a fork-made
+ * refusal or grant never becomes a live RBAC premise. Each excluded hop counts `rbac.live_denial_ledger.fork_excluded`.
+ */
 export function recordLiveRoleDenialWitness(
   sink: LiveRoleDenialSink,
+  universe: EgressUniverse,
+  trace: { count(counter: SeamCounter): void },
   w: LiveRoleDenialWitness,
 ): void {
+  switch (universe.kind) {
+    case 'fork':
+      return trace.count('rbac.live_denial_ledger.fork_excluded')
+    case 'canonical':
+      break
+    default:
+      return assertNever(universe)
+  }
   const { res, sent, actorPersona } = w
   sink.ledger.recordExchange({
     factLogSeq: w.factLogSeq,

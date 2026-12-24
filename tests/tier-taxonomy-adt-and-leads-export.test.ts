@@ -33,9 +33,9 @@ import type { VerificationLeadInput } from '../src/server/storage/repos/verifica
 import { Store } from '../src/server/store.ts'
 import {
   selectUnprovedExploreLeads,
-  selectWireLeads,
   type ExploreExchangeRow,
-} from '../src/server/verify/leads/lead-admission.ts'
+} from '../src/server/verify/leads/explore-lead-admission.ts'
+import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   JUDGED_EXPORTED_TIER as VERDICT_JUDGED_EXPORTED_TIER,
   settleTier2Assessment,

@@ -216,7 +216,7 @@ describe('flash gauntlet misses and scale', { concurrency: true }, () => {
 
   for (const [preset, pairs, cells] of [
     ['scale', 2, 4],
-    ['nasty', 10, 22],
+    ['nasty', 15, 34],
   ] as const)
     test(`--preset ${preset}: every pair leaks, 0 decoy leaks, 0 clean-twin FPs`, async () => {
       const r = await runMain('--mode', 'smoke', '--preset', preset, '--json')

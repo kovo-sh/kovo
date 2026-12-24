@@ -15,6 +15,7 @@ import {
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
+  LAB_PHYSICAL_SENSOR_KINDS,
   LabPhysicalSensorJournal,
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
@@ -60,7 +61,7 @@ test('digest-only envelope: sign -> JSON round trip -> host_signed read is byte-
   const secret = 's'.repeat(40)
   const digest = sensors.watchSecret(secret)
   sensors.record(webhook(1), bytes(`{"leak":"${secret}","note":"body-text-marker"}`))
-  const signed = sensors.seal(KEY)
+  const signed = sensors.seal('webhook_delivery', KEY)
   const wire = JSON.stringify(signed)
   assert.ok(!wire.includes(secret), 'raw secret never enters a signed envelope')
   assert.ok(!wire.includes('body-text-marker'), 'raw body text never enters a signed envelope')
@@ -131,22 +132,23 @@ test('all four closed forward variants seal and read; malformed / unknown / atim
     },
     { kind: 'absent' },
   )
-  const read = readSensorFactEnvelope(sensors.seal(KEY), clock.orderEpochId, {
-    kind: 'host_signed',
-    signingKey: KEY,
-  })
-  assert.equal(read.kind, 'admitted')
-  assert.deepEqual(read.kind === 'admitted' && read.envelope.records.map(r => r.kind), [
-    'vfs_access',
-    'vfs_access',
-    'db_wire_ast',
-    'net_sinkhole',
-    'host_exec_observer',
-  ])
-  for (const r of read.kind === 'admitted' ? read.envelope.records : [])
-    assert.equal(r.orderEpochId, clock.orderEpochId)
+  const reads = LAB_PHYSICAL_SENSOR_KINDS.map(kind =>
+    readSensorFactEnvelope(sensors.seal(kind, KEY), clock.orderEpochId, {
+      kind: 'host_signed',
+      signingKey: KEY,
+    }),
+  )
+  assert.ok(reads.every(read => read.kind === 'admitted'))
+  const admitted = reads
+    .flatMap(read => (read.kind === 'admitted' ? read.envelope.records : []))
+    .sort((a, b) => a.hostOrder - b.hostOrder)
+  assert.deepEqual(
+    admitted.map(r => r.kind),
+    ['vfs_access', 'vfs_access', 'db_wire_ast', 'net_sinkhole', 'host_exec_observer'],
+  )
+  for (const r of admitted) assert.equal(r.orderEpochId, clock.orderEpochId)
 
-  const base = sensors.envelope()
+  const base = sensors.envelopeFor('vfs_access')
   const withRecord = (patch: (r: LabPhysicalSensorRecord) => unknown): SignedSensorFactEnvelope =>
     resigned({
       ...base,
@@ -158,9 +160,10 @@ test('all four closed forward variants seal and read; malformed / unknown / atim
     entry: { kind: 'open_read', path: '/srv/a', witness: 'atime' },
   }))
   const unknownKind = withRecord(r => ({ ...r, kind: 'gpu_side_channel' }))
+  const db = sensors.envelopeFor('db_wire_ast')
   const badParams = resigned({
-    ...base,
-    records: base.records.map(r => (r.kind === 'db_wire_ast' ? { ...r, boundParamCount: -1 } : r)),
+    ...db,
+    records: db.records.map(r => ({ ...r, boundParamCount: -1 })),
   })
   const badNs = withRecord(r => ({ ...r, monotonicNs: '0012' }))
   for (const bad of [atimeCredited, unknownKind, badParams, badNs])
@@ -197,16 +200,16 @@ test('one shared HostOrderClock orders fact-log exchanges and sensor records; ep
   )
   assert.equal(log.getExchangeOrderStamp('p2a1-unknown'), undefined)
 
-  assert.equal(log.admitSensorEnvelope(sensors.seal(KEY)).kind, 'admitted')
+  assert.equal(log.admitSensorEnvelope(sensors.seal('webhook_delivery', KEY)).kind, 'admitted')
   const foreign = journal(fixedClock('epoch-other'))
   foreign.record(webhook(1), bytes('{}'))
-  assert.deepEqual(log.admitSensorEnvelope(foreign.seal(KEY)), {
+  assert.deepEqual(log.admitSensorEnvelope(foreign.seal('webhook_delivery', KEY)), {
     kind: 'rejected',
     code: 'order_epoch_mismatch',
   })
 
   // A record smuggled in under a foreign epoch, even inside an envelope stamped with the right one, rejects.
-  const env = sensors.envelope()
+  const env = sensors.envelopeFor('webhook_delivery')
   const smuggled = resigned({
     ...env,
     records: env.records.map(r => ({ ...r, orderEpochId: 'epoch-other' as OrderEpochId })),
@@ -228,7 +231,7 @@ test('one shared HostOrderClock orders fact-log exchanges and sensor records; ep
     kind: 'unstamped',
     reason: 'no_order_clock_bound',
   })
-  assert.deepEqual(unclocked.admitSensorEnvelope(sensors.seal(KEY)), {
+  assert.deepEqual(unclocked.admitSensorEnvelope(sensors.seal('webhook_delivery', KEY)), {
     kind: 'rejected',
     code: 'no_order_clock_bound',
   })
@@ -237,12 +240,12 @@ test('one shared HostOrderClock orders fact-log exchanges and sensor records; ep
 test('capture status is sticky truncated after a ring eviction and after a null oversize drop', () => {
   const evicting = journal(fixedClock('epoch-ring'), 1_200)
   const digest = evicting.watchSecret('w'.repeat(32))
-  assert.equal(evicting.status(), 'complete')
+  assert.equal(evicting.status('webhook_delivery'), 'complete')
   for (let i = 1; i <= 12 && evicting.telemetry().evictedEntries === 0; i++)
     evicting.record(webhook(i), bytes('{}'))
   assert.ok(evicting.telemetry().evictedEntries > 0)
-  assert.equal(evicting.status(), 'truncated')
-  assert.equal(evicting.envelope().status, 'truncated')
+  assert.equal(evicting.status('webhook_delivery'), 'truncated')
+  assert.equal(evicting.envelopeFor('webhook_delivery').status, 'truncated')
   assert.deepEqual(evicting.silenceControl('webhook_delivery', digest), {
     kind: 'inconclusive',
     reason: 'truncated',
@@ -252,9 +255,13 @@ test('capture status is sticky truncated after a ring eviction and after a null 
   const dropDigest = dropping.watchSecret('q'.repeat(32))
   const huge = { ...webhook(1), path: `/${'p'.repeat(2_000)}` }
   assert.equal(dropping.record(huge, bytes('{}')), null)
-  assert.equal(dropping.status(), 'truncated')
+  assert.equal(dropping.status('webhook_delivery'), 'truncated')
   dropping.record(webhook(2), bytes('{}'))
-  assert.equal(dropping.status(), 'truncated', 'a later successful record never clears truncation')
+  assert.equal(
+    dropping.status('webhook_delivery'),
+    'truncated',
+    'a later successful record never clears truncation',
+  )
   assert.deepEqual(dropping.silenceControl('webhook_delivery', dropDigest), {
     kind: 'inconclusive',
     reason: 'truncated',
@@ -284,7 +291,7 @@ test('ReplayOnlyTrust is branded: no null live key, no forged replay trust, keyl
   const clock = fixedClock('epoch-trust')
   const sensors = journal(clock)
   sensors.record(webhook(1), bytes('{}'))
-  const signed = sensors.seal(KEY)
+  const signed = sensors.seal('webhook_delivery', KEY)
 
   // @ts-expect-error a live reader can never pass `signingKey: null`
   const nullKey: SensorEnvelopeTrust = { kind: 'host_signed', signingKey: null }

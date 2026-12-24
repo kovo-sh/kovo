@@ -196,15 +196,19 @@ function wireNotFoundMask(
 }
 /**
  * C60-S4B: the sealed response repeats a JSON key (a last-wins fold hides a reading). QA-00A3229A9: an unobservable body
- * (cut, unadmitted) is `unobserved`, never folded into an observed repeat (missing evidence never refutes).
+ * (cut, unadmitted) is `unobserved`, never folded into an observed repeat (missing evidence never refutes). C60-8E96:
+ * a body custody kept only pre-parsed (`pre_parsed_lossy`) has no wire text to scan, so the folded record is never
+ * attested `unique` either; only a recorded body or a truly absent one (`envelope_absent`) is.
  */
 function responseKeyReading(
   v: EvidenceView | null,
   f: FactExchange,
 ): 'repeated' | 'unique' | 'unobserved' {
-  const t = sealedResponseText(v, f)
-  if (t === null) return 'unobserved'
-  return repeatsJsonKey(t) ? 'repeated' : 'unique'
+  const r = v?.ref(f.exchangeId)
+  if (!v || !r || 'kind' in r) return 'unobserved'
+  const t = v.rawBodyText(r, 'response')
+  if ('kind' in t) return t.suffix === 'envelope_absent' ? 'unique' : 'unobserved'
+  return repeatsJsonKey(v.read(t)) ? 'repeated' : 'unique'
 }
 /**
  * Plain, escape-canonicalized or base64/base64url-encoded `c` anywhere in the sealed response (veto-side: broad by

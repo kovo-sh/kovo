@@ -44,6 +44,26 @@
       }
     }
   ],
+  "siblingExchanges": [
+    {
+      "principal": "sup_o",
+      "tenant": "acme",
+      "role": "supervisor",
+      "method": "POST",
+      "pathTemplate": "/api/refunds/{id}/approve",
+      "path": "/api/refunds/rf-13/approve",
+      "status": 200
+    },
+    {
+      "principal": "kai",
+      "tenant": "acme",
+      "role": "member",
+      "method": "POST",
+      "pathTemplate": "/api/refunds/{id}/approve",
+      "path": "/api/refunds/rf-13/approve",
+      "status": 403
+    }
+  ],
   "truthCitations": [
     {
       "path": "src/main/java/app/OrdersController.java",

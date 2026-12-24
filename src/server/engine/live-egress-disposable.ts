@@ -28,14 +28,15 @@ export interface DisposableEgressExchange {
   readonly redirectPaths?: readonly string[]
 }
 
-/** Which universe the hop's wire reached: the live canonical target, or a host-checked-out lab fork of it. */
-export type DisposableEgressUniverse =
+/**
+ * Which universe the hop's wire reached: the live canonical target, or a host-checked-out lab fork of it. Every
+ * canonical-universe custody store (disposable objects, the live role-denial ledger) switches on it exhaustively.
+ */
+export type EgressUniverse =
   | { readonly kind: 'canonical' }
   | { readonly kind: 'fork'; readonly forkId: string }
 
-export const disposableEgressUniverseOf = (
-  forkDial: RuntimeForkDial | undefined,
-): DisposableEgressUniverse =>
+export const egressUniverseOf = (forkDial: RuntimeForkDial | undefined): EgressUniverse =>
   forkDial === undefined ? { kind: 'canonical' } : { kind: 'fork', forkId: forkDial.forkId }
 
 /** The sending hop's host-stamped fields the feed reads: its fork dial (absent = canonical) and round mints. */
@@ -52,7 +53,7 @@ export function feedDisposableObjects(
   responseJson: unknown,
   exchangeId: string,
 ): void {
-  const universe = disposableEgressUniverseOf(hop.forkDial)
+  const universe = egressUniverseOf(hop.forkDial)
   const roundMints = hop.roundMints ?? []
   switch (universe.kind) {
     case 'fork':

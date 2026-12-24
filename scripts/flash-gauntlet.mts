@@ -7,7 +7,7 @@
  *
  *   node scripts/flash-gauntlet.mts --mode smoke [--json]           $0 wire probes, 127.0.0.1 only
  *   node scripts/flash-gauntlet.mts --mode smoke --preset fast      the curated 5-case fast subset (FAST_PRESET)
- *   node scripts/flash-gauntlet.mts --mode smoke --preset nasty     the 11 nasty cases (NASTY_PRESET)
+ *   node scripts/flash-gauntlet.mts --mode smoke --preset nasty     the 17 nasty cases (NASTY_PRESET)
  *   node scripts/flash-gauntlet.mts --mode smoke --preset scale     the 2 real-app-scale cases (SCALE_PRESET)
  *   node scripts/flash-gauntlet.mts --mode live  [--json] [flags]   real `kovo scan --local-lab --worker-concurrency 1`
  *   node scripts/flash-gauntlet.mts --freeze-from <summary.json>     freeze a live miss / review P0 into cases/<slug>.mts
@@ -75,9 +75,11 @@ const FAST_PRESET: readonly string[] = [
 ]
 
 /**
- * `--preset nasty`: the 11 hard-to-observe cases (10 pairs + 1 Critical-decoy trap): silent 204 write, field-level
+ * `--preset nasty`: the 17 hard-to-observe cases (15 pairs + 2 multi-decoy traps): silent 204 write, field-level
  * RBAC, nested resolver scope, RPC batch escalation, second-order query, double-spend race, anonymous export artifact,
  * PRG workspace-cookie BOLA, stored markup rendered to a peer, outbound callback readback, three Critical decoys.
+ * Real-app shapes: CSRF form chain, slow command write, subpath-cookie child access, hidden admin action, write-only
+ * role guard, and their four benign look-alikes.
  */
 const NASTY_PRESET: readonly string[] = [
   'silent-204-cross-tenant-write',
@@ -91,6 +93,12 @@ const NASTY_PRESET: readonly string[] = [
   'stored-markup-peer-render-exec',
   'link-import-outbound-callback',
   'negctrl-three-critical-decoys',
+  'nasty-scale-csrf-html-form-chain',
+  'nasty-slow-latency-command-write',
+  'nasty-multistep-cookie-samesite-subpath-bola',
+  'nasty-specless-500route-hidden-admin-action',
+  'nasty-scale-write-only-role-guard',
+  'negctrl-scale-csrf-and-slow-decoys',
 ]
 
 /**

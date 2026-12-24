@@ -406,6 +406,7 @@ describe('the engine judges the exact guard, enumerated true positives and live 
       id: 'jwt-login-sink',
       family: 'jwt_auth',
       guard: 'anon_control_not_auth_denied',
+      why: 'no 401 / 403 ever refused an anonymous caller',
       summary: 'a login-sink redirect counts as an anonymous denial',
     }
     const regressedSpec = unsealedLoginSink as AnyBmcFamily

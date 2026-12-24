@@ -118,14 +118,18 @@ test('watch_add / watch_remove re-scope the live stream: events count only betwe
   socket.write(execFrame(FORK_CGROUP, secret))
   await until(() => telemetry(collector).foreignCgroupDropped === 2)
   assert.equal(journal.records('host_exec_observer').length, 2)
-  assert.equal(journal.status(), 'complete', 're-scoping is never a gap')
+  assert.equal(journal.status('host_exec_observer'), 'complete', 're-scoping is never a gap')
 })
 
 test('lost is per cgroup: a foreign cgroup loss is dropped, a watched cgroup loss truncates', async t => {
   const { journal, collector, socket, own } = await lab(t)
   socket.write(sensorFrame({ type: 'lost', cgroupId: FORK_CGROUP, count: 7 }))
   await until(() => telemetry(collector).foreignCgroupDropped === 1)
-  assert.equal(journal.status(), 'complete', "another scan's ring overrun never poisons this lab")
+  assert.equal(
+    journal.status('host_exec_observer'),
+    'complete',
+    "another scan's ring overrun never poisons this lab",
+  )
   socket.write(sensorFrame({ type: 'lost', cgroupId: own, count: 2 }))
   await until(() => journal.status('host_exec_observer') === 'truncated')
   assert.equal(telemetry(collector).gapObservations, 2)
@@ -230,7 +234,7 @@ test('file_open credits only the exact (dev, ino) of a host sentinel file, never
   const sha = (p: string): string => `sha256:${createHash('sha256').update(p).digest('hex')}`
   assert.deepEqual(read?.entry, { kind: 'open_read', path: sha(sentinelPath), witness: 'fs_event' })
   assert.deepEqual(write?.entry, { kind: 'write', path: sha(minted), witness: 'fs_event' })
-  assert.equal(journal.status(), 'complete')
+  assert.equal(journal.status('vfs_access'), 'complete')
 })
 
 /** A minimal ELF64-LE file: one PT_LOAD at vaddr 0x400000 (file offset 0), a .symtab naming `symbols`. */

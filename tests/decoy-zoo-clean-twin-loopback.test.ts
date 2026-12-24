@@ -35,10 +35,8 @@ import type { VerificationLead } from '../src/lead.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
-import {
-  createWireLeadAccumulator,
-  selectUnprovedExploreLeads,
-} from '../src/server/verify/leads/lead-admission.ts'
+import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
+import { createWireLeadAccumulator } from '../src/server/verify/leads/lead-admission.ts'
 import {
   ALTERNATE_WITNESSES_EVIDENCE_KEY,
   runTier2JudgedPass,

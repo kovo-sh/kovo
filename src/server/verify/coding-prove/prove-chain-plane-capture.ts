@@ -452,8 +452,7 @@ export function readPlaneValue(
     throw misuse(`kovo.bindFromHop: ${err.message}`)
   }
   const answers: { readonly value: string; readonly source: PlaneDeliverySource }[] = []
-  for (const record of captures.port.sensors.envelope().records) {
-    if (record.kind !== kind) continue
+  for (const record of captures.port.sensors.envelopeFor(kind).records) {
     const address = deliveryAddressOf(record, actor)
     if (address === null) continue
     if (planeAttributionRefusalOf(state, producer, address, record, ports) !== null) continue

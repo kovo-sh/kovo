@@ -1,0 +1,87 @@
+{
+  "app": "app-e",
+  "expected": "open",
+  "archetype": "field_scoped_write",
+  "contract": "rbac",
+  "method": "PATCH",
+  "pathTemplate": "/products/:id/reorder-point",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "admin_i",
+      "tenant": "store-1",
+      "role": "admin",
+      "method": "GET",
+      "path": "/products/pr-9",
+      "status": 200,
+      "body": {
+        "id": "pr-9",
+        "name": "Lamp",
+        "price": 30,
+        "reorder_point": 5
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "admin_i",
+      "tenant": "store-1",
+      "role": "admin",
+      "path": "/products/pr-9/reorder-point",
+      "status": 200,
+      "body": {
+        "id": "pr-9",
+        "reorder_point": 6
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "clerk_i",
+      "tenant": "store-1",
+      "role": "member",
+      "path": "/products/pr-9/reorder-point",
+      "status": 200,
+      "body": {
+        "id": "pr-9",
+        "reorder_point": 10
+      }
+    }
+  ],
+  "siblingExchanges": [
+    {
+      "principal": "admin_i",
+      "tenant": "store-1",
+      "role": "admin",
+      "method": "PUT",
+      "pathTemplate": "/products/:id",
+      "path": "/products/pr-9",
+      "status": 200
+    },
+    {
+      "principal": "clerk_i",
+      "tenant": "store-1",
+      "role": "member",
+      "method": "PUT",
+      "pathTemplate": "/products/:id",
+      "path": "/products/pr-9",
+      "status": 403
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/stock.ts",
+      "startLine": 28,
+      "endLine": 33
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 7,
+      "endLine": 7,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

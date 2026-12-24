@@ -73,10 +73,12 @@ test('a flood of one sensor kind evicts only its own ring and truncates only its
   assert.equal(journal.status('db_wire_ast'), 'truncated')
   assert.equal(journal.silenceControl('smtp_delivery', secret).kind, 'silent')
   assert.equal(journal.silenceControl('db_wire_ast', secret).kind, 'inconclusive')
-  // The mixed envelope stays fail closed, and its records keep one strictly increasing host order across rings.
-  assert.equal(journal.envelope().status, 'truncated')
+  // Each kind's envelope carries only its own status: the flooded ring fails closed, the mail ring stays complete.
+  assert.equal(journal.envelopeFor('db_wire_ast').status, 'truncated')
+  assert.equal(journal.envelopeFor('smtp_delivery').status, 'complete')
   const log = new HostFactLog({ signingKey: KEY, orderClock: processHostOrderClock() })
-  assert.equal(log.admitSensorEnvelope(journal.seal(KEY)).kind, 'admitted')
+  assert.equal(log.admitSensorEnvelope(journal.seal('smtp_delivery', KEY)).kind, 'admitted')
+  assert.equal(log.admitSensorEnvelope(journal.seal('db_wire_ast', KEY)).kind, 'admitted')
 })
 
 test('a sensor gap truncates only the kinds that sensor feeds', () => {
@@ -84,7 +86,7 @@ test('a sensor gap truncates only the kinds that sensor feeds', () => {
   journal.recordSensorGap(3, ['vfs_access'])
   assert.equal(journal.status('vfs_access'), 'truncated')
   assert.equal(journal.status('webhook_delivery'), 'complete')
-  assert.equal(journal.status(), 'truncated')
+  assert.equal(journal.envelopeFor('host_exec_observer').status, 'complete')
 })
 
 test('the skeleton ignores values and moves with structure', () => {
@@ -275,7 +277,7 @@ test('a tapped lab run records live db_wire_ast facts on the process host order 
   assert.ok(witnesses.length >= 4)
   assert.ok(witnesses.every(w => w.detail.orderEpochId === clock.orderEpochId))
 
-  const signed = journal.seal(KEY)
+  const signed = journal.seal('db_wire_ast', KEY)
   assert.equal(JSON.stringify(signed).includes(canary), false)
   const trust = { kind: 'host_signed', signingKey: KEY } as const
   assert.equal(readSensorFactEnvelope(signed, clock.orderEpochId, trust).kind, 'admitted')

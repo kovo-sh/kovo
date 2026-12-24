@@ -204,7 +204,7 @@ describe('W0-C lab-scoped P6A sensors over the live run spine', () => {
     )
     assert.equal(run.bindingKind, 'bound')
     assert.equal(signedExchangeVerified, true, 'signed exchange verifies under the run key')
-    const [record] = journal.envelope().records
+    const [record] = journal.envelopeFor('webhook_delivery').records
     assert.deepEqual(record?.watchedSecretDigests, [sha256(secret)])
     assert.ok(run.counters.watched > 0, 'lab.physical_sensor.secrets_watched > 0')
     assert.ok(run.counters.admitted > 0, 'coding_prove.p6a.envelope_admitted > 0')
