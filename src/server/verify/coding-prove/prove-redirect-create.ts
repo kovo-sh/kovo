@@ -207,7 +207,9 @@ function sameAttestedJar(prev: RecordedProveExchange, next: RecordedProveExchang
  * Anything else starts a new lineage: a fingerprint change with neither
  * is a different credential (fail closed).
  */
-function credentialLineagesOf(exchanges: readonly RecordedProveExchange[]): CredentialLineages {
+export function credentialLineagesOf(
+  exchanges: readonly RecordedProveExchange[],
+): CredentialLineages {
   const out = new Map<RecordedProveExchange, number>()
   const open = new Map<string, { id: number; rotated: boolean; last: RecordedProveExchange }>()
   for (const ex of [...exchanges].sort((a, b) => a.seq - b.seq)) {
@@ -228,7 +230,7 @@ function credentialLineagesOf(exchanges: readonly RecordedProveExchange[]): Cred
 }
 
 /** Same persona + tenant, and the same wire fingerprint or the same session-jar lineage. */
-const sameCredential = (
+export const sameCredential = (
   lineages: CredentialLineages,
   a: RecordedProveExchange,
   b: RecordedProveExchange,

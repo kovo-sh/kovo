@@ -28,8 +28,10 @@ import { toAuthenticatedPersona } from '../persona-aliases.ts'
 import {
   createdLocationDocument,
   createdLocationReadbackOf,
+  credentialLineagesOf,
   deferredCreateProven,
   redirectCreatedSetupOf,
+  sameCredential,
 } from '../prove-redirect-create.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import {
@@ -237,7 +239,8 @@ function createCarriedId(create: RecordedProveExchange, id: string): boolean {
 
 /**
  * The kernel's baseline anchor is a read: an id adopted from a write (create, or PRG `Location`) response re-anchors
- * on the same persona + credential's latest explicit `role: 'beforeRead'` / `'victimSetup'` 2xx read operation
+ * on the same persona + tenant + credential lineage's ({@link sameCredential}: it survives a session cookie rotation)
+ * latest explicit `role: 'beforeRead'` / `'victimSetup'` 2xx read operation
  * between that write and the probe whose response echoes the id verbatim, else (a `201` / PRG create naming its object
  * only in `Location`, empty body included) on the owner's untagged `GET` of that exact Location path echoing it
  * ({@link createdLocationReadbackOf}); a read source (or no such readback) anchors on the source itself.
@@ -249,14 +252,14 @@ function readAnchorOf<E extends RecordedProveExchange>(
   value: string,
 ): E {
   if (decodedRequestOf(source).isReadOperation) return source
+  const lineages = credentialLineagesOf(exchanges)
   return (
     exchanges.findLast(
       e =>
         (e.roleTag === 'beforeRead' || e.roleTag === 'victimSetup') &&
         e.seq > source.seq &&
         e.seq < probe.seq &&
-        e.actorPersona === source.actorPersona &&
-        e.credentialFingerprint === source.credentialFingerprint &&
+        sameCredential(lineages, e, source) &&
         isHttp2xx(e.status) &&
         decodedRequestOf(e).isReadOperation &&
         e.responseBody.includes(value),
