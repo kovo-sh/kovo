@@ -48,8 +48,10 @@ const HEX_NIBBLES = '0123456789abcdef'
 /**
  * 16 header-safe symbols outside every alphabet the kernel's plane decoder unwraps (`plane-decode.ts`: digits, base64 /
  * base64url `[A-Za-z0-9+/_=-]`, hex, and the `%` / `\\` / `&#` / quote escapes) and free of header list separators (`,` `;`).
+ * No symbol may spell a kernel mask (`isMaskedWireValue`: `***`, `[redacted`): `*` did, so a hex `555` run in one
+ * credential's HMAC (~1.5% of credentials, per run key) read as masked and left that principal unobserved.
  */
-const DECODE_INERT_NIBBLES = '!#$()*.?@[]^{|}~'
+const DECODE_INERT_NIBBLES = '!#$()<.?@[]^{|}~'
 
 /**
  * One broker atom HMAC (a lowercase hex digest, `BrokerWireAuthCustody.bind`) re-encoded nibble for nibble over

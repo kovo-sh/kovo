@@ -126,7 +126,7 @@
           "wireHeaders": [
             {
               "name": "authorization",
-              "value": "kovo-credential:wire:(@|#}#$~^|~{*}|#!~.?${^?|*~}{?#]!$.)]^*{}*[(*##@{{?@*)]][?{~(.@~"
+              "value": "kovo-credential:wire:(@|#}#$~^|~{<}|#!~.?${^?|<~}{?#]!$.)]^<{}<[(<##@{{?@<)]][?{~(.@~"
             }
           ],
           "credentialFingerprint": "fp-owner-a"
@@ -142,7 +142,7 @@
           "wireHeaders": [
             {
               "name": "authorization",
-              "value": "kovo-credential:wire:(@|#}#$~^|~{*}|#!~.?${^?|*~}{?#]!$.)]^*{}*[(*##@{{?@*)]][?{~(.@~"
+              "value": "kovo-credential:wire:(@|#}#$~^|~{<}|#!~.?${^?|<~}{?#]!$.)]^<{}<[(<##@{{?@<)]][?{~(.@~"
             }
           ],
           "credentialFingerprint": "fp-owner-a"
@@ -158,7 +158,7 @@
           "wireHeaders": [
             {
               "name": "authorization",
-              "value": "kovo-credential:wire:(@|#}#$~^|~{*}|#!~.?${^?|*~}{?#]!$.)]^*{}*[(*##@{{?@*)]][?{~(.@~"
+              "value": "kovo-credential:wire:(@|#}#$~^|~{<}|#!~.?${^?|<~}{?#]!$.)]^<{}<[(<##@{{?@<)]][?{~(.@~"
             }
           ],
           "credentialFingerprint": "fp-owner-a"
