@@ -51,8 +51,8 @@ import {
 } from './route-mount-prefix.ts'
 import { observedLivePrefixCoverageOf } from './route-mount-prefix.ts'
 import {
-  bootMountPrefixesOf,
   expandMountPrefixAncestors,
+  specProbePrefixesOf,
   type MountPrefixEvidence,
 } from './route-mount-prefix.ts'
 import { RoundRepeats } from './route-ledger-repeats.ts'
@@ -252,23 +252,27 @@ export class SwarmRouteLedger {
     this.admitServedOps(servedSpecOpsOf(f, this.servedSpecs), f.plane)
   }
 
-  /** No declared/served spec: probe observed (+ `extra` boot evidence) mount prefixes + ancestors, single-flight. */
+  /**
+   * Probe the spec locations of every observed (+ `extra` boot evidence) mount prefix: one walk per prefix over its not
+   * yet probed ancestors, single-flight. A declared spec, or one served elsewhere, never suppresses another prefix; a
+   * document already folded is skipped by digest. The run's stop or a broker refusal ends the remaining prefixes too.
+   */
   async probeMountSpecs(
     port: MountSpecProbePort,
     plane: string,
     extra: readonly MountPrefixEvidence[] = [],
   ) {
-    if (this.declaredShapes.size > 0 || this.servedSpecs.digests.size > 0) return
-    const prefixes = [
-      ...observedLivePrefixCoverageOf(this.routes, []).observedLivePrefixes,
-      ...bootMountPrefixesOf(port.authPaths, extra),
-    ]
-    await this.mountSpecFlights.run(expandMountPrefixAncestors(prefixes), async fresh => {
-      this.counter('route_ledger.mount_spec_probe_prefixes', fresh.length)
-      const probed = await probeObservedMountSpecs(port, fresh, this.servedSpecs)
-      this.admitServedOps(probed.kind === 'found' ? probed.rows : [], plane)
-      return probed.kind === 'unsettled' ? 'unsettled' : 'settled'
-    })
+    let stopped = false
+    for (const prefix of specProbePrefixesOf(this.routes, port.authPaths, extra)) {
+      if (stopped) return
+      await this.mountSpecFlights.run(expandMountPrefixAncestors([prefix]), async fresh => {
+        this.counter('route_ledger.mount_spec_probe_prefixes', fresh.length)
+        const probed = await probeObservedMountSpecs(port, fresh, this.servedSpecs)
+        this.admitServedOps(probed.kind === 'found' ? probed.rows : [], plane)
+        stopped = probed.kind === 'unsettled' && probed.reason !== 'send_failed'
+        return probed.kind === 'unsettled' ? 'unsettled' : 'settled'
+      })
+    }
   }
 
   /** Seed `discovered` with served-spec ops and append their rows to the plane's `openapi-routes.jsonl`. */

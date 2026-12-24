@@ -85,7 +85,7 @@ describe('Root orientation card: code graph section', () => {
   test('the observed surface and the code graph share a tight ceiling proportionally', () => {
     const routes = Array.from({ length: 200 }, (_, i): ObservedSurfaceLine => ({
       protocol: 'rest',
-      record: { source: 'wire', method: 'GET', pathTemplate: `/area/module-${i}` },
+      record: { source: 'wire', method: 'GET', pathTemplate: `/area/module-${i}`, provenance: 'captured' },
     }))
     const bigGraph = Array.from(
       { length: 200 },

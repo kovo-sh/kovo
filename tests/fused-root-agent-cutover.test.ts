@@ -148,7 +148,7 @@ function runtime(llm: SwarmLlmPort) {
       },
     },
     vault: {
-      listTemplates: () => [{ method: 'GET', pathTemplate: '/api/items/:id', opId: 'getItem' }],
+      listTemplates: () => [{ method: 'GET', pathTemplate: '/api/items/:id', opId: 'getItem', provenance: 'captured' }],
       listConcreteGets: () => [],
       roleDenialCount: () => 0,
     },

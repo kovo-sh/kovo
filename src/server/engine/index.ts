@@ -135,7 +135,7 @@ export interface V9Option7ExecutionSeam {
     readonly externalReport?: ExternalReportIntake | null
     /** The run's stamped `--seed-manifest` (`readSeedManifestIntake`); absent/null => unseeded (arena cells). */
     readonly seedManifest?: SeedManifest | null
-    /** The project's stored OpenAPI references (`projectSpecOpenapiRowsOf`); absent => none. */
+    /** The project's stored OpenAPI references (`projectSpecOpenapiRowsOf`) + Phase-0 served specs; absent => none. */
     readonly runtimeSpecRows?: readonly OpenapiRouteRow[]
     /** The run's stamped dev-only `--focus-endpoint` specs (`readFocusEndpointsIntake`); absent/empty => unfocused. */
     readonly focusEndpoints?: readonly string[]

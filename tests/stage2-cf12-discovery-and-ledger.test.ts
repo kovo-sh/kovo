@@ -120,8 +120,8 @@ describe('captured REST operations settle against observed attempts', () => {
   test('a zero-parameter attempt settles the seeded key itself', () => {
     const h = harness()
     h.seed(
-      { method: 'get', pathTemplate: '/api/items' },
-      { method: 'POST', pathTemplate: '/api/items/{itemId}/archive' },
+      { method: 'get', pathTemplate: '/api/items', provenance: 'captured' },
+      { method: 'POST', pathTemplate: '/api/items/{itemId}/archive', provenance: 'captured' },
     )
     assert.deepEqual(h.owed(), ['alice GET /api/items', 'alice POST /api/items/:id/archive'])
     h.attempt('GET', '/api/items', null, READ_REFUTED)
@@ -135,7 +135,7 @@ describe('captured REST operations settle against observed attempts', () => {
 
   test('a parameterized attempt retires the seed; its own row carries the outcome', () => {
     const h = harness()
-    h.seed({ method: 'POST', pathTemplate: '/api/items' })
+    h.seed({ method: 'POST', pathTemplate: '/api/items', provenance: 'captured' })
     h.attempt('POST', '/api/items', '{"name":"x"}', WRITE_REFUTED)
     assert.deepEqual(h.rows(), [
       'alice POST /api/items enforced_control x1',
@@ -146,7 +146,7 @@ describe('captured REST operations settle against observed attempts', () => {
 
   test('an unresolved parameterized attempt stays owed on its own row', () => {
     const h = harness()
-    h.seed({ method: 'POST', pathTemplate: '/api/items' })
+    h.seed({ method: 'POST', pathTemplate: '/api/items', provenance: 'captured' })
     h.attempt('POST', '/api/items', '{"name":"x"}', { ...WRITE_REFUTED, reasonCode: 'no_diff' })
     assert.deepEqual(h.owed(), ['alice POST /api/items'])
     assert.equal(h.binding.port.frontier().pending[0]?.attempts, 1)
@@ -155,9 +155,9 @@ describe('captured REST operations settle against observed attempts', () => {
   test('another method, path, actor or oracle family stays owed', () => {
     const h = harness(['alice', 'bob'])
     h.seed(
-      { method: 'POST', pathTemplate: '/api/items' },
-      { method: 'PUT', pathTemplate: '/api/items' },
-      { method: 'POST', pathTemplate: '/api/orders' },
+      { method: 'POST', pathTemplate: '/api/items', provenance: 'captured' },
+      { method: 'PUT', pathTemplate: '/api/items', provenance: 'captured' },
+      { method: 'POST', pathTemplate: '/api/orders', provenance: 'captured' },
     )
     h.attempt('POST', '/api/items', '{"name":"x"}', READ_REFUTED)
     assert.equal(h.owed().length, 6, 'a read-family verdict retires no write-family seed')
@@ -174,8 +174,8 @@ describe('captured REST operations settle against observed attempts', () => {
   test('a multiplexed operation, whose body always carries fields, is retired the same way', () => {
     const h = harness()
     h.seed(
-      { method: 'POST', pathTemplate: '/graphql', opId: 'gql:mutation:deleteItem' },
-      { method: 'POST', pathTemplate: '/graphql', opId: 'gql:mutation:renameItem' },
+      { method: 'POST', pathTemplate: '/graphql', opId: 'gql:mutation:deleteItem', provenance: 'captured' },
+      { method: 'POST', pathTemplate: '/graphql', opId: 'gql:mutation:renameItem', provenance: 'captured' },
     )
     const query = 'mutation { deleteItem(id: 1) { id } }'
     h.attempt('POST', '/graphql', JSON.stringify({ query }), WRITE_REFUTED)
@@ -185,8 +185,8 @@ describe('captured REST operations settle against observed attempts', () => {
   test('a secondary-origin operation is owed and retired on its own origin, never the primary one', () => {
     const h = harness()
     h.seed(
-      { origin: SECONDARY, method: 'POST', pathTemplate: '/v1/items' },
-      { method: 'POST', pathTemplate: '/api/items' },
+      { origin: SECONDARY, method: 'POST', pathTemplate: '/v1/items', provenance: 'captured' },
+      { method: 'POST', pathTemplate: '/api/items', provenance: 'captured' },
     )
     const origins = () =>
       h.binding.port
@@ -201,10 +201,10 @@ describe('captured REST operations settle against observed attempts', () => {
   })
 
   test('re-seeding never re-owes an attempted operation, live or resumed; static assets are skipped', () => {
-    const op = { method: 'POST', pathTemplate: '/api/items' }
+    const op = { method: 'POST', pathTemplate: '/api/items', provenance: 'captured' as const }
     const h = harness()
     h.attempt('POST', '/api/items', '{"name":"x"}', WRITE_REFUTED)
-    h.seed(op, { method: 'GET', pathTemplate: '/assets/app.css' })
+    h.seed(op, { method: 'GET', pathTemplate: '/assets/app.css', provenance: 'captured' })
     assert.deepEqual(h.owed(), [])
     assert.equal(h.counters['coverage.seeded.wire_templates'], 0)
     assert.equal(h.binding.port.getSummary().staticAssetSeedsSkipped, 1)
@@ -221,7 +221,7 @@ describe('removed priority scaffolding leaves reporting clean and deterministic'
     for (const gone of ['setFamilyPriorityRanks', 'witnessFor'])
       assert.equal(gone in HostCoverageLedger.prototype, false, gone)
     const h = harness()
-    h.seed({ method: 'GET', pathTemplate: '/api/items' })
+    h.seed({ method: 'GET', pathTemplate: '/api/items', provenance: 'captured' })
     const snapshot = JSON.parse(JSON.stringify(h.binding.port.exportSnapshot()))
     snapshot.obligations[0].kind = 'sink_hypothesis'
     assert.throws(() => harness(['alice'], snapshot), /unknown obligation kind/)
@@ -229,7 +229,7 @@ describe('removed priority scaffolding leaves reporting clean and deterministic'
 
   test('summary and snapshot do not depend on seed order', () => {
     const ops = ['/api/a', '/api/b/{id}', '/api/c'].flatMap(pathTemplate =>
-      ['GET', 'DELETE'].map(method => ({ method, pathTemplate })),
+      ['GET', 'DELETE'].map(method => ({ method, pathTemplate, provenance: 'captured' as const })),
     )
     const run = (templates: readonly RuntimeWireTemplate[]) => {
       const h = harness(['alice', 'bob'])

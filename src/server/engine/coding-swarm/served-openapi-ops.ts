@@ -21,7 +21,7 @@ import { extractDeclaredRouteIR } from '../../discovery/route-ir/declared-spec-r
 import { declaredReferenceOrigins } from '../../discovery/providers/phase0/declared-surface.ts'
 import type { RouteIRTruncation } from '../../discovery/route-ir/types.ts'
 import {
-  buildMountedSpecProbePlan,
+  mountedOnlySpecProbePlan,
   walkMountedSpecPlan,
   type MountedSpecFetchOutcome,
 } from '../../discovery/providers/runtime-spec-discovery.ts'
@@ -200,7 +200,7 @@ export type MountSpecProbeOutcome =
 
 /**
  * Live-observed mount-prefix spec probing: once live traffic reveals mount prefixes Phase-0 never saw, GET the
- * conventional spec locations under each (`buildMountedSpecProbePlan`, root locations dropped: Phase-0 owns them)
+ * conventional spec locations under each (`mountedOnlySpecProbePlan`: Phase-0 owns the root locations)
  * through the run broker, walked by the ONE mounted spec-probe loop Phase-0 uses (`walkMountedSpecPlan`: direct
  * locations, each body's same-origin RFC 8288 `Link: rel="service-desc"` targets followed). The first body the ONE
  * declared-spec codec admits wins (`servedSpecRoutesOf`). A path that drew a response is never resent (`mountProbed`). A non-`2xx` or a broker-cut
@@ -214,12 +214,7 @@ export async function probeObservedMountSpecs(
   prefixes: readonly string[],
   s: ServedSpecScan,
 ): Promise<MountSpecProbeOutcome> {
-  const full = buildMountedSpecProbePlan(prefixes)
-  const mounted = (path: string): boolean => prefixes.some(p => path.startsWith(`${p}/`))
-  const plan = {
-    directPaths: full.directPaths.filter(mounted),
-    linksetPaths: full.linksetPaths.filter(mounted),
-  }
+  const plan = mountedOnlySpecProbePlan(prefixes)
   const origin = new URL(s.target).origin
   let sendFailed = false
   const fetchBody = async (path: string): Promise<MountedSpecFetchOutcome<MountSpecProbeStop>> => {

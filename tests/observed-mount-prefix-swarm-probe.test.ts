@@ -1,9 +1,10 @@
 /**
  * P24-BS2b (Rung 1, hermetic, `$0`): once swarm live traffic reveals a mount prefix (`/app-ctx/api/v1/...` sightings or
- * an attested persona auth pathname) and the run holds no declared or served spec, the route ledger probes the
+ * an attested persona auth pathname) the route ledger probes the
  * mounted spec locations ONCE per newly observed ancestor prefix through the run broker, follows a response's RFC 8288
  * `Link: rel="service-desc"` one hop to the same-origin spec it names, and folds the document into `openapi-routes.jsonl` through the ONE
- * declared-spec codec. Root locations stay Phase-0's; a run with a spec already folded never probes.
+ * declared-spec codec. Root locations stay Phase-0's; a declared or already folded spec never
+ * suppresses another mount's probe.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -109,11 +110,19 @@ describe('probeMountSpecs (live-observed mount-prefix spec probing)', () => {
     ])
     assert.equal(rows[0]!.sourceFile, `${TARGET}/app-ctx/contract/spec.json`)
     assert.equal(h.counters.get('route_ledger.served_spec_documents'), 1)
-    // A folded spec ends probing: a later round sends nothing more.
+    // One plain route is no mount: a later round without new prefix evidence sends nothing more.
     const before = h.sent.length
     h.ledger.recordHop(hop('/other-ctx/x/1'))
     await h.ledger.probeMountSpecs(h.port, h.plane)
     assert.equal(h.sent.length, before)
+    // A folded spec never hides another explicit mount: only that mount's locations are sent.
+    await h.ledger.probeMountSpecs(h.port, h.plane, [{ kind: 'target_path', path: '/other-ctx/' }])
+    const later = h.sent.slice(before)
+    assert.ok(later.includes('/other-ctx/openapi.json'))
+    assert.ok(
+      later.every(p => p.startsWith('/other-ctx/')),
+      `${later}`,
+    )
   })
 
   it('follows an empty mounted OpenAPI stub to its swagger-config and folds the urls[].url spec', async t => {
@@ -176,10 +185,21 @@ describe('probeMountSpecs (live-observed mount-prefix spec probing)', () => {
     assert.equal(h.sent.length, before, 'no newly observed prefix: zero sends')
   })
 
-  it('never probes when the run already holds declared spec routes', async t => {
-    const h = harness(['/app-ctx/api/v1/auth/login'], {})
+  it('probes an observed mount although the run already holds declared spec routes', async t => {
+    const h = harness(['/app-ctx/api/v1/auth/login'], { '/app-ctx/openapi.json': SPEC })
     t.after(() => rmSync(h.plane, { recursive: true, force: true }))
     h.ledger.seedDeclaredRoutes([{ method: 'GET', pathTemplate: '/api/v1/items/{id}' }])
+    await h.ledger.probeMountSpecs(h.port, h.plane)
+    assert.deepEqual(h.sent, ['/app-ctx/openapi.json'])
+    assert.equal(rowsOf(h.plane).length, 2)
+  })
+
+  it('declared routes alone are no mount evidence: zero sends', async t => {
+    const h = harness([], {})
+    t.after(() => rmSync(h.plane, { recursive: true, force: true }))
+    h.ledger.seedDeclaredRoutes(
+      ['a', 'b', 'c'].map(r => ({ method: 'GET', pathTemplate: `/api/v1/${r}` })),
+    )
     await h.ledger.probeMountSpecs(h.port, h.plane)
     assert.deepEqual(h.sent, [])
   })

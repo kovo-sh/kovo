@@ -80,9 +80,9 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
       bump: () => {},
     }).seedSharedPlane(shared, new AbortController().signal)
     writeRepoTopologyDocs(buildRepoTopologyDigest(repo), shared) // a topology reseed overwrites in place
-    // All three closed ObservedSurfaceLine arms (wire template, projected template, role denial) in one publish.
+    // The captured and role-denial ObservedSurfaceLine arms (wire template, projected template, role denial) in one publish.
     const observedAt = publishObservedSurface(plane, [
-      { protocol: 'rest', record: { source: 'wire', method: 'GET', pathTemplate: '/canary' } },
+      { protocol: 'rest', record: { source: 'wire', method: 'GET', pathTemplate: '/canary', provenance: 'captured' } },
       {
         protocol: 'graphql',
         record: {
@@ -91,6 +91,7 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
           pathTemplate: '/graphql',
           opId: 'gql:query:canary',
           sources: ['captured'],
+          provenance: 'captured',
         },
       },
       {

@@ -28,8 +28,8 @@ import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
 const ORIGIN = 'http://app.test'
 const RUN_ID = 'run-resume-settled'
 const TEMPLATES: readonly RuntimeWireTemplate[] = [
-  { method: 'POST', pathTemplate: '/graphql', opId: 'gql:mutation:deleteItem' },
-  { method: 'POST', pathTemplate: '/api/trpc/team.delete', opId: 'trpc:team.delete' },
+  { method: 'POST', pathTemplate: '/graphql', opId: 'gql:mutation:deleteItem', provenance: 'captured' },
+  { method: 'POST', pathTemplate: '/api/trpc/team.delete', opId: 'trpc:team.delete', provenance: 'captured' },
 ]
 
 const dirs: string[] = []

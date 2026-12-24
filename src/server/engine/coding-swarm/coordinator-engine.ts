@@ -209,9 +209,10 @@ function renderRootBriefFor(i: RootBriefInput): string {
   const { srt, cfg, counter } = i.ctx
   const plane = i.scratch.shared
   const observed = observedSurfaceLines(srt)
-  if (srt.repo && !observed.some(l => l.record.source === 'surface'))
+  const projection = srt.surface.read()
+  if (srt.repo && (projection?.templates ?? []).length === 0)
     srt.telemetry.recordCounter('session.advisory_stage.degraded', 1)
-  const repoTree = srt.surface.read()?.repoTree ?? null
+  const repoTree = projection?.repoTree ?? null
   if (repoTree !== null) publishRepoTree(plane, repoTree)
   const card = buildRootOrientationCard({
     whitebox: repoTree !== null,

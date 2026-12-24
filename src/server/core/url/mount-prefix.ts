@@ -207,6 +207,51 @@ export function inferObservedLiveMountPrefixes(evidence: Iterable<MountPrefixEvi
 }
 
 /**
+ * Disjoint multi-segment subtrees of the live paths (`/svc-a/api/...` beside `/svc-b/api/...`), only when no live path is
+ * a direct API route of `/`: every non-root shape opens with two literal segments and continues past them (one
+ * `/users/{id}` or `/orders` names a root-mounted API, so nothing is returned). Per top-level segment, the leading
+ * literal run all its shapes continue past, when it spans `>= 2` segments and explains `>= 3` distinct shapes: a plain
+ * resource (`/users/a/b`, `/users/c/d`) shares one segment only and names no mount.
+ */
+function disjointLiveSubtreesOf(shapes: ReadonlySet<string>): string[] {
+  const paths = [...shapes].map(s => s.split('/').filter(Boolean)).filter(s => s.length > 0)
+  if (paths.some(s => s.length < 3 || s[0] === '{id}' || s[1] === '{id}')) return []
+  const byRoot = new Map<string, string[][]>()
+  for (const segs of paths) byRoot.set(segs[0]!, [...(byRoot.get(segs[0]!) ?? []), segs])
+  return [...byRoot.values()].flatMap(members => {
+    const run: string[] = []
+    for (;;) {
+      const depth = run.length
+      const seg = members[0]![depth]
+      const shared =
+        seg !== undefined &&
+        seg !== '{id}' &&
+        members.every(m => m[depth] === seg && m.length > depth + 1)
+      if (!shared) break
+      run.push(seg)
+    }
+    return run.length >= 2 && members.length >= MIN_DOMINANT_MOUNT_MATCHES
+      ? [`/${run.join('/')}`]
+      : []
+  })
+}
+
+/**
+ * The prefixes a served-spec probe walks: every observed live mount prefix (`inferObservedLiveMountPrefixes`) plus the
+ * disjoint live subtrees no single run dominates (`disjointLiveSubtreesOf`). Probe candidates only: never rendered as an
+ * observed base prefix, never a mount projection.
+ */
+export function inferSpecProbeMountPrefixes(evidence: Iterable<MountPrefixEvidence>): string[] {
+  const all = [...evidence]
+  const live = all
+    .filter(e => e.kind === 'live_shape' && e.path.startsWith('/') && !e.path.startsWith('//'))
+    .map(e => e.path)
+  const mount = observedNumericMountOf(live)
+  const shapes = new Set(live.map(path => `/${shapeSegmentsOf(path, mount).join('/')}`))
+  return [...new Set([...inferObservedLiveMountPrefixes(all), ...disjointLiveSubtreesOf(shapes)])]
+}
+
+/**
  * Every leading ancestor of each prefix, shallowest first and deduplicated in first-seen order
  * (`/app-ctx/api/v1` -> `/app-ctx`, `/app-ctx/api`, `/app-ctx/api/v1`). Pure segment arithmetic.
  */
