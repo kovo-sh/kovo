@@ -37,6 +37,7 @@ import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-ty
 
 const GIB = 1024 ** 3
 const NO_SIGNAL = new AbortController().signal
+const PG_SUPERUSERS = ['postgres']
 const PROOF = { kind: 'proof' } as const
 const EXPLORE = { kind: 'explore' } as const
 
@@ -125,6 +126,7 @@ test('resetWarmPod reloads Redis S_0 and re-reads each DB journal; any failure g
       engine: 'postgres',
       container: 'kovo-pg-1',
       csvlogFile: '/var/lib/postgresql/data/log/kovo.csv',
+      superuserRoles: ['postgres'],
     },
   }
   const redis: WarmPodSidecar = { kind: 'cloned_redis', container: 'kovo-redis-1' }
@@ -258,7 +260,7 @@ test('csvlog: only the server statement logger locations yield statements; user-
     pgRow({ message: 'statement: DELETE FROM t', location: 'exec_stmt_raise, pl_exec.c:3' }),
     pgRow({ message: 'syntax error', location: 'scanner_yyerror, scan.l:4', severity: 'ERROR' }),
   ]
-  const read = parsePgCsvlog(`${rows.join('\n')}\n`, 0)
+  const read = parsePgCsvlog(`${rows.join('\n')}\n`, 0, PG_SUPERUSERS)
   assert.equal(read.kind, 'complete')
   if (read.kind !== 'complete') return
   assert.deepEqual(
@@ -269,16 +271,16 @@ test('csvlog: only the server statement logger locations yield statements; user-
     ],
   )
   assert.equal(read.cursor, 5)
-  const after = parsePgCsvlog(`${rows.join('\n')}\n`, 2)
+  const after = parsePgCsvlog(`${rows.join('\n')}\n`, 2, PG_SUPERUSERS)
   assert.deepEqual(after.kind === 'complete' ? after.statements.map(s => s.record) : after, [2])
 
-  const bare = parsePgCsvlog(`${pgRow({ message: 'statement: SELECT 1', location: '' })}\n`, 0)
+  const bare = parsePgCsvlog(`${pgRow({ message: 'statement: SELECT 1', location: '' })}\n`, 0, PG_SUPERUSERS)
   assert.deepEqual(bare, { kind: 'unattested', reason: 'csvlog_location_absent' })
-  const torn = parsePgCsvlog(`${rows[1]}\n${rows[2]?.slice(0, 40)}`, 0)
+  const torn = parsePgCsvlog(`${rows[1]}\n${rows[2]?.slice(0, 40)}`, 0, PG_SUPERUSERS)
   assert.equal(torn.kind, 'truncated')
   assert.equal(torn.kind === 'truncated' ? torn.cursor : -1, 1)
-  assert.deepEqual(parsePgCsvlog('"a","b"\n', 0), { kind: 'unattested', reason: 'csvlog_columns' })
-  assert.deepEqual(parsePgCsvlog('', 3), { kind: 'unattested', reason: 'csvlog_rotated' })
+  assert.deepEqual(parsePgCsvlog('"a","b"\n', 0, PG_SUPERUSERS), { kind: 'unattested', reason: 'csvlog_columns' })
+  assert.deepEqual(parsePgCsvlog('', 3, PG_SUPERUSERS), { kind: 'unattested', reason: 'csvlog_rotated' })
 })
 
 test('general_log TABLE: hex arguments decode byte-exact; session events are skipped', async () => {

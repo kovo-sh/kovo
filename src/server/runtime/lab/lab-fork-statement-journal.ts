@@ -7,7 +7,13 @@
  *     server's own source location says its statement logger wrote it (`exec_simple_query` -> `simple`,
  *     `exec_execute_message` -> `execute`). User text a function logs (`RAISE LOG 'statement: ...'`) carries another
  *     location and is never a statement; a statement-shaped row with no location (verbosity not `verbose`) makes the
- *     whole read `unattested`.
+ *     whole read `unattested`. A statement the server rejects before its statement logger runs (a syntax error) is
+ *     journaled only on its `ERROR` / `FATAL` / `PANIC` row, in the `query` column (the client's top-level statement;
+ *     a nested query rides `internal_query`, never read) -> `failed`. A prepared execute's bound values ride `detail`
+ *     (`parameters: $1 = '...'`) and never join its `sql`: a bound value is data the server never parsed as SQL.
+ *     A superuser session may `SET log_statement = 'none'` (the role fence, `lab-fork-pg-flags.ts`, binds every other
+ *     role to the clone's argv), so ANY record a superuser role wrote makes the read `unattested`: the caller keeps the
+ *     wire tap for that server.
  *   - MySQL / MariaDB `general_log` TABLE (`log_output=TABLE`), read as `HEX(argument)` so no byte of a statement is
  *     escaped or split: `Query` -> `simple`, `Execute` -> `execute`, `Prepare` -> `prepare`; session events are skipped.
  *
@@ -18,7 +24,13 @@ import { assertNever } from '../../../shared/run-status.ts'
 
 /** A statement journal as one fork's cloned server keeps it. */
 export type ForkStatementSource =
-  | { readonly engine: 'postgres'; readonly container: string; readonly csvlogFile: string }
+  | {
+      readonly engine: 'postgres'
+      readonly container: string
+      readonly csvlogFile: string
+      /** The clone's `pg_roles WHERE rolsuper` names (never empty: the bootstrap role always is one). */
+      readonly superuserRoles: readonly string[]
+    }
   | {
       readonly engine: 'mysql' | 'mariadb'
       readonly container: string
@@ -26,7 +38,7 @@ export type ForkStatementSource =
       readonly client: readonly string[]
     }
 
-export type ForkStatementKind = 'simple' | 'execute' | 'prepare'
+export type ForkStatementKind = 'simple' | 'execute' | 'prepare' | 'failed'
 
 /** One statement the cloned server attests it ran, in journal order. */
 export interface ForkStatement {
@@ -55,7 +67,15 @@ export type ForkStatementRead =
   | { readonly kind: 'unattested'; readonly reason: string }
 
 /** `csvlog` columns every supported server writes (PostgreSQL 13+: 24-26 columns). */
-const CSV = { logTime: 0, sessionId: 5, severity: 11, message: 13, location: 21 } as const
+const CSV = {
+  logTime: 0,
+  userName: 1,
+  sessionId: 5,
+  severity: 11,
+  message: 13,
+  query: 19,
+  location: 21,
+} as const
 const CSV_MIN_COLUMNS = 23
 
 /** Statement-logger locations: the server's own function names in `exec_*_message` / `exec_simple_query`. */
@@ -63,6 +83,9 @@ const PG_STATEMENT_LOCATIONS: readonly (readonly [string, ForkStatementKind, str
   ['exec_simple_query, ', 'simple', 'statement: '],
   ['exec_execute_message, ', 'execute', 'execute '],
 ]
+
+/** Severities whose row carries the failing client statement in `query` (`log_min_error_statement=error`). */
+const PG_ERROR_SEVERITIES = new Set(['ERROR', 'FATAL', 'PANIC'])
 
 /** RFC 4180 records of a `csvlog` file; `rest` is an unterminated last record (`''` when the file ends cleanly). */
 function csvRecords(text: string): { readonly records: string[][]; readonly rest: string } {
@@ -99,7 +122,17 @@ function pgStatementOf(
 ): ForkStatement | null | { readonly unattested: string } {
   const message = row[CSV.message] ?? ''
   const location = row[CSV.location] ?? ''
-  if (row[CSV.severity] !== 'LOG') return null
+  const severity = row[CSV.severity] ?? ''
+  const at = row[CSV.logTime] ?? ''
+  const session = row[CSV.sessionId] ?? ''
+  if (PG_ERROR_SEVERITIES.has(severity)) {
+    const sql = row[CSV.query] ?? ''
+    if (sql === '') return null
+    // A location-less error row: verbosity is not the clone's `verbose`, so no row of the read is attested.
+    if (location === '') return { unattested: 'csvlog_location_absent' }
+    return { record, session, at, kind: 'failed', sql }
+  }
+  if (severity !== 'LOG') return null
   for (const [where, kind, prefix] of PG_STATEMENT_LOCATIONS) {
     if (!message.startsWith(prefix)) continue
     if (location === '') return { unattested: 'csvlog_location_absent' }
@@ -107,8 +140,7 @@ function pgStatementOf(
     // `execute <name>: <sql>`: the driver-chosen name ends at the first `: `.
     const sql = kind === 'simple' ? message.slice(prefix.length) : afterFirst(message, ': ')
     if (sql === null) return { unattested: 'csvlog_execute_unreadable' }
-    const at = row[CSV.logTime] ?? ''
-    return { record, session: row[CSV.sessionId] ?? '', at, kind, sql }
+    return { record, session, at, kind, sql }
   }
   return null
 }
@@ -118,14 +150,22 @@ const afterFirst = (text: string, sep: string): string | null => {
   return at < 0 ? null : text.slice(at + sep.length)
 }
 
-/** Normalize a PostgreSQL `csvlog` file's records from `since` on. */
-export function parsePgCsvlog(text: string, since: number): ForkStatementRead {
+/** Normalize a PostgreSQL `csvlog` file's records from `since` on; any record of a `superuserRoles` role refuses it. */
+export function parsePgCsvlog(
+  text: string,
+  since: number,
+  superuserRoles: readonly string[],
+): ForkStatementRead {
+  if (superuserRoles.length === 0) return { kind: 'unattested', reason: 'csvlog_superusers_unread' }
+  const superusers = new Set(superuserRoles)
   const { records, rest } = csvRecords(text)
   if (records.length < since) return { kind: 'unattested', reason: 'csvlog_rotated' }
   const statements: ForkStatement[] = []
   for (let record = since; record < records.length; record += 1) {
     const row = records[record] ?? []
     if (row.length < CSV_MIN_COLUMNS) return { kind: 'unattested', reason: 'csvlog_columns' }
+    if (superusers.has(row[CSV.userName] ?? ''))
+      return { kind: 'unattested', reason: 'csvlog_superuser_session' }
     const statement = pgStatementOf(row, record)
     if (statement === null) continue
     if ('unattested' in statement) return { kind: 'unattested', reason: statement.unattested }
@@ -192,6 +232,7 @@ export async function readForkStatements(
       return parsePgCsvlog(
         await run(['exec', source.container, 'cat', source.csvlogFile], signal),
         since,
+        source.superuserRoles,
       )
     case 'mysql':
     case 'mariadb': {

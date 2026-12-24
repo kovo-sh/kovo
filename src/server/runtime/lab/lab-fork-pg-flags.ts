@@ -52,6 +52,9 @@ const CLONE_OWNED_SETTINGS = new Set([
   'log_statement',
   'log_error_verbosity',
   'log_min_messages',
+  'log_min_error_statement',
+  'log_parameter_max_length',
+  'log_parameter_max_length_on_error',
 ])
 
 /**
@@ -69,14 +72,29 @@ const STATEMENT_JOURNAL_SETTINGS = [
   'log_statement=all',
   'log_error_verbosity=verbose',
   'log_min_messages=warning',
+  // A statement the server rejects (a syntax error never reaches `log_statement`) is journaled only as its `ERROR`
+  // row's `query` column, and only while `log_min_error_statement` is `error` or lower.
+  'log_min_error_statement=error',
+  // Bound values ride an execute row's `detail` (`parameters: $1 = '...'`) and a failed Bind's `context` unmasked.
+  'log_parameter_max_length=-1',
+  'log_parameter_max_length_on_error=-1',
 ] as const
 
-/** Journal settings a superuser may override per role or per database (`ALTER ROLE ... SET`): the fence clears them. */
+/**
+ * Journal settings a superuser may override per role or per database (`ALTER ROLE ... SET`): the fence clears them.
+ * Every one but `log_parameter_max_length_on_error` is superuser-only at session level too, so a non-superuser session
+ * runs under the clone's argv value; a superuser session can `SET log_statement = 'none'`, so the journal reader refuses
+ * any record a superuser role wrote (`lab-fork-statement-journal.ts`). `log_parameter_max_length_on_error` any session
+ * may lower: it masks only a failed Bind's `context` values, never a statement's text.
+ */
 // @syntactic-regex: wire-grammar PostgreSQL server setting names — `pg_db_role_setting.setconfig` entry names
 const JOURNAL_SESSION_SETTINGS = [
   'log_statement',
   'log_error_verbosity',
   'log_min_messages',
+  'log_min_error_statement',
+  'log_parameter_max_length',
+  'log_parameter_max_length_on_error',
 ] as const
 
 /**
