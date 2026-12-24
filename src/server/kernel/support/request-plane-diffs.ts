@@ -324,7 +324,9 @@ export function deniedBodyBinds(
       const args = leafWalk(a.args, b.args, NO_NUMERALS, NO_NUMERALS, 'same_keys')
       if (args === null || args.masked) return false
       if (relation.kind === 'one_leaf_caller_bound' && args.diffs.length > 1) return false
-      return restBodyBinds(probe, control, relation) && wireDiffsAreArguments(probe, control, args.diffs)
+      return (
+        restBodyBinds(probe, control, relation) && wireDiffsAreArguments(probe, control, args.diffs)
+      )
     }
     default:
       return assertNeverRelation(relation)

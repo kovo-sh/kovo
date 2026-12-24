@@ -667,7 +667,10 @@ describe('systemic-26480daf7e: ONE required arm-relation check on every sameTarg
       body: { kind: 'one_leaf_caller_bound' },
     }
     const probe = req({ query, variables: { pw: 'old' } })
-    assert.equal(sameTargetExceptValue(probe, req({ query, variables: { pw: 'new' } }), rotated), true)
+    assert.equal(
+      sameTargetExceptValue(probe, req({ query, variables: { pw: 'new' } }), rotated),
+      true,
+    )
     for (const body of [
       // The query leaf never spends the one-leaf budget (same `args`, another inline literal).
       { query: query.replace('{ ok }', '{ ok token }'), variables: { pw: 'old' } },
@@ -681,7 +684,11 @@ describe('systemic-26480daf7e: ONE required arm-relation check on every sameTarg
     const write = 'mutation Bio($bio: String!) { setBio(bio: $bio) { id } }'
     assert.equal(sameTargetExceptValue(bio(write, 'x'), bio(write, 'ctrl'), csrf), true)
     assert.equal(
-      sameTargetExceptValue(bio(write, 'x'), bio(write.replace('{ id }', '{ id role }'), 'ctrl'), csrf),
+      sameTargetExceptValue(
+        bio(write, 'x'),
+        bio(write.replace('{ id }', '{ id role }'), 'ctrl'),
+        csrf,
+      ),
       false,
     )
   })
