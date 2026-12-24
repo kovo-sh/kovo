@@ -930,11 +930,15 @@ describe('intake exclusions and limits', () => {
   })
 
   test("a board lead on a reviewed sealed lead's exact operation and class yields to the sealed lead", () => {
-    const kindsOf = (admitClass: string, oracle: string) =>
+    const kindsOf = (admitClass: string, ...oracles: string[]) =>
       intakeOf([leadOf(admitClass)], [snapshot], {
-        boardLeads: [
-          { id: 'post-1', area: 'src', route: `POST ${ROTATE}`, oracle, text: 'No role check.' },
-        ],
+        boardLeads: oracles.map((oracle, i) => ({
+          id: `post-${i}`,
+          area: 'src',
+          route: `POST ${ROTATE}`,
+          oracle,
+          text: 'No role check.',
+        })),
       })
     assert.deepEqual(kindsOf('safety_blocked_destructive', 'intra_tenant_rbac'), [
       'kernel_reject',
@@ -946,6 +950,15 @@ describe('intake exclusions and limits', () => {
       'board_lead',
     ])
     assert.deepEqual(kindsOf('nonsense', 'intra_tenant_rbac'), ['class_not_in_scope', 'board_lead'])
+    // Posts of one contract are one review, which yields only when the sealed lead covers every class they name.
+    for (const oracles of [
+      ['intra_tenant_rbac', 'tenancy'],
+      ['tenancy', 'intra_tenant_rbac'],
+    ])
+      assert.deepEqual(kindsOf('safety_blocked_destructive', ...oracles), [
+        'kernel_reject',
+        'board_lead',
+      ])
   })
 
   test('the one wall is proportional, and the poller never waits past its one registered ceiling', () => {
@@ -1291,10 +1304,13 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       argued: [sealed.id],
       outcomes: { judged: 1, 'source_excluded.already_corroborated': 1 },
     })
-    // Clean twin of the rule: an acquitted live effect leaves the other class to its own review.
+    // An acquitted live effect settles the same contract too: the sibling is no second draw at a conviction.
     assert.deepEqual(await run(OPEN), {
-      argued: [sealed.id, 'sibling'],
-      outcomes: { 'abstain.label_intentionally_open': 1, source_evidenced: 1 },
+      argued: [sealed.id],
+      outcomes: {
+        'abstain.label_intentionally_open': 1,
+        'source_excluded.covered_by_live_effect': 1,
+      },
     })
   })
 })

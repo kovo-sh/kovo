@@ -210,8 +210,9 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
 }
 
 /**
- * The routes the denial index joins against, read at pass time: the session-open routes (Phase-0 catalogs) plus every
- * route persisted since (live surface probing), deduplicated by `routeKey` with the session-open route kept.
+ * The routes the denial index joins against and a board lead takes its origin from, read at pass time: the session-open
+ * routes (Phase-0 catalogs) plus every route persisted since (live surface probing), deduplicated by `routeKey` with the
+ * session-open route kept.
  */
 function judgedRoutesOf(session: Tier2JudgedSession): readonly GridRoute[] {
   const byKey = new Map(session.routes.map(r => [r.routeKey, r]))
@@ -298,7 +299,7 @@ function sourceFactsOf(session: Tier2JudgedSession, { boardLeads }: Tier2JudgedP
     ],
     corroborated: storage.listPolicyCorroboratedAssessmentsForRun(runId),
     reviewed: storage.listSourceEvidencedFindingsForRun(runId),
-    routes: session.routes,
+    routes: judgedRoutesOf(session),
     approvedOrigins: session.approvedCandidateOrigins,
   }
 }

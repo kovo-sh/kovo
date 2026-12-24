@@ -1,0 +1,347 @@
+/**
+ * Rung-1 (<5s, no network, no LLM): the post-loop review argues one operation once per CONTRACT.
+ *   1. a sealed live effect that settled (`judged`, or acquitted `label_intentionally_open`) takes the source-only
+ *      siblings of its own contract with it, and never one of another contract on the same operation;
+ *   2. board posts on one operation are one case per contract: every access-control class (and an untagged post) is one
+ *      review carrying every claim, any other class is its own;
+ *   3. a board lead takes its origin from the routes persisted DURING the run, not only the session-open ones.
+ * The runner, intake, storage, git intake and span checks are the real ones; only the model behind `AttorneyPort` is
+ * scripted.
+ */
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { servedOnlyCapsule } from '../scripts/lib/g4-source-only.mts'
+import { composeRun } from '../src/server/app/compose/compose-run.ts'
+import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
+import { startPostLoopReview } from '../src/server/orchestration/run-session-close.ts'
+import { startTier2JudgedPass } from '../src/server/orchestration/run-session-judged.ts'
+import { createLlmTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
+import { openRunSession } from '../src/server/orchestration/run-session.ts'
+import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
+import { disposeRunScope } from '../src/server/run-disposers.ts'
+import { Store } from '../src/server/store.ts'
+import {
+  runTier2JudgedPass,
+  type AttorneyPort,
+} from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
+import {
+  selectUnifiedReviewCandidates,
+  type BoardLeadPost,
+  type SourceReviewFactsOfRun,
+} from '../src/server/verify/policy-corroboration/unified-intake.ts'
+import {
+  factScopeOf,
+  reviewedContractOf,
+} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
+import {
+  g4OriginOf,
+  g4SnapshotOf,
+  loadG4Cases,
+  stageAppRepo,
+} from './fixtures/c111-open-by-design/g4-corpus.mts'
+import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
+import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
+
+const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
+const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
+const UNSETTLED = 'INSUFFICIENT_EVIDENCE'
+
+type Cite = { readonly path: string; readonly startLine: number; readonly endLine: number }
+
+/** The submitted verdict: the restriction facts apply to an access-control review only. */
+const verdictArgs = (label: string, scope: string, cites: readonly Cite[]) => {
+  const ac = scope === 'access_control'
+  return {
+    violationCase: 'The handler runs with no check.',
+    steelmanDefense: 'A router could check first.',
+    platformGlobalAuthority: ac ? 'none' : 'not_applicable',
+    executedBranchData: ac ? 'tenant_private_or_state_change' : 'not_applicable',
+    executedBranchPolicy: ac ? 'restricted_or_bypassed' : 'not_applicable',
+    restrictionBasis: ac ? 'same_entity_read_restricted' : 'not_applicable',
+    requirementBasis: 'executable_production_code',
+    label,
+    citations: cites.flatMap(c =>
+      ['unguarded_path', 'restriction'].map(role => ({
+        path: c.path,
+        startLine: c.startLine,
+        endLine: c.endLine,
+        role,
+      })),
+    ),
+  }
+}
+const CONSISTENT: AttorneyPort['spanClaims'] = {
+  kind: 'model',
+  verify: async () => ({ kind: 'consistent' }),
+}
+
+/** One sealed access-control effect answered `label`, beside a source-only kernel reject of `siblingClass`. */
+async function siblingRun(
+  t: TestContext,
+  label: string,
+  siblingClass: string,
+  boardLeads: readonly BoardLeadPost[] = [],
+) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-contract-dedup-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const item = loadG4Cases().find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')!
+  const live = g4SnapshotOf(item)
+  const [wire] = selectWireLeads({ rows: [{ id: item.id, snapshot: live }], confirmed: [] }).leads
+  const sealed = storedLeadOf('contract-dedup', wire!)
+  const sibling = {
+    ...sealed,
+    id: 'sibling',
+    vulnClass: siblingClass,
+    kisSnapshotId: 'served-only',
+  }
+  const route = `${sealed.method} ${sealed.pathTemplate}`
+  const argued: string[] = []
+  const summary = await runTier2JudgedPass({
+    repo: await stageAppRepo(item.app, dir),
+    leads: [sibling, sealed],
+    snapshotOf: l => (l.kisSnapshotId === 'served-only' ? servedOnlyCapsule(live) : live),
+    observedDenialsOf: () => [],
+    source: {
+      ...NO_SOURCE_FACTS,
+      approvedOrigins: [g4OriginOf(item.app)],
+      boardLeads: boardLeads.map(p => ({ ...p, route })),
+    },
+    attorney: {
+      argue: async brief => {
+        argued.push(brief.leadId === sealed.id ? 'sealed' : brief.leadId)
+        await new Promise(resolve => setImmediate(resolve))
+        const answer = brief.leadId === sealed.id ? label : VIOLATED
+        return { kind: 'submitted', args: verdictArgs(answer, brief.scope, item.truthCitations) }
+      },
+      spanClaims: CONSISTENT,
+    },
+    effects: WIRE_ONLY,
+    network: { kind: 'offline' },
+    personaLabelOf: () => null,
+    record: () => undefined,
+    liveness: LEXICAL_SPAN_LIVENESS,
+    random: { kind: 'seeded', seed: 1 },
+    secrets: [],
+    lanes: 4,
+    signal: new AbortController().signal,
+  })
+  return { argued, outcomes: summary.outcomes }
+}
+
+const post = (id: string, oracle: string | null, route = 'GET /api/docs/{id}'): BoardLeadPost => ({
+  id,
+  area: 'src',
+  route,
+  oracle,
+  text: `claim ${id}`,
+})
+
+test('F-10 A: a settled live effect takes its same-contract siblings with it, convicted or acquitted', async t => {
+  for (const siblingClass of ['bola', 'intra_tenant_rbac', 'bfla']) {
+    assert.deepEqual(await siblingRun(t, OPEN, siblingClass), {
+      argued: ['sealed'],
+      outcomes: {
+        'abstain.label_intentionally_open': 1,
+        'source_excluded.covered_by_live_effect': 1,
+      },
+    })
+    assert.deepEqual(await siblingRun(t, VIOLATED, siblingClass), {
+      argued: ['sealed'],
+      outcomes: { judged: 1, 'source_excluded.already_corroborated': 1 },
+    })
+  }
+  // Control: a review that settled nothing is no acquittal, so the source is still read.
+  assert.deepEqual(await siblingRun(t, UNSETTLED, 'bola'), {
+    argued: ['sealed', 'sibling'],
+    outcomes: { 'abstain.label_insufficient_evidence': 1, source_evidenced: 1 },
+  })
+})
+
+test('F-17: a sibling of another contract on the operation is argued whatever the live effect settled', async t => {
+  const board = [post('render', 'xss_stored'), post('untagged', null)]
+  for (const [label, key] of [
+    [VIOLATED, 'judged'],
+    [OPEN, 'abstain.label_intentionally_open'],
+  ] as const) {
+    const { argued, outcomes } = await siblingRun(t, label, 'query_differential', board)
+    assert.deepEqual(argued.toSorted(), ['render', 'sealed', 'sibling'])
+    assert.deepEqual(outcomes, {
+      [key]: 1,
+      source_evidenced: 2,
+      // The untagged post is an access-control claim: the sealed review argues it.
+      'source_excluded.covered_by_live_effect': 1,
+    })
+  }
+})
+
+const boardIntake = (
+  boardLeads: readonly BoardLeadPost[],
+  source: Partial<SourceReviewFactsOfRun> = {},
+) =>
+  selectUnifiedReviewCandidates(
+    {
+      leads: [],
+      witnessesOf: () => ({ readable: [], complete: false }),
+      observedDenialsOf: () => [],
+      effects: WIRE_ONLY,
+      secrets: [],
+      personaLabelOf: () => null,
+      source: { ...NO_SOURCE_FACTS, approvedOrigins: [ORIGIN], boardLeads, ...source },
+    },
+    hostDrawOf({ kind: 'seeded', seed: 1 }),
+  ).map(e => {
+    if (e.kind === 'excluded') return e.reason
+    assert.ok(e.kind === 'source_review' && e.case.origin.kind === 'board_lead')
+    return [e.case.vulnClass, ...e.case.origin.claims]
+  })
+
+test('F-10 B: board posts on one operation are one case per contract, carrying every claim', () => {
+  const posts = [
+    post('a', null),
+    post('b', 'bola', 'GET /api/docs/:docId'),
+    post('c', 'query_differential'),
+    post('d', 'intra_tenant_rbac'),
+    post('e', 'xss_stored'),
+    // An alias of the injection route's own oracle.
+    post('f', 'sqli_boolean'),
+    post('g', 'bola', 'DELETE /api/docs/{id}'),
+  ]
+  assert.deepEqual(boardIntake(posts), [
+    // Labelled by the first class a post names, never by the untagged post before it.
+    ['bola', 'claim a', 'claim b', 'claim d'],
+    ['query_differential', 'claim c', 'claim f'],
+    ['xss_stored', 'claim e'],
+    ['bola', 'claim g'],
+  ])
+  assert.deepEqual(boardIntake([post('a', null)]), [['unspecified', 'claim a']])
+})
+
+test('F-10 B: an earlier close settles the contract, whichever of its classes labelled the row', () => {
+  const reviewed = [
+    { origin: ORIGIN, operationKey: 'GET /api/docs/:id', vulnClass: 'intra_tenant_rbac' },
+  ]
+  assert.deepEqual(boardIntake([post('a', 'bola'), post('b', 'xss_stored')], { reviewed }), [
+    'already_source_reviewed',
+    ['xss_stored', 'claim b'],
+  ])
+})
+
+test('the contract key folds access control only', () => {
+  for (const c of ['bola', 'intra_tenant_rbac', 'bfla', 'unspecified'])
+    assert.equal(reviewedContractOf(c), 'access_control', c)
+  for (const c of ['query_differential', 'xss_stored', 'ssrf']) {
+    assert.equal(factScopeOf(c), 'not_access_control', c)
+    assert.notEqual(reviewedContractOf(c), 'access_control', c)
+  }
+  assert.equal(reviewedContractOf('sqli_boolean'), reviewedContractOf('query_differential'))
+})
+
+const SECOND_ORIGIN = 'http://127.0.0.1:4411'
+
+/** The origin a board lead's Tier 3 row is persisted under; `discovered`: its route is stored after the session opened. */
+async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<string[]> {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-contract-routes-'))
+  const storage = new Store(dir)
+  const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN, SECOND_ORIGIN] })
+  const broker = new RequestBroker({ transport: async () => assert.fail('no network') })
+  t.after(async () => {
+    await broker.closeTransport()
+    disposeRunScope(runId)
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const repo = join(projectReposDir(storage.directory, storage.run(runId).projectId), 'acme', 'app')
+  mkdirSync(join(repo, 'src'), { recursive: true })
+  writeFileSync(join(repo, 'src/docs.js'), 'export const read = (req, db) => db.get(req.id)\n')
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-C', repo, '-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa', ...args],
+      { stdio: 'ignore' },
+    )
+  git('init', '-q')
+  git('add', '.')
+  git('commit', '-qm', 'fixture')
+  storage.updateRun(runId, { status: 'running', phase: 'investigation' })
+  const graph = composeRun(
+    {
+      storage,
+      broker,
+      backend: {
+        run: async () => assert.fail('no verifier job'),
+        openSession: async () => assert.fail('no sandbox'),
+      },
+      personaAuth: new PersonaAuthManager(),
+      canaryBroker: new CanaryBroker({ storage }),
+      profiles: [],
+      signal: new AbortController().signal,
+      maxDurationMs: 60_000,
+      permitted: () => true,
+    },
+    storage.run(runId),
+  )
+  const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
+  if (discovered)
+    storage.upsertEndpoint({
+      runId,
+      origin: SECOND_ORIGIN,
+      method: 'GET',
+      pathTemplate: '/api/docs/{id}',
+      source: 'surface_probe',
+    })
+  assert.ok(!session.routes.some(r => r.pathTemplate === '/api/docs/{id}'), 'not a session route')
+  bindSwarmLeadPersistence(
+    storage,
+    storage.run(runId),
+    session.secrets,
+  )({
+    source: 'board_lead',
+    workerId: 'w1',
+    area: 'src',
+    targetArea: null,
+    mode: 'child',
+    route: 'GET /api/docs/{id}',
+    oracle: 'bola',
+    text: 'The read has no owner check.',
+  })
+  const cite = { path: 'src/docs.js', startLine: 1, endLine: 1 }
+  const review = startPostLoopReview(
+    session,
+    (s, plan, intake, wall) =>
+      startTier2JudgedPass(s, plan, intake, wall, () => ({
+        kind: 'bound',
+        model: 'scripted',
+        network: { kind: 'offline' },
+        port: {
+          argue: async brief => ({
+            kind: 'submitted',
+            args: verdictArgs(VIOLATED, brief.scope, [cite]),
+          }),
+          spanClaims: CONSISTENT,
+        },
+        close: async () => undefined,
+        spendUsd: () => 0,
+      })),
+    graph.signal,
+  )
+  assert.ok(review !== null)
+  await review
+  return storage.listSourceEvidencedFindingsForRun(runId).map(r => r.origin)
+}
+
+test('F-23: a board lead on a route discovered mid-run is reviewed on that route own origin', async t => {
+  assert.deepEqual(await boardRowOrigins(t, true), [SECOND_ORIGIN])
+  assert.deepEqual(await boardRowOrigins(t, false), [ORIGIN])
+})
