@@ -17,7 +17,8 @@
 //            networks.
 //   build    images build with a buildx builder (docker-container driver, `lab-build.mjs`) on a sealed build network,
 //            where a build gate (same script) is the only way out: its name lookups and its proxy settings go through
-//            that gate, which allows package registries, `buildHosts` and listed hosts only.
+//            that gate, which allows package registries, `buildHosts` and listed hosts only. A lab with no `buildHosts`
+//            yet gets one learning build that may reach any public host (`lab-build-hosts.mjs`).
 //
 //   fakes    transparent mode: for a vendor the lab fakes (`lab-vendors.mjs`), the gate resolves the vendor's API host
 //            names to itself and sends their TLS (by SNI, or a proxy CONNECT to 443) to the Emulate sidecar's HTTPS
@@ -64,9 +65,12 @@ import { isHostName } from './lab-repo-config.mjs'
  *   `build_redirect_followed`: the build gate let a build follow a plain HTTP redirect from an allowed host to another one
  * @typedef {{ attempts: BlockedAttempt[], warnings: EgressWarning[] }} EgressReport `attempts` in the order the gate
  *   recorded them
+ * @typedef {EgressReport & { reached: import('./lab-build-hosts.mjs').ReachedHosts }} BuildEgressReport
+ * @typedef {import('./lab-build-hosts.mjs').BuildReach} BuildReach
  * @typedef {import('./lab-dns.mjs').LabNet} LabNet
- * @typedef {{ kind: 'started', id: string, proxy: string, buildArgs: string[] } | { kind: 'failed', reason: string }}
- *   BuildGate `proxy`: the gate's proxy URL on the build network
+ * @typedef {{ kind: 'started', id: string, proxy: string, allow: string[], buildArgs: string[] }
+ *   | { kind: 'failed', reason: string }} BuildGate `proxy`: the gate's proxy URL on the build network; `allow`: the hosts
+ *   it lets out by name
  * @typedef {{ kind: 'sealed' } | { kind: 'open', reason: string }} NetworkSeal
  * @typedef {import('./lab-ca.mjs').TransparentPlan} TransparentPlan
  * @typedef {(args: string[], options?: object) => Promise<RunResult>} LabCompose compose bound to the lab project
@@ -282,15 +286,16 @@ export function egressViolations(model, text) {
 /**
  * The gate's config (`GateConfig` in `assets/lab-egress/gate.mjs`) for a phase: it forwards to `allow` and its name
  * servers on `addresses` resolve the outside names (registries while building, listed hosts) to the gate.
- * @param {{ kind: 'build', buildHosts: string[], fakedHosts: string[] } | { kind: 'runtime' }} phase `buildHosts`:
- *   `.kovo/lab.json` hosts only the build may reach; `fakedHosts`: hosts no redirect opens either @param {ExternalService[]} external @param {string[]} internal lab names (runtime)
+ * @param {{ kind: 'build', reach: BuildReach, fakedHosts: string[] } | { kind: 'runtime' }} phase `reach`: what only the
+ *   build may reach; `fakedHosts`: hosts neither a redirect nor a learning build opens
+ * @param {ExternalService[]} external @param {string[]} internal lab names (runtime)
  * @param {string[]} addresses the gate's fixed addresses @param {{ listen: number, host: string, port: number }[]} relays
  * @param {{ name: string, host: string, port: number }[]} fakes faked vendor hosts and their sidecar's HTTPS front: they
  *   resolve to the gate and are never forwarded to the real host
  */
 function gateConfig(phase, external, internal, addresses, relays, fakes) {
   const faked = new Set(fakes.map(f => f.name))
-  const buildOnly = phase.kind === 'build' ? [...BUILD_REGISTRY_HOSTS, ...phase.buildHosts] : []
+  const buildOnly = phase.kind === 'build' ? [...BUILD_REGISTRY_HOSTS, ...phase.reach.hosts] : []
   const outside = sortedUnique([...buildOnly, ...external.map(s => s.host)])
   return {
     phase: phase.kind,
@@ -301,7 +306,19 @@ function gateConfig(phase, external, internal, addresses, relays, fakes) {
     ...GATE_FORWARDS,
     relays,
     fakes,
-    redirects: phase.kind === 'build' ? { kind: 'follow', except: phase.fakedHosts } : { kind: 'refuse' },
+    beyond: phase.kind === 'build' ? beyondAllowed(phase.reach, phase.fakedHosts) : { kind: 'refuse' },
+  }
+}
+
+/** What a build gate opens beyond its allow list (`GateBeyond`). @param {BuildReach} reach @param {string[]} except */
+function beyondAllowed(reach, except) {
+  switch (reach.kind) {
+    case 'locked':
+      return { kind: 'follow', except }
+    case 'learn':
+      return { kind: 'learn', except, hostAddresses: reach.hostAddresses }
+    default:
+      throw new Error(`unexpected build reach ${JSON.stringify(reach)}`)
   }
 }
 
@@ -489,18 +506,18 @@ export const BUILD_LABEL = 'sh.kovo.lab-build'
  * bridge, and wait until it listens. `proxy` is its proxy URL on the build network; `buildArgs` are the `compose build`
  * flags pointing the predefined proxy build args at it (the builder's name lookups go to the gate as well).
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine
- * @param {{ project: string, externalServices: ExternalService[], buildHosts: string[], fakedHosts: string[],
+ * @param {{ project: string, externalServices: ExternalService[], reach: BuildReach, fakedHosts: string[],
  *   network: string, net: LabNet, deadline: number }} where `network`: the build network's name, on `net`;
- *   `buildHosts`: `.kovo/lab.json` hosts only the build may reach; `fakedHosts`: every host of a vendor the lab fakes
- *   (`fakedVendorHosts`)
+ *   `reach`: what only the build may reach; `fakedHosts`: every host of a vendor the lab fakes (`fakedVendorHosts`)
  * @returns {Promise<BuildGate>}
  */
-export async function startBuildGate(ctx, engine, { project, externalServices, buildHosts, fakedHosts, network, net, deadline }) {
+export async function startBuildGate(ctx, engine, { project, externalServices, reach, fakedHosts, network, net, deadline }) {
   const name = buildGateName(project)
   // Builds never reach the fakes: Emulate is not running while images build, so a faked host is never allowed out
   // (even if listed) and every call to it is blocked and reported.
   const outside = externalServices.filter(s => !fakedHosts.includes(s.host))
-  const phase = { kind: /** @type {const} */ ('build'), buildHosts: buildHosts.filter(h => !fakedHosts.includes(h)), fakedHosts }
+  const open = { ...reach, hosts: reach.hosts.filter(h => !fakedHosts.includes(h)) }
+  const phase = { kind: /** @type {const} */ ('build'), reach: open, fakedHosts }
   const config = gateConfig(phase, outside, [], [net.gate], [], [])
   await engine.docker(['rm', '-f', name])
   const started = await engine.docker([
@@ -534,17 +551,19 @@ export async function startBuildGate(ctx, engine, { project, externalServices, b
     // Node's built-in http, https and fetch honour the proxy variables only with this set (Node 22.21+, 24.5+).
     'NODE_USE_ENV_PROXY=1',
   ]
-  return { kind: 'started', id, proxy, buildArgs: vars.flatMap(v => ['--build-arg', v]) }
+  return { kind: 'started', id, proxy, allow: config.allow, buildArgs: vars.flatMap(v => ['--build-arg', v]) }
 }
 
 /**
- * Read what the build gate blocked, then remove it.
- * @param {LabEngine} engine @param {Extract<BuildGate, { kind: 'started' }>} gate @returns {Promise<EgressReport>}
+ * Read what the build gate blocked and which hosts a learning build reached, then remove it.
+ * @param {LabEngine} engine @param {Extract<BuildGate, { kind: 'started' }>} gate @returns {Promise<BuildEgressReport>}
  */
 export async function stopBuildGate(engine, gate) {
   const logs = await engine.docker(['logs', gate.id])
   await engine.docker(['rm', '-f', gate.id])
-  return egressReport(logs, 'build')
+  const reached = gateEvents(logs.stdout).filter(e => e.kovoEgress === 'reached' && typeof e.host === 'string')
+  const hosts = sortedUnique(reached.map(e => e.host))
+  return { ...egressReport(logs, 'build'), reached: logs.code === 0 ? { kind: 'read', hosts } : { kind: 'unread' } }
 }
 
 /**

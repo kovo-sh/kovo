@@ -250,7 +250,7 @@ test('the gate never reports a loopback or same-lab address as a blocked host', 
       http: null,
       relays: [],
       fakes: [],
-      redirects: { kind: 'refuse' },
+      beyond: { kind: 'refuse' },
     },
     line => lines.push(JSON.parse(line)),
   )
@@ -287,7 +287,7 @@ test('a Stripe webhook endpoint without a secret gets a made-up one, and its del
     outward: text => text,
     delivery: { retryDelaysMs: [], timeoutMs: 5_000 },
   })
-  webhooks.publish('customer.created', { id: 'cus_1', object: 'customer' }, null)
+  webhooks.publish('customer.created', { id: 'cus_1', object: 'customer' }, null, 'cus_1')
   await webhooks.idle()
   assert.equal(got.length, 2)
   for (const signature of got) assert.match(signature, /^t=1700000000,v1=[0-9a-f]{64}$/)

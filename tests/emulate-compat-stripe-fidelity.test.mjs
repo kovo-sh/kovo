@@ -271,7 +271,12 @@ test('stripe fidelity: an endpoint that never answers times out; retries stop af
     outward: text => text,
     delivery: { retryDelaysMs: [20, 40], timeoutMs: 100 },
   })
-  const event = webhooks.publish('customer.created', { id: 'cus_1', object: 'customer' }, null)
+  const event = webhooks.publish(
+    'customer.created',
+    { id: 'cus_1', object: 'customer' },
+    null,
+    'cus_1',
+  )
   assert.equal(event.pending_webhooks, 1)
   await webhooks.idle()
   assert.equal(hung.length, 3, 'the first attempt and one per scheduled retry')

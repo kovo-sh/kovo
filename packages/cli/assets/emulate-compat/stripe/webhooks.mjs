@@ -42,12 +42,6 @@ export const DELIVERY = { retryDelaysMs: [1_000, 5_000, 25_000], timeoutMs: 10_0
 /** How much of an endpoint's answer a delivery keeps (`DeliveryAnswer.bodyChars` says how long it was). */
 const ANSWER_EXCERPT_CHARS = 600
 
-/** The customer an event is about: its object when that is a customer, else the object's `customer`. */
-const customerOf = object => {
-  if (object.object === 'customer') return object.id
-  return typeof object.customer === 'string' ? object.customer : null
-}
-
 /** A signing secret as Stripe makes one. */
 const newSecret = () => `whsec_${randomBytes(24).toString('hex')}`
 
@@ -208,9 +202,10 @@ export function createWebhooks({ seeded, now, log, outward, delivery }) {
     /**
      * Publish one event: log it and queue its delivery to every matching endpoint.
      * @param {string} type @param {Record<string, any>} object a snapshot @param {Record<string, unknown> | null} previous
+     * @param {string | null} customer whom the event is about (`ledger.mjs`), for `deliveriesOf` and `resend`
      * @returns {StripeEvent}
      */
-    publish(type, object, previous) {
+    publish(type, object, previous, customer) {
       const targets = [...endpoints.values()].filter(
         t => t.endpoint.status === 'enabled' && matches(t.endpoint.enabled_events, type),
       )
@@ -232,7 +227,7 @@ export function createWebhooks({ seeded, now, log, outward, delivery }) {
         const record = {
           event: event.id,
           type,
-          customer: customerOf(object),
+          customer,
           endpoint: target.endpoint.id,
           url: target.endpoint.url,
           state: 'pending',

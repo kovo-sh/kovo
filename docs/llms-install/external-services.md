@@ -495,7 +495,8 @@ List every real host the lab app still calls in `.kovo/lab.json`. Keys go in `.k
 
 `mode` must be `"test"`. `kovo lab boot --json` returns the list in `data.externalServices`. A host only the image
 build downloads from (never the running app) goes in `buildHosts` instead, as bare host names:
-`{ "buildHosts": ["downloads.example.com"] }`.
+`{ "buildHosts": ["downloads.example.com"] }`. Kovo writes that list itself from the first image build (lab-file page,
+"Build hosts").
 
 ## What the lab can reach
 

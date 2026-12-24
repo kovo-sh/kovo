@@ -30,7 +30,8 @@ import {
  *   completeSession: (id: string) => Promise<void>,
  * }} EmulatePort Emulate's own Stripe objects, read and written on loopback, every one returned with the ledger's
  *   fields filled in
- * @typedef {{ type: string, object: StripeObject, previous: Record<string, unknown> | null }} PendingEvent
+ * @typedef {{ type: string, object: StripeObject, previous: Record<string, unknown> | null, customer: string | null }}
+ *   PendingEvent `customer`: whom the event is about, also when its object does not say (`customerOf`)
  * @typedef {{ test_clock: string | null, default_payment_method: string | null }} CustomerExtra
  * @typedef {{ recurring: { interval: string, interval_count: number } | null, lookup_key: string | null,
  *   nickname: string | null }} PriceExtra
@@ -107,9 +108,16 @@ export function createLedger({ now, checkoutTtl, checkoutOrigin }) {
     customers.get(id) ?? { test_clock: null, default_payment_method: null }
   const setCustomer = (id, patch) => customers.set(id, { ...customerExtra(id), ...patch })
 
+  /** The customer an object belongs to: an invoice payment names only its invoice. @param {StripeObject} object */
+  const customerOf = object => {
+    if (object.object === 'customer') return object.id
+    if (object.object === 'invoice_payment') return invoices.get(object.invoice)?.customer ?? null
+    return typeof object.customer === 'string' ? object.customer : null
+  }
+
   /** Queue an event with a snapshot of `object` as it is now. */
-  const emit = (type, object, previous = null) => {
-    pending.push({ type, object: structuredClone(object), previous })
+  const emit = (type, object, previous = null, customer = customerOf(object)) => {
+    pending.push({ type, object: structuredClone(object), previous, customer })
   }
 
   /** The time of a customer's objects: its test clock's frozen time, else the real time. @param {string} customer */
@@ -315,11 +323,11 @@ export function createLedger({ now, checkoutTtl, checkoutOrigin }) {
     if (pm === undefined) throw noSuch('PaymentMethod', id)
     if (pm.customer === null)
       throw new StripeError(400, 'The payment method you provided is not attached to a customer.')
-    const extra = customerExtra(pm.customer)
-    if (extra.default_payment_method === id)
-      setCustomer(pm.customer, { default_payment_method: null })
+    const { customer } = pm
+    if (customerExtra(customer).default_payment_method === id)
+      setCustomer(customer, { default_payment_method: null })
     pm.customer = null
-    emit('payment_method.detached', pm)
+    emit('payment_method.detached', pm, null, customer)
     return pm
   }
 
@@ -509,7 +517,7 @@ export function createLedger({ now, checkoutTtl, checkoutOrigin }) {
     mark: () => pending.length,
     /** Queue an event at `mark` (before every event queued since). */
     emitAt(mark, type, object, previous = null) {
-      pending.splice(mark, 0, { type, object: structuredClone(object), previous })
+      pending.splice(mark, 0, { type, object: structuredClone(object), previous, customer: customerOf(object) })
     },
     timeOf,
     decorate,

@@ -49,6 +49,10 @@ import { settleLabVendors } from './lab-vendors.mjs'
  *   LabRestoreInput
  */
 
+/** What a restart reports about images: it builds none (`--no-build`), so nothing was blocked, pulled, checked or learned. */
+const NOTHING_BUILT = Object.freeze({
+  blockedHosts: [], baseImageRegistries: [], credentialChecks: [], buildHosts: { kind: 'not_built' },
+})
 const REBOOT = 'Run `kovo lab boot --json` to boot the lab again'
 
 /** How long one host port check waits for 127.0.0.1 to accept. */
@@ -109,8 +113,7 @@ export function loopbackPortOpen(port) {
  */
 export async function labRestore(ctx, input) {
   /** @param {string} hint @returns {LabBootResult} */
-  const refused = hint =>
-    ({ kind: 'failed', stage: 'validate', fixBy: 'compose_file', services: [], hint, blockedHosts: [], baseImageRegistries: [], credentialChecks: [] })
+  const refused = hint => ({ kind: 'failed', stage: 'validate', fixBy: 'compose_file', services: [], hint, ...NOTHING_BUILT })
   const manifest = readLabManifest(input.repo)
   if (manifest.kind === 'invalid')
     return refused(manifest.reason)
@@ -136,8 +139,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }) {
   const { engine } = input
   const project = labProjectName(input.repo)
   const record = readLabRecord(input.home, project)
-  const fail = (stage, fixBy, services, hint) =>
-    ({ kind: 'failed', stage, fixBy, services, hint, blockedHosts: [], baseImageRegistries: [], credentialChecks: [] })
+  const fail = (stage, fixBy, services, hint) => ({ kind: 'failed', stage, fixBy, services, hint, ...NOTHING_BUILT })
   if (record === null || record.restore === null)
     return fail('start', 'kovo', [], `Kovo has no record of how this lab was started. ${REBOOT}.`)
   const spec = record.restore
@@ -218,7 +220,6 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }) {
   const blockedHosts = groupBlockedHosts(attempts, 'ready')
   const { origin, projectId } = record
   return {
-    kind: 'ready', origin, projectId, services: ready, externalServices, warnings, blockedHosts, baseImageRegistries: [],
-    credentialChecks: [], vendors,
+    kind: 'ready', origin, projectId, services: ready, externalServices, warnings, vendors, ...NOTHING_BUILT, blockedHosts,
   }
 }

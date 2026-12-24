@@ -6,6 +6,7 @@ import { JOB_STARTING } from './background-job.mjs'
 import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDown, labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
+import { buildHostsNote } from './lab-build-hosts.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
 import { stopLabJob } from './lab-lock.mjs'
 import { planLab } from './lab-plan.mjs'
@@ -355,6 +356,8 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   const chosen = await chooseLinuxRuntime(ctx, flags, deps, home, state)
   state = chosen.state
   let emit = withNote(recordEmit, chosen.note)
+  /** What a lab boot this call finished learned about its build hosts, for the final message. */
+  let learned = ''
   const requestedApp = explicitApp(flags)
   if (requestedApp !== undefined && isPassed(state.steps.app) && state.app !== null)
     await assertSameApp(ctx, requestedApp, state.app, deps.gitTopLevel)
@@ -489,11 +492,15 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
           break
         }
         const projectId = labProjectId(state, repo)
-        const task = { kind: 'lab_boot', repo, labRoot: source.path, source: source.kind, composeFile: LAB_COMPOSE_FILE, projectId }
-        const poll = await pollLabTask(local, home, live?.task ?? { ...task, service: null, port: null }, deps, deadline, reader)
+        const task = live?.task ?? {
+          kind: 'lab_boot', repo, labRoot: source.path, source: source.kind, composeFile: LAB_COMPOSE_FILE,
+          service: null, port: null, projectId, learnBuildHosts: false,
+        }
+        const poll = await pollLabTask(local, home, task, deps, deadline, reader)
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
         const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason }
         outcome = labOutcome(result, { ...labData(result), source })
+        if (result.kind === 'ready') learned = buildHostsNote(result.buildHosts)
         break
       }
       case 'ready': {
@@ -548,7 +555,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   // Only the agent asks the user about committing `.kovo/`, and only for an app in a git repo.
   const appRepo = state.app === null || state.app.kind === 'url' ? null : state.app.path
   const commit = readyFor === 'agent' ? commitOfferText(labCommitOffer(appRepo)) : ''
-  return emit('ok', `${report.message}${commit}`, { ...statusData(state), dashboardUrl, ...report.data }, [
+  return emit('ok', `${report.message}${learned}${commit}`, { ...statusData(state), dashboardUrl, ...report.data }, [
     ...report.fixes,
     ...skippedFixes(state),
   ])
@@ -591,7 +598,7 @@ async function reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadlin
   const projectId = labProjectId(state, repo)
   const task = {
     kind: 'lab_boot', repo, labRoot: source.path, source: source.kind, composeFile: LAB_COMPOSE_FILE,
-    service: null, port: null, projectId,
+    service: null, port: null, projectId, learnBuildHosts: false,
   }
   return rebootLab(local, home, task, deps, deadline, announce, reader)
 }
@@ -750,7 +757,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     const projectId = labProjectId(state, repo)
     const task = live?.task ?? {
       kind: 'lab_boot', repo, labRoot: source.path, source: source.kind, composeFile,
-      service: flags.service ?? null, port, projectId,
+      service: flags.service ?? null, port, projectId, learnBuildHosts: flags['learn-build-hosts'] ?? false,
     }
     // Boots take minutes: the boot runs in the per-lab background job (shared with setup) and this call polls it.
     const poll = await pollLabTask(ctx, home, task, deps, deadline, 'agent')
@@ -787,8 +794,8 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     const vendors = result.vendors.map(v => ` ${v.note}.`).join('')
     const routes = result.vendors.flatMap(v => v.routes)
     const routed = routes.length ? ` Routed inside the lab: ${routes.join(', ')}.` : ''
-    const commit = commitOfferText(labCommitOffer(repo))
-    return emit('ok', `The lab is healthy and Kovo reaches it at ${data.origin}.${local}${vendors}${routed}${commit}`, data, [
+    const notes = `${local}${vendors}${routed}${buildHostsNote(result.buildHosts)}${commitOfferText(labCommitOffer(repo))}`
+    return emit('ok', `The lab is healthy and Kovo reaches it at ${data.origin}.${notes}`, data, [
       remediation('Continue setup'),
     ])
   })

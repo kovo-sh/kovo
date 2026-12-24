@@ -99,6 +99,13 @@ network before it reports ready. The restart runs in the background, so you may 
 If the lab cannot be restored, setup returns `lab_boot_failed`: run `kovo lab boot --json`. `kovo up` also starts
 Kovo's managed engine by itself.
 
+## An image build cannot reach a host
+
+The first build of a lab learns its hosts; later builds are locked to `buildHosts` in `.kovo/lab.json`. When a boot fails
+with `data.fixBy` `build_hosts`, set `buildHosts` to the exact value in `message` and boot again. If the first build
+failed halfway, or many hosts changed, fix the build error and run `kovo lab boot --learn-build-hosts --json` once
+instead. A host that stays blocked even then has a private address, or is a vendor host the lab fakes.
+
 ## OpenRouter key and credit
 
 - A key without credit: Kovo keeps the key (no new sign-in) and setup goes on to the app and the lab; only a scan needs
