@@ -69,7 +69,7 @@ test('signed-URL unauth_write_mint: request-plane-equal arms still confirm (clea
   )
   assert.equal(sameHeader.confirmed, true, sameHeader.reason)
   const transportOnly = mint(
-    { requestHeaders: { 'user-agent': 'control/1', 'x-kovo-trace': 'c1' } },
+    { requestHeaders: { 'user-agent': 'control/1', accept: '*/*', 'x-kovo-trace': 'c1' } },
     { requestHeaders: { accept: '*/*', 'x-kovo-trace': 'p1' } },
   )
   assert.equal(transportOnly.confirmed, true, transportOnly.reason)

@@ -16,6 +16,7 @@ import {
   canonicalRoutePath,
   containsRedactedRequestPlane,
   extractSignedCloudUrls,
+  handlerHeaderParityGap,
   isUnauthenticatedExchange,
   normalizeOriginKey,
   requestPlaneParityGap,
@@ -252,6 +253,14 @@ function assessUnauthWriteMintVariant(ctx: SignedUrlMintContext): SignedUrlMintA
       'signed_url_control_request_plane_mismatch',
       ['same_query_and_headers_negative_control'],
       `Signed-URL unauth_write_mint rejected: the probe ${parityGap === 'query' ? 'query string' : 'carries a non-transport header that'} differs from the anonymous 401/403 control, so the 2xx may come from a probe-only credential (API key/token) rather than missing authentication.`,
+    )
+  }
+  const handlerGap = handlerHeaderParityGap(control, probe)
+  if (handlerGap) {
+    return fail(
+      'signed_url_control_request_plane_mismatch',
+      ['same_query_and_headers_negative_control'],
+      `Signed-URL unauth_write_mint rejected: the probe's raw ${handlerGap} header differs from the anonymous 401/403 control, so the control may have reached another virtual host or handler than the 2xx probe.`,
     )
   }
   const ctlExtracted = extractSignedCloudUrls(control)
