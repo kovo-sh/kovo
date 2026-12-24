@@ -132,6 +132,25 @@ describe('readStepJson: parsed | absent | unread, never undefined', () => {
     ])
       assert.deepEqual(readStepJson(step), { kind: 'absent' }, JSON.stringify(step))
   })
+
+  test('a standalone JSONP call is unread; a chained UJS script call or a following statement is not JSONP', () => {
+    // Standalone JSONP denials fail closed (never data, never plain text), with trailing `;`, comments or a cut body.
+    for (const body of [
+      'cb({"ok":false,"error":"forbidden"});',
+      'cb({"ok":false,"error":"forbidden"}) ; /* done */ // eof\n;',
+      'cb({"note":"a ) inside \\" a string","n":[1,{"x":")"}]})',
+      'cb({"ok":false,"error":"forb',
+    ])
+      assert.deepEqual(readStepJson({ body }), { kind: 'unread' }, JSON.stringify(body))
+    // `text/javascript` UJS responses chain a method call after `$("#r")`: script, not a callback wrapper.
+    for (const body of [
+      '$("#r").html("{\\"ok\\":true}")',
+      '$("#r").html("{\\"ok\\":true}");',
+      'cb({"a":1}); document.title = "x"',
+      'cb({"a":1})(2)',
+    ])
+      assert.deepEqual(readStepJson({ body }), { kind: 'absent' }, JSON.stringify(body))
+  })
 })
 
 describe('proof-receipt-2 webhookReadbackBound: an unread pre-probe baseline vetoes the bind (c60-6de1f3a4fb)', () => {

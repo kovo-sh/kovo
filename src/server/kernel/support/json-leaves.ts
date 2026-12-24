@@ -168,7 +168,50 @@ function opensJsonValue(body: string, i: number): boolean {
   return JSON_LITERAL_NAMES.some(lit => body.startsWith(lit, i))
 }
 
-/** A JSONP call at `i`: a dotted identifier path, then `(` and a JSON value (spaces and comments allowed between). */
+/** Past `from`, only whitespace, `/* *\/` or `//` comments and `;` remain up to EOF: the call is the whole program. */
+function endsProgram(body: string, from: number): boolean {
+  let i = from
+  for (;;) {
+    i = skipLead(body, i)
+    if (i >= body.length) return true
+    if (body[i] === ';') i += 1
+    else if (body.startsWith('//', i)) {
+      const nl = body.indexOf('\n', i + 2)
+      if (nl < 0) return true
+      i = nl + 1
+    } else return false
+  }
+}
+
+/**
+ * Whether the call whose `(` sits at `open` is a standalone top-level invocation: its matching `)` (string literals and
+ * nested brackets skipped) ends the program. A cut body (no matching `)`) or mismatched brackets cannot be read
+ * either way, so it fails closed as standalone (`unread`); a chained access (`$("#r").html(...)`) or a following
+ * statement is not a JSONP wrapper.
+ */
+function callEndsProgram(body: string, open: number): boolean {
+  const closers: string[] = []
+  for (let i = open; i < body.length; i += 1) {
+    const c = body[i]!
+    if (c === '"' || c === "'") {
+      i += 1
+      while (i < body.length && body[i] !== c) i += body[i] === '\\' ? 2 : 1
+      if (i >= body.length) return true
+    } else if (c === '(') closers.push(')')
+    else if (c === '[') closers.push(']')
+    else if (c === '{') closers.push('}')
+    else if (c === ')' || c === ']' || c === '}') {
+      if (closers.pop() !== c) return true
+      if (closers.length === 0) return endsProgram(body, i + 1)
+    }
+  }
+  return true
+}
+
+/**
+ * A JSONP call at `i`: a dotted identifier path, then `(` and a JSON value (spaces and comments allowed between), as
+ * the whole program: a chained method call on the result (a UJS `$("#r").html(...)` response) is script, not JSONP.
+ */
 function opensJsonpCall(body: string, i: number): boolean {
   let j = identEnd(body, i)
   if (j === i) return false
@@ -182,7 +225,7 @@ function opensJsonpCall(body: string, i: number): boolean {
     if (next === skipLead(body, k + 1)) return false
     j = next
   }
-  return body[j] === '(' && opensJsonValue(body, skipLead(body, j + 1))
+  return body[j] === '(' && opensJsonValue(body, skipLead(body, j + 1)) && callEndsProgram(body, j)
 }
 
 /** The keyword at `i` as a whole word (not the prefix of a longer identifier). */
