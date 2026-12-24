@@ -5,10 +5,11 @@
  * through `armCausalTenancyDelta` -> `evaluateCausalProofWithKis` (the untouched pure causal kernel), BEFORE the
  * settlement's `missing_host_victim_canary` exit. A round with an HTTP `victimSetup` whose probe carried a
  * `mutationCanary` keeps the legacy canary diagnostics (that round is the canary-write lane: its own binding gap is the
- * actionable fault; a mint the probe never sent claims no canary write in either mode), as does an owner `victimCanary` whose setup the app refused (non-2xx); one minted into a served
+ * actionable fault; a mint the probe never sent claims no canary write in either mode), as does an owner `victimCanary`
+ * whose setup the app refused (non-2xx); one minted into a served
  * setup alone (PULSE4: a state-transition probe carries no attacker mint) still settles here on that setup anchor. The host only cites recorded exchanges:
  *  - the probe is the script's ONE `role: 'probe'` exchange; the owner's create is the UNIQUE pre-probe non-read the
- *    script tagged `role: 'victimSetup'` (several: `unarmed`). With none, a pre-seeded entity anchors on the owner's
+ *    script tagged `role: 'victimSetup'` (several: the DB row diff, else `unarmed`). With none, a pre-seeded entity anchors on the owner's
  *    earliest tagged pre-probe `beforeRead` (one owner persona, else `unarmed`) ONLY when the bound run log holds the
  *    host seed's own create of the entity the probe addresses (`seededCreateOf`): no attested seed create is
  *    `not_applicable` (the legacy diagnostic stands), several are `unarmed`. The kernel cites the seed create; a
@@ -103,7 +104,8 @@ export async function settleCanarylessCausalWrite(
   const unarmed = (reason: string): CanarylessWriteSettlement =>
     unarmedSettlement(core, state, probe, pathTemplate, reason)
   // PULSE4: a `mutationCanary` the probe carried is the canary-write lane's own claim (its binding gap is the actionable
-  // fault); one the probe never sent claims no canary write, whatever the mode. So is an owner `victimCanary` whose setup the app refused (non-2xx: the legacy `setup_rejected_non2xx`); an
+  // fault), and so is an owner `victimCanary` whose setup the app refused (non-2xx: the legacy `setup_rejected_non2xx`).
+  // A `mutationCanary` the probe never sent claims no canary write, whatever the mode; an
   // owner `victimCanary` minted into a served HTTP `victimSetup` alone is still a canary-less causal claim on it.
   const canaryWrite = carriesMutationCanary(state.canaries, probe.usedHandles)
   const refusedSetup = minted && setups.some(e => !isHttp2xx(e.status))
