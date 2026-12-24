@@ -18,6 +18,7 @@ import { RunScope } from './core/fx/run-scope.ts'
 import { KillSwitchTrippedError } from './kill-switch.ts'
 import type { GlobalKillSwitch } from './kill-switch.ts'
 import { brandAcrossModuleCopies } from './core/js/module-copy-brand.ts'
+import { RunDrainWindow } from './core/fx/run-drain-window.ts'
 
 export class InvalidRunIdError extends Error {
   readonly code = 'INVALID_RUN_ID'
@@ -34,9 +35,13 @@ export class RunAbortError extends Error {
     brandAcrossModuleCopies(this, 'RunAbortError')
   }
 
-  constructor(message: string) {
+  /** The aborted run's drain window: how long work past the abort may still use the run's resources. */
+  readonly drainWindow: RunDrainWindow
+
+  constructor(message: string, drainWindow: RunDrainWindow) {
     super(message)
     this.name = 'RunAbortError'
+    this.drainWindow = drainWindow
   }
 }
 
@@ -140,6 +145,21 @@ function detachQuietly(release: () => void): () => void {
   return () => { try { release() } catch { /* ignore */ } }
 }
 
+/** `true` when `done` settled within `timeoutMs` (`0`: only if it already has). */
+async function settlesWithin(done: Promise<true>, timeoutMs: number): Promise<boolean> {
+  if (timeoutMs === 0) return Promise.race([done, Promise.resolve(false)])
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timedOut = new Promise<false>(resolve => {
+    timer = setTimeout(() => resolve(false), timeoutMs)
+    timer.unref?.()
+  })
+  try {
+    return await Promise.race([done, timedOut])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 interface ResourceDrainTally {
   disposed: number
   errors: Array<{ name: string; error: string }>
@@ -152,6 +172,7 @@ export class RunContext {
   readonly abortController: AbortController
   /** Native Effect-Lite scope owning this run's LIFO teardown; its `signal` follows `signal`. */
   readonly scope: RunScope
+  private readonly drainWindow = new RunDrainWindow()
   private readonly defaultDrainTimeoutMs: number
   private readonly onDispose: ((runId: string) => void) | undefined
   private readonly resources = new Map<number, RegisteredResource>()
@@ -183,7 +204,7 @@ export class RunContext {
     if (options.parentSignal) {
       const parent = options.parentSignal
       const onParentAbort = () => {
-        this.abort(parent.reason ?? new RunAbortError(`Parent signal aborted for run "${this.runId}".`))
+        this.abort(parent.reason ?? this.abortError(`Parent signal aborted for run "${this.runId}".`))
       }
       if (parent.aborted) {
         onParentAbort()
@@ -233,10 +254,15 @@ export class RunContext {
     return this.resourceTransitionQueue
   }
 
+  /** A typed teardown abort reason bound to this run's drain window. */
+  abortError(message: string): RunAbortError {
+    return new RunAbortError(message, this.drainWindow)
+  }
+
   /** Abort this run immediately with an optional reason. */
   abort(reason?: unknown): void {
     if (!this.abortController.signal.aborted) {
-      this.abortController.abort(reason ?? new RunAbortError(`Run "${this.runId}" aborted.`))
+      this.abortController.abort(reason ?? this.abortError(`Run "${this.runId}" aborted.`))
     }
   }
 
@@ -411,6 +437,7 @@ export class RunContext {
   /**
    * Abort `signal`, drain tracked async tasks up to `timeoutMs`, execute ALL registered disposers
    * with `Promise.allSettled` (even when one or more throw), and remove this run from `AppRuntime`.
+   * Work holding the drain window (`RunDrainWindow`) is aborted when it runs out, and its teardown gets one more.
    */
   drainAndDispose(timeoutMs = this.defaultDrainTimeoutMs): Promise<RunDrainReport> {
     if (this.disposePromise) {
@@ -438,9 +465,13 @@ export class RunContext {
     }
   }
 
+  private expireDrainWindow(): boolean {
+    return this.drainWindow.expire(this.abortError(`Run "${this.runId}" drain window expired.`))
+  }
+
   private async performDrainAndDispose(timeoutMs: number): Promise<RunDrainReport> {
     const startedAt = Date.now()
-    const disposedError = new RunAbortError(`RunContext "${this.runId}" disposed.`)
+    const disposedError = this.abortError(`RunContext "${this.runId}" disposed.`)
     this.abort(disposedError)
 
     const pendingTasks = [...this.tasks.values()]
@@ -453,22 +484,11 @@ export class RunContext {
           tasksDrained += 1
         }),
       )
-      const allDone = Promise.allSettled(tracked).then(() => true)
-      if (timeoutMs === 0) {
-        await Promise.race([allDone, Promise.resolve(false)])
-      } else {
-        let timer: ReturnType<typeof setTimeout> | undefined
-        const timedOut = new Promise<boolean>(resolve => {
-          timer = setTimeout(() => resolve(false), timeoutMs)
-          timer.unref?.()
-        })
-        try {
-          await Promise.race([allDone, timedOut])
-        } finally {
-          if (timer !== undefined) clearTimeout(timer)
-        }
-      }
+      const allDone = Promise.allSettled(tracked).then((): true => true)
+      if (!(await settlesWithin(allDone, timeoutMs)) && this.expireDrainWindow())
+        await settlesWithin(allDone, timeoutMs)
     }
+    this.expireDrainWindow() // whatever still unwinds past this point must not start work on disposed resources
 
     const tasksTimedOut = Math.max(0, tasksTotal - tasksDrained)
 

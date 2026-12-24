@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { RunNotFoundError } from '../src/server/core/ports/oob-drain.ts'
 import { Execution } from '../src/server/execution.ts'
+import { RunAbortError } from '../src/server/run-context.ts'
 import type { Run } from '../src/server/store.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -151,4 +152,30 @@ test('a non-not-found run lookup fault is reported without disposal', async t =>
   const failure = events.find(e => e.kind === 'run.wake_step_failed')
   assert.equal(failure?.detail?.step, 'run_lookup')
   assert.equal(failure?.detail?.errorClass, 'SyntaxError')
+})
+
+test('the wake after a stop aborts the run task with the reason carrying the drain window', async t => {
+  const { store, execution, runId } = setup(t)
+  const run = store.run(runId)
+  const controller = new AbortController()
+  const task = { controller, goalRevision: run.goalRevision, scopeRevision: run.scopeRevision }
+  execution.threatModeling.set(runId, task)
+  let finish = (): void => undefined
+  const work = new Promise<void>(resolve => {
+    finish = resolve
+  })
+  execution.spawnRunTask(runId, 'run-session', () => work, { controller })
+  store.command({ requestId: randomUUID(), runId, action: 'stop' })
+
+  execution.wake()
+
+  const reason: unknown = controller.signal.reason
+  assert.ok(reason instanceof RunAbortError, 'a bare abort would leave the deadline review unbound')
+  finish()
+  await execution.disposeRun(runId)
+  let expired = false
+  reason.drainWindow.hold(() => {
+    expired = true
+  })
+  assert.equal(expired, true, 'it is the window of the disposed run: later work ends at once')
 })
