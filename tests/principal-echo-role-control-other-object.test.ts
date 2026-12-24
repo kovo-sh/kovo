@@ -30,6 +30,12 @@ const sealed = JSON.parse(
 const witness = sealed.bmcPins.find(p => p.side === 'fp')!.trace as Trace
 const exchange = (id: string): Ex => witness.exchanges.find(ex => ex.exchangeId === id)!
 const OTHER = '/api/notes/7e0c3f9a52d1b84e6a0f2c9d17b3e548'
+/** pmr-25b35bc49c23: the witness with the owner re-read `x6` keeping the baseline object's path, respelled by `f`. */
+const respelled = (f: (pathAndQuery: string) => string): Trace =>
+  withReRead(ex => {
+    assert.ok(typeof ex.pathAndQuery === 'string', 'x6 records its request target')
+    return { ...ex, pathAndQuery: f(ex.pathAndQuery) }
+  })
 
 /** The sealed role-control witness with the owner re-read `x6` rewritten by `edit`. */
 const withReRead = (edit: (ex: Ex) => Ex): Trace => ({
@@ -84,5 +90,45 @@ describe('H3 clears a read of another object or principal', () => {
     assert.equal(h3(witness), GUARD)
     assert.equal(codeOf(witness), GUARD)
     assert.equal(family.isCleanTwin(witness).mustReject, true)
+  })
+
+  test('pmr-25b35bc49c23: an owner re-read of the baseline path differing only in its query still vetoes', () => {
+    // A non-selecting query pair: the query is excluded from the REST operation key.
+    const t = respelled(q => `${q}?view=full`)
+    assert.equal(h3(t), GUARD)
+    assert.equal(codeOf(t), GUARD)
+  })
+
+  test('pmr-25b35bc49c23: a trailing slash or case spelling of the baseline path still vetoes', () => {
+    const id = (q: string, f: (seg: string) => string) => q.replace(/[^/]+$/, f)
+    const spellings = [(q: string) => `${q}/`, (q: string) => id(q, seg => seg.toUpperCase())]
+    for (const spell of spellings) {
+      const t = respelled(spell)
+      assert.equal(h3(t), GUARD, exchange('x6').pathAndQuery ?? 'x6')
+      assert.equal(codeOf(t), GUARD)
+    }
+  })
+
+  test('R3-05 pmr-25b35bc49c23: a repeated-slash spelling of the baseline path still vetoes', () => {
+    // Origin-form `//api/...` is a path, never an authority; an absolute-form target keeps its own path.
+    const spellings = [
+      (q: string) => q.replace('/notes/', '//notes/'),
+      (q: string) => `/${q}`,
+      (q: string) => `http://app-a.invalid${q}`,
+    ]
+    for (const spell of spellings) {
+      const t = respelled(spell)
+      assert.equal(h3(t), GUARD, spell(exchange('x6').pathAndQuery ?? ''))
+      assert.equal(codeOf(t), GUARD)
+    }
+  })
+
+  test('R3-05 pmr-25b35bc49c23: a repeated-slash read of another object still clears', () => {
+    const t = withReRead(ex => ({
+      ...ex,
+      pathAndQuery: `/${OTHER.replace('/notes/', '//notes/')}`,
+    }))
+    assert.equal(h3(t), null)
+    assert.equal(codeOf(t), 'confirmed')
   })
 })
