@@ -31,7 +31,12 @@ import {
   type SubstantiveJsonVocabulary,
   type SubstantivePolarity,
 } from './oracle-invariants-role-premise.ts'
-import { sameImpactPrincipal, sameImpactTarget, sameReadTarget } from './impact-step-binding.ts'
+import {
+  readsCreatedObject,
+  sameImpactPrincipal,
+  sameImpactTarget,
+  sameReadTarget,
+} from './impact-step-binding.ts'
 import type { ImpactAssessment, ImpactStep } from '../ir/oracle-invariants-types.ts'
 import {
   isSuccess,
@@ -511,15 +516,51 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     const ids = (a: Actor) => [a.handle?.toLowerCase() ?? '', ...actorTenants(a)].filter(Boolean)
     const mine = new Set(ids(mutatingProbe.actor))
     const personas = new Set(allSteps.flatMap(s => ids(s.actor)))
+    // c60-9cadf70954 (pmr-bb43d312fe7f): a keyed field binds the record; a scalar list item (a share list) only grants.
+    const leafValues = (b: ImpactStep, keyedOnly: boolean): string[] =>
+      [...flattenJson(probeReadView(b)).entries()]
+        .filter(([k]) => !keyedOnly || !k.endsWith(']'))
+        .map(([, v]) => v.trim().toLowerCase())
     const ownTenantBaseline = (b: ImpactStep): boolean => {
       const asProbe: ImpactStep = { ...b, actor: mutatingProbe.actor, json: probeReadView(b) }
-      const held = [...flattenJson(asProbe.json).values()].map(v => v.trim().toLowerCase())
-      const who = held.filter(v => personas.has(v))
+      const keyedWho = leafValues(b, true).filter(v => personas.has(v))
+      const who = keyedWho.length ? keyedWho : leafValues(b, false).filter(v => personas.has(v))
       return (
         responseScopedToOwnTenant(asProbe, steps, resourceTenant) ||
         probeOwnsServedRecord(asProbe, steps) ||
         (who.length > 0 && who.every(v => mine.has(v)))
       )
+    }
+    // c60-9cadf70954: a 2xx -> 404/410 readback shows only that a record its reader could see is gone. It binds an owner
+    // only by host provenance: created in-run by another principal, a keyed field naming one (or, cross-tenant, a foreign
+    // tenant label / tenant-attributed host canary), and never beside a keyed probe identity. Opaque owners fail closed.
+    const removedRecordOwnedByPeer = (b: ImpactStep | null, cross: boolean): boolean => {
+      if (!b) return false
+      const keyed = new Set(leafValues(b, true))
+      const peer = (a: Actor): boolean =>
+        isNamedNonAnonymousActor(a) &&
+        !isUnknownDerivedPrincipal(a) &&
+        a.handle!.trim().toLowerCase() !== mutatingProbe.actor.handle?.trim().toLowerCase() &&
+        (!cross || actorsAreCrossTenant(a, mutatingProbe.actor))
+      const named = allSteps
+        .map(s => s.actor)
+        .filter(a => peer(a) && keyed.has(a.handle!.trim().toLowerCase()))
+      const foreignTenant =
+        cross &&
+        allSteps.some(s => [...actorTenants(s.actor)].some(t => keyed.has(t) && !mine.has(t)))
+      const canary =
+        cross &&
+        [...flattenJson(probeReadView(b)).values()].some(v => {
+          const t = matchRegisteredCanary(v, hostCanaries)?.tenant?.trim().toLowerCase()
+          return Boolean(t) && !mine.has(t!)
+        })
+      const created = allSteps.some(
+        c => peer(c.actor) && readsCreatedObject(allSteps, c, b, resourceIdsInJson),
+      )
+      const probeNamed = [...mine].some(
+        v => keyed.has(v) && !named.some(a => actorTenants(a).has(v)),
+      )
+      return !probeNamed && (named.length > 0 || foreignTenant || canary || created)
     }
     const victimReadMatchesObserved = (b: ImpactStep, a: ImpactStep): boolean => {
       if (
@@ -548,11 +589,13 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     }
     // c60-36ccd3e148: either reader proves a crossing only on an object the probe does not own (an owner deleting its
     // own shared record, read back by another tenant's reader, is in policy).
+    const removalRead = persistence.after !== null && !isSuccess(persistence.after.status)
     const crossTenantObserved = Boolean(
       crossTenant &&
       persistence.after &&
       persistence.before &&
       !ownTenantBaseline(persistence.before) &&
+      (!removalRead || removedRecordOwnedByPeer(persistence.before, true)) &&
       (actorsAreCrossTenant(persistence.after.actor, mutatingProbe.actor) ||
         (!persistence.fresh &&
           (isObjectScopedRequest(mutatingProbe) || isObjectScopedRequest(persistence.after)) &&
@@ -564,10 +607,11 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
         `Mutating probe ${mutatingProbe.id} succeeded, but there is no privilege/ownership differential: ${escalationReason || 'the actor is in the resource tenant and no required role is exceeded'}. A same-tenant content write by ${probe.actor.role ?? 'an authenticated actor'} is in policy.`,
       )
     }
-    // c60-36ccd3e148: a 2xx -> 404/410 readback diff is a removal, never a protected-field mutation (fields vanish).
-    const removalRead = persistence.after !== null && !isSuccess(persistence.after.status)
+    // c60-36ccd3e148 (pmr-70c4821d87d1): a 2xx -> 404/410 diff moves a protected field only on a peer-owned record.
     const protectedChanged =
-      persistence.fresh || removalRead ? [] : base.changedFields.filter(isProtectedField)
+      persistence.fresh || (removalRead && !removedRecordOwnedByPeer(persistence.before, false))
+        ? []
+        : base.changedFields.filter(isProtectedField)
     // Cross-tenant writes may persist any field; same-tenant escalation must move a protected field (a declared oracle
     // event never substitutes for a differential). Function-level escalation (lower role mutates an operation a
     // host-verified role premise restricts; never URL wording) makes the function the asset; any other content write

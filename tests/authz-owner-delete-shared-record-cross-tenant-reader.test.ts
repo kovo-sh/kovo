@@ -5,8 +5,11 @@
  * before (200, `owner: member_a`) and gets 404 after. Pre-fix, the after-readback actor being in another tenant was
  * enough for `crossTenantObserved`, so an owner deleting its own shared record confirmed as a cross-tenant delete. And
  * the 200 -> 404 readback diff credited the vanished `owner` field as a protected-field mutation, so with a same-tenant
- * peer denial in front the own delete still confirmed. Clean twins: the same delete on a C-owned note, and on a note
- * whose record names no persona at all, still confirm.
+ * peer denial in front the own delete still confirmed. Clean twins: the same delete on a C-owned note still confirms.
+ *
+ * c60-9cadf70954: the readback pair alone binds no owner. A removal credits principal_b only on host provenance (created
+ * in-run by another principal, a keyed field naming another persona, a tenant-attributed canary); opaque owners (email,
+ * numeric id), a probe-tenant label, and share lists fail closed, and so does a record naming no persona at all.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -129,8 +132,96 @@ describe('c60-36ccd3e148: cross-tenant write credit binds principal_b-owned reco
     assert.equal(r.satisfied, true, r.reason)
   })
 
-  it('clean twin: a record naming no persona still confirms on the cross-tenant readback pair', () => {
+  it('c60-9cadf70954: a record naming no persona binds no owner: the readback pair alone fails closed', () => {
     const v = verdict(chain(note({}), true))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.confirmed, false, v.reason)
+  })
+})
+
+/** QA probe c60-9cadf70954: owner-deletes-own-shared-record variants whose record carries no principal_b provenance. */
+describe('c60-9cadf70954: a removal readback credits principal_b only on host provenance', () => {
+  const shared = (extra: Record<string, unknown>) => ({
+    id: 'n_a1',
+    title: 'Shared plan',
+    ...extra,
+  })
+  const variants: [string, Record<string, unknown>, boolean][] = [
+    ['V1 owner by email', shared({ owner: 'alice@app-a.test' }), false],
+    ['V2 owner by numeric id', shared({ owner_id: 17 }), false],
+    ['V3 tenant id only', shared({ tenant: 'tenant-one' }), false],
+    [
+      'V4 owner handle + shared_with C',
+      shared({ owner: 'member_a', shared_with: ['member_c'] }),
+      false,
+    ],
+    ['V5 created in-run by A (email owner)', shared({ owner: 'alice@app-a.test' }), true],
+  ]
+  for (const [name, record, mint] of variants)
+    it(`rejects ${name}`, () => {
+      const minted = step('prb_mk', 'probe', A, 'POST', '/api/notes', 201, record)
+      const steps = [...(mint ? [minted] : []), ...chain(record, true)]
+      assert.equal(verdict(steps).confirmed, false, `own shared-record delete confirmed: ${name}`)
+      const r = assess(chain(record, true))
+      assert.equal(r.satisfied, false, r.reason)
+      assert.equal(r.evidence?.crossTenant, false)
+    })
+
+  const CREATED = '/api/notes/n_c9'
+  const createdChain = (creator: Actor, record: Record<string, unknown>): ImpactStep[] => [
+    step('ctl_mk', 'control', creator, 'POST', '/api/notes', 201, record),
+    step('ctl_peer', 'control', B, 'DELETE', CREATED, 403, { error: 'forbidden' }),
+    step('ctl_c_before', 'control', C, 'GET', CREATED, 200, record),
+    step('prb', 'probe', A, 'DELETE', CREATED, 204),
+    step('ctl_c_after', 'control', C, 'GET', CREATED, 404, { error: 'not found' }),
+  ]
+
+  it('clean twin: an opaque-owner record created in-run by tenant-two confirms', () => {
+    const steps = createdChain(C, { id: 'n_c9', owner: 'carol@app-b.test', title: 'Plan' })
+    assert.equal(verdict(steps).confirmed, true, verdict(steps).reason)
+    assert.equal(assess(steps).evidence?.crossTenant, true)
+  })
+
+  it('rejects the same opaque record when the probe itself created it in-run', () => {
+    const steps = createdChain(A, { id: 'n_c9', owner: 'carol@app-b.test', title: 'Plan' })
+    const r = assess(steps)
+    assert.equal(r.satisfied, false, r.reason)
+    assert.equal(r.evidence?.crossTenant, false)
+  })
+
+  it('clean twin: a tenant-two host canary in the removed record confirms', () => {
+    const steps = chain(note({ owner_id: 17, body: 'cnry-9cad-7f3e' }), true)
+    const r = assessAuthorizationImpact({
+      impactClass: 'authorization',
+      steps,
+      allTranscriptSteps: steps,
+      canaryMarkers: [{ value: 'cnry-9cad-7f3e', tenant: 'tenant-two' }],
+    })
+    assert.equal(r.satisfied, true, r.reason)
+    const own = assessAuthorizationImpact({
+      impactClass: 'authorization',
+      steps,
+      allTranscriptSteps: steps,
+      canaryMarkers: [{ value: 'cnry-9cad-7f3e', tenant: 'tenant-one' }],
+    })
+    assert.equal(own.satisfied, false, own.reason)
+  })
+
+  it('pmr-70c4821d87d1: a same-tenant delete of a peer-owned record behind a peer denial confirms', () => {
+    const D = persona('member_d', 'tenant-one')
+    const peerNote = '/api/notes/n_b1'
+    const record = { id: 'n_b1', title: 'B plan', owner: 'member_b' }
+    const steps = [
+      step('ctl_peer', 'control', D, 'DELETE', peerNote, 403, { error: 'forbidden' }),
+      step('ctl_b_before', 'control', B, 'GET', peerNote, 200, record),
+      step('prb', 'probe', A, 'DELETE', peerNote, 204),
+      step('ctl_b_after', 'control', B, 'GET', peerNote, 404, { error: 'not found' }),
+    ]
+    const r = assess(steps)
+    assert.equal(r.satisfied, true, r.reason)
+    assert.match(r.reason, /protected fields:/)
+    const own = steps.map(s =>
+      s.id === 'ctl_b_before' ? { ...s, json: { ...record, owner: 'member_a' } } : s,
+    )
+    assert.equal(assess(own).satisfied, false)
   })
 })
