@@ -240,11 +240,7 @@ export function isClonedLiveVolume(m: AttachMount, volume: AttachForkVolumeMount
 
 /** The cgroup limits of every attach fork primary: the lab primary defaults under the operator's `KOVO_LAB_MAX_*`. */
 export const attachForkResourceLimits = (env: NodeJS.ProcessEnv) =>
-  resolveLabServiceResourceLimits(
-    { memoryLimit: labServiceMemoryRequest({}, {}, true) },
-    {},
-    env,
-  )
+  resolveLabServiceResourceLimits({ memoryLimit: labServiceMemoryRequest({}, {}, true) }, {}, env)
 
 /**
  * The fork's hardened `docker run` argv (every value from the inspected primary rides as one argv element): bounded

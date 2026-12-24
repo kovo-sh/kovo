@@ -106,8 +106,8 @@ export function renderRootBrief(f: RootBriefFacts): string {
     `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children - active_children; ` +
       'the host facts of every turn carry the live max_children, re-sized from the realized $ per agent-second against ' +
       'the remaining budget and window; spawn_worker is refused with raw host facts when no slot is free).',
-    'Worker startup overlap: when you delegate, make the initial spawn_worker calls on Turn 0, ahead of or in the same ' +
-      'turn as your first kovo-run. Workers then start while any kovo.fork() universe the host prewarms is still ' +
+    'Worker startup overlap: when you delegate, spawn your initial workers on Turn 0, ahead of or in the same turn ' +
+      'as your first kovo-run. Workers then start while any kovo.fork() universe the host prewarms is still ' +
       'booting, instead of waiting behind your own probing.',
     planePointersLine(f.targetMode),
     `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +

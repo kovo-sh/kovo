@@ -146,7 +146,12 @@ test('depth policy: memory is the only ceiling, and depth never falls as demand 
     assert.equal(previous, fitting, 'demand past the ceiling fills it exactly')
   }
   // A fork as large as the ceiling (or an unusable estimate) still keeps the one default standby.
-  for (const forkBytes of [MAX_LAB_CONTAINER_MEMORY_BYTES, 2 * MAX_LAB_CONTAINER_MEMORY_BYTES, 0, NaN])
+  for (const forkBytes of [
+    MAX_LAB_CONTAINER_MEMORY_BYTES,
+    2 * MAX_LAB_CONTAINER_MEMORY_BYTES,
+    0,
+    NaN,
+  ])
     assert.equal(depthOf(9, SLOW_MS, forkBytes), 1)
 })
 

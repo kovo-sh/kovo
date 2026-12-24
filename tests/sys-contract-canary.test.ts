@@ -276,7 +276,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
 
 test('the Root brief times initial spawns ahead of the first kovo-run, outside every static prompt head', () => {
   const overlap =
-    /when you delegate, make the initial spawn_worker calls on Turn 0, ahead of or in the same turn as your first kovo-run/
+    /when you delegate, spawn your initial workers on Turn 0, ahead of or in the same turn as your first kovo-run/
   const modes = [
     { kind: 'blackbox', liveBaseUrl: promptOrigin },
     { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: promptOrigin },
