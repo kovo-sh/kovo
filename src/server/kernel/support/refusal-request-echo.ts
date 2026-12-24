@@ -38,7 +38,8 @@ export type HandleGradePredicate = (token: string, raw: string) => boolean
 export interface IssuerReading {
   /** ALWAYS equals `wireRefusalStanding(f, 'denied_or_not_found', envelope).kind` (S1-P0-1). */
   readonly standing: IssuerStanding['kind']
-  /** Identity unless all 7 guards hold; strips only non-handle-grade tokens present in `f.pathAndQuery` (S1-P0-2). */
+  /** Identity unless all 7 guards hold; strips only non-handle-grade tokens present in `f.pathAndQuery` (S1-P0-2), plus the
+   * body-only prose words of a clean HTML `404` page ({@link cleanNotFoundPageWords}). */
   readonly strip: (s: Set<string> | null) => Set<string> | null
 }
 
@@ -188,10 +189,7 @@ const pctRound = (s: string): string => {
  * unescaped, then percent-decoded). */
 function responseSpellings(f: FactExchange, rawResp: string): string[] {
   const out: string[] = []
-  const add = (s: string) => {
-    for (let cur = s, prev = ''; cur !== prev; prev = cur, cur = unescRound(cur))
-      for (let p = cur, pp = ''; p !== pp; pp = p, p = pctRound(p)) out.push(p)
-  }
+  const add = (s: string) => decodedRounds(s, out)
   add(rawResp)
   for (const v of Object.values(f.responseHeaders)) add(v)
   const stack: unknown[] = [f.responseJson, asJson(rawResp.trim())]
@@ -205,6 +203,61 @@ function responseSpellings(f: FactExchange, rawResp: string): string[] {
       }
   }
   return out
+}
+/** Each escape-decoding round of `s`, each then percent-decoded round by round, pushed onto `out`. */
+function decodedRounds(s: string, out: string[]): void {
+  for (let cur = s, prev = ''; cur !== prev; prev = cur, cur = unescRound(cur))
+    for (let p = cur, pp = ''; p !== pp; pp = p, p = pctRound(p)) out.push(p)
+}
+
+/**
+ * FIX-TIER2-FALSE-POLLUTION (PR B, R3-05): the issued tokens a clean HTML `404` page refusing a plain safe read merely
+ * SHOWS as prose (`GET / -> 404 <a href="/reports?orderBy=name">`: a route or parameter word), or `null` when any guard
+ * fails: REST; a `404` (`not_found`, never a `410` gone); a replay-safe read that is not a share / grant (flag or grant /
+ * action verb); a complete clean `denied_or_not_found` wire refusal (no `Location` / `Refresh` / `Authorization`, no
+ * structured result); no parsed JSON and ONE `text/html` Content-Type; no top-level result. Only a token the BODY alone spells and that is handle-grade
+ * on no response spelling (digit, long non-periodic, baseline id, random mixed case) is returned. Every token any response
+ * header spells (each `Set-Cookie` value and attribute included) stays issued, so a cookie the page set that the prober
+ * then carries still vetoes; an unused cookie issues nothing the prober holds.
+ */
+function cleanNotFoundPageWords(
+  f: FactExchange,
+  isShareOrGrantMutation: boolean,
+  envelope: ResponseEnvelope,
+  safeRead: (f: FactExchange) => boolean,
+  isHandleGrade: HandleGradePredicate,
+  rawResp: string,
+): ((t: string) => boolean) | null {
+  const o = foldStatus(f.status)
+  if (f.transport !== 'rest' || o.kind !== 'not_found' || o.gone || !safeRead(f)) return null
+  if (
+    isShareOrGrantMutation ||
+    safeReadGrantVerb(f, f.pathAndQuery.split('#', 1)[0]!.split('?', 1)[0]!)
+  )
+    return null
+  if (wireRefusalStanding(f, 'denied_or_not_found', envelope).kind !== 'refused_complete')
+    return null
+  const ct = respHdr(f, 'content-type')
+  if (f.responseJson !== undefined || ct.length !== 1 || ct[0]!.includes(',')) return null
+  if ((ct[0]!.split(';', 1)[0] ?? '').trim().toLowerCase() !== 'text/html') return null
+  if (mayCarryResult(f, rawResp)) return null
+  const spelt = responseSpellings(f, rawResp),
+    low = spelt.map(s => s.toLowerCase()),
+    hdr: string[] = []
+  for (const v of Object.values(f.responseHeaders)) decodedRounds(v, hdr)
+  const shownInHeader = hdr.map(h => h.toLowerCase())
+  // Handle-grade on any raw-case occurrence (a substring occurrence too: a superset); a case mapping that changes length
+  // cannot be sliced back, so that spelling grades every token (kept, fail closed).
+  const graded = (t: string): boolean =>
+    isHandleGrade(t, '') ||
+    spelt.some((s, i) => {
+      const l = low[i]!
+      if (l.length !== s.length) return true
+      for (let j = l.indexOf(t); j >= 0; j = l.indexOf(t, j + 1))
+        if (isHandleGrade(t, s.slice(j, j + t.length))) return true
+      return false
+    })
+  return t => t.length > 0 && !shownInHeader.some(h => h.includes(t)) && !graded(t)
 }
 
 /** How `f` stands as a handle issuer, plus the echo subtraction applied to its finished issued planes. */
@@ -227,8 +280,17 @@ export function refusalIssuerReading(
       isHandleGrade,
       rawResp,
     )
+  const page = cleanNotFoundPageWords(
+    f,
+    isShareOrGrantMutation,
+    envelope,
+    safeRead,
+    isHandleGrade,
+    rawResp,
+  )
+  const drop = (t: string): boolean => !!echo?.has(t) || !!page?.(t)
   return {
     standing,
-    strip: s => (s && echo ? new Set([...s].filter(t => !echo.has(t))) : s),
+    strip: s => (s && (echo || page) ? new Set([...s].filter(t => !drop(t))) : s),
   }
 }
