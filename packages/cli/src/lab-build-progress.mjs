@@ -152,7 +152,8 @@ export function buildProgress(base, elapsedMs, emulate, subject, { step, output 
   const quietMinutes = Math.floor(quietMs / 60_000)
   const quiet = quietMinutes < 1
     ? ''
-    : `; no new build output for ${quietMinutes} min: if it stays here, run \`kovo lab down --json\`, then boot again`
+    : `; no new build output for ${quietMinutes} min: if it stays here, run \`kovo lab down --json\`, then boot again ` +
+      '(the build cache is kept, so finished steps are not repeated)'
   const at = step === null ? '' : `; build step: ${step}`
   const printed = output === null ? '' : `; last output: ${output}`
   return { ...base, label: `${base.label} (${spent}${waits}${at}${printed}${quiet})`, build: { ...subject, step, output } }

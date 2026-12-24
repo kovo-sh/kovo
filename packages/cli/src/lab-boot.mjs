@@ -56,7 +56,7 @@ import {
 } from './lab-egress.mjs'
 import { buildHostsNote, buildReach, settleBuildHosts } from './lab-build-hosts.mjs'
 import { planBaseImages, stageBaseImages } from './lab-base-images.mjs'
-import { diagnoseBuilder, removeLabBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
+import { buildCacheProjects, diagnoseBuilder, removeLabBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
 import { planTransparentMode, removeLabCa } from './lab-ca.mjs'
 import { clerkSignIn, KOVO_CLERK_KEYS, labClerkWiring, prepareLabClerk, registerLabSignIn } from './lab-clerk.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
@@ -944,9 +944,10 @@ async function copyRepo(ctx, engine, id, repoDir, projectId) {
  * labelled with the lab's compose project, the anonymous volumes its containers mounted, the records of its fakes, and
  * the lab's CA. Works from engine labels alone, so it never re-reads a compose file.
  * @param {LabEngine} engine @param {string} home @param {string} project a `kovo-lab-*` compose project
+ * @param {import('./lab-build.mjs').BuildCacheFate} buildCache `keep`: the next boot's image build reuses finished steps
  * @returns {Promise<LabDownResult>}
  */
-export async function labDown(engine, home, project) {
+export async function labDown(engine, home, project, buildCache) {
   if (!project.startsWith(LAB_PROJECT_PREFIX))
     return { kind: 'failed', project, reason: `${project} is not a Kovo lab.` }
   const removed = []
@@ -963,8 +964,9 @@ export async function labDown(engine, home, project) {
         }
     }
   }
-  const builder = await removeLabBuilder(engine, project)
+  const builder = await removeLabBuilder(engine, project, buildCache)
   if (builder.kind === 'failed') return { kind: 'failed', project, reason: builder.reason }
+  if (builder.cache) removed.push('build cache')
   const filter = `label=${PROJECT_LABEL}=${project}`
   let mounted = /** @type {string[]} */ ([])
   for (const [what, list, remove] of [
@@ -1009,7 +1011,7 @@ async function listIds(engine, list) {
 }
 
 /**
- * Remove every CLI-booted lab on the engine (`kovo uninstall`).
+ * Remove every CLI-booted lab on the engine (`kovo uninstall`), and the build caches of labs taken down before.
  * @param {LabEngine} engine @param {string} home @returns {Promise<LabDownResult[]>}
  */
 export async function labDownAll(engine, home) {
@@ -1032,7 +1034,10 @@ export async function labDownAll(engine, home) {
     for (const name of res.stdout.split(/\s+/))
       if (name.startsWith(LAB_PROJECT_PREFIX)) projects.add(name)
   }
+  const cached = await buildCacheProjects(engine, LAB_PROJECT_PREFIX)
+  if (cached.kind === 'failed') return [{ kind: 'failed', project: LAB_PROJECT_PREFIX, reason: cached.reason }]
+  for (const project of cached.projects) projects.add(project)
   const results = []
-  for (const project of [...projects].sort()) results.push(await labDown(engine, home, project))
+  for (const project of [...projects].sort()) results.push(await labDown(engine, home, project, 'remove'))
   return results
 }

@@ -135,7 +135,7 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
     ipRange: `${slot}.128/25`,
   }
   t.after(async () => {
-    const down = await labDown(engine, home, project)
+    const down = await labDown(engine, home, project, 'remove')
     // What `compose build` made for the GitHub test; there is none in the others.
     await run(['image', 'rm', '--force', `${project}-emulate`])
     rmSync(repo, { recursive: true, force: true })

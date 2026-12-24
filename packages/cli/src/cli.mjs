@@ -186,8 +186,8 @@ Reports which line to change, or lab health and log tails when a service fails.
 before the lab file exists, so the app's own public URL variables can be set in one pass. Later boots keep the choice.
 --learn-build-hosts: let this boot's image build reach any public host again and add the hosts it uses to
 .kovo/lab.json buildHosts. The first build does this by itself; later builds reach only the recorded hosts.
-down: stop the lab and remove its containers, network and volumes. --purge also deletes the keys of the Clerk
-development app Kovo created for the lab (a plain down keeps them for the next boot).
+down: stop the lab and remove its containers, network and volumes. --purge also deletes the lab's image build cache
+and the keys of the Clerk development app Kovo created for it (a plain down keeps both for the next boot).
 logs: print each lab service's newest log lines (default 40), stopped services included, with every .kovo/.env value
 replaced. Use it when a boot, a sign-in or a page fails with an error of the app's own.
 mail: list the email the lab's app sent (Kovo's mail catcher holds it, nobody receives it), newest first: sender,
@@ -346,6 +346,7 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
   kovo persona list [--json]
   kovo persona add --handle <h> --kind login (--email <email> | --username <name>) (--secret-prompt | --secret-stdin) [options]
   kovo persona add --handle <h> --kind login --email <email> --create-in-clerk [options]
+  kovo persona add --handle <h> --kind login --email <email> --sign-in-via mail-link|mail-code [options]
   kovo persona add --handle <h> --kind cookie|bearer (--secret-prompt | --secret-stdin) [options]
   kovo persona add --handle <h> --kind header --header-name <name> (--secret-prompt | --secret-stdin) [options]
   kovo persona add --handle <h> --storage-state <file> [options]
