@@ -30,11 +30,7 @@ import {
   sameOperation,
   sameSegments,
 } from './object-binding-prg-arms.ts'
-import type {
-  PrgCreated,
-  PrgPage,
-  PrgSealedCase,
-} from './object-binding-prg-arms.ts'
+import type { PrgCreated, PrgPage, PrgSealedCase } from './object-binding-prg-arms.ts'
 import {
   isSuccess,
   requestCarries,
@@ -481,9 +477,14 @@ export function prgDisjointCreateWitness(
     const mint2 = lineage.find(e => !isRead(e) && requestCarries(e.request, c2) === 'present')
     if (
       mint2 === undefined ||
-      sends.some(e => e !== mint2 && (e.principal !== c.owner || !surelyBefore(c.view, mint2, e))) ||
+      sends.some(
+        e => e !== mint2 && (e.principal !== c.owner || !surelyBefore(c.view, mint2, e)),
+      ) ||
       c.ledger.some(
-        e => e !== mint2 && !surelyBefore(c.view, mint2, e) && responseCarries(c.view, e, c2) !== 'absent',
+        e =>
+          e !== mint2 &&
+          !surelyBefore(c.view, mint2, e) &&
+          responseCarries(c.view, e, c2) !== 'absent',
       ) ||
       mint2.origin !== mint.origin ||
       !surelyBefore(c.view, mint, mint2) ||
@@ -508,7 +509,9 @@ export function prgDisjointCreateWitness(
       return false
     const segs2 = atSegs.map((seg, i) => (i === k ? id2 : seg))
     const later = lineage.flatMap((x, i) =>
-      x.origin === mint.origin && isRead(x) && surelyBefore(c.view, mint2, x) ? [{ x, i: i + 1 }] : [],
+      x.origin === mint.origin && isRead(x) && surelyBefore(c.view, mint2, x)
+        ? [{ x, i: i + 1 }]
+        : [],
     )
     const r1s = later.flatMap(({ x }) =>
       reads.includes(x) &&

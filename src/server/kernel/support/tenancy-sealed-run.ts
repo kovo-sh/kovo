@@ -22,7 +22,11 @@ import type { PrgClaim } from './object-binding-prg-legs.ts'
 import { sealedResponseHeaderValues } from './object-binding-types.ts'
 import type { BindingExchange, EffectClaim } from './object-binding-types.ts'
 import { admitsSeedCanary } from './formatted-canary-custody.ts'
-import type { HostCanaryMintRecord, TenancyCanaryExchange, TenancyCanaryInput } from './tenancy-types.ts'
+import type {
+  HostCanaryMintRecord,
+  TenancyCanaryExchange,
+  TenancyCanaryInput,
+} from './tenancy-types.ts'
 import { normStr } from './tenant-identity.ts'
 import { isStaleGenerationEvidence } from './tenancy-window-soundness.ts'
 

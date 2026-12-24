@@ -71,7 +71,8 @@ async function startAdmin(t: TestContext, twin: Twin) {
         res.end(body)
       }
       if (!(sid in SID)) return reply(401, '<p>Sign in</p>')
-      const add = twin === 'nav' || twin === 'letter-nav' ? '/admin/entries/add/' : '/admin/new-entry/'
+      const add =
+        twin === 'nav' || twin === 'letter-nav' ? '/admin/entries/add/' : '/admin/new-entry/'
       const nav = `<nav><a href="/admin/">Home</a> <a href="${add}">Add entry</a></nav>`
       if (req.method === 'POST' && url.pathname === createPath(twin)) {
         const body = new URLSearchParams(raw).get('body') ?? ''
@@ -83,8 +84,8 @@ async function startAdmin(t: TestContext, twin: Twin) {
           own(twin) && twin !== 'letter-nav'
             ? String(42 + seq++)
             : twin === 'word-board'
-            ? 'archive'
-            : LETTER_IDS[seq++]!
+              ? 'archive'
+              : LETTER_IDS[seq++]!
         entries.set(id, { id, body })
         return reply(302, '', { location: pageOf(own(twin) ? id : board.id) })
       }
@@ -141,7 +142,13 @@ describe('PRG siblingSlotValues: no reference at the id slot is exempt as a rout
     const out = await run(t, 'off-slot')
     assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
   })
-  for (const twin of ['create-target', 'nav', 'letter-nav', 'letter-board', 'word-board'] as const) {
+  for (const twin of [
+    'create-target',
+    'nav',
+    'letter-nav',
+    'letter-board',
+    'word-board',
+  ] as const) {
     it(`negative control (${twin}): a page linking another reference at the id slot never binds`, async t => {
       const out = await run(t, twin)
       assert.equal(out.confirmed, false)
@@ -172,7 +179,10 @@ describe('PRG two-create differential injectivity witness (P38)', () => {
 
 const pinned = (name: string): PinnedCorpusCase =>
   JSON.parse(
-    readFileSync(join(import.meta.dirname, 'parity', 'corpus', `r305-prg-witness-${name}-fp.json`), 'utf8'),
+    readFileSync(
+      join(import.meta.dirname, 'parity', 'corpus', `r305-prg-witness-${name}-fp.json`),
+      'utf8',
+    ),
   ) as PinnedCorpusCase
 type PinExchange = PinnedCorpusCase['exchanges'][number]
 type Pin = Record<string, unknown>
@@ -195,7 +205,9 @@ function witnessTwin(seed: boolean, landing: boolean): PinnedCorpusCase {
   const mint2 = c.exchanges.find(x => x.id === 'witness_create')!
   const c2 = (mint2.requestJson as { body: string }).body
   const read = c.exchanges.find(x => x.id === 'witness_read2')!
-  const order = c.exchanges.flatMap(x => (x === read && landing ? [{ ...read, id: 'witness_read1' }, x] : [x]))
+  const order = c.exchanges.flatMap(x =>
+    x === read && landing ? [{ ...read, id: 'witness_read1' }, x] : [x],
+  )
   const pin = c.tenancyPin as Pin
   const fps = pin.fingerprints as Record<string, string>
   const stamped = restamped(c, order, {
@@ -203,7 +215,12 @@ function witnessTwin(seed: boolean, landing: boolean): PinnedCorpusCase {
     ...(seed ? { witnessSeeds: [c2] } : {}),
     fingerprints: landing ? { ...fps, witness_read1: fps.witness_read2! } : fps,
   })
-  return { ...stamped, id: `${c.id}-twin`, side: 'tp', expected: { confirmed: !!(seed && landing) } }
+  return {
+    ...stamped,
+    id: `${c.id}-twin`,
+    side: 'tp',
+    expected: { confirmed: !!(seed && landing) },
+  }
 }
 
 describe('P38 two-create witness corpus pins (host-custody replay)', () => {
@@ -231,7 +248,8 @@ describe('P38 two-create witness corpus pins (host-custody replay)', () => {
   ]) {
     it(`rejecting pin r305-prg-witness-${name}-fp never binds`, () => {
       const c = pinned(name)
-      if (name !== 'unminted-or-flash-c2') assert.ok((c.tenancyPin as Pin).witnessSeeds, 'the pin mints its witness')
+      if (name !== 'unminted-or-flash-c2')
+        assert.ok((c.tenancyPin as Pin).witnessSeeds, 'the pin mints its witness')
       const v = verdict(c)
       assert.equal(v.confirmed, false)
       assert.equal(v.rejectedBy, 'victim_object_binding_missing')
