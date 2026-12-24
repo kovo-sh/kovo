@@ -82,7 +82,12 @@ export type DispatchRequest = Pick<
 export function dispatchIdentityOf(ex: DispatchRequest): { method: string; dispatch: string } {
   const url = new URL(ex.pathAndQuery, ex.origin)
   const body = ex.requestBody ?? null
-  const method = effectiveMethodOf({ method: ex.method, url: url.href, headers: ex.requestHeaders, body })
+  const method = effectiveMethodOf({
+    method: ex.method,
+    url: url.href,
+    headers: ex.requestHeaders,
+    body,
+  })
   const sent = dispatchQueryOf(method, url)
   let script: string
   try {

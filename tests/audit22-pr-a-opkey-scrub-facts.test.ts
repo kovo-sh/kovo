@@ -81,6 +81,7 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
     assert.deepEqual(out.decisive, {
       probe: {
         probeMethod: 'GET',
+        dispatch: '',
         wireRoute: '/api/notes/:id/items/7',
         probeAnchor: 'tagged',
         persona: 'bob',

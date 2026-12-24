@@ -112,7 +112,7 @@ describe('a flagless prove settles the operation the hop tap sighted', () => {
 
   test('a confirmed override POST settles the DELETE row and its exact-method family', () => {
     const FORM = 'application/x-www-form-urlencoded'
-    const carriers = [
+    const carriers: { headers: Record<string, string>; body?: string }[] = [
       { headers: { 'X-HTTP-Method-Override': 'DELETE' } },
       { headers: { 'content-type': FORM }, body: '_method=delete' },
     ]
