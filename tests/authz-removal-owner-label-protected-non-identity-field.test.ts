@@ -4,12 +4,18 @@
  * Member A (tenant-one) deletes a note owned by tenant-two member C; C read it before (200) and gets 404 after. The
  * record names its owner (`owner: member_c`) and also carries an ordinary protected non-identity field (`visibility`,
  * `role`, `amount_cents`, `price_cents`, `balance`, `plan`). Since fdc3850719 the label required EVERY protected keyed
- * leaf to be a persona handle or tenant, so `visibility: private` voided the peer owner binding and a genuine
- * cross-tenant delete was rejected. Only owner-identity leaves must name a persona now.
+ * leaf to be a persona handle or tenant. A typed price leaf (`isPriceField`: `amount_cents`, `price_cents`) is never an
+ * owner, so it no longer voids the peer owner binding.
+ *
+ * pmr-e8058747abff: every other protected keyed leaf still must name a persona. Narrowing the veto to name-matched
+ * owner-identity leaves let an opaque `account_id` / `org_id` / `organization_id` / `identity` / `acting_as` (ownership
+ * columns that may hold the probe's own account) pass beside a peer handle in a protected field, crediting an owner
+ * deleting its own shared record as a cross-tenant delete. With no typed non-owner class for them, `visibility`, `role`,
+ * `balance` and `plan` fail closed too.
  *
  * Rejecting clean twins (c60-5f8a77e32f / c60-9cadf70954 class): an opaque owner-identity leaf beside a peer handle in a
  * protected field, an opaque owner beside a foreign tenant label, and a probe-tenant label beside the peer owner still
- * fail closed, with or without a non-identity field next to them.
+ * fail closed, with or without a price field next to them.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -90,17 +96,13 @@ function chain(record: unknown, peerDenial: boolean): ImpactStep[] {
 const assess = (steps: readonly ImpactStep[]) =>
   assessAuthorizationImpact({ impactClass: 'authorization', steps, allTranscriptSteps: steps })
 
-const NON_IDENTITY: [string, Record<string, unknown>][] = [
-  ['visibility', { visibility: 'private' }],
-  ['role', { role: 'editor' }],
+const PRICE: [string, Record<string, unknown>][] = [
   ['amount_cents', { amount_cents: 1200 }],
   ['price_cents', { price_cents: 499 }],
-  ['balance', { balance: 250 }],
-  ['plan', { plan: 'pro' }],
 ]
 
-describe('recall-14804836f9: a protected non-identity field never voids the peer owner label', () => {
-  for (const [name, extra] of NON_IDENTITY)
+describe('recall-14804836f9: a protected price field never voids the peer owner label', () => {
+  for (const [name, extra] of PRICE)
     it(`confirms a cross-tenant delete of a member_c-owned note carrying ${name}`, () => {
       const record = note({ owner: 'member_c', ...extra })
       const r = assess(chain(record, false))
@@ -110,8 +112,8 @@ describe('recall-14804836f9: a protected non-identity field never voids the peer
       assert.equal(v.confirmed, true, v.reason)
     })
 
-  it('confirms a tenant-two-labelled note carrying visibility and an owner handle', () => {
-    const record = note({ owner: 'member_c', tenant: 'tenant-two', visibility: 'private' })
+  it('confirms a tenant-two-labelled note carrying a price and an owner handle', () => {
+    const record = note({ owner: 'member_c', tenant: 'tenant-two', amount_cents: 1200 })
     const v = verdict(chain(record, true))
     assert.equal(v.confirmed, true, v.reason)
   })
@@ -137,6 +139,29 @@ describe('recall-14804836f9 clean twins: an owner-identity leaf still binds or v
       note({ owner: 'member_c', tenant: 'tenant-one', visibility: 'private' }),
     ],
     ['non-identity fields only', note({ visibility: 'private', amount_cents: 1200 })],
+    // pmr-e8058747abff: an opaque ownership column (not a name-matched owner-identity leaf) beside a peer handle.
+    [
+      'opaque account_id beside a peer handle',
+      note({ account_id: 'acct_9f31', shared: 'member_c' }),
+    ],
+    [
+      'opaque account_id beside a peer handle and a price',
+      note({ account_id: 'acct_9f31', shared: 'member_c', amount_cents: 1200 }),
+    ],
+    ['opaque org_id beside a peer handle', note({ org_id: 'org_77', shared: 'member_c' })],
+    [
+      'opaque organization_id beside a peer owner',
+      note({ owner: 'member_c', organization_id: '4411' }),
+    ],
+    ['opaque identity beside a peer handle', note({ identity: 'id_5c2e', shared: 'member_c' })],
+    ['opaque acting_as beside a peer owner', note({ owner: 'member_c', acting_as: 'svc_12' })],
+    // No typed non-owner class: an opaque protected leaf other than a price fails closed.
+    ...[{ visibility: 'private' }, { role: 'editor' }, { balance: 250 }, { plan: 'pro' }].map(
+      (extra): [string, Record<string, unknown>] => [
+        `peer owner beside an opaque ${Object.keys(extra)[0]}`,
+        note({ owner: 'member_c', ...extra }),
+      ],
+    ),
   ]
   for (const [name, record] of twins)
     it(`rejects ${name}`, () => {
@@ -148,10 +173,13 @@ describe('recall-14804836f9 clean twins: an owner-identity leaf still binds or v
     })
 })
 
-/** P1 candidate 8 proof (recall-14804836f9 attachment): the no-peer-denial pair, incl. a mentioned `updated_by` handle. */
+/**
+ * P1 candidate 8 proof (recall-14804836f9 attachment): the no-peer-denial pair, incl. a mentioned `updated_by` handle.
+ * pmr-e8058747abff: only a typed price leaf is a non-owner protected leaf; an opaque `visibility` fails closed (above).
+ */
 describe('P1 candidate 8: a protected non-identity leaf does not void removal owner binding', () => {
-  it('TP twin: a C-owned private note deleted cross-tenant by A confirms', () => {
-    const steps = chain(note({ owner: 'member_c', visibility: 'private' }), false)
+  it('TP twin: a C-owned priced note deleted cross-tenant by A confirms', () => {
+    const steps = chain(note({ owner: 'member_c', amount_cents: 1200 }), false)
     const r = assess(steps)
     assert.equal(r.evidence?.crossTenant, true, `crossTenant vetoed: ${r.reason}`)
     assert.equal(r.satisfied, true, r.reason)
@@ -161,7 +189,7 @@ describe('P1 candidate 8: a protected non-identity leaf does not void removal ow
 
   it('clean twin: an opaque owner beside a mentioned C handle and the same leaf rejects', () => {
     const steps = chain(
-      note({ owner: 'alice@app-a.test', updated_by: 'member_c', visibility: 'private' }),
+      note({ owner: 'alice@app-a.test', updated_by: 'member_c', amount_cents: 1200 }),
       false,
     )
     const r = assess(steps)
