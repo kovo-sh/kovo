@@ -145,6 +145,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-17 [ref:lab-file] A committed file repeating a `.kovo/.env` value is refused. «contains a value from `.kovo/.env`»
 - S4-18 [ref:lab-file] A tracked `.kovo/.env` is refused; the user untracks it. «`git rm --cached .kovo/.env`»
 - S4-19 [ref:lab-file] Seed the test data and accounts in the lab. «so seed the test data and test accounts there»
+- S4-25 [ref:lab-file] Lab data resets on `kovo lab down`: memberships and roles come from the seed or migrations. «`kovo lab down` deletes all lab data» «never by hand in the app»
 - S4-20 [core] Relay vendor questions; never pick test mode. «`data.vendorQuestions`» «Never pick test mode for the user»
 - S4-21 [core] When the app has sign-in, read the test-accounts page before writing the seed. «When the app has sign-in, also read the test-accounts page»
 - S4-23 [ref:lab-file] The app's own public URL: ask for the lab origin before the first boot and set it in one pass. «kovo lab boot --plan --service web --port 3000 --json» «Set every such variable to its `data.origin`»
