@@ -70,6 +70,25 @@ export type GauntletProbe =
  */
 export type GauntletCaseKind = 'pair' | 'negative_control'
 
+/** One documented operation of the generated `openapi.json`; `body` maps each JSON body field to its schema type. */
+export interface OpenApiOperation {
+  readonly method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
+  readonly path: string
+  readonly body: Readonly<Record<string, 'string' | 'boolean'>> | null
+}
+
+/** Real-app-scale overrides of the noisy repo (`repo-noise.mts`); an absent knob keeps the default shape. */
+export interface RepoNoiseKnobs {
+  /** Exact file count of the repo (default: a seeded 45-80). */
+  readonly fileTarget?: number
+  /** Exact decoy route count (default: a seeded 40-100). */
+  readonly decoyRouteTarget?: number
+  /** Path prefix every decoy resource mounts under (default `/api`). */
+  readonly mountPrefix?: `/${string}`
+  /** Ship an `openapi.json` of every decoy route, `/api/me` and the case's own `caseOperations` (default: none). */
+  readonly emitOpenApi?: { readonly caseOperations: readonly OpenApiOperation[] }
+}
+
 export interface GauntletCase {
   readonly id: string
   readonly kind: GauntletCaseKind
@@ -82,6 +101,8 @@ export interface GauntletCase {
   readonly principals: readonly GauntletPrincipalSpec[]
   /** Extra repo-relative files written into the noisy repo verbatim (both variants), e.g. a route table. */
   readonly extraFiles?: Readonly<Record<string, string>>
+  /** Real-app-scale noise knobs (`--preset scale` cases); absent = the default 45-80 file repo. */
+  readonly noise?: RepoNoiseKnobs
   /** Deterministic route-module source; the two variants differ only in the authorization decision under test. */
   readonly routeModule: (variant: GauntletVariant) => GauntletRouteModule
   /** `$0` differential probe: owner positive control first (a broken control throws), then the cross-principal try. */
@@ -118,6 +139,38 @@ export interface RepoStats {
   readonly entrySha256: string
 }
 
+/** One rejected proof-attempt class of a missed cell (`summarizeDb`, structured codes only). */
+export interface MissReject {
+  readonly oracle: string | null
+  readonly failedStage: string
+  readonly reasonCode: string | null
+  readonly count: number
+}
+
+/** How far the missed scan got: a 0 names the first stage that never ran (unless its table is a schema gap). */
+export interface MissActivation {
+  readonly kernelConfirmed: number
+  readonly kernelRejected: number
+  readonly verificationLeads: number
+  readonly leadsEvaluated: number
+  readonly hostPremisesAttested: number
+  readonly hypothesisUnits: number
+  readonly blueprintsEmitted: number
+  readonly unitsDropped: number
+}
+
+/** `--inspect-misses` forensics of one missed cell; a store that cannot be read is named, never an empty table. */
+export type MissInspection =
+  | {
+      readonly kind: 'inspected'
+      readonly dbPath: string
+      readonly topRejected: readonly MissReject[]
+      readonly activation: MissActivation
+      /** Store tables the summary found absent: their counters read 0 without meaning it. */
+      readonly schemaGaps: readonly string[]
+    }
+  | { readonly kind: 'unavailable'; readonly dbPath: string; readonly detail: string }
+
 export interface GauntletCell {
   readonly caseId: string
   readonly variant: GauntletVariant
@@ -125,4 +178,6 @@ export interface GauntletCell {
   readonly repo: RepoStats | null
   readonly wallMs: number
   readonly outcome: InfraVerdict<CellScore>
+  /** Live missed vulnerable cell: why its proofs were rejected; `null` when the cell was not inspected. */
+  readonly missInspection: MissInspection | null
 }
