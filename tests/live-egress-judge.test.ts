@@ -16,7 +16,7 @@ const pinned = (origin: string, address: string): EgressDialTarget => {
 test('a loopback dial the seal does not name is judged; an unrelated public one is scope policy only', async () => {
   // Every path names a shared account here: only the dial decides.
   const judges = new LiveEgressJudges({
-    sharedPrincipalAddressedBy: () => ({ kind: 'addressed', handle: 'bob' }) as never,
+    sharedPrincipalAddressedBy: () => ({ kind: 'addressed', handle: 'bob' }),
   })
   judges.bindRun('run-1', {
     ...{ authority: 'run_session', approvedOrigins: ['http://127.0.0.1:3000', 'https://app.test'] },
