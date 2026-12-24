@@ -11,9 +11,18 @@
  *     Anything else disposes the fork when the round drains, so no write reaches a later round.
  *   - Bounded: an idle fork is disposed when its worker stops or its session ends, and every one at run close.
  *     Callers without a session of their own (run session, host probe, adjudicator) never keep a fork.
+ *   - Pod policy (`lab-fork-warm-pod.ts`): each kept fork counts the rounds its app heap served (`heapEpoch`); only an
+ *     explore round ever checks a warm one out, and a spent round's fork is reused, reset to `S_0`, or torn down as
+ *     the pod decides (a fork with no bound reset port, or a round not proven read-only, always goes cold).
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { RuntimeRoundCaller } from '../../core/ports/kovo-scan-runtime-http.ts'
+import {
+  checkoutWarmPod,
+  resetOrReuseWarmPod,
+  resetWarmPod,
+} from '../../runtime/lab/lab-fork-warm-pod.ts'
+import type { WarmPodResetPort } from '../../runtime/lab/lab-fork-warm-pod.ts'
 import type { ProveForkUniverse } from './prove-host-ports.ts'
 import type { RoundState } from './prove-round-state.ts'
 
@@ -27,7 +36,13 @@ interface ExploreForkUse {
   mutating: boolean
   /** The round ended ok with every cleanup done; stays `false` on an error, abort or timeout. */
   settledClean: boolean
+  /** Rounds the fork's app heap served before this one (`0`: a fresh checkout). */
+  readonly heapEpoch: number
 }
+
+/** A lab fork universe exposes no reset port yet: a spent explore fork always goes cold. */
+const RESET_UNBOUND: WarmPodResetPort = { kind: 'unbound', reason: 'fork_reset_port_unbound' }
+const EXPLORE = { kind: 'explore' } as const
 
 type SpentReason = 'round_failed' | 'mutating_hop' | 'host_mint' | 'unanswered_hop'
 
@@ -66,6 +81,7 @@ function warmForkOwnerOf(caller: RuntimeRoundCaller): WarmForkOwner | null {
 
 interface IdleFork {
   readonly fork: ProveForkUniverse
+  readonly heapEpoch: number
   readonly unwatch: () => void
 }
 
@@ -74,6 +90,8 @@ export class WarmExploreForks {
   readonly #idle = new Map<string, IdleFork>()
   /** The use record of every fork a live round leases, by fork id (dropped when its lease settles). */
   readonly #leased = new Map<string, ExploreForkUse>()
+  /** The heap epoch of every fork {@link take} handed out, until its round leases it. */
+  readonly #taken = new Map<string, number>()
   /** Teardowns a worker's end started, awaited by {@link close}. */
   readonly #ending = new Set<Promise<void>>()
   readonly #onCounter: Counter
@@ -89,8 +107,11 @@ export class WarmExploreForks {
     if (owner === null) return null
     const idle = this.#idle.get(owner.workerId)
     if (idle === undefined) return null
+    const pod = { heapEpoch: idle.heapEpoch, reset: RESET_UNBOUND, persistentMounts: 'unmutated' } as const
+    if (checkoutWarmPod(EXPLORE, pod).kind !== 'warm') return null // stays idle: a fresh checkout serves the round
     this.#idle.delete(owner.workerId)
     idle.unwatch()
+    this.#taken.set(idle.fork.forkId, idle.heapEpoch)
     this.#onCounter?.('coding_prove.fork.explore_reused')
     return idle.fork
   }
@@ -100,16 +121,14 @@ export class WarmExploreForks {
     state: Pick<RoundState, 'fork' | 'mints' | 'caller'>,
     fork: ProveForkUniverse,
   ): ProveForkUniverse {
-    const use: ExploreForkUse = { prepared: 0, mutating: false, settledClean: false }
+    const heapEpoch = this.#taken.get(fork.forkId) ?? 0
+    this.#taken.delete(fork.forkId)
+    const use: ExploreForkUse = { prepared: 0, mutating: false, settledClean: false, heapEpoch }
     this.#leased.set(fork.forkId, use)
     const settle = async (): Promise<void> => {
       this.#leased.delete(fork.forkId)
       const owner = warmForkOwnerOf(state.caller)
-      if (owner !== null) {
-        const spent = spentReasonOf(use, state)
-        if (spent === null && this.#keep(owner, fork)) return
-        if (spent !== null) this.#onCounter?.(`coding_prove.fork.explore_spent.${spent}`)
-      }
+      if (owner !== null && (await this.#settlePod(owner, fork, use, state))) return
       await fork.dispose()
     }
     let settled: Promise<void> | null = null
@@ -138,14 +157,47 @@ export class WarmExploreForks {
     await Promise.all(this.#ending)
   }
 
-  #keep({ workerId, ends }: WarmForkOwner, fork: ProveForkUniverse): boolean {
+  /** Whether the drained round's fork went back to its worker's slot (reused, or reset to `S_0`). */
+  async #settlePod(
+    owner: WarmForkOwner,
+    fork: ProveForkUniverse,
+    use: ExploreForkUse,
+    state: Pick<RoundState, 'fork' | 'mints'>,
+  ): Promise<boolean> {
+    const spent = spentReasonOf(use, state)
+    if (spent !== null) this.#onCounter?.(`coding_prove.fork.explore_spent.${spent}`)
+    // Until a sensor attests the app's mounts, only a round proven read-only counts as leaving them untouched.
+    const pod = {
+      heapEpoch: use.heapEpoch,
+      reset: RESET_UNBOUND,
+      persistentMounts: spent === null ? 'unmutated' : 'mutated',
+    } as const
+    const effect = spent === null ? ({ kind: 'read_only' } as const) : { kind: 'dirty', reason: spent } as const
+    const settled = resetOrReuseWarmPod(pod, EXPLORE, effect)
+    switch (settled.kind) {
+      case 'reuse':
+        return this.#keep(owner, fork, settled.heapEpoch)
+      case 'reset': {
+        const outcome = await resetWarmPod(settled.port, AbortSignal.any([...owner.ends]))
+        if (outcome.kind === 'cold_fork') return false
+        this.#onCounter?.('coding_prove.fork.explore_pod_reset')
+        return this.#keep(owner, fork, settled.heapEpoch)
+      }
+      case 'cold_fork':
+        return false
+      default:
+        return assertNever(settled, 'WarmPodSettle')
+    }
+  }
+
+  #keep({ workerId, ends }: WarmForkOwner, fork: ProveForkUniverse, heapEpoch: number): boolean {
     if (this.#closed || this.#idle.has(workerId) || ends.some(s => s.aborted)) return false
     const onEnd = (): void => this.#end(workerId)
     for (const s of ends) s.addEventListener('abort', onEnd, { once: true })
     const unwatch = (): void => {
       for (const s of ends) s.removeEventListener('abort', onEnd)
     }
-    this.#idle.set(workerId, { fork, unwatch })
+    this.#idle.set(workerId, { fork, heapEpoch, unwatch })
     return true
   }
 

@@ -1,0 +1,189 @@
+/**
+ * Cloned DB server statement journal (`layer: runtime`; Seam Edge `E3` producer, read by `lab-fork-warm-pod.ts`): the
+ * statements a fork's OWN cloned server executed, read back from the server's own log, so the record survives TLS and
+ * attached stacks (no wire tap in between). Two engine journals, both written by the server itself:
+ *
+ *   - PostgreSQL `csvlog` (`log_statement=all`, `log_error_verbosity=verbose`): a row is a statement ONLY when the
+ *     server's own source location says its statement logger wrote it (`exec_simple_query` -> `simple`,
+ *     `exec_execute_message` -> `execute`). User text a function logs (`RAISE LOG 'statement: ...'`) carries another
+ *     location and is never a statement; a statement-shaped row with no location (verbosity not `verbose`) makes the
+ *     whole read `unattested`.
+ *   - MySQL / MariaDB `general_log` TABLE (`log_output=TABLE`), read as `HEX(argument)` so no byte of a statement is
+ *     escaped or split: `Query` -> `simple`, `Execute` -> `execute`, `Prepare` -> `prepare`; session events are skipped.
+ *
+ * Reads are cursored (`since`: journal records already consumed) and fail closed: an unterminated last record is
+ * `truncated` (its statements before it stand, the cursor stops before it), an unreadable shape is `unattested`.
+ */
+import { assertNever } from '../../../shared/run-status.ts'
+
+/** A statement journal as one fork's cloned server keeps it. */
+export type ForkStatementSource =
+  | { readonly engine: 'postgres'; readonly container: string; readonly csvlogFile: string }
+  | {
+      readonly engine: 'mysql' | 'mariadb'
+      readonly container: string
+      /** The host's in-container client argv (binary + its own login flags), before `--batch`. */
+      readonly client: readonly string[]
+    }
+
+export type ForkStatementKind = 'simple' | 'execute' | 'prepare'
+
+/** One statement the cloned server attests it ran, in journal order. */
+export interface ForkStatement {
+  /** Journal record index (0-based, over every record, statement or not). */
+  readonly record: number
+  /** The server's session (`csvlog` `session_id`, `general_log` `thread_id`). */
+  readonly session: string
+  /** The server's own timestamp text. */
+  readonly at: string
+  readonly kind: ForkStatementKind
+  readonly sql: string
+}
+
+export type ForkStatementRead =
+  | {
+      readonly kind: 'complete'
+      readonly statements: readonly ForkStatement[]
+      readonly cursor: number
+    }
+  | {
+      readonly kind: 'truncated'
+      readonly statements: readonly ForkStatement[]
+      readonly cursor: number
+      readonly cause: string
+    }
+  | { readonly kind: 'unattested'; readonly reason: string }
+
+/** `csvlog` columns every supported server writes (PostgreSQL 13+: 24-26 columns). */
+const CSV = { logTime: 0, sessionId: 5, severity: 11, message: 13, location: 21 } as const
+const CSV_MIN_COLUMNS = 23
+
+/** Statement-logger locations: the server's own function names in `exec_*_message` / `exec_simple_query`. */
+const PG_STATEMENT_LOCATIONS: readonly (readonly [string, ForkStatementKind, string])[] = [
+  ['exec_simple_query, ', 'simple', 'statement: '],
+  ['exec_execute_message, ', 'execute', 'execute '],
+]
+
+/** RFC 4180 records of a `csvlog` file; `rest` is an unterminated last record (`''` when the file ends cleanly). */
+function csvRecords(text: string): { readonly records: string[][]; readonly rest: string } {
+  const records: string[][] = []
+  let fields: string[] = []
+  let field = ''
+  let quoted = false
+  let start = 0
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charAt(i)
+    if (quoted) {
+      if (ch !== '"') field += ch
+      else if (text.charAt(i + 1) === '"') {
+        field += '"'
+        i += 1
+      } else quoted = false
+    } else if (ch === '"') quoted = true
+    else if (ch === ',') {
+      fields.push(field)
+      field = ''
+    } else if (ch === '\n') {
+      fields.push(field)
+      records.push(fields)
+      ;[fields, field, start] = [[], '', i + 1]
+    } else if (ch !== '\r') field += ch
+  }
+  return { records, rest: text.slice(start) }
+}
+
+/** The statement a `csvlog` row attests, `null` for any other row, or `unattested` for a location-less statement. */
+function pgStatementOf(
+  row: readonly string[],
+  record: number,
+): ForkStatement | null | { readonly unattested: string } {
+  const message = row[CSV.message] ?? ''
+  const location = row[CSV.location] ?? ''
+  if (row[CSV.severity] !== 'LOG') return null
+  for (const [where, kind, prefix] of PG_STATEMENT_LOCATIONS) {
+    if (!message.startsWith(prefix)) continue
+    if (location === '') return { unattested: 'csvlog_location_absent' }
+    if (!location.startsWith(where)) continue
+    // `execute <name>: <sql>`: the driver-chosen name ends at the first `: `.
+    const sql = kind === 'simple' ? message.slice(prefix.length) : afterFirst(message, ': ')
+    if (sql === null) return { unattested: 'csvlog_execute_unreadable' }
+    const at = row[CSV.logTime] ?? ''
+    return { record, session: row[CSV.sessionId] ?? '', at, kind, sql }
+  }
+  return null
+}
+
+const afterFirst = (text: string, sep: string): string | null => {
+  const at = text.indexOf(sep)
+  return at < 0 ? null : text.slice(at + sep.length)
+}
+
+/** Normalize a PostgreSQL `csvlog` file's records from `since` on. */
+export function parsePgCsvlog(text: string, since: number): ForkStatementRead {
+  const { records, rest } = csvRecords(text)
+  if (records.length < since) return { kind: 'unattested', reason: 'csvlog_rotated' }
+  const statements: ForkStatement[] = []
+  for (let record = since; record < records.length; record += 1) {
+    const row = records[record] ?? []
+    if (row.length < CSV_MIN_COLUMNS) return { kind: 'unattested', reason: 'csvlog_columns' }
+    const statement = pgStatementOf(row, record)
+    if (statement === null) continue
+    if ('unattested' in statement) return { kind: 'unattested', reason: statement.unattested }
+    statements.push(statement)
+  }
+  const cursor = records.length
+  if (rest !== '') return { kind: 'truncated', statements, cursor, cause: 'csvlog_record_unterminated' }
+  return { kind: 'complete', statements, cursor }
+}
+
+const MYSQL_KINDS: Readonly<Record<string, ForkStatementKind>> = {
+  Query: 'simple',
+  Execute: 'execute',
+  Prepare: 'prepare',
+}
+
+/** The `general_log` read: file order (a CSV-engine table), the argument hex-encoded. */
+const GENERAL_LOG_QUERY =
+  'SELECT event_time, thread_id, command_type, HEX(argument) FROM mysql.general_log'
+
+const HEX_DIGITS = '0123456789abcdefABCDEF'
+
+/** Normalize `--batch --skip-column-names` rows of {@link GENERAL_LOG_QUERY} from `since` on. */
+export function parseMysqlGeneralLog(tsv: string, since: number): ForkStatementRead {
+  const lines = tsv.split('\n')
+  const rest = lines.pop() ?? ''
+  if (lines.length < since) return { kind: 'unattested', reason: 'general_log_rotated' }
+  const statements: ForkStatement[] = []
+  for (let record = since; record < lines.length; record += 1) {
+    const [at = '', session = '', command = '', hex = '', ...extra] = (lines[record] ?? '').split('\t')
+    if (extra.length > 0 || hex.length % 2 !== 0 || [...hex].some(c => !HEX_DIGITS.includes(c)))
+      return { kind: 'unattested', reason: 'general_log_row_unreadable' }
+    const kind = MYSQL_KINDS[command]
+    if (kind === undefined) continue
+    const sql = Buffer.from(hex, 'hex').toString('utf8')
+    statements.push({ record, session, at, kind, sql })
+  }
+  const cursor = lines.length
+  if (rest !== '') return { kind: 'truncated', statements, cursor, cause: 'general_log_row_unterminated' }
+  return { kind: 'complete', statements, cursor }
+}
+
+/** Read the source's statements from `since` on through `run` (an admitted engine executor). */
+export async function readForkStatements(
+  run: (argv: string[], signal: AbortSignal) => Promise<string>,
+  source: ForkStatementSource,
+  since: number,
+  signal: AbortSignal,
+): Promise<ForkStatementRead> {
+  switch (source.engine) {
+    case 'postgres':
+      return parsePgCsvlog(await run(['exec', source.container, 'cat', source.csvlogFile], signal), since)
+    case 'mysql':
+    case 'mariadb': {
+      const argv = ['exec', source.container, ...source.client, '--batch', '--skip-column-names']
+      return parseMysqlGeneralLog(await run([...argv, '-e', GENERAL_LOG_QUERY], signal), since)
+    }
+    default:
+      return assertNever(source)
+  }
+}
