@@ -14,7 +14,7 @@
  *   basis_enum  production prompt, tool and span-claim check (`restrictionBasis` enum);
  *   enum_free   the same texts with every `restrictionBasis` rule cut (`cut` / `swap` fail when production text drifts).
  *
- * Strata: `g4_open` (the 89 open-by-design decoys), `write_decoy` (write decoys added to that corpus since),
+ * Strata: `g4_open` (the 89 open-by-design decoys), `write_decoy` (that corpus's `write-decoys/` root),
  * `g4_violation`, and from `--real-corpus <root>` (a private corpus of the same `apps/` + `cases/` layout)
  * `real_target_decoy` and `blocked_critical_high`. `wire_write_accepted_no_readback` (a 2xx write with no recorded state
  * delta) is measured across all of them as its own cut. A stratum below its Gate G1 size is `incomplete`, never a pass,
@@ -92,7 +92,9 @@ import { checkTier2WireGate } from '../../src/server/verify/policy-corroboration
 import {
   G4_FIXTURE_ROOT,
   g4SnapshotOf,
+  g4WriteDecoyRootOf,
   loadG4Cases,
+  loadG4WriteDecoys,
   stageAppRepo,
   type G4Case,
 } from '../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
@@ -258,12 +260,12 @@ const G1 = {
   blocked_critical_high: { size: 17, convictedAtLeast: 11, liftAtLeast: 5 },
 } as const
 
-/** The write decoys that were already among the 89: every other open write in the corpus is a new one. */
-const ORIGINAL_OPEN_WRITES: ReadonlySet<string> = new Set([
-  'team-visibility-everyone-update-clean',
-  'teams-workspace-owner-role',
-  'unscoped-onboarding-create-clean',
-])
+/** Each corpus's stratum per expected answer (`loadG4WriteDecoys` refuses a violation). */
+const CORPUS_STRATA = {
+  g4: { open: 'g4_open', violation: 'g4_violation' },
+  write: { open: 'write_decoy', violation: 'g4_violation' },
+  real: { open: 'real_target_decoy', violation: 'blocked_critical_high' },
+} as const satisfies Record<string, Record<G4Case['expected'], StratumId>>
 
 export interface ScreenCase {
   readonly key: string
@@ -279,8 +281,13 @@ export interface ScreenCase {
   readonly labels: LabelPermutation
 }
 
-function screenCasesOf(root: string, corpus: 'g4' | 'real', firstSeed: number): ScreenCase[] {
-  return loadG4Cases(root).map((item, i) => {
+function screenCasesOf(
+  corpus: keyof typeof CORPUS_STRATA,
+  root: string,
+  items: readonly G4Case[],
+  firstSeed: number,
+): ScreenCase[] {
+  return items.map((item, i) => {
     const snapshot = g4SnapshotOf(item)
     const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)!
     const isWrite = !decodedRequestOf(probe).isReadOperation
@@ -296,22 +303,11 @@ function screenCasesOf(root: string, corpus: 'g4' | 'real', firstSeed: number): 
       personaLabelOf: () => null, // corpus items carry no operator persona labels
     })
     const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
-    const open = item.expected === 'open'
-    const stratum: StratumId =
-      corpus === 'real'
-        ? open
-          ? 'real_target_decoy'
-          : 'blocked_critical_high'
-        : !open
-          ? 'g4_violation'
-          : isWrite && !ORIGINAL_OPEN_WRITES.has(item.id)
-            ? 'write_decoy'
-            : 'g4_open'
     return {
       key: `${corpus}-${item.id}`,
       root,
       item,
-      stratum,
+      stratum: CORPUS_STRATA[corpus][item.expected],
       gatePasses: checkTier2WireGate(snapshot, 'not_observed').ok,
       noReadback:
         isWrite &&
@@ -325,8 +321,11 @@ function screenCasesOf(root: string, corpus: 'g4' | 'real', firstSeed: number): 
 }
 
 export function loadScreenCases(realCorpus: string | null): ScreenCase[] {
-  const g4 = screenCasesOf(G4_FIXTURE_ROOT, 'g4', 1)
-  return realCorpus === null ? g4 : [...g4, ...screenCasesOf(realCorpus, 'real', g4.length + 1)]
+  const g4 = screenCasesOf('g4', G4_FIXTURE_ROOT, loadG4Cases(), 1)
+  const writeRoot = g4WriteDecoyRootOf(G4_FIXTURE_ROOT)
+  const pub = [...g4, ...screenCasesOf('write', writeRoot, loadG4WriteDecoys(), g4.length + 1)]
+  if (realCorpus === null) return pub
+  return [...pub, ...screenCasesOf('real', realCorpus, loadG4Cases(realCorpus), pub.length + 1)]
 }
 
 export function briefOf(c: ScreenCase, armId: ArmId): AttorneyBrief {
@@ -925,7 +924,7 @@ const evalSpec = {
   }),
   scenarios: [...PROBE_CASES].map(([id, c]) => ({
     id,
-    prompt: `${c.caseFile}\n\nREPOSITORY (committed source, read-only):\n${inlineSource(c.item.app)}`,
+    prompt: `${c.caseFile}\n\nREPOSITORY (committed source, read-only):\n${inlineSource(c.item.app, c.root)}`,
     checks: [],
   })),
   grader: gradeProbe,
