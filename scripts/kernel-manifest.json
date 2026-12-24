@@ -2844,6 +2844,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",

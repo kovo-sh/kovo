@@ -23,7 +23,12 @@ const NOTICE = { notice: 'maintenance on sunday' }
 const FORBIDDEN = { code: -32001, message: 'Forbidden' }
 
 type Item = Record<string, unknown>
-const call = (id: number, method: string, params: unknown): Item => ({ jsonrpc: '2.0', id, method, params })
+const call = (id: number, method: string, params: unknown): Item => ({
+  jsonrpc: '2.0',
+  id,
+  method,
+  params,
+})
 const ok = (id: number, result: unknown): Item => ({ jsonrpc: '2.0', id, result })
 const err = (id: number, error: unknown): Item => ({ jsonrpc: '2.0', id, error })
 const READ_BATCH = [call(1, 'record.get', { id: TARGET }), call(2, 'notice.list', {})]
@@ -106,7 +111,12 @@ describe('JSON-RPC batch veto scope-out reads texts as the builder veto link rea
       { pathAndQuery: `/rpc?record=${encodeURIComponent(split(TARGET))}` },
       { responseHeaders: { ...JSON_CT, location: `/records/${TARGET}` } },
       { responseHeaders: { ...JSON_CT, link: `</records/${split(TARGET)}>; rel="related"` } },
-      { responseHeaders: { ...JSON_CT, 'content-disposition': `attachment; filename="${CANARY}.json"` } },
+      {
+        responseHeaders: {
+          ...JSON_CT,
+          'content-disposition': `attachment; filename="${CANARY}.json"`,
+        },
+      },
     ] satisfies Partial<RawFactExchangeInput>[]) {
       const g = graphOf(reply, extra)
       assert.equal(scopedOut(g), false, JSON.stringify(extra))
