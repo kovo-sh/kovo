@@ -18,6 +18,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
 import { DB_ROW_SNAPSHOT_MAX_ROWS } from '../src/server/core/budgets/run-safety-budgets-lab.ts'
 import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { DbSnapshotPort } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -104,6 +105,12 @@ const forkDbPortOf = (files: readonly string[]) =>
       files.map((file, i) => ({ engine: 'sqlite' as const, container: `fork-db-${i}`, file })),
   })
 
+/** The fork's bound snapshot port (the binding always binds one). */
+function boundPort(port: DbSnapshotPort | undefined): Extract<DbSnapshotPort, { kind: 'bound' }> {
+  assert.equal(port?.kind, 'bound')
+  return port as Extract<DbSnapshotPort, { kind: 'bound' }>
+}
+
 function lab(t: TestContext, stack: Stack) {
   const forks = { checkedOut: [] as string[], disposed: [] as string[] }
   const counters: string[] = []
@@ -138,7 +145,11 @@ function lab(t: TestContext, stack: Stack) {
       const url = new URL(req.url)
       const dial = `${req.forkDial?.loopbackOrigin ?? url.origin}${url.pathname}`
       const res = await fetch(dial, { method: req.method, signal })
-      return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() }
+      return {
+        status: res.status,
+        headers: Object.fromEntries(res.headers),
+        body: await res.text(),
+      }
     },
   })
   const stop = new AbortController()
@@ -172,7 +183,7 @@ describe('P40 S1: a read-only round keeps its warm fork past the sealed-capture 
       assert.deepEqual(l.forks.disposed, [])
       assert.ok(!l.counters.some(c => c.includes('db_unattested')), String(l.counters))
       // The regression class: the sealed one-database capture of this very fork refuses it.
-      const sealed = await l.ports[0]!.captureScope(new AbortController().signal)
+      const sealed = await boundPort(l.ports[0]).captureScope(new AbortController().signal)
       const expected =
         stack === 'wide'
           ? { kind: 'truncated', cause: 'row_ceiling' }
@@ -208,7 +219,7 @@ describe('P40 S1: a database the host cannot read whole names its typed reason',
     assert.equal(l.count('explore_spent.db_unattested.database_unverified'), 1)
     assert.equal(l.count('explore_db_attested_unchanged'), 0)
     assert.deepEqual(l.forks.disposed, l.forks.checkedOut)
-    const digest = await l.ports[0]!.digestScope(new AbortController().signal)
+    const digest = await boundPort(l.ports[0]).digestScope(new AbortController().signal)
     assert.equal(digest.kind === 'unattested' && digest.reason, 'database_unverified')
   })
 
@@ -216,7 +227,7 @@ describe('P40 S1: a database the host cannot read whole names its typed reason',
     const l = lab(t, 'wide')
     await l.explore(READ)
     const aborted = AbortSignal.abort(new Error('round over'))
-    const digest = await l.ports[0]!.digestScope(aborted)
+    const digest = await boundPort(l.ports[0]).digestScope(aborted)
     assert.equal(digest.kind === 'unattested' && digest.reason, 'read_aborted')
   })
 })

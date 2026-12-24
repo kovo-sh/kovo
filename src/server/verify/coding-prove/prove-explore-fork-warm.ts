@@ -95,9 +95,10 @@ function preReadSpentOf(
 
 /** The fork's DB read back unchanged across the round (`null`), or why it attests no read-only round. */
 function dbSpentOf(before: DbStateDigest, after: DbStateDigest): SpentReason | null {
-  const unread = before.kind !== 'attested' ? before : after.kind !== 'attested' ? after : null
-  if (unread !== null)
-    return { kind: 'db_unattested', reason: unread.reason, detail: unread.detail }
+  if (before.kind !== 'attested')
+    return { kind: 'db_unattested', reason: before.reason, detail: before.detail }
+  if (after.kind !== 'attested')
+    return { kind: 'db_unattested', reason: after.reason, detail: after.detail }
   return before.digest === after.digest ? null : 'db_rows_changed'
 }
 
@@ -283,12 +284,16 @@ export class WarmExploreForks {
    * `db_unattested.<reason>`, and its failure text is logged once per reason per run (a stuck lab DB fails every round).
    */
   #noteSpent(spent: SpentReason): void {
-    this.#onCounter?.(`coding_prove.fork.explore_spent.${typeof spent === 'string' ? spent : spent.kind}`)
+    this.#onCounter?.(
+      `coding_prove.fork.explore_spent.${typeof spent === 'string' ? spent : spent.kind}`,
+    )
     if (typeof spent === 'string') return
     this.#onCounter?.(`coding_prove.fork.explore_spent.${spentCounterOf(spent)}`)
     if (this.#warned.has(spent.reason)) return
     this.#warned.add(spent.reason)
-    console.warn(`[coding-prove] warm explore fork DB unattested (${spent.reason}): ${spent.detail}`)
+    console.warn(
+      `[coding-prove] warm explore fork DB unattested (${spent.reason}): ${spent.detail}`,
+    )
   }
 
   #keep(
