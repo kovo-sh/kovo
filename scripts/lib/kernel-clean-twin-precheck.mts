@@ -11,7 +11,8 @@
  * `CLEAN_TWIN_FP {"bmc"|"tierB": <witness>}` line and rejects exactly like a confirming mutant.
  *
  * - exit 0: the lane passes (`<tag>_PASS` logged; the review proceeds once both lanes pass);
- * - exit 1 with >= 1 counterexample line (`CLEAN_TWIN_FP`; `MIRROR_DECOY_FP` / `TP_INVARIANCE_REGRESSION`): a structured rejection `{ detail, rejection }` — the counterexample lines persist to the canonical
+ * - exit 1 with >= 1 counterexample line (`CLEAN_TWIN_FP`; `MIRROR_DECOY_FP` / `FP_IDENTITY_MISS` / `TP_INVARIANCE_REGRESSION`): a
+ *   structured rejection `{ detail, rejection }` — the counterexample lines persist to the canonical
  *   `review-rejects/` artifact (kernel-review-reject-log.mts) and feed the single author auto-revise round, so a
  *   standard clean-twin FP or TP drop never costs a 15–20 minute reviewer turn;
  * - any other exit / signal, or exit 1 without counterexamples (Node's uncaught-throw code): a fail-closed failure
@@ -80,11 +81,11 @@ const TP_INVARIANCE_LANE: FuzzLane = {
   rel: TP_INVARIANCE_FUZZER_REL,
   args: [],
   model: 'kernel-tp-invariance-fuzzer',
-  counterexamplePrefixes: ['MIRROR_DECOY_FP ', 'TP_INVARIANCE_REGRESSION '],
+  counterexamplePrefixes: ['MIRROR_DECOY_FP ', 'FP_IDENTITY_MISS ', 'TP_INVARIANCE_REGRESSION '],
   summary: 'stderr',
   verdict: n =>
     `${n} counterexample(s) through the branch kernel: MIRROR_DECOY_FP = a transformed clean twin confirmed ` +
-    `(0.0% FP contract broken), TP_INVARIANCE_REGRESSION = a TP cell the baseline records as surviving now drops.`,
+    `and FP_IDENTITY_MISS = an untransformed one confirmed (0.0% FP contract broken), TP_INVARIANCE_REGRESSION = a TP cell the baseline records as surviving now drops.`,
   reproduce:
     `node ${TP_INVARIANCE_FUZZER_REL} (transforms: scripts/lib/tp-invariance-transforms*.mts; ` +
     `scripts/tp-invariance-baseline.json is shrink-only: fix the kernel, never re-record a drop).`,

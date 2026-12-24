@@ -6,6 +6,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { TestContext } from 'node:test'
 import type { HttpMethod } from '../../src/domain.ts'
+import type { PersonaPlantedRow } from '../../src/domain/persona.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../../src/server/boundary/transport/broker.ts'
@@ -42,6 +43,8 @@ export interface LoopbackPersona {
   readonly tenant: string
   readonly role: string
   readonly token: string
+  /** The rows a lab DB plant seeded for the persona (absent: none). */
+  readonly seedRows?: readonly PersonaPlantedRow[]
 }
 
 /** One parsed fixture request: the session's persona handle (`null`: anonymous), method, URL and JSON body. */
@@ -105,6 +108,7 @@ export const loopbackPersonaInfos = (personas: readonly LoopbackPersona[]) =>
       role: p.role,
       authenticated: true,
       routingHeaders: {},
+      ...(p.seedRows === undefined ? {} : { seedRows: p.seedRows }),
     })),
   )
 
@@ -208,6 +212,8 @@ export interface LoopbackProveHostPorts {
   ) => CodingProveHostOptions['browserPort']
   /** `unavailable` unless bound: the lab fork universe `kovo.fork` checks out (its hops ride the real broker fork dial). */
   readonly forkUniverse?: CodingProveHostOptions['forkUniverse']
+  /** `unavailable` unless bound: the lab DB snapshot port the round's DB brackets read. */
+  readonly dbSnapshots?: CodingProveHostOptions['dbSnapshots']
   /** `loopback_broker`: `kovo.ws` rides {@link loopbackWsSend}; `unavailable` otherwise. */
   readonly sendWebsocket?: 'loopback_broker'
 }

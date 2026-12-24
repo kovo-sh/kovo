@@ -678,6 +678,7 @@ describe('(6) CONTROL_FIRST on an owner-canary round', () => {
       resolvedHeaders: { 'content-type': 'application/json' },
       resolvedBody: '{"archived":true}',
       resolvedWireBody: undefined,
+      usedHandles: new Set(),
     }
     await brokerControlFirstWriteArms(core, state, hop, { round: dispatch, control: dispatch })
     return { codes: sent.map(a => a.code), counters }
@@ -897,6 +898,7 @@ async function rebracketRound(t: TestContext, twin: RebracketTwin) {
         resolvedHeaders: req.headers ?? {},
         resolvedBody: req.body,
         resolvedWireBody: undefined,
+        usedHandles: new Set(),
       }
       await brokerControlFirstWriteArms(core, state, hop, { round: armSend, control: armSend })
       return send(persona, hop.method, url.pathname, json, req.role)

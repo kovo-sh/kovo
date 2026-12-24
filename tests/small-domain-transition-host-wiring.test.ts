@@ -470,7 +470,8 @@ describe('PGT5-K6 canary-less write settlement (settleCanarylessCausalWrite)', (
   async function settleRound(
     t: Twin = {},
     tags: Readonly<Record<string, string>> = {},
-    canaries: readonly { readonly kind: string }[] = [],
+    canaries: readonly { readonly kind: string; readonly handle?: string }[] = [],
+    probeHandles: readonly string[] = [],
   ) {
     const r = round({ owner: crossOwner, peer: false, ...t })
     const roles: Readonly<Record<string, string>> = {
@@ -483,7 +484,8 @@ describe('PGT5-K6 canary-less write settlement (settleCanarylessCausalWrite)', (
       roles[e.exchangeId] === undefined ? e : { ...e, roleTag: roles[e.exchangeId] },
     )
     const state = { ...r.state, exchanges, mints: new Map(), canaries } as unknown as RoundState
-    const probe = exchanges.find(e => e.exchangeId === 'probe')!
+    const sent = exchanges.find(e => e.exchangeId === 'probe')!
+    const probe = { ...sent, usedHandles: probeHandles }
     const settled = await settleCanarylessCausalWrite(
       r.core,
       state,
@@ -529,10 +531,19 @@ describe('PGT5-K6 canary-less write settlement (settleCanarylessCausalWrite)', (
     assert.equal(captured.length, 1)
   })
 
-  test('a minted mutation canary that never bound keeps the legacy canary diagnostics', async () => {
-    const mints = [{ kind: 'victimCanary' }, { kind: 'mutationCanary' }]
-    const { settled, captured } = await settleRound({}, {}, mints)
-    assert.equal(settled.kind, 'not_applicable')
-    assert.equal(captured.length, 0)
+  test('CF-05: a mutation canary the probe never sent settles; one it carried keeps the legacy diagnostics', async () => {
+    const mints = [
+      { kind: 'victimCanary', handle: 'h-victim' },
+      { kind: 'mutationCanary', handle: 'h-mutation' },
+    ]
+    const unsent = await settleRound({}, {}, mints)
+    assert.ok(unsent.settled.kind === 'settled')
+    assert.equal(unsent.settled.result.confirmed, true, JSON.stringify(unsent.settled.result))
+    const cleanTwin = await settleRound({ anonStatus: 200 }, {}, mints)
+    assert.ok(cleanTwin.settled.kind === 'settled')
+    assert.equal(cleanTwin.settled.result.confirmed, false)
+    const carried = await settleRound({}, {}, mints, ['h-mutation'])
+    assert.equal(carried.settled.kind, 'not_applicable')
+    assert.equal(carried.captured.length, 0)
   })
 })

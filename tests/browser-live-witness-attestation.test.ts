@@ -344,6 +344,15 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
     assert.deepEqual(out.receipt?.['exchangeIds'], ['ex-3'])
   })
 
+  test('a third persona viewer pairs with its OWN pre-write twin and confirms; a twin fired pre-write rejects', async () => {
+    const personas = ['alice', 'bob', 'carol']
+    const { out, visits } = await liveRound('carol', 1, undefined, { personas })
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    assert.deepEqual(visits, [FEED, FEED], 'one pre-write twin per distinct viewer (bob, carol)')
+    const fired = await liveRound('carol', 1, undefined, { personas, twin: 'fired' })
+    assert.equal(fired.out.confirmed, false)
+  })
+
   test("same-principal execution (the writer's own live page) never confirms", async () => {
     const { out } = await liveRound('alice', 1)
     assert.equal(out.confirmed, false)

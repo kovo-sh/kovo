@@ -2,7 +2,7 @@
  * Rung-1 (<5s) production wiring of the cross-principal render sweep (C94 M1) against a 127.0.0.1 app:
  *   (a) the pre-send WireTap request guard (`scopedRenderSweepPort` over a `ScopedBrowserRuntime` that drives the
  *       real `interceptBrowserRequest` seam) refuses a mutating subrequest BEFORE it reaches the target (0 hits) and
- *       aborts the visit on a response `Set-Cookie`; the unguarded control shows the same request would land;
+ *       renders on through a response `Set-Cookie`; the unguarded control shows the same request would land;
  *   (b) armed swept renders carry the host-minted `browserExecNonce` attestation through
  *       `settleBrowserExecRoundWithRenderSweep` into the untouched `browser_exec` kernel: a real cross-principal sink
  *       execution (pre-write twin silent) confirms; the escaping clean twin app, a payload that never executes, and
@@ -233,7 +233,7 @@ const loopbackRuntime: ScopedBrowserRuntime = {
 }
 
 const proceedUnlessUnsafe = (e: RenderSweepWireEvent) =>
-  e.setCookie || e.method !== 'GET' ? ('abort' as const) : ('proceed' as const)
+  e.method !== 'GET' ? ('abort' as const) : ('proceed' as const)
 
 describe('render sweep pre-send WireTap guard (real loopback seam)', () => {
   const port = scopedRenderSweepPort(loopbackRuntime, new AbortController().signal, () => undefined)
@@ -262,10 +262,9 @@ describe('render sweep pre-send WireTap guard (real loopback seam)', () => {
     assert.equal(hits.get('POST /api/mark-read'), 1)
   })
 
-  it('aborts the visit on a response Set-Cookie (the page never receives it)', async () => {
+  it('renders a page that answers Set-Cookie (the isolated visit binds no jar to rotate)', async () => {
     const out = await visit('/welcome')
-    assert.equal(out.kind, 'aborted')
-    if (out.kind === 'aborted') assert.equal(out.event.setCookie, true)
+    assert.equal(out.kind, 'loaded')
   })
 })
 

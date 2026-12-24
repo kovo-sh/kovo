@@ -22,7 +22,7 @@ import { identityOf, isSameProcess } from './process-identity.mjs'
 import { acquireLockFile, lockRecord } from './setup-lock.mjs'
 
 export const JOB_SCHEMA = 'kovo.job/v1'
-/** How long one `--json` call waits on a job before reporting progress (agent tool calls time out at ~2 min). */
+/** How long the call that starts a job waits on it before reporting progress (agent tool calls time out at ~2 min). */
 export const JOB_WAIT_MS = 25_000
 /** Progress of a job whose process has not published its own yet (no content: the window does not print it). */
 export const JOB_STARTING = Object.freeze({ label: 'starting', step: 0, total: null })
@@ -177,15 +177,19 @@ function removeEnded(home, name, ended, now) {
  * Start job `name` unless one is live, then wait until it finishes or `deadline` passes.
  * @param {JobClock} ctx @param {string} home @param {string} name @param {object} task JSON-safe task description
  * @param {{ spawnJob: SpawnJob, deadline: number, yieldOn: (progress: JobProgress) => boolean,
- *   keep: (end: Exclude<JobPoll, { kind: 'running' }>) => boolean }} options `yieldOn`: a progress that waits on a
+ *   keep: (end: Exclude<JobPoll, { kind: 'running' }>) => boolean, onRunning: 'report' | 'wait' }} options
+ *   `onRunning`: what a caller does with a job an earlier call started. `report` (a `--json` poll): give its progress
+ *   after the minimum wait, since the caller polls again anyway. `wait`: stay until the deadline (the resume window,
+ *   which re-polls in a loop). The call that starts a job always waits. `yieldOn`: a progress that waits on a
  *   person (a permission dialog) ends the wait at once, so the caller can say so right away. `keep`: an end this
  *   caller only shows stays in the record for the next caller (which reads it, and consumes it unless it keeps it too)
  * @returns {Promise<JobPoll>}
  */
-export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yieldOn, keep }) {
+export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yieldOn, keep, onRunning }) {
   if (!isJobName(name)) throw new Error(`invalid job name ${name}`)
   const minUntil = ctx.now() + JOB_MIN_WAIT_MS
   const until = Math.max(deadline, minUntil)
+  let startedHere = false
   for (;;) {
     const view = viewJob(home, name, ctx.now())
     if (view.kind === 'finished' || view.kind === 'crashed') {
@@ -201,7 +205,8 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
       continue
     }
     // After the minimum wait, so a caller that re-polls in a loop (the resume window) never spins.
-    if (view.kind === 'running' && ctx.now() >= minUntil && yieldOn(view.record.progress))
+    const reportNow = view.kind === 'running' && ((onRunning === 'report' && !startedHere) || yieldOn(view.record.progress))
+    if (reportNow && ctx.now() >= minUntil)
       return { kind: 'running', progress: view.record.progress, startedAt: view.record.startedAt }
     const release = view.kind === 'absent' ? claim(home, name, ctx.now()) : null
     if (release !== null) {
@@ -209,6 +214,7 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
         if (readJob(home, name) === null) {
           const startedAt = ctx.now()
           const pid = await spawnJob(home, name, task, startedAt)
+          startedHere = true
           const owner = { schema: JOB_SCHEMA, pid, identity: identityOf(pid), task, startedAt }
           const record = /** @type {RunningRecord} */ ({ ...owner, kind: 'running', progress: JOB_STARTING })
           try {

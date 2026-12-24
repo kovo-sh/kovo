@@ -317,7 +317,9 @@ describe('fork checkout failure: the whole cause chain is persisted, redacted', 
       send: async () => ({ status: 200, headers: {}, body: '{}' }),
     })
     await host.runExploreScript({ script: `await kovo.http('alice', '/a')` })
-    assert.equal(persisted.length, 1)
+    // The checkout is re-issued once: each attempt persists its own cause.
+    assert.equal(persisted.length, 2)
+    assert.equal(persisted[1], persisted[0])
     assert.match(
       persisted[0]!,
       /^checkout failed: standby refill failed \(cause: connect .*@db:5432\/x refused\)$/,
