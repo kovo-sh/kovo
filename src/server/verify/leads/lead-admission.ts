@@ -21,9 +21,7 @@
  *   5. first admissible row per (operation, oracle) only (dedupe); every later same-oracle admissible row that probed a
  *      distinct `(operation, persona, object)` rides that lead as an alternate witness (`alternateKisSnapshotIds`),
  *      so a distinct target object is never dropped as a duplicate.
- * Every admitted lead persists: no pre-persistence count cap exists here. The registered Tier 2 budget
- * (`TIER2_JUDGED_BUDGET.maxCalls`) bounds the attorney calls the Judged pass spends on the open leads, not which leads
- * are recorded. A causal capsule's oracle identity is its causal family (`kisOracleIdentityOf`): one family's refutation or
+ * Every admitted lead persists: no count cap exists here or in the post-loop review. A causal capsule's oracle identity is its causal family (`kisOracleIdentityOf`): one family's refutation or
  * confirmation never speaks for another family the same `causal_authz` capsule tag carries.
  * Never emits a finding, verdict, or receipt.
  */
@@ -309,7 +307,8 @@ function isBodyless204WriteNoReadback(s: KernelInputSnapshotV1, probe: KisFact):
  */
 type RowRefutation = 'none' | 'own_oracle' | 'every_oracle'
 function refutationOf(s: KernelInputSnapshotV1, cls: LeadRejectClass): RowRefutation {
-  if (s.outcome !== 'rejected') return 'none'
+  // A host gap carries no kernel verdict: it can never refute (nor poison) what a sealed attempt claims.
+  if (s.outcome !== 'rejected' || s.custody !== undefined) return 'none'
   if (cls === 'integrity' || wireEffectRefutes(s)) return 'every_oracle'
   return cls === 'refuted' ? 'own_oracle' : 'none'
 }

@@ -1,7 +1,7 @@
 /**
  * Rung-1 (<3s, no network): an `explore_unproved` lead (a live authenticated 2xx no prove round sealed) reaches the
- * Tier 2 Judged pass over an in-memory capsule built strictly from the raw broker rows it cites, and the `$0` host wire
- * gate admits it ONLY when the probe body decodes to non-empty leaves AND a 401/403 of a DISTINCT same-tenant
+ * Tier 2 Judged pass over an in-memory capsule built strictly from the raw broker rows it cites, and the `$0` thin
+ * wire admits it ONLY when the probe body decodes to non-empty leaves AND a 401/403 of a DISTINCT same-tenant
  * principal of equal or higher rank is recorded on the very object the probe read (fail closed otherwise, before any
  * attorney call; advisory `ciExitPolicy: 0`).
  */
@@ -11,21 +11,20 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import {
-  type Tier2AttorneyBinder,
-  type Tier2JudgedSession,
-} from '../src/server/orchestration/run-session-judged.ts'
-import { runJudgedPass } from './helpers/judged-pass.ts'
+import { type Tier2AttorneyBinder } from '../src/server/orchestration/run-session-judged.ts'
+import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
 import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { pinRepoIntake } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import { checkTier2WireGate } from '../src/server/verify/policy-corroboration/wire-gate.ts'
+import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { WIRE_ONLY } from './helpers/review-offer.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -69,11 +68,10 @@ const capsule = (
   verdict: { confirmed: false, reasonCode: null, rejectedBy: null, reason: 'explore' },
 })
 
-describe('wire gate: explore_unproved reads', () => {
+describe('thin wire: explore_unproved reads', () => {
   test('admits a decodable 2xx read with a same-tenant equal-rank peer 403 on the same object', () => {
-    assert.deepEqual(checkTier2WireGate(capsule([PROBE, DENIED], ['x-deny']), 'not_observed'), {
-      ok: true,
-    })
+    const settled = thinWireEffectOf(capsule([PROBE, DENIED], ['x-deny']), WIRE_ONLY)
+    assert.equal(settled.kind, 'live_effect')
   })
 
   const refusals: Array<[string, KernelInputSnapshotV1]> = [
@@ -132,15 +130,16 @@ describe('wire gate: explore_unproved reads', () => {
   ]
   for (const [name, snapshot] of refusals)
     test(`fails closed: ${name}`, () => {
-      const gate = checkTier2WireGate(snapshot, 'not_observed')
-      assert.equal(gate.ok, false)
-      assert.equal(!gate.ok && gate.reason, 'wire_read_lacks_counterparty_data')
+      const settled = thinWireEffectOf(snapshot, WIRE_ONLY)
+      const expected =
+        name === 'non-2xx probe' ? 'probe_not_served' : 'wire_read_lacks_counterparty_data'
+      assert.equal(settled.kind === 'refused' && settled.reason, expected)
     })
 
   test('fails closed: an anonymous probe that was served data makes the object public', () => {
     const anonymous = { ...PROBE, actorPersona: null, isAnonymous: true }
-    const gate = checkTier2WireGate(capsule([anonymous, DENIED], ['x-deny']), 'not_observed')
-    assert.equal(!gate.ok && gate.reason, 'wire_lacks_restriction_fact')
+    const settled = thinWireEffectOf(capsule([anonymous, DENIED], ['x-deny']), WIRE_ONLY)
+    assert.equal(settled.kind === 'refused' && settled.reason, 'anonymous_public_object')
   })
 })
 
@@ -162,7 +161,7 @@ const persona = (privilege: 'member') => ({
 const PERSONAS = new Map([
   ['member', persona('member')],
   ['member_2', persona('member')],
-]) as unknown as Tier2JudgedSession['personas']
+]) as unknown as JudgedPassSession['personas']
 
 async function fixture(
   t: TestContext,
@@ -271,9 +270,9 @@ async function fixture(
         : value
     },
   })
-  const session: Tier2JudgedSession = {
+  const session: JudgedPassSession = {
     run: storage.run(run.id),
-    assignment: { id: 'w-explore' } as Tier2JudgedSession['assignment'],
+    assignment: { id: 'w-explore' } as JudgedPassSession['assignment'],
     repoDir: repo,
     intakeSnapshotParent: join(dir, 'intake-pins'),
     secrets: [],
@@ -283,6 +282,7 @@ async function fixture(
     maxDurationMs: 60_000,
     graph: {
       runtime: liveHostRuntime,
+      trace: createSeamTrace(),
       storage: recording,
       signal: new AbortController().signal,
       backend: null,
@@ -302,6 +302,7 @@ const abstainingAttorney = (cases: string[]): Tier2AttorneyBinder => {
   }
   return () => ({
     kind: 'bound',
+    model: 'scripted',
     network: { kind: 'offline' },
     port,
     close: async () => undefined,

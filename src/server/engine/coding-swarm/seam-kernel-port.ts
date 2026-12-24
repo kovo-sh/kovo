@@ -91,7 +91,6 @@ import {
   reportSeamVerdict,
   seamKernelSnapshotPort,
 } from './seam-role-witness-port.ts'
-import { withWireWall } from './wire-wall-offramp.ts'
 import { verdictTargetRouteOf } from './seam-verdict-target-route.ts'
 import type { VerifySettlementSource } from './swarm-floor.ts'
 import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
@@ -522,12 +521,11 @@ export function createSeamKernelPort(
     const [outcome, probeExchangeId] = [tally(autoRtd(decisive.outcome)), decisive.probeExchangeId]
     const unroutable =
       outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
-    const verdict = unroutable
+    const settled = unroutable
       ? settleUnroutableOracle(input, outcome)
       : settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
-    const settled = withWireWall(verdict, kis.linkage.wallOf(probeExchangeId ?? null), n =>
-      st.bump(n),
-    )
+    // The one round-close seam: the standing rejection is sealed before its verdict is linked below.
+    if (decisive.hostGap !== null) kis.captureHostGap(decisive.hostGap)
     // A clean or unsettled auto-matrix sweep never reached the kernel: a pre-kernel settlement, no KIS capsule.
     const sweepStage = settled.confirmed ? null : autoMatrixPreKernelStageOf(settled.reasonCode)
     reportSeamVerdict(

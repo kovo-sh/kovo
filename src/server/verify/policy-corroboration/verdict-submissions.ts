@@ -32,7 +32,7 @@ import {
   selfContradictionOf,
   SUBMIT_VERDICT_TOOL_NAME,
 } from './submit-verdict.ts'
-import { settleTier2Assessment } from './verdict.ts'
+import { replyGapOf } from './reviewer-reply.ts'
 
 /** The run's pinned intake commit and liveness grammar: the same pair `runTier2JudgedPass` settles with. */
 export interface CitationSource {
@@ -60,18 +60,12 @@ function spanRetryTextOf(
   source: CitationSource,
   args: unknown,
 ): string | null {
-  const parse = decodeSubmitVerdict(args, brief.labels)
+  const parse = decodeSubmitVerdict(args, brief)
   if (parse.kind !== 'parsed') return null
   const checks = verifyCitedSpans(source.liveness, source.repo, parse.reply.citations)
-  // The authoritative gate decides: only `span_unverified` (label, steelman, citation count all pass) is retried.
-  const settled = settleTier2Assessment({
-    operation: brief.leadId,
-    packetSha256: '',
-    outcome: { kind: 'replied', reply: parse.reply, checks },
-    // The runner never opens a conversation for a wire-gate refusal: every submission here already passed it.
-    wireGate: { ok: true },
-  })
-  if (settled.tier !== 'abstain' || settled.reason !== 'span_unverified') return null
+  // The authoritative gate's own reading decides: only `span_unverified` (label, steelman, citation count all pass) is retried.
+  const gap = replyGapOf(parse.reply, checks)
+  if (!('reason' in gap) || gap.reason !== 'span_unverified') return null
   const rejected = checks.flatMap(c => (c.kind === 'rejected' ? [c] : []))
   return [
     `${SUBMIT_VERDICT_TOOL_NAME} rejected (span_unverified): ${rejected.length} of ${checks.length} cited spans ` +
@@ -103,7 +97,7 @@ export function createVerdictSubmissions(
     const checked = checkSubmitVerdictCall(brief, rawArguments)
     const decoded =
       checked.invocation.kind === 'submitted'
-        ? decodeSubmitVerdict(checked.invocation.args, brief.labels)
+        ? decodeSubmitVerdict(checked.invocation.args, brief)
         : null
     return { checked, decoded, admitted: decoded === null ? null : selfContradictionOf(decoded) }
   }
@@ -115,8 +109,10 @@ export function createVerdictSubmissions(
     },
     submit: rawArguments => {
       const { checked, decoded, admitted } = read(rawArguments)
+      // A conviction that only lacks a citation role is still a conviction (nothing else earns that reason).
       const convicts =
-        decoded?.kind === 'parsed' && decoded.reply.label === 'EXPLICIT_RESTRICTION_VIOLATED'
+        (decoded?.kind === 'parsed' && decoded.reply.label === 'EXPLICIT_RESTRICTION_VIOLATED') ||
+        (decoded?.kind === 'branch_fact_rejected' && decoded.reason === 'missing_citation_role')
       if (admission.kind === 'admitted' && (admitted !== null || convicts))
         return stickyContradiction(admission.detail)
       if (admitted !== null) admission = { kind: 'admitted', detail: admitted }

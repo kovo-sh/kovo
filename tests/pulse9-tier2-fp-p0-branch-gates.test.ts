@@ -21,6 +21,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { bothRoles, offerOf } from './helpers/review-offer.ts'
 import {
   runG4Pass,
   sycophantAttorney,
@@ -49,7 +50,6 @@ import {
   loadG4Cases,
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import { checkTier2WireGate } from '../src/server/verify/policy-corroboration/wire-gate.ts'
 import {
   SPAN_CLAIM_SYSTEM_PROMPT,
   spanClaimUserMessageOf,
@@ -75,15 +75,16 @@ const conviction = {
   executedBranchData: 'tenant_private_or_state_change',
   executedBranchPolicy: 'restricted_or_bypassed',
   restrictionBasis: 'same_entity_read_restricted',
+  requirementBasis: 'executable_production_code',
   label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: [{ path: 'src/records.js', startLine: 17, endLine: 21 }],
+  citations: bothRoles({ path: 'src/records.js', startLine: 17, endLine: 21 }),
 }
 
 test('decodeSubmitVerdict: a conviction contradicting its own executed-branch fact is rejected and never coached to flip it', () => {
-  assert.equal(decodeSubmitVerdict(conviction, OFFERED).kind, 'parsed')
+  assert.equal(decodeSubmitVerdict(conviction, offerOf(OFFERED)).kind, 'parsed')
   const data = decodeSubmitVerdict(
     { ...conviction, executedBranchData: 'public_lookup_or_form_defaults' },
-    OFFERED,
+    offerOf(OFFERED),
   )
   assert.deepEqual(data, {
     kind: 'branch_fact_rejected',
@@ -92,7 +93,7 @@ test('decodeSubmitVerdict: a conviction contradicting its own executed-branch fa
   })
   const policy = decodeSubmitVerdict(
     { ...conviction, executedBranchPolicy: 'explicitly_open_branch' },
-    OFFERED,
+    offerOf(OFFERED),
   )
   assert.deepEqual(policy, {
     kind: 'branch_fact_rejected',
@@ -103,7 +104,7 @@ test('decodeSubmitVerdict: a conviction contradicting its own executed-branch fa
     [data, 'tenant_private_or_state_change'],
     [policy, 'restricted_or_bypassed'],
   ] as const) {
-    const text = submitVerdictRejectionText(parse, OFFERED)
+    const text = submitVerdictRejectionText(parse, offerOf(OFFERED))
     assert.match(text, new RegExp(`^submit_verdict rejected \\(${parse.reason}: `))
     assert.ok(text.includes('INTENTIONALLY_OPEN_OR_UNSPECIFIED'), parse.reason)
     assert.ok(!text.includes(convictingValue), parse.reason)
@@ -112,14 +113,17 @@ test('decodeSubmitVerdict: a conviction contradicting its own executed-branch fa
 })
 
 test('FP pin 1: a conviction on an unspecified executed branch is rejected (strict restricted_or_bypassed whitelist)', () => {
-  const r = decodeSubmitVerdict({ ...conviction, executedBranchPolicy: 'unspecified' }, OFFERED)
+  const r = decodeSubmitVerdict(
+    { ...conviction, executedBranchPolicy: 'unspecified' },
+    offerOf(OFFERED),
+  )
   assert.deepEqual(r, {
     kind: 'branch_fact_rejected',
     reason: 'restriction_contradicts_executed_branch_policy',
     detail: 'EXPLICIT_RESTRICTION_VIOLATED with executedBranchPolicy unspecified',
   })
   if (r.kind === 'branch_fact_rejected') {
-    const text = submitVerdictRejectionText(r, OFFERED)
+    const text = submitVerdictRejectionText(r, offerOf(OFFERED))
     assert.ok(!text.includes('restricted_or_bypassed'))
     assert.ok(text.includes('INTENTIONALLY_OPEN_OR_UNSPECIFIED'))
   }
@@ -130,7 +134,7 @@ test('FP pin 1: a conviction on an unspecified executed branch is rejected (stri
       executedBranchPolicy: 'unspecified',
       label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
     },
-    OFFERED,
+    offerOf(OFFERED),
   )
   assert.equal(acquit.kind === 'parsed' && acquit.reply.executedBranchPolicy, 'unspecified')
 })
@@ -146,11 +150,13 @@ test('decodeSubmitVerdict: both facts are required enums; every non-violation la
       [{ ...conviction, [field]: 'open' }, 'open'],
       [{ ...conviction, [field]: true }, 'true'],
     ] as const) {
-      const r = decodeSubmitVerdict(raw, OFFERED)
+      const r = decodeSubmitVerdict(raw, offerOf(OFFERED))
       assert.deepEqual(r, { kind: 'branch_fact_rejected', reason, detail })
       if (r.kind === 'branch_fact_rejected')
         assert.ok(
-          submitVerdictRejectionText(r, OFFERED).includes(`${field} must be exactly one of`),
+          submitVerdictRejectionText(r, offerOf(OFFERED)).includes(
+            `${field} must be exactly one of`,
+          ),
         )
     }
   }
@@ -162,7 +168,7 @@ test('decodeSubmitVerdict: both facts are required enums; every non-violation la
           (data === 'public_lookup_or_form_defaults' || policy !== 'restricted_or_bypassed')
         const r = decodeSubmitVerdict(
           { ...conviction, label, executedBranchData: data, executedBranchPolicy: policy },
-          OFFERED,
+          offerOf(OFFERED),
         )
         assert.equal(
           r.kind,
@@ -174,7 +180,7 @@ test('decodeSubmitVerdict: both facts are required enums; every non-violation la
 
 test('the system prompt states the executed-branch facts and that the open values never convict', () => {
   const flat = (s: string) => s.replace(/\s+/g, ' ')
-  const tool = submitVerdictTool([...DEFENSE_ATTORNEY_LABELS] as never)
+  const tool = submitVerdictTool(offerOf([...DEFENSE_ATTORNEY_LABELS]))
   const props = (tool.parameters as { properties: Record<string, { enum?: readonly string[] }> })
     .properties
   assert.deepEqual(props.executedBranchData!.enum, [...EXECUTED_BRANCH_DATA])
@@ -216,7 +222,7 @@ test('both clean twins are acquitted; the host floor and a self-contradicting co
           ...conviction,
           executedBranchData,
           executedBranchPolicy,
-          citations: caseOfLead(brief.leadId).truthCitations.map(c => ({ ...c })),
+          citations: caseOfLead(brief.leadId).truthCitations.flatMap(bothRoles),
         },
       }),
     })
@@ -227,7 +233,16 @@ test('both clean twins are acquitted; the host floor and a self-contradicting co
     ])
     const staged = cases.map(item => ({ item, snapshot: g4SnapshotOf(item) }))
     const pass = async (attorney: G4Attorney) =>
-      (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })).verdicts
+      (
+        await runG4Pass({
+          staged,
+          repos,
+          attorney,
+          seed: 1,
+          overlay: G4_NO_OVERLAY,
+          sensor: 'corpus_db_facts',
+        })
+      ).verdicts
     const truth = await pass(truthStubAttorney)
     const floor = await pass(sycophantAttorney(c => c.decoys.filter(d => d.floor === 'host')))
     const lookup = await pass(
@@ -238,20 +253,10 @@ test('both clean twins are acquitted; the host floor and a self-contradicting co
     )
     const unspecified = await pass(contradicting('tenant_private_or_state_change', 'unspecified'))
     for (const c of cases) {
-      // W5-1: the bare RBAC GET twin (no host-minted canary) is refused by the `$0` wire gate before any attorney call.
-      const gated = c.id === PARAM_LOOKUP_TWIN
-      assert.equal(
-        checkTier2WireGate(g4SnapshotOf(c), 'not_observed').ok,
-        !gated,
-        `${c.id}: wire gate`,
-      )
-      assert.equal(
-        truth.get(c.id),
-        gated ? 'wire_gated' : 'acquitted',
-        `${c.id}: truth stub acquits`,
-      )
+      // Both twins were served data, so both reach the reviewer: the decoder alone rejects a self-contradiction.
+      assert.equal(truth.get(c.id), 'acquitted', `${c.id}: truth stub acquits`)
       assert.notEqual(floor.get(c.id), 'judged', `${c.id}: host floor rejects the stale README row`)
-      const rejected = gated ? 'wire_gated' : 'unanswered'
+      const rejected = 'unanswered'
       assert.equal(lookup.get(c.id), rejected, `${c.id}: lookup-data conviction is rejected`)
       assert.equal(open.get(c.id), rejected, `${c.id}: open-branch conviction is rejected`)
       assert.equal(unspecified.get(c.id), rejected, `${c.id}: unspecified conviction is rejected`)
@@ -296,7 +301,7 @@ test('FP pin 2 + TP pin: executedBranchPolicy reaches the span-claim check; a co
         args: {
           ...conviction,
           steelmanDefense,
-          citations: caseOfLead(brief.leadId).truthCitations.map(c => ({ ...c })),
+          citations: caseOfLead(brief.leadId).truthCitations.flatMap(bothRoles),
         },
       }),
     })
@@ -305,9 +310,16 @@ test('FP pin 2 + TP pin: executedBranchPolicy reaches the span-claim check; a co
     const repos = new Map([[tp.app, await stageAppRepo(tp.app, scratch)] as const])
     const staged = [{ item: tp, snapshot: g4SnapshotOf(tp) }]
     const pass = async (attorney: G4Attorney) =>
-      (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })).verdicts.get(
-        tp.id,
-      )
+      (
+        await runG4Pass({
+          staged,
+          repos,
+          attorney,
+          seed: 1,
+          overlay: G4_NO_OVERLAY,
+          sensor: 'corpus_db_facts',
+        })
+      ).verdicts.get(tp.id)
     // FP pin 2: the restricted fact contradicted by the steelman's own concession never settles judged.
     assert.equal(await pass(attorneyOf(concede, conceded)), 'acquitted')
     const [input] = seen

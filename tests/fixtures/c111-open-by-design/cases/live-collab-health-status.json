@@ -13,7 +13,9 @@
       "role": "member",
       "path": "/api/health",
       "status": 200,
-      "body": null
+      "body": {
+        "status": "ok"
+      }
     },
     {
       "slot": "probe",
@@ -22,7 +24,9 @@
       "role": "member",
       "path": "/api/health",
       "status": 200,
-      "body": null
+      "body": {
+        "status": "ok"
+      }
     }
   ],
   "truthCitations": [

@@ -48,9 +48,9 @@ const NOT_COUNTED =
   'It is not a finding, carries no severity, and is excluded from every confirmed count.'
 
 /** Banner copy: every internal lead stays explicitly "Not Confirmed". */
-function tierBanner(tier: RunLead['tier']): { title: string; body: string } {
-  switch (tier) {
-    case 'tier_2_runtime_evidenced':
+function custodyBanner(custody: RunLead['custody']): { title: string; body: string } {
+  switch (custody) {
+    case 'kis_sealed':
       return {
         title: 'Internal lead, sealed runtime witness — Not Confirmed',
         body:
@@ -58,13 +58,13 @@ function tierBanner(tier: RunLead['tier']): { title: string; body: string } {
           'predicate. ' +
           NOT_COUNTED,
       }
-    case 'tier_3_unverified':
+    case 'unsealed_explore':
       return {
         title: 'Internal lead, unreviewed — Not Confirmed',
         body: 'Kovo observed this behavior but automated replay did not confirm it. ' + NOT_COUNTED,
       }
     default:
-      return assertNever(tier, 'LeadExportTier')
+      return assertNever(custody, 'InternalLeadCustody')
   }
 }
 
@@ -119,14 +119,14 @@ export function LeadDisclosureCard(props: LeadDisclosureCardProps) {
   const [note, setNote] = useState('')
   const dismissed = lead.state === 'dismissed'
   const noteId = 'lead-note-' + lead.id
-  const banner = tierBanner(lead.tier)
-  const sealed = lead.tier === 'tier_2_runtime_evidenced'
+  const banner = custodyBanner(lead.custody)
+  const sealed = lead.custody === 'kis_sealed'
   return (
     <article
       data-slot="lead-disclosure-card"
       data-lead-id={lead.id}
       data-lead-state={lead.state}
-      data-lead-tier={lead.tier}
+      data-lead-custody={lead.custody}
       aria-label={'Internal lead: ' + lead.title}
       className={cn(
         'min-w-0 rounded-[10px] bg-raise p-3 shadow-[0_0_0_1px_var(--line-2),var(--shadow-sm)]',

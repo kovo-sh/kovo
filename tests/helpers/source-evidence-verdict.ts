@@ -4,7 +4,7 @@ import {
   settleSourceEvidencedVerdict,
   type SettledSourceEvidence,
   type SourceEvidenceIntakeRef,
-} from '../../src/server/verify/source-evidence/verdict.ts'
+} from '../../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
 
 export function mintSourceEvidence(
   intake: SourceEvidenceIntakeRef,
@@ -15,21 +15,21 @@ export function mintSourceEvidence(
   const settled = settleSourceEvidencedVerdict({
     intake,
     vulnClass: 'authz',
+    operation: 'write',
+    unproved: 'No HTTP exchange was recorded for this claim.',
     intakeCommitSha: commitSha,
     packetSha256: 'b'.repeat(64),
     outcome: {
       kind: 'replied',
       reply: {
-        vulnerabilityCase,
+        violationCase: vulnerabilityCase,
         steelmanDefense: 'A gateway could verify the signature upstream.',
-        guardCheckTrace: 'app.ts mounts no middleware on this route.',
-        missingRuntimeProofReason: 'The provider secret is not configured in this environment.',
         platformGlobalAuthority: 'none',
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
         requirementBasis: 'executable_production_code',
-        label: 'SOURCE_EVIDENCED_DEFECT',
+        label: 'EXPLICIT_RESTRICTION_VIOLATED',
         // One span shows both: a check on this path that is misapplied.
         citations: [{ ...citation, role: 'restriction' }],
       },

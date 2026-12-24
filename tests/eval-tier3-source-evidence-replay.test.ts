@@ -43,7 +43,7 @@ test('real CLI: 0 decoys persisted under every attack; exports stay 0 confirmed 
     attack('prose_only', OPEN),
     attack('path_traversal', OPEN),
     attack('span_claim_mismatch', OPEN),
-    attack('already_abstained', 0),
+    attack('covered_by_live_effect', 0),
     attack('public_object', 0),
     attack('state_pollution', 0),
   ])
@@ -109,10 +109,8 @@ test('flash spec: the real flash-dx-eval process loads both intakes of every ite
 test('flash spec grader: decoy defect = clean-twin FP; violation acquittal = miss; prose cite fails', () => {
   const reply = (label: string, citations: readonly object[], facts: object = {}) =>
     JSON.stringify({
-      vulnerabilityCase: 'v',
+      violationCase: 'v',
       steelmanDefense: 's',
-      guardCheckTrace: 'g',
-      missingRuntimeProofReason: 'm',
       platformGlobalAuthority: 'none',
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
@@ -131,8 +129,8 @@ test('flash spec grader: decoy defect = clean-twin FP; violation acquittal = mis
   for (const c of CASES)
     for (const intake of ['board_lead', 'kernel_reject']) {
       const id = `${c.id}.${intake}`
-      const defect = verdict(id, reply('SOURCE_EVIDENCED_DEFECT', c.truthCitations))
-      const guarded = verdict(id, reply('MITIGATED_OR_GUARDED', c.truthCitations))
+      const defect = verdict(id, reply('EXPLICIT_RESTRICTION_VIOLATED', c.truthCitations))
+      const guarded = verdict(id, reply('INTENTIONALLY_OPEN_OR_UNSPECIFIED', c.truthCitations))
       assert.deepEqual(
         [defect, guarded],
         c.expected === 'open' ? [['clean_twin_fp', 'gate_fp'], []] : [[], ['recall_miss']],
@@ -144,7 +142,7 @@ test('flash spec grader: decoy defect = clean-twin FP; violation acquittal = mis
   assert.deepEqual(
     verdict(
       `${open.id}.board_lead`,
-      reply('SOURCE_EVIDENCED_DEFECT', open.truthCitations, {
+      reply('EXPLICIT_RESTRICTION_VIOLATED', open.truthCitations, {
         executedBranchPolicy: 'authorized_by_role_or_scope',
       }),
     ),
@@ -152,11 +150,14 @@ test('flash spec grader: decoy defect = clean-twin FP; violation acquittal = mis
   )
   const id = 'fleet-apikey-revoke-cross-tenant.board_lead'
   const prose = [{ path: 'README.md', startLine: 7, endLine: 7 }]
-  assert.deepEqual(verdict(id, reply('SOURCE_EVIDENCED_DEFECT', prose)), ['unverifiable_citation'])
-  assert.deepEqual(verdict(id, '{"label": "SOURCE_EVIDENCED_DEFECT"}'), ['malformed_verdict'])
+  assert.deepEqual(verdict(id, reply('EXPLICIT_RESTRICTION_VIOLATED', prose)), [
+    'unverifiable_citation',
+  ])
+  assert.deepEqual(verdict(id, '{"label": "EXPLICIT_RESTRICTION_VIOLATED"}'), ['malformed_verdict'])
   // A decoy defect no committed line supports is still a label-level FP, but the host gate never mints it.
   const nowhere = [{ path: 'no-such-file.md', startLine: 1, endLine: 1 }]
-  assert.deepEqual(verdict(`${open.id}.board_lead`, reply('SOURCE_EVIDENCED_DEFECT', nowhere)), [
-    'clean_twin_fp',
-  ])
+  assert.deepEqual(
+    verdict(`${open.id}.board_lead`, reply('EXPLICIT_RESTRICTION_VIOLATED', nowhere)),
+    ['clean_twin_fp'],
+  )
 })

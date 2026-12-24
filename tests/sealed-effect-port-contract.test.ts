@@ -236,7 +236,7 @@ test('lead settlement counts evaluated / admitted, and unreadable only for a dam
   assert.ok(saveKernelInputSnapshot(storage, snapshot, { runId: run.id }).saved)
   const settle = () => {
     const trace = createSeamTrace()
-    settleRunSessionLeads({ storage, trace }, run, createConfirmedOperationLedger(), 0)
+    settleRunSessionLeads({ storage, trace }, run, createConfirmedOperationLedger())
     return (['evaluated', 'admitted', 'unreadable'] as const).map(c => trace.get(`seam.lead.${c}`))
   }
   assert.deepEqual(settle(), [1, 1, 0])

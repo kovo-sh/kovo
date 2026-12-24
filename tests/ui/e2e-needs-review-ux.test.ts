@@ -1,9 +1,9 @@
 // Reviewed tiers vs internal leads: UI truthfulness (Playwright). Seeded isolated server, one stopped run with
-// 2 runtime-confirmed findings, 1 Tier 2 Judged + 2 Tier 3 Source-Evidenced rows, and 4 unreviewed internal leads
+// 2 runtime-confirmed findings, 1 Tier 2 Live Verified + 2 Tier 3 Source-Evidenced rows, and 4 unreviewed internal leads
 // (3 finding-backed drafts + 1 stored lead), checked at 1280×720 and 1440×900 in light and dark:
 //   - Overview chart, "Most serious findings", rail Findings badge and Findings → Confirmed show 2; the rail pill, the
 //     Overview link and the Reviewed leads tab show the 3 reviewed rows (never the 4 internal ones);
-//   - the Reviewed leads tab renders "Tier 2 — Judged" and "Tier 3 — Source-Evidenced" cards (case, steelman, missing
+//   - the Reviewed leads tab renders "Tier 2 — Live Verified" and "Tier 3 — Source-Evidenced" cards (case, steelman, missing
 //     runtime proof, pinned spans, optional wire-witness badge) with zero severity / "Confirmed" glyphs;
 //   - internal leads sit in a collapsed debug drawer whose stored rows are requested only once it opens;
 //   - the Report shows the reviewed tiers read-only and none of the internal leads;
@@ -380,7 +380,7 @@ describe('confirmed vs reviewed tiers vs internal leads — no inflation, cards,
             const leadsReads = async () =>
               (await Promise.all(bodies)).filter(x => x.includes('sourceEvidencedFindings'))
             await openLeadsTab(page)
-            const judged = page.getByRole('region', { name: 'Tier 2 — Judged' })
+            const judged = page.getByRole('region', { name: 'Tier 2 — Live Verified' })
             const evidenced = page.getByRole('region', { name: 'Tier 3 — Source-Evidenced' })
             assert.equal(await judged.locator('[data-slot="judged-assessment-card"]').count(), 1)
             assert.equal(await evidenced.locator(T3_OPEN).count(), 2)

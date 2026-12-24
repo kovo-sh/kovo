@@ -63,7 +63,7 @@ export function determineExitCode(
 
 /**
  * Reportable (confirmed + static advisory, never suppressed/superseded/out-of-scope) results of an emitted SARIF log.
- * Review rows (`kind: 'review'`: Tier 2 Judged, Tier 3 Source-Evidenced) are never reportable, so they never raise
+ * Review rows (`kind: 'review'`: Tier 2 Live Verified, Tier 3 Source-Evidenced) are never reportable, so they never raise
  * exit 2, never mask an incomplete-run exit 1, and never inflate confirmed counts.
  */
 export function sarifReportableFindings(
@@ -123,17 +123,14 @@ export interface CliTierSummaryInput {
 export interface CliTierSummary {
   readonly findingsTotal: number
   readonly confirmedCount: number
-  readonly judgedCount: number
+  readonly liveVerifiedCount: number
   readonly sourceEvidencedCount: number
-  /** Additive keys: unreviewed leads are internal, so neither ever counts a user-facing row. */
-  readonly runtimeEvidencedLeadsCount: 0
-  readonly unverifiedLeadsCount: 0
   readonly tierCounts: ExportedTierCounts
 }
 
 /**
  * `summary.json` tier projection, agreeing with SARIF `tierCounts` and `leads.json`: `confirmedCount` is Tier 1 Proved
- * only; Tier 2 Judged and Tier 3 Source-Evidenced are advisory (never confirmed, never in `findingsTotal`, never an exit
+ * only; Tier 2 Live Verified and Tier 3 Source-Evidenced are advisory (never confirmed, never in `findingsTotal`, never an exit
  * code).
  */
 export function buildCliTierSummary(input: CliTierSummaryInput): CliTierSummary {
@@ -142,10 +139,8 @@ export function buildCliTierSummary(input: CliTierSummaryInput): CliTierSummary 
   return {
     findingsTotal: sarifReportable.length,
     confirmedCount,
-    judgedCount: reviewedTierCounts.tier15Judged,
+    liveVerifiedCount: reviewedTierCounts.tier2LiveVerified,
     sourceEvidencedCount: reviewedTierCounts.tier3SourceEvidenced,
-    runtimeEvidencedLeadsCount: 0,
-    unverifiedLeadsCount: 0,
     tierCounts: { tier1Proved: confirmedCount, ...reviewedTierCounts },
   }
 }

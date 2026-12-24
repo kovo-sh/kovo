@@ -582,7 +582,7 @@ function factsOf<T>(
 /**
  * The Tier 2 fact view (`facts`) of a capsule whose kernel input is not exchange facts, derived on read from the ONE
  * persisted copy of each arm (a causal request's sealed ledger, a header-contract input's wire arms, a scenario's round
- * transcript / conservation arms), so the wire selector, wire gate and case file read the probe the kernel judged.
+ * transcript / conservation arms), so the wire selector, thin wire and case file read the probe the kernel judged.
  * Never persisted (capture writes `facts: []`): two copies of one exchange would drift. `null`: an exchange-fact family
  * (flow / tenancy / RBAC), whose `facts` ARE its kernel input.
  */

@@ -11,6 +11,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import {
   LiveRoleDenialLedger,
@@ -128,8 +129,9 @@ const label = (_brief: AttorneyBrief, which: 'open' | 'violated'): AttorneyInvoc
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
     restrictionBasis: 'same_entity_read_restricted',
+    requirementBasis: 'executable_production_code',
     label: which === 'open' ? 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' : 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: [{ path: 'src/keys.js', startLine: 1, endLine: 1 }],
+    citations: bothRoles({ path: 'src/keys.js', startLine: 1, endLine: 1 }),
   },
 })
 
@@ -144,6 +146,9 @@ async function pass(
     [RESTRICTED_ROW.id, RESTRICTED_ROW.snapshot],
   ])
   const summary = await runTier2JudgedPass({
+    source: NO_SOURCE_FACTS,
+    effects: WIRE_ONLY,
+    lanes: 4,
     repo: REPO,
     leads: [storedLead],
     snapshotOf: l => (l.kisSnapshotId === null ? null : (snapshots.get(l.kisSnapshotId) ?? null)),

@@ -1,6 +1,6 @@
 /**
- * The ONE set of principal / object facts the Tier 1.5 lead selector (`lead-admission.ts`), the `$0` wire gate
- * (`wire-gate.ts`) and the case file (`case-file.ts`) read off a sealed Kernel-Input Snapshot. Pure over recorded host
+ * The ONE set of principal / object facts the Tier 1.5 lead selector (`lead-admission.ts`), the `$0` thin wire
+ * (`thin-wire-effect.ts`) and the case file (`case-file.ts`) read off a sealed Kernel-Input Snapshot. Pure over recorded host
  * facts: zero I/O, zero wordlists; every ambiguity resolves to "no restriction credit".
  *
  *   - `isAnonymousKisFact`: who sent it (a prove round seals its anonymous arm under the reserved `anonymous` handle
@@ -8,6 +8,7 @@
  *   - `servesAnonymously` / `anonVetoScopeOf`: what makes an access-control / tenancy object public;
  *   - `restrictingPeerDenials`: the only same-operation refusals that restrict the probe actor (same concrete object,
  *     same known tenant, proven equal-or-higher rank);
+ *   - `mintsOf` / `leafCarries`: whose host mint a response leaf carries;
  *   - `priorRunExchangesOf`: the run-wide exchanges (possible grants) that touch the probed object or its actor.
  */
 import { isDeepStrictEqual } from 'node:util'
@@ -25,6 +26,7 @@ import {
   leadOperationKeyCovers,
 } from '../../core/url/lead-operation-key.ts'
 import type { CausalProofFamily } from '../../kernel/index.ts'
+import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-custody.ts'
 import { HOST_CSRF_PLACEHOLDER_OPEN } from '../../kernel/support/host-csrf-placeholder.ts'
 import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
 import { responseLeaves, type ResponseLeaves } from '../../kernel/support/response-leaves.ts'
@@ -33,7 +35,8 @@ import { decodeProtocolRequest, decodeProtocolResponse } from '../../protocol/op
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import type { DecodedRequest, ProtocolRequestInput } from '../../protocol/operation-types.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
-import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
+import type { ReviewedOperation } from './verdict-facts-shared.ts'
 import { isKisScenarioFamily, type KisScenarioFamily } from '../replay/kis-extended-capsules.ts'
 
 /**
@@ -60,6 +63,13 @@ const protocolInputOf = (f: KisFact): ProtocolRequestInput => ({
 /** The fact's recorded request as its decoded protocol operation. */
 export const decodedRequestOf = (f: KisFact): DecodedRequest =>
   decodeProtocolRequest(protocolInputOf(f))
+
+/** The probe's host-decoded operation (a protocol read, never a verb: a GraphQL query over `POST` is a read). */
+export function reviewedOperationOf(snapshot: KernelInputSnapshotV1): ReviewedOperation {
+  const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
+  if (probe === undefined) return 'unstated'
+  return decodedRequestOf(probe).isReadOperation ? 'read' : 'write'
+}
 
 /** The fact's canonical operation key (the capsule's own opId stands in when the request decodes none). */
 export const operationKeyOf = (f: KisFact, snapshotOpId: string | null): string =>
@@ -359,6 +369,72 @@ export function restrictingPeerDenials(
       (isRead || carriesProbeCustody(f, probe))
     )
   })
+}
+
+/** The mint purpose of a prober's own mutation marker: proof of its write's effect, never of a restriction. */
+const EFFECT_MINT: HostCanaryPurpose = 'attacker_mutation'
+
+/** `counterparty`: owned by another recorded principal; `own`: the actor's, or an effect marker; else unattributed. */
+type MintCustody = 'counterparty' | 'own' | 'unattributed'
+
+function mintCustodyOf(
+  snapshot: KernelInputSnapshotV1,
+  mint: KisCanary,
+  probe: KisFact,
+): MintCustody {
+  if (mint.purpose === EFFECT_MINT || mint.ownerPersona === probe.actorPersona) return 'own'
+  const recorded =
+    snapshot.personas.some(p => p.handle === mint.ownerPersona) ||
+    snapshot.facts.some(f => f.actorPersona === mint.ownerPersona)
+  return recorded ? 'counterparty' : 'unattributed'
+}
+
+/** The mints of the capsule by custody (`claims.victimCanary` without a mint record is unattributed). */
+export function mintsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): Map<string, MintCustody> {
+  const out = new Map<string, MintCustody>()
+  for (const mint of snapshot.canaries)
+    if (mint.value !== '') out.set(mint.value, mintCustodyOf(snapshot, mint, probe))
+  const victim = snapshot.claims.victimCanary
+  if (typeof victim === 'string' && victim !== '' && !out.has(victim))
+    out.set(victim, 'unattributed')
+  return out
+}
+
+/** Percent-decoded text (a malformed escape stays verbatim: it is still the recorded value). */
+function percentDecoded(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch (error) {
+    if (error instanceof URIError) return text
+    throw error
+  }
+}
+
+/** The recorded request as folded text: path, query, headers, raw body and decoded arguments, each also unescaped. */
+export function requestTextOf(f: KisFact): string {
+  const { requestBody: body } = f
+  const parts = [
+    f.path,
+    ...Object.entries(f.query ?? {}).flat(),
+    ...Object.values(f.requestHeaders ?? {}).map(String),
+    typeof body === 'string' ? body : (JSON.stringify(body) ?? ''),
+    JSON.stringify(decodedRequestOf(f).args),
+  ]
+  return [...parts, ...parts.map(percentDecoded)].join('\n').toLowerCase()
+}
+
+/** Whether the probe's decoded response carries `mint` in a leaf (of `field`, when the claim names one). */
+export function leafCarries(
+  leaves: ReadonlyMap<string, string>,
+  mint: string,
+  field: string | undefined,
+): boolean {
+  const wanted = mint.toLowerCase()
+  return [...leaves].some(
+    ([path, value]) =>
+      value.includes(wanted) &&
+      (field === undefined || !path.startsWith('.') || `${path}#`.includes(`.${field}#`)),
+  )
 }
 
 /** Every string a claim field other than `priorRunGrants` carries (a structural walk, never a key or value list). */

@@ -16,17 +16,16 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
+import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
-import {
-  bindLiveAttorney,
-  type Tier2JudgedSession,
-} from '../src/server/orchestration/run-session-judged.ts'
+import { bindLiveAttorney } from '../src/server/orchestration/run-session-judged.ts'
 import { reviewWrapUpNoticeOf } from '../src/server/orchestration/pinned-repo-reviewer.ts'
-import { runJudgedPass } from './helpers/judged-pass.ts'
+import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import {
   resolveTier2JudgedWallMs,
@@ -109,8 +108,9 @@ const violation = {
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
     restrictionBasis: 'same_entity_read_restricted',
+    requirementBasis: 'executable_production_code',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: [{ path: 'src/keys.js', startLine: 2, endLine: 2 }],
+    citations: bothRoles({ path: 'src/keys.js', startLine: 2, endLine: 2 }),
   },
 }
 
@@ -168,6 +168,9 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
       brief.leadId === 'hang' ? new Promise(() => undefined) : Promise.resolve(violation),
   }
   const pass = runTier2JudgedPass({
+    source: NO_SOURCE_FACTS,
+    effects: WIRE_ONLY,
+    lanes: 4,
     repo,
     network: { kind: 'offline' },
     leads: [lead('done'), lead('hang'), lead('fault')],
@@ -241,6 +244,9 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
       void events.push({ kind, detail }),
     listVerificationLeadsForRun: () => [lead('done'), lead('hang')],
     listKernelInputSnapshots: () => [],
+    listBoardLeads: () => [],
+    listPolicyCorroboratedAssessmentsForRun: () => [],
+    listSourceEvidencedFindingsForRun: () => [],
     recordPolicyCorroboratedAssessment: (_: string, l: StoredVerificationLead) =>
       void recorded.push(l.id),
     findingsRepo: { listRunBrokerOriginRows: () => [] },
@@ -268,12 +274,13 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
     maxDurationMs: 150,
     graph: {
       runtime: liveHostRuntime,
+      trace: createSeamTrace(),
       storage,
       signal: new AbortController().signal,
       backend: {},
       profiles: [flash],
     },
-  } as unknown as Tier2JudgedSession
+  } as unknown as JudgedPassSession
 
   // The live binder resets the run circuit before any attorney turn: Phase 1's 729s cooldown is not inherited.
   const live = bindLiveAttorney(
@@ -312,12 +319,14 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
           { id: 'kis-hang', snapshotJson: JSON.stringify(snap) },
         ],
         createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
+        sealedEffectFacts: { port: () => ({ kind: 'wire_only' }) },
       },
     },
-  } as unknown as Tier2JudgedSession
+  } as unknown as JudgedPassSession
   const started = Date.now()
   const pending = runJudgedPass(withSnapshots, () => ({
     kind: 'bound',
+    model: 'scripted',
     network: { kind: 'offline' },
     port: attorney,
     close: async () => undefined,

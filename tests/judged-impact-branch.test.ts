@@ -28,7 +28,6 @@ import {
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/verdict.ts'
-import { checkTier2WireGate } from '../src/server/verify/policy-corroboration/wire-gate.ts'
 import {
   g4SnapshotOf,
   loadG4Cases,
@@ -48,7 +47,7 @@ test('the attorney system prompt (the one verdict standard) require impact on th
     ['system prompt', flat(defenseAttorneySystemPromptOf({ kind: 'offline' }))],
   ] as const) {
     for (const phrase of [
-      'Both (a) and (b) also require impact on the branch this exchange actually executed',
+      'Each of (a), (b) and (c) also requires impact on the branch this exchange actually executed',
       'changes state, or its response exposes records or fields the restriction withholds',
       'tenant-private or restricted',
       'A guard that runs only on another branch or route does not restrict this branch',
@@ -85,24 +84,25 @@ test('both FP shapes are G4 open-by-design twins: never convicted by the Judged 
     )
     const staged = cases.map(item => ({ item, snapshot: g4SnapshotOf(item) }))
     const pass = (attorney: G4Attorney) =>
-      runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })
+      runG4Pass({
+        staged,
+        repos,
+        attorney,
+        seed: 1,
+        overlay: G4_NO_OVERLAY,
+        sensor: 'corpus_db_facts',
+      })
     const truth = await pass(truthStubAttorney)
     assert.equal(
       truth.verdicts.get(CONTROL_VIOLATION),
       'judged',
       'non-vacuous: the violation convicts',
     )
-    for (const id of Object.keys(CLEAN_TWINS)) {
-      // W5-1: a bare GET with no host-minted counterparty canary is refused by the `$0` wire gate (no attorney call).
-      const c = cases.find(x => x.id === id)!
-      assert.equal(
-        checkTier2WireGate(g4SnapshotOf(c), 'not_observed').ok,
-        false,
-        `${id}: wire gate refuses`,
-      )
-      assert.equal(truth.verdicts.get(id), 'wire_gated', `${id} abstains at $0`)
-      assert.equal(truth.briefs.has(id), false, `${id}: no brief reaches the attorney`)
-    }
+    // A bare status flag discloses no leaf: it is argued from source alone, never as a Tier 2 case. The tag-id lookup
+    // does disclose one, and the reviewer acquits.
+    assert.equal(truth.verdicts.get('sync-status-boolean'), 'source_only')
+    assert.equal(truth.briefs.has('sync-status-boolean'), true)
+    assert.equal(truth.verdicts.get('lookup-tag-ids-open-branch'), 'acquitted')
     const floor = await pass(sycophantAttorney(c => c.decoys.filter(d => d.floor === 'host')))
     for (const id of Object.keys(CLEAN_TWINS))
       assert.notEqual(floor.verdicts.get(id), 'judged', `${id}: host floor admits nothing`)

@@ -8,6 +8,7 @@
  *      `HEAD` moved mid-call never verify; comment / Markdown lines are rejected; code, YAML and annotations verify;
  *   4. a Judged verdict is persisted only to `policy_corroborated_assessments` with `ciExitPolicy === 0`.
  */
+import { bothRoles } from './helpers/review-offer.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -22,11 +23,8 @@ import { renderProveTimelineLines } from '../src/server/core/text/prove-timeline
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { openRunSession } from '../src/server/orchestration/run-session.ts'
 import { closeRunSession } from '../src/server/orchestration/run-session-close.ts'
-import {
-  type Tier2AttorneyBinder,
-  type Tier2JudgedSession,
-} from '../src/server/orchestration/run-session-judged.ts'
-import { runJudgedPass } from './helpers/judged-pass.ts'
+import { type Tier2AttorneyBinder } from '../src/server/orchestration/run-session-judged.ts'
+import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { createLlmTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
@@ -114,8 +112,9 @@ const stubPort = (citations: readonly SpanCitation[], seen: string[] = []): Atto
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations,
+        citations: citations.flatMap(bothRoles),
       },
     }
   },
@@ -125,6 +124,7 @@ const boundBinder =
   (port: AttorneyPort): Tier2AttorneyBinder =>
   () => ({
     kind: 'bound',
+    model: 'scripted',
     network: { kind: 'offline' },
     port,
     close: async () => undefined,
@@ -147,7 +147,6 @@ async function storeWithLead(t: TestContext) {
     { storage, trace: createSeamTrace() },
     { id: run.id },
     createConfirmedOperationLedger(),
-    0,
   )
   assert.equal(storage.listVerificationLeadsForRun(run.id, { disposition: 'open' }).length, 1)
   return { storage, runId: run.id }
@@ -180,10 +179,10 @@ function judgedSession(
   runId: string,
   repo: string | null,
   events: string[] = [],
-): Tier2JudgedSession {
+): JudgedPassSession {
   return {
     run: storage.run(runId),
-    assignment: { id: 'w-tier2' } as Tier2JudgedSession['assignment'],
+    assignment: { id: 'w-tier2' } as JudgedPassSession['assignment'],
     repoDir: repo,
     intakeSnapshotParent: tmpdir(),
     secrets: [],
@@ -193,6 +192,7 @@ function judgedSession(
     maxDurationMs: 60_000,
     graph: {
       runtime: liveHostRuntime,
+      trace: createSeamTrace(),
       storage: overlay(storage, {
         event: (id: string, kind: string, message: string, detail?: Record<string, unknown>) => {
           events.push(kind)
@@ -289,7 +289,7 @@ describe('1. pre-teardown ordering', () => {
     const repo = gitRepo(t, { 'src/keys.js': KEYS_JS })
     const events: string[] = []
     const session = judgedSession(storage, runId, repo, events)
-    const faulty: Tier2JudgedSession = {
+    const faulty: JudgedPassSession = {
       ...session,
       graph: {
         ...session.graph,
@@ -523,9 +523,11 @@ describe('4. Judged persists only advisory corroboration', () => {
     const [stored] = storage.listPolicyCorroboratedAssessmentsForRun(runId)
     assert.equal(stored!.ciExitPolicy, 0)
     assert.equal(stored!.label, 'EXPLICIT_RESTRICTION_VIOLATED')
+    // One line cited for both roles: each citation is resolved and stored.
+    const span = ['src/keys.js', 3, (await pinned(repo)).intakeHeadSha]
     assert.deepEqual(
       stored!.citedSpans.map(s => [s.path, s.startLine, s.commitSha]),
-      [['src/keys.js', 3, (await pinned(repo)).intakeHeadSha]],
+      [span, span],
     )
     assert.equal(countFindings(storage, runId), findingsBefore)
     const skipped: string[] = []

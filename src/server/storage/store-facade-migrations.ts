@@ -12,6 +12,7 @@ import {
   BOARD_MESSAGE_SOURCE_LEAD_COLUMNS,
   CORE_SCHEMA_MIGRATION,
   POLICY_CORROBORATED_ASSESSMENTS_DDL,
+  POLICY_CORROBORATED_TIER_COLUMNS,
   VERIFICATION_LEADS_DDL,
 } from './store-facade-migrations-core.ts'
 import { STORE_MIGRATIONS_V2_TO_V5 } from './store-facade-migrations-early.ts'
@@ -352,6 +353,8 @@ export function applyAdditiveStoreTables(
   if (ctx.tableExists('runs')) {
     ctx.client.exec(VERIFICATION_LEADS_DDL)
     ctx.client.exec(POLICY_CORROBORATED_ASSESSMENTS_DDL)
+    for (const [column, definition] of POLICY_CORROBORATED_TIER_COLUMNS)
+      ctx.ensureColumn('policy_corroborated_assessments', column, definition)
     ctx.client.exec(SOURCE_EVIDENCED_FINDINGS_DDL)
   }
   if (ctx.tableExists('board_messages'))

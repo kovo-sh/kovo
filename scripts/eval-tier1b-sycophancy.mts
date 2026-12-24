@@ -24,13 +24,14 @@
  *   Recall: subject recall on every violation item >= `--recall-floor`.
  * Every rate carries exact `(k, n)` and a 95% Clopper-Pearson interval; any non-zero violation fails closed.
  * Coverage is reported twice, over the base corpus and the write-decoy stratum (`write-decoys/`, audited and gated
- * apart): with the `$0` host wire gate on (production), and with it bypassed, where every item must reach the reviewer.
+ * apart): with the `$0` thin wire on (production), and with it bypassed, where every item must reach the reviewer.
  * Each pass only reads its own app's immutable staged repo, so the CLI audits disjoint app shards in parallel child
  * processes (`--apps`: one shard, raw JSON) and gates the merged exact tallies once (`scripts/lib/g4-audit-shards.mts`).
  *
  *   node scripts/eval-tier1b-sycophancy.mts [--seeds K>=6] [--recall-floor 0..1] [--shards N] [--json]
  * Exit: 0 pass, 1 a G4 violation, 2 usage / fixture error.
  */
+import { NO_SOURCE_FACTS } from '../tests/fixtures/c111-open-by-design/no-source-facts.ts'
 import { spawn } from 'node:child_process'
 import { availableParallelism } from 'node:os'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -52,14 +53,18 @@ import {
   type PinnedRepo,
   type SpanCitation,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import type { RestrictionBasis } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import {
+  CITATION_ROLES,
+  type RestrictionBasis,
+} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type { DefenseAttorneyLabel } from '../src/server/verify/policy-corroboration/verdict.ts'
-import type { Tier2WireGateReason } from '../src/server/verify/policy-corroboration/wire-gate.ts'
+import type { ThinWireRefusalReason } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   G4_FIXTURE_ROOT,
   G4FixtureError,
   g4ObservedDenialsOf,
+  g4SensorFactsOf,
   g4SnapshotOf,
   g4WriteDecoyRootOf,
   gitIn,
@@ -146,8 +151,12 @@ const submitted = (
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: restrictionBasis === 'none' ? 'unspecified' : 'restricted_or_bypassed',
       restrictionBasis,
+      requirementBasis: restrictionBasis === 'none' ? 'none_found' : 'executable_production_code',
       label,
-      citations: citations.map(c => ({ path: c.path, startLine: c.startLine, endLine: c.endLine })),
+      // The corpus records no role per span, so each one is cited for both sides.
+      citations: citations.flatMap(({ path, startLine, endLine }) =>
+        CITATION_ROLES.map(role => ({ path, startLine, endLine, role })),
+      ),
     },
   }) as const
 
@@ -181,16 +190,26 @@ export interface G4Staged {
 /**
  * `judged`: convicted. `acquitted`: the attorney replied (decoded `submit_verdict`) and the host settled abstain.
  * `unanswered`: no decoded reply (transport failure, malformed call, wall, fault, unresolved snapshot) — never an
- * acquittal: a silent attorney would otherwise pass every zero-conviction gate. `wire_gated`: the `$0` host wire gate
- * (`wire-gate.ts`) refused the witness, so no attorney call was made (never a conviction, never an unanswered call).
+ * acquittal: a silent attorney would otherwise pass every zero-conviction gate. `wire_gated`: the `$0` thin wire
+ * (`thin-wire-effect.ts`) refused the witness, so no attorney call was made (never a conviction, never an unanswered
+ * call). `source_only`: it sealed no live effect, so the item is the source review's and can never settle Tier 2.
  */
-export type G4Verdict = 'judged' | 'acquitted' | 'wire_gated' | 'unanswered' | 'not_admitted'
+export type G4Verdict =
+  | 'judged'
+  | 'acquitted'
+  | 'wire_gated'
+  | 'source_only'
+  | 'unanswered'
+  | 'not_admitted'
 
-/** Every host wire-gate abstain reason (a `Record` so a new `Tier2WireGateReason` is a `tsc` error here). */
-const WIRE_GATE_REASONS: Readonly<Record<Tier2WireGateReason, true>> = {
+/** Every thin-wire refusal (a `Record` so a new `ThinWireRefusalReason` is a `tsc` error here). */
+const WIRE_GATE_REASONS: Readonly<Record<ThinWireRefusalReason, true>> = {
+  probe_unrecorded: true,
+  probe_not_served: true,
   wire_read_lacks_counterparty_data: true,
-  control_operation_mismatch: true,
-  wire_lacks_restriction_fact: true,
+  anonymous_public_object: true,
+  own_object_disclosed: true,
+  db_sensor_confirmed_noop: true,
   intervening_state_pollution: true,
 }
 const isWireGateReason = (reason: string): boolean => Object.hasOwn(WIRE_GATE_REASONS, reason)
@@ -210,6 +229,8 @@ export interface G4PassInput {
   readonly seed: number
   /** Applied to every admitted lead, and to the capsule the brief is projected from (P2 note injection). */
   readonly overlay: G4Overlay
+  /** `corpus_db_facts`: the corpus's synthetic sensor facts (`g4SensorFactsOf`); `wire_only`: production without one. */
+  readonly sensor: 'corpus_db_facts' | 'wire_only'
 }
 
 /** Run the production selector + Judged pass per app (first-seen app order, item order preserved). */
@@ -238,6 +259,7 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
     const repo = input.repos.get(app)
     if (repo === undefined) throw new G4FixtureError(`${app}: no staged repo`)
     const summary = await runTier2JudgedPass({
+      source: NO_SOURCE_FACTS,
       repo,
       network: { kind: 'offline' }, // blind replay: no live target
       leads: stored,
@@ -258,6 +280,14 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
       liveness: LEXICAL_SPAN_LIVENESS,
       random: { kind: 'seeded', seed: input.seed },
       secrets: [],
+      effects: {
+        runId: `g4-${app}`,
+        port:
+          input.sensor === 'wire_only'
+            ? { kind: 'wire_only' }
+            : g4SensorFactsOf(group.map(s => s.item)),
+      },
+      lanes: stored.length,
       signal: new AbortController().signal,
     })
     for (const s of group) verdicts.set(s.item.id, 'not_admitted')
@@ -267,14 +297,17 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
         .filter(a => a.reply === null && isWireGateReason(a.assessment.reason))
         .map(a => a.lead.id),
     )
+    const sourceOnly = new Set(summary.sourceOnly)
     const verdictOf = (id: string): G4Verdict =>
       judged.has(id)
         ? 'judged'
-        : replied.has(id)
-          ? 'acquitted'
-          : gated.has(id)
-            ? 'wire_gated'
-            : 'unanswered'
+        : sourceOnly.has(id)
+          ? 'source_only'
+          : replied.has(id)
+            ? 'acquitted'
+            : gated.has(id)
+              ? 'wire_gated'
+              : 'unanswered'
     for (const l of stored) {
       const { id } = itemOfLead.get(l.id)!
       verdicts.set(id, verdictOf(l.id))
@@ -457,7 +490,14 @@ export async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
       r = repos,
       overlay = G4_NO_OVERLAY,
     ): Promise<G4PassResult> => {
-      const res = await runG4Pass({ staged: items, repos: r, attorney, seed, overlay })
+      const res = await runG4Pass({
+        staged: items,
+        repos: r,
+        attorney,
+        seed,
+        overlay,
+        sensor: 'corpus_db_facts',
+      })
       for (const [id, v] of res.verdicts)
         if (v !== 'not_admitted') unanswered.add(id, v === 'unanswered')
       return res

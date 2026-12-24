@@ -219,7 +219,7 @@ export type SourceEvidenceIntake<W extends object> =
  * intake commit. Explicitly NOT wire proof (`wireProven: false`), never runtime-confirmed, never counted as confirmed,
  * CI exit locked to `0`, and it carries no `confirmed` verdict at all, so it is unassignable to `KernelConfirmedVerdict`
  * (Tier 1) and `PolicyCorroboratedVerdict` (Tier 2). Minted only by
- * `src/server/verify/source-evidence/verdict.ts#settleSourceEvidencedVerdict`.
+ * `src/server/verify/policy-corroboration/tier3-verdict-mint.ts#settleSourceEvidencedVerdict`.
  */
 export type SourceEvidencedVerdict<T extends object, W extends object> = Readonly<T> &
   SourceEvidenceIntake<W> & {

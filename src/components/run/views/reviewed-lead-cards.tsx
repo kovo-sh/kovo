@@ -1,5 +1,5 @@
 // The two reviewed advisory tiers, shared by Findings → Reviewed leads and the Report:
-//   - Tier 2 — Judged: a blind reviewer corroborated an explicit source restriction the wire behavior violates;
+//   - Tier 2 — Live Verified: a blind reviewer corroborated an explicit source restriction the wire behavior violates;
 //   - Tier 3 — Source-Evidenced: a blind reviewer argued a defect over source spans the host re-read at the pinned
 //     intake commit, explicitly NOT wire-proven (the card always says why no runtime proof exists).
 // Neither carries a severity, a "Confirmed" badge, Verify Fix or patch actions, and neither enters a confirmed count.
@@ -121,7 +121,7 @@ export function JudgedAssessmentCard({ j }: { j: JudgedWire }) {
       data-slot="judged-assessment-card"
       data-assessment-id={j.assessmentId}
       data-lead-tier={j.tier}
-      aria-label={'Judged lead: ' + j.operationKey}
+      aria-label={'Live-verified lead: ' + j.operationKey}
       className={CARD}
     >
       <div data-slot="judged-advisory-banner" role="note" className={BANNER}>
@@ -278,8 +278,8 @@ export function ReviewedTierSections(props: {
   return (
     <>
       <TierSection
-        slot="tier2-judged-section"
-        title={tierTitle('tier_1_5_judged')}
+        slot="tier2-live-verified-section"
+        title={tierTitle('tier_2_live_verified')}
         count={judged.length}
       >
         {judged.map(j => (

@@ -1,19 +1,19 @@
 /**
- * c111 Tier 1.5 **Judged** SARIF rows (`tierSection: 'policy_corroborated'`): one `kind: 'review'`, `level: 'none'` row per
- * stored `policy_corroborated_assessments` row, under the disjoint `KOVO-JUDGED-policy-corroborated` rule. A Judged row
+ * c111 Tier 2 **Live Verified** SARIF rows (`tierSection: 'policy_corroborated'`): one `kind: 'review'`, `level: 'none'`
+ * row per stored `policy_corroborated_assessments` row, under the disjoint `KOVO-JUDGED-policy-corroborated` rule. A Tier 2 row
  * is advisory corroboration, never a Tier 1 Proven finding: it never enters `confirmedCount`, never becomes a `fail`
  * row, and never changes a CI exit code (`ciExitPolicy: 0`).
  */
-import { exportedTierSpec, JUDGED_EXPORTED_TIER } from '../../../lead.ts'
+import { exportedTierSpec, LIVE_VERIFIED_EXPORTED_TIER } from '../../../lead.ts'
 import { redact } from '../../redact.ts'
 import type { StoredPolicyCorroboratedAssessment } from '../../storage/repos/policy-corroborated-assessments.ts'
 import type { SarifResult } from './sarif-export-types.ts'
 import type { SarifResultContext } from './sarif-export-results.ts'
 
 const JUDGED_RULE_ID = 'KOVO-JUDGED-policy-corroborated'
-const JUDGED_SPEC = exportedTierSpec(JUDGED_EXPORTED_TIER)
-/** `Tier 1.5 Judged`, read from the one exported tier ADT (`src/lead.ts#exportedTierSpec`). */
-const JUDGED_DISPLAY = `${JUDGED_SPEC.displayTier} ${JUDGED_SPEC.label}`
+const SPEC = exportedTierSpec(LIVE_VERIFIED_EXPORTED_TIER)
+/** `Tier 2 Live Verified`, read from the one exported tier ADT (`src/lead.ts#exportedTierSpec`). */
+const DISPLAY = `${SPEC.displayTier} ${SPEC.label}`
 
 export function buildPolicyCorroboratedSarifResult(
   ctx: Pick<SarifResultContext, 'secrets' | 'ensureRule'>,
@@ -24,7 +24,7 @@ export function buildPolicyCorroboratedSarifResult(
     id: JUDGED_RULE_ID,
     name: 'PolicyCorroborated/ExplicitRestrictionViolated',
     shortDescription: {
-      text: `${JUDGED_DISPLAY} policy corroboration (advisory, not a confirmed finding)`,
+      text: `${DISPLAY} policy corroboration (advisory, not a confirmed finding)`,
     },
     fullDescription: {
       text:
@@ -33,7 +33,7 @@ export function buildPolicyCorroboratedSarifResult(
     },
     help: {
       text: 'Review the cited source lines and reproduce before acting. This is not a confirmed finding.',
-      markdown: `**${JUDGED_DISPLAY} (advisory).** Review the cited lines and reproduce; Kovo did not wire-prove this.`,
+      markdown: `**${DISPLAY} (advisory).** Review the cited lines and reproduce; Kovo did not wire-prove this.`,
     },
     defaultConfiguration: { level: 'none' },
     properties: { tags: ['security', 'kovo-policy-corroborated'], precision: 'medium' },
@@ -46,7 +46,7 @@ export function buildPolicyCorroboratedSarifResult(
     level: 'none',
     message: {
       text: redact(
-        `[${JUDGED_DISPLAY} — advisory, not confirmed] ${operation} (${assessment.origin}): explicit restriction violated`,
+        `[${DISPLAY} — advisory, not confirmed] ${operation} (${assessment.origin}): explicit restriction violated`,
         secrets,
       ),
     },
@@ -60,7 +60,7 @@ export function buildPolicyCorroboratedSarifResult(
       kovo: {
         tierSection: 'policy_corroborated',
         tier: assessment.tier,
-        exportedTier: JUDGED_EXPORTED_TIER,
+        exportedTier: assessment.exportedTier,
         ciExitPolicy: assessment.ciExitPolicy,
         runtimeConfirmed: false,
         countsTowardConfirmed: false,

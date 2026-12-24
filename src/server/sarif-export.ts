@@ -191,7 +191,7 @@ export function buildSarifLog(input: SarifBuildInput): SarifLog {
     results.push(buildFindingSarifResult(resultContext, projected, suppressed, isStaticVerified))
   }
 
-  // The reviewed advisory tiers (Tier 2 Judged, Tier 3 Source-Evidenced): `review` rows, never counted as confirmed and
+  // The reviewed advisory tiers (Tier 2 Live Verified, Tier 3 Source-Evidenced): `review` rows, never counted as confirmed and
   // never an exit code. Unreviewed leads and finding-backed drafts emit no row.
   const reviewed = input.reviewedLeads ?? NO_REVIEWED_LEADS
   for (const assessment of reviewed.judged) results.push(buildPolicyCorroboratedSarifResult(resultContext, assessment))
@@ -238,7 +238,7 @@ export function buildSarifLog(input: SarifBuildInput): SarifLog {
           suppressedCount,
           supersededExcludedCount,
           excludedCount: view.counts.excluded,
-          policyCorroboratedCount: reviewed.judged.length,
+          liveVerifiedCount: reviewed.judged.length,
           sourceEvidencedCount: reviewed.sourceEvidenced.length,
           tierCounts: { tier1Proved: confirmedCount, ...reviewedTierCounts(reviewed) } satisfies ExportedTierCounts,
         },

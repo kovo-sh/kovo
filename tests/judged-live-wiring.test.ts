@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { bothRoles, offerOf } from './helpers/review-offer.ts'
 import { determineExitCodeFromSarif } from '../scripts/lib/cli-exit-code.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { buildTier2AttorneyConfig } from '../src/server/core/config/schema.ts'
@@ -20,9 +21,8 @@ import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import {
   bindLiveAttorney,
   type Tier2AttorneyBinder,
-  type Tier2JudgedSession,
 } from '../src/server/orchestration/run-session-judged.ts'
-import { runJudgedPass } from './helpers/judged-pass.ts'
+import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
@@ -43,7 +43,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 /** The fixture's committed repo pinned in its own object store (a `repo_git` pin owns nothing to release). */
-const pinnedRepoOf = async (session: Tier2JudgedSession) => {
+const pinnedRepoOf = async (session: JudgedPassSession) => {
   const pin = await pinRepoIntake(
     session.repoDir!,
     session.intakeSnapshotParent,
@@ -98,7 +98,6 @@ async function fixture(t: TestContext) {
     { storage, trace: createSeamTrace() },
     { id: run.id },
     createConfirmedOperationLedger(),
-    0,
   )
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const recording = new Proxy(storage, {
@@ -114,9 +113,9 @@ async function fixture(t: TestContext) {
         : value
     },
   })
-  const session: Tier2JudgedSession = {
+  const session: JudgedPassSession = {
     run: storage.run(run.id),
-    assignment: { id: 'w-judged' } as Tier2JudgedSession['assignment'],
+    assignment: { id: 'w-judged' } as JudgedPassSession['assignment'],
     repoDir: repo,
     intakeSnapshotParent: join(dir, 'intake-pins'),
     secrets: [],
@@ -126,6 +125,7 @@ async function fixture(t: TestContext) {
     maxDurationMs: 60_000,
     graph: {
       runtime: liveHostRuntime,
+      trace: createSeamTrace(),
       storage: recording,
       signal: new AbortController().signal,
       backend: null,
@@ -149,14 +149,16 @@ const stub = (citations: readonly SpanCitation[], cases: string[] = []): Tier2At
           executedBranchData: 'tenant_private_or_state_change',
           executedBranchPolicy: 'restricted_or_bypassed',
           restrictionBasis: 'same_entity_read_restricted',
+          requirementBasis: 'executable_production_code',
           label: 'EXPLICIT_RESTRICTION_VIOLATED',
-          citations,
+          citations: citations.flatMap(bothRoles),
         },
       }
     },
   }
   return () => ({
     kind: 'bound',
+    model: 'scripted',
     network: { kind: 'offline' },
     port,
     close: async () => undefined,
@@ -203,6 +205,7 @@ test('Tier 2 Judged persists a git-pinned verdict and exports it under policy_co
       violationCase: judgedFacts[0]!.detail['violationCase'],
       executedBranchPolicy: judgedFacts[0]!.detail['executedBranchPolicy'],
       restrictionBasis: judgedFacts[0]!.detail['restrictionBasis'],
+      requirementBasis: judgedFacts[0]!.detail['requirementBasis'],
       packetSha256: judgedFacts[0]!.detail['packetSha256'],
     },
     {
@@ -210,6 +213,7 @@ test('Tier 2 Judged persists a git-pinned verdict and exports it under policy_co
       violationCase: 'Rotation may be admin-only.',
       executedBranchPolicy: 'restricted_or_bypassed',
       restrictionBasis: 'same_entity_read_restricted',
+      requirementBasis: 'executable_production_code',
       packetSha256: stored!.packetSha256,
     },
   )
@@ -291,7 +295,7 @@ test('the pass wall never cuts the shared seal; a plain git failure is a repo_un
 test('an abstained lead emits policy.tier2_judged.lead_abstained with its full detail and writes 0 findings', async t => {
   const { storage, runId, session, events } = await fixture(t)
   const findingsBefore = storage.queryFindings(runId).length
-  const citations = [{ path: 'src/keys.js', startLine: 3, endLine: 3 }]
+  const citations = bothRoles({ path: 'src/keys.js', startLine: 3, endLine: 3 })
   const port: AttorneyPort = {
     spanClaims: { kind: 'unwired', reason: 'offline_replay' },
     argue: async () => ({
@@ -303,6 +307,7 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'INSUFFICIENT_EVIDENCE',
         citations,
       },
@@ -310,6 +315,7 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
   }
   await runJudgedPass(session, () => ({
     kind: 'bound',
+    model: 'scripted',
     network: { kind: 'offline' },
     port,
     close: async () => undefined,
@@ -354,6 +360,7 @@ const scriptedLoop = (script: readonly string[], toolResults: string[]): Tier2At
   }
   return () => ({
     kind: 'bound',
+    model: 'scripted',
     network: { kind: 'offline' },
     port,
     close: async () => undefined,
@@ -366,11 +373,12 @@ const CITE = { path: 'src/keys.js', startLine: 3, endLine: 3 }
 test('submit_verdict: alphabetical key order judges; an invalid call is a tool error the attorney resubmits after', async t => {
   // Provider serializers may emit keys alphabetically (citations, label, steelmanDefense): never a malformed reply.
   const alphabetical = JSON.stringify({
-    citations: [CITE],
+    citations: bothRoles(CITE),
     platformGlobalAuthority: 'none',
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
     restrictionBasis: 'same_entity_read_restricted',
+    requirementBasis: 'executable_production_code',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     violationCase: 'Rotation may be admin-only.',
     steelmanDefense: 'Members may rotate.',
@@ -395,8 +403,9 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'VIOLATED',
-        citations: [CITE],
+        citations: bothRoles(CITE),
       }),
       JSON.stringify({
         violationCase: 'Rotation may be admin-only.',
@@ -405,6 +414,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: [{ file: 'src/keys.js', line: 3 }],
       }),
@@ -433,8 +443,9 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: [CITE],
+        citations: bothRoles(CITE),
       }),
       '{"steelmanDefense": ',
       JSON.stringify({
@@ -444,8 +455,9 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: [CITE],
+        citations: bothRoles(CITE),
         severity: 'high',
       }),
     ]
@@ -470,8 +482,9 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: [CITE],
+        citations: bothRoles(CITE),
       }),
     ]
     await runJudgedPass(session, scriptedLoop(script, toolResults))
@@ -498,20 +511,21 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
       restrictionBasis: 'same_entity_read_restricted',
+      requirementBasis: 'executable_production_code',
       label: 'INSUFFICIENT_EVIDENCE',
-      citations: [CITE],
+      citations: bothRoles(CITE),
       violationCase: 'v',
       steelmanDefense: 'Open by design.',
     },
-    offered,
+    offerOf(offered),
   )
   assert.equal(ok.kind, 'parsed')
   const reasonOf = (raw: unknown): string => {
-    const r = decodeSubmitVerdict(raw, offered)
+    const r = decodeSubmitVerdict(raw, offerOf(offered))
     return r.kind === 'malformed' ? r.reason : 'parsed'
   }
   assert.equal(
-    reasonOf({ violationCase: 'v', label: 'INSUFFICIENT_EVIDENCE', citations: [CITE] }),
+    reasonOf({ violationCase: 'v', label: 'INSUFFICIENT_EVIDENCE', citations: bothRoles(CITE) }),
     'steelman_not_string',
   )
   assert.equal(
@@ -522,8 +536,9 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
       restrictionBasis: 'same_entity_read_restricted',
+      requirementBasis: 'executable_production_code',
       label: 'INSUFFICIENT_EVIDENCE',
-      citations: [CITE],
+      citations: bothRoles(CITE),
     }),
     'steelman_not_string',
   )
@@ -535,8 +550,9 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
       restrictionBasis: 'same_entity_read_restricted',
+      requirementBasis: 'executable_production_code',
       label: 'NOPE',
-      citations: [CITE],
+      citations: bothRoles(CITE),
     }),
     'label_not_offered',
   )
@@ -548,6 +564,7 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
       restrictionBasis: 'same_entity_read_restricted',
+      requirementBasis: 'executable_production_code',
       label: 'INSUFFICIENT_EVIDENCE',
       citations: [{ path: 'a' }],
     }),
@@ -569,7 +586,7 @@ test('a missing repo skips synchronously, an unpinnable one after its lazy seal;
     deadlineMs: 0,
     maxWallMs: 1,
   }
-  const reasonOf = (s: Tier2JudgedSession, config: ReturnType<typeof buildTier2AttorneyConfig>) => {
+  const reasonOf = (s: JudgedPassSession, config: ReturnType<typeof buildTier2AttorneyConfig>) => {
     const b = bindLiveAttorney({ ...bindInput, session: s, config }, OFFLINE_ADJUDICATOR)
     return b.kind === 'unavailable' ? b.reason : 'bound'
   }

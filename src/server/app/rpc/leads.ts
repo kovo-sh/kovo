@@ -3,7 +3,7 @@
  * handlers touch machine verdicts, severities, or confirmation receipts.
  *
  * - `listVerificationLeads` returns the two reviewed advisory tiers, redacted under the fail-closed export policy:
- *   Tier 2 Judged (`policy_corroborated_assessments`) and Tier 3 Source-Evidenced (`source_evidenced_findings`,
+ *   Tier 2 Live Verified (`policy_corroborated_assessments`) and Tier 3 Source-Evidenced (`source_evidenced_findings`,
  *   operator-dismissed rows included with their disposition). Unpromoted `verification_leads` rows are internal
  *   investigation leads: only their count ships by default, the rows only with `includeInternal: true`. A lead a
  *   reviewed tier promoted never reappears among them.
@@ -21,7 +21,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { FindingStatus } from '../../../domain.ts'
-import type { ExportedTierCounts, LeadExportTier } from '../../../lead.ts'
+import type { ExportedTierCounts, InternalLeadCustody } from '../../../lead.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { SourceEvidenceDisposition } from '../../storage/schema-source-evidence.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
@@ -50,9 +50,9 @@ const LEAD_FINDING_STATUSES = [
 const HINT_TEXT_LIMIT = 2000 // kovo-cap: render:inject_hint goalText schema limit
 
 /** Internal leads with a sealed runtime witness list before the unwitnessed rest (stable within a class). */
-const LEAD_TIER_RANK: Readonly<Record<LeadExportTier, number>> = {
-  tier_2_runtime_evidenced: 0,
-  tier_3_unverified: 1,
+const LEAD_CUSTODY_RANK: Readonly<Record<InternalLeadCustody, number>> = {
+  kis_sealed: 0,
+  unsealed_explore: 1,
 }
 
 interface DismissLeadInput {
@@ -133,7 +133,7 @@ export interface VerificationLeadsRpcResponse {
   readonly runId: string
   readonly judgedAssessments: JudgedLeadExportRecord[]
   readonly sourceEvidencedFindings: SourceEvidencedRpcRecord[]
-  /** Open rows per tier; the two unreviewed lead tiers are never user-facing, so they stay `0` (additive keys). */
+  /** Open rows per reviewed tier, and the unreviewed leads as an internal count. */
   readonly tierCounts: Omit<ExportedTierCounts, 'tier1Proved'>
   /** Present only when the caller asked with `includeInternal: true`. */
   readonly internalLeads?: UnverifiedLeadRecord[]
@@ -179,10 +179,8 @@ function listVerificationLeads(
       disposition: f.operatorDisposition,
     })),
     tierCounts: {
-      tier15Judged: reviewed.judged,
-      tier2RuntimeEvidenced: 0,
+      tier2LiveVerified: reviewed.judged,
       tier3SourceEvidenced: reviewed.sourceEvidenced,
-      tier3Unverified: 0,
       internalInvestigationLeads: internal.length,
     },
     ...(data.includeInternal === true
@@ -190,7 +188,7 @@ function listVerificationLeads(
           // The same secret-free record every stored-lead surface projects.
           internalLeads: (includeSuperseded ? rows : internal)
             .map(buildStoredLeadRecord)
-            .sort((a, b) => LEAD_TIER_RANK[a.tier] - LEAD_TIER_RANK[b.tier]),
+            .sort((a, b) => LEAD_CUSTODY_RANK[a.custody] - LEAD_CUSTODY_RANK[b.custody]),
         }
       : {}),
   }

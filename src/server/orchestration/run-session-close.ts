@@ -28,20 +28,12 @@ import {
   type RepoIntakePin,
 } from '../verify/policy-corroboration/intake-pin.ts'
 import { assertNever } from '../../shared/run-status.ts'
-import { reviewEvent } from './pinned-repo-reviewer.ts'
-import type { Tier2LeadDispositionMap } from './post-loop-review-types.ts'
 import {
   planTier2JudgedPass,
-  startLiveTier2JudgedPass,
+  startLiveUnifiedReviewPass,
   type Tier2JudgedPlan,
   type Tier2JudgedSession,
 } from './run-session-judged.ts'
-import {
-  hasTier3Candidates,
-  startLiveTier3SourceEvidencePass,
-  TIER3_SOURCE_EVIDENCE_EVENT,
-  type Tier3SourceEvidenceSession,
-} from './run-session-source-evidence.ts'
 
 /** Every fallible close step, named so a failure is attributable in `seam.close.step_failed`. */
 type CloseStep =
@@ -188,81 +180,53 @@ function closeStepGuard(
   return { guard, failed }
 }
 
-export type PostLoopReviewSession = Tier2JudgedSession & Tier3SourceEvidenceSession
-
-/** The two review passes over one pinned intake (`startLivePostLoopReview` binds the live ones). */
-export interface PostLoopReviewPasses {
-  readonly judged: (
-    session: PostLoopReviewSession,
-    plan: Tier2JudgedPlan,
-    intake: RepoIntakePin,
-  ) => Promise<Tier2LeadDispositionMap>
-  readonly sourceEvidence: (
-    session: PostLoopReviewSession,
-    dispositions: Tier2LeadDispositionMap,
-    intake: RepoIntakePin,
-  ) => Promise<void>
-}
-
-/** `hasTier3Candidates`, with a store fault recorded as the Tier 3 failure it is (Tier 2 still runs). */
-function tier3Wanted(session: PostLoopReviewSession): boolean {
-  if (session.repoDir === null) return false
-  try {
-    return hasTier3Candidates(session)
-  } catch (err) {
-    reviewEvent(session, TIER3_SOURCE_EVIDENCE_EVENT.failed, 'Tier 3 intake could not be read.', {
-      errorName: err instanceof Error ? err.name : typeof err,
-      ciExitPolicy: 0,
-    })
-    return false
-  }
-}
+/** The one review pass over the pinned intake (`startLivePostLoopReview` binds the live one). */
+export type PostLoopReviewPass = (
+  session: Tier2JudgedSession,
+  plan: Tier2JudgedPlan,
+  intake: RepoIntakePin,
+) => Promise<void>
 
 /**
- * Phase 2: when either review tier has a lead, pin the repo intake ONCE (lazily, off the event loop, under the run's own
- * signal and neither tier's wall), run Tier 2 then Tier 3 over it, each on its own wall, and delete the sealed store only
- * once both settled. Tier 3 runs second because it reviews exactly what Tier 2 left without a model verdict. `null`:
- * nothing to review (any Tier 2 skip is already recorded).
+ * Phase 2: when the run left a lead or a board lead, pin the repo intake ONCE (lazily, off the event loop, under the
+ * run's own signal and outside the review wall), run the one review pass over it, and delete the sealed store once it
+ * settled. `null`: nothing to review (the skip is already recorded).
  */
 export function startPostLoopReview(
-  session: PostLoopReviewSession,
-  passes: PostLoopReviewPasses,
+  session: Tier2JudgedSession,
+  pass: PostLoopReviewPass,
 ): Promise<void> | null {
   const plan = planTier2JudgedPass(session)
   const { repoDir } = session
-  if (repoDir === null || (plan === null && !tier3Wanted(session))) return null
+  if (repoDir === null || plan === null) return null
   return (async () => {
     const intake = await pinRepoIntake(repoDir, session.intakeSnapshotParent, session.graph.signal)
     try {
-      const dispositions: Tier2LeadDispositionMap =
-        plan === null ? new Map() : await passes.judged(session, plan, intake)
-      await passes.sourceEvidence(session, dispositions, intake)
+      await pass(session, plan, intake)
     } finally {
       releaseRepoIntake(intake)
     }
   })()
 }
 
-/** Phase 2 as the run session starts it: both live passes over the scan's post-worker adjudicator. */
+/** Phase 2 as the run session starts it: the live pass over the scan's post-worker adjudicator. */
 export const startLivePostLoopReview = (
-  session: PostLoopReviewSession,
+  session: Tier2JudgedSession,
   adjudicator: PostWorkerAdjudicator,
 ): Promise<void> | null =>
-  startPostLoopReview(session, {
-    judged: (s, plan, intake) => startLiveTier2JudgedPass(s, plan, intake, adjudicator),
-    sourceEvidence: (s, dispositions, intake) =>
-      startLiveTier3SourceEvidencePass(s, dispositions, intake, adjudicator),
-  })
+  startPostLoopReview(session, (s, plan, intake) =>
+    startLiveUnifiedReviewPass(s, plan, intake, adjudicator),
+  )
 
 /**
  * ONE finalizer for both turn sources, in three phases:
  *   1. settle   sealed run facts (origin coverage, breaker counters, frontier, threat model, sweep, seeded steps, the
  *               review leads) — nothing is torn down yet;
- *   2. review   Tier 2 Judged then Tier 3 Source-Evidenced (`startPostLoopReview`), only when THIS session still owns a
- *               run it is about to settle; both run while clones / refreshers / the live claim are still live, each
- *               bounded by its own registered wall; faults are `policy.<tier>.failed` events, and a fault of the
- *               coordinator itself is the failed `settle_post_loop_review` step;
- *   3. teardown the post-worker adjudicator (the read-only live broker, released once both passes settled), world
+ *   2. review   the one blind post-loop review (`startPostLoopReview`), only when THIS session still owns a run it is
+ *               about to settle; it runs while clones / refreshers / the live claim are still live, bounded by its one
+ *               registered wall; a fault is a `policy.tier2_judged.failed` event, and a fault of the coordinator itself
+ *               is the failed `settle_post_loop_review` step;
+ *   3. teardown the post-worker adjudicator (the read-only live broker, released once the review settled), world
  *               state, clones, refreshers, worker row, live claim, run status + report, `seam.session.closed`.
  * Returns `null` when the close finished synchronously, else the promise the session's `dispose` awaits before it
  * drains the run scope. `startReview` is the session's Phase 2 starter (`startLivePostLoopReview` in production).
@@ -327,9 +291,7 @@ export function closeRunSession(
       settleV9SeededSteps(storage, run, assignment.id, threat?.assets ?? null),
     )
   // Tier 2: every worker settled; select + persist review leads from sealed facts BEFORE the report is written.
-  guard('settle_review_leads', () =>
-    settleRunSessionLeads(graph, run, session.confirmedOperations, session.routes.length),
-  )
+  guard('settle_review_leads', () => settleRunSessionLeads(graph, run, session.confirmedOperations))
   // Phase 2 review: only a session that still owns the run it is about to settle; advisory, CI exit 0.
   const ownsSettlement =
     input.runStatus !== null &&
@@ -337,7 +299,7 @@ export function closeRunSession(
   const review = ownsSettlement
     ? (guard('start_post_loop_review', () => startReview(session, input.adjudicator)) ?? null)
     : null
-  // The read-only live broker outlives `engine.run` only for Phase 2: released once both passes settled, before teardown.
+  // The read-only live broker outlives `engine.run` only for Phase 2: released once it settled, before teardown.
   const releaseAdjudicator = (): void => {
     guard('dispose_post_worker_adjudicator', () => disposePostWorkerAdjudicator(input.adjudicator))
   }

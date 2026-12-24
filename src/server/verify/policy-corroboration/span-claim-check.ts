@@ -1,7 +1,7 @@
 /**
- * The fresh-context span-claim check a would-be Tier 2 `judged` verdict passes before it settles: a SEPARATE model
- * conversation that sees ONLY the attorney's factual assertions (`violationCase`, `steelmanDefense` and its four
- * structured facts, `VerdictFacts`), the committed lines of the spans it cited (resolved at the pinned intake commit by
+ * The fresh-context span-claim check every would-be conviction (Tier 2 `judged`, Tier 3 `source_evidenced`) passes before it settles: a SEPARATE model
+ * conversation that sees ONLY the attorney's factual assertions (`violationCase`, `steelmanDefense` and its five
+ * structured facts, `SourceReviewFacts`), the committed lines of the spans it cited (resolved at the pinned intake commit by
  * `span-attestor.ts`, comments and docstrings masked), and the probe's recorded exchange as JSON with the
  * host-recorded wire facts the attorney's case file showed: its full `timeline`
  * (every recorded step, slot, party, status and body) and its observed denials, split by object relation
@@ -29,13 +29,14 @@ import {
 } from './case-file.ts'
 import type { PostRunExchange } from './post-run-exchanges.ts'
 import { MASKED_SOURCE_MARK } from './span-attestor.ts'
-import type { VerdictFacts } from './submit-verdict.ts'
+import type { CitationRole, SourceReviewFacts } from './verdict-facts-shared.ts'
 
-/** One cited span as the check sees it: its location and its committed lines, non-executable text masked. */
+/** One cited span as the check sees it: its location, what it is cited for, and its committed lines, non-executable text masked. */
 export interface SpanClaimSpan {
   readonly path: string
   readonly startLine: number
   readonly endLine: number
+  readonly role: CitationRole
   readonly text: string
 }
 
@@ -69,12 +70,18 @@ export interface SpanClaimProbe {
   readonly probedObjectNotFound: readonly CaseObservedDenial[]
 }
 
-/** The reply's prose and its four structured facts, each checked against the cited bytes, the probe and the steelman. */
-export interface SpanClaimCheckInput extends VerdictFacts {
+/** Which review the claims come from: one on a sealed live effect, or one that starts from the source alone. */
+export type SpanClaimReview =
+  | { readonly kind: 'sealed_effect' }
+  | { readonly kind: 'source_only'; readonly operation: string }
+
+/** The reply's prose and its five structured facts, each checked against the cited bytes, the probe and the steelman. */
+export interface SpanClaimCheckInput extends SourceReviewFacts {
+  readonly review: SpanClaimReview
   readonly violationCase: string
   readonly steelmanDefense: string
   readonly citedSpans: readonly SpanClaimSpan[]
-  /** `null`: the sealed snapshot named no probe exchange (the check then reports on the spans alone). */
+  /** `null`: no exchange was recorded (the check then reports on the spans alone). */
   readonly probe: SpanClaimProbe | null
   /** The attorney's own live requests, sent after the scan (`[]`: none, or an offline attorney). */
   readonly postRunExchanges: readonly Pick<PostRunExchange, 'method' | 'path' | 'status'>[]
@@ -156,11 +163,13 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
 /** The check's system prompt (fresh context: no case file, no label, no attorney conversation). */
 export const SPAN_CLAIM_SYSTEM_PROMPT = `\
 You check a code reviewer's factual claims against the evidence they rest on. You receive:
-  CLAIMS: the reviewer's violationCase and steelmanDefense (prose) and four closed facts: platformGlobalAuthority
+  CLAIMS: the reviewer's violationCase and steelmanDefense (prose) and five closed facts: platformGlobalAuthority
   (whether the executed branch checks a platform-global authority flag, and whether this actor holds it),
   executedBranchData (what the executed branch returns or changes), executedBranchPolicy (what production code decides
-  for that branch) and restrictionBasis (what the restriction relied on restricts);
-  CITED SPANS: the committed source lines the reviewer cited (path, numbered lines). The host replaced comments and
+  for that branch), restrictionBasis (what the restriction relied on restricts) and requirementBasis (what establishes
+  that the check is needed). not_applicable means the class is not an access-control class;
+  CITED SPANS: the committed source lines the reviewer cited (path, numbered lines), each with its role: unguarded_path
+  (the code that runs without the check) or restriction (the code that establishes it). The host replaced comments and
   docstrings with ${MASKED_SOURCE_MARK}: masked text is not executable and neither supports nor contradicts a claim;
   PROBE: the recorded HTTP exchange under review as JSON, with every host-recorded exchange of the case (timeline:
   each step's slot, party, method, path, status and body, the probe included), refusals naming the probed object
@@ -185,30 +194,61 @@ override; when platformGlobalAuthority is none or bypassed_or_misapplied yet the
 platform-global authority flag the steelmanDefense or the PROBE shows this actor holds; when executedBranchData is
 tenant_private_or_state_change yet the PROBE is a read whose recorded body holds only non-sensitive lookup labels,
 static defaults or metadata; when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a
-different entity or only writes; when it calls a lower or unknown refusedRank an equal-or-higher-ranked refusal; or
+different entity or only writes; when restrictionBasis is same_entity_same_operation_restricted yet the PROBE is a read, or
+every cited restriction guards a different entity, only reads, a write that covers more fields or actions than the
+unguarded_path lines change (this route is then a narrower dedicated one), or another kind of operation (an update,
+delete or decision guard cited against a create, including a create inside a container); when requirementBasis is
+executable_production_code yet no cited span holds executable code that establishes the check; when it calls a lower or unknown refusedRank an equal-or-higher-ranked refusal; or
 when it rests a restriction or denial at probe time on a POST-RUN request, or presents one as recorded by the scan (a
 claim that only mentions a POST-RUN request as a later observation is not contradicted).
 Report consistent otherwise. Judge literal facts only, never whether the reviewer's conclusion is right, and never treat
 a claim about code outside the cited lines as contradicted merely because those lines do not show it. Call
 ${SPAN_CLAIM_TOOL_NAME} exactly once.`
 
-/** The check's one user message: its four inputs, nothing else. */
+/** Added for a source-only review: nothing on the wire backs the claims, so the cited lines must carry them alone. */
+const SOURCE_ONLY_CLAIM_RULES = `\
+These CLAIMS come from a review of the source alone. PROBE is null when no exchange was recorded: a claim about what the
+code does or returns is then checked against the CITED SPANS only. Also report contradicted when any of these holds:
+  - the unguarded_path lines do not contain the code violationCase describes (another function, entity, sink or branch, or
+    only imports, types, constants or declarations), or they contain the check it says is missing;
+  - restrictionBasis names a restriction yet no restriction span holds executable code that denies or filters this
+    caller class on the SAME entity or underlying record type;
+  - executedBranchPolicy is restricted_or_bypassed yet the cited lines grant this caller the access (a role, scope,
+    membership, share, token or visibility rule);
+  - steelmanDefense concedes that a guard, filter or configuration stops the defect, or that the access is intended;
+  - a POST-RUN request for the claimed operation was refused where violationCase says it is served.`
+
+/** The check's system prompt for one kind of review. */
+export function spanClaimSystemPromptOf(review: SpanClaimReview): string {
+  switch (review.kind) {
+    case 'sealed_effect':
+      return SPAN_CLAIM_SYSTEM_PROMPT
+    case 'source_only':
+      return `${SPAN_CLAIM_SYSTEM_PROMPT}\n${SOURCE_ONLY_CLAIM_RULES}`
+    default:
+      return assertNever(review, 'SpanClaimReview')
+  }
+}
+
+/** The check's one user message: its inputs, nothing else. */
 export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
   const spans = input.citedSpans.map(s => {
     const lines = s.text.replace(/\n$/, '').split('\n')
     return [
-      `=== ${s.path}:${s.startLine}-${s.endLine}`,
+      `=== role=${s.role} ${s.path}:${s.startLine}-${s.endLine}`,
       ...lines.map((l, i) => `${s.startLine + i}| ${l}`),
     ].join('\n')
   })
   return [
     'CLAIMS',
+    ...(input.review.kind === 'source_only' ? [`operation: ${input.review.operation}`] : []),
     `violationCase: ${JSON.stringify(input.violationCase)}`,
     `steelmanDefense: ${JSON.stringify(input.steelmanDefense)}`,
     `platformGlobalAuthority: ${input.platformGlobalAuthority}`,
     `executedBranchData: ${input.executedBranchData}`,
     `executedBranchPolicy: ${input.executedBranchPolicy}`,
     `restrictionBasis: ${input.restrictionBasis}`,
+    `requirementBasis: ${input.requirementBasis}`,
     '',
     'CITED SPANS',
     ...(spans.length === 0 ? ['(none)'] : spans),

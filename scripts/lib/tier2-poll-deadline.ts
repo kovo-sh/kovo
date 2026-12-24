@@ -1,28 +1,26 @@
 /**
- * The outer run poller's stop deadline across the post-loop review phase (CLI `--timeout-sec` loop, realistic-bench
+ * The outer run poller's stop deadline across the post-loop review (CLI `--timeout-sec` loop, realistic-bench
  * `waitForTerminal`).
  *
- * Phase 1 spends the run's whole wall, then `closeRunSession` runs the Tier 2 Judged pass and, after it, the Tier 3
- * Source-Evidenced pass, each on its own registered wall and each recording its deadline on its `started` event. A
- * poller that sent `stop` at its own deadline would abort them seconds in. So the poller's stop deadline is:
- *   - no pass started (a skipped tier included): `deadlineAt` (zero extra wait);
- *   - a pass started, not ended:  that pass's deadline + `closeGraceMs` (the pass aborts itself at its wall);
- *   - the last started pass ended (settled / failed): the end + `closeGraceMs`. A pass tears its reviewer down before it
- *     records its end, so the next tier's `started` (or the close tail's run status) follows right after it;
- * never earlier than `deadlineAt`, never later than ONE combined ceiling (both tiers' registered wall ceilings).
+ * Phase 1 spends the run's whole wall, then `closeRunSession` runs the ONE blind review pass on its one registered wall
+ * (<= `TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs`) and records its deadline on its `started` event. A poller that sent
+ * `stop` at its own deadline would abort it seconds in. So the poller's stop deadline is:
+ *   - no pass started (or skipped): `deadlineAt` (zero extra wait);
+ *   - the pass started, not ended: its deadline + `closeGraceMs` (the pass aborts itself at its wall);
+ *   - the pass ended (settled / failed): the end + `closeGraceMs`. The pass tears its reviewer down before it records its
+ *     end, so the close tail's run status follows right after it;
+ * never earlier than `deadlineAt`, never later than the one registered ceiling. The first time the review moves the stop
+ * past `deadlineAt`, the poller reports it once (`onExtended`; `POLLER_REVIEW_EXTENDED_EVENT` on the run).
  */
 import { TIER2_JUDGED_EVENT } from '../../src/server/orchestration/run-session-judged.ts'
-import { TIER3_SOURCE_EVIDENCE_EVENT } from '../../src/server/orchestration/run-session-source-evidence.ts'
 import {
   TIER2_JUDGED_WALL_DEFAULTS,
   TIER2_JUDGED_WALL_HARD_CEILINGS,
-  TIER3_SOURCE_EVIDENCE_WALL_HARD_CEILINGS,
 } from '../../src/server/run-safety-budgets.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
 
-/** The combined Phase 2 ceiling past the poller's own deadline. */
-const REVIEW_PHASE_MAX_WALL_MS =
-  TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs + TIER3_SOURCE_EVIDENCE_WALL_HARD_CEILINGS.maxWallMs
+/** The run event a poller records when the review first moves its stop deadline. */
+export const POLLER_REVIEW_EXTENDED_EVENT = 'poller.review_deadline_extended'
 
 type ReviewPollPhase =
   | { readonly kind: 'not_started' }
@@ -40,8 +38,7 @@ interface ReviewPollEvent {
 /** Fold one run event into the phase. A `started` without a finite deadline grants no extension (fail closed). */
 function foldReviewPollPhase(phase: ReviewPollPhase, event: ReviewPollEvent): ReviewPollPhase {
   switch (event.kind) {
-    case TIER2_JUDGED_EVENT.started:
-    case TIER3_SOURCE_EVIDENCE_EVENT.started: {
+    case TIER2_JUDGED_EVENT.started: {
       const deadlineMs = event.detail['deadlineMs']
       return typeof deadlineMs === 'number' && Number.isFinite(deadlineMs)
         ? { kind: 'reviewing', passDeadlineMs: deadlineMs }
@@ -49,8 +46,6 @@ function foldReviewPollPhase(phase: ReviewPollPhase, event: ReviewPollEvent): Re
     }
     case TIER2_JUDGED_EVENT.settled:
     case TIER2_JUDGED_EVENT.failed:
-    case TIER3_SOURCE_EVIDENCE_EVENT.settled:
-    case TIER3_SOURCE_EVIDENCE_EVENT.failed:
       // A bind failure (no `started`) or a teardown fault after the end never opens a window.
       return phase.kind === 'reviewing' ? { kind: 'ended', endedAtMs: event.createdAt } : phase
     default:
@@ -58,14 +53,15 @@ function foldReviewPollPhase(phase: ReviewPollPhase, event: ReviewPollEvent): Re
   }
 }
 
-/** The poller's stop deadline for `phase` (pure), clamped to the combined ceiling. */
+/** The poller's stop deadline for `phase` (pure), clamped to the registered review ceiling. */
 function reviewPollStopAtMs(deadlineAt: number, phase: ReviewPollPhase): number {
   const { closeGraceMs } = TIER2_JUDGED_WALL_DEFAULTS
   switch (phase.kind) {
     case 'not_started':
       return deadlineAt
     case 'reviewing': {
-      const passDeadlineMs = Math.min(phase.passDeadlineMs, deadlineAt + REVIEW_PHASE_MAX_WALL_MS)
+      const ceilingMs = deadlineAt + TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs
+      const passDeadlineMs = Math.min(phase.passDeadlineMs, ceilingMs)
       return Math.max(deadlineAt, passDeadlineMs + closeGraceMs)
     }
     case 'ended':
@@ -82,9 +78,12 @@ function reviewPollStopAtMs(deadlineAt: number, phase: ReviewPollPhase): number 
 export function createTier2PollDeadline(input: {
   readonly deadlineAt: number
   readonly readEventsAfter: (afterId: number) => readonly ReviewPollEvent[]
+  /** Called once, with the first stop deadline the review moved past `deadlineAt`. */
+  readonly onExtended: (stopAtMs: number) => void
 }): () => number {
   let cursor = 0
   let phase: ReviewPollPhase = { kind: 'not_started' }
+  let extended = false
   return () => {
     for (
       let page = input.readEventsAfter(cursor);
@@ -94,6 +93,11 @@ export function createTier2PollDeadline(input: {
       for (const event of page) phase = foldReviewPollPhase(phase, event)
       cursor = page[page.length - 1]!.id
     }
-    return reviewPollStopAtMs(input.deadlineAt, phase)
+    const stopAtMs = reviewPollStopAtMs(input.deadlineAt, phase)
+    if (!extended && stopAtMs > input.deadlineAt) {
+      extended = true
+      input.onExtended(stopAtMs)
+    }
+    return stopAtMs
   }
 }

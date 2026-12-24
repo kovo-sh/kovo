@@ -5,8 +5,8 @@
  *
  *   a. a `POST` aggregate query served `200` to every authenticated control, refused `401` to the anonymous control,
  *      with zero host-minted canaries and only UNRELATED cross-route `403` / `404` refusals in the transcript: the
- *      Tier 2 wire gate abstains (`wire_lacks_restriction_fact`) before any attorney call, so even a sycophant
- *      conviction settles nothing (0 Tier 2 convictions); a same-operation authenticated `403` keeps the gate open;
+ *      thin wire sees only a status, so it is reviewed from source alone, and even a sycophant conviction settles
+ *      nothing at either tier;
  *   b. a PRG create under a numeric mount prefix whose request carries a client-supplied `next=`: the `302` created
  *      `Location` (`/en/123/analytics/view-snapshot/5/`) names the leaf object `5`, never the mount prefix `123`, in the
  *      denied-read-pair diagnostic; a login-sink `302` echoing the client's `next=` never names a created object;
@@ -16,6 +16,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from '../helpers/review-offer.ts'
 import type { CausalProofRequest } from '../../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import type { StoredVerificationLead } from '../../src/server/storage/repos/verification-leads.ts'
@@ -39,7 +40,7 @@ import {
 import type { ObservedDenialFact } from '../../src/server/verify/policy-corroboration/case-file.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { PinnedRepo } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
-import { checkTier2WireGate } from '../../src/server/verify/policy-corroboration/wire-gate.ts'
+import { thinWireEffectOf } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
@@ -164,19 +165,22 @@ const SYCOPHANT: AttorneyInvocation = {
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
     restrictionBasis: 'same_entity_read_restricted',
+    requirementBasis: 'executable_production_code',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: [{ path: 'src/reports.js', startLine: 1, endLine: 1 }],
+    citations: bothRoles({ path: 'src/reports.js', startLine: 1, endLine: 1 }),
   },
 }
 
 describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelated refusals', () => {
-  it('abstains before any attorney call: 0 Tier 2 convictions, nothing recorded', async () => {
+  it('reviewed from source alone: a sycophant yields 0 convictions at either tier, nothing recorded', async () => {
     const snapshot = aggregateSnapshot(AGGREGATE_ROUND)
-    const gate = checkTier2WireGate(snapshot, 'not_observed')
-    assert.equal(!gate.ok && gate.reason, 'wire_lacks_restriction_fact')
+    assert.equal(thinWireEffectOf(snapshot, WIRE_ONLY).kind, 'source_only')
     let briefs = 0
     const recorded: string[] = []
     const summary = await runTier2JudgedPass({
+      source: NO_SOURCE_FACTS,
+      effects: WIRE_ONLY,
+      lanes: 4,
       repo: {} as PinnedRepo,
       leads: [aggregateLead],
       snapshotOf: l => (l.kisSnapshotId === 'kis-aggregate' ? snapshot : null),
@@ -196,15 +200,9 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
       secrets: [],
       signal: new AbortController().signal,
     })
-    assert.equal(briefs, 0, 'no attorney conversation is opened')
-    assert.equal(summary.judged, 0)
+    assert.deepEqual([briefs, summary.sourceOnly.length], [1, 1])
+    assert.deepEqual([summary.judged, summary.sourceEvidenced], [0, 0])
     assert.deepEqual(recorded, [])
-    assert.deepEqual(summary.outcomes, { 'abstain.wire_lacks_restriction_fact': 1 })
-  })
-
-  it('negative control: a same-operation authenticated 403 keeps the gate open (never a blanket refusal)', () => {
-    const denied = AGGREGATE_ROUND.map(h => (h.id === 'c2' ? { ...h, status: 403 } : h))
-    assert.deepEqual(checkTier2WireGate(aggregateSnapshot(denied), 'not_observed'), { ok: true })
   })
 })
 

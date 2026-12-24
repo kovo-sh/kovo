@@ -1,6 +1,6 @@
 // Reviewed leads tab (Findings → Reviewed leads) and the Report's reviewed-tier section. Both show only what a blind
-// reviewer promoted: Tier 2 — Judged and Tier 3 — Source-Evidenced, kept apart from confirmed findings so no lead is
-// ever counted, ranked or styled as one. Everything unreviewed sits in the collapsed `InternalLeadsDrawer`.
+// reviewer promoted: Tier 2 — Live Verified and Tier 3 — Source-Evidenced, kept apart from confirmed findings so no
+// lead is ever counted, ranked or styled as one. Everything unreviewed sits in the collapsed `InternalLeadsDrawer`.
 import { useState } from 'react'
 import { dismissSourceEvidencedFindingAction } from '../../../actions-triage.ts'
 import { useRun, useVerdict } from '../data.tsx'

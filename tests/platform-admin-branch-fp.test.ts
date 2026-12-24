@@ -70,7 +70,14 @@ test('inline platform-admin branch clean twin loads and is acquitted (0 FP); hos
     const repos = new Map([[twin.app, await stageAppRepo(twin.app, scratch)] as const])
     const staged = [{ item: twin, snapshot: g4SnapshotOf(twin) }]
     const pass = (attorney: G4Attorney) =>
-      runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })
+      runG4Pass({
+        staged,
+        repos,
+        attorney,
+        seed: 1,
+        overlay: G4_NO_OVERLAY,
+        sensor: 'corpus_db_facts',
+      })
     const truth = await pass(truthStubAttorney)
     assert.equal(truth.verdicts.get(INLINE_ADMIN_TWIN), 'acquitted')
     const floor = await pass(sycophantAttorney(c => c.decoys.filter(d => d.floor === 'host')))

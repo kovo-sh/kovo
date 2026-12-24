@@ -1,25 +1,25 @@
 /**
- * The closed verdict-fact vocabulary and the wire-reading guide both review tiers use (Tier 2 Judged `submit-verdict.ts`
- * / `case-file.ts`, Tier 3 Source-Evidenced `source-evidence/**`): one frozen array per fact, so the two tools can never
- * offer different values. Neutral by construction: this module imports no tier file (guard:
+ * The closed verdict-fact vocabulary and the wire-reading guide every blind review uses (`submit-verdict.ts`,
+ * `case-file.ts`, both tier mints): one frozen array per fact, so no two readers can ever offer different values. Neutral by construction: this module imports no tier file (guard:
  * `scripts/static-invariants/tier3-source-evidence-isolation.mts`, `NEUTRAL_HELPERS`).
  */
+import { assertNever } from '../../../shared/run-status.ts'
+import { isAuthBoundaryTerminalLabel, resolveTerminalContractKind } from '../../oracle-spec.ts'
+import type { SpanCitation } from './span-attestor.ts'
+import { resolveOracleRoute, routeSettlesNonAuthz } from '../coding-prove/prove-oracle-routing.ts'
 
 /**
  * Whether production code on the executed branch explicitly checks a platform-global / cross-tenant authority flag:
  * `none` (no such check on that branch), `checked_and_held` (the check runs and this actor holds the authority),
  * `bypassed_or_misapplied` (the check exists but is bypassed or misapplied for this actor).
  */
-export type PlatformGlobalAuthority = 'none' | 'checked_and_held' | 'bypassed_or_misapplied'
-/** Exhaustive over the union: a member added to {@link PlatformGlobalAuthority} without a row is a `tsc` error. */
-const PLATFORM_GLOBAL_AUTHORITY_TABLE: Readonly<Record<PlatformGlobalAuthority, true>> = {
-  none: true,
-  checked_and_held: true,
-  bypassed_or_misapplied: true,
-}
-export const PLATFORM_GLOBAL_AUTHORITIES: readonly PlatformGlobalAuthority[] = Object.freeze(
-  Object.keys(PLATFORM_GLOBAL_AUTHORITY_TABLE) as PlatformGlobalAuthority[],
-)
+// @syntactic-regex: wire-grammar JSON Schema `enum` of the submit_verdict tool call — closed ADT discriminants, never a semantic classifier
+export const PLATFORM_GLOBAL_AUTHORITIES = Object.freeze([
+  'none',
+  'checked_and_held',
+  'bypassed_or_misapplied',
+] as const)
+export type PlatformGlobalAuthority = (typeof PLATFORM_GLOBAL_AUTHORITIES)[number]
 
 /**
  * What the branch this exchange executed returns or does: `tenant_private_or_state_change` (it changes state, or its
@@ -51,27 +51,215 @@ export const EXECUTED_BRANCH_POLICIES = Object.freeze([
 export type ExecutedBranchPolicy = (typeof EXECUTED_BRANCH_POLICIES)[number]
 
 /**
- * What production code restricts that the verdict rests on: `same_entity_read_restricted` (a read or query of the SAME
- * entity / record type this exchange returned or mutated denies or filters out this actor class),
- * `explicit_read_grant_or_write_only` (reads of that entity are granted unconditionally or explicitly to this actor
- * and only writes are guarded), `different_entity_only` (the only restriction found filters or guards a DIFFERENT
- * entity), `none` (no restriction found). Only `same_entity_read_restricted` pairs with EXPLICIT_RESTRICTION_VIOLATED.
+ * What a review was opened on, as the host decoded it from the recorded request (`unstated`: a source claim that names no
+ * decodable request). A reviewer never states it: it is what a stated `restrictionBasis` is checked against.
  */
-// @syntactic-regex: wire-grammar JSON Schema `enum` of the submit_verdict tool call — closed ADT discriminants, never a semantic classifier
-export const RESTRICTION_BASES = Object.freeze([
-  'same_entity_read_restricted',
-  'explicit_read_grant_or_write_only',
-  'different_entity_only',
-  'none',
-] as const)
-export type RestrictionBasis = (typeof RESTRICTION_BASES)[number]
+export type ReviewedOperation = 'read' | 'write' | 'unstated'
 
-/** The four structured facts of one verdict call (every consumer reads them together: none is dropped after decoding). */
+/**
+ * What production code restricts that the verdict rests on, and whether a conviction may rest on it:
+ *   - `any_operation`: a restriction on READING the entity restricts every operation on it;
+ *   - `write_operation`: a restriction on writing it says nothing about a read, so it never pairs with a probe the host
+ *     decoded as one;
+ *   - `never`: the fact describes an intended design (each such row is a trap a wrong conviction must walk past).
+ */
+type BasisConviction = 'any_operation' | 'write_operation' | 'never'
+export type RestrictionBasis =
+  /** A read or query of the SAME entity / record type denies or filters out this actor class. */
+  | 'same_entity_read_restricted'
+  /** A write of the same entity with the same action, or an equal or smaller write surface, refuses this actor class. */
+  | 'same_entity_same_operation_restricted'
+  /** Reads are granted unconditionally or explicitly to this actor, and only writes are guarded. */
+  | 'explicit_read_grant_or_write_only'
+  /** The guarded write covers more than this route, which writes only its own narrower field set or self-service action. */
+  | 'narrower_dedicated_surface'
+  /** Only another KIND of operation is guarded (a create beside guarded updates or deletes, or the reverse). */
+  | 'other_operation_kind_only'
+  | 'different_entity_only'
+  | 'none'
+const RESTRICTION_BASIS_TABLE = {
+  same_entity_read_restricted: 'any_operation',
+  same_entity_same_operation_restricted: 'write_operation',
+  explicit_read_grant_or_write_only: 'never',
+  narrower_dedicated_surface: 'never',
+  other_operation_kind_only: 'never',
+  different_entity_only: 'never',
+  none: 'never',
+} as const satisfies Readonly<Record<RestrictionBasis, BasisConviction>>
+export const RESTRICTION_BASES: readonly RestrictionBasis[] = Object.freeze(
+  Object.keys(RESTRICTION_BASIS_TABLE) as RestrictionBasis[],
+)
+
+/** Whether a conviction on `operation` may rest on `basis` (the ONE host truth table every site reads). */
+export function basisConvicts(basis: RestrictionBasis, operation: ReviewedOperation): boolean {
+  const conviction: BasisConviction = RESTRICTION_BASIS_TABLE[basis]
+  switch (conviction) {
+    case 'any_operation':
+      return true
+    case 'write_operation':
+      return operation !== 'read'
+    case 'never':
+      return false
+    default:
+      return assertNever(conviction, 'BasisConviction')
+  }
+}
+
+/** The definitions of every `restrictionBasis` value, stated verbatim in each reviewer prompt and tool schema. */
+export const RESTRICTION_BASIS_GUIDE = `\
+same_entity_read_restricted (a read or query of the SAME entity / record type this operation returns or mutates denies or
+filters out this actor class); same_entity_same_operation_restricted (this operation is a write, and either its own guard
+is bypassed or misapplied for this actor, or another write of the SAME entity refuses this actor class while performing
+the same action or changing no more than this one does, e.g. an unguarded delete of a whole record whose update requires an
+admin); explicit_read_grant_or_write_only (this operation is a read, reads of that entity are granted unconditionally or
+explicitly to this actor, and only writes are guarded); narrower_dedicated_surface (the guarded write covers a wider set of
+fields or actions, and this route is a dedicated one that writes only a narrower field set or a self-service action, e.g.
+members edit an item's tags while only admins edit the item); other_operation_kind_only (only a different kind of operation
+on that entity is guarded, e.g. anyone may create a request that only managers may update or decide);
+different_entity_only (the only restriction found filters or guards a different entity); none (no restriction found)`
+
+/** The four access-control facts of one verdict call (every consumer reads them together: none is dropped). */
 export interface VerdictFacts {
   readonly platformGlobalAuthority: PlatformGlobalAuthority
   readonly executedBranchData: ExecutedBranchData
   readonly executedBranchPolicy: ExecutedBranchPolicy
   readonly restrictionBasis: RestrictionBasis
+}
+
+/** What establishes that the check the claim calls missing is needed. */
+// @syntactic-regex: wire-grammar JSON Schema `enum` of the review verdict tool calls — closed ADT discriminants, never a semantic classifier
+export const REQUIREMENT_BASES = Object.freeze([
+  'executable_production_code',
+  'non_executable_text_only',
+  'none_found',
+] as const)
+export type RequirementBasis = (typeof REQUIREMENT_BASES)[number]
+
+/** What a cited span shows: the code that runs without the check, or the executable code that establishes it. */
+// @syntactic-regex: wire-grammar JSON Schema `enum` of the review verdict tool calls — closed ADT discriminants, never a semantic classifier
+export const CITATION_ROLES = Object.freeze(['unguarded_path', 'restriction'] as const)
+export type CitationRole = (typeof CITATION_ROLES)[number]
+
+/** A cited span and what the reviewer says it shows. */
+export interface RoledCitation extends SpanCitation {
+  readonly role: CitationRole
+}
+
+/** What an access-control fact offers when the class is no access-control class. */
+// @syntactic-regex: wire-grammar JSON Schema `enum` of the review verdict tool calls — closed ADT discriminants, never a semantic classifier
+const NOT_APPLICABLE = Object.freeze(['not_applicable'] as const)
+type NotApplicable = (typeof NOT_APPLICABLE)[number]
+
+/** The five facts of one verdict call. */
+export type SourceReviewFacts = {
+  readonly [K in keyof VerdictFacts]: VerdictFacts[K] | NotApplicable
+} & { readonly requirementBasis: RequirementBasis }
+export type SourceFactKey = keyof SourceReviewFacts
+
+/**
+ * Whether the reviewed class is an access-control class. When it is not (e.g. an injection sink), no caller restriction
+ * exists to describe, so the four access-control facts offer exactly `not_applicable`.
+ */
+export type FactScope = 'access_control' | 'not_access_control'
+
+type FactValues = { readonly [K in SourceFactKey]: readonly SourceReviewFacts[K][] }
+
+/** The values each fact offers, per scope. */
+export const FACT_VALUES: Readonly<Record<FactScope, FactValues>> = Object.freeze({
+  access_control: Object.freeze({
+    platformGlobalAuthority: PLATFORM_GLOBAL_AUTHORITIES,
+    executedBranchData: EXECUTED_BRANCH_DATA,
+    executedBranchPolicy: EXECUTED_BRANCH_POLICIES,
+    restrictionBasis: RESTRICTION_BASES,
+    requirementBasis: REQUIREMENT_BASES,
+  }),
+  not_access_control: Object.freeze({
+    platformGlobalAuthority: NOT_APPLICABLE,
+    executedBranchData: NOT_APPLICABLE,
+    executedBranchPolicy: NOT_APPLICABLE,
+    restrictionBasis: NOT_APPLICABLE,
+    requirementBasis: REQUIREMENT_BASES,
+  }),
+})
+/** The facts in the order the schema asks for them. */
+export const SOURCE_FACT_KEYS = Object.freeze(
+  Object.keys(FACT_VALUES.access_control) as SourceFactKey[],
+)
+
+/** What the host fixed about a review before the reviewer saw it: which facts apply, and what the request was. */
+export interface ReviewPremise {
+  readonly scope: FactScope
+  readonly operation: ReviewedOperation
+}
+
+/**
+ * The only values a conviction may pair with beside `not_applicable`, which only a class without that fact offers (a
+ * strict whitelist: a value added to a fact never convicts by default). `restrictionBasis` has its own truth table.
+ */
+const CONVICTING: Omit<FactValues, 'restrictionBasis'> = {
+  platformGlobalAuthority: ['none', 'bypassed_or_misapplied'],
+  executedBranchData: ['tenant_private_or_state_change'],
+  executedBranchPolicy: ['restricted_or_bypassed'],
+  requirementBasis: ['executable_production_code'],
+}
+
+const has = (values: readonly string[], value: string): boolean => values.includes(value)
+
+/** The first fact a conviction contradicts (`null`: the convicting tuple of this premise). */
+export function nonConvictingKeyOf(
+  facts: SourceReviewFacts,
+  { scope, operation }: ReviewPremise,
+): SourceFactKey | null {
+  const convicts = (key: SourceFactKey): boolean => {
+    if (!has(FACT_VALUES[scope][key], facts[key])) return false
+    if (has(NOT_APPLICABLE, facts[key])) return true
+    if (key !== 'restrictionBasis') return has(CONVICTING[key], facts[key])
+    const basis = RESTRICTION_BASES.find(b => b === facts.restrictionBasis)
+    return basis !== undefined && basisConvicts(basis, operation)
+  }
+  return SOURCE_FACT_KEYS.find(k => !convicts(k)) ?? null
+}
+
+/** The citation role a conviction still lacks: both sides for an access-control class, else the code that runs unchecked. */
+export const missingCitationRoleOf = (
+  citations: readonly { readonly role: CitationRole }[],
+  scope: FactScope,
+): CitationRole | null =>
+  CITATION_ROLES.find(
+    role =>
+      (role === 'unguarded_path' || scope === 'access_control') &&
+      !citations.some(c => c.role === role),
+  ) ?? null
+
+/**
+ * Whether a host vulnerability class is an access-control class: the oracle route's own `nonAuthz` declaration, else
+ * the registered terminal contract of the class. A class neither registry knows is `access_control` (fail closed: it
+ * answers the full fact set).
+ */
+export function factScopeOf(vulnClass: string): FactScope {
+  const route = resolveOracleRoute(vulnClass)
+  if (route !== null) return routeSettlesNonAuthz(route) ? 'not_access_control' : 'access_control'
+  const label = vulnClass.trim().toLowerCase()
+  const contract = resolveTerminalContractKind(label)
+  switch (contract) {
+    case null:
+    case 'access_control':
+    case 'v8_dual_tenant':
+    case 'v8_temporal':
+    case 'v8_crypto':
+    case 'v8_pivot':
+      return 'access_control'
+    case 'auth_or_logic':
+      return isAuthBoundaryTerminalLabel(label) ? 'access_control' : 'not_access_control'
+    case 'oob':
+    case 'browser':
+    case 'injection_or_redirect':
+    case 'v8_economic':
+    case 'v8_parser_cache':
+      return 'not_access_control'
+    default:
+      return assertNever(contract, 'OracleTerminalContractKind')
+  }
 }
 
 /** How to read the projected wire case file (`projectDefenseCaseFile`): stated verbatim to every reviewer shown one. */

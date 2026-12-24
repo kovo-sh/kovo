@@ -7,9 +7,10 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { offerOf } from './helpers/review-offer.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import { sourceReviewerSystemPromptOf } from '../src/server/verify/source-evidence/case-file.ts'
+import { sourceReviewerSystemPromptOf } from '../src/server/verify/policy-corroboration/source-only-case.ts'
 import type { LabelPermutation } from '../src/server/verify/policy-corroboration/verdict.ts'
 
 const APPS = join(import.meta.dirname, 'fixtures', 'c111-open-by-design', 'apps')
@@ -41,7 +42,7 @@ test('judged prompts carry no identifier declared by a fixture app', () => {
   )
   for (const [name, text] of [
     ['attorney system prompt', defenseAttorneySystemPromptOf({ kind: 'offline' })],
-    ['submit_verdict description', submitVerdictTool(OFFERED).description],
+    ['submit_verdict description', submitVerdictTool(offerOf(OFFERED)).description],
     ['source reviewer system prompt', sourceReviewerSystemPromptOf({ kind: 'offline' })],
   ] as const) {
     const leaked = [...compoundIdentifiers(text)].filter(id => fixture.has(id))

@@ -399,8 +399,6 @@ const preflightAndErrors = (): string =>
     '`REJECTED [<disposition>] <reasonCode> <oracle>[/<mode>] r<N>`, then `kernel:`, `timeline:`, `frame:`,',
     '`why:` / `fix:` lines; `--json` prints the same verdict as one JSON document (`version: 2`).',
     '',
-    '`CEILING [tier15_queued] <reasonCode> ...` is a rejection sealed at a wire wall: re-running it unchanged adds no',
-    'wire fact.',
     'A thrown script error reports its message and script line first; in-flight requests drain before any cleanup.',
     'Host-classified failures (timeouts, transport errors, API misuse, cancellation) never reach settlement.',
     'Every rejection carries a typed `reasonCode`; fix the script and re-run rather than retrying unchanged.',

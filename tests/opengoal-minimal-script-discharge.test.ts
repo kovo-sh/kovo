@@ -7,8 +7,6 @@
  * host's to send. Each family runs over the production in-process seam (real broker, prove host and kernel) against a
  * vulnerable app and a clean twin that enforces the check:
  *   - `discharged`: the host completes the proof alone, so the vulnerable app confirms;
- *   - `ceiling` (CEILING [tier15_queued]): the wire can never carry the fact Tier 1 lacks, so the vulnerable app does not
- *     confirm but is queued for the judged pass; its clean twin is not queued;
  *   - `tracked_gap` (TRACKED_GAP): the host does not complete it on main yet. The row pins the exact reject the
  *     vulnerable app gets today. When auto-discharge lands for a family its row fails: flip it to `discharged`, and
  *     never add a manual control to its script.
@@ -206,7 +204,6 @@ interface Family {
         readonly oracle: string
         readonly hostSent: readonly HostHop[]
       }
-    | { readonly kind: 'ceiling'; readonly oracle: string; readonly wall: string }
     | {
         readonly kind: 'tracked_gap'
         readonly oracle: string
@@ -322,14 +319,16 @@ const FAMILIES: readonly [Family, ...Family[]] = [
     },
   },
   {
-    // The handler never refuses a role, so no replay can put its role line on the wire.
+    // TRACKED_GAP: the handler never refuses a role, so no replay can put its role line on the wire (the post-loop
+    // review reads it from the source instead).
     name: 'intra-tenant RBAC read',
     script: minimal('boss', 'reports', `kovo.user('dan').fetch('/api/reports/' + id)`),
     probe: { who: 'dan', method: 'GET', route: '/api/reports/:id' },
     today: {
-      kind: 'ceiling',
+      kind: 'tracked_gap',
       oracle: 'intra_tenant_rbac',
-      wall: 'silent_role_voter',
+      reasonCode: 'missing_role_restriction_premise',
+      detail: /unresolved=read_premise_no_same_handler_denial/,
     },
   },
   {
@@ -412,10 +411,6 @@ describe('kovo.prove({ setup, probe }) with no manual control', () => {
           assert.equal(r.out.confirmed, true, dump(r))
           assertHostSent(r, today.hostSent)
           return
-        case 'ceiling':
-          assert.equal(r.out.confirmed, false, `${name}: gap closed, flip its row: ${dump(r)}`)
-          assert.equal(r.out.wireWall?.wall, today.wall, dump(r))
-          return
         case 'tracked_gap':
           assert.equal(r.out.confirmed, false, `${name}: gap closed, flip its row: ${dump(r)}`)
           assert.equal(r.out.reasonCode, today.reasonCode, dump(r))
@@ -430,11 +425,10 @@ describe('kovo.prove({ setup, probe }) with no manual control', () => {
         dump(r),
       )
       assert.equal(r.out.confirmed, false, dump(r))
-      assert.equal(r.out.wireWall, undefined, dump(r))
     })
   }
 
-  // Public by design: every caller is served, so the same proofs never confirm and never queue.
+  // Public by design: every caller is served, so the same proofs never confirm.
   for (const name of [
     'cross-tenant read',
     'missing-auth read (private setup + foreign-tenant 403)',
@@ -449,7 +443,6 @@ describe('kovo.prove({ setup, probe }) with no manual control', () => {
         dump(r),
       )
       assert.equal(r.out.confirmed, false, dump(r))
-      assert.equal(r.out.wireWall, undefined, dump(r))
     })
 
   it('missing-auth read: a foreign tenant that is served stops the host before any anonymous write', async t => {

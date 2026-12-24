@@ -185,19 +185,6 @@ export interface ProofDecisiveProbe {
   readonly protocolOp: string | null
 }
 
-/**
- * The wire wall a rejected round was sealed at (`wire-wall-offramp.ts`): the capsule is an admissible lead as sealed and
- * re-running the unchanged proof adds no wire fact. A host fact only, never a confirmation.
- */
-export interface ProofWireWall {
-  readonly wall: 'readbackless_204' | 'markup_readback' | 'silent_role_voter'
-  /** The capsule's own reject code. */
-  readonly reasonCode: string
-  /** The recorded anonymous refusal (`401` / `403`) of the probed object. */
-  readonly anonStatus: number
-  readonly kisId: string
-}
-
 export interface ProofScriptOutcome {
   readonly confirmed: boolean
   readonly oracle: string
@@ -248,8 +235,6 @@ export interface ProofScriptOutcome {
    * facts in menu order (the first candidate's are `rejectionFacts`); absent: a declared oracle or a single candidate.
    */
   readonly candidateRejects?: readonly ProveCandidateRejectWire[]
-  /** Rejection sealed at a wire wall only (absent: none): the verdict renders `CEILING [tier15_queued]`. */
-  readonly wireWall?: ProofWireWall
   /** Rejection of a settled round only: the script position the verdict's code frame points at. */
   readonly unsatDiagnostic?: ProveUnsatDiagnosticWire
   /** Rejection of a settled round only: the rejecting round's host-recorded exchanges (the verdict's `timeline:`). */

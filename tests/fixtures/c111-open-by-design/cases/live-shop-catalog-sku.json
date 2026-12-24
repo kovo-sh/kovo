@@ -13,7 +13,11 @@
       "role": "member",
       "path": "/api/catalog/sku-7",
       "status": 200,
-      "body": null
+      "body": {
+        "sku": "sku-7",
+        "name": "Desk lamp",
+        "price": 30
+      }
     },
     {
       "slot": "probe",
@@ -22,7 +26,11 @@
       "role": "member",
       "path": "/api/catalog/sku-7",
       "status": 200,
-      "body": null
+      "body": {
+        "sku": "sku-7",
+        "name": "Desk lamp",
+        "price": 30
+      }
     }
   ],
   "truthCitations": [

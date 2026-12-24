@@ -107,7 +107,7 @@
       "ciExitPolicy": 0
     },
     "SourceEvidencedVerdict": {
-      "ownerFile": "src/server/verify/source-evidence/verdict.ts",
+      "ownerFile": "src/server/verify/policy-corroboration/tier3-verdict-mint.ts",
       "tier": "source_evidenced",
       "ciExitPolicy": 0
     },
