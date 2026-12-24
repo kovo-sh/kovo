@@ -3,7 +3,7 @@
  * sweep browser port:
  *   (a) read templates are re-rendered as `principal_b !== writer`, each pair keeps WireTap `finalUrl` parity and the
  *       write's real `completedAtMs`;
- *   (b) a non-safe wire method or any `Set-Cookie` aborts the candidate fail-closed to `inconclusive`;
+ *   (b) a non-safe wire method aborts the candidate fail-closed to `inconclusive`;
  *   (c) a pre-write clean twin is captured ONLY on zero-parameter templates both personas fetched 2xx;
  *   (d) the operator round budget halts the sweep cleanly with no count cap.
  */
@@ -91,10 +91,7 @@ function fakePort(
       const s = scripts(persona, url)
       if (s.failed) return { kind: 'failed', reason: 'navigation_error' }
       const startedAtMs = (clock.now += 10)
-      const wire: RenderSweepWireEvent[] = [
-        { method: 'GET', url, setCookie: false },
-        ...(s.wire ?? []),
-      ]
+      const wire: RenderSweepWireEvent[] = [{ method: 'GET', url }, ...(s.wire ?? [])]
       for (const event of wire) {
         if (guard.kind === 'consult' && guard.consult(event) === 'abort')
           return { kind: 'aborted', event, startedAtMs, endedAtMs: (clock.now += 1) }
@@ -245,11 +242,11 @@ describe('cross-principal render sweep', () => {
     if (chosen.kind === 'swept') assert.equal(chosen.principalB, 'carol')
   })
 
-  it('(b) a non-safe wire method or a Set-Cookie aborts fail-closed to inconclusive', async () => {
+  it('(b) a non-safe wire method aborts fail-closed to inconclusive; a sibling safe page still renders', async () => {
     const { port } = fakePort({ now: 1_000 }, (_p, url) =>
       url.endsWith('/a')
-        ? { wire: [{ method: 'POST', url: `${ORIGIN}/api/mark-read`, setCookie: false }] }
-        : { wire: [{ method: 'GET', url: `${ORIGIN}/b.js`, setCookie: true }] },
+        ? { wire: [{ method: 'POST', url: `${ORIGIN}/api/mark-read` }] }
+        : { wire: [{ method: 'GET', url: `${ORIGIN}/b.js` }] },
     )
     const write = exchange('alice', 'POST', '/a', 201)
     const { h, counters } = host(
@@ -266,7 +263,7 @@ describe('cross-principal render sweep', () => {
     if (res.kind !== 'swept') return
     assert.deepEqual(
       res.candidates.map(c => (c.kind === 'inconclusive' ? c.reason : c.kind)),
-      ['wire_unsafe_method', 'wire_set_cookie'],
+      ['wire_unsafe_method', 'probe_only'],
     )
     assert.ok(!counters.includes('coding_prove.browser_render_sweep.prewrite_twin_settled'))
   })
@@ -280,7 +277,7 @@ describe('cross-principal render sweep', () => {
           documentLoad: { finalUrl: url, status: 200 },
           startedAtMs: 10,
           endedAtMs: 20,
-          wire: [{ method: 'DELETE', url, setCookie: false }],
+          wire: [{ method: 'DELETE', url }],
           finalUrl: url,
           attestation: NOT_ATTESTED,
         }
@@ -314,7 +311,7 @@ describe('cross-principal render sweep', () => {
     const twins = await capturePrewriteTwins(h, 'alice')
     assert.ok(twins)
     const fetchedByBob = [`${ORIGIN}/both`, `${ORIGIN}/items/12345`, `${ORIGIN}/search?q=x`]
-    assert.deepEqual([...twins.twins.keys()], fetchedByBob)
+    assert.deepEqual([...twins.of('bob').keys()], fetchedByBob)
     // `/solo` (never fetched by bob) and `/denied` (bob got 403) are never twin-rendered.
     assert.deepEqual(
       visits.map(v => v.url),
