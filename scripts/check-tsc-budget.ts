@@ -62,8 +62,8 @@ export interface TscBudgetResult {
 /**
  * Rule: ceiling = lines x (reference memory / reference lines) x 1.18 + 69,000K per checker above 16.
  *
- * Measured 2026-12-24 (UTC), TS 7.1.1-rc, full `tsc --noEmit --diagnostics` runs without buildinfo (16 checkers:
- * median of 3):
+ * Measured 2026-12-24 (UTC) on one pool node, TS 7.1.1-rc, full `tsc --noEmit --diagnostics` runs without buildinfo
+ * (16 checkers: median of 3):
  *
  * | Tree              | Lines     | --checkers | Memory used | K per line |
  * |-------------------|----------:|-----------:|------------:|-----------:|
