@@ -43,7 +43,7 @@ import {
   mintedSessionToIsolatedResult,
   resolveIsolatedPersonaTarget,
 } from '../../broker-session-isolation.ts'
-import type { IsolatedPersonaSession } from '../../broker-session-isolation.ts'
+import type { IsolatedPersonaSession, LoginUniverse } from '../../broker-session-isolation.ts'
 import { PersonaSessionPool, normalizePoolRunId } from './persona-auth-pool.ts'
 import { startPersonaRunRefreshers } from './persona-auth-refresh.ts'
 import type { PersonaRunRefresherHost } from './persona-auth-refresh.ts'
@@ -422,18 +422,20 @@ export abstract class PersonaAuthManagerBase {
 
   /**
    * Mint a fresh, isolated persona session without persisting or rotating `sessionPool`; returns `null` for non-login
-   * static personas (unisolatable) and THROWS when a login persona's login aborts or yields no session.
+   * static personas (unisolatable) and THROWS when a login persona's login aborts or yields no session. A `fork`
+   * universe signs in to that lab fork only (`loginHostIn`): not one byte of the login reaches the live target.
    */
   async mintIsolatedPersonaSession(
     personaHandle: string,
-    runId?: string,
+    runId: string | undefined,
     options: {
       storage?: Store
       projectId?: string
       personaId?: string
       origin?: string
       signal?: AbortSignal
-    } = {},
+      universe: LoginUniverse
+    },
   ): Promise<IsolatedPersonaSession | null> {
     const runKey = normalizePoolRunId(runId)
     const entry = runKey ? this.runControllers.get(runKey) : undefined
@@ -457,7 +459,7 @@ export abstract class PersonaAuthManagerBase {
     // A login persona's failed login is `mint_failed` (throws), never `null` = unisolatable (rides shared).
     if (effectiveSignal?.aborted)
       throw new Error(`Isolated login of persona "${personaHandle}" aborted before it ran.`)
-    const authRes = await this.authenticatePersona(
+    const authRes = await this.loginHostIn(options.universe).authenticatePersona(
       target.storage,
       target.projectId,
       target.personaId,
@@ -563,6 +565,11 @@ export abstract class PersonaAuthManagerBase {
   }
 
   /** Adapter-resolving persona login (facade-owned; dispatched through the `AuthAdapterRegistry`). */
+  /** The manager whose egress reaches `universe`: this one for the live target, a fork-confined one for a fork. */
+  protected abstract loginHostIn(
+    universe: LoginUniverse,
+  ): Pick<PersonaAuthManagerBase, 'authenticatePersona'>
+
   abstract authenticatePersona(
     storage: Store,
     projectId: string,

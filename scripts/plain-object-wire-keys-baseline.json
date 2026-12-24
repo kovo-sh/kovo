@@ -359,6 +359,15 @@
         ]
       }
     ],
+    "src/server/boundary/transport/broker-vault-cookie-samesite.ts": [
+      {
+        "symbol": "attestVaultCookieSameSite",
+        "binding": "out",
+        "uses": [
+          "out[key] ="
+        ]
+      }
+    ],
     "src/server/boundary/transport/broker-ws.ts": [
       {
         "symbol": "canonicalizeHostCredentialHeaders",
@@ -432,13 +441,6 @@
         "binding": "cookies",
         "uses": [
           "cookies[c.name] ="
-        ]
-      },
-      {
-        "symbol": "attestVaultCookieSameSite",
-        "binding": "out",
-        "uses": [
-          "out[key] ="
         ]
       }
     ],

@@ -21,10 +21,7 @@
 import { createHash } from 'node:crypto'
 import type { PlantedFkEdge } from '../../../domain/persona.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import {
-  DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW,
-  DB_ROW_SNAPSHOT_MAX_ROWS,
-} from '../../core/budgets/run-safety-budgets-lab.ts'
+import { DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW } from '../../core/budgets/run-safety-budgets-lab.ts'
 import type {
   DbCellObservation,
   DbRowObservation,

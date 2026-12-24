@@ -93,8 +93,8 @@ function wireOwnedBroker(
     probe.dispose()
     return isUnscoped ? reauth(undefined) : scoped
   })
-  broker.setMintIsolatedSession(({ personaHandle, runId, origin }) =>
-    personaAuth.mintIsolatedPersonaSession(personaHandle, runId, { storage, origin }),
+  broker.setMintIsolatedSession(({ personaHandle, runId, origin, universe }) =>
+    personaAuth.mintIsolatedPersonaSession(personaHandle, runId, { storage, origin, universe }),
   )
   return broker
 }
