@@ -1,6 +1,7 @@
 /**
- * Warm standby depth of the shared fork run state (`lab-fork-run-state.ts`): a run keeps one standby fork, and a second
- * one once its latest fork boot measured slow (`LAB_FORK_STANDBY_BUDGET`). The REAL `LabForkRunState` drives a scripted
+ * Warm standby depth of the shared fork run state (`lab-fork-run-state.ts`): a run keeps one standby fork per live
+ * checkout (held or waiting), one more once its latest fork boot measured slow (`LAB_FORK_STANDBY_BUDGET`), and never
+ * more idle fork memory than `MAX_LAB_CONTAINER_MEMORY_BYTES`. The REAL `LabForkRunState` drives a scripted
  * engine edge: each launch parks until the test boots it, and the engine's monotonic clock advances by that boot's cost.
  */
 import assert from 'node:assert/strict'
@@ -14,6 +15,8 @@ import {
 } from '../src/server/runtime/lab/lab-fork-run-state.ts'
 import {
   LAB_FORK_STANDBY_BUDGET,
+  LAB_PRIMARY_DEFAULT_MEMORY_BYTES,
+  MAX_LAB_CONTAINER_MEMORY_BYTES,
   resolveLabForkStandbyDepth,
 } from '../src/server/run-safety-budgets.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
@@ -26,9 +29,13 @@ const SIGNAL = (): AbortSignal => AbortSignal.timeout(4_000)
 /** Lets every settled launch / teardown continuation run. */
 const settle = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
 
-function harness(t: TestContext) {
+const GIB = 1024 ** 3
+
+function harness(t: TestContext, forkMemoryBytes = GIB) {
   let clock = 0
   let template = 'template-a'
+  let poolDrained = false
+  let refused = 0
   const launches: PromiseWithResolvers<void>[] = []
   /** Forks that booted and are not disposed yet. */
   const running = new Set<string>()
@@ -45,7 +52,12 @@ function harness(t: TestContext) {
     exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
     survey: async () => ({ kind: 'forkable' }),
     keyOf: () => ({ id: template }),
+    forkMemoryBytes: () => forkMemoryBytes,
     launch: async (_runId, _started, _key, signal): Promise<LabForkLaunchOutcome> => {
+      if (poolDrained) {
+        refused++
+        return { kind: 'unavailable', reason: 'pool_exhausted' }
+      }
       const boot = Promise.withResolvers<void>()
       const forkId = `f${launches.push(boot)}`
       const onAbort = (): void => boot.reject(signal.reason)
@@ -78,6 +90,8 @@ function harness(t: TestContext) {
   return {
     ...{ state, running, cancelled, droppedWith },
     launched: () => launches.length,
+    refused: () => refused,
+    drainPool: (drained: boolean) => void (poolDrained = drained),
     /** Boot the `at`-th launch (1-based) after `ms` more on the engine clock. */
     async boot(at: number, ms: number): Promise<void> {
       clock += ms
@@ -105,50 +119,123 @@ const forkIdOf = (outcome: LabForkOutcome): string => {
   return outcome.fork.forkId
 }
 
-test('depth policy: one standby until a boot measures past the slow-boot threshold', () => {
-  assert.equal(resolveLabForkStandbyDepth(null), 1)
-  assert.equal(resolveLabForkStandbyDepth(FAST_MS), 1)
-  assert.equal(resolveLabForkStandbyDepth(SLOW_MS), 2)
-  assert.equal(resolveLabForkStandbyDepth(Number.POSITIVE_INFINITY), 2)
+const depthOf = (demand: number, observedBootMs: number | null, forkMemoryBytes = GIB): number =>
+  resolveLabForkStandbyDepth({ demand, observedBootMs, forkMemoryBytes })
+
+test('depth policy: one standby per live checkout, one more past the slow-boot threshold', () => {
+  assert.equal(depthOf(0, null), 1)
+  assert.equal(depthOf(0, FAST_MS), 1)
+  assert.equal(depthOf(0, SLOW_MS), 2)
+  assert.equal(depthOf(1, SLOW_MS), 2)
+  assert.equal(depthOf(4, FAST_MS), 4)
+  assert.equal(depthOf(4, SLOW_MS), 5)
+  assert.equal(depthOf(4, Number.POSITIVE_INFINITY), 5)
 })
 
-test('fast boot: the run keeps exactly one standby through every checkout', async t => {
+test('depth policy: memory is the only ceiling, and depth never falls as demand or boot time grows', () => {
+  for (const forkBytes of [GIB / 4, GIB, LAB_PRIMARY_DEFAULT_MEMORY_BYTES, 3 * GIB]) {
+    const fitting = Math.floor(MAX_LAB_CONTAINER_MEMORY_BYTES / forkBytes)
+    let previous = 0
+    for (let demand = 0; demand <= 2 * fitting; demand++) {
+      const fast = depthOf(demand, FAST_MS, forkBytes)
+      const slow = depthOf(demand, SLOW_MS, forkBytes)
+      assert.ok(fast >= previous && slow >= fast, `monotonic at demand ${demand}`)
+      assert.ok(slow * forkBytes <= MAX_LAB_CONTAINER_MEMORY_BYTES, 'the idle sets fit the ceiling')
+      previous = fast
+    }
+    assert.equal(previous, fitting, 'demand past the ceiling fills it exactly')
+  }
+  // A fork as large as the ceiling (or an unusable estimate) still keeps the one default standby.
+  for (const forkBytes of [MAX_LAB_CONTAINER_MEMORY_BYTES, 2 * MAX_LAB_CONTAINER_MEMORY_BYTES, 0, NaN])
+    assert.equal(depthOf(9, SLOW_MS, forkBytes), 1)
+})
+
+test('fast boot, one worker: exactly one standby through back-to-back rounds', async t => {
   const h = harness(t)
   await h.prewarm(FAST_MS, new AbortController().signal)
   assert.equal(h.launched(), 1, 'no second standby')
   for (let round = 1; round <= 3; round++) {
-    assert.equal(forkIdOf(await h.state.fork(RUN, SIGNAL())), `f${round}`)
+    const outcome = await h.state.fork(RUN, SIGNAL())
+    assert.equal(forkIdOf(outcome), `f${round}`)
     assert.equal(h.launched(), round + 1, 'one refill per checkout')
     await h.boot(round + 1, FAST_MS)
     assert.equal(h.launched(), round + 1, 'the refill armed no second standby')
+    if (outcome.kind === 'forked') await outcome.fork.dispose()
   }
 })
 
-test('slow boot: two standbys serve back-to-back checkouts while both refills overlap', async t => {
+test('slow boot: two standbys serve back-to-back checkouts, and held forks deepen the refill', async t => {
   const h = harness(t)
   await h.prewarm(SLOW_MS, new AbortController().signal)
   assert.equal(h.launched(), 2, 'the slow first boot armed a second standby')
   await h.boot(2, SLOW_MS)
-  assert.equal(h.launched(), 2, 'never more than two standbys')
+  assert.equal(h.launched(), 2, 'no demand: never more than two standbys')
   // No launch boots between these two checkouts: both forks were already warm.
   assert.equal(forkIdOf(await h.state.fork(RUN, SIGNAL())), 'f1')
+  assert.equal(h.launched(), 3, 'one held fork: two standbys')
   assert.equal(forkIdOf(await h.state.fork(RUN, SIGNAL())), 'f2')
-  assert.equal(h.launched(), 4, 'both refills are in flight together')
+  assert.equal(h.launched(), 5, 'two held forks: three refills in flight together')
   // A third caller claims the oldest warming refill instead of launching cold.
   const third = h.state.fork(RUN, SIGNAL())
   await settle()
-  assert.equal(h.launched(), 4)
+  assert.equal(h.launched(), 5)
   await h.boot(3, SLOW_MS)
   assert.equal(forkIdOf(await third), 'f3')
-  assert.equal(h.launched(), 5, 'the claimed standby is refilled')
+  assert.equal(h.launched(), 7, 'the claimed standby is refilled, one deeper')
 })
 
-test('a run whose boots turn fast returns to one standby', async t => {
+/** `workers` concurrent checkouts, asked while the first standby still boots. */
+async function concurrentCheckouts(h: ReturnType<typeof harness>, workers: number) {
+  const ready = h.state.prewarm(RUN, new AbortController().signal)
+  const forks = Array.from({ length: workers }, () => h.state.fork(RUN, SIGNAL()))
+  await settle()
+  return { ready, forks }
+}
+
+test('checkouts waiting on a cold start scale the first refill past two: each claims a warming fork', async t => {
+  const h = harness(t)
+  const { ready, forks } = await concurrentCheckouts(h, 4)
+  assert.equal(h.launched(), 4, 'one launch per waiting worker')
+  for (let at = 1; at <= 4; at++) await h.boot(at, 1)
+  assert.deepEqual(await ready, { kind: 'ready' })
+  assert.equal(new Set((await Promise.all(forks)).map(forkIdOf)).size, 4)
+  assert.equal(h.launched(), 8, 'four held forks: four standbys warm for the next rounds')
+})
+
+test('concurrent demand never keeps more idle forks than the memory ceiling fits', async t => {
+  const h = harness(t, 3 * GIB)
+  const { forks } = await concurrentCheckouts(h, 4)
+  const cold = 4 // every worker is served: checked-out forks are never capped
+  assert.equal(h.launched(), cold)
+  for (let at = 1; at <= cold; at++) await h.boot(at, SLOW_MS)
+  await Promise.all(forks)
+  assert.equal(h.launched() - cold, Math.floor(MAX_LAB_CONTAINER_MEMORY_BYTES / (3 * GIB)))
+})
+
+test('a drained DB pool pauses refill while another standby lives, and the next checkout resumes it', async t => {
+  const h = harness(t)
+  await h.prewarm(FAST_MS, new AbortController().signal)
+  assert.equal(forkIdOf(await h.state.fork(RUN, SIGNAL())), 'f1')
+  await h.boot(2, SLOW_MS) // slow: one more standby, f3
+  assert.equal(h.launched(), 3)
+  h.drainPool(true)
+  assert.equal(forkIdOf(await h.state.fork(RUN, SIGNAL())), 'f2') // demand 2: two more refills, both refused
+  await settle()
+  assert.equal(h.refused(), 2, 'a refused refill is not retried on its own')
+  h.drainPool(false)
+  await h.boot(3, SLOW_MS)
+  assert.equal(h.launched(), 5, 'the standby that armed resumed the refill')
+  assert.equal(forkIdOf(await h.state.fork(RUN, SIGNAL())), 'f3')
+})
+
+test('a run whose boots turn fast drops the extra standby', async t => {
   const h = harness(t)
   await h.prewarm(SLOW_MS, new AbortController().signal)
   await h.boot(2, 5)
-  assert.equal(forkIdOf(await h.state.fork(RUN, SIGNAL())), 'f1')
+  const first = await h.state.fork(RUN, SIGNAL())
+  assert.equal(forkIdOf(first), 'f1')
   assert.equal(h.launched(), 2, 'the remaining ready standby is the whole depth')
+  if (first.kind === 'forked') await first.fork.dispose()
   assert.equal(forkIdOf(await h.state.fork(RUN, SIGNAL())), 'f2')
   assert.equal(h.launched(), 3)
 })
@@ -204,14 +291,14 @@ test('a failed second standby leaves the first in service, stops refill, and lea
   assert.equal(forkIdOf(await h.state.fork(RUN, SIGNAL())), 'f1')
   assert.equal(h.launched(), 2)
   await assert.rejects(h.state.prewarm(RUN, rearmed), /standby launch for run run-depth-a failed/)
-  // The next cold fork works, so both standbys come back.
+  // The next cold fork works, so the standbys come back: two held forks, slow boots.
   const cold = h.state.fork(RUN, SIGNAL())
   await settle()
   await h.boot(3, SLOW_MS)
   assert.equal(forkIdOf(await cold), 'f3')
-  assert.equal(h.launched(), 5)
+  assert.equal(h.launched(), 6)
   await h.state.disposeRun(RUN)
   assert.deepEqual([...h.running], [])
-  assert.deepEqual(h.cancelled, ['f4', 'f5'])
+  assert.deepEqual(h.cancelled, ['f4', 'f5', 'f6'])
   assert.deepEqual(h.droppedWith, [[]])
 })

@@ -73,6 +73,7 @@ import { startForkPgIsolation, stopForkPgIsolation } from './lab-fork-pg-server.
 import type { ForkPgLedger, LabForkRelayImage } from './lab-fork-pg-server.ts'
 import { relayImageOf, startForkIngressRelay } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
+import { labForkMemoryBytes } from './lab-fork-memory.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
 import type { LabForkCheckoutRefusal, LabForkLaunchOutcome } from './lab-fork-run-state.ts'
 import {
@@ -372,6 +373,8 @@ export class LabForkRouter {
         const template = this.#deps.templateFor(runId)
         return template === undefined ? undefined : templateKeyOf(template)
       },
+      forkMemoryBytes: ({ pg }, { template }) =>
+        labForkMemoryBytes(template.runArgs.memoryLimit, pg),
       launch: (runId, started, key, signal) => this.#launchFork(runId, started, key, signal),
       dropStarted: (runId, started) => this.#dropStarted(runId, started),
     })

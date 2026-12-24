@@ -50,6 +50,7 @@ import { originBootFactsOf } from '../../boundary/transport/origin-recovery-prob
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
+  attachForkResourceLimits,
   attachPrimaryData,
   buildAttachForkRunArgs,
   cloneAttachForkVolume,
@@ -88,6 +89,7 @@ import {
 import type { ForkSentinelWriteDir } from './lab-fork-shared-mounts.ts'
 import { relayImageOf, startForkIngressRelay } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
+import { labForkMemoryBytes } from './lab-fork-memory.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
 import type { LabForkLaunchOutcome } from './lab-fork-run-state.ts'
 import {
@@ -293,6 +295,8 @@ export class LabAttachForkRouter {
         const origin = this.#origins.get(runId)
         return origin === undefined ? undefined : { id: origin }
       },
+      forkMemoryBytes: ({ pg }) =>
+        labForkMemoryBytes(attachForkResourceLimits(deps.env).memoryLimit, pg),
       launch: (runId, started, _key, signal) => this.#forkIn(runId, started, signal),
       dropStarted: (runId, started) => this.#dropStarted(runId, started),
     })
