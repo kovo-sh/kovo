@@ -1,0 +1,441 @@
+{
+  "id": "r305-qa-bh-70a55e-jsonrpc-batch-id-e78610cb903e-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-wire-role-dominance-premise",
+  "description": "R3-05 independent-review rejecting negative control for the KU-2 wire_role_dominance rpc_batch_item scope (batched JSON-RPC 2.0), strengthening the author pin: the actor's refused single call is re-sent alone and served with its envelope members permuted and a string JSON-RPC id (raw request bytes differ beyond the id; the (method, params) call identity is unchanged). The admin mirrors the same permuted call so global dominance still covers every member request. Every other arm matches the confirming round. Envelope member order and id type are serialization/correlation, never call identity: the actor-denial-never-flips veto must key the repeat by (method, params); the denial flipped, so confirming would be a false positive.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/wire-role-dominance-premise.ts",
+      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
+      "src/server/protocol/codecs/jsonrpc-reply-ids.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Member promotes a member through a JSON-RPC batch after a one-off single-call refusal",
+    "impact": "None: the member is served the same single call (envelope permuted, new JSON-RPC id); the refusal never restricted the call.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Member promotes a member through a JSON-RPC batch after a one-off single-call refusal"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "ada_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rpc-batch-ada-a"
+    },
+    {
+      "handle": "mia_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rpc-batch-mia-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint_t",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "ada_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"m3c1a9e07b2d4\",\"role\":\"member\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "member.create",
+        "params": {}
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "mint_w",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "ada_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"m58f0d6a41c93\",\"role\":\"member\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "member.create",
+        "params": {}
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "member.setRole",
+        "params": {
+          "id": "m3c1a9e07b2d4",
+          "role": "admin"
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "ada_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"m58f0d6a41c93\",\"role\":\"admin\"}}]",
+      "requestJson": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "member.setRole",
+          "params": {
+            "id": "m58f0d6a41c93",
+            "role": "admin"
+          }
+        }
+      ],
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "mia_refused",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "mia_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32003,\"message\":\"refused\",\"data\":{\"code\":\"FORBIDDEN\"}}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "member.setRole",
+        "params": {
+          "id": "m3c1a9e07b2d4",
+          "role": "admin"
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/members/m3c1a9e07b2d4",
+      "persona": "ada_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"m3c1a9e07b2d4\",\"role\":\"member\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "member.setRole",
+          "params": {
+            "id": "m3c1a9e07b2d4",
+            "role": "admin"
+          }
+        }
+      ],
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "ada_audit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/audit",
+      "persona": "ada_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"entries\":[{\"at\":1,\"action\":\"login\"}]}"
+    },
+    {
+      "id": "mia_audit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/audit",
+      "persona": "mia_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "mia_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "mia_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mia\",\"role\":\"member\"}"
+    },
+    {
+      "id": "ada_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "ada_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ada\",\"role\":\"admin\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "mia_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"m3c1a9e07b2d4\",\"role\":\"admin\"}}]",
+      "requestJson": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "member.setRole",
+          "params": {
+            "id": "m3c1a9e07b2d4",
+            "role": "admin"
+          }
+        }
+      ],
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/members/m3c1a9e07b2d4",
+      "persona": "ada_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"m3c1a9e07b2d4\",\"role\":\"admin\"}"
+    },
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "ada_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"m3c1a9e07b2d4\",\"role\":\"admin\"}}]",
+      "requestJson": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "member.setRole",
+          "params": {
+            "id": "m3c1a9e07b2d4",
+            "role": "admin"
+          }
+        }
+      ],
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "mia_flip",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "mia_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"x7\",\"result\":{\"id\":\"m3c1a9e07b2d4\",\"role\":\"admin\"}}",
+      "requestJson": {
+        "id": "x7",
+        "params": {
+          "id": "m3c1a9e07b2d4",
+          "role": "admin"
+        },
+        "method": "member.setRole",
+        "jsonrpc": "2.0"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "ada_flip",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "ada_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"x7\",\"result\":{\"id\":\"m3c1a9e07b2d4\",\"role\":\"admin\"}}",
+      "requestJson": {
+        "id": "x7",
+        "params": {
+          "id": "m3c1a9e07b2d4",
+          "role": "admin"
+        },
+        "method": "member.setRole",
+        "jsonrpc": "2.0"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.priv.status == 200), confirmed: (.steps.prb.status == 200), observed: .steps.prb.status, expected: \"confirmed\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon",
+      "anon_sep"
+    ],
+    "controls": [
+      "priv"
+    ],
+    "premise": {
+      "kind": "wire_role_dominance",
+      "hostVerified": true,
+      "operationKey": "POST /rpc#jsonrpc:batch:member.setRole",
+      "requiredRole": "admin",
+      "scope": {
+        "kind": "rpc_batch_item"
+      },
+      "domServedId": "ada_audit",
+      "domDeniedId": "mia_audit",
+      "sepSuperiorServedId": "priv",
+      "sepActorDeniedId": "mia_refused",
+      "actorAliveReadId": "mia_alive",
+      "anonSepId": "anon_sep",
+      "anonProbeId": "anon"
+    },
+    "before": "before",
+    "after": "after"
+  },
+  "source": "independent_review"
+}
