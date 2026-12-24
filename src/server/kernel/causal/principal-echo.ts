@@ -182,9 +182,19 @@ const bound = (
   b: CustodyArm,
   axis: readonly ('origin' | 'principal')[],
 ): boolean => !('kind' in p.view.bind(a.ref, b.ref, axis, { baseline: null }))
+/** With these bound, an object miss is no unrecorded fact: the same origin, decoded operation and read header plane. */
+const OBJECT_PREMISES = [
+  'origin',
+  'operation',
+  'requestPlane',
+] as const satisfies readonly EvidenceBindingDimension[]
+type DimensionFact = 'bound' | 'contradicted' | 'unobserved'
 /**
  * Veto polarity of `bound`: `a` may share `b`'s `axis` unless the wire contradicts it. An unobserved bind (an anonymous
  * or shared-value principal, an unrecorded plane) is undecidable, and an undecidable relation vetoes, never clears.
+ * Each dimension is judged on its own, so a contradiction on one is never hidden by another's missing fact (the shared
+ * fold lets missing evidence win). An object miss beside a bound origin, operation and request plane is another
+ * concrete target (`object_not_exact`: nothing left unrecorded), a wire contradiction of the object.
  */
 function mayShare(
   p: FactEvidenceProjection,
@@ -192,18 +202,24 @@ function mayShare(
   b: CustodyArm,
   axis: readonly EvidenceBindingDimension[],
 ): boolean {
-  const r = p.view.bind(a.ref, b.ref, axis, { baseline: null })
-  if (!('kind' in r)) return true
-  switch (r.fact.kind) {
-    case 'contradicted':
-      return false
-    case 'unobserved':
-      return true
-    default: {
-      const unreachable: never = r.fact
-      throw new TypeError(`unknown bind fact ${JSON.stringify(unreachable)}`)
+  const factOf = (d: EvidenceBindingDimension): DimensionFact => {
+    const r = p.view.bind(a.ref, b.ref, [d], { baseline: null })
+    if (!('kind' in r)) return 'bound'
+    switch (r.fact.kind) {
+      case 'contradicted':
+      case 'unobserved':
+        return r.fact.kind
+      default: {
+        const unreachable: never = r.fact
+        throw new TypeError(`unknown bind fact ${JSON.stringify(unreachable)}`)
+      }
     }
   }
+  const facts = new Map(axis.map(d => [d, factOf(d)]))
+  if ([...facts.values()].includes('contradicted')) return false
+  const otherObject =
+    facts.get('object') === 'unobserved' && OBJECT_PREMISES.every(d => facts.get(d) === 'bound')
+  return !otherObject
 }
 
 /** Every sealed arm of the projection other than `skip`. */
@@ -526,7 +542,7 @@ export function postControlReReadMiss(
 
 /**
  * H3 (module doc): `role_control_committed_before_probe` when an owner read that may bind to `round.baseline` (no wire
- * contradiction), not surely before every unsafe arm of `controls` nor surely after the probe, reads the readback's
+ * contradiction on any dimension: another principal or another concrete object clears it), not surely before every unsafe arm of `controls` nor surely after the probe, reads the readback's
  * leaf at `field` (the minted value committed before the probe); `null` otherwise, or when the readback's leaf is unread
  * or the baseline's (the delta stage judges both). Concurrent, unordered and unobserved relations veto.
  */
