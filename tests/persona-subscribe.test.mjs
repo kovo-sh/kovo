@@ -356,7 +356,12 @@ test('checkout mode says what went wrong: no Checkout, no sign-in, an app error 
         httpStatus: 405,
         reason: 'Timeout.',
       }),
-      /did not lead to the lab's fake Stripe Checkout: the browser ended on http:\/\/app-a-web:3000\/pricing \(HTTP 405\)/,
+      /did not lead to the lab's fake Stripe Checkout: the browser ended on http:\/\/app-a-web:3000\/pricing \(HTTP 405\)\. .*not a page the app serves to a plain GET/,
+    ],
+    [
+      async () => ({ kind: 'no_checkout', landedOn: null, httpStatus: 401, reason: 'Timeout.' }),
+      /Likely cause: \/api\/checkout\?plan=pro needs a signed-in session the browser did not send\..*Or use the api mode/,
+      `kovo persona subscribe ada --project ${PROJECT_ID} --price ${PRICE} --customer-metadata '<field>=<value>' --json`,
     ],
     [async () => ({ kind: 'sign_in_failed', reason: 'rejected' }), /ada did not sign in/],
     [
@@ -368,11 +373,12 @@ test('checkout mode says what went wrong: no Checkout, no sign-in, an app error 
       /sold price_\w+, not price_pro_monthly/,
     ],
   ]
-  for (const [pay, message] of outcomes) {
+  for (const [pay, message, command] of outcomes) {
     const { subscribe } = await setup(t, { pay })
     const r = await subscribe('ada', ...CHECKOUT)
     assert.equal(r.status, 'error')
     assert.match(r.data.message, message)
+    if (command !== undefined) assert.equal(r.remediation[0].command, command)
   }
 })
 

@@ -6,13 +6,15 @@
 //
 //   runtime  every lab network is `internal: true` (no route out) on a fixed /24 (`lab-dns.mjs`). Kovo adds its egress
 //            gate (`assets/lab-egress/`, a pinned Node image) on those networks at a fixed address plus one ordinary
-//            network: the gate is the only way out. It has two entrances. App services get the usual proxy variables
-//            and the gate forwards a proxy request only to an allowed host. App services also get compose `dns:` set
-//            to the gate: Docker's resolver still answers lab names and asks the gate for the rest, the gate resolves
-//            an allowed outside name to itself and forwards the connection by TLS SNI (443) or Host header (80), and
-//            answers NXDOMAIN, recorded, for every other name. So an SDK with its own HTTP agent can use a listed host,
-//            and its blocked lookups are reported. Ports the lab publishes move to the gate, which relays them to the
-//            service, because Docker maps no port for a container that is only on internal networks.
+//            network: the gate is the only way out. App services get compose `dns:` set to the gate: Docker's resolver
+//            still answers lab names and asks the gate for the rest, the gate resolves an allowed outside name to
+//            itself and forwards the connection by TLS SNI (443) or Host header (80), and answers NXDOMAIN, recorded,
+//            for every other name. So any client can use a listed host, and its blocked lookups are reported. App
+//            services get no proxy variables (empty ones, so none configured on the engine's client leaks in): clients
+//            such as BusyBox `wget` ignore NO_PROXY and would send a healthcheck of 127.0.0.1 to the gate. The gate's
+//            proxy entrance serves Kovo's own browsers and the image builds. Ports the lab publishes move to the gate,
+//            which relays them to the service, because Docker maps no port for a container that is only on internal
+//            networks.
 //   build    images build with a buildx builder (docker-container driver, `lab-build.mjs`) on a sealed build network,
 //            where a build gate (same script) is the only way out: its name lookups and its proxy settings go through
 //            that gate, which allows package registries, `buildHosts` and listed hosts only.
@@ -128,7 +130,7 @@ const LOW_PORTS_SYSCTL = 'net.ipv4.ip_unprivileged_port_start'
 export const GATE_IMAGE = 'node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e'
 const GATE_SOURCE = readFileSync(new URL('../assets/lab-egress/gate.mjs', import.meta.url), 'utf8')
 const GATE_CONFIG_ENV = 'KOVO_EGRESS_GATE'
-/** Loopback names an app reaches without any proxy. */
+/** Loopback names a build step reaches without any proxy. */
 const LOOPBACK_NAMES = Object.freeze(['localhost', '127.0.0.1', '::1'])
 /** Published lab ports stay on loopback (`lab-compose-policy.mjs` refuses any other bind). */
 const LOOPBACK_BIND = '127.0.0.1'
@@ -181,6 +183,8 @@ const BUILD_REGISTRY_HOSTS = Object.freeze([
 const GATE_ENTRANCES = Object.freeze(['proxy', 'dns', 'tls', 'http'])
 const PROXY_VARS = Object.freeze(['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'])
 const NO_PROXY_VARS = Object.freeze(['NO_PROXY', 'no_proxy'])
+/** Emptied in every running service: compose copies proxy settings of the engine client's config into containers. */
+const RUNTIME_PROXY_VARS = Object.freeze([...PROXY_VARS, 'ALL_PROXY', 'all_proxy'])
 /** Placeholders for compose's `!reset` and `!override` tags, which JSON cannot spell. */
 const RESET = '\u0000kovo-reset'
 const OVERRIDE = '\u0000kovo-override:'
@@ -306,8 +310,8 @@ const dnsOverride = servers => `${OVERRIDE}${servers}`
 
 /**
  * The `compose up` override: the entry aliases (`lab-entry.mjs`) plus the egress gate. Every lab network becomes
- * internal on its fixed subnet, every app service gets the proxy variables and the gate as its name server and waits
- * for the gate, and every published TCP port moves to the gate, which relays it. Returned as YAML (JSON plus `!reset`
+ * internal on its fixed subnet, every app service gets the gate as its name server (and no proxy) and waits for the
+ * gate, and every published TCP port moves to the gate, which relays it. Returned as YAML (JSON plus `!reset`
  * and `!override`), fed on stdin like the alias override.
  * @param {string} aliases `aliasesOverride` JSON @param {any} model normalized compose model
  * @param {ExternalService[]} externalServices @param {Record<string, LabNet>} nets per lab network key
@@ -322,15 +326,6 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
   /** @type {Record<string, any>} */
   const out = parsed.services ?? {}
   const internal = labInternalHosts(model)
-  const proxy = `http://${EGRESS_SERVICE}:${GATE_PORT}`
-  const noProxy = sortedUnique([...LOOPBACK_NAMES, ...internal]).join(',')
-  const environment = {
-    ...Object.fromEntries(PROXY_VARS.map(v => [v, proxy])),
-    ...Object.fromEntries(NO_PROXY_VARS.map(v => [v, noProxy])),
-    // Node's built-in http, https and fetch honour the proxy variables only with this set (Node 22.21+, 24.5+).
-    NODE_USE_ENV_PROXY: '1',
-    ...(transparent.kind === 'on' ? CA_ENV : {}),
-  }
   const leaves = transparent.kind === 'on' ? transparent.leaves : []
   const labNetworks = Object.keys(model?.networks ?? {}).sort()
   const missing = labNetworks.filter(key => !Object.hasOwn(nets, key))
@@ -347,7 +342,9 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
   for (const name of Object.keys(services(model)).sort()) {
     const svc = services(model)[name] ?? {}
     const own = (out[name] ??= {})
-    own.environment = environment
+    // A proxy the lab file itself sets is the app's own business.
+    const unset = RUNTIME_PROXY_VARS.filter(v => !Object.hasOwn(svc.environment ?? {}, v))
+    own.environment = { ...Object.fromEntries(unset.map(v => [v, ''])), ...(transparent.kind === 'on' ? CA_ENV : {}) }
     own.depends_on = { ...own.depends_on, [EGRESS_SERVICE]: { condition: 'service_healthy' } }
     if (transparent.kind === 'on') mountTrust(own, name, leaves)
     // A service sharing another's network namespace (`network_mode: service:x`) takes that service's name server.

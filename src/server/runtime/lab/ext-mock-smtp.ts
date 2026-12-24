@@ -1,6 +1,7 @@
 /**
  * c57 M2 bounded mock SMTP inbox: an RFC 5321 server session (`EHLO`/`HELO`, `MAIL FROM`, `RCPT TO`, `DATA`, `RSET`,
- * `NOOP`, `QUIT`) fed raw bytes by the host listener, plus a host-only capture query API.
+ * `NOOP`, `QUIT`) fed raw bytes by the host listener, plus a host-only capture query API. The user's agent reads the same
+ * records with `kovo lab mail` (`lab-mail.ts`): a sign-up, invite or reset link has nobody else to open it.
  *
  * Untrusted target frames are bounded twice by the capture budget (<= `CAPTURED_WIRE_VAULT_MAX_BYTES`): an
  * unterminated command line past the budget closes the session (`500`, typed `line_too_long`), and a transaction
@@ -22,6 +23,12 @@ export interface CapturedMail {
   /** Dot-unstuffed DATA bytes as a `latin1` (byte-preserving) string. */
   raw: string
   receivedAtMs: number
+}
+
+/** What a reader of the mail would see, in the media type the app sent it in. */
+export interface MailBody {
+  type: 'text/plain' | 'text/html'
+  text: string
 }
 
 export type SmtpProtocolErrorCode =
@@ -154,10 +161,20 @@ export class MockSmtpInbox {
     return this.#ring.get(seq)
   }
 
+  /** Host-only: the readable body of message `seq`: its first plain-text part, else its first HTML one; null for none. */
+  bodyText(seq: number): MailBody | null {
+    const parts = mimeParts(Buffer.from(this.#ring.get(seq).raw, 'latin1'))
+    for (const type of ['text/plain', 'text/html'] as const) {
+      const part = parts.find(p => p.type === type && p.text.trim() !== '')
+      if (part !== undefined) return { type, text: part.text }
+    }
+    return null
+  }
+
   /** Host-only: unique RFC 3986 http(s) URLs across every decoded text part of message `seq` (document order). */
   extractLinks(seq: number): string[] {
     const links = new Set<string>()
-    for (const text of mimeTexts(Buffer.from(this.#ring.get(seq).raw, 'latin1'))) {
+    for (const { text } of mimeParts(Buffer.from(this.#ring.get(seq).raw, 'latin1'))) {
       for (const match of text
         .replace(/&amp;/gi, '&')
         .matchAll(/https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/g)) {
@@ -488,9 +505,9 @@ function decodeEncodedWords(value: string): string {
     )
 }
 
-/** Decoded text of every leaf part, walked iteratively (untrusted nesting depth never grows the call stack). */
-function mimeTexts(raw: Buffer): string[] {
-  const texts: string[] = []
+/** Media type and decoded text of every leaf part, walked iteratively (untrusted nesting depth never grows the call stack). */
+function mimeParts(raw: Buffer): { type: string; text: string }[] {
+  const parts: { type: string; text: string }[] = []
   const work: string[] = [raw.toString('latin1')]
   for (let part = work.pop(); part !== undefined; part = work.pop()) {
     const headers = parseHeaders(headerBlock(part))
@@ -508,9 +525,10 @@ function mimeTexts(raw: Buffer): string[] {
         : cte === 'quoted-printable'
           ? decodeQuotedPrintable(body)
           : Buffer.from(body, 'latin1')
-    texts.push(decodeCharset(bytes, headerParam(contentType, 'charset')))
+    const type = (contentType.split(';', 1)[0] ?? '').trim().toLowerCase()
+    parts.push({ type, text: decodeCharset(bytes, headerParam(contentType, 'charset')) })
   }
-  return texts
+  return parts
 }
 
 function splitMultipart(body: string, boundary: string): string[] {

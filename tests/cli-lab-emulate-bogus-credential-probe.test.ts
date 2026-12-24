@@ -189,6 +189,10 @@ test('an Emulate service answering 2xx to a never-seeded credential fails the bo
   assert.equal(result.kind, 'failed')
   assert.equal(result.stage, 'health')
   assert.equal(result.fixBy, 'compose_file')
+  assert.deepEqual(result.credentialChecks, [
+    { service: 'github', tried: 'a made-up key: GET /user on port 4001', result: 'refused' },
+    { service: 'clerk', tried: 'a made-up key: GET /v1/users on port 4011', result: 'accepted' },
+  ])
   assert.match(
     result.hint,
     /^Emulate's clerk \(service emulate\) answered GET \/v1\/users on port 4011 with 200/,
@@ -451,9 +455,14 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
       })
     },
   }
-  assert.deepEqual(await labIdpCli.probeLabIdp(atGate, { ...where, gateAddress }), {
-    kind: 'refuses_bogus',
-  })
+  const proof = await labIdpCli.probeLabIdp(atGate, { ...where, gateAddress })
+  assert.equal(proof.kind, 'refuses_bogus')
+  assert.ok(proof.checks.every((c: any) => c.result === 'refused'))
+  const forged = 'a forged token: GET https://graph.microsoft.com/v1.0/me'
+  assert.deepEqual(
+    proof.checks.find((c: any) => c.tried === forged),
+    { service: 'Microsoft sign-in', tried: forged, result: 'refused' },
+  )
   for (const { client } of lab.config.providers)
     assert.ok(!seen.flat().join(' ').includes(client.clientSecret), 'no secret on a command line')
 
@@ -580,6 +589,7 @@ test('a boot with signIn adds the provider, routes its hosts, and stops when it 
   assert.deepEqual(
     ready.vendors.map((v: any) => [v.vendor, v.use]),
     [
+      ['mail', 'fake'],
       ['google', 'fake'],
       ['microsoft', 'fake'],
       ['oidc', 'fake'],

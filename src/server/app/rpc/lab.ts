@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { egressFetch, isLoopbackLiteral } from '../../boundary/egress/gateway.ts'
 import { assertLabRunnerAllowed, labBootTimeoutMs } from '../../lab-runner.ts'
 import type { LabFsSentinelMount } from '../../runtime/lab/lab-runner-types.ts'
+import { readLabMail as readMail } from '../../runtime/lab/lab-mail.ts'
 import { mintLabFsSentinel, removeLabFsSentinel } from '../../runtime/lab/oss-onboarder.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 import type { LabTargetHandle } from '../../lab-runner.ts'
@@ -157,9 +158,17 @@ async function checkRunLabHealth({ execution }: ActionContext, data: { runId: st
   }
 }
 
+function readLabMail(
+  { store }: ActionContext,
+  data: Omit<Parameters<typeof readMail>[0], 'dataDir'>,
+) {
+  return readMail({ ...data, dataDir: store().directory })
+}
+
 /** Handler table backing the server functions; each entry is `(ctx: ActionContext, data)` (or a subset). */
 export const labRpc = Object.freeze({
   startRunLab,
   stopRunLab,
   checkRunLabHealth,
+  readLabMail,
 })
