@@ -26,6 +26,11 @@
  * session bound with `bindBuiltinRelayDispatcher` (its host builtins, under host auth custody); before that bind and
  * after its unbind every in-container builtin is refused fail-closed (`refuseInContainerBuiltin`, exit 2).
  *
+ * A container that dies under a command is evicted (disposed, never pooled again) and the command runs once more in a
+ * fresh one before the fault reaches the worker (`workspace.shell_replaced`); a pooled fault moves the workspace into its
+ * own container for that run. Never replayed: a fault of the run's own stop, a sandbox that cannot start at all, and a
+ * command whose relayed host builtin already ran (`workspace.shell_replay_refused`: a prove round is not repeatable).
+ *
  * Every workspace still open when the bridge closes is released by `dispose()` (deterministic, idempotent); the shared
  * plane is prepared on the first `openWorkspace` and cleaned up by `dispose()` after every workspace released.
  */
@@ -48,6 +53,7 @@ import {
   WORKER_SCRATCH_MOUNT_TARGET,
   WORKER_SHARED_MOUNT_TARGET,
 } from '../../runtime/sandbox/worker-backend-mounts.ts'
+import { workerSandboxStartupFailureOf } from '../../runtime/sandbox/worker-sandbox-startup-error.ts'
 import {
   type BuiltinSandboxRelay,
   openBuiltinSandboxRelay,
@@ -167,6 +173,10 @@ async function execOnLease(
   return { kind: 'exec', res }
 }
 
+/** Whether a fresh container can serve what `err` interrupted: not after a stop, nor when no sandbox can start at all. */
+const replaceable = (err: unknown, signal: AbortSignal): boolean =>
+  !signal.aborted && workerSandboxStartupFailureOf(err) === null
+
 /**
  * UID-safe scratch permission flush, run inside the worker container (GNU find): only entries the container's own UID
  * owns are widened (a host-written / foreign-UID entry is never chmod-ed: that was a guaranteed EPERM), a foreign
@@ -208,6 +218,8 @@ interface LazyWorkspacePorts {
   readonly leaseMode: WorkspaceLeaseMode
   readonly execShared: SwarmSandboxPort['execBash']
   readonly execSticky: SwarmSandboxPort['execBash']
+  /** The workspace's lane signal: a fault after its abort is the stop itself. */
+  readonly signal: AbortSignal
   readonly bump: SeamSandboxDeps['bump']
 }
 
@@ -235,9 +247,12 @@ function createLazyWorkspace(o: LazyWorkspacePorts): SwarmSandboxPort {
       try {
         res = await o.execShared(req)
       } catch (err) {
-        // Surfaced as is; the worker's retry gets its own container (a spill past the pooled `/tmp` size fails here).
+        // The pooled container is already evicted, and another idle one may have died with it: the command runs again in
+        // the workspace's own fresh container (a spill past the pooled `/tmp` size also lands here).
         promote('shared_fault')
-        throw err
+        if (!replaceable(err, o.signal)) throw err
+        o.bump('workspace.shell_replaced')
+        return o.execSticky(req)
       }
       if (!res.truncated) return res
       promote('output_spill')
@@ -312,9 +327,17 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     async execBash(req) {
       assertOpen()
       bump('sandbox.shell_exec.calls')
-      const lease = await pool.acquire(closed)
-      const out = await execOnLease(lease, req, closed, bump, null)
-      await lease.release(out.kind === 'broken')
+      const run = async (): Promise<LeaseExec> => {
+        const lease = await pool.acquire(closed)
+        const out = await execOnLease(lease, req, closed, bump, null)
+        await lease.release(out.kind === 'broken')
+        return out
+      }
+      let out = await run()
+      if (out.kind === 'broken' && replaceable(out.err, closed)) {
+        bump('sandbox.shell_replaced')
+        out = await run()
+      }
       if (out.kind === 'broken') throw out.err
       return out.res
     },
@@ -346,6 +369,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     // The bound session's host builtins; fail-closed refusal while no session is bound.
     let dispatch: RelayDispatch = refuseInContainerBuiltin
     let relayInFlight = 0 // relay frames being served host-side right now
+    let relayServed = 0 // relay frames ever dispatched: a command that raised it is never replayed
     // Never (re)opened once released: `closeRelay` owns the one relay this workspace ever opened.
     const relayOf = (): Promise<BuiltinSandboxRelay | null> =>
       released
@@ -355,6 +379,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
             mountedAt: WORKER_SCRATCH_MOUNT_TARGET,
             dispatch: async (call, signal) => {
               relayInFlight += 1
+              relayServed += 1
               try {
                 return await dispatch(call, signal)
               } finally {
@@ -432,18 +457,19 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       bump('workspace.shared_pool_exec')
       return out.res
     }
-    const execSticky: SwarmSandboxPort['execBash'] = async req => {
-      assertUsable() // released or aborted while a shared run was in flight: never open a container past it
+    /** One run in the current sticky container (opened when there is none); a broken one is evicted before it returns. */
+    const runSticky = async (req: RuntimeSandboxExecRequest): Promise<LeaseExec> => {
       if (!lease) {
         bump('workspace.container_opened')
         lease = openLease()
       }
+      const used = lease
       let held: SeamSandboxLease
       try {
-        held = await lease
+        held = await used
       } catch (err) {
         // A failed container start is surfaced to the caller and retried on the next command (never cached).
-        lease = null
+        if (lease === used) lease = null
         bump('workspace.lease_open_failed')
         throw err
       }
@@ -453,14 +479,30 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
         shellPath && req.env?.PATH === undefined ? { ...req.env, PATH: shellPath } : req.env
       const out = await execOnLease(held, { ...req, env }, laneSignal, bump, served)
       if (relayInFlight > 0) bump('workspace.relay.dispatch_outlived_shell')
-      // A broken sticky container is replaced on the next command; the scratch (and its files) survive.
-      if (out.kind === 'broken') {
-        await dropLease(true)
-        throw out.err
+      // Only the container this command ran in is evicted: a parallel command that broke with it may have replaced it.
+      if (out.kind === 'broken' && lease === used) await dropLease(true)
+      return out
+    }
+    const execSticky: SwarmSandboxPort['execBash'] = async req => {
+      assertUsable() // released or aborted while a shared run was in flight: never open a container past it
+      const servedBefore = relayServed
+      let out = await runSticky(req)
+      if (out.kind === 'broken' && !released && replaceable(out.err, laneSignal)) {
+        if (relayServed === servedBefore) {
+          bump('workspace.shell_replaced') // the scratch (and its files) survive the container
+          out = await runSticky(req)
+        } else bump('workspace.shell_replay_refused')
       }
+      if (out.kind === 'broken') throw out.err
       return out.res
     }
-    const shell = createLazyWorkspace({ leaseMode: deps.leaseMode, execShared, execSticky, bump })
+    const shell = createLazyWorkspace({
+      leaseMode: deps.leaseMode,
+      execShared,
+      execSticky,
+      signal: laneSignal,
+      bump,
+    })
     const workspace: SwarmWorkspace = {
       scratchDir: scratch.scratchDir,
       mountedAt: WORKER_SCRATCH_MOUNT_TARGET,

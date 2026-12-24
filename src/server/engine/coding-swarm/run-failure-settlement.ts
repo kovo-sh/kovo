@@ -10,8 +10,9 @@
  *   - `sandbox_unavailable`: a failure carries a `WorkerSandboxStartupError` (the worker sandbox could not start at
  *     all: no safe identity mapping, missing engine CLI / worker image, unreachable engine). Every shell call was
  *     dead, so the run settles `failed` as an infra failure whatever progress the floor made, naming the typed code.
- *   - `sandbox_dead_shell_mid_run` / `infra_dead_shell` (`INFRA-GUARD: a`, `shell-health.ts`): a worker shell died
- *     mid-run (consecutive failed retries, zero recovery), or the run ended with zero / near-zero shell success.
+ *   - `sandbox_dead_shell_mid_run` / `infra_dead_shell` (`INFRA-GUARD: a`, `shell-health.ts`): the Root's shell
+ *     or the shells run-wide died mid-run (consecutive failed retries, zero recovery; one sub-worker's dead shell in an
+ *     otherwise healthy run retires that worker alone and never reaches this classifier), or the run ended with zero / near-zero shell success.
  *     Same fail-closed infra settlement, carrying the run's shell tally.
  *   - `engine_failure`: anything else (a non-provider throw, a reconcile mismatch, or an outage after the first
  *     verdict); the seam keeps its partial-progress settlement.
