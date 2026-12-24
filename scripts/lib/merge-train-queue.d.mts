@@ -140,6 +140,16 @@ export declare function releaseClaims(
   claimed: readonly { readonly branch: string; readonly sha: string }[],
   opts?: { readonly file?: string },
 ): boolean
+/** Put back one claim only while the queue (under its flock) still names that exact claimant pid and claim time. */
+export declare function releaseOwnedClaim(
+  claim: {
+    readonly branch: string
+    readonly sha: string
+    readonly claimedBy: number
+    readonly claimedAt: string
+  },
+  opts?: { readonly file?: string },
+): 'released' | 'not_owned'
 export {
   COALESCE_WINDOW_MS,
   FEEDER_LEASE_KINDS,

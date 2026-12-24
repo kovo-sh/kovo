@@ -52,8 +52,8 @@ import {
   criticalClaimable,
   dequeueReadyBatch,
   markFailed,
-  readQueue,
   releaseClaims,
+  releaseOwnedClaim,
 } from './merge-train-queue.mjs'
 import {
   type BaseObservation,
@@ -413,29 +413,23 @@ const writeRecord = (d: RedFixForwardDeps, rec: RedFixForwardRecord) =>
 
 /**
  * Release the claim the last attempt ledgered as stranded, only while the queue still names that exact claim
- * (state, sha, claimant pid and claim time: a re-claim or settlement since is never touched). False: the release threw
- * again, so the ledger stays for the next attempt.
+ * (state, sha, claimant pid and claim time, compared under the queue flock by `releaseOwnedClaim`: a re-claim or
+ * settlement since, even one landing while this release waits for the flock, is never touched). False: the release
+ * threw again, so the ledger stays for the next attempt.
  */
 function releaseStranded(
   d: RedFixForwardDeps,
   rec: RedFixForwardRecord,
   s: StrandedClaim,
 ): boolean {
-  const e = readQueue(d.queueFile).entries.find(x => x.branch === s.branch)
-  const owned =
-    e?.state === 'in_flight' &&
-    e.sha === s.sha &&
-    e.claimedBy === s.claimedBy &&
-    e.claimedAt === s.claimedAt
-  if (owned) {
-    try {
-      releaseClaims([s], { file: d.queueFile })
-    } catch (err) {
-      d.log(
-        `RED_FIX_FORWARD_STRANDED_RELEASE_FAILED branch=${s.branch} sha=${short(s.sha)} ${errText(err)}`,
-      )
-      return false
-    }
+  let owned: boolean
+  try {
+    owned = releaseOwnedClaim(s, { file: d.queueFile }) === 'released'
+  } catch (err) {
+    d.log(
+      `RED_FIX_FORWARD_STRANDED_RELEASE_FAILED branch=${s.branch} sha=${short(s.sha)} ${errText(err)}`,
+    )
+    return false
   }
   d.log(`RED_FIX_FORWARD_STRANDED_RELEASED branch=${s.branch} sha=${short(s.sha)} owned=${owned}`)
   writeRecord(d, { ...rec, stranded: null })
