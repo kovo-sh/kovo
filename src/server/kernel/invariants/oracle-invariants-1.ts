@@ -1,4 +1,5 @@
 import { isReadOnlyGraphqlPost } from '../../protocol/graphql-document-ops.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { CRUD_MUTATION_METHODS } from '../../core/http/crud-methods.ts'
 import {
@@ -381,12 +382,14 @@ export function isReadMethod(method: string | null | undefined): boolean {
  * Read-only GraphQL `POST`: the shared protocol verdict over the whole wire request (`isReadOnlyGraphqlPost`: the codec
  * reads path + URL carriers + headers + body, AND the SL2-04 token parser holds the body). A read-only body beside a
  * conflicting URL `?query=` / `?extensions=` / `?operationName=` carrier is never a read (c60-79ae91156f). A body with
- * no single reading (`UNREAD_BODY`) never classifies.
+ * no single reading (`UNREAD_BODY`) or a step with no recorded request target (its URL carriers are unknown,
+ * c60-c0c7d377c8) never classifies.
  */
 export function isReadOnlyGraphqlRequest(step: GraphqlStepView): boolean {
   if ((step.method ?? '').toUpperCase() !== 'POST' || stepBodyJson(step) === UNREAD) return false
+  if (step.pathAndQuery === undefined) return false
   return isReadOnlyGraphqlPost({
-    path: step.pathAndQuery ?? '/',
+    path: step.pathAndQuery,
     ...(step.requestHeaders ? { headers: step.requestHeaders } : {}),
     body: stepBodyText(step),
   })
@@ -398,9 +401,25 @@ export function stepMutatesState(step: GraphqlStepView): boolean {
   return isMutatingMethod(step.method) && !isReadOnlyGraphqlRequest(step)
 }
 
+/**
+ * A read verb whose URL carries a GraphQL document the codec decodes as a non-read operation (`GET
+ * /graphql?query=mutation{...}`, a subscription): servers that execute GET mutations change state, so it is no read
+ * (c60-c0c7d377c8). The codec verdict over the recorded target + headers decides; no target means no URL carrier.
+ */
+function isUrlCarriedGraphqlWrite(step: GraphqlStepView): boolean {
+  if (step.pathAndQuery === undefined) return false
+  const decoded = decodeProtocolRequest({
+    method: (step.method ?? '').toUpperCase(),
+    path: step.pathAndQuery,
+    ...(step.requestHeaders ? { headers: step.requestHeaders } : {}),
+  })
+  return decoded.transport === 'graphql' && !decoded.isReadOperation
+}
+
 /** True when this step reads target state (an explicit read verb or a read-only GraphQL query). */
 export function stepReadsState(step: GraphqlStepView): boolean {
-  return isReadMethod(step.method) || isReadOnlyGraphqlRequest(step)
+  if (isReadMethod(step.method)) return !isUrlCarriedGraphqlWrite(step)
+  return isReadOnlyGraphqlRequest(step)
 }
 
 export const isSuccess = (status: number | null): boolean => outcomeIsOk(foldStatus(status))
