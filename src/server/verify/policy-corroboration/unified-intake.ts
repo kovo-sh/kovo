@@ -486,7 +486,13 @@ export function selectUnifiedReviewCandidates(
   const decided = input.leads.map(lead => decideLead(input, lead, draw))
   const liveEffects = decided.flatMap((d): LiveEffectRef[] =>
     d.kind === 'argued'
-      ? [{ origin: d.intake.lead.origin, operationKey: d.intake.lead.operationKey, contract: d.contract }]
+      ? [
+          {
+            origin: d.intake.lead.origin,
+            operationKey: d.intake.lead.operationKey,
+            contract: d.contract,
+          },
+        ]
       : [],
   )
   const leads = decided.map((d): ReviewIntake => {
