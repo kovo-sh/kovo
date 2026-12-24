@@ -824,6 +824,13 @@ describe('baseline-disclosure isReadOnlyDirectoryOrMetadataImpact: an unread ter
       assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, body)), true, body)
   })
 
+  test('noisy TP twin: a single-reading JSON body without a recorded json decodes once and lifts the veto', () => {
+    const body = '{"id":"org_a","name":"Org A","plan":"Q3 roadmap"}'
+    assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, body)), false)
+    const roster = '{"members":[{"id":"usr_1","email":"a@org-a.example"}]}'
+    assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, roster)), true)
+  })
+
   test('a non-JSON body keeps the absent behavior: only a read-only directory path vetoes', () => {
     assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, 'ok')), false)
     assert.equal(isReadOnlyDirectoryOrMetadataImpact(get('/api/v1/orgs/org_a/members', 'ok')), true)
