@@ -328,4 +328,45 @@ describe('PRIM-T1A event plane: host-attested entitlement audience (facade)', ()
       'entitlement_window_written',
     )
   })
+
+  /** Prove-host `[sent, done]` stamps per exchange id; `seq` follows `sent` (`precedes` reads both). */
+  const stamped = (r: CausalProofRequest, spans: Record<string, readonly [number, number]>) => {
+    assert.ok(r.family === 'stream_wire_event')
+    const ledger = r.ledger.map(x => {
+      const s = spans[x.exchangeId]
+      assert.ok(s, `unstamped ${x.exchangeId}`)
+      return { ...x, seq: s[0], sentOrder: s[0], doneOrder: s[1] }
+    })
+    ledger.sort((a, b) => a.seq - b.seq)
+    return { ...r, ledger }
+  }
+  const SEQUENTIAL = {
+    sub: [1, 2],
+    post: [3, 6],
+    ctrl: [7, 8],
+    own: [9, 10],
+    deny: [11, 12],
+  } as const
+
+  test('entitlement (clean twin): fully stamped sequential arms still confirm', () => {
+    const r = kernel.evaluateCausalProof(stamped(request(), SEQUENTIAL))
+    assert.ok(r.ok, JSON.stringify(r))
+    assert.equal(r.verdict.confirmed, true)
+  })
+
+  test('entitlement: a write concurrent with the victim write may fall in the window (veto polarity)', () => {
+    const r = stamped(request({ interveningWrite: true }), { ...SEQUENTIAL, other: [4, 5] })
+    rejected(
+      kernel.evaluateCausalProof(r),
+      'causal_boundary_uncontrolled',
+      'entitlement_window_written',
+    )
+  })
+
+  test('entitlement (clean twin): a write surely after both reads leaves the window clean', () => {
+    const r = stamped(request({ interveningWrite: true }), { ...SEQUENTIAL, other: [13, 14] })
+    const out = kernel.evaluateCausalProof(r)
+    assert.ok(out.ok, JSON.stringify(out))
+    assert.equal(out.verdict.confirmed, true)
+  })
 })

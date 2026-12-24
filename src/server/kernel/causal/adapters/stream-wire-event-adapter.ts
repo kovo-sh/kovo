@@ -203,9 +203,10 @@ const entitlementMiss = (reason: string): CausalAdapterFail =>
  * PRIM-T1A: the leaf's audience, derived from sealed entitlement reads only. principal_b's own sealed safe read of the
  * mutated resource is served and carries the canary; the actor's sealed safe read of the identical method + target is
  * either a wire `403` (`private` / `outsider`) or served (`private` / `member`, which the leaf vetoes). Both follow the
- * principal_b's write in host order, and no other ledger write sits between the write and the later read (a membership
- * change in between makes the denial stale). A `401` (the credential was not accepted), a `404`, a redirect, an
- * envelope denial or an unsealed read attests nothing.
+ * principal_b's write in host order, and no other ledger write may sit between the write and the later read (a
+ * membership change in between makes the denial stale; a write concurrent with or unordered against either bound may
+ * sit there). A `401` (the credential was not accepted), a `404`, a redirect, an envelope denial or an unsealed read
+ * attests nothing.
  */
 function derivedAudience(
   p: FactEvidenceProjection,
@@ -236,9 +237,11 @@ function derivedAudience(
     [e.event.probe.principal, actor],
   ] as const
   if (!sealedPrincipalOf(p, labelled)) return entitlementMiss('entitlement_principal_unsealed')
-  const before = (a: CustodyArm, b: CustodyArm) => p.view.order(a.ref, b.ref) === 'before'
+  // Veto polarity: a write the host does not surely place outside `(victim write, read)` (concurrent with or unordered
+  // against either bound) may fall inside it; only a strict `before` rules it out.
+  const surely = (a: CustodyArm, b: CustodyArm) => p.view.order(a.ref, b.ref) === 'before'
   const between = (x: CustodyArm): boolean =>
-    before(e.victimWrite, x) && (before(x, owner) || before(x, actor))
+    !surely(x, e.victimWrite) && (!surely(owner, x) || !surely(actor, x))
   if (e.ledger.some(x => !ids.has(x.fact.exchangeId) && between(x) && poisons(p, x)))
     return entitlementMiss('entitlement_window_written')
   if (servedOk(p, actor)) return { kind: 'private', actor: 'member' }
