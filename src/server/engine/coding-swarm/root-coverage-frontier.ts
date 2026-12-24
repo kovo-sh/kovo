@@ -1,7 +1,6 @@
 /**
  * The coding-swarm engine's coverage facts (extracted from `coordinator-engine.ts`): the host earned-completion
- * ledger's open tier-0 frontier and inspected / seeded source modules the Root reads per turn, plus the unattempted
- * `$0` sink-hypothesis count the host summary reads once at stop.
+ * ledger's open tier-0 frontier and inspected / seeded source modules the Root reads per turn.
  */
 import type {
   CoverageObligation,
@@ -26,8 +25,6 @@ export type CoverageFacts = Pick<
   RootOrchestrationHost,
   'openFrontier' | 'sourceModulesProgress'
 > & {
-  /** Unattempted `$0` sink-hypothesis obligations: a host-summary terminal fact only (never a Root fact). */
-  unprobedSinkLeadCount(): number
   /** Tracked source directories with no inspected module, sorted (the `route-coverage.json` `untouchedDirs`). */
   untouchedDirs(): readonly string[]
 }
@@ -36,14 +33,13 @@ export type CoverageFacts = Pick<
 export const UNTRACKED_COVERAGE_FACTS: CoverageFacts = {
   openFrontier: () => ({ tier0Open: [] }),
   sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-  unprobedSinkLeadCount: () => 0,
   untouchedDirs: () => [],
 }
 
 /**
  * The run's coverage facts from the host's earned-completion ledger (`getCoverageSummary`): the open tier-0 frontier
  * (frontier order) and inspected / seeded source modules — read per turn by the Root and once at stop for the host
- * summary (with the unattempted `$0` sink-hypothesis count). `null` when the summary carries no source-module progress.
+ * summary. `null` when the summary carries no source-module progress.
  */
 export function coverageFactsOf(srt: MinimalSwarmRuntime): CoverageFacts | null {
   const read = srt.getCoverageSummary.bind(srt)
@@ -61,8 +57,6 @@ export function coverageFactsOf(srt: MinimalSwarmRuntime): CoverageFacts | null 
     })
   return {
     openFrontier: () => ({ tier0Open: pending().filter(o => o.tier === 0) }),
-    unprobedSinkLeadCount: () =>
-      pending().filter(o => o.kind === 'sink_hypothesis' && o.attempts === 0).length,
     untouchedDirs: () => full().sourceModules.untouchedDirs,
     sourceModulesProgress: () => {
       const { inspected, total, dirsTouched, dirsTotal } = full().sourceModules

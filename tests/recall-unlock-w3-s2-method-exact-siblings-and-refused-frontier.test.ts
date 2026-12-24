@@ -116,6 +116,5 @@ describe('(b) refused writes are Tier-0 open obligations', () => {
     assert.deepEqual(open(), [])
     recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/9', FORKABLE)
     assert.deepEqual(open(), [], 'an op an isolated round already sent is never reopened')
-    assert.equal(facts.unprobedSinkLeadCount(), 0)
   })
 })

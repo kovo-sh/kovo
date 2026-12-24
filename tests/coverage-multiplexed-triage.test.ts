@@ -1,8 +1,8 @@
 /**
  * R13 hop-3 Rung-1 guard (<5s): multiplexed RPC wire templates reach the host coverage ledger and the parallel
  * claim wave.
- *   (a) `seedFromProjection` seeds every multiplexed (`#next-action:` / `#gql:` / `#trpc:`) projected wire template, so
- *       those families have open obligations (advisory declared-spec routes are never seeded);
+ *   (a) `seedFromProjection` seeds every projected wire template, REST and multiplexed (`#next-action:` / `#gql:` /
+ *       `#trpc:`), so those families have open obligations (advisory declared-spec routes are never seeded);
  *   (b) concrete ids (25-char CUIDs, ULIDs) collapse through the canonical route normalizer into one family, and the
  *       route-IR static Server Action symbol (`#action:<export>`) is a `next-action` operation, not a REST page POST.
  */
@@ -98,9 +98,10 @@ describe('multiplexed wire templates seed the host coverage ledger', () => {
 
   test('every multiplexed family has open obligations classified under its RPC protocol', () => {
     const { binding, counters } = seededBinding()
-    assert.equal(counters['coverage.seeded.wire_templates'], 3, 'REST templates are not re-seeded')
+    assert.equal(counters['coverage.seeded.wire_templates'], TEMPLATES.length)
     const { pending } = binding.port.frontier()
     const open = (family: string) => pending.filter(o => familyOf(o) === family).length
+    assert.ok(open('/api/v1/a') > 0, 'captured REST operation is open')
     assert.ok(open(ACTION_FAMILY) > 0, 'CUID-keyed Server Action family is open')
     assert.ok(open('/graphql#graphql') > 0)
     assert.ok(open('/api/trpc/team.delete') > 0)
