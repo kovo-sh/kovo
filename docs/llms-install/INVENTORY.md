@@ -31,7 +31,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - GR-05 [core] A `remediation[].command` is exact: run it as written. «it is an exact `kovo …` command. Run it as written»
 - GR-06 [core] A line the user runs in their own terminal: relay it, never run it. «relay this in full, never run it yourself»
 - GR-07 [core] Never put secrets on argv; never ask the user to paste a key into the chat. «Never put secrets on argv, and never ask the user to paste a key»
-- GR-08 [core] Every setup call returns quickly; Kovo never blocks waiting for the user. «Every `kovo setup --json` call returns quickly» «Kovo never blocks waiting for the user»
+- GR-08 [core] Which setup calls return within seconds and which wait; Kovo never blocks waiting for the user. «returns within a few seconds» «waits up to about 25 seconds for it» «Kovo never blocks waiting for the user»
 - GR-09 [core] One setup at a time; after losing one, check status first. «Only one `kovo setup` runs at a time» «run `kovo status --json` before starting another»
 - GR-10 [core] Only test apps the user owns or may test. «Only test apps the user owns or is authorized to test.»
 - GR-11 [core] Never run the app's code on the host. «Never run the app's code on the host yourself.»
@@ -93,7 +93,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-24 [cli:openrouter-signin.mjs] The waiting message repeats the link. «Waiting for the OpenRouter sign-in. Sign in and approve Kovo: »
 - S2-25 [cli:openrouter-auth.mjs] OpenRouter rejected the key: sign in again or use another key. «OpenRouter rejected that key; sign in again or paste a different key.»
 - S2-26 [ref:troubleshooting] A user's own key goes in through stdin. «`kovo setup --json --key-stdin` reads it from stdin»
-- S2-27 [core] Low credit: setup continues; tell the user the warning and its link. «`model_credit_low`» «only a scan needs credit»
+- S2-27 [core] Low credit: the warning comes right after the key step; setup continues; tell the user the warning and its link. «It comes right after the key step» «`model_credit_low`» «only a scan needs credit»
 - S2-42 [core] The text lives in `data.message`; the envelope has no top-level `message`. «`data.message` carries the situational steps» «the envelope has no top-level `message`»
 - S2-28 [cli:openrouter-auth.mjs] Per-cause fixes for low credit. «Add credit on OpenRouter at » «or run kovo setup --json --model-key and choose a higher limit when you approve Kovo.»
 - S2-29 [ref:troubleshooting] Kovo re-checks credit and clears the warning. «clears the warning once the key can pay»

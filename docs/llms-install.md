@@ -31,8 +31,10 @@ a raw URL to fetch at that moment.
 - When `remediation[].command` is set, it is an exact `kovo …` command. Run it as written, except a line Kovo says the
   user runs in their own terminal (a hidden key or secret prompt): relay this in full, never run it yourself.
 - Never put secrets on argv, and never ask the user to paste a key, password or token into the chat.
-- Every `kovo setup --json` call returns quickly; Kovo never blocks waiting for the user, so call it again whenever it
-  asks you to check back. Only one `kovo setup` runs at a time: if you lost one (for example your tool call was
+- Kovo never blocks waiting for the user, so call `kovo setup --json` again whenever it asks you to check back. A call
+  that checks on work already running, or on a finished setup, returns within a few seconds. A call that starts long
+  work (preparing the sandbox, starting Kovo, booting the lab) waits up to about 25 seconds for it, and the first check
+  of Kovo and the lab after a restart or an update can take as long. Only one `kovo setup` runs at a time: if you lost one (for example your tool call was
   killed), run `kovo status --json` before starting another.
 - Only test apps the user owns or is authorized to test. Never run the app's code on the host yourself.
 
@@ -119,8 +121,9 @@ case not listed here.
   `data.message` and `remediation[0].command` in full. Never run `--key-prompt` yourself, never ask the user to paste
   the key into the chat, and never pipe a key the user pasted. Details: "Setting up on a remote machine (SSH)" in
   https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/troubleshooting.md.
-- **Low credit (`model_credit_low` warning).** Setup goes on; only a scan needs credit. Tell the user the warning text
-  and its link (`data.modelCredit.url`).
+- **Low credit (a `model_credit_low` or `model_credit_below_cap` warning).** It comes right after the key step, in the
+  first envelope once the key is saved, and stays in later ones. Tell the user its text and link then, once; do not
+  wait for the end of setup. Setup goes on; only a scan needs credit.
 - **The user wants to add the key later.** Run `kovo setup --json --skip-model-key`.
 - **Setup is already running** (`data.setupRun.kind` is `already_running`). Do not start another: poll
   `kovo status --json` until it is no longer running, then continue with `kovo setup --json`.

@@ -47,7 +47,7 @@ import {
 import { askApp, assertSameApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
 import { acquireSetupLock, activeSetupRun } from './setup-lock.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
-import { readyCreditWarnings, readyReader, readyReport } from './setup-ready.mjs'
+import { readyReader, readyReport } from './setup-ready.mjs'
 import { chooseLinuxRuntime, runtimeChoiceDeps, runtimeFlag, withNote } from './setup-runtime.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -89,9 +89,11 @@ import {
   labData,
   labBootFixes,
   labOutcome,
+  labRecorded,
   liveLabBoot,
   pollLabTask,
   pollTask,
+  probeLab,
   progressText,
   rebootLab,
   reviveLab,
@@ -269,7 +271,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     const lock = acquireSetupLock(home, ctx.now())
     if (lock.kind === 'busy') {
       const { pid, step, startedAt } = lock.owner
-      return emit(
+      return withCreditWarning(emit, home, () => ctx.now())(
         'needs_human',
         `Kovo setup is already running (step: ${step ?? 'starting'}). Wait a few seconds, then check progress.`,
         { setupRun: { kind: 'already_running', pid, step, startedAt } },
@@ -370,12 +372,12 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home } }
   // A revival that runs a step's job shows that step, like the step machine below does.
   const announce = step => show(step, true)
-  const live = await reviveStack(local, home, state, deps, deadline, announce)
-  if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
-  state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
   // The window shows a lab failure but leaves it for the agent, which must read it before another boot starts.
   const reader = surface === 'resume_window' ? 'window' : 'agent'
-  const lab = await reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce, reader)
+  const live = await reviveStack(local, home, state, deps, deadline, announce, reader)
+  if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
+  state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
+  const lab = live.lab === 'proven' ? live : await reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce, reader)
   if (lab.kind !== 'live') return emitLabRevival(emit, state, lab)
   const finishSkipped = flags['model-key'] || flags['key-stdin']
   // A skipped key, or a saved one without credit (a new sign-in can pick a higher per-key limit).
@@ -422,7 +424,8 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
       case 'runtime': {
         // A background job on Windows (UAC dialog, WSL install) and Linux (VM download and first boot), so no call
         // blocks for minutes.
-        const job = ctx.platform === 'win32' || ctx.platform === 'linux' ? await installRuntimeJob(local, home, deps, deadline) : null
+        const inJob = ctx.platform === 'win32' || ctx.platform === 'linux'
+        const job = inJob ? await installRuntimeJob(local, home, deps, deadline, reader) : null
         if (job?.kind === 'running') return emitRunning(emit, state, step, job.poll)
         const result = job ? job.result : await runtime.install()
         outcome = runtimeOutcome(result)
@@ -442,7 +445,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
       }
       case 'start': {
         // Starting Kovo can take minutes: it runs in a background job and this call reports progress.
-        const started = startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline))
+        const started = startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, reader))
         if (started.kind !== 'live') return emitStart(emit, state, step, started)
         outcome = completed({ url: localConnection(local, home).origin })
         break
@@ -548,7 +551,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   return emit('ok', `${report.message}${commit}`, { ...statusData(state), dashboardUrl, ...report.data }, [
     ...report.fixes,
     ...skippedFixes(state),
-  ], readyCreditWarnings(state))
+  ])
 }
 
 /** A lab revival that did not end live. @param {Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'live' | 'unrecorded' }>} lab */
@@ -568,15 +571,13 @@ function emitLabRevival(emit, state, lab) {
 
 /** True when setup booted a lab that no longer answers from Kovo's network, or that Kovo has no record of. */
 async function labIsDown(ctx, home, state, deps) {
-  if (!isPassed(state.steps.lab_boot) || !state.app || state.app.kind === 'url') return false
-  const deadline = ctx.now() + JOB_WAIT_MS
-  return (await deps.labLive(ctx, deps.labEngine(ctx, home), home, state.app.path, deadline)).kind !== 'live'
+  return (await probeLab(ctx, home, state.app.path, deps, ctx.now() + JOB_WAIT_MS)).kind !== 'live'
 }
 
 /**
  * Restore a booted lab that went down; boot it again (reusing setup's project) when Kovo has no record of it. A poll
  * of a reboot under way keeps its task and source: the repo is copied (into the WSL distro) only when a boot starts.
- * @param {import('./setup-jobs.mjs').LabJobReader} reader
+ * @param {import('./setup-jobs.mjs').JobReader} reader
  * @returns {Promise<Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'unrecorded' }>>}
  */
 async function reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce, reader) {
@@ -666,8 +667,11 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
       ])
     }
     if (isPassed(state.steps.start) && !state.restartPending) {
-      const health = await deps.checkHealth(ctx, localConnection(ctx, home))
-      const labDown = health.ok && (await labIsDown(ctx, home, state, deps))
+      const [health, labSettled] = await Promise.all([
+        deps.checkHealth(ctx, localConnection(ctx, home)),
+        labRecorded(state) ? deps.liveProof.holds(ctx, home, state.app.path) : true,
+      ])
+      const labDown = health.ok && !labSettled && (await labIsDown(ctx, home, state, deps))
       if (labDown) {
         const command = STEP_COMMAND_RESUME
         return emit(

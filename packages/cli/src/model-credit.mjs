@@ -4,7 +4,10 @@
 // continues to the app and lab boot, and every envelope carries a `model_credit_low` warning. Later
 // `kovo setup --json`, `kovo status --json` and `kovo scan` runs re-check through the server's `testModel` function
 // against the stored profile (the CLI never holds the key again); once a check passes the warning is cleared.
+// A key with some credit, but less than the first scan's default cap, is not low: the same envelopes carry a
+// `model_credit_below_cap` warning instead, from the key step on.
 import { redactText } from './fix-prompt.mjs'
+import { BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET } from './live-target.mjs'
 import { lowCreditNotice, OPENROUTER_CREDITS_URL, OPENROUTER_DEFAULT_PROFILE } from './openrouter-auth.mjs'
 import { rpcCall } from './rpc.mjs'
 import { localConnection } from './setup-recovery.mjs'
@@ -60,14 +63,16 @@ export async function recheckModelCredit(ctx, home, state, testModel) {
 /**
  * Every setup/status envelope names an open low-credit warning (read from disk at emit time, so a warning recorded
  * or cleared earlier in the same call is current) as a warning plus `data.modelCredit` (cause, amount, fix URL); a
- * terminal prints the warning under the message.
+ * terminal prints the warning under the message. Credit that is not low but below the first (lab) scan's default cap is
+ * named the same way, so the user hears it right after the key is saved and not only when setup is complete.
  * @param {(status: string, message: string, data?: object, fixes?: object[], warnings?: object[]) => number} emit
  * @param {string} home @param {() => number} now
  */
 export function withCreditWarning(emit, home, now) {
   return (status, message, data = {}, fixes = [], warnings = []) => {
-    const low = creditWarning(loadSetupState(home, now()))
-    if (low === null) return emit(status, message, data, fixes, warnings)
+    const state = loadSetupState(home, now())
+    const low = creditWarning(state)
+    if (low === null) return emit(status, message, data, fixes, [...warnings, ...firstScanWarnings(state)])
     const notice = lowCreditNotice(low)
     const text = `${notice.reason} ${notice.action}`
     // The sentence is said once, as the warning (a terminal prints warnings under the message).
@@ -115,9 +120,15 @@ export function creditBelowCap(state, capUsd, lowerCommand) {
   // `--budget-usd` takes at least 0.1: whole cents at or below the balance.
   const lower = Math.max(0.1, Math.floor(balanceUsd * 100) / 100).toFixed(2)
   const message =
-    `Your OpenRouter balance ($${balanceUsd.toFixed(2)}) is below this scan's cap ($${capUsd.toFixed(2)}); the scan ` +
+    `Your OpenRouter balance ($${balanceUsd.toFixed(2)}) is below the scan's cap ($${capUsd.toFixed(2)}); the scan ` +
     `stops when credit runs out. Add credit at ${OPENROUTER_CREDITS_URL} or lower the cap with \`${lowerCommand(lower)}\`.`
   return { kind: 'below_cap', balanceUsd, capUsd, warning: { code: 'model_credit_below_cap', message } }
+}
+
+/** The below-cap warning for the first (lab) scan's default cap, if any. @param {SetupState} state */
+function firstScanWarnings(state) {
+  const credit = creditBelowCap(state, BUDGET_PRESETS[LAB_DEFAULT_BUDGET_PRESET], usd => `kovo scan --budget-usd ${usd}`)
+  return credit.kind === 'below_cap' ? [credit.warning] : []
 }
 
 /**
