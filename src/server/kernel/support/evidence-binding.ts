@@ -483,8 +483,10 @@ const withoutHeaders = (h: HeaderPlane, skip: (lowerName: string) => boolean): H
  * repeated `Accept` never binds; any other repeated name is {@link nonCredHeadersMatch}'s raw-identical rule).
  */
 const negotiationBinds = (a: HeaderPlane, b: HeaderPlane): boolean =>
-  negotiationPlanesBind(negotiationLinesOf(a.requestHeaders), negotiationLinesOf(b.requestHeaders))
-    .ok
+  negotiationPlanesBind(
+    negotiationLinesOf(Object.entries(a.requestHeaders)),
+    negotiationLinesOf(Object.entries(b.requestHeaders)),
+  ).ok
 
 /**
  * COUNCIL-ARM-IDENTITY W1-KERNEL (no control selector drop): a denied / CSRF-valid control carries every non-credential

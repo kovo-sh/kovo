@@ -191,18 +191,26 @@ describe('negotiationPlanesBind: observed planes only (QA c60-31457d59f2)', () =
   })
 
   it('omitted Accept beside an explicit */* never binds; the same omission binds', () => {
-    const omitted = negotiationLinesOf({})
-    assert.deepEqual(negotiationPlanesBind(omitted, negotiationLinesOf({ Accept: '*/*' })), {
-      ok: false,
-      reason: 'negotiation_differs',
-    })
-    assert.deepEqual(negotiationPlanesBind(omitted, negotiationLinesOf({ 'x-org-id': 'a' })), {
-      ok: true,
-    })
+    const omitted = negotiationLinesOf(Object.entries({}))
+    assert.deepEqual(
+      negotiationPlanesBind(omitted, negotiationLinesOf(Object.entries({ Accept: '*/*' }))),
+      {
+        ok: false,
+        reason: 'negotiation_differs',
+      },
+    )
+    assert.deepEqual(
+      negotiationPlanesBind(omitted, negotiationLinesOf(Object.entries({ 'x-org-id': 'a' }))),
+      {
+        ok: true,
+      },
+    )
     assert.deepEqual(
       negotiationPlanesBind(
-        negotiationLinesOf({ Accept: 'application/json', accept: 'application/json' }),
-        negotiationLinesOf({ accept: 'application/json' }),
+        negotiationLinesOf(
+          Object.entries({ Accept: 'application/json', accept: 'application/json' }),
+        ),
+        negotiationLinesOf(Object.entries({ accept: 'application/json' })),
       ),
       { ok: false, reason: 'duplicate_header_key' },
     )

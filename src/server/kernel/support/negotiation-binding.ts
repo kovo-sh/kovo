@@ -41,18 +41,16 @@ export const isProactiveNegotiationHeader = (lower: string): boolean =>
   lower === 'accept' || lower === 'accept-language'
 
 /**
- * An arm's recorded request header record as the negotiation lines {@link negotiationPlanesBind} reads: every raw
- * proactive negotiation line in wire order (a case-variant repeat kept, so it still never binds); `undefined` when the
- * host recorded no header plane (`null` / `undefined`: `negotiation_unobserved`). Other repeated names are the caller's
- * own raw header-plane binding.
+ * An arm's recorded raw request header lines narrowed to the negotiation lines {@link negotiationPlanesBind} reads:
+ * every raw proactive negotiation line in wire order (a case-variant repeat kept, so it still never binds); `undefined`
+ * when the host recorded no header plane (`null` / `undefined`: `negotiation_unobserved`). Other repeated names are the
+ * caller's own raw header-plane binding.
  */
 export function negotiationLinesOf(
-  headers: Readonly<Record<string, string>> | null | undefined,
+  lines: readonly WireHeaderLine[] | null | undefined,
 ): NegotiationArm {
-  if (headers === null || headers === undefined) return undefined
-  return Object.entries(headers).filter(([k]) =>
-    isProactiveNegotiationHeader(k.trim().toLowerCase()),
-  )
+  if (lines === null || lines === undefined) return undefined
+  return lines.filter(([k]) => isProactiveNegotiationHeader(k.trim().toLowerCase()))
 }
 
 /** The arm's trimmed proactive negotiation values by lowercase name; `null` when any header name repeats. */

@@ -80,8 +80,8 @@ export function sameRequestPlane(a: Ex, af: FactExchange, b: Ex, bf: FactExchang
     normStr(af.origin) === normStr(bf.origin) &&
     rawHdr(a, 'host') === rawHdr(b, 'host') &&
     negotiationPlanesBind(
-      negotiationLinesOf(a.requestHeaders),
-      negotiationLinesOf(b.requestHeaders),
+      negotiationLinesOf(a.requestHeaders && Object.entries(a.requestHeaders)),
+      negotiationLinesOf(b.requestHeaders && Object.entries(b.requestHeaders)),
     ).ok &&
     armIdentitiesAdmit(a.armIdentity, b.armIdentity, 'same_principal') &&
     !hasQueryConflict(a) &&
