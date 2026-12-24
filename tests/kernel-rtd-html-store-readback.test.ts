@@ -199,7 +199,8 @@ describe('markerReading: the native JSON is the sealed sole reading (R3-05 r305-
     assert.equal(markerReadbackOutcome(b, a, 'title', MARKER), 'observed')
     // The first copy keeps the old value; the last-wins fold alone would show the marker as committed.
     const dup = json(`{"title":"old","title":"${MARKER}"}`)
-    assert.equal(dup.x.responseJson !== undefined, true, 'the builder folds the body last-wins')
+    // c60-2ad13e4832: the builder reads the body through the sealed `readBodyJson`: a repeated key holds no reading.
+    assert.equal(dup.x.responseJson, undefined, 'the builder never folds a repeated key last-wins')
     const d = markerReading(dup.v, dup.x)
     assert.deepEqual(d, { kind: 'unbound' })
     assert.equal(markerReadbackOutcome(b, d, 'title', MARKER), 'markup_unbound')

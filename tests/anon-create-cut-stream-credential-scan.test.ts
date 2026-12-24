@@ -73,7 +73,10 @@ const control = (): Ex => owner('ex-ctl', 201, '{"id":"n_501"}', { requestBody: 
 const probe = (requestBody = '{"text":"hi"}'): Ex =>
   anon('ex-prb', 201, '{"id":"n_502"}', { requestBody })
 const guard = (): Ex[] => [
-  anon('ex-guard', 401, '{"error":"Unauthorized"}', { pathAndQuery: SIBLING, requestBody: '{"t":"d"}' }),
+  anon('ex-guard', 401, '{"error":"Unauthorized"}', {
+    pathAndQuery: SIBLING,
+    requestBody: '{"t":"d"}',
+  }),
   owner('ex-guard-authed', 201, '{"ok":true}', { pathAndQuery: SIBLING, requestBody: '{"t":"d"}' }),
 ]
 
@@ -102,7 +105,11 @@ const UNSEEN = /a transcript response is unread or past the JSON walk ceiling/
 
 describe('recall-8454b2a948: a cut stream whose lead rules out JSON is no unseen credential carrier', () => {
   test('TP: a cut SSE stream (field or comment lead) recorded after the probe no longer vetoes the anonymous create', () => {
-    for (const body of [SSE, ': keep-alive\n\nid: 7\ndata: {"id":"n_5', '\n retry: 1000\ndata: x']) {
+    for (const body of [
+      SSE,
+      ': keep-alive\n\nid: 7\ndata: {"id":"n_5',
+      '\n retry: 1000\ndata: x',
+    ]) {
       const v = verdict([control(), probe(), cutRead(body), ...guard()])
       assert.equal(v.confirmed, true, `${JSON.stringify(body)}: ${v.reason}`)
     }

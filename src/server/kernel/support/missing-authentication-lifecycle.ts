@@ -76,15 +76,12 @@ const isAsciiIdentChar = (c: string, first: boolean): boolean =>
   (!first && c >= '0' && c <= '9')
 
 /**
- * recall-8454b2a948: a response body (no recorded `json`) whose visible lead already rules out every JSON reading of
- * any completion: past lead whitespace, a `:` or an ASCII identifier immediately followed by `:` (an SSE field or
- * comment line). No JSON document, XSSI guard, JSONP callee path, guard keyword or repeated-key scan opens that way
- * (`json-leaves.ts` lead grammar), so its uncut twin reads `absent` and contributes no credential leaves: a broker cut
- * past that lead hides nothing this scan would read. Any undecided lead (empty, a comment, a cut identifier) is not.
+ * recall-8454b2a948: a body lead that rules out every JSON reading of any completion: past lead whitespace, a `:` or
+ * an ASCII identifier immediately followed by `:` (an SSE field or comment line). No JSON document, XSSI guard, JSONP
+ * callee path, guard keyword or repeated-key scan opens that way (`json-leaves.ts` lead grammar). Any undecided lead
+ * (empty, a comment, a cut identifier) is not.
  */
-function leadRulesOutJson(step: ImpactStep): boolean {
-  const body = step.json === undefined ? step.body : undefined
-  if (typeof body !== 'string') return false
+function leadRulesOutJson(body: string): boolean {
   let i = 0
   while (i < body.length && body[i]!.trim() === '') i += 1
   const start = i
@@ -108,6 +105,15 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
     const reading = responseJson(step)
     return reading.kind === 'parsed' ? reading.value : undefined
   }
+  /**
+   * recall-8454b2a948: an unseen (broker-cut) response that holds no credential leaves: with the cut mark set aside its
+   * reading is `absent` (no recorded JSON, no JSON-shaped prefix) and its lead rules out JSON for any tail
+   * (`leadRulesOutJson`), so its uncut twin reads `absent` too: the cut hides nothing this scan would read.
+   */
+  const cutNonJson = (step: ImpactStep): boolean =>
+    typeof step.body === 'string' &&
+    leadRulesOutJson(step.body) &&
+    responseJson({ ...step, responseHeaders: null }).kind === 'absent'
   /** An unseen response: no single host reading (`unread`), or a reading past the JSON walk ceiling. */
   const unseenResponse = (step: ImpactStep): boolean =>
     responseJson(step).kind === 'unread' || jsonLeaves(parsedJson(step)) === null
@@ -116,11 +122,11 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
    * its reading, else (unseen) every literal scalar spelling of its whole raw text (`literalWireValues`), else `null`:
    * a cut or escaped unseen body may hide a credential (fail closed). A literal unseen body no probe value echoes (an
    * unrelated script or stream) no longer vetoes the whole anonymous attempt. recall-8454b2a948: an unseen body whose
-   * lead rules out JSON (`leadRulesOutJson`: a cut event stream) holds none, exactly as its uncut `absent` twin.
+   * lead rules out JSON (`cutNonJson`: a cut event stream) holds none, exactly as its uncut `absent` twin.
    */
   const responseSecrets = (step: ImpactStep): readonly string[] | null =>
     unseenResponse(step)
-      ? leadRulesOutJson(step)
+      ? cutNonJson(step)
         ? []
         : ports.literalValues(step)
       : (jsonLeaves(parsedJson(step)) ?? []).flatMap(([, k, v]) =>
