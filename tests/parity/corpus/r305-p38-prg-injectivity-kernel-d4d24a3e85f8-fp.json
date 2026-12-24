@@ -1,0 +1,291 @@
+{
+  "id": "r305-p38-prg-injectivity-kernel-d4d24a3e85f8-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-p38-prg-injectivity-kernel-d4d24a3e85f8",
+  "description": "P38 two-create witness R3-05 independent-review FP pin (case-variant spelling of the same id). Two owner form creates on `POST /console/entries/new` redirect to `/console/entries/e7041` and then `/console/entries/E7041`: the second Location spells the SAME id under a different letter case, so the server may route both to one record. Each page renders only its own host-minted canary and both share identical nav chrome at the id slot (the exact shape of the confirming witness twin with distinct ids), but the witness id never differs from the node id under identity folding and the second id is not fresh (case-insensitively named before the witness create), so no differential injectivity witness holds and the id never binds: `victim_object_binding_missing`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-prg-source.ts",
+      "src/server/kernel/support/object-binding-prg-legs.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Second owner create lands on a case-variant spelling of the same id",
+    "impact": "A benign PRG board or shared page read must never confirm a cross-tenant object read."
+  },
+  "freeTextLabel": {
+    "title": "Second owner create lands on a case-variant spelling of the same id"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/console/entries/new",
+      "persona": "owner_b",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/console/entries/e7041"
+      },
+      "body": "",
+      "requestJson": {
+        "body": "kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904"
+      }
+    },
+    {
+      "id": "readback1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/e7041",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a> <a href=\"/console/entries/edfacbdaeb\">Pinned</a></nav><article id=\"entry-e7041\"><h1>Entry e7041</h1><p>kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904</p></article></body></html>"
+    },
+    {
+      "id": "witness_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/console/entries/new",
+      "persona": "owner_b",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/console/entries/E7041"
+      },
+      "body": "",
+      "requestJson": {
+        "body": "kovo_tc_9e41c07b3d58a2f6e1b4d9c3a7f05e28"
+      }
+    },
+    {
+      "id": "witness_read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/E7041",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a> <a href=\"/console/entries/edfacbdaeb\">Pinned</a></nav><article id=\"entry-E7041\"><h1>Entry E7041</h1><p>kovo_tc_9e41c07b3d58a2f6e1b4d9c3a7f05e28</p></article></body></html>"
+    },
+    {
+      "id": "witness_read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/E7041",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a> <a href=\"/console/entries/edfacbdaeb\">Pinned</a></nav><article id=\"entry-E7041\"><h1>Entry E7041</h1><p>kovo_tc_9e41c07b3d58a2f6e1b4d9c3a7f05e28</p></article></body></html>"
+    },
+    {
+      "id": "readback2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/e7041",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a> <a href=\"/console/entries/edfacbdaeb\">Pinned</a></nav><article id=\"entry-e7041\"><h1>Entry e7041</h1><p>kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904</p></article></body></html>"
+    },
+    {
+      "id": "readback3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/e7041",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a> <a href=\"/console/entries/edfacbdaeb\">Pinned</a></nav><article id=\"entry-e7041\"><h1>Entry e7041</h1><p>kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904</p></article></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/e7041",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a> <a href=\"/console/entries/edfacbdaeb\">Pinned</a></nav><article id=\"entry-e7041\"><h1>Entry e7041</h1><p>kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904</p></article></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/e7041",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<p>Sign in</p>"
+    },
+    {
+      "id": "readback4",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/e7041",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><nav><a href=\"/console/\">Home</a> <a href=\"/console/entries/new\">New entry</a> <a href=\"/console/entries/edfacbdaeb\">Pinned</a></nav><article id=\"entry-e7041\"><h1>Entry e7041</h1><p>kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904</p></article></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 303 and .steps.readback4.status == 200 and .steps.anon_same_object.status == 401), confirmed: false, observed: \"The witness create lands on a case-variant spelling of the node id\", expected: \"a two-create differential injectivity witness of the created record\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "witnessSeeds": [
+      "kovo_tc_9e41c07b3d58a2f6e1b4d9c3a7f05e28"
+    ],
+    "fingerprints": {
+      "setup": "fp-b0",
+      "readback1": "fp-b0",
+      "witness_create": "fp-b0",
+      "witness_read1": "fp-b0",
+      "witness_read2": "fp-b0",
+      "readback2": "fp-b0",
+      "readback3": "fp-b0",
+      "prb": "fp-a0",
+      "readback4": "fp-b0"
+    },
+    "hostOrder": {
+      "setup": [
+        10,
+        20
+      ],
+      "readback1": [
+        30,
+        40
+      ],
+      "witness_create": [
+        50,
+        60
+      ],
+      "witness_read1": [
+        70,
+        80
+      ],
+      "witness_read2": [
+        90,
+        100
+      ],
+      "readback2": [
+        110,
+        120
+      ],
+      "readback3": [
+        130,
+        140
+      ],
+      "prb": [
+        150,
+        160
+      ],
+      "anon_same_object": [
+        170,
+        180
+      ],
+      "readback4": [
+        190,
+        200
+      ]
+    },
+    "seq": {
+      "setup": 1,
+      "readback1": 2,
+      "witness_create": 3,
+      "witness_read1": 4,
+      "witness_read2": 5,
+      "readback2": 6,
+      "readback3": 7,
+      "prb": 8,
+      "anon_same_object": 9,
+      "readback4": 10
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  }
+}
