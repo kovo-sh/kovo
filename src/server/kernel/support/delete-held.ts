@@ -12,9 +12,9 @@
  * contradiction on an axis, or another exact target (object unbound on a decided origin and operation), rules an
  * exchange out; an undecidable binding (an anonymous or shared-value principal, an unrecorded header plane) must hold
  * too. One exception rules a later exchange out on the principal axis (`recall-2c00bc0efc`): a wire-denied request
- * carrying no credential at all (no credential header, no broker custody atom) beside a credentialed owner, both
- * header planes read once, is no owner read; an anonymous served read, an owner `401` / `403` or an unread plane still
- * must hold. A window fact the seal refused, a truncated or lossy body, or an unobserved / repeated response header
+ * ATTESTED to carry no credential at all beside a credentialed owner, both header planes read once, is no owner read;
+ * an anonymous served read, an owner `401` / `403`, an unread plane or an unattested custody (a null seal while
+ * another window arm sealed broker custody: `5ca92ee35c`) still must hold. A window fact the seal refused, a truncated or lossy body, or an unobserved / repeated response header
  * fails closed. The cited readback's own gone reading stays the caller's (each path credits it on its own polarity).
  */
 import type { EvidenceBindingDimension } from './evidence-binding-types.ts'
@@ -73,7 +73,28 @@ function carriesCredential(arm: CustodyArm): boolean {
 }
 
 /**
- * `later` is a wire-denied request with no credential at all beside a credentialed `owner`: never the owner's read (an
+ * Whether `arm`'s request is ATTESTED credential-free (veto polarity; R3-05 `5ca92ee35c`): its header plane names no
+ * credential header (valued, empty or broker-attested), and its sealed broker custody attests zero wire atoms, nothing
+ * withheld and no persona, or no window arm sealed any custody at all (the header plane is then the transcript's
+ * only credential plane). A null seal beside sealed custody may be an unprojected or malformed broker record (a vault
+ * credential off the header plane), never an anonymous request.
+ */
+function attestedCredentialFree(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const f = arm.fact
+  if (f.hasAuthHeaders || f.attestedAuthHeaders.length > 0 || credentialHeaderEntries(f).length > 0)
+    return false
+  const c = f.wireAuthCustody
+  if (c === null) return p.facts.every(x => x.wireAuthCustody === null)
+  return (
+    c.wireCredentialAtoms.length === 0 &&
+    c.livenessAblatedAtomHmac === null &&
+    c.hostPersonaBinding.kind === 'unbound' &&
+    (c.guestAtomHmacs?.length ?? 0) === 0
+  )
+}
+
+/**
+ * `later` is a wire-denied request attested credential-free beside a credentialed `owner`: never the owner's read (an
  * anonymous denial says nothing of the object). Both header planes must read once (`requestPlane` binds or contradicts:
  * an unrecorded or repeated plane is no empty one); an envelope denial may sit on served data, so only a wire `401` /
  * `403` or auth-sink redirect counts.
@@ -85,7 +106,7 @@ function credentialFreeDenial(
 ): boolean {
   const planes = p.view.bind(owner.ref, later.ref, ['requestPlane'], { baseline: null })
   if ('kind' in planes && planes.fact.kind !== 'contradicted') return false
-  if (!carriesCredential(owner) || carriesCredential(later)) return false
+  if (!carriesCredential(owner) || !attestedCredentialFree(p, later)) return false
   const o = foldSealedOutcome(p.view, later.ref)
   return o.kind === 'denied' && o.basis !== 'envelope'
 }
