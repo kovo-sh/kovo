@@ -13,6 +13,12 @@ import {
 import { observedShortfall, type BaselineSettlement } from '../support/observed-baseline.ts'
 import { observedFiniteNonNeg } from '../support/typed-baseline.ts'
 import {
+  clockArmOf,
+  legacyClockBefore,
+  strictlyBeforeByHostOrder,
+  type ClockArm,
+} from '../support/host-order.ts'
+import {
   isOk,
   isReadVerb,
   originErr,
@@ -459,6 +465,16 @@ function temporalRouteParts(rt: string): { tpl: string; dyn: string[] } {
     dyn,
   }
 }
+// Host order over hydrated spans (as `checkConservationWindow`): a spanned pair orders only by `x.done < y.sent`, so a
+// request sent while the other was still in flight straddles it; a malformed or mixed spanned/untimed pair fails
+// closed. A wholly untimed pair adds nothing here: its order is the sealed `timestampMs` rank (`strictlyIn`).
+const spanArm = (r: HRec): ClockArm => clockArmOf({ ...r, exchangeId: r.id, step: { method: '' } })
+const spanPrecedes = (x: HRec, y: HRec): boolean => {
+  const a = spanArm(x),
+    b = spanArm(y)
+  if (a.span === 'unstamped' && b.span === 'unstamped') return true
+  return strictlyBeforeByHostOrder(a, b, legacyClockBefore)
+}
 const recRt = (r: HRec): string => normRoute(r.route ?? r.pathAndQuery)
 // Structural revocation proof: a 2xx baseline (checked upstream) by the same actor/handle on the denied request.
 const sameRecKey = (a: HRec, b: HRec, k: 'actorId' | 'capabilityHandle'): boolean =>
@@ -521,7 +537,7 @@ export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamD
   const v = sealRecs([base, rev, prim, sec], true)
   if (base) {
     if (!isOk(base.status)) return deny(F_TEMP, 'baseline_not_active', sub)
-    if (!reused && !strictlyIn(v, base, null, rev))
+    if (!reused && (!strictlyIn(v, base, null, rev) || !spanPrecedes(base, rev)))
       return deny(F_TEMP, 'non_monotonic_revocation_timestamp', sub)
   }
   const acked = (isOk(rev.status) || isRedirect(rev.status)) && !refusedAct(rev)
@@ -531,8 +547,9 @@ export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamD
   if (rev.method && isReadVerb(rev.method))
     return deny(F_TEMP, 'revocation_event_not_mutating', sub)
   if (!isOk(sec.status)) return deny(F_TEMP, 'secondary_surface_properly_revoked', sub)
-  if (!strictlyIn(v, prim, rev, null)) return deny(F_TEMP, 'primary_check_precedes_revocation', sub)
-  if (!strictlyIn(v, sec, rev, null))
+  if (!strictlyIn(v, prim, rev, null) || !spanPrecedes(rev, prim))
+    return deny(F_TEMP, 'primary_check_precedes_revocation', sub)
+  if (!strictlyIn(v, sec, rev, null) || !spanPrecedes(rev, sec))
     return deny(F_TEMP, 'secondary_access_precedes_verified_revocation', sub)
   const d = evaluateAccessDifferential({
     control: prim,
