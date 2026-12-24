@@ -330,7 +330,7 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
       test: {
         options: {
           ...DIR, ...CONN, project: str, origin: str, 'verify-path': str, verify: str, 'verify-body': str,
-          'verify-read-only': bool, json: bool,
+          'verify-read-only': bool, fresh: bool, json: bool,
         },
         run: cmdPersonaTest, positionals: Infinity,
       },
@@ -349,8 +349,8 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
   kovo persona add --handle <h> --kind cookie|bearer (--secret-prompt | --secret-stdin) [options]
   kovo persona add --handle <h> --kind header --header-name <name> (--secret-prompt | --secret-stdin) [options]
   kovo persona add --handle <h> --storage-state <file> [options]
-  kovo persona test <handle|id>... [--verify-path <path>] [--origin <url>] [--json]
-  kovo persona test <handle|id>... --verify 'POST /<path>' [--verify-body <json>] --verify-read-only [--json]
+  kovo persona test <handle|id>... [--verify-path <path>] [--origin <url>] [--fresh] [--json]
+  kovo persona test <handle|id>... --verify 'POST /<path>' [--verify-body <json>] --verify-read-only [--fresh] [--json]
   kovo persona remove <handle|id> [--json]
   kovo persona subscribe <handle|id> --price <price id> [--customer-metadata k=v] [--subscription-metadata k=v]
       [--trial-days <n>] [--json]
@@ -390,6 +390,7 @@ Options:
   --verify <request>    Method and path to check with instead, for an API that takes only POST (test; saved when it passes)
   --verify-body <json>  JSON body of that POST (default {}; never put a secret in it)
   --verify-read-only    You read the app's code and that POST changes nothing: Kovo sends no POST check without it
+  --fresh               Sign in again instead of reusing the session Kovo holds (test)
   --storage-state <f>   Playwright storageState.json of a signed-in browser session
   --secret-prompt       Type the secret at a hidden prompt (terminal only)
   --secret-stdin        Read the secret from stdin

@@ -99,6 +99,7 @@ status is `ok` and `data.complete` is `true`. `data.message` says why setup stop
 | `4`  | `env_missing`     | Run `remediation[].command`. Re-run `kovo setup`.                                         |
 | `5`  | `lab_boot_failed` | Fix the lab file (step 4). Re-run `kovo lab boot --json`, then `kovo setup --json`.       |
 | `10` | `lab_file_needed` | Not a failure: the lab file is not written yet. Write it (step 4), then boot the lab.     |
+| `11` | `rate_limited`    | Not a failure: the app is throttling sign-ins (step 5). Wait, then test again.            |
 | `8`  | `usage`           | You typed the command wrong. Fix it and re-run.                                           |
 | `1`  | `error`           | Show the user `data.message` and `remediation`. Re-run once. If it fails again, stop.     |
 
@@ -214,7 +215,8 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    and let them choose: add credit, or run the scan with the lower cap.
 3. Set up the test accounts: **read** https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md
    Pick the accounts from the app's code, create them in the lab or ask for them, and check each with
-   `kovo persona test <handle> --json`.
+   `kovo persona test <handle> --json`. `rate_limited` is not an `error`: keep the account, wait as `data.message` says,
+   then run `remediation[].command`.
 4. Run the first scan with every account: `kovo scan --persona ada --persona alice --persona bob --json`. Do not
    mention approval questions to the user before a lab scan: Kovo approves the lab's risky requests itself.
 5. Summarise the result in the chat: the number of verified findings by severity (`data.findings.bySeverity`), the

@@ -204,8 +204,8 @@ export function cmdPersonaRemove(ctx, flags, positionals) {
 }
 
 /**
- * `kovo persona test <handle|id>... [--origin <url>] [--verify-path <path> | --verify 'POST <path>' --verify-read-only]`:
- * check that each named persona signs in.
+ * `kovo persona test <handle|id>... [--origin <url>] [--verify-path <path> | --verify 'POST <path>' --verify-read-only]
+ * [--fresh]`: check that each named persona signs in. `--fresh` never reuses the session the server holds.
  * The answer groups the personas that share an outcome and its advice (persona-test-output.mjs), with the wait of a
  * rate-limited one in its entry's `rateLimit`. A persona whose sign-in email or username another one has is reported as its
  * duplicate without a sign-in.

@@ -1,7 +1,7 @@
 /**
  * A persona test nobody named a check page for, on an app whose default page is the same signed in or out (loopback, no
- * Chromium). The signed-in page's own `GET`s decide: one the app answers `2xx` with the session and `401` or a login
- * redirect without it is the check page, and is saved; a public API, a `403` or a `400` leaves the test inconclusive.
+ * Chromium). The signed-in page's own `GET`s decide: one the app answers `2xx` with the session and differently without it
+ * is the check page, and is saved; a public API, or an app that throttles the comparison, leaves the test inconclusive.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -160,8 +160,15 @@ test('a single-page app with a token-header API tests ok without a verify path, 
   assert.equal(app.signIns(), 2, 'the pair of the first check')
 })
 
-test('a cookie session is proven the same way, by a 401 or a login redirect', async t => {
-  for (const refusal of [{ status: 401 }, { status: 302, location: '/login' }]) {
+test('a cookie session is proven the same way, by any answer that differs signed out', async t => {
+  const refusals: Answer[] = [
+    ...[{ status: 401 }, { status: 403 }, { status: 400 }, { status: 404 }, { status: 200 }],
+    ...[
+      { status: 302, location: '/login' },
+      { status: 302, location: '/teams' },
+    ],
+  ]
+  for (const refusal of refusals) {
     const app = await spa(t, {
       api: (_path, headers) =>
         headers.cookie === COOKIE ? { status: 200, body: { id: 7 } } : refusal,
@@ -176,15 +183,8 @@ test('a cookie session is proven the same way, by a 401 or a login redirect', as
   }
 })
 
-test('a public API, or any refusal that is no sign-in refusal, stays inconclusive and saves nothing', async t => {
-  const signedOut: Answer[] = [
-    { status: 200 },
-    { status: 403 },
-    { status: 400 },
-    { status: 404 },
-    { status: 429 },
-    { status: 302, location: '/teams' },
-  ]
+test('a public API, or a throttled comparison, stays inconclusive and saves nothing', async t => {
+  const signedOut: Answer[] = [{ status: 200, body: { id: 4 } }, { status: 429 }]
   for (const answer of signedOut) {
     const app = await spa(t, {
       api: (_path, headers) =>
@@ -253,7 +253,8 @@ test('only documents and data the page asked for after the sign-in can be a chec
     ],
     [EMAIL, PASSWORD, ''],
   )
-  assert.deepEqual(urls, [`${APP}/app`, `${APP}/api/me`])
+  // One the signed-out page was answered too is tried last: only the comparison can tell whether it is public.
+  assert.deepEqual(urls, [`${APP}/app`, `${APP}/api/me`, `${APP}/api/visitor`])
   assert.deepEqual(signedInPageGets([get('/api/me')], [PASSWORD]), [], 'no sign-in was seen')
 
   const paths = witnessPathsOn(

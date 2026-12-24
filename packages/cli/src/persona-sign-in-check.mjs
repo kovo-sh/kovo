@@ -139,7 +139,7 @@ const SIGN_IN_CHECK_RPC_TIMEOUT_MS = 180_000
 
 /**
  * Sign in as one persona on the server and say its verdict (`ok` signed in; `inconclusive` looked like anonymous;
- * anything else failed).
+ * `rate_limited` the app is throttling sign-ins; anything else failed).
  * @param {import('./persona-verify-request.mjs').VerifyTarget} target what to ask the app with
  * @param {PersonaView} persona @param {'quote' | 'refer'} words how a provider's own message is said
  * @returns {Promise<SignInVerdict>}
@@ -148,7 +148,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   const quote = (/** @type {string} */ value) => userShellQuote(ctx, value)
   const testAgain = (/** @type {string[]} */ handles) => `kovo persona test ${handles.join(' ')} --project ${project.projectId}`
   // The same check once more; a request this test named is saved only when it passes.
-  const retry = (/** @type {string[]} */ handles) => `${testAgain(handles)}${verifyFlags(target, quote)}`
+  const retry = (/** @type {string[]} */ handles) => `${testAgain(handles)}${verifyFlags(target, quote)}${flags.fresh ? ' --fresh' : ''}`
   const nameOther = (/** @type {string[]} */ handles, /** @type {string} */ pageText, /** @type {string | undefined} */ postPath) =>
     verifyFixes(testAgain(handles), quote, pageText, postPath)
   const signedInPage = 'Retry with a page only signed-in users can open'
@@ -157,6 +157,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     result = await rpcCall(ctx, conn, 'testPersonaAuthAction', {
       projectId: project.projectId, personaId: persona.id,
       ...(flags.origin === undefined ? {} : { origin: normalizeOrigin(flags.origin) }), ...verifyInput(target),
+      ...(flags.fresh ? { fresh: true } : {}),
     }, { timeoutMs: SIGN_IN_CHECK_RPC_TIMEOUT_MS })
   } catch (error) {
     // The sign-in itself threw on the server: report its words (no internal RPC name) as a failed check.
@@ -192,8 +193,11 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     const what = result?.signedOut === 'varies'
       ? `${it} answers every request differently, even`
       : `${it} ${check.method === 'POST' ? 'answers' : 'looks'} the same`
+    // The server reuses a session for an undecided check only when its last sign-in for the same check ended there too.
+    const again = check.session === 'reused'
     return { status: 'inconclusive', check, say: handles => ({
-      message: `${subject(handles)} reached ${where}, but ${what} signed out, so Kovo cannot tell whether the sign-in worked. `
+      message: `${subject(handles)} reached ${where}, but ${what} signed out, so Kovo ${again ? 'still ' : ''}cannot tell whether the sign-in worked. `
+        + (again ? 'Nothing changed since its last sign-in for this check, so it did not sign in again (--fresh does). ' : '')
         + 'Missing is a request the app answers differently signed in, best one that returns the user\'s own id.'
         + (token ? " If the app's API does not read the browser session, a token account works." : ''),
       fixes: [
@@ -216,7 +220,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   const observed = hint ? ` Kovo observed: ${hint}.`.replace(/\.\.$/, '.') : ''
   if (check.outcome === 'rate_limited') {
     const wait = check.retryAfterSec === null ? 'Wait until the app accepts sign-ins again' : `Wait ${check.retryAfterSec} seconds`
-    return { status: 'error', check, say: handles => ({
+    return { status: 'rate_limited', check, say: handles => ({
       message: `${subject(handles)} ${handles.length === 1 ? 'was' : 'were'} not checked (rate_limited).${observed} `
         + signInNextStep(check.outcome, persona),
       fixes: [{ text: `${wait}, then test again`, command: retry(handles) }], facts: null,

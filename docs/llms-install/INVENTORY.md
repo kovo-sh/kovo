@@ -76,6 +76,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-09 [core] Exit 4 `env_missing`. «`env_missing` | Run `remediation[].command`.»
 - S2-10 [core] Exit 5 `lab_boot_failed`. «`lab_boot_failed` | Fix the lab file (step 4).»
 - S2-45 [core] Exit 10 `lab_file_needed`: the normal next step after the app is chosen. «Not a failure: the lab file is not written yet.»
+- S2-47 [core] Exit 11 `rate_limited`: the app throttles sign-ins; wait, then test again. «Not a failure: the app is throttling sign-ins» «`rate_limited` is not an `error`»
 - S2-46 [core] Say what the sandbox script changes. «Relay the numbered list of changes in `data.message`»
 - S2-11 [core] Exit 8 `usage`. «You typed the command wrong.»
 - S2-12 [core] Exit 1 `error`: show, retry once, then stop. «Re-run once. If it fails again, stop.»
@@ -286,6 +287,8 @@ Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs
 - PA-33 [ref:test-accounts] With several providers on the page, an account's `provider` picks one; Google sends no roles. «give the account a `provider`» «`google_sends_no_roles`»
 - PA-29 [cli:persona-sign-in-check.mjs] Signed in, but the API ignored the session: token accounts. «The API may not read the browser session»
 - PA-30 [cli:persona-sign-in-check.mjs] `inconclusive` for a login account: an API that ignores the session needs a token account. «a token account works»
+- PA-37 [ref:test-accounts] An undecided check never signs in twice; `--fresh` does. «Kovo then reuses the session of its last sign-in instead of signing in again»
+- PA-38 [ref:test-accounts] A throttled test is a wait, not an error. «Status `rate_limited` (exit 11) is not an `error`»
 
 ## Live app (reference)
 

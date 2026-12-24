@@ -270,18 +270,21 @@ kovo persona test alice --json
 
 `ok` means Kovo signed in. Any other result carries `message` and `remediation` for that outcome: follow them.
 Without `--verify-path` or `--verify` it sends the saved request (from `kovo persona add --verify-path`, or the last test that
-named one and was `ok`), else it opens `/`.
+named one and was `ok`), else it opens `/`. When `/` looks the same signed out, it tries the requests the signed-in page sent
+itself and saves the first one the app answers differently signed in.
 `inconclusive` (exit 7) asks for a request the app answers differently signed in: a page only signed-in users can open
 (`--verify-path '/<path>'`) or a POST (below), best one that returns the signed-in user's own record. Find it in the app's code
 and replace `<path>` in the suggested command; ask the user for one if the code does not tell you. Testing again without a new
-request answers the same. If the app's API does not read the browser session at all, use a token account: see
+request answers the same, so Kovo then reuses the session of its last sign-in instead of signing in again. Another request, a
+new lab boot or `--fresh` makes it sign in again. If the app's API does not read the browser session at all, use a token account: see
 "Token accounts for an API that ignores cookies" above. When `message` says Kovo blocked a request the sign-in page needs, the problem is
 in Kovo: do not change `--login-url` or the secret. When it says Kovo did not let the page send the credentials to an origin, the account
 was added without that origin: remove it and add it again without `--origin`. When it says the account signed in but the page refused the session,
 the API may read only a token: see "Token accounts for an API that ignores cookies" above. `error` with `data.check.outcome` `refused` means Kovo would not send the secret
-to that address, so the secret is fine: do not remove the account. `rate_limited` means the app is throttling sign-ins,
-so the secret is fine too: wait `data.check.retryAfterSec` seconds, then test again; when that is null, `message` quotes what the
-app said, which may name a wait. `data.check.session` says whether Kovo `reused` the session it held or `signed_in` for this check.
+to that address, so the secret is fine: do not remove the account. Status `rate_limited` (exit 11) is not an
+`error`: the app is throttling sign-ins, so the account and its secret are fine. Wait `data.check.retryAfterSec` seconds, then test
+again, as often as the app asks; when that is null, no header named a wait and `message` quotes what the app said, which may
+name one. `data.check.session` says whether Kovo `reused` the session it held or `signed_in` for this check.
 To test several accounts, name them all
 in one command (`kovo persona test ada alice bob --json`): Kovo waits as long as the app asks between them and answers one
 entry per account in `data.checks`. Accounts with the same problem are named together in `message`, with one `remediation`

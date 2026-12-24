@@ -115,3 +115,4 @@ unprivileged container on an isolated network), never directly on the host.
 | `8`  | `usage`                  | Invalid arguments.                                           | Fix the invocation.                       |
 | `9`  | `interrupted`            | Cancelled by a signal.                                       | Re-run if the cancel was unintended.      |
 | `10` | `lab_file_needed`        | Not a failure: the app has no lab file yet.                  | Write the lab file; boot the lab.         |
+| `11` | `rate_limited`           | Not a failure: the app is throttling sign-ins.               | Wait, then run `remediation[].command`.   |

@@ -5,11 +5,12 @@
  * differs. Every check, `GET` or `POST`, is judged here.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { readCompleteBrokerBody } from '../transport/broker-captured-body.ts'
+import { capturedBodyText, readCompleteBrokerBody } from '../transport/broker-captured-body.ts'
 import type { CapturedResponseBody } from '../transport/broker-captured-body.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import { stableAuthDocument } from './session-liveness.ts'
-import { rateLimitAnswer } from './sign-in-rate-limit.ts'
+import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'
+import type { RateLimitAnswer } from './sign-in-rate-limit.ts'
 
 /** One answer to the check request, after the one redirect the check may follow. */
 export interface CheckAnswer {
@@ -17,8 +18,8 @@ export interface CheckAnswer {
   /** The same-origin path the request was redirected to; null when it was not. */
   readonly redirectPath: string | null
   readonly body: CapturedResponseBody
-  /** The app rate limited the request, so the answer says nothing about the session. */
-  readonly throttled: boolean
+  /** The app rate limited the request, so the answer says nothing about the session; null when it did not. */
+  readonly throttled: RateLimitAnswer | null
 }
 
 /** The broker's exchange as one side of the comparison. */
@@ -27,8 +28,18 @@ export const checkAnswer = (
   redirectPath: string | null,
 ): CheckAnswer => ({
   ...{ status: res.status, redirectPath, body: readCompleteBrokerBody(res) },
-  throttled: rateLimitAnswer(res.status, Object.entries(res.respHeaders), Date.now()) !== null,
+  throttled: rateLimitAnswer(res.status, Object.entries(res.respHeaders), Date.now()),
 })
+
+/** An answer that cannot be compared: its body was cut short, or the app rate limited the request (`said`: its body). */
+type Unreadable =
+  | { readonly kind: 'unreadable'; readonly why: 'truncated' }
+  | {
+      readonly kind: 'unreadable'
+      readonly why: 'throttled'
+      readonly limit: RateLimitAnswer
+      readonly said: string
+    }
 
 export type SignedOutDifferential =
   | {
@@ -39,16 +50,18 @@ export type SignedOutDifferential =
   | { readonly kind: 'same' }
   /** Repeated requests are answered differently whoever asks: the difference proves no session. */
   | { readonly kind: 'varies' }
-  /** A signed-out answer cannot be compared: its body was cut short, or the app rate limited it. */
-  | { readonly kind: 'unreadable'; readonly why: 'truncated' | 'throttled' }
+  | Unreadable
 
-type Difference = 'none' | 'status' | 'redirect' | 'body' | 'truncated' | 'throttled'
+type Difference = 'none' | 'status' | 'redirect' | 'body' | Unreadable
 
 function differenceOf(a: CheckAnswer, b: CheckAnswer): Difference {
-  if (a.throttled || b.throttled) return 'throttled'
+  for (const { throttled: limit, body } of [a, b])
+    if (limit !== null)
+      return { kind: 'unreadable', why: 'throttled', limit, said: capturedBodyText(body) }
   if (a.status !== b.status) return 'status'
   if (a.redirectPath !== b.redirectPath) return 'redirect'
-  if (a.body.kind === 'truncated' || b.body.kind === 'truncated') return 'truncated'
+  if (a.body.kind === 'truncated' || b.body.kind === 'truncated')
+    return { kind: 'unreadable', why: 'truncated' }
   return stableAuthDocument(a.body.text, 'diff') === stableAuthDocument(b.body.text, 'diff')
     ? 'none'
     : 'body'
@@ -68,26 +81,23 @@ export async function compareSignedOut(
 ): Promise<SignedOutDifferential> {
   const signedOut = await ask.signedOut()
   const by = differenceOf(signedIn, signedOut)
+  if (typeof by === 'object') return by
   switch (by) {
     case 'none':
       return { kind: 'same' }
-    case 'truncated':
-    case 'throttled':
-      return { kind: 'unreadable', why: by }
     case 'status':
     case 'redirect': {
       const between = differenceOf(signedOut, await ask.signedOut())
-      if (between === 'throttled') return { kind: 'unreadable', why: between }
+      if (typeof between === 'object' && between.why === 'throttled') return between
       const repeats = between !== 'status' && between !== 'redirect'
       return repeats ? { kind: 'differs', by, signedOut } : { kind: 'varies' }
     }
     case 'body': {
       const again = differenceOf(await ask.signedIn(), signedOut)
-      if (again === 'truncated' || again === 'throttled') return { kind: 'unreadable', why: again }
+      if (typeof again === 'object') return again
       if (again !== 'body') return { kind: 'varies' }
       const between = differenceOf(signedOut, await ask.signedOut())
-      if (between === 'truncated' || between === 'throttled')
-        return { kind: 'unreadable', why: between }
+      if (typeof between === 'object') return between
       return between === 'none' ? { kind: 'differs', by, signedOut } : { kind: 'varies' }
     }
     default:
@@ -100,6 +110,7 @@ export function describeDifferential(
   compared: SignedOutDifferential,
   check: {
     readonly method: string
+    readonly app: URL
     readonly initialPath: string
     readonly effectivePath: string
     readonly status: number
@@ -123,7 +134,12 @@ export function describeDifferential(
     case 'unreadable':
       return compared.why === 'truncated'
         ? 'Inconclusive: the anonymous response body was truncated'
-        : 'Inconclusive: the app rate limited the comparison with an anonymous request'
+        : describeRateLimit(
+            'The app',
+            `the signed-out ${method} ${check.app.origin}${check.effectivePath}`,
+            compared.limit,
+            compared.said,
+          )
     case 'differs': {
       const { by, signedOut } = compared
       switch (by) {

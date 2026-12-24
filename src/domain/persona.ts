@@ -269,6 +269,11 @@ export interface PersonaSignInCheck {
   readonly request?: PersonaVerifyRequest
   readonly checkedAt: number
   readonly accountKeys: readonly string[]
+  /**
+   * The check (`undecidedCheckKey`) that stayed `inconclusive` right after a sign-in made for it. While it is the same, a new
+   * sign-in would answer the same, so the next check reuses the session. Absent when there is none; a lab boot removes it.
+   */
+  readonly undecided?: string
 }
 
 /**
