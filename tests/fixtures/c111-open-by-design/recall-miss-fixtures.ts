@@ -21,10 +21,8 @@
  */
 import type { BrokerExchangeOriginLike } from '../../../src/server/core/dedup/origin-policy.ts'
 import type { PersonaPrivilege } from '../../../src/domain/persona.ts'
-import type {
-  ExploreExchangeRow,
-  SealedKisRow,
-} from '../../../src/server/verify/leads/lead-admission.ts'
+import type { ExploreExchangeRow } from '../../../src/server/verify/leads/explore-lead-admission.ts'
+import type { SealedKisRow } from '../../../src/server/verify/leads/lead-admission.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
