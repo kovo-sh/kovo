@@ -56,6 +56,7 @@ test('an engine switch whose lab does not come back reports the lab boot, not re
             projectId: 'project-1',
             services: [],
             blockedHosts: [],
+            buildHosts: { kind: 'not_built' },
             baseImageRegistries: [],
           }
         : { kind: 'error', reason: 'the web container exited' }

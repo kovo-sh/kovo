@@ -138,6 +138,28 @@ test('the role label is --role, else the privilege, else empty and said so; neve
   )
 })
 
+test('persona add takes --sign-in-via on the command line, as its help says', async t => {
+  const where = sandbox(t)
+  const { registered, conn } = await fakeKovo(t)
+  assert.match((await cli(where, ['persona', '--help'])).stdout, /--sign-in-via <v> +sso /)
+  for (const [handle, via] of [
+    ['ada', 'sso'],
+    ['bob', 'form'],
+  ]) {
+    const argv = [...addArgs(handle, '--sign-in-via', via), ...conn]
+    const out = await cli(where, argv, { personaIo })
+    assert.equal(out.code, 0, out.stdout + out.stderr)
+  }
+  assert.deepEqual(
+    registered.map(r => r.loginConfig.signInVia),
+    ['sso', undefined],
+  )
+  const wrong = await cli(where, [...addArgs('cleo', '--sign-in-via', 'saml'), ...conn], {
+    personaIo,
+  })
+  assert.equal(wrong.code, 8)
+})
+
 test('the server accepts an account without a role label', () => {
   const base = {
     requestId: '22222222-2222-4222-8222-222222222222',

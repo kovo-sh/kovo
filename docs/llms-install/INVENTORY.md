@@ -216,6 +216,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - BT-14 [cli:lab-commit-offer.mjs] Offer to commit `.kovo/`, only for a git repo; never commit for the user. «Do you want to commit it so anyone can boot the same lab? » «(and never commit for them)»
 - BT-15 [core] The commit offer comes from the `ok` message, only for a git repo. «Kovo asks only when the app is a git repo»
 - BT-16 [dropped:expectation prose with no agent action] Step 4 "what the user will see".
+- BT-17 [ref:lab-file] The first image build learns its hosts; later builds are locked. «first image build may reach any public host, once» «show the user `data.buildHosts.message`»
+- BT-18 [ref:lab-file] When to learn build hosts again. «Run `kovo lab boot --learn-build-hosts --json` only when»
 
 ## Test accounts (reference)
 

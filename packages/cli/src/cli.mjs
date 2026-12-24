@@ -144,7 +144,7 @@ With --json, the envelope holds only what comes next; add --full for every step'
   lab: {
     subcommands: {
       boot: {
-        options: { json: bool, repo: str, 'compose-file': str, service: str, port: str, plan: bool },
+        options: { json: bool, repo: str, 'compose-file': str, service: str, port: str, plan: bool, 'learn-build-hosts': bool },
         run: (ctx, flags, _positionals, overrides) => cmdLabBoot(ctx, flags, overrides.setup),
       },
       down: {
@@ -162,6 +162,7 @@ With --json, the envelope holds only what comes next; add --full for every step'
     },
     help: `Usage:
   kovo lab boot [--json] [--repo <path>] [--compose-file <path>] [--service <name> --port <n>]
+      [--learn-build-hosts]
   kovo lab boot --plan --service <name> --port <n> [--json] [--repo <path>]
   kovo lab down [--purge] [--json] [--repo <path>]
   kovo lab mail [--to <address>] [--latest] [--json] [--repo <path>]
@@ -174,6 +175,8 @@ copy the code to Kovo. --service/--port choose the entry when several services p
 Reports which line to change, or lab health and log tails when a service fails.
 --plan starts nothing: it prints the address Kovo will open the app at (data.origin), known before the first boot and
 before the lab file exists, so the app's own public URL variables can be set in one pass. Later boots keep the choice.
+--learn-build-hosts: let this boot's image build reach any public host again and add the hosts it uses to
+.kovo/lab.json buildHosts. The first build does this by itself; later builds reach only the recorded hosts.
 down: stop the lab and remove its containers, network and volumes. --purge also deletes the keys of the Clerk
 development app Kovo created for the lab (a plain down keeps them for the next boot).
 mail: list the email the lab's app sent (Kovo's mail catcher holds it, nobody receives it), newest first: sender,
@@ -306,7 +309,7 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
       add: {
         options: {
           ...DIR, ...CONN, project: str, handle: str, role: str, tenant: str, privilege: str, kind: str, email: str, username: str,
-          'login-url': str, adapter: str, 'header-name': str, origin: { type: 'string', multiple: true },
+          'login-url': str, 'sign-in-via': str, adapter: str, 'header-name': str, origin: { type: 'string', multiple: true },
           'verify-path': str, 'storage-state': str, 'secret-stdin': bool, 'secret-prompt': bool, json: bool,
           'create-in-clerk': bool,
         },
@@ -355,6 +358,8 @@ Options:
                         a username, cookie or token account)
   --username <name>     Account to sign in as, when the app signs in by username (--kind login, instead of --email)
   --login-url <url>     Sign-in page or login API URL (--kind login; optional)
+  --sign-in-via <v>     sso (the lab's sign-in provider) or form (the app's own form); default: sso when
+                        signIn.accounts lists the email
   --adapter <a>         browser_session (fill the sign-in form, default) or json (POST a JSON login API)
   --header-name <name>  Header that carries the secret (--kind header)
   --tenant <ref>        Tenant, organization or workspace the account belongs to

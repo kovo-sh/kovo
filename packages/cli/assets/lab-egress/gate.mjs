@@ -21,6 +21,12 @@
 // port), and so on along the chain. Each one is recorded ({"kovoEgress":"redirected",...}). It never opens a faked vendor
 // host or a private address, and a redirect inside TLS is invisible to the gate, so it opens nothing.
 //
+// The one learning build of a lab (`beyond` `learn`, `lab-build-hosts.mjs`) may reach any public host: the gate resolves a
+// name that is not on the allow list and opens it only when every address is public and none is the host's own, so private,
+// loopback, link-local and metadata addresses, the host and other labs stay closed whatever name points at them. It dials
+// the address it judged. Each host a connection was made to is recorded ({"kovoEgress":"reached",...}); a lookup alone is not.
+// The running lab's gate refuses to start in this mode.
+//
 // Every refusal of an outside host is recorded as one JSON line on stdout ({"kovoEgress":"blocked","phase":...,"host":...,"via":...}),
 // which `kovo lab boot` reads back. A loopback or same-lab address is no outside host, so refusing one records nothing.
 // Ports the lab publishes are relayed by the gate too: a service only on internal
@@ -42,14 +48,18 @@ import net from 'node:net'
  *   `upstreamPort`
  * @typedef {{ name: string, host: string, port: number }} GateFake TLS for the vendor host `name` goes to `host:port`
  *   (the Emulate sidecar's HTTPS front on the lab network)
- * @typedef {{ kind: 'refuse' } | { kind: 'follow', except: string[] }} GateRedirects whether a redirect from an allowed host
- *   opens its target for one request; `except`: hosts no redirect opens (the faked vendor hosts)
+ * @typedef {{ kind: 'refuse' } | { kind: 'follow', except: string[] }
+ *   | { kind: 'learn', except: string[], hostAddresses: string[] }} GateBeyond what opens beyond `allow`: nothing; the target
+ *   of a redirect from an allowed host, for one request; or, in a learning build, any public host. `except`: hosts neither
+ *   opens (the faked vendor hosts); `hostAddresses`: the host's own addresses, never dialed even when public
  * @typedef {{ from: string, host: string, port: number, path: string | null }} RedirectGrant one request a redirect of
  *   `from` opened; `path` is the exact path and query of a plain HTTP target, null for an HTTPS one
  * @typedef {'proxy' | 'dns' | 'tls' | 'http'} GateEntrance
+ * @typedef {'public' | 'refused' | 'missing' | 'unresolved'} LearnVerdict a name asked of the name server: a learning build
+ *   may reach it, it may not (always outside a learning build), no such name, or its lookup failed (the client may retry)
  * @typedef {{ phase: 'build' | 'runtime', port: number, allow: string[], resolve: string[], dns: GateDns[],
  *   tls: GateForward | null, http: GateForward | null, relays: GateRelay[], fakes: GateFake[],
- *   redirects: GateRedirects }} GateConfig `allow`:
+ *   beyond: GateBeyond }} GateConfig `allow`:
  *   every host the gate forwards to as itself; `fakes`: faked vendor hosts (also in `resolve`, never in `allow`);
  *   `resolve`: the outside names its DNS answers (a lab name that reaches the gate gets NXDOMAIN, unrecorded: Docker's
  *   resolver answers lab names where the lab file lets them be reached). All hold lowercase host names without a
@@ -102,27 +112,29 @@ for (const [range, bits] of [
   ['203.0.113.0', 24], ['224.0.0.0', 3],
 ])
   NOT_PUBLIC.addSubnet(range, bits, 'ipv4')
+/** Azure's metadata and DNS service: a public address every Azure VM reaches as its own platform's. */
+NOT_PUBLIC.addAddress('168.63.129.16', 'ipv4')
 /** Public IPv6 is 2000::/3, without the documentation range and the ranges that embed an IPv4 address. */
 const PUBLIC_V6 = new net.BlockList()
 PUBLIC_V6.addSubnet('2000::', 3, 'ipv6')
 for (const [range, bits] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16]]) NOT_PUBLIC.addSubnet(range, bits, 'ipv6')
 
 /**
- * The address to dial for a host only a redirect named, null when any of its addresses is not public (the engine's host,
- * its networks, cloud metadata). The caller dials this address, never the name again.
- * @param {string} host @returns {Promise<string | null>}
+ * The address to dial for a host no allow list holds, null when any of its addresses is not public (the engine's host,
+ * its networks, cloud metadata) or is one of `closed`. The caller dials this address, never the name again.
+ * @param {string} host @param {string[]} closed @returns {Promise<string | null>}
  */
-export async function publicAddress(host) {
+export async function publicAddress(host, closed) {
   const found = await lookup(host, { all: true, order: 'ipv4first' })
   const isPublic = ({ address, family }) =>
     family === 6 ? PUBLIC_V6.check(address, 'ipv6') && !NOT_PUBLIC.check(address, 'ipv6') : !NOT_PUBLIC.check(address, 'ipv4')
-  return found.length > 0 && found.every(isPublic) ? found[0].address : null
+  return found.length > 0 && found.every(a => isPublic(a) && !closed.includes(a.address)) ? found[0].address : null
 }
 
 const DNS_TYPE_A = 1
 const DNS_TYPE_PTR = 12
 const DNS_CLASS_IN = 1
-const DNS_RCODE = { ok: 0, formErr: 1, nxDomain: 3, notImp: 4, refused: 5 }
+const DNS_RCODE = { ok: 0, formErr: 1, servFail: 2, nxDomain: 3, notImp: 4, refused: 5 }
 /** Seconds a resolver may keep an answer: allowed names always resolve to the gate. */
 const DNS_TTL = 60
 
@@ -182,18 +194,24 @@ function dnsReply(query, end, rcode, address) {
  * (other types), a lab name gets NXDOMAIN unrecorded, every other name gets NXDOMAIN and is recorded as blocked.
  * Reverse lookups are not host lookups and are never recorded. Null when the message is too short to answer.
  * @param {GateConfig} config @param {string} address @param {Buffer} query @param {(host: string) => boolean} opened
- *   whether a redirect opened the name @param {(host: string) => void} blocked
- * @returns {Buffer | null}
+ *   whether a redirect opened the name @param {(host: string) => Promise<LearnVerdict>} learn
+ * @param {(host: string) => void} blocked
+ * @returns {Promise<Buffer | null>}
  */
-function answerDns(config, address, query, opened, blocked) {
+async function answerDns(config, address, query, opened, learn, blocked) {
   if (query.length < 12 || (query[2] & 0x80) !== 0) return null
   const q = dnsQuestion(query)
   if (q === null) return dnsReply(query, 0, DNS_RCODE.formErr, null)
   if ((query[2] & 0x78) !== 0) return dnsReply(query, q.end, DNS_RCODE.notImp, null)
   if (q.cls !== DNS_CLASS_IN) return dnsReply(query, q.end, DNS_RCODE.refused, null)
-  if (config.resolve.includes(q.name) || opened(q.name))
-    return dnsReply(query, q.end, DNS_RCODE.ok, q.type === DNS_TYPE_A ? address : null)
-  if (q.type !== DNS_TYPE_PTR && !config.allow.includes(q.name) && q.name !== '') blocked(q.name)
+  const here = () => dnsReply(query, q.end, DNS_RCODE.ok, q.type === DNS_TYPE_A ? address : null)
+  if (config.resolve.includes(q.name) || opened(q.name)) return here()
+  if (q.type !== DNS_TYPE_PTR && !config.allow.includes(q.name) && q.name !== '') {
+    const verdict = await learn(q.name)
+    if (verdict === 'public') return here()
+    if (verdict === 'unresolved') return dnsReply(query, q.end, DNS_RCODE.servFail, null)
+    if (verdict === 'refused') blocked(q.name)
+  }
   return dnsReply(query, q.end, DNS_RCODE.nxDomain, null)
 }
 
@@ -279,16 +297,25 @@ function connectTarget(target) {
  * Start the proxy on `config.port`, the name servers, the TLS and HTTP forwarders and every relay, all on the gate
  * container's interfaces (each name server only on its own address).
  * @param {GateConfig} config @param {(line: string) => void} log
- * @param {(host: string) => Promise<string | null>} [redirectAddress] {@link publicAddress}; tests name loopback upstreams
+ * @param {(host: string, closed: string[]) => Promise<string | null>} [resolvePublic] {@link publicAddress}; tests name
+ *   loopback upstreams
  * @returns {Promise<Gate>}
  */
-export async function startGate(config, log, redirectAddress = publicAddress) {
+export async function startGate(config, log, resolvePublic = publicAddress) {
+  const { beyond } = config
+  const learning = beyond.kind === 'learn'
+  if (learning && config.phase !== 'build') throw new Error('only an image build may learn hosts')
   /** @param {string} host @param {GateEntrance} via */
   const blocked = (host, via) => {
     if (!insideLab(config, host)) log(JSON.stringify({ kovoEgress: 'blocked', phase: config.phase, host, via }))
   }
-  const why =
-    config.phase === 'build'
+  /** A connection the gate made, which only a learning build records. @param {string} host @param {GateEntrance} via */
+  const reached = (host, via) => {
+    if (learning) log(JSON.stringify({ kovoEgress: 'reached', phase: config.phase, host, via }))
+  }
+  const why = learning
+    ? 'is not a public host, or is a vendor host the lab fakes'
+    : config.phase === 'build'
       ? 'is not a package registry or a host listed in .kovo/lab.json buildHosts or externalServices'
       : 'is not a lab service or a host listed in .kovo/lab.json externalServices'
   const refusal = host =>
@@ -303,31 +330,47 @@ export async function startGate(config, log, redirectAddress = publicAddress) {
    * @param {URL} asked @param {http.IncomingMessage} answer
    */
   const openRedirect = (asked, answer) => {
-    const { redirects } = config
     const { location } = answer.headers
-    if (redirects.kind === 'refuse' || location === undefined || !REDIRECT_STATUSES.includes(answer.statusCode ?? 0)) return
+    if (beyond.kind !== 'follow' || location === undefined || !REDIRECT_STATUSES.includes(answer.statusCode ?? 0)) return
     if (!URL.canParse(location, asked.href)) return
     const to = new URL(location, asked.href)
     const host = gateHost(to.hostname)
     const secure = to.protocol === 'https:'
-    if ((!secure && to.protocol !== 'http:') || gateAllows(config, host) || redirects.except.includes(host)) return
+    if ((!secure && to.protocol !== 'http:') || gateAllows(config, host) || beyond.except.includes(host)) return
     const port = Number(to.port || (secure ? 443 : 80))
     grants.push({ from: gateHost(asked.hostname), host, port, path: secure ? null : to.pathname + to.search })
   }
   /** Whether a waiting grant names a host this gate's own forwarders can serve. @param {string} host */
   const opened = host =>
     grants.some(g => g.host === host && g.port === (g.path === null ? config.tls : config.http)?.upstreamPort)
+  /** The public address a learning build may dial for a host, null when it may not. @param {string} host */
+  const learnAddress = async host =>
+    beyond.kind === 'learn' && !beyond.except.includes(host) ? resolvePublic(host, beyond.hostAddresses) : null
+  /** @param {string} host @returns {Promise<LearnVerdict>} */
+  const learnName = async host => {
+    try {
+      return (await learnAddress(host)) === null ? 'refused' : 'public'
+    } catch (error) {
+      return error.code === 'ENOTFOUND' ? 'missing' : 'unresolved'
+    }
+  }
   /**
    * The address to dial for one request, or null when it is refused (recorded): the host itself when it is allowed, else
-   * the public address of a host a redirect opened for exactly this request, which uses that grant up.
+   * the public address of a host this learning build may reach, or of one a redirect opened for exactly this request,
+   * which uses that grant up.
    * @param {string} host @param {number} port @param {string | null} path null for a TLS connection
    * @param {GateEntrance} via
    */
   const dialAddress = async (host, port, path, via) => {
     if (gateAllows(config, host)) return host
+    if (learning) {
+      const learned = await learnAddress(host)
+      if (learned === null) blocked(host, via)
+      return learned
+    }
     const at = grants.findIndex(g => g.host === host && g.port === port && g.path === path)
     const grant = at === -1 ? null : grants.splice(at, 1)[0]
-    const address = grant === null ? null : await redirectAddress(host)
+    const address = grant === null ? null : await resolvePublic(host, [])
     if (grant === null || address === null) blocked(host, via)
     else log(JSON.stringify({ kovoEgress: 'redirected', phase: config.phase, from: grant.from, host, via }))
     return address
@@ -359,6 +402,7 @@ export async function startGate(config, log, redirectAddress = publicAddress) {
     for (const name of PROXY_ONLY_HEADERS) delete headers[name]
     const upstream = http.request({ host: address, port, method: req.method, path: target.pathname + target.search, headers })
     upstream.on('response', answer => {
+      reached(host, via)
       openRedirect(target, answer)
       res.writeHead(answer.statusCode ?? 502, answer.headers)
       answer.pipe(res)
@@ -407,6 +451,7 @@ export async function startGate(config, log, redirectAddress = publicAddress) {
     if (socket.destroyed) return
     const upstream = net.connect(fake === null ? target.port : fake.port, address)
     upstream.on('connect', () => {
+      if (fake === null) reached(target.host, 'proxy')
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
       if (head.length > 0) upstream.write(head)
       upstream.pipe(socket).pipe(upstream)
@@ -459,6 +504,7 @@ export async function startGate(config, log, redirectAddress = publicAddress) {
             if (client.destroyed) return
             const upstream = net.connect(fake === null ? upstreamPort : fake.port, address)
             upstream.on('connect', () => {
+              if (fake === null) reached(hello.host, 'tls')
               upstream.write(seen)
               client.pipe(upstream).pipe(client)
             })
@@ -473,29 +519,36 @@ export async function startGate(config, log, redirectAddress = publicAddress) {
   const udp = []
   /** @type {net.Server[]} */
   const tcpDns = []
+  let closing = false
   for (const server of config.dns) {
-    const reply = query => answerDns(config, server.address, query, opened, host => blocked(host, 'dns'))
+    const reply = query => answerDns(config, server.address, query, opened, learnName, host => blocked(host, 'dns'))
     const socket = dgram.createSocket('udp4')
-    socket.on('message', (query, from) => {
-      const answer = reply(query)
-      if (answer !== null) socket.send(answer, from.port, from.address)
+    socket.on('message', async (query, from) => {
+      const answer = await reply(query)
+      if (answer !== null && !closing) socket.send(answer, from.port, from.address)
     })
     udp.push(socket)
     tcpDns.push(
       net.createServer(conn => {
         let pending = Buffer.alloc(0)
+        // One answer at a time, in the order the queries came.
+        let answered = Promise.resolve()
+        const answerNext = async query => {
+          const answer = await reply(query)
+          if (answer === null) conn.destroy()
+          if (answer === null || !conn.writable) return
+          const framed = Buffer.alloc(2 + answer.length)
+          framed.writeUInt16BE(answer.length, 0)
+          answer.copy(framed, 2)
+          conn.write(framed)
+        }
         conn.on('error', () => conn.destroy())
         conn.on('data', chunk => {
           pending = Buffer.concat([pending, chunk])
           while (pending.length >= 2 && pending.length >= 2 + pending.readUInt16BE(0)) {
             const query = pending.subarray(2, 2 + pending.readUInt16BE(0))
             pending = pending.subarray(2 + query.length)
-            const answer = reply(query)
-            if (answer === null) return conn.destroy()
-            const framed = Buffer.alloc(2 + answer.length)
-            framed.writeUInt16BE(answer.length, 0)
-            answer.copy(framed, 2)
-            conn.write(framed)
+            answered = answered.then(() => answerNext(query))
           }
         })
       }),
@@ -538,6 +591,7 @@ export async function startGate(config, log, redirectAddress = publicAddress) {
     tlsForward,
     dns: udp.map((socket, i) => ({ udp: socket, tcp: tcpDns[i] })),
     close: async () => {
+      closing = true
       proxy.closeAllConnections()
       httpForward?.closeAllConnections()
       await Promise.all([...servers.map(closeOne), ...udp.map(closeOne)])
