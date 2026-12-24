@@ -499,11 +499,13 @@ export function selectUnifiedReviewCandidates(
       ? [{ origin: d.lead.origin, operationKey: d.lead.operationKey, contract: d.contract }]
       : [],
   )
-  const leads = decided.map(
-    (d): ReviewIntake => (d.kind === 'unproved' ? sourceCaseOfLead(source, d) : d),
+  const leads = decided.map((d): ReviewIntake =>
+    d.kind === 'unproved' ? sourceCaseOfLead(source, d) : d,
   )
   const sealedKeys = new Set(
-    leads.flatMap(d => (d.kind === 'source_review' ? [reviewKeyOf(d.case.subject, d.case.vulnClass)] : [])),
+    leads.flatMap(d =>
+      d.kind === 'source_review' ? [reviewKeyOf(d.case.subject, d.case.vulnClass)] : [],
+    ),
   )
   const board = groupPosts(source.boardLeads).map((posts): ReviewIntake => {
     const d = sourceCaseOfPosts(source, posts, liveEffects)
