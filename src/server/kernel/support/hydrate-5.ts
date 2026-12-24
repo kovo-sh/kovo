@@ -4,6 +4,7 @@ import { rbPair, refundOn } from './econ-binding.ts'
 import { reqJsonOf, reqPlane } from './transcript-host-view.ts'
 import { baselineSettlement } from './observed-baseline.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
+import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { observedFiniteNonNeg } from './typed-baseline.ts'
 import { isReadMethod, stepReadsState } from '../../oracle-invariants.ts'
 import {
@@ -332,6 +333,25 @@ export function hydrateV8OracleInput(
   return out
 }
 
+/**
+ * c60-3f2f61a5d5: the baseline read's own discount, the observed `before` of `ineligible_discount`: the largest
+ * discount-keyed number on a complete walk (an over-read only shrinks the delta), `0` when the walk proves none.
+ * A non-object read, a non-numeric / negative discount value or a walk past its ceiling is unobserved (fail closed).
+ */
+function baselineDiscountOf(root: unknown, keys: readonly string[]): number | undefined {
+  if (root === null || typeof root !== 'object') return undefined
+  let max = 0,
+    ok = true
+  const onEntry = (k: string, v: unknown): 'descend' => {
+    if (!keys.includes(k.toLowerCase()) || v === null) return 'descend'
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) max = Math.max(max, v)
+    else ok = false
+    return 'descend'
+  }
+  const walk = walkJsonBounded(root, leafVisitor(() => undefined, { onEntry }))
+  return ok && walk.kind === 'complete' ? max : undefined
+}
+
 function hydrateEconomicOperands(
   out: StrRec,
   rawInput: StrRec,
@@ -418,6 +438,7 @@ function hydrateEconomicOperands(
       ['requiredThreshold', discountScopedThreshold(finJson, K.discount, K.threshold)],
       ['discountApplied', findNumericField(finJson, K.discount)],
       ['finalTotalPaid', findNumericField(finJson, K.total)],
+      ['baselineDiscount', baselineDiscountOf(baseJson, K.discount)],
     ] as const)
       if (v !== undefined) out[field] = v
   } else if (eq === 'quantity_conservation') {
