@@ -206,7 +206,8 @@ function overlayCoverageOf(
     origin: t.origin ?? null,
     note: t.note ?? null,
   }))
-  return sq.overlayCoverage(runId, targets)
+  const labels = Object.entries(overlay.annotation.findingLabels ?? {})
+  return sq.overlayCoverage(runId, targets, new Map(labels.map(([id, l]) => [id, l.verdict])))
 }
 
 function querySegments(

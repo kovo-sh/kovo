@@ -8,6 +8,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { isCurrentGoalRevisionFinding } from '../../findings-view.ts'
 import { originOf, routeTemplateCovers, targetMatchesExchange } from '../../shared/inspect-view.ts'
 import { safeJsonParse } from '../core/ports/store-primitives.ts'
 import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
@@ -21,6 +22,7 @@ import { openReadOnlySqlite } from '../storage/sqlite-read-only.ts'
 import type {
   ExchangeRecord,
   ExpectedTarget,
+  FindingVerdict,
   JsonColumn,
   Lookup,
   OverlayCoverage,
@@ -30,6 +32,7 @@ import type {
   TimelineEvent,
   TimelineFilter,
   WhyFilter,
+  WorkerOverlayCoverage,
 } from './types.ts'
 
 /** Host path of a data dir's run DB. */
@@ -223,17 +226,90 @@ function operationOnTarget(target: ExpectedTarget, operationKey: string): boolea
   return routeTemplateCovers(t, o) || routeTemplateCovers(o, t)
 }
 
-/** Match every overlay target against ALL exchanges, leads and rejected snapshots of the run. */
+/** The graph worker a broker assignment belongs to: a swarm sub-worker sends as `<assignmentId>::w:<n>`. */
+const ownerWorkerOf = (assignmentId: string): string => assignmentId.split('::w:', 1)[0]!
+
+interface FindingCitations {
+  readonly id: string
+  readonly evidenceIds: readonly string[]
+  readonly exchangeIds: readonly string[]
+}
+
+/** The run's current findings (not superseded, this goal revision) with their citations, as the run UI selects them. */
+function readCurrentFindings(db: DatabaseSync, run: Row): FindingCitations[] {
+  if (!hasTable(db, 'findings')) return []
+  const revisionOf = (row: Row): number | null =>
+    row.goal_revision === null || row.goal_revision === undefined ? null : int(row.goal_revision)
+  const strings = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter(x => typeof x === 'string') : []
+  const rows = db.prepare('SELECT * FROM findings WHERE run_id = ?').all(text(run.id)) as Row[]
+  return rows.flatMap(r => {
+    const finding = safeJsonParse<Row | null>(text(r.finding), null)
+    const superseded = r.superseded_by_finding_id ?? finding?.supersededByFindingId
+    if (superseded || !isCurrentGoalRevisionFinding({ goalRevision: revisionOf(r) }, revisionOf(run)))
+      return []
+    return [
+      {
+        id: text(r.id),
+        evidenceIds: strings(finding?.evidenceIds),
+        exchangeIds: strings(finding?.exchangeIds),
+      },
+    ]
+  })
+}
+
+/** Count each finding, by its overlay label, for every worker that recorded its cited evidence or exchanges. */
+function countWorkerFindings(
+  db: DatabaseSync,
+  runId: string,
+  findings: readonly FindingCitations[],
+  exchangeOwners: ReadonlyMap<string, string>,
+  verdicts: ReadonlyMap<string, FindingVerdict>,
+): Map<string, WorkerOverlayCoverage['findings']> {
+  const evidence = hasTable(db, 'evidence')
+    ? (db.prepare('SELECT id, assignment_id FROM evidence WHERE run_id = ?').all(runId) as Row[])
+    : []
+  const evidenceOwners = new Map(
+    evidence.map(e => [text(e.id), ownerWorkerOf(text(e.assignment_id))]),
+  )
+  const out = new Map<string, WorkerOverlayCoverage['findings']>()
+  for (const f of findings) {
+    const owners = new Set([
+      ...f.evidenceIds.map(id => evidenceOwners.get(id)),
+      ...f.exchangeIds.map(id => exchangeOwners.get(id)),
+    ])
+    const verdict = verdicts.get(f.id)
+    for (const owner of owners) {
+      if (owner === undefined) continue
+      const n = out.get(owner) ?? NO_FINDINGS
+      out.set(owner, {
+        truePositive: n.truePositive + Number(verdict === 'true_positive'),
+        falsePositive: n.falsePositive + Number(verdict === 'false_positive'),
+        needsReview: n.needsReview + Number(verdict === 'needs_review'),
+        unlabeled: n.unlabeled + Number(verdict === undefined),
+      })
+    }
+  }
+  return out
+}
+const NO_FINDINGS = { truePositive: 0, falsePositive: 0, needsReview: 0, unlabeled: 0 } as const
+
+/** Match every overlay target against ALL exchanges, leads and rejected snapshots of the run, in total and per worker. */
 export function readOverlayCoverage(
   db: DatabaseSync,
   runId: string,
   targets: readonly ExpectedTarget[],
+  verdicts: ReadonlyMap<string, FindingVerdict>,
 ): OverlayCoverage {
-  if (db.prepare('SELECT 1 FROM runs WHERE id = ?').get(runId) === undefined)
-    return { kind: 'not_found', id: runId }
+  const run = db.prepare('SELECT * FROM runs WHERE id = ?').get(runId) as Row | undefined
+  if (run === undefined) return { kind: 'not_found', id: runId }
+  const findings = readCurrentFindings(db, run)
+  const cited = new Set(findings.flatMap(f => f.exchangeIds))
+  const exchangeOwners = new Map<string, string>()
   const found = targets.map(target => ({
     target,
     hits: 0,
+    workerHits: new Map<string, number>(),
     statuses: new Set<number>(),
     personas: new Set<string | null>(),
     samples: new Map<string, string>(),
@@ -241,8 +317,8 @@ export function readOverlayCoverage(
     operations: [] as { opId: string; count: number }[],
   }))
   const exchanges = db
-    .prepare(`SELECT id, method, origin, path_and_query, persona_handle, status FROM broker_exchanges
-    WHERE run_id = ? ORDER BY created_at, id`)
+    .prepare(`SELECT id, assignment_id, method, origin, path_and_query, persona_handle, status
+    FROM broker_exchanges WHERE run_id = ? ORDER BY created_at, id`)
     .iterate(runId) as Iterable<Row>
   for (const r of exchanges) {
     const exchange = {
@@ -250,11 +326,14 @@ export function readOverlayCoverage(
       origin: text(r.origin),
       pathAndQuery: text(r.path_and_query),
     }
+    const owner = ownerWorkerOf(text(r.assignment_id))
+    if (cited.has(text(r.id))) exchangeOwners.set(text(r.id), owner)
     for (const f of found) {
       if (!targetMatchesExchange(f.target, exchange)) continue
       const [status, persona] = [int(r.status), nullableText(r.persona_handle)]
       const variant = JSON.stringify([status, persona])
       f.hits++
+      f.workerHits.set(owner, (f.workerHits.get(owner) ?? 0) + 1)
       f.statuses.add(status)
       f.personas.add(persona)
       if (!f.samples.has(variant)) f.samples.set(variant, text(r.id))
@@ -287,6 +366,19 @@ export function readOverlayCoverage(
           if (operationOnTarget(f.target, opId)) f.operations.push({ opId, count })
     }
   }
+  const workerFindings = countWorkerFindings(db, runId, findings, exchangeOwners, verdicts)
+  const workerIds = new Set([
+    ...readRunWorkers(db, runId).map(w => ownerWorkerOf(w.workerId)),
+    ...found.flatMap(f => [...f.workerHits.keys()]),
+    ...workerFindings.keys(),
+  ])
+  const workerCoverage = (id: string): WorkerOverlayCoverage => ({
+    reachedTargets: found.flatMap((f, targetIndex) => {
+      const hits = f.workerHits.get(id)
+      return hits === undefined ? [] : [{ targetIndex, target: f.target, hits }]
+    }),
+    findings: workerFindings.get(id) ?? NO_FINDINGS,
+  })
   return {
     kind: 'coverage',
     targets: found.map(f => ({
@@ -302,6 +394,7 @@ export function readOverlayCoverage(
       },
     })),
     unattributedRejects,
+    workers: Object.fromEntries([...workerIds].map(id => [id, workerCoverage(id)])),
   }
 }
 

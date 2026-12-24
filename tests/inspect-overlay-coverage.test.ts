@@ -1,6 +1,7 @@
 /**
  * `GET /api/inspect/runs/:runId/overlay-coverage` of `kovo inspect serve`: overlay expected targets matched over the WHOLE
  * run DB (every exchange, lead and rejected kernel-input snapshot), through the real server over a real SQLite file.
+ * Hits and overlay-labelled findings are attributed to the worker that recorded them, swarm sub-workers included.
  * The run picker at `GET /` is covered over a fixture UI build. Both leave SQLite SHA-256-identical, no `-wal` / `-shm`.
  */
 import assert from 'node:assert/strict'
@@ -175,6 +176,99 @@ test('overlay-coverage matches every exchange, lead and rejected snapshot of the
   assert.equal(param.status, 400)
   assert.deepEqual(sqliteDigests(f.dataDir), digests, 'SQLite SHA-256 unchanged, no -wal / -shm')
   assert.deepEqual(dataDirEntries(f.dataDir), entries)
+})
+
+/** A second worker, `::w:` sub-worker traffic newer than the noise, and findings citing exchanges and evidence. */
+function seedWorkerFindings(f: Seeded): string {
+  const store = new Store(f.dataDir)
+  try {
+    const db = store.client
+    const run = store.run(f.runId)
+    const second = store.makeWorker(run, 'investigation', run.candidates[0], 'second', 'test').id
+    // Sub-worker ids are broker identities without an assignment row of their own.
+    db.exec('PRAGMA foreign_keys = OFF')
+    const insertX =
+      db.prepare(`INSERT INTO broker_exchanges (id, run_id, assignment_id, scope_revision, origin,
+      final_origin, redirect_origins, method, path_and_query, persona_handle, status, media_type, req_headers,
+      resp_headers, body_preview, body_artifact_id, body_sha256, duration_ms, created_at)
+      VALUES (?, ?, ?, 0, ?, ?, '[]', ?, ?, 'alice', 200, 'application/json', '{}', '{}', '', NULL, 'aa', 1, 9000)`)
+    const exchange = (id: string, worker: string, method: string, path: string) =>
+      insertX.run(id, f.runId, worker, ORIGIN, ORIGIN, method, path)
+    exchange('sub-w1', `${second}::w:w1`, 'GET', '/api/notes/n8')
+    exchange('sub-w2', `${second}::w:w2`, 'GET', '/api/notes/n9')
+    exchange('sub-put', `${second}::w:w2`, 'PUT', '/api/boards/b1')
+    db.prepare(`INSERT INTO evidence (id, run_id, assignment_id, scope_revision, goal_revision, title, kind, created_at)
+      VALUES ('ev-second', ?, ?, 0, ?, 'e', 'note', 1)`).run(f.runId, second, run.goalRevision)
+    const insertF = db.prepare(`INSERT INTO findings (id, run_id, asset_id, goal_revision, check_id, case_id,
+      finding_kind, source_origins, superseded_by_finding_id, finding)
+      VALUES (?, ?, 'asset', ?, 'chain', ?, 'multi_step_chain', '[]', ?, ?)`)
+    const finding = (
+      id: string,
+      cites: { exchangeIds?: string[]; evidenceIds?: string[] },
+      supersededBy: string | null = null,
+      goalRevision = run.goalRevision,
+    ) =>
+      insertF.run(
+        id,
+        f.runId,
+        goalRevision,
+        id,
+        supersededBy,
+        JSON.stringify({ id, status: 'static_verified', evidenceIds: [], ...cites }),
+      )
+    finding('f-tp-shared', { exchangeIds: ['ex-owner', 'sub-w1', 'sub-w2'] })
+    finding('f-fp', { exchangeIds: ['sub-w2'] })
+    finding('f-review', { evidenceIds: ['ev-second'] })
+    finding('f-unlabeled', { exchangeIds: ['ex-owner'] })
+    finding('f-uncited', {})
+    finding('f-superseded', { exchangeIds: ['ex-owner'] }, 'f-tp-shared')
+    finding('f-old-goal', { exchangeIds: ['ex-owner'] }, null, run.goalRevision + 1)
+    return second
+  } finally {
+    store.close()
+  }
+}
+
+test('overlay-coverage attributes targets and labelled findings to each worker, sub-workers folded in', async t => {
+  const f = seed(t)
+  const second = seedWorkerFindings(f)
+  const digests = sqliteDigests(f.dataDir)
+  const reads = { method: 'GET', pathAndQuery: '/api/notes/:id', origin: ORIGIN, note: 'reads' }
+  const boards = { method: 'PUT', pathAndQuery: '/api/boards/:id' }
+  const path = join(f.dir, 'labels.json')
+  writeFileSync(
+    path,
+    JSON.stringify({
+      schemaVersion: 1,
+      expectedTargets: [reads, { method: 'PATCH', pathAndQuery: '/api/never' }, boards],
+      findingLabels: {
+        'f-tp-shared': { verdict: 'true_positive' },
+        'f-fp': { verdict: 'false_positive' },
+        'f-review': { verdict: 'needs_review' },
+        'f-superseded': { verdict: 'false_positive' },
+      },
+    }),
+  )
+  const url = await serve(t, f, loadInspectOverlay(path))
+  const { result } = await (
+    await fetch(`${url}/api/inspect/runs/${f.runId}/overlay-coverage`)
+  ).json()
+  assert.deepEqual(result.workers, {
+    // The 4 hits are older than 620 newer exchanges.
+    [f.workerId]: {
+      reachedTargets: [{ targetIndex: 0, target: reads, hits: 4 }],
+      findings: { truePositive: 1, falsePositive: 0, needsReview: 0, unlabeled: 1 },
+    },
+    [second]: {
+      reachedTargets: [
+        { targetIndex: 0, target: reads, hits: 2 },
+        { targetIndex: 2, target: { ...boards, origin: null, note: null }, hits: 1 },
+      ],
+      findings: { truePositive: 1, falsePositive: 1, needsReview: 1, unlabeled: 0 },
+    },
+  })
+  assert.equal(result.targets[0].hits, 6, 'worker hits add up to the run total')
+  assert.deepEqual(sqliteDigests(f.dataDir), digests, 'SQLite SHA-256 unchanged, no -wal / -shm')
 })
 
 test('overlay-coverage answers { kind: none } without an overlay', async t => {

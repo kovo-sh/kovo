@@ -185,6 +185,31 @@ export interface TargetCoverage {
   }
 }
 
+/** The operator's overlay label of one finding. */
+export type FindingVerdict = 'true_positive' | 'false_positive' | 'needs_review'
+
+/** What one worker (its `::w:` sub-workers included) contributed to the overlay's targets and labelled findings. */
+export interface WorkerOverlayCoverage {
+  /** Targets this worker's exchanges reached, in overlay order. */
+  readonly reachedTargets: readonly {
+    /** Position in the coverage's `targets`. */
+    readonly targetIndex: number
+    readonly target: ExpectedTarget
+    /** This worker's matching `broker_exchanges` rows. */
+    readonly hits: number
+  }[]
+  /**
+   * Current findings whose cited evidence or exchanges this worker recorded, by overlay label. A finding several workers
+   * contributed to counts once for each of them.
+   */
+  readonly findings: {
+    readonly truePositive: number
+    readonly falsePositive: number
+    readonly needsReview: number
+    readonly unlabeled: number
+  }
+}
+
 /** Overlay targets matched over every row of a run, in overlay order (`none` = no overlay is loaded). */
 export type OverlayCoverage =
   | { readonly kind: 'none' }
@@ -194,6 +219,8 @@ export type OverlayCoverage =
       readonly targets: readonly TargetCoverage[]
       /** Rejected snapshots whose `op_id` is absent or not `METHOD path`: no target can count them. */
       readonly unattributedRejects: number
+      /** Every worker of the run, keyed by its assignment id (sub-workers fold into their session's assignment). */
+      readonly workers: Readonly<Record<string, WorkerOverlayCoverage>>
     }
 
 /** One `broker_exchanges` row, verbatim. */
