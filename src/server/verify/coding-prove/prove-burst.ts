@@ -20,8 +20,8 @@ import {
   prepareExchange,
   recordPreparedExchange,
   sendPreparedExchange,
-  type PreparedExchange,
 } from './prove-host-dispatch.ts'
+import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { roundHopQuiesceOf, type ProveHopQuiesce } from './prove-round-quiesce.ts'
 import { UNPLANTED_HOP, type HopPlantProvenance } from './prove-quiet-window.ts'

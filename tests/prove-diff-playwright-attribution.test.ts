@@ -38,7 +38,7 @@ import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/p
 import { noteRealmCopy } from '../src/server/verify/coding-prove/prove-realm-copy-identity.ts'
 import { kovoUsersApi } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
-import { commitRoundExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
+import { commitRoundExchange } from '../src/server/verify/coding-prove/prove-round-exchange-ledger.ts'
 import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-web-response.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'

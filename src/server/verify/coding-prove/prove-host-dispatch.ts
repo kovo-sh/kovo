@@ -5,11 +5,9 @@
  * the mandatory anonymous control replay (a `kovo.ws` probe's stream controls: `prove-stream-controls.ts`).
  */
 import type {
-  RuntimeHostCookieCustody,
   RuntimeHttpResponse,
   RuntimeRouteStamp,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
-import type { HeaderBag } from '../../core/http/header-read.ts'
 import { OWNER_SENDER, type FactorSender } from '../../boundary/auth/factor-custody.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -20,10 +18,9 @@ import { chainAblationStamper, proveExchangeStamper } from './prove-exchange-cus
 import { resolveProveWire, sendChainDecoyFirst } from './prove-chain-ablation.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { anonTargetRoutingHeaders } from './prove-anon-replay-headers.ts'
-import { attributeCanaryMints } from './support/prove-exchange-custody-leaves.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
-import { nextHostTick, recordHostOrder } from './prove-host-order.ts'
+import { nextHostTick } from './prove-host-order.ts'
 import { wireRouteOf } from './prove-wire-diff.ts'
 import { WS_EXCHANGE_METHOD as WS_METHOD } from './prove-ws-fact.ts'
 import { ensureStreamAnonControls } from './prove-stream-controls.ts'
@@ -38,7 +35,6 @@ import {
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import {
   carriesFactorLabel,
-  carriesRoundSecretPlaceholder,
   factorHandlesOf,
   roundSecretCustodyOf,
 } from './prove-secret-placeholders.ts'
@@ -48,10 +44,10 @@ import {
   NO_HOP_SECRETS,
   NO_HOP_VAULT_SECRETS,
   prepareHopSecrets,
-  type HopSecretDraw,
   type HopSecretPlane,
   type HopWireForm,
 } from './prove-hop-vault-secrets.ts'
+import { httpMisuse, refuseCredentialPlaceholders } from './prove-hop-placeholder-guard.ts'
 import { rideAutoReauth } from './prove-carrier-projection.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
 import {
@@ -66,7 +62,7 @@ import {
   yieldRoundSubspanHold,
   type ProveHopQuiesce,
 } from './prove-round-quiesce.ts'
-import { hopPlantOf, type HopPlantProvenance } from './prove-quiet-window.ts'
+import { hopPlantOf } from './prove-quiet-window.ts'
 import { hopMintHandlesOf } from './prove-hop-mint-handles.ts'
 import { drainPageCreateLanding } from './prove-page-create-span.ts'
 import { sendThroughThrottle } from './prove-hop-throttle.ts'
@@ -76,11 +72,9 @@ import {
   personaInfoOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
-import {
-  brokerHopPreWindow,
-  sealDbBracketOnProbeArrival,
-  type HopDbPreWindow,
-} from './prove-host-dispatch-db.ts'
+import { brokerHopPreWindow, sealDbBracketOnProbeArrival } from './prove-host-dispatch-db.ts'
+import type { PreparedExchange, SentExchange } from './prove-prepared-exchange.ts'
+import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
 import { claimDiffProbeHop } from './prove-diff.ts'
 import type { ControlFirstDispatch } from './prove-control-first-arms.ts'
 import {
@@ -96,7 +90,7 @@ import { runIsolatedAnonControl } from './tactics/anon-control.tactic.ts'
 import { withoutForeignAntiForgery } from './tactics/anon-control.tactic.ts'
 import { acquireSurfaceCsrfPreWindow, anonControlJarOf } from './auto-armer/csrf-surface.ts'
 import { ANY_ANON_CONTROL, type AnonControlPlan, type CausalArm } from './prove-arm-plan.ts'
-import { custodyMintsOf, hostMintedExchangeId, type RoundState } from './prove-round-state.ts'
+import { custodyMintsOf, type RoundState } from './prove-round-state.ts'
 import { retryAfterWireOf } from './prove-rate-limit-probe.ts'
 import {
   forkDialWireOf,
@@ -172,51 +166,6 @@ export async function dispatchPreparedExchange(
   const recorded = recordPreparedExchange(core, state, prepared, sent)
   await sealDbBracketOnProbeArrival(core, state, prepared, recorded)
   return recorded
-}
-
-/** One `kovo.http` request resolved for the wire (handles substituted, scope pinned) but not yet sent. */
-export interface PreparedExchange {
-  readonly persona: string
-  readonly rawReq: ProveHttpRequest
-  readonly followRedirects: boolean
-  readonly signal: AbortSignal
-  readonly method: string
-  readonly rawHeaders: NonNullable<HeaderBag>
-  readonly rawBody: string | undefined
-  readonly wireBody: ProveWireBody | undefined
-  readonly usedHandles: ReadonlySet<string>
-  readonly resolvedHref: string
-  readonly resolvedUrl: URL
-  readonly resolvedHeaders: NonNullable<HeaderBag>
-  readonly resolvedWireBody: ProveWireBody | undefined
-  readonly resolvedBody: string | undefined
-  /**
-   * `carried`: `resolvedHeaders` / `resolvedBody` still hold secret placeholders. Each send draws its own wire form
-   * ({@link SentExchange.wire}) and the round records the labeled one (`prove-hop-vault-secrets.ts`).
-   */
-  readonly secrets: HopSecretDraw
-  /** Broker 401 re-auth retry off: after a recorded revocation event, or a host-brokered memberAlive read (H3). */
-  readonly disableAutoReauth: boolean
-  /**
-   * `chain_ablation_decoy`: a chain value ablation control (stamped `ablation_control`, never custody); `fork_replay`: a
-   * probe-fork hop replayed verbatim on a decoy's sibling fork (no custody stamp, never recorded on the round).
-   */
-  readonly wireArm: 'hop' | 'chain_ablation_decoy' | 'fork_replay'
-  /** P5C: where the hop's socket dials (captured at prepare time: the live target, or a checked-out fork universe). */
-  readonly dial: HopDial
-  /** C100 M3: the hop's host plant provenance (its URL's planted twin keys), input of its isolation witness. */
-  readonly plant: HopPlantProvenance
-  /** The round jar session key the hop rides (the round's own, or one of its ephemeral anonymous control jars). */
-  readonly sessionKey: string
-  /** The hop's settlement tag at send time: a host arm's own tag, or `probe` on a claimed `kovo.diff` probe hop. */
-  readonly hopRole: string | undefined
-  /**
-   * P27-KU1: whether the round's DB write bracket opened on this hop (its landing reads `s2PostProbe`, E8); DB-BINDING
-   * S2: the owner-create span's `sPreProbe` when the hop is a candidate probe (its landing seals that span).
-   */
-  readonly dbPreWindow: HopDbPreWindow
-  /** DJ-AFL S3b: the host readback bracket's raw `Cookie` custody / frozen-fork swap (`none`: every other hop). */
-  readonly hostCookieCustody: { readonly kind: 'none' } | RuntimeHostCookieCustody
 }
 
 /**
@@ -421,8 +370,6 @@ async function prepareHop(
 
 /** An answered hop carried >= 1 host-computed `stepUpFactor` code. */
 const STEP_UP_FACTOR_DISPATCHED_COUNTER = 'coding_prove.step_up.factor_dispatched'
-/** A raw hop refused for carrying an unsubstituted secret placeholder (zero hops sent). */
-export const UNSUBSTITUTED_PLACEHOLDER_COUNTER = 'coding_prove.http.secret_placeholder_refused'
 
 /** Every text a hop's secret placeholders could ride in. */
 const hopCarriersOf = (
@@ -437,31 +384,6 @@ const hopCarriersOf = (
   ...(wireBody ? [proveWireBodyHandleCarrier(wireBody)] : []),
 ]
 
-/** A `factors_only` hop never carries a credential placeholder (`user.secret` / `kovo.users.disposable()`). */
-function refuseCredentialPlaceholders(
-  core: ProveHostCore,
-  state: RoundState,
-  plane: HopSecretPlane,
-  carriers: readonly string[],
-): void {
-  if (plane.kind !== 'factors_only' || !carriesRoundSecretPlaceholder(state, carriers)) return
-  core.onCounter?.(UNSUBSTITUTED_PLACEHOLDER_COUNTER)
-  throw new ProveSandboxApiMisuseError(
-    'kovo.http: the request carries a user.secret() / kovo.users.disposable() placeholder, which kovo.http never ' +
-      'substitutes (the literal placeholder would reach the wire)',
-    'anon.loginAs({ label, steps: [{ request: { method, url, headers, body } }] }) // placeholders resolve in ' +
-      'loginAs steps, page.fill and kovo.jar().fetch headers / body only',
-    'secret_placeholder_unsubstituted',
-  )
-}
-
-/** Membrane snapshot refusals of a hop's script-supplied input: catchable `sandbox_api_misuse` script errors. */
-const httpMisuse = (problem: string): ProveSandboxApiMisuseError =>
-  new ProveSandboxApiMisuseError(
-    `kovo.http: ${problem}`,
-    'kovo.http(persona, { url, method?, headers?, json? })',
-  )
-
 /** The hop's surfaceable route; a decoy, fork replay or host cookie-custody readback is host-internal (no stamp). */
 function routeStampOf(
   state: RoundState,
@@ -471,15 +393,6 @@ function routeStampOf(
   const { origin, pathname: path } = p.resolvedUrl
   const wireRoute = wireRouteOf({ rawRequestUrl: p.rawReq.url, origin, path })
   return { routeStamp: { round: state.round, wireRoute } }
-}
-
-/** A hop's response with its BH83 host order stamps (handed to the transport / response landed). */
-export interface SentExchange {
-  readonly res: RuntimeHttpResponse
-  readonly sentOrder: number
-  readonly doneOrder: number
-  /** The headers / body the answered send put on the wire, and what of them the round may record. */
-  readonly wire: HopWireForm
 }
 
 /** The wire form a send of `p` carries now (a factor code whose step was spent meanwhile waits for the next one). */
@@ -661,66 +574,6 @@ export function recordPreparedExchange(
   recordForkScope(state, committed.exchangeId, p, res.status)
   if (wire.jarSnapshot) state.jarSnapshots.set(committed.exchangeId, wire.jarSnapshot)
   return committed
-}
-
-/** One answered hop as {@link commitRoundExchange} commits it (`kovo.http` hop or a round-bound live page hop). */
-export interface RoundExchangeCommit {
-  /** The run recorder's id of the exchange (host fact log), else the round mints one from its `seq`. */
-  readonly recorderExchangeId: string | null
-  readonly persona: string
-  readonly usedHandles: ReadonlySet<string>
-  readonly status: number
-  readonly roleTag: string | null
-  /** BH83 host order: handed to the transport / response landed (ticks of the round's one host order ledger). */
-  readonly sentOrder: number
-  readonly doneOrder: number
-  readonly build: (stamp: {
-    readonly exchangeId: string
-    readonly seq: number
-  }) => RecordedRoundExchange
-}
-
-/** Listeners of a round's jar rotations (round-scoped: they die with their `RoundState`). */
-const JAR_ROTATION_LISTENERS = new WeakMap<RoundState, Set<(origin: string) => void>>()
-
-/** Subscribe to every committed round exchange whose response rotated a jar (`Set-Cookie`); returns unsubscribe. */
-export function onRoundJarRotated(
-  state: RoundState,
-  listener: (origin: string) => void,
-): () => void {
-  let listeners = JAR_ROTATION_LISTENERS.get(state)
-  if (listeners === undefined) JAR_ROTATION_LISTENERS.set(state, (listeners = new Set()))
-  listeners.add(listener)
-  return () => void listeners.delete(listener)
-}
-
-/**
- * THE round exchange ledger commit shared by every channel that records into a round (`kovo.http` hops and round-bound
- * live page hops): one `seq`, one exchange id, canary attribution, host order, the ledger append, then jar-rotation
- * listeners (a round-bound page re-mirrors the round jar the hop rotated).
- */
-export function commitRoundExchange(
-  core: ProveHostCore,
-  state: RoundState,
-  c: RoundExchangeCommit,
-): RecordedRoundExchange {
-  const seq = ++state.seq
-  const exchangeId = c.recorderExchangeId ?? hostMintedExchangeId(core.runId, state, `x${seq}`)
-  attributeCanaryMints(state.canaries, c.usedHandles, {
-    ...personaInfoOf(core, c.persona),
-    persona: c.persona,
-    exchangeId,
-    seq,
-    status: c.status,
-    ...(c.roleTag !== null ? { roleTag: c.roleTag } : {}),
-  })
-  const recorded = c.build({ exchangeId, seq })
-  recordHostOrder(state, exchangeId, c.sentOrder, c.doneOrder)
-  state.exchanges.push(recorded)
-  const rotated = Object.keys(recorded.responseHeaders).some(k => k.toLowerCase() === 'set-cookie')
-  if (rotated)
-    for (const listener of [...(JAR_ROTATION_LISTENERS.get(state) ?? [])]) listener(recorded.origin)
-  return recorded
 }
 
 /** The persona's registered host ride's re-auth policy (`broker` for every non-host persona). */

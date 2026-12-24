@@ -59,12 +59,8 @@ import {
   noteDiffArmUnrecordedPageHop,
   recordDiffArmPageHop,
 } from './prove-diff.ts'
-import {
-  commitRoundExchange,
-  hostControlFirstDispatch,
-  hostPreProbeArmDispatch,
-  onRoundJarRotated,
-} from './prove-host-dispatch.ts'
+import { hostControlFirstDispatch, hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
+import { commitRoundExchange, onRoundJarRotated } from './prove-round-exchange-ledger.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import { brokerPreProbeArms } from './prove-pre-probe-arms.ts'
 import { brokerControlFirstWriteArms } from './prove-control-first-arms.ts'

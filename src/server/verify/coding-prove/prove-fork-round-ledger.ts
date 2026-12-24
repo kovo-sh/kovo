@@ -17,7 +17,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { ForkCheckout } from './prove-fork-checkout.ts'
 import { newForkSentinelLedger, type ForkSentinelLedger } from './prove-fork-sentinel.ts'
-import type { PreparedExchange } from './prove-host-dispatch.ts'
+import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import type { ProveDbSnapshotPort, ProveForkUniverse } from './prove-host-ports.ts'
 
 /** The fork role one `kovo.prove({ twins })` twin rides: a race burst / serial twin, or a prerequisite sibling. */
