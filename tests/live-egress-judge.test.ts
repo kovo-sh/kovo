@@ -34,6 +34,8 @@ test('a loopback dial the seal does not name is judged; an unrelated public one 
     pinned('http://localhost:4000', '127.0.0.1'),
     pinned('http://[::1]:4000', '::1'),
     pinned('http://api.lab:4000', '127.0.0.1'),
+    pinned('http://api.localhost:4000', PUBLIC),
+    { kind: 'logical_unpinned', origin: 'http://app.localhost:3000', port: 3000 },
     { kind: 'logical_unpinned', origin: 'http://127.0.0.1:4000', port: 4000 },
     pinned('https://app.test', PUBLIC),
   ]
@@ -42,5 +44,11 @@ test('a loopback dial the seal does not name is judged; an unrelated public one 
     assert.equal(await verdict('GET', dial), 'admit', JSON.stringify(dial))
   }
   assert.equal(await verdict('PATCH', pinned('https://cdn.example', PUBLIC)), 'admit')
+  // The host's own cross-site page answers on loopback, on the target's port or any other: it is no target.
+  for (const port of [3000, 4000])
+    assert.equal(
+      await verdict('PATCH', pinned(`http://kovo-xs-0123456789abcdef.invalid:${port}`, '127.0.0.1')),
+      'admit',
+    )
   assert.equal(await verdict('PATCH', { kind: 'fork', forkId: 'f1' }), 'admit')
 })

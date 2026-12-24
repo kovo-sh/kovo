@@ -38,6 +38,52 @@ const BACKGROUND = `<iframe name="jsonp"></iframe>
     say('${PRESENCE}', JSON.stringify({ typing: typed() })))
 </script>`
 
+/** What {@link steppedLoginApp} answers `POST /login` with, and which writes its pages try beside the sign-in. */
+export interface SteppedLoginOptions {
+  /** `none`: the password form has no button, so the driver presses Enter in the field. */
+  readonly passwordSubmit: 'button' | 'none'
+  /** Markup of the identifier page and of the page the sign-in lands on. */
+  readonly identifierExtra: string
+  readonly landingExtra: string
+  readonly answer: { readonly status: 303 | 307 | 308; readonly location: string }
+}
+
+/** An app that asks for the identifier on one page and for the password on the next, each a form of its own. */
+export async function steppedLoginApp(t: TestContext, options: SteppedLoginOptions) {
+  const page = (res: ServerResponse, body: string) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    res.end(`<!doctype html>${body}`)
+  }
+  return await serveWriteLedger(t, (req, res, body) => {
+    const route = `${req.method} ${req.url}`
+    if (route === 'POST /identify') {
+      res.writeHead(303, { location: '/password' })
+      return void res.end()
+    }
+    if (route === 'POST /login') {
+      const signedIn = new URLSearchParams(body).get('password') === 'loopback-pass-1'
+      res.writeHead(signedIn ? options.answer.status : 303, {
+        location: signedIn ? options.answer.location : '/login',
+        ...(signedIn ? { 'set-cookie': 'sid=loopback_session_0123456789abcdef; Path=/' } : {}),
+      })
+      return void res.end()
+    }
+    if (route === 'GET /login')
+      return page(
+        res,
+        `<form method="post" action="/identify"><input name="username" autocomplete="username">
+        <button type="submit">Next</button></form>${options.identifierExtra}`,
+      )
+    if (route === 'GET /password')
+      return page(
+        res,
+        `<form method="post" action="/login"><input name="password" type="password">
+        ${options.passwordSubmit === 'button' ? '<button type="submit">Go</button>' : ''}</form>`,
+      )
+    page(res, `<p>ok</p>${req.url === '/home' ? options.landingExtra : ''}`)
+  })
+}
+
 /** An app whose sign-in page submits a form (or posts it from a script) while its background scripts write. */
 export async function chattyLoginApp(t: TestContext, extra: string) {
   const seen: string[] = []

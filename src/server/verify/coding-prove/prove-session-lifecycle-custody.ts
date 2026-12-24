@@ -223,7 +223,7 @@ export type RoundSessionPlan =
  * keys its session here, so all of one persona's hops share a single credential binding whichever path sends first.
  * A `round_jar` round's personas all ride `plan.session`. A `session_ending` round keys each persona once, on its
  * first send ({@link sessionEndingPersonaSession} over its {@link temporalPersonaRoleOf} role, from its host provenance
- * and the round's provisioned-subject custody, and the round's bound `revocationKind` at that moment); `keyed` is the persona -> session ledger the round-jar release reads.
+ * and the round's provisioned-subject custody, and the round's bound `revocationKind` at that moment).
  */
 export function roundPersonaSessions(
   plan: RoundSessionPlan,
@@ -237,13 +237,12 @@ export function roundPersonaSessions(
   },
 ): {
   readonly sessionOf: (persona: string) => string
-  readonly keyed: ReadonlyMap<string, string>
 } {
-  const keyed = new Map<string, string>()
   switch (plan.kind) {
     case 'round_jar':
-      return { sessionOf: () => plan.session, keyed }
-    case 'session_ending':
+      return { sessionOf: () => plan.session }
+    case 'session_ending': {
+      const keyed = new Map<string, string>()
       return {
         sessionOf: persona => {
           const known = keyed.get(persona)
@@ -261,8 +260,8 @@ export function roundPersonaSessions(
           keyed.set(persona, session)
           return session
         },
-        keyed,
       }
+    }
     default:
       return assertNever(plan, 'RoundSessionPlan')
   }

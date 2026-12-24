@@ -180,6 +180,8 @@ export async function browserLoginStrategy(
     scopePolicy: undefined,
     custodyManifest: undefined,
   })
+  const writes = policy.signInWrites
+  if (writes === null) throw new Error('A form_login policy always guards the writes of its sign-in.')
   const totpSeed = typeof ext.totpSeed === 'string' ? ext.totpSeed : ''
   if (totpSeed && !normalizeTotpSeed(totpSeed)) {
     throw new PersonaAuthError('AUTH_FAILED', 'Persona TOTP seed is not valid base32.')
@@ -235,7 +237,7 @@ export async function browserLoginStrategy(
   const typed: string[] = []
   const type = async (field: PlaywrightFormLocator, value: string): Promise<void> => {
     typed.push(value)
-    policy.signInWrites?.typing(value)
+    writes.typing()
     await field.fill(value, { timeout: 5_000 })
   }
   // Click the one actionable submit control; with none (or several) press Enter in the field just filled.
@@ -251,8 +253,11 @@ export async function browserLoginStrategy(
           : { via: 'enter', reason: choice.reason }),
       }),
     )
-    if (choice.kind === 'click') await choice.control.click({ timeout: 5_000 })
-    else await filled.press('Enter', { timeout: 5_000 })
+    await writes.withSubmit(() =>
+      choice.kind === 'click'
+        ? choice.control.click({ timeout: 5_000 })
+        : filled.press('Enter', { timeout: 5_000 }),
+    )
   }
   const responderOf = (origin: string): SignInResponder | null => {
     const normalized = normalizeScopeOrigin(origin)
@@ -358,7 +363,7 @@ export async function browserLoginStrategy(
       const ssoLink = page.locator(SSO_HANDOFF_LINK).first()
       const handOff = (await ssoLink.count()) > 0 ? ssoLink : await continueButton()
       if (handOff !== null) {
-        await handOff.click({ timeout: 5_000 })
+        await writes.withSubmit(() => handOff.click({ timeout: 5_000 }))
         await firstReached(page, signInInputs, deps.timeoutMs)
       }
     }
@@ -366,7 +371,10 @@ export async function browserLoginStrategy(
     if (labRequest !== null) {
       step = 'identifier'
       const account = { email, password }
-      await answerLabIdp(page, vendorRoutes, labRequest, account, deps.timeoutMs)
+      const idpPage = page
+      await writes.withSubmit(() =>
+        answerLabIdp(idpPage, vendorRoutes, labRequest, account, deps.timeoutMs),
+      )
     } else {
       await assertDeclaredFieldRendered(emailField, 'emailField')
       if (!(await hasCredentialInput())) {
@@ -437,6 +445,8 @@ export async function browserLoginStrategy(
       throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
     }
     step = 'completion'
+    // The page stays open while its session is read and proven: from here on it writes nothing.
+    writes.markSignedIn()
     // A throttled sign-in request signs nobody in, whatever anonymous cookies (such as a CSRF one) the app set.
     const seen = await observer.settleCustody()
     const limited = signInRateLimit({ exchanges: seen.exchanges, typed, responderOf })
@@ -604,7 +614,7 @@ export async function browserLoginStrategy(
     if (persist && contextHeaders.size > 0) peers.withdraw(contextHeaders)
     if (afterSignIn.kind === 'use_page') {
       deps.killSwitch.assertAllowed(tenantId ?? null)
-      policy.signInWrites?.beginOperatorStep()
+      writes.beginOperatorStep()
       await afterSignIn.run(page)
     }
     const claims = session.headerType === 'bearer' ? decodeJwtPayload(session.value) : null

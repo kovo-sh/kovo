@@ -19,8 +19,8 @@
  * and a reading that settled nothing (or a resolver that threw) refuses too. No refusal reason is ever parsed.
  *
  * Refusals and the revert exemption belong to one `(runId, roundId)`: the ledger learns ids as the run reads them, so a
- * round whose own live write to a path and query was admitted before that keeps them (its revert must reach the universe
- * the write changed). No other round, and no hop outside a round, inherits it. A round's release closes its judge for
+ * round whose own live write (method, path and query) was admitted before that may repeat it (a revert by the same call
+ * must reach the universe the write changed). No other round, and no hop outside a round, inherits it. A round's release closes its judge for
  * good: a late hop of the round sends nothing more, and a refusal it latched stays readable until the run ends.
  */
 import type {
@@ -36,12 +36,13 @@ import type {
   ForkabilityReading,
   ForkabilityResolver,
 } from '../../core/ports/target-forkability.ts'
-import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
 import { isProvenReadOnlyClientMessage } from '../../protocol/ws-client-message-proof.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
+import { classifyHostLiteral } from '../egress/gateway-address.ts'
+import { isCrossSiteVirtualHost } from '../egress/gateway-virtual-upstream.ts'
 import type { GrantLoopbackOriginRemap } from './broker-origin-remap.ts'
 import { normalizeRunKey, type PublicAddress } from './broker-types.ts'
 import type { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
@@ -101,13 +102,22 @@ const portOf = (url: URL): string =>
 /** A URL's host as DNS compares it: `app.test.` is `app.test`. */
 const hostOf = (url: URL): string => normalizeHostname(url.hostname)
 
+/** `localhost`, any `*.localhost` (RFC 6761) and every loopback address literal. */
+const isLoopbackHost = (host: string): boolean => classifyHostLiteral(host) === 'loopback'
+
+/** Whether the hop lands on this machine's loopback, by name or by address; the host's own cross-site page is no target. */
+function dialsLoopback(dial: Exclude<EgressDialTarget, { kind: 'fork' }>): boolean {
+  const host = hostOf(new URL(dial.origin))
+  if (isCrossSiteVirtualHost(host)) return false
+  return isLoopbackHost(host) || (dial.kind === 'pinned' && isLoopbackHost(dial.address))
+}
+
 /** Whether the hop really reaches the sealed origin `target`; every loopback spelling of its host is the same machine. */
 function reachesTarget(dial: Exclude<EgressDialTarget, { kind: 'fork' }>, target: URL): boolean {
   if (String(dial.port) !== portOf(target)) return false
   const [host, sealed] = [hostOf(new URL(dial.origin)), hostOf(target)]
   if (host === sealed) return true
-  if (!isLoopbackLiteral(sealed)) return false
-  return isLoopbackLiteral(host) || (dial.kind === 'pinned' && isLoopbackLiteral(dial.address))
+  return isLoopbackHost(sealed) && dialsLoopback(dial)
 }
 
 /** The live origin the hop reaches (`null`: none of the target's): a sealed one, else any loopback service. */
@@ -117,10 +127,7 @@ function liveOriginOf(
 ): string | null {
   const sealed = seal.approvedOrigins.find(origin => reachesTarget(dial, new URL(origin)))
   if (sealed !== undefined) return sealed
-  const loopback =
-    isLoopbackLiteral(hostOf(new URL(dial.origin))) ||
-    (dial.kind === 'pinned' && isLoopbackLiteral(dial.address))
-  return loopback ? dial.origin : null
+  return dialsLoopback(dial) ? dial.origin : null
 }
 
 /**
@@ -211,7 +218,7 @@ function mintJudge(
 ): MintedJudge {
   let first: EgressRefusal | null = null
   let closed = false
-  /** `live origin + path + query` of what this round's admitted writes already changed on the live target. */
+  /** `method + live origin + path + query` of what this round's admitted writes already changed on the live target. */
   const liveWrites = new Set<string>()
   const refuse = (
     hop: EgressHop,
@@ -227,10 +234,11 @@ function mintJudge(
   }
   /** Why no hop at all may leave through this judge (`null`: the hop itself decides). */
   const shut = (hop: EgressHop, state: RunSealState): EgressRefusal | null => {
-    const problem = closed
-      ? 'the round this hop belongs to already ended.'
-      : state.kind === 'disposed'
+    const problem =
+      state.kind === 'disposed'
         ? 'the run this hop belongs to already ended.'
+        : closed
+          ? 'the round this hop belongs to already ended.'
         : state.kind === 'unbound'
           ? 'the live target of this run is not sealed yet, so nothing of the run may be sent.'
           : null
@@ -248,7 +256,7 @@ function mintJudge(
     if (reached === null) return ADMITTED(hop)
     const written =
       hop.kind === 'http_request' && !isReplaySafeReadMethod(hop.method)
-        ? `${reached}${hop.url.pathname}${hop.url.search}`
+        ? `${hop.method.toUpperCase()} ${reached}${hop.url.pathname}${hop.url.search}`
         : null
     if (written !== null && liveWrites.has(written)) return ADMITTED(hop)
     const concern = liveConcern(hop, path => addressesShared(seal, path))
@@ -354,8 +362,10 @@ export class LiveEgressJudges {
         'addressed',
     )
     // Held before the run is sealed too, so an early refusal survives the binding. A flow with no run never refuses, and
-    // a disposed run always does: neither has a latch to hold.
+    // a disposed run always does: neither has a latch to hold. Nobody could close the latter's judge later, so it is
+    // closed now: the run bound again must not open it.
     const { kind } = this.#stateOf(runKey)
+    if (kind === 'disposed') minted.close()
     if (kind === 'no_run' || kind === 'disposed') return minted
     const rounds = this.#judges.get(runKey) ?? new Map<string | null, MintedJudge>()
     rounds.set(roundId, minted)

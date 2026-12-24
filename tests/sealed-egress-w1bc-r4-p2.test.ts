@@ -244,7 +244,7 @@ describe('live egress judge', () => {
     assert.equal(await send('r1', 'PATCH', `https://cdn.test.${BOB}`), 'admit')
   })
 
-  test('an admitted write exempts its own query alone', async () => {
+  test('an admitted write exempts its own method and query alone', async () => {
     const { attest, send } = sealedJudges(APP)
     const at = (id: string) => `${APP}${BOB}?id=${id}`
     // Nothing attested yet whose account the path names, so this write goes out and may be reverted.
@@ -252,6 +252,23 @@ describe('live egress judge', () => {
     attest()
     assert.equal(await send('r1', 'POST', at('disposable')), 'admit')
     assert.equal(await send('r1', 'POST', at(IDS.bob!)), 'refuse')
+    assert.equal(await send('r1', 'DELETE', at('disposable')), 'refuse')
+  })
+
+  test('a judge handed out for a disposed run stays closed once the run is bound again', async () => {
+    const { judges } = sealedJudges(APP)
+    judges.disposeRun(RUN)
+    const late = judges.judgeOf(RUN, 'r1')
+    judges.bindRun(RUN, {
+      ...{ authority: 'run_session', approvedOrigins: [APP] },
+      ...{ sharedPersonas: new Set(Object.keys(IDS)), forkability: forkableAtS0 },
+    })
+    const dial = { kind: 'pinned', origin: APP, address: '203.0.113.7', port: 443 } as const
+    const url = new URL('/me', APP)
+    const hop = { kind: 'http_request', plane: 'script_http', method: 'GET', url, dial } as const
+    const signal = AbortSignal.timeout(5_000)
+    assert.equal((await late.judge(hop, signal)).kind, 'refuse')
+    assert.equal((await judges.judgeOf(RUN, 'r1').judge(hop, signal)).kind, 'admit')
   })
 })
 

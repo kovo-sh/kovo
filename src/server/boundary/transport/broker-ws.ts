@@ -378,8 +378,7 @@ export const defaultWsTransport: WebsocketTransport = async (url, address, signa
       const end = await runRawWsScript(session, options, endsAt, signal)
       if (end.kind === 'error') error = end.message
       else stop = await wsScriptStop(session, end, endsAt, signal)
-    } else if (handshake.status === 101)
-      error = 'Invalid Sec-WebSocket-Accept header during handshake.'
+    } else error = handshake.refusal
   } catch (err) {
     error = errorMessage(err)
   } finally {

@@ -168,13 +168,11 @@ function scopeSessionEndingLogins(
   core: ProveHostCore,
   state: RoundState,
   plan: RoundSessionPlan,
-  keyed: ReadonlyMap<string, string>,
 ): ProveHostCore {
   if (plan.kind === 'round_jar') return core
   // Registered before any other round cleanup, so it runs after all of them (cleanups run in reverse order).
-  state.deferred.push(() => {
-    if ([...keyed.values()].includes(plan.roundJar)) core.wire.endSession(plan.roundJar)
-  })
+  // Released even when no persona rode it: a late first hop of the round would open its egress judge anew.
+  state.deferred.push(() => core.wire.endSession(plan.roundJar))
   if (plan.lifecycle.endingRole === 'revocationEvent') openSessionEndingShield(core, state)
   const boundKind = () => effectiveProveArgs(state.bindings)['revocationKind']
   const send: ProveHostCore['sendFn'] = (persona, req, signal, custody) => {
@@ -298,7 +296,7 @@ export function openRoundSandbox(
   // The proof call's `usedPlaintexts` ledger is its identity (one per call, shared by its rounds): FP-2 lease pinning.
   const handshake = openRoundAuthHandshake(core, state, usedPlaintexts)
   // A session-ending round's per-persona transport sessions (its plain-jar release runs after every other cleanup).
-  const sendCore = scopeSessionEndingLogins(core, state, plan, personaSessions.keyed)
+  const sendCore = scopeSessionEndingLogins(core, state, plan)
   // Round teardown closes every websocket the round still holds (host cleanup, beside `afterEach`).
   state.deferred.push(() => closeRoundSockets(state))
 

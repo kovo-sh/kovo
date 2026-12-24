@@ -154,6 +154,10 @@ export async function installFormLoginRouteGuard(
 ): Promise<void> {
   const writes = guard.policy.signInWrites
   const refusedWrites = new Set<string>()
+  context.on?.('requestfailed', request => {
+    const [method, url] = [request.method?.(), URL.parse(request.url())]
+    if (method && url) writes?.abandon(method, url)
+  })
   await context.route('**/*', async route => {
     const reqUrl = route.request().url()
     guard.observer.observeRouted(route.request())
@@ -179,6 +183,13 @@ export async function installFormLoginRouteGuard(
       }
       return
     }
+    // A request whose method the driver does not tell may be a write.
+    const rawMethod = route.request().method?.()
+    if (!rawMethod) {
+      await route.abort('blockedbyclient')
+      return
+    }
+    const method = rawMethod.toUpperCase()
     // A faked vendor page of this project's lab: answered through the lab's egress gate (credentialless, lab-CA
     // TLS), never through the browser's own network and never a credential origin.
     const vendor = matchLabVendorHost(guard.vendor.routes, parsed)
@@ -194,7 +205,7 @@ export async function installFormLoginRouteGuard(
         guard.vendor.session,
         vendor,
         {
-          method: (request.method?.() ?? 'GET').toUpperCase(),
+          method,
           url: parsed,
           headers: asRawCallerHeaders(request.headers?.() ?? {}),
           body: request.postDataBuffer?.() ?? null,
@@ -206,7 +217,6 @@ export async function installFormLoginRouteGuard(
     }
     try {
       const origin = parsed.origin
-      const method = (route.request().method?.() ?? 'GET').toUpperCase()
       const resourceType = route.request().resourceType?.() ?? 'document'
       const exact = guard.policy.isExactAllowlisted(origin)
       if (exact && writes?.admits(route.request()) !== true) {
@@ -215,7 +225,8 @@ export async function installFormLoginRouteGuard(
         if (!refusedWrites.has(refused))
           console.info(JSON.stringify({ type: 'auth.sign_in_write.refused', request: refused }))
         refusedWrites.add(refused)
-        await route.abort('blockedbyclient')
+        // `ERR_ABORTED` leaves the page as it is; any other failure of its own form submit replaces it with an error page.
+        await route.abort('aborted')
         return
       }
       // The policy admits exact origins (any method; plaintext only exactly) and read-only in-scope origins; a
@@ -241,6 +252,7 @@ export async function installFormLoginRouteGuard(
       await route.continue()
       return
     } catch {
+      writes?.abandon(method, parsed)
       await route.abort('blockedbyclient')
       return
     }

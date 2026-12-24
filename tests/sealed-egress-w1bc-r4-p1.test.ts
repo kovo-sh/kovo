@@ -6,7 +6,11 @@
 import assert from 'node:assert/strict'
 import { request } from 'node:http'
 import { describe, test, type TestContext } from 'node:test'
+import { createAuthWireObserver } from '../src/server/boundary/auth/auth-wire-observer.ts'
+import { installFormLoginRouteGuard } from '../src/server/boundary/auth/persona-auth-browser.ts'
+import type { PlaywrightFormContext } from '../src/server/boundary/auth/persona-auth-types.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { LabVendorSession } from '../src/server/boundary/egress/lab-vendor-route.ts'
 import { BrokerDenied, RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import { sealRunEgress } from '../src/server/orchestration/run-egress-seal.ts'
@@ -49,6 +53,61 @@ describe('a form login in a page that writes in the background', () => {
     assert.equal(await send('POST', '/login'), 'severed')
     assert.deepEqual(app.writes, ['POST /login'])
   })
+
+  test('a write the browser gave up leaves the proxy no pass, and a write without a method is refused', async t => {
+    const app = await chattyLoginApp(t, '')
+    const policy = formPolicy({ origin: app.origin, allowLocalLab: true })
+    const proxy = await authProxy(policy)
+    t.after(() => proxy.close())
+    const login = `${app.origin}/login`
+    const post = () => through(proxy.proxyConfig, 'POST', login)
+    // The browser's side of the guard: its route handler and its `requestfailed` event.
+    let onRoute: Parameters<PlaywrightFormContext['route']>[1] | undefined
+    let onFailed: Parameters<NonNullable<PlaywrightFormContext['on']>>[1] | undefined
+    const context: PlaywrightFormContext = {
+      route: async (_url, handler) => void (onRoute = handler),
+      on: (_event, listener) => void (onFailed = listener),
+      newPage: async () => assert.fail('no page is opened'),
+      cookies: async () => [],
+      close: async () => undefined,
+    }
+    await installFormLoginRouteGuard(
+      { timeoutMs: 5_000, browserHostSafety: async () => ({ safe: true, addresses: [] }) },
+      context,
+      {
+        ...{ policy, pinnedHosts: new Map() },
+        observer: createAuthWireObserver({
+          ...{ policy, exactOriginHeadersOnly: false, recordCustody: true },
+          onNavigationOrigin: undefined,
+        }),
+        vendor: { routes: { kind: 'none' }, session: new LabVendorSession(), secrets: [] },
+      },
+    )
+    const request = { url: () => login, method: () => 'POST' }
+    /** One submit of the driver whose write the browser routes: what the guard told the browser to do. */
+    const submit = async (routed: { url(): string; method?(): string }, send = async () => {}) => {
+      const did: string[] = []
+      await policy.signInWrites?.withSubmit(async () => {
+        await onRoute?.({
+          request: () => routed,
+          abort: async () => void did.push('abort'),
+          continue: async () => (did.push('continue'), await send()),
+        })
+      })
+      return did
+    }
+    assert.deepEqual(await submit(request), ['continue'])
+    onFailed?.(request)
+    assert.equal(await post(), 'severed', 'the request failed')
+    const closed = async () => Promise.reject(new Error('Target closed'))
+    assert.deepEqual(await submit(request, closed), ['continue', 'abort'])
+    assert.equal(await post(), 'severed', 'the browser never sent it')
+    assert.deepEqual(await submit({ url: request.url }), ['abort'])
+    assert.equal(await post(), 'severed')
+    assert.deepEqual(app.writes, [])
+    assert.deepEqual(await submit(request), ['continue'])
+    assert.equal(await post(), 303)
+  })
 })
 
 // ---- the seal of a run -----------------------------------------------------------------------------
@@ -77,6 +136,7 @@ describe('a write at a shared account on a target origin nobody approved by name
           ...{ id: `persona-${handle}`, handle, roleLabel: handle, authKind: 'header' },
           ...{ headerName: 'Authorization', secret: `Bearer ${handle}`, canaryMarkers: [] },
           originAllowlist: [app.origin],
+          loginConfig: { adapter: 'browser_session', idpOrigins: ['https://idp.test'] },
         } as unknown as ResolvedPersona,
       ]),
     )
@@ -145,6 +205,7 @@ describe('a write at a shared account on a target origin nobody approved by name
     }
     for (const host of ['app.test', 'www.app.test', 'www.shop.test', 'shop.test'])
       assert.equal(await patch(`https://${host}`), 'refuse', host)
+    assert.equal(await patch('https://idp.test'), 'refuse', "a persona's identity provider")
     assert.equal(await patch('https://cdn.test'), 'admit')
   })
 })

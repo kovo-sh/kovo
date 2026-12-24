@@ -95,7 +95,7 @@ export const REPLAY_REWRITTEN: ReadonlySet<string> = new Set([
 
 /**
  * Owned by the WebSocket opening handshake (RFC 6455 §4.1): a caller header under one of these names never reaches
- * the upgrade request, so the transport's own key / version / subprotocol / framing stand, and the next-hop proxy
+ * the upgrade request, so the transport's own key / version / subprotocol / extensions (none) / framing stand, and the next-hop proxy
  * credential never reaches the origin.
  */
 // @syntactic-regex: rfc RFC 9110 / RFC 9113 / RFC 6455 header-name wire grammar
@@ -103,6 +103,7 @@ export const WS_HANDSHAKE_OWNED: ReadonlySet<string> = new Set([
   'connection',
   'host',
   'proxy-authorization',
+  'sec-websocket-extensions',
   'sec-websocket-key',
   'sec-websocket-protocol',
   'sec-websocket-version',

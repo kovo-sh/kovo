@@ -18,6 +18,7 @@ import { describe, test } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   brokerSessionHandle,
+  isUpstreamLoginSessionKey,
   resolveIsolatedSessionKey,
   roundSessionBrokerHandle,
   upstreamLoginSessionKey,
@@ -324,9 +325,15 @@ describe('per-round jar isolation never mints an upstream login', () => {
       'the shared persona session survives the revocation round',
     )
     assert.ok(h.released.length >= 1)
-    // The persona's and the anonymous control's round jars are both released under the upstream-login handle.
-    for (const r of h.released)
+    // The persona's and the anonymous control's round jars are both released under the upstream-login handle. The plain
+    // round key, which nobody rode here, ends with them (no jar), so no late hop opens its egress judge.
+    const [upstream, plain] = [true, false].map(login =>
+      h.released.filter(r => isUpstreamLoginSessionKey(r.session) === login),
+    )
+    assert.ok(upstream!.length >= 1)
+    for (const r of upstream!)
       assert.ok(r.jars >= 1, `${r.session}: the round jars are released at round end`)
+    assert.equal(plain!.length, upstream!.length)
   })
 })
 

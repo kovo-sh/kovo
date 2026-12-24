@@ -39,18 +39,21 @@ function forkabilityOf(universe: ProveForkUniversePort): ForkabilityResolver {
 
 /**
  * Every origin a hop of the run may reach as its target: the approved ones, the origins its personas sign in to and send
- * credentials to, and the `apex <-> www.` sibling of each, which a browser session follows as the same app
+ * credentials to, their identity providers (whose token endpoint takes a refresh as a `POST`), and the `apex <-> www.` sibling of each, which a browser session follows as the same app
  * (`auth-origin-policy.ts`).
  */
 function targetReachOf(
   approvedOrigins: readonly string[],
   personas: ReadonlyMap<string, ResolvedPersona>,
 ): string[] {
-  const allowlisted = [...personas.values()]
-    .flatMap(persona => persona.originAllowlist)
+  const signedInTo = [...personas.values()]
+    .flatMap(({ originAllowlist, loginConfig }) => [
+      ...originAllowlist,
+      ...(loginConfig?.idpOrigins ?? []),
+    ])
     .flatMap(entry => (URL.canParse(entry) ? [new URL(entry)] : []))
     .filter(url => url.protocol === 'https:' || url.protocol === 'http:')
-  const named = [...approvedOrigins.map(origin => new URL(origin)), ...allowlisted].map(
+  const named = [...approvedOrigins.map(origin => new URL(origin)), ...signedInTo].map(
     url => url.origin,
   )
   const siblings = named.flatMap(origin => wwwSiblingOrigin(origin) ?? [])
