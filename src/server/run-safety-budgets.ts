@@ -11,6 +11,7 @@
  * re-exported here, so call sites import from one place and no resolver takes its tables as a parameter.
  */
 import { availableParallelism } from 'node:os'
+import { MAX_LAB_CONTAINER_MEMORY_BYTES } from './core/budgets/run-safety-budgets-lab.ts'
 import {
   DEFAULT_MAX_TUNNEL_LIFETIME_MS,
   parseBoundedBudgetEnv,
@@ -485,19 +486,35 @@ export const LAB_COLD_BOOT_DISCOVERY_MAX_MS = 300_000
 export const LAB_BOOT_LOG_TAIL_LINES = 40 // kovo-cap: physical: boot-failure diagnostic excerpt, byte-bounded downstream
 // ---- Lab warm fork standby depth (`runtime/lab/lab-fork-run-state.ts`) ----
 /**
- * Idle warm fork universes one run keeps booted. Each is a whole container set (fork primary, relay, cloned servers), so
- * `maxDepth` is the memory ceiling: at most `maxDepth` idle sets per run, every container under its own cgroup limit
- * (`MAX_LAB_CONTAINER_MEMORY_BYTES`). A run whose latest fork boot took longer than `slowBootMs` keeps `maxDepth`, so
- * back-to-back mutating rounds overlap the refill; any other run (nothing measured yet included) keeps `defaultDepth`.
- * Checked-out forks are never counted or capped.
+ * Idle warm fork universes one run keeps booted: `defaultDepth` before any demand. A fork boot past `slowBootMs` outlasts
+ * a round, so such a run keeps one standby beyond its demand and back-to-back rounds overlap the refill.
  */
-// kovo-cap: physical:LAB_FORK_STANDBY (idle per-run fork container memory bound)
-export const LAB_FORK_STANDBY_BUDGET = { defaultDepth: 1, maxDepth: 2, slowBootMs: 30_000 } as const
+export const LAB_FORK_STANDBY_BUDGET = { defaultDepth: 1, slowBootMs: 30_000 } as const
 
-/** Warm standby depth for a run whose latest fork boot took `observedBootMs` (`null`: none measured yet). */
-export function resolveLabForkStandbyDepth(observedBootMs: number | null): number {
-  const { defaultDepth, maxDepth, slowBootMs } = LAB_FORK_STANDBY_BUDGET
-  return observedBootMs !== null && observedBootMs > slowBootMs ? maxDepth : defaultDepth
+/** The live facts one run's standby depth is resolved from. */
+export interface LabForkStandbyLoad {
+  /** How long the run's latest fork boot took (`null`: none measured yet). */
+  readonly observedBootMs: number | null
+  /** Forks checked out now plus checkouts still waiting for one. */
+  readonly demand: number
+  /** Estimated memory of one whole fork container set. */
+  readonly forkMemoryBytes: number
+}
+
+/**
+ * Warm standby depth of a run: one per live checkout (plus one on a slow boot), never below `defaultDepth`. The only
+ * ceiling is memory: the idle sets together fit `MAX_LAB_CONTAINER_MEMORY_BYTES`. Never decreases as demand or boot
+ * time grows. Checked-out forks are never capped, and their memory is not part of the idle bound.
+ */
+export function resolveLabForkStandbyDepth(load: LabForkStandbyLoad): number {
+  const { defaultDepth, slowBootMs } = LAB_FORK_STANDBY_BUDGET
+  const { observedBootMs, demand, forkMemoryBytes } = load
+  const slow = observedBootMs !== null && observedBootMs > slowBootMs
+  const wanted = Math.max(defaultDepth, demand) + (slow ? 1 : 0)
+  // An unusable estimate bounds nothing: keep the default depth.
+  const fitting =
+    forkMemoryBytes > 0 ? Math.floor(MAX_LAB_CONTAINER_MEMORY_BYTES / forkMemoryBytes) : defaultDepth
+  return Math.max(defaultDepth, Math.min(wanted, fitting))
 }
 
 // ---- C57 Rung-3: lab service memory defaults (`lab-runner.ts`; clamped by MAX_LAB_CONTAINER_MEMORY_BYTES) ----

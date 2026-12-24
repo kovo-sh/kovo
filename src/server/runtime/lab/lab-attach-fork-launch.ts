@@ -238,6 +238,10 @@ export function isClonedLiveVolume(m: AttachMount, volume: AttachForkVolumeMount
   )
 }
 
+/** The cgroup limits of every attach fork primary: the lab primary defaults under the operator's `KOVO_LAB_MAX_*`. */
+export const attachForkResourceLimits = (env: NodeJS.ProcessEnv) =>
+  resolveLabServiceResourceLimits({ memoryLimit: labServiceMemoryRequest({}, {}, true) }, {}, env)
+
 /**
  * The fork's hardened `docker run` argv (every value from the inspected primary rides as one argv element): bounded
  * cgroup limits, every mount swapped for the fork's own (the SQLite data volume's clone, or one of `ownMounts`:
@@ -261,11 +265,7 @@ export function buildAttachForkRunArgs(input: {
   readonly env: NodeJS.ProcessEnv
 }): string[] {
   const { template: t } = input
-  const limits = resolveLabServiceResourceLimits(
-    { memoryLimit: labServiceMemoryRequest({}, {}, true) },
-    {},
-    input.env,
-  )
+  const limits = attachForkResourceLimits(input.env)
   const labels = {
     [LAB_LABELS.lab]: '1',
     [LAB_LABELS.run]: input.runId,

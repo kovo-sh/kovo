@@ -234,6 +234,7 @@ describe('lab fork run state: a claimed standby launch that fails is retried col
       exec,
       survey: async () => ({ kind: 'forkable' }),
       keyOf: () => ({ id: 'template' }),
+      forkMemoryBytes: () => 1024 ** 3,
       launch: async runId => {
         const at = ++count.launches
         if (at === 1) await gate.promise
