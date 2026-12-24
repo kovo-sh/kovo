@@ -51,7 +51,7 @@ import {
   type StepUpArm,
   type StepUpFactorBypassInput,
 } from './protocol-state-reauth.ts'
-import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/denied-control-body.ts'
+import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/request-plane-diffs.ts'
 import {
   armOperation,
   benignWriteBound,

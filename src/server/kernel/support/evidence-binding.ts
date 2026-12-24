@@ -57,14 +57,15 @@ import {
   type ArmIdentityPairing,
   type RecordedArmIdentity,
 } from './arm-identity-relation.ts'
-import { deniedBodyBinds, type DeniedControlBody } from './denied-control-body.ts'
 import { negotiationLinesOf, negotiationPlanesBind } from './negotiation-binding.ts'
 import {
+  deniedBodyBinds,
   foldUnreservedEscapes,
   jsonLeafDiffs,
   pairValueDiffs,
   sortedPairs,
   sortedQuery,
+  type DeniedControlBody,
 } from './request-plane-diffs.ts'
 
 export { foldUnreservedEscapes }

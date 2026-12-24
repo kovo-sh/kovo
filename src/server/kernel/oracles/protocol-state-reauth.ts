@@ -49,7 +49,7 @@ import {
   type ProtocolReadArm,
 } from './protocol-state-readback.ts'
 import { sealedBodyText } from '../wire-leaves.ts'
-import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/denied-control-body.ts'
+import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/request-plane-diffs.ts'
 
 const CALLER_BOUND_LEAF: DeniedControlBody = Object.freeze({ kind: 'one_leaf_caller_bound' })
 const CALLER_BOUND_SHAPE: DeniedControlBody = Object.freeze({ kind: 'shape_caller_bound' })

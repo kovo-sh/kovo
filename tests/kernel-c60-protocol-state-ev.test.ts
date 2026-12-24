@@ -143,7 +143,10 @@ describe('raw wire bodies win over pre-parsed records (@kernel)', () => {
     json.input.crossOriginProbe.requestHeaders = { 'content-type': 'text/plain;charset=UTF-8' }
     json.input.crossOriginProbe.requestBody = JSON.stringify({ bio: CANARY })
     // The controls send the probe's JSON encoding (c60-8c7ee98750: mixed encodings never bind).
-    for (const [k, bio] of [['unauthControl', 'anon'], ['validCsrfControl', 'ctrl']] as const) {
+    for (const [k, bio] of [
+      ['unauthControl', 'anon'],
+      ['validCsrfControl', 'ctrl'],
+    ] as const) {
       json.input[k].requestHeaders = { 'content-type': 'application/json' }
       json.input[k].requestBody = JSON.stringify({ bio })
     }

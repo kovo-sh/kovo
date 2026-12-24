@@ -15,7 +15,7 @@ import { decodeProtocolResponse, type DecodedRequest } from '../../protocol/oper
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import { armIdentityOfRecord } from '../support/arm-identity-relation.ts'
-import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/denied-control-body.ts'
+import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/request-plane-diffs.ts'
 import {
   foldUnreservedEscapes,
   sameTargetExceptValue,
