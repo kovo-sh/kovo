@@ -3,8 +3,8 @@
  *  - S1-RK1: a declared PRG (`302` / `303`) or committed-`500` mutating terminal stands only on a strict readback
  *    (`nonzero` delta over pre-write baselines, a written value no baseline served, sole writer); never `no_baseline`.
  *  - S1-RK4: a strictly in-window inert grant-object read (`inertGrantObjectRead` only) by a non-prober never vetoes.
- *  - S1-RK5: a bodyless `204` probe reads its media type off a sealed non-empty same-operation `2xx` (no reference, or
- *    an HTML edge challenge: rejected).
+ *  - S1-RK5: a bodyless `204` probe reads its media type off sealed non-empty same-operation or same-target REST `2xx`
+ *    references (no stating reference, disagreeing references, or an HTML edge challenge: rejected).
  *  - S1-RK7: the stored browser sink decodes request planes to a bounded fixpoint (ES6 `\u{...}`, semicolon-less HTML
  *    numeric references, fail-closed malformed `%XX`), scanning CSS and Base64 on the raw and every decoded layer.
  * Rejecting FP corpus pins: `r305-stage2-cf10-{prg-303-zero-delta,invite-accept-get,rbac-204-html-edge-401,
@@ -375,8 +375,11 @@ describe('S1-RK5: bodyless 204 probe media-type reference', () => {
     responseBody: '{"deleted":true}',
     responseHeaders: { 'content-type': 'application/json; charset=utf-8' },
   }
-  /** Member `DELETE` of one webhook (bodyless `204`), the owner's privileged control `priv`, an anon control. */
-  function run(anon: Partial<Ex>, priv: Partial<Ex> = {}) {
+  /**
+   * Member `DELETE` of one webhook (bodyless `204`), the owner's privileged control `priv`, an anon control, and the
+   * owner's pre-delete `GET` of the same webhook (`before`: a same-target reference once it states a media type).
+   */
+  function run(anon: Partial<Ex>, priv: Partial<Ex> = {}, before: Partial<Ex> = {}) {
     const del = { method: 'DELETE', path: ITEM }
     return evaluateIntraTenantRbac({
       probeExchange: ex({
@@ -415,6 +418,7 @@ describe('S1-RK5: bodyless 204 probe media-type reference', () => {
         ...owner,
         ...{ exchangeId: 'before', seq: 5, method: 'GET', path: ITEM, status: 200 },
         responseJson: { id: 'wh_0', label: 'owner-set' },
+        ...before,
       }),
       afterReadExchange: ex({
         ...owner,
@@ -479,6 +483,31 @@ describe('S1-RK5: bodyless 204 probe media-type reference', () => {
     for (const anon of [{}, FORBIDDEN, NOT_FOUND]) noAnonControl(run(anon))
     // An empty-bodied 2xx is no media reference.
     noAnonControl(run(FORBIDDEN, { status: 200, responseBody: '', responseHeaders: JSON_CT }))
+  })
+
+  // CF-10 follow-up: a REST `DELETE` answered `204` never serves a non-empty `DELETE` 2xx; its resource states its media
+  // type on a same-target `GET` (any method on the byte-exact wire target and origin).
+  const JSON_GET = { responseHeaders: JSON_CT }
+  it('TP: a JSON 401 / 403 / 404 anon control matches the 204 probe through a same-target JSON GET 200', () => {
+    for (const anon of [{}, FORBIDDEN, NOT_FOUND]) {
+      const v = run(anon, {}, JSON_GET)
+      assert.equal(v.confirmed, true, `${JSON.stringify(anon)}: ${v.rejectedBy} ${v.reason}`)
+    }
+  })
+
+  it('clean twin: an HTML edge 401 / 403 mismatches the same-target JSON GET reference', () => {
+    noAnonControl(run(html, {}, JSON_GET))
+    noAnonControl(run({ ...html, status: 403 }, {}, JSON_GET))
+  })
+
+  it('clean twin: same-target 2xx references that disagree on media type fail closed', () => {
+    const htmlPriv = { ...REF, ...html, status: 200 }
+    for (const anon of [{}, FORBIDDEN, NOT_FOUND]) {
+      // A same-operation HTML 200 beside a same-target JSON GET 200.
+      noAnonControl(run(anon, htmlPriv, JSON_GET))
+      // A same-operation JSON 200 beside a same-target HTML GET 200.
+      noAnonControl(run(anon, REF, { responseHeaders: HTML_CT }))
+    }
   })
 
   it('FP corpus pin: a 204 probe vs a text/html edge 401 stays rejected', () => {
