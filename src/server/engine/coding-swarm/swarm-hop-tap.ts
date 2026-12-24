@@ -18,10 +18,7 @@ import type {
   ExplorePriorSighting,
   RuntimeHttpRequest,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import {
-  type EgressUniverse,
-  egressUniverseOf,
-} from '../live-egress-disposable.ts'
+import { type EgressUniverse, egressUniverseOf } from '../live-egress-disposable.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import { dispatchQueryOf, effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
 import { assertNever } from './seam-contracts.ts'

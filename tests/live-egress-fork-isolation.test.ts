@@ -71,19 +71,17 @@ async function harness(t: TestContext) {
   const forkServer = await listenDisposable(t, forkApp.handler)
   const origin = canonical.origin
   const runId = `fork-iso-${randomUUID()}`
-  const personas = (Object.keys(ROLES) as Who[]).map(
-    (who): ResolvedPersona => ({
-      id: `p-${who}`,
-      handle: who,
-      roleLabel: ROLES[who],
-      tenantRef: TENANT,
-      originAllowlist: [origin],
-      authKind: 'bearer',
-      headerName: null,
-      secret: secretOf[who],
-      canaryMarkers: [],
-    }),
-  )
+  const personas = (Object.keys(ROLES) as Who[]).map((who): ResolvedPersona => ({
+    id: `p-${who}`,
+    handle: who,
+    roleLabel: ROLES[who],
+    tenantRef: TENANT,
+    originAllowlist: [origin],
+    authKind: 'bearer',
+    headerName: null,
+    secret: secretOf[who],
+    canaryMarkers: [],
+  }))
   const needles = createSecretNeedleBuilder()
   for (const p of personas) needles.addPersona(p, { refreshFromDisk: false })
   const grant: Grant = {
@@ -136,6 +134,7 @@ async function harness(t: TestContext) {
       path: '/api/audit',
       headers: {},
       principalId: who,
+      hopCustody: 'isolated_prove',
       ...(universe === 'fork' ? { forkDial: dial } : {}),
     }
     return (await transport(req)).status
