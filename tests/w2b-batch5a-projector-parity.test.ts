@@ -288,7 +288,7 @@ describe('sealed projection parity', () => {
       const shaped = shapeSerialTwinRaceRun(race(second))
       assert.ok(shaped.kind === 'shaped', JSON.stringify(shaped))
       const { input } = shaped.request
-      const live = projectLive({ kernel: createKernel() }, 'protocol_state', input)
+      const live = projectLive(testProveHostCore(), 'protocol_state', input)
       assert.deepEqual(live, evaluateProtocolStateOracle(input))
       assert.equal(live.confirmed, twin === 'vuln', JSON.stringify(live))
     })

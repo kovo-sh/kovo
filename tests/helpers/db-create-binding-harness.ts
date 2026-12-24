@@ -446,7 +446,7 @@ function tenancyTap(mode: Scenario['mode']): { port: ProveKernelSnapshotPort; ta
       // A flagless round also settles its `intra_tenant_rbac` candidate.
       onRbacKernel: () =>
         mode === 'flagless' ? undefined : assert.fail('unexpected rbac KIS tap'),
-      onHeaderContractEvaluated: () => assert.fail('unexpected header_contract KIS tap'),
+      onProjectorSettled: () => assert.fail('unexpected projector KIS tap'),
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: () => assert.fail('unexpected scenario KIS tap'),
     },

@@ -177,7 +177,7 @@ export function seamKernelSnapshotPort(
     kind: 'bound',
     onRbacKernel: taps.onRbacKernel,
     onTenancyCanaryEvaluated: taps.onTenancyCanaryEvaluated,
-    onHeaderContractEvaluated: taps.onHeaderContractEvaluated,
+    onProjectorSettled: taps.onProjectorSettled,
     onCausalProofEvaluated: taps.onCausalProofEvaluated,
     onScenarioOracleEvaluated: taps.onScenarioOracleEvaluated,
   }

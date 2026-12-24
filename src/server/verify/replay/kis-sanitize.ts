@@ -22,6 +22,7 @@ import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
 import { isSensitiveCredentialKey } from '../../redact.ts'
 import type { RecordedPlanes } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
+import { mapQueryDiffExchanges, queryDiffExchangesOf } from './kis-query-differential-capsule.ts'
 import type { KisConservationTwin, KisScenarioCapsule } from './kis-extended-capsules.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import {
@@ -309,12 +310,24 @@ function sanitizeWireExchange(e: KisWireExchange, keep: readonly string[]): KisW
   }
 }
 
+/** The recorded wire planes {@link sanitizeRawFact} rewrites (a fact-log row, a `query_differential` arm). */
+interface RawWirePlanes extends Partial<
+  Pick<
+    RawFactExchangeInput,
+    'attestedAuthHeaders' | 'requestJson' | 'responseJson' | 'requestBody' | 'pathAndQuery'
+  >
+> {
+  readonly requestHeaders?: Readonly<Record<string, string>> | null
+  readonly responseHeaders?: Readonly<Record<string, string>> | null
+  readonly responseBody?: string | null
+}
+
 /**
- * One raw fact-log exchange (causal ledger / refused-then-done transcript): credential headers -> fingerprints (the
+ * One raw fact-log exchange (causal ledger / refused-then-done transcript / query-differential arm): credential headers -> fingerprints (the
  * kernel's own per-exchange principal-credential predicate), bodies / paths through canary-shielded `redact()` with the
  * declared `Content-Length` re-derived from the sanitized body.
  */
-function sanitizeRawFact<E extends RawFactExchangeInput>(
+function sanitizeRawFact<E extends RawWirePlanes>(
   e: E,
   canaries: readonly string[],
   masked: KisMaskedCredentialPredicate,
@@ -414,8 +427,9 @@ function sanitizeCausalInput(
 
 /**
  * C103-W0-D scenario capsules: a refused-then-done transcript is raw fact rows (one sanitizer with the causal ledger),
- * conservation twin arms are witnessed wire exchanges (one sanitizer with header-contract arms); envelope canaries
- * (the refused write's host-minted effect canaries) stay verbatim. Leaf paths and claim ids are verbatim.
+ * conservation twin arms are witnessed wire exchanges (one sanitizer with header-contract arms), query-differential arms
+ * are raw wire rows too; envelope canaries (the refused write's host-minted effect canaries, the differential's operand
+ * words) stay verbatim. Leaf paths and claim ids are verbatim.
  */
 function sanitizeScenario(
   c: KisScenarioCapsule,
@@ -428,6 +442,12 @@ function sanitizeScenario(
       sanitizeRawFact(e, canaries, masked, credentialValues),
     )
     return { ...c, input: { ...c.input, transcript } }
+  }
+  if (c.family === 'query_differential') {
+    const input = mapQueryDiffExchanges(c.input, e =>
+      sanitizeRawFact(e, canaries, masked, credentialValues),
+    )
+    return { ...c, input }
   }
   const twin = <T extends KisConservationTwin>(t: T): T => ({
     ...t,
@@ -523,6 +543,7 @@ export function sanitizeKernelInputSnapshotWith(
       ...(s.scenario?.family === 'same_tenant_refused_then_done'
         ? s.scenario.input.transcript
         : []),
+      ...(s.scenario?.family === 'query_differential' ? queryDiffExchangesOf(s.scenario.input) : []),
     ],
     kernelMaskedCredential,
   )

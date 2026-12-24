@@ -170,7 +170,7 @@ function harness(roleWitnesses: ProveRoleWitnessPort) {
       kind: 'bound',
       onRbacKernel: () => void (spies.kernelEvals += 1),
       onTenancyCanaryEvaluated: () => undefined,
-      onHeaderContractEvaluated: () => undefined,
+      onProjectorSettled: () => undefined,
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: () => undefined,
     },

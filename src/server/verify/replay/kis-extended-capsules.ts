@@ -1,7 +1,7 @@
 /**
  * C103-W0-D: Kernel-Input Snapshot capsules for the scenario oracle families whose kernel input is neither exchange
  * facts nor a `CausalProofRequest`: `same_tenant_refused_then_done` (tracked Residual Heuristic Debt until it migrates
- * to `CausalProofRequest`) and `economic_conservation`. One `scenario` capsule (a tagged union per family) carries the
+ * to `CausalProofRequest`), `economic_conservation` and `query_differential` (`kis-query-differential-capsule.ts`). One `scenario` capsule (a tagged union per family) carries the
  * exact evaluated kernel input, so `evaluateSnapshot(sanitizeKernelInputSnapshot(kis))` re-derives the live verdict
  * offline instead of returning `null`.
  *
@@ -21,7 +21,13 @@ import {
   type WireHeadersLike,
   type WitnessedWireExchange,
 } from '../../kernel/wire-leaves.ts'
+import type { QueryDiffRound } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
+import {
+  queryDiffRoundParses,
+  replayQueryDifferentialRound,
+} from './kis-query-differential-capsule.ts'
 import type {
   KisCanary,
   KisCaptureMeta,
@@ -56,11 +62,13 @@ export type KisConservationInput = Omit<
 export type KisScenarioCapsule =
   | { readonly family: 'same_tenant_refused_then_done'; readonly input: RefusedThenDoneInput }
   | { readonly family: 'economic_conservation'; readonly input: KisConservationInput }
+  | { readonly family: 'query_differential'; readonly input: QueryDiffRound }
 export type KisScenarioFamily = KisScenarioCapsule['family']
 
 /** A `schemaVersion: 1` scenario capsule (`oracle` = its family, discriminated by `scenario`). */
 export interface KisScenarioSnapshotV1 extends KisSnapshotEnvelope {
   readonly scenario: KisScenarioCapsule
+  readonly custody?: never
   readonly browserExec?: never
   readonly headerContract?: never
   readonly causal?: never
@@ -72,7 +80,10 @@ interface ScenarioVerdict {
   readonly rejectedBy: string | null
   readonly reason: string
 }
-/** One live scenario kernel evaluation: the exact native input + the kernel's verdict. */
+/**
+ * One live scenario kernel evaluation the scenario tap captures: the exact native input + the kernel's verdict
+ * (`query_differential` is captured by its projector: `captureQueryDifferentialSnapshot`).
+ */
 export type KisScenarioEvaluation =
   | {
       readonly family: 'same_tenant_refused_then_done'
@@ -88,6 +99,7 @@ export type KisScenarioEvaluation =
 export type KisScenarioRequest =
   | { readonly family: 'same_tenant_refused_then_done'; readonly input: RefusedThenDoneInput }
   | { readonly family: 'economic_conservation'; readonly input: EconomicConservationInput }
+  | { readonly family: 'query_differential'; readonly input: QueryDiffRound }
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -151,8 +163,11 @@ const captureTwin = (t: EconomicConservationInput['serialTwin']): KisConservatio
   ...(t.afterConfirm === undefined ? {} : { afterConfirm: kisWireExchange(t.afterConfirm) }),
 })
 
+/** The capsule families the scenario tap captures. */
+type TappedCapsule = Extract<KisScenarioCapsule, { readonly family: KisScenarioEvaluation['family'] }>
+
 /** The persisted capsule of one live evaluation (conservation witnesses as plain data). */
-function capsuleOf(e: KisScenarioEvaluation): KisScenarioCapsule {
+function capsuleOf(e: KisScenarioEvaluation): TappedCapsule {
   switch (e.family) {
     case 'same_tenant_refused_then_done':
       return { family: e.family, input: e.input }
@@ -173,7 +188,7 @@ function capsuleOf(e: KisScenarioEvaluation): KisScenarioCapsule {
 }
 
 /** Host-minted canaries the sanitizer must keep verbatim (the refused write's effect canaries). */
-function scenarioCanaries(c: KisScenarioCapsule): KisCanary[] {
+function scenarioCanaries(c: TappedCapsule): KisCanary[] {
   if (c.family !== 'same_tenant_refused_then_done') return []
   const fx = c.input.effect
   const values =
@@ -193,7 +208,7 @@ function scenarioCanaries(c: KisScenarioCapsule): KisCanary[] {
 }
 
 /** Claim ids (probe = the refused write / the burst's first arm) and personas of one capsule. */
-function scenarioClaims(c: KisScenarioCapsule): {
+function scenarioClaims(c: TappedCapsule): {
   claims: KisScenarioSnapshotV1['claims']
   personas: KisPersona[]
 } {
@@ -288,7 +303,10 @@ export function captureScenarioSnapshot(
 const SCENARIO_FAMILIES: Readonly<Record<KisScenarioFamily, true>> = {
   same_tenant_refused_then_done: true,
   economic_conservation: true,
+  query_differential: true,
 }
+export const isKisScenarioFamily = (oracle: string): oracle is KisScenarioFamily =>
+  Object.hasOwn(SCENARIO_FAMILIES, oracle)
 /** Parse gate: every arm (and the browser witness) of a persisted header-contract capsule carries a re-mintable witness. */
 export function headerContractRemintable(h: Record<string, unknown>): boolean {
   const arms =
@@ -314,10 +332,11 @@ const isTwin = (t: unknown): boolean =>
  * scenario body (conservation witnesses re-mintable) and no other oracle carries one. Never coerces.
  */
 export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boolean {
-  if (!Object.hasOwn(SCENARIO_FAMILIES, String(v.oracle))) return v.scenario === undefined
+  if (!isKisScenarioFamily(String(v.oracle))) return v.scenario === undefined
   const c = v.scenario
   if (!isRec(c) || c.family !== v.oracle || !isRec(c.input)) return false
   const i = c.input
+  if (c.family === 'query_differential') return queryDiffRoundParses(i)
   if (c.family === 'economic_conservation')
     return (
       isTwin(i.serialTwin) &&
@@ -347,6 +366,8 @@ export function hydrateScenarioRequest(s: KisScenarioSnapshotV1): KisScenarioReq
   switch (c.family) {
     case 'same_tenant_refused_then_done':
       return { family: c.family, input: c.input }
+    case 'query_differential':
+      return { family: c.family, input: c.input }
     case 'economic_conservation': {
       const { serialTwin, concurrentBurst, transcript, ...rest } = c.input
       const burst = { ...resealTwin(concurrentBurst), concurrency: concurrentBurst.concurrency }
@@ -375,6 +396,7 @@ export function evaluateScenarioSnapshot(
   s: KisScenarioSnapshotV1,
 ): KisKernelResult {
   const r = hydrateScenarioRequest(s)
+  if (r.family === 'query_differential') return replayQueryDifferentialRound(r.input)
   const v =
     r.family === 'same_tenant_refused_then_done'
       ? kernel.evaluateSameTenantRefusedThenDone(r.input)
@@ -538,7 +560,7 @@ function headerContractFactsOf(h: KisHeaderContractInput): KisFact[] {
   return factsOf(arms, wireExchangeFactOf)
 }
 
-/** A scenario capsule's raw round transcript, or every conservation wire arm. */
+/** A scenario capsule's raw round transcript, every conservation wire arm, or none (`query_differential`: no actor). */
 function scenarioFactsOf(c: KisScenarioCapsule): KisFact[] {
   switch (c.family) {
     case 'same_tenant_refused_then_done':
@@ -548,5 +570,9 @@ function scenarioFactsOf(c: KisScenarioCapsule): KisFact[] {
         [...conservationArms(c.input), ...(c.input.transcript ?? [])],
         wireExchangeFactOf,
       )
+    case 'query_differential':
+      return []
+    default:
+      return assertNever(c, 'KisScenarioCapsule')
   }
 }
