@@ -167,6 +167,17 @@ function operationOf(f: KisFact, s: KernelInputSnapshotV1): string | null {
   return `${leadOrigin(f.origin)} ${canonicalLeadOperationKey(f.method, f.path, opId || s.opId)}`
 }
 
+/**
+ * One sealed anonymous serve. `withheld` is the decoded RPC object (`probedObjectOf` key) of the capsule's probe when
+ * the serve provably never reached that probe's calls (`servesProbeAnonymously`); `null` when it did, or when no
+ * narrower object than the path is named (fail closed: it vetoes every probe of its target).
+ */
+interface AnonServe {
+  readonly target: string
+  readonly exchangeId: string
+  readonly withheld: string | null
+}
+
 /** The probe-bound part of a row's projection: its operation identity and the probe scalars the selector reads. */
 interface BoundRowSummary {
   readonly op: string
@@ -189,8 +200,8 @@ interface BoundRowSummary {
   readonly probeLivePrg: boolean
   /** The probe's exact request target (`exactTargetKey`). */
   readonly probeTarget: string
-  /** `[exact target, exchange id]` of every sealed anonymous fact of the capsule served substantive data (`servesAnonymously`). */
-  readonly anonServedTargets: readonly (readonly [target: string, exchangeId: string])[]
+  /** Every sealed anonymous fact of the capsule served substantive data (`servesAnonymously`), by exact target. */
+  readonly anonServedTargets: readonly AnonServe[]
   /** Anonymous exchanges whose serve never reached this probe's own calls (`servesProbeAnonymously` scoped them out). */
   readonly anonScopedOut: readonly string[]
   /** Whether an anonymous 2xx on the probe's exact target vetoes this capsule's claim (`anonVetoScopeOf`). */
@@ -382,6 +393,13 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
   }
   const cls = classifyKernelRejectCode(rowCode(s), witness)
   const space = op.indexOf(' ')
+  const probeObject = probedObjectOf(s, probe)
+  const scopedOut = [probe, ...sameOp]
+    .filter(
+      f => isAnonymousKisFact(s, f) && servesAnonymously(f) && !servesProbeAnonymously(s, f, probe),
+    )
+    .map(f => f.exchangeId)
+  const withheld = probeObject.kind === 'args' ? probeObject.key : null
   return {
     op,
     origin: op.slice(0, space),
@@ -391,7 +409,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     probeIsAnon: isAnonymousKisFact(s, probe),
     probeActorPersona: probe.actorPersona ?? null,
     probePath: probe.path,
-    probeObject: probedObjectOf(s, probe),
+    probeObject,
     sameOpExchangeIds: sameOp.map(f => f.exchangeId),
     cls,
     refutes: refutationOf(s, cls),
@@ -401,14 +419,11 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     anonServedTargets: s.facts.flatMap(f => {
       if (!isAnonymousKisFact(s, f) || !servesAnonymously(f)) return []
       const fop = f === probe || sameOp.includes(f) ? op : operationOf(f, s)
-      return fop === null ? [] : [[exactTargetKey(fop, f.path), f.exchangeId] as const]
+      if (fop === null) return []
+      const target = exactTargetKey(fop, f.path)
+      return [{ target, exchangeId: f.exchangeId, withheld: scopedOut.includes(f.exchangeId) ? withheld : null }]
     }),
-    anonScopedOut: [probe, ...sameOp]
-      .filter(
-        f =>
-          isAnonymousKisFact(s, f) && servesAnonymously(f) && !servesProbeAnonymously(s, f, probe),
-      )
-      .map(f => f.exchangeId),
+    anonScopedOut: scopedOut,
     anonVeto: anonVetoScopeOf(s),
   }
 }
@@ -531,12 +546,17 @@ function selectFromSummaries(
   const live = rows.flatMap(r => (r.bound ? [{ r, b: r.bound }] : []))
   const refuting = live.filter(({ b }) => b.refutes !== 'none')
   const refuted = new Set(refuting.flatMap(({ r, b }) => refutationKeysOf(r, b)))
-  const anonPublic = new Map<string, Set<string>>()
-  for (const [target, exchangeId] of live.flatMap(({ b }) => b.anonServedTargets))
-    anonPublic.set(target, (anonPublic.get(target) ?? new Set()).add(exchangeId))
-  // An anonymous serve of the probe's exact target vetoes it unless it never reached the probe's own calls.
+  const anonPublic = new Map<string, AnonServe[]>()
+  for (const serve of live.flatMap(({ b }) => b.anonServedTargets))
+    anonPublic.set(serve.target, [...(anonPublic.get(serve.target) ?? []), serve])
+  // An anonymous serve of the probe's exact target vetoes it unless it never reached the probe's own calls: scoped out
+  // in the row's own capsule, or (any capsule) proven to withhold the very RPC object this probe names.
   const servedAnonTo = (b: BoundRowSummary): boolean =>
-    [...(anonPublic.get(b.probeTarget) ?? [])].some(id => !b.anonScopedOut.includes(id))
+    (anonPublic.get(b.probeTarget) ?? []).some(
+      serve =>
+        !b.anonScopedOut.includes(serve.exchangeId) &&
+        !(b.probeObject.kind === 'args' && serve.withheld === b.probeObject.key),
+    )
   const covering: readonly ConfirmedLeadOperation[] = [
     ...confirmed,
     ...live
