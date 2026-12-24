@@ -581,7 +581,13 @@ const prewriteTwinsByRound = new WeakMap<
 /** The resolved hop `prepareExchange` is about to send (handles substituted), plus the round handles it carried. */
 export type RenderSweepWriteHop = Pick<
   PreProbeHop,
-  'persona' | 'method' | 'resolvedUrl' | 'query' | 'resolvedHeaders' | 'resolvedBody' | 'usedHandles'
+  | 'persona'
+  | 'method'
+  | 'resolvedUrl'
+  | 'query'
+  | 'resolvedHeaders'
+  | 'resolvedBody'
+  | 'usedHandles'
 >
 
 /**
