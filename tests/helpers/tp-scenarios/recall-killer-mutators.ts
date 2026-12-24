@@ -642,8 +642,16 @@ export function parseMutation(spec: string): RecallMutation {
   return { id: mutators.map(m => m.id).join('+'), mutators }
 }
 
+/**
+ * recall-f31f77a32d (C): a gateway re-dresses the app's error statuses once. Stacking two `error_envelope` gateways
+ * makes the outer one wrap the inner one's `200 { code: 401 }` denial as a served record (`{ data: { node } }`, no
+ * `errors`), so the anon control reads public on the wire itself: no real app, never a kernel recall miss.
+ */
+const isComposableMutation = (m: RecallMutation): boolean =>
+  m.mutators.filter(x => x.layer === 'error_envelope').length <= 1
+
 export const mutationApplies = (m: RecallMutation, recipe: RecordRecipe): boolean =>
-  m.mutators.every(x => x.applies(recipe))
+  isComposableMutation(m) && m.mutators.every(x => x.applies(recipe))
 
 /**
  * The inner-to-outer stack a mutation composes: resource quirks in spec order, the protocol front doors, then the error-envelope gateways (a real

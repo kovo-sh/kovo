@@ -89,6 +89,32 @@ export function collectObjectIds(
 const isObj = (v: unknown): v is Record<string, unknown> =>
   Boolean(v && typeof v === 'object' && !Array.isArray(v))
 /**
+ * recall-f31f77a32d: whether one GraphQL `data` value serves anything (VETO polarity: fails closed). An object `data`
+ * serves nothing only when each field (`__typename` aside) is `null` or a null shell: a nested object with >= 1 field,
+ * each `null` or itself a null shell, so a denied nested field `{ project: { record: null } }` serves nothing. Any
+ * scalar leaf (even beside a `null`), any array (even `[]`), a nested `{}` / `__typename`-only object, a non-string
+ * `__typename`, a non-object `data`, or a walk past the registered budget serves.
+ */
+export function gqlDataServes(data: unknown): boolean {
+  if (data === undefined || data === null) return false
+  if (!isObj(data)) return true
+  let served = false
+  const walk = walkJsonBounded(data, {
+    onLeaf: () => void (served = true),
+    onEntry: (k, v) => {
+      if (Array.isArray(v)) served = true
+      if (served) return 'halt'
+      return k === '__typename' && (v === null || typeof v === 'string') ? 'skip' : 'descend'
+    },
+    skipObject: obj => {
+      if (obj !== data && !Object.keys(obj).some(k => k !== '__typename')) served = true
+      return served
+    },
+    onObjectEnd: () => undefined,
+  })
+  return served || walk.kind === 'budget_exhausted'
+}
+/**
  * QA-799f24772 n10: a typed-denied GraphQL body is cleanly refused only when no root resolver can have run past its own
  * refusal. Every item (each batch entry) carries errors, every error is a typed code (`isTypedError`) with no path or a
  * one-segment root path, and `data` is absent/null or holds only `null` roots (`__typename` aside), each named by a rooted error or

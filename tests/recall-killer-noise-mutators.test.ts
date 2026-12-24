@@ -206,6 +206,24 @@ describe('noise recall-killer mutators (unit)', () => {
       assert.ok(!denied.includes('private'), id)
     }
   })
+
+  test('recall-f31f77a32d (C): two error-envelope gateways never compose; one still stacks', () => {
+    const recipe = recipeOfSeed(jsonRead)
+    const applies = (spec: string) => mutationApplies(parseMutation(spec), recipe)
+    for (const spec of [
+      'http200_error_envelope_with_trace_id+graphql_200_errors_envelope',
+      'graphql_200_errors_envelope+http200_error_envelope_with_trace_id',
+      'short_int_and_query_pk+http200_error_envelope_with_trace_id+graphql_200_errors_envelope',
+    ])
+      assert.equal(applies(spec), false, spec)
+    for (const spec of [
+      'graphql_200_errors_envelope',
+      'http200_error_envelope_with_trace_id',
+      'short_int_and_query_pk+graphql_200_errors_envelope',
+      'short_int_and_query_pk+http200_error_envelope_with_trace_id',
+    ])
+      assert.equal(applies(spec), true, spec)
+  })
 })
 
 describe('noise recall-killer mutators (loopback, untouched kernel)', () => {
@@ -240,6 +258,11 @@ describe('noise recall-killer mutators (loopback, untouched kernel)', () => {
     ]
     assert.deepEqual(
       report.discoveries.filter(d => survives.includes(d.mutation)),
+      [],
+    )
+    // recall-f31f77a32d (A): a nested `{ project: { record: null } }` denial shell never reads as a public anon read.
+    assert.deepEqual(
+      report.discoveries.filter(d => d.rejectCode === 'public_route_or_anon_canary_leak'),
       [],
     )
   })
