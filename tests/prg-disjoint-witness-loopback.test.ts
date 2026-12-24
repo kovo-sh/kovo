@@ -44,7 +44,8 @@ type Twin =
   | 'sharded-board'
 
 async function startApp(t: TestContext, twin: Twin) {
-  const createPath = twin === 'create-target' ? `${BASE}/${TARGET}/change/` : twin === 'letter' ? BASE : ADD
+  const createPath =
+    twin === 'create-target' ? `${BASE}/${TARGET}/change/` : twin === 'letter' ? BASE : ADD
   const pageOf = (id: string): string => `${BASE}/${id}${twin === 'letter' ? '' : '/change/'}`
   const pages = new Map<string, () => string>()
   const items: string[] = []

@@ -408,7 +408,12 @@ describe('tenancy family: rejection routing', () => {
     const recorded = { kind: 'recorded' } as const
     const still = result(false, 'victim_object_binding_missing')
     const cases = [
-      [{ witness: recorded }, { kind: 'settled', result: result(true, 'confirmed') }, 1, 'recovered'],
+      [
+        { witness: recorded },
+        { kind: 'settled', result: result(true, 'confirmed') },
+        1,
+        'recovered',
+      ],
       [{ witness: recorded, resettled: still }, kept, 1, 'still_unbound'],
       [{}, kept, 0, 'ineligible.create_not_prg'],
     ] as const
