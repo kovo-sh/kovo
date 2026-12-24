@@ -72,6 +72,13 @@ export interface RunContextOptions {
   defaultDrainTimeoutMs?: number
 }
 
+/**
+ * What a drain does with work still holding the run's drain window (`RunDrainWindow`) at its timeout:
+ *   - `honor_hold_budget`: wait for the holders within their own registered budget (engine stop, terminal disposal);
+ *   - `cut_at_timeout`: abort them there (a caller that set its own bound, e.g. run delete).
+ */
+export type DrainHolderPolicy = 'honor_hold_budget' | 'cut_at_timeout'
+
 export interface RunDrainReport {
   runId: string
   aborted: boolean
@@ -174,6 +181,7 @@ export class RunContext {
   readonly scope: RunScope
   private readonly drainWindow = new RunDrainWindow()
   private readonly defaultDrainTimeoutMs: number
+  private readonly killSwitch: GlobalKillSwitch | undefined
   private readonly onDispose: ((runId: string) => void) | undefined
   private readonly resources = new Map<number, RegisteredResource>()
   private readonly tasks = new Map<number, TrackedTask>()
@@ -194,6 +202,7 @@ export class RunContext {
     this.scope = new RunScope(this.abortController.signal)
     this.defaultDrainTimeoutMs = Math.max(0, options.defaultDrainTimeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS)
     this.onDispose = options.onDispose
+    this.killSwitch = options.killSwitch
 
     // Signal links sit at the base of the LIFO stack: they detach after every resource disposed.
     if (options.killSwitch) {
@@ -437,13 +446,22 @@ export class RunContext {
   /**
    * Abort `signal`, drain tracked async tasks up to `timeoutMs`, execute ALL registered disposers
    * with `Promise.allSettled` (even when one or more throw), and remove this run from `AppRuntime`.
-   * Work holding the drain window (`RunDrainWindow`) is aborted when it runs out, and its teardown gets one more.
+   * Work holding the drain window (`RunDrainWindow`) is awaited or aborted per `holders`, and its teardown gets one more
+   * `timeoutMs`. A later call with an explicit `timeoutMs` bounds a drain that is still waiting for its holders.
    */
-  drainAndDispose(timeoutMs = this.defaultDrainTimeoutMs): Promise<RunDrainReport> {
+  drainAndDispose(
+    timeoutMs?: number,
+    holders: DrainHolderPolicy = 'cut_at_timeout',
+  ): Promise<RunDrainReport> {
     if (this.disposePromise) {
+      if (timeoutMs !== undefined && holders === 'cut_at_timeout' && !this.disposed)
+        setTimeout(() => this.expireDrainWindow(), Math.max(0, timeoutMs)).unref()
       return this.disposePromise.then(report => ({ ...report, alreadyDisposed: true }))
     }
-    this.disposePromise = this.performDrainAndDispose(Math.max(0, timeoutMs))
+    this.disposePromise = this.performDrainAndDispose(
+      Math.max(0, timeoutMs ?? this.defaultDrainTimeoutMs),
+      holders,
+    )
     return this.disposePromise
   }
 
@@ -465,11 +483,27 @@ export class RunContext {
     }
   }
 
-  private expireDrainWindow(): boolean {
-    return this.drainWindow.expire(this.abortError(`Run "${this.runId}" drain window expired.`))
+  private expireDrainWindow(): void {
+    this.drainWindow.expire(this.abortError(`Run "${this.runId}" drain window expired.`))
   }
 
-  private async performDrainAndDispose(timeoutMs: number): Promise<RunDrainReport> {
+  /** Wait for the window's holders within `budgetMs`; a kill switch tripped meanwhile cuts them at once. */
+  private async awaitDrainHolders(allDone: Promise<true>, budgetMs: number): Promise<void> {
+    const trip = new AbortController()
+    trip.signal.addEventListener('abort', () => this.expireDrainWindow(), { once: true })
+    const detach = this.killSwitch?.registerAbortController(trip, this.tenantId)
+    const released = this.drainWindow.whenReleased().then((): true => true)
+    try {
+      await settlesWithin(Promise.race([allDone, released]), budgetMs)
+    } finally {
+      detach?.()
+    }
+  }
+
+  private async performDrainAndDispose(
+    timeoutMs: number,
+    holders: DrainHolderPolicy,
+  ): Promise<RunDrainReport> {
     const startedAt = Date.now()
     const disposedError = this.abortError(`RunContext "${this.runId}" disposed.`)
     this.abort(disposedError)
@@ -485,8 +519,13 @@ export class RunContext {
         }),
       )
       const allDone = Promise.allSettled(tracked).then((): true => true)
-      if (!(await settlesWithin(allDone, timeoutMs)) && this.expireDrainWindow())
-        await settlesWithin(allDone, timeoutMs)
+      if (!(await settlesWithin(allDone, timeoutMs))) {
+        const heldMs = this.drainWindow.heldBudgetMs()
+        if (heldMs !== null && holders === 'honor_hold_budget')
+          await this.awaitDrainHolders(allDone, heldMs)
+        this.expireDrainWindow()
+        if (heldMs !== null) await settlesWithin(allDone, timeoutMs)
+      }
     }
     this.expireDrainWindow() // whatever still unwinds past this point must not start work on disposed resources
 
