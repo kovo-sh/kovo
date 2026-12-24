@@ -124,7 +124,10 @@ test('a cell the ledger writes INVALID (unobserved effective config) blocks cert
     [stamp.missingCells, stamp.failedCells, stamp.invalidCells],
     [[], [], ['shopflow:1000001:white-box']],
   )
-  assert.equal(stamp.nonCertifyingReason, 'incomplete-certify-cohort (invalid=shopflow:1000001:white-box)')
+  assert.equal(
+    stamp.nonCertifyingReason,
+    'incomplete-certify-cohort (invalid=shopflow:1000001:white-box)',
+  )
 })
 
 test('a cohort of ok cells whose effective config was observed still certifies', () => {
