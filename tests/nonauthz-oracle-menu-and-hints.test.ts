@@ -190,7 +190,7 @@ describe('file_boundary rejections carry the fsSentinel repair', () => {
         core,
         state,
         input: { oracle: 'file_boundary', script: '' },
-      prepared: { kind: 'transcript' },
+        prepared: { kind: 'transcript' },
       })
       assert.equal(out.confirmed, false)
       assert.equal(out.reasonCode, 'missing_fs_sentinel')

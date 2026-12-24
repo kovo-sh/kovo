@@ -62,7 +62,11 @@ interface LabOptions {
   readonly fork?: boolean
 }
 
-async function labRun(t: TestContext, mode: Mode, { daemonUp = true, fork = false }: LabOptions = {}) {
+async function labRun(
+  t: TestContext,
+  mode: Mode,
+  { daemonUp = true, fork = false }: LabOptions = {},
+) {
   const mount = mintLabFsSentinel({ baseDir: tmpdir() })
   t.after(() => removeLabFsSentinel(mount))
   const inRoot = mkdtempSync(join(tmpdir(), 'kovo-c2w2c-root-'))

@@ -161,9 +161,7 @@ export async function runVfsReadArms(
         order: { sentOrder: orderOf(sent), doneOrder: orderOf(done) },
       },
       inode,
-      capture: complete
-        ? { kind: 'complete', startOrder, endOrder, opens }
-        : { kind: 'truncated' },
+      capture: complete ? { kind: 'complete', startOrder, endOrder, opens } : { kind: 'truncated' },
       concurrent: state.exchanges.filter(x => !recordedBefore.has(x) && !arms.has(x)).map(spanOf),
     },
   }

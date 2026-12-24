@@ -202,7 +202,8 @@ export function fileBoundaryCustodyOf({
         const why = `${mode} needs 3 distinct exchanges: baseline, benignControl, variant (${ORACLE_DOC} shows the runnable round).`
         return reject('missing_file_boundary_arms', why)
       }
-      if (prepared.kind === 'file_boundary_vfs') return vfsReadCustody(core, state, rec, prepared.run)
+      if (prepared.kind === 'file_boundary_vfs')
+        return vfsReadCustody(core, state, rec, prepared.run)
       const readback = asyncReadbackOf(state.exchanges, [baseline, benignControl], variant)
       const seal = (x: RecordedRoundExchange) => sealRoundExchange(core, state, x)
       const cited = [
