@@ -169,7 +169,9 @@ function verdict(v: Variant = {}): string {
 /** The guest-only control the broker mints on a CSRF-warmed guest session: anonymous, every atom a guest jar cookie. */
 const guestOnlyArm = (): unknown => {
   const custody = pins.guestOnlyWireAuthCustody as {
-    readonly custody: { readonly wireCredentialAtoms: readonly { name: string; valueHmac: string }[] }
+    readonly custody: {
+      readonly wireCredentialAtoms: readonly { name: string; valueHmac: string }[]
+    }
   }
   const probe = pins.probeArmIdentity as { readonly domain: string }
   return {
