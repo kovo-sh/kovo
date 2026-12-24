@@ -89,7 +89,10 @@ describe('pmr-87718e1de873: an `unknown` state effect is never write credit', ()
     ],
     [
       'repeated ?query= GET',
-      entry('u3', 'probe', 'GET', '/api/wallet/deposits?query=a&query=b', 200, { ok: true }),
+      // recall-6b02afa2d5: only a repeat with an executable GraphQL copy is `unknown` (a repeated plain term is a read).
+      entry('u3', 'probe', 'GET', '/api/wallet/deposits?query=%7Ba%7D&query=%7Bb%7D', 200, {
+        ok: true,
+      }),
     ],
     [
       'URL persisted-query GraphQL GET',

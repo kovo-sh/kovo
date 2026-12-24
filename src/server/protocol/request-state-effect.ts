@@ -4,7 +4,8 @@
  * write-credit wants it read as no read), so every caller now picks its own fail-closed polarity over one verdict:
  *
  * - `read`: a replay-safe read verb (`GET` / `HEAD` / `OPTIONS`) on a recorded target whose URL carries no GraphQL
- *   write, no `?extensions=` persisted document and no repeated `?query=` key; or a verified read-only GraphQL `POST`
+ *   write, no `?extensions=` persisted document and no repeated executable `?query=` key; or a verified read-only
+ *   GraphQL `POST`
  *   (every operation a `query`, no conflicting URL carrier).
  * - `write`: an explicit write verb (`PUT` / `PATCH` / `DELETE`, a non-GraphQL `POST`) or an unambiguous GraphQL `POST`
  *   mutation / subscription slot.
@@ -17,6 +18,7 @@
  */
 import { canonicalMethod, isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
+import { parseGraphqlExecutableDocument } from '../core/graphql/lexer.ts'
 import { graphqlPostStateEffect } from './graphql-document-ops.ts'
 import { decodeProtocolRequest } from './operation-ir.ts'
 import type { ProtocolRequestInput, RequestStateEffect } from './operation-types.ts'
@@ -43,12 +45,23 @@ function urlQueryValues(pathAndQuery: string, key: string): string[] {
 }
 
 /**
- * A read verb is a read unless its URL GraphQL carrier may run something else: a repeated `?query=` key (first-wins and
- * last-wins servers run different documents), a decoded non-read GraphQL document, or a `?extensions=` persisted
- * document (the hash may name a mutation).
+ * recall-6b02afa2d5: one `?query=` copy a GraphQL server could execute, under the ONE spec parser. A budget-truncated
+ * parse fails closed; a non-executable copy (`red`, `hello`) is a plain REST search term no server runs.
+ */
+function mayExecuteAsGraphql(value: string): boolean {
+  const parsed = parseGraphqlExecutableDocument(value, null)
+  return parsed.ok || parsed.truncated
+}
+
+/**
+ * A read verb is a read unless its URL GraphQL carrier may run something else: a repeated `?query=` key with a copy a
+ * GraphQL server may execute (first-wins and last-wins servers run different documents; a repeated plain search term
+ * runs none), a decoded non-read GraphQL document, or a `?extensions=` persisted document (the hash may name a
+ * mutation).
  */
 function readVerbEffect(req: ProtocolRequestInput): RequestStateEffect {
-  if (urlQueryValues(req.path, 'query').length > 1) return 'unknown'
+  const queries = urlQueryValues(req.path, 'query')
+  if (queries.length > 1 && queries.some(mayExecuteAsGraphql)) return 'unknown'
   const decoded = decodeProtocolRequest(req)
   if (decoded.transport !== 'graphql') return 'read'
   if (!decoded.isReadOperation) return 'unknown'
