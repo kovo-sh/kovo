@@ -26,6 +26,7 @@ import {
   postWireFactLead,
   SourceLeadEmitter,
 } from '../src/server/engine/coding-swarm/source-leads.ts'
+import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import {
   renderSwarmBoardEvent,
   SwarmBoard,
@@ -84,6 +85,7 @@ describe('D1–D7 lead pipeline', () => {
       workerId: 'w2',
       area: 'src/web',
       role: { kind: 'child', brief: 'verify' },
+      ledger: { sourceRoutes: new SourceRouteSink() },
     })
     emitter.finalReply('orders handler skips the owner check')
     assert.equal(emitter.runBoardCommand(['note', 'later'], undefined).exitCode, 0)
@@ -145,12 +147,18 @@ describe('D1–D7 lead pipeline', () => {
       'owner',
       'check',
     ]
-    const out = runKovoBoardCommand(board, 'w9', argv, undefined)
+    const out = runKovoBoardCommand(board, 'w9', argv, undefined, new SourceRouteSink())
     assert.equal(out.exitCode, 0, out.text)
     const lines = board.readDeltaSince(0).events.map(renderSwarmBoardEvent)
     assert.deepEqual(lines, ['#1 lead (w9) -> src/api [PATCH /items/:id bola]: no owner check'])
     assert.equal(
-      runKovoBoardCommand(board, 'w9', ['lead', 'a', '--route', 'items', 'x'], undefined).exitCode,
+      runKovoBoardCommand(
+        board,
+        'w9',
+        ['lead', 'a', '--route', 'items', 'x'],
+        undefined,
+        new SourceRouteSink(),
+      ).exitCode,
       2,
     )
   })
@@ -318,6 +326,7 @@ describe('wire leads: bind, post once, retire', () => {
       board,
       workerId: 'host',
       area: 'whole-target',
+      sources: new SourceRouteSink(),
     }
     const counters: Record<string, number> = {}
     const ledger = new SwarmRouteLedger({

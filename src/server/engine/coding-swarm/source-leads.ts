@@ -22,6 +22,7 @@ import { renderWireAnomaly, type WireAnomaly } from './swarm-route-ledger.ts'
 import type { SwarmSessionRole } from './root-session.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
 import { runKovoBoardCommand } from './kovo-board-command.ts'
+import type { SourceRouteSink } from './source-route-sink.ts'
 
 export interface SourceLeadEmitterOptions {
   readonly rt: MinimalSwarmRuntime
@@ -29,6 +30,8 @@ export interface SourceLeadEmitterOptions {
   readonly workerId: string
   readonly area: string
   readonly role: SwarmSessionRole
+  /** The run ledger's source-route sink (`kovo-board route`, `lead --at`, `fact --prelude`). */
+  readonly ledger: { readonly sourceRoutes: SourceRouteSink }
 }
 
 /** One worker session's source-lead emitter (its board cursor is session-scoped; no per-run state outlives it). */
@@ -43,7 +46,8 @@ export class SourceLeadEmitter {
 
   /** One `kovo-board` command on the run's board; a successful one persists the worker's new lead posts. */
   runBoardCommand(argv: readonly string[], stdin: string | undefined): CodingSwarmToolOutput {
-    const out = runKovoBoardCommand(this.o.board, this.o.workerId, argv, stdin)
+    const { board, workerId, ledger } = this.o
+    const out = runKovoBoardCommand(board, workerId, argv, stdin, ledger.sourceRoutes)
     if (out.exitCode === 0) this.persistOwnLeads()
     return out
   }
@@ -92,18 +96,24 @@ export interface WireFactLeadSink {
   readonly board: SwarmBoard
   readonly workerId: string
   readonly area: string
+  /** Names the handler file of a source-registered route. */
+  readonly sources: Pick<SourceRouteSink, 'areaOfRoute'>
 }
 
 /**
  * One bound wire anomaly -> a host-authored board lead (anchored to its exact route, so only a confirmation of that
  * operation settles it) plus its durable `wire_fact` source lead. The ledger hands each anomaly over exactly once. A
  * browser `unexplored_template` is a coverage fact, not a wire differential: only the Root reads it, and dispatches it.
+ * A route whose handler file is registered (`kovo-board route`) reaches only the workers on that code, never all of them.
  */
 export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
-  const { rt, board, workerId, area } = sink
+  const { rt, board, workerId, area, sources } = sink
   const text = renderWireAnomaly(a)
   const anchor = { route: leadRouteOf(`${a.method} ${a.pathTemplate}`), oracle: null }
-  const targetArea = a.kind === 'unexplored_template' ? ROOT_ONLY_LEAD_AREA : area
+  const targetArea =
+    a.kind === 'unexplored_template'
+      ? ROOT_ONLY_LEAD_AREA
+      : (sources.areaOfRoute(anchor.route) ?? area)
   if (board.postLead(workerId, targetArea, text, anchor).kind === 'duplicate') return
   rt.kernel.postSourceLead({
     workerId,

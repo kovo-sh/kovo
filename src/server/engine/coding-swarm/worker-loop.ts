@@ -77,6 +77,7 @@ import { WorkerTurnShape } from './worker-turn-shape.ts'
 import { FRESH_ROOT_FOOTER, type RootFooterDeltaState } from './root-finish-telemetry.ts'
 import { renderCheckpointResumeFacts } from './worker-checkpoint-state.ts'
 import { SourceLeadEmitter } from './source-leads.ts'
+import { SourceRouteSink } from './source-route-sink.ts'
 import { isContextLengthRejection } from './swarm-llm-types.ts'
 import type { SwarmLlmPort, SwarmLlmResponse } from './swarm-llm-types.ts'
 import type { RouteHopTap } from './swarm-hop-tap.ts'
@@ -126,6 +127,7 @@ export interface SwarmRunLedger extends SwarmFloorLedger {
   readonly shell: ShellHealthTally
   /** Every explore round's script + `kovo.state` by `<worker>:r<N>`: what `--prove --from` replays, run-wide. */
   readonly replays: RunReplayStore
+  readonly sourceRoutes: SourceRouteSink // `kovo-board route` rows + verified anchors (the coordinator binds the run)
 }
 
 export function createSwarmRunLedger(): SwarmRunLedger {
@@ -136,6 +138,7 @@ export function createSwarmRunLedger(): SwarmRunLedger {
     confirmedByOracle: {},
     shell,
     replays: new RunReplayStore(),
+    sourceRoutes: new SourceRouteSink(),
   }
 }
 

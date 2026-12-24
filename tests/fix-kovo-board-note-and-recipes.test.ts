@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { renderSwarmBoardEvent, SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
+import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 
@@ -21,12 +22,16 @@ describe('kovo-board verbs match the rendered board 1:1', () => {
       'w13',
       ['note', 'billing', 'dry_run_ready on refunds'],
       undefined,
+      new SourceRouteSink(),
     )
     assert.equal(withArea.exitCode, 0, withArea.text)
     assert.match(withArea.text, /^posted note #1 /)
-    assert.equal(runKovoBoardCommand(b, 'w13', ['note'], 'from stdin\n').exitCode, 0)
     assert.equal(
-      runKovoBoardCommand(b, 'w13', ['note'], undefined).exitCode,
+      runKovoBoardCommand(b, 'w13', ['note'], 'from stdin\n', new SourceRouteSink()).exitCode,
+      0,
+    )
+    assert.equal(
+      runKovoBoardCommand(b, 'w13', ['note'], undefined, new SourceRouteSink()).exitCode,
       2,
       'empty note is a usage error',
     )
@@ -43,13 +48,17 @@ describe('kovo-board verbs match the rendered board 1:1', () => {
       ['note', 'y'],
       ['lead', 'orders', 'z'],
     ])
-      assert.equal(runKovoBoardCommand(b, 'w1', argv, undefined).exitCode, 0, argv.join(' '))
+      assert.equal(
+        runKovoBoardCommand(b, 'w1', argv, undefined, new SourceRouteSink()).exitCode,
+        0,
+        argv.join(' '),
+      )
     const verbs = b.readDeltaSince(0).events.map(e => renderSwarmBoardEvent(e).split(' ')[1]!)
     assert.deepEqual(verbs, ['fact', 'note', 'lead'])
-    const usage = runKovoBoardCommand(b, 'w1', ['list'], undefined)
+    const usage = runKovoBoardCommand(b, 'w1', ['list'], undefined, new SourceRouteSink())
     assert.equal(usage.exitCode, 2)
     const usageVerbs = [...usage.text.matchAll(/kovo-board (\w+)/g)].map(m => m[1])
-    assert.deepEqual(usageVerbs.sort(), ['fact', 'lead', 'note'])
+    assert.deepEqual(usageVerbs.sort(), ['fact', 'lead', 'note', 'route'])
     for (const v of verbs) assert.ok(usageVerbs.includes(v), `rendered verb ${v} is accepted`)
   })
 })

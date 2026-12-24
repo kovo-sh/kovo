@@ -25,6 +25,7 @@ import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { PostWorkerAdjudicator } from '../src/server/core/ports/post-worker-adjudicator.ts'
 import { createPostWorkerAdjudicator } from '../src/server/engine/coding-swarm/post-worker-adjudicator.ts'
+import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
@@ -421,6 +422,7 @@ async function closeScan(
     workerId: 'w1',
     area: 'src',
     role: { kind: 'child', brief: 'read handlers' },
+    ledger: { sourceRoutes: new SourceRouteSink() },
   })
   input.leads({
     storage,
