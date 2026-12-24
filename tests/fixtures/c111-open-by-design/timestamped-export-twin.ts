@@ -7,7 +7,7 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../../../src/server/verify/replay/kernel-input-snapshot.ts'
-import { zipOf } from '../../helpers/archive-fixtures.ts'
+import { zipOf } from '../archive-fixtures.ts'
 
 export type ExportTwin = 'vulnerable' | 'clean'
 export const EXPORT_PATH = '/api/report/export'
