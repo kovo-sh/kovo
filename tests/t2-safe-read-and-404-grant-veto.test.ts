@@ -1,18 +1,20 @@
 /**
- * @kernel R3-05 FIX-TIER2-FALSE-POLLUTION (PR B): a clean HTML `404` page is no victim-issued handle; a grant-object
- * metadata read that hands anything over stays a share / grant.
+ * @kernel R3-05 FIX-TIER2-FALSE-POLLUTION (PR B) and its P0 fix-forward: a victim-side clean HTML `404` page issues every
+ * token it shows; a grant-object metadata read that hands anything over stays a share / grant.
  *
- * 1. A victim's `GET / -> 404 text/html` page that names a route parameter (`orderBy`) used to be a victim-issued handle
- *    for a probe sending `?orderBy=1` (`intervening_share_or_grant`). `refusalIssuerReading` now drops only the body-only,
- *    non-handle-grade words of a clean HTML `404`; every header token (each `Set-Cookie` value included) stays issued, so
- *    a cookie the probe copies still vetoes, and an unused cookie issues nothing the prober holds.
+ * 1. EP-W0 issuer completeness (P0 kernel-r305-t2-kernel-safe-r-8a0ab9d4bd4b-p0-660254a614 / -67e7d058bc): PR B dropped the
+ *    body-only, non-handle-grade words of a principal_b clean HTML `404` from its issuer planes. No handle-grade predicate
+ *    separates a route word (`orderBy`) from a short, digitless, two-hump capability (`qzXwvBn`), and a cookie the page
+ *    sets in-page (`document.cookie`) never rides a header. The subtraction is gone: `refusalIssuerReading` strips a
+ *    clean HTML `404` page of nothing, so a probe carrying a page-linked share token or an in-page cookie vetoes
+ *    (`intervening_share_or_grant`), and so does a probe naming a route parameter the page shows (the recall PR B bought
+ *    is returned: no attested signal sets it apart).
  * 2. Rejecting guards for any safe-read exemption of `isEffectiveGrant`: a redeem query, an opaque invitation handle, a
  *    fused verb + id segment, a `Set-Cookie` read and a displayed token the prober carries all stay grants. (A fact-local
  *    exemption of the plain `GET /api/v1/roles/3/permissions` shape is NOT shipped: it confirms the reviewed nested-read
  *    linkage pins, e.g. `r305-ep-probe-iso-m5-third-party-fp`, where the route id is the prober's own `/me` id.)
  *
- * Paired clean twins for (1): a copied `404` cookie, a handle-grade or random mixed-case token on the page, a JSON `404`,
- * a `403` page, a `POST`, a grant route, a share flag.
+ * Noisy confirming TP beside the boundary: a victim `404` page whose words the probe never carries still confirms.
  *
  * Rung-1 (<5s): unit predicates, the real `evaluateTenancyCanary`, and the REAL production chain (loopback app <-
  * `RequestBroker` <- `CodingProveHost` round -> `tenancyKernelInputOf` -> `evaluateTenancyCanary`, plus JSON replay).
@@ -58,6 +60,13 @@ const PAGE =
   '<!DOCTYPE html><html><body><pre>Cannot GET /</pre><a href="/reports?orderBy=name">reports</a></body></html>'
 const COOKIE = 'sid=Zq81mK9pLx; Path=/; HttpOnly'
 const VETO = 'intervening_share_or_grant'
+/** A short, digitless, two-hump capability: below every handle grade (no digit, < 12 chars, < 3 humps). */
+const CAP = 'qzXwvBn'
+const SHARE_PAGE = PAGE.replace('/reports?orderBy=name', `/shared?share=${CAP}`)
+const SCRIPT_COOKIE_PAGE = PAGE.replace(
+  '<body>',
+  `<head><script>document.cookie="sid=${CAP}; path=/"</script></head><body>`,
+)
 const PERSONAS = {
   principal_b: { tenant: 'tenant-b', role: 'owner', token: 'sess-t2b-b-9d4e1a' },
   principal_a: { tenant: 'tenant-a', role: 'member', token: 'sess-t2b-a-2c7f5e' },
@@ -128,53 +137,23 @@ describe('unit: isEffectiveGrant keeps every handing-over grant-object read a gr
   })
 })
 
-// ---- unit: the clean HTML 404 page strip ----
-describe('unit: refusalIssuerReading strips only body-only prose words of a clean HTML 404', () => {
+// ---- unit: a clean HTML 404 page is stripped of nothing ----
+describe('unit: refusalIssuerReading keeps every token a clean HTML 404 page shows issued', () => {
   const toks = (s: string) =>
     s
       .split(/[^\w]+/)
       .filter(Boolean)
       .map(t => t.toLowerCase())
-  const grade = (t: string, raw: string) =>
-    /\d/.test(t) ||
-    raw
-      .split(/[^\w]+/)
-      .some(
-        r => r.length >= 6 && r.toLowerCase() === t && /[a-z][A-Z].*[a-z][A-Z].*[a-z][A-Z]/.test(r),
-      )
-  const strip = (o: Over = {}, share = false) => {
-    const f = factOf(pageHop('p', o))
-    const safe = (x: FactExchange) => x.method === 'GET'
-    const r = refusalIssuerReading(
-      f,
-      share,
-      'complete',
-      safe,
-      toks,
-      grade,
-      f.responseBody as string,
-    )
-    return [...r.strip(new Set(['orderby', 'reports', 'zq81mk9plx', 'path', 'httponly']))!].sort()
+  const grade = (t: string) => /\d/.test(t)
+  const strip = (body: string, held: string[]) => {
+    const f = factOf(pageHop('p', { responseHeaders: HTML_HDR, responseBody: body }))
+    const r = refusalIssuerReading(f, false, 'complete', x => x.method === 'GET', toks, grade, body)
+    return [...r.strip(new Set(held))!].sort()
   }
-  it('activation: page words drop, every header token (the cookie) stays', () => {
-    assert.deepEqual(strip(), ['httponly', 'path', 'zq81mk9plx'])
-  })
-  it('clean_twin_negative_control: off-guard pages strip nothing', () => {
-    const all = ['httponly', 'orderby', 'path', 'reports', 'zq81mk9plx']
-    const off: [string, Over, boolean?][] = [
-      ['403', { status: 403 }],
-      ['410', { status: 410 }],
-      ['json 404', { responseHeaders: { ...JSON_HDR, 'set-cookie': COOKIE } }],
-      [
-        'two content types',
-        { responseHeaders: { ...HTML_HDR, 'content-type': 'text/html, application/json' } },
-      ],
-      ['location', { responseHeaders: { ...HTML_HDR, location: '/login' } }],
-      ['POST', { method: 'POST' }],
-      ['invite route', { path: '/invitations/accept' }],
-      ['share flag', {}, true],
-    ]
-    for (const [label, o, share] of off) assert.deepEqual(strip(o, share), all, label)
+  it('regression (P0 -660254a614 / -67e7d058bc): route words, a linked capability and an in-page cookie stay', () => {
+    assert.deepEqual(strip(PAGE, ['orderby', 'reports']), ['orderby', 'reports'])
+    assert.deepEqual(strip(SHARE_PAGE, ['share', 'qzxwvbn']), ['qzxwvbn', 'share'])
+    assert.deepEqual(strip(SCRIPT_COOKIE_PAGE, ['sid', 'qzxwvbn']), ['qzxwvbn', 'sid'])
   })
 })
 
@@ -243,9 +222,23 @@ describe('rung-1: evaluateTenancyCanary', () => {
     vetoes('invitation', [jsonHop('m', 'principal_a', '/api/v1/invitations/Xk9mQ2pLr7Wz', {})])
     vetoes('fused verb', [jsonHop('m', 'principal_a', '/api/v1/roles/approve-42', { ok: 1 })])
   })
-  it('vulnerable TP: a victim clean HTML 404 naming a route parameter no longer vetoes', () => {
-    confirms('404 page', [pageHop('nf')], Q)
-    confirms('404 page, no cookie', [pageHop('nf', { responseHeaders: HTML_HDR })], Q)
+  it('noisy TP: a victim clean HTML 404 whose words the probe never carries confirms', () => {
+    confirms('404 page', [pageHop('nf')])
+    confirms('404 share page', [
+      pageHop('nf', { responseHeaders: HTML_HDR, responseBody: SHARE_PAGE }),
+    ])
+  })
+  it('regression (P0 -660254a614 / -67e7d058bc): a page-issued capability or in-page cookie vetoes', () => {
+    const page = (body: string) => [
+      pageHop('nf', { responseHeaders: HTML_HDR, responseBody: body }),
+    ]
+    vetoes('linked share token', page(SHARE_PAGE), { path: `${LOAN}?share=${CAP}` })
+    vetoes('in-page cookie', page(SCRIPT_COOKIE_PAGE), {
+      requestHeaders: { cookie: `sid=${CAP}` },
+    })
+    // Verdict-flip: no attested signal sets a route word apart from such a token, so a named parameter vetoes too.
+    vetoes('route parameter', [pageHop('nf')], Q)
+    vetoes('route parameter, no cookie', [pageHop('nf', { responseHeaders: HTML_HDR })], Q)
   })
   it('clean_twin_negative_control: a copied 404 cookie or a page handle still vetoes', () => {
     vetoes('cookie copied', [pageHop('nf')], { ...Q, requestHeaders: { cookie: 'sid=Zq81mK9pLx' } })
@@ -397,9 +390,9 @@ const appRoute =
       : { status: 404, headers: { ...HTML_HDR, ...page }, body: html }
 
 describe('live chain: loopback app -> prove-host round -> tenancyKernelInputOf -> evaluateTenancyCanary', () => {
-  it('vulnerable TP: a clean 404 page naming the probe parameter confirms (and replays identically)', async t => {
-    const hops = [OWNER_SETUP, get('principal_b', '/'), ANON, probe('?orderBy=1')]
-    const live = await liveRound(t, appRoute({}, { 'set-cookie': COOKIE }), hops)
+  it('noisy TP: a clean 404 page the probe takes nothing from confirms (and replays identically)', async t => {
+    const hops = [OWNER_SETUP, get('principal_b', '/'), ANON, probe('')]
+    const live = await liveRound(t, appRoute({}, { 'set-cookie': COOKIE }, SHARE_PAGE), hops)
     assert.ok(live.inputs.length > 0)
     for (const i of live.inputs) {
       const v = replayed(i)
@@ -417,10 +410,22 @@ describe('live chain: loopback app -> prove-host round -> tenancyKernelInputOf -
       ],
       // The host redacts every live `Set-Cookie` value, so no script can copy the victim's cookie: the copied-cookie twin
       // is pinned on the kernel entry point above and in `r305-t2-404-cookie-handover-fp`; live, the page hands a handle.
+      // Likewise the in-page cookie twin (P0 -67e7d058bc): pinned above and by clean-twin Family Y `in_page_cookie` (the KIS
+      // sanitizer redacts a body `cookie=` spelling, so no corpus capsule of it survives sanitized replay).
       [
         '404 page handle copied onto the probe',
         appRoute({}, { 'set-cookie': COOKIE }, PAGE.replace('orderBy=name', 'ref=Kx9m2Q7pLr4')),
         [get('principal_b', '/'), ANON, probe('?ref=Kx9m2Q7pLr4')],
+      ],
+      [
+        'regression (P0 -660254a614): a 404 page share token copied onto the probe',
+        appRoute({}, {}, SHARE_PAGE),
+        [get('principal_b', '/'), ANON, probe(`?share=${CAP}`)],
+      ],
+      [
+        'a 404 page naming the probe parameter',
+        appRoute({}, { 'set-cookie': COOKIE }),
+        [get('principal_b', '/'), ANON, probe('?orderBy=1')],
       ],
     ]
     for (const [label, route, b] of twins) {
