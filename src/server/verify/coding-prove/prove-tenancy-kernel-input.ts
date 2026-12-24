@@ -28,7 +28,6 @@ import { carriedPlantedRowOf, custodyRowOf, plantedRowSlotOf } from './prove-db-
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
-import { factLogArmIdentity } from './prove-fact-exchange-views.ts'
 import { originQuiesceInputOf } from './prove-prior-run-grants.ts'
 import {
   noteRunGrantIsolationCustody,
@@ -183,17 +182,10 @@ export function tenancyKernelInputOf(
       UNATTESTED_TENANT_HIERARCHY,
     ).kind === 'same_tenant_peer'
   if (peerIsolation) core.onCounter?.('coding_prove.tenancy.peer_isolation_claimed')
-  // C53 host stamps + BH95 host event order
-  const roundView = roundKernelView(core.evidence, state, (n, d) => core.onCounter?.(n, d))
-  // A cross-tenant write / delete pairs two owner readbacks, so every arm carries its sealed broker identity: a tenant
-  // selector cookie that moved between them never binds, and a harmless jar drift is recovered by the host's replay
-  // (`prove-jar-snapshot-replay.ts`). A read and a same-tenant peer claim stay unprojected (175b14fb8d): the kernel's
-  // peer path refuses an anonymous control that carries a warmed guest jar.
-  const pairsReadbacks = (mode === 'write' || mode === 'delete') && !peerIsolation
-  const toKernel = (ex: RecordedRoundExchange) =>
-    pairsReadbacks
-      ? { ...roundView(ex), armIdentity: factLogArmIdentity(core, ex.exchangeId) }
-      : roundView(ex)
+  // C53 host stamps + BH95 host event order. Every arm carries its sealed broker identity (`roundKernelView`): a tenant
+  // selector cookie that moved between two owner readbacks never binds, and a harmless jar drift is recovered by the
+  // host's replay (`prove-jar-snapshot-replay.ts`).
+  const toKernel = roundKernelView(core.evidence, state, (n, d) => core.onCounter?.(n, d))
   // W0-M2b: the window opens at the judged anchor and ends at the judged readback or, when later, the LAST control the
   // verdict reads (`controlExchanges`); the anon pool and the full transcript never widen it.
   const window = [victimSetup, attackerBaseline, beforeRead, probe, afterRead]

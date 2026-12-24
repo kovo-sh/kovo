@@ -9,6 +9,7 @@
  * function of the round's exchange set, never of which concurrent hop completed first.
  * The untouched kernel (`assessDerivedCopy`) judges tenancy, binding, ordering, controls and every veto.
  */
+import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { TenancyCanaryExchange, TenancyCanaryInput } from '../../kernel/index.ts'
 import {
@@ -16,6 +17,7 @@ import {
   UNATTESTED_TENANT_HIERARCHY,
 } from '../../kernel/support/tenant-boundary-relation.ts'
 import { toTenancyExchange } from './prove-exchange-views.ts'
+import { recordedArmIdentityOf } from './prove-fact-exchange-views.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import {
@@ -44,14 +46,18 @@ export const roundViewCredentialCounter = (kind: RoundCredentialCustody['kind'])
  * credential plane carries the custody its own run fact attests ({@link roundHopCredentialCustody}, EP-PROBE-ISO P0-2),
  * and each hop carries its broker wire-auth custody plane off the same fact (DJ-7 S2b: {@link wireAuthCustodyPlane}, so
  * sealed guest cookie atoms survive the run-wide settlement filter; an unrecorded hop or unbound log stays
- * `unprojected`, sealing unattested). Counts {@link ROUND_VIEW_PROJECTED} once, and each custody kind the view stamps
- * once (bounded per settlement); each hop's custody plane is read once per view.
+ * `unprojected`, sealing unattested) and its sealed broker arm identity ({@link recordedArmIdentityOf},
+ * systemic-e448186a86: the live arm reads what its KIS capsule replays, never the pre-W1 legacy marker). Counts
+ * {@link ROUND_VIEW_PROJECTED} once, and each custody kind the view stamps once (bounded per settlement); each hop's
+ * custody plane is read once per view.
  */
 export function roundKernelView(
   evidence: ProveEvidenceBinding,
   state: RoundState,
   onCounter: (name: string, delta?: number) => void,
-): (ex: RecordedProveExchange) => TenancyCanaryExchange {
+): (
+  ex: RecordedProveExchange,
+) => TenancyCanaryExchange & { readonly armIdentity: Readonly<HostArmIdentity> } {
   onCounter(ROUND_VIEW_PROJECTED)
   const stamped = new Set<RoundCredentialCustody['kind']>()
   const factLog = evidenceFactLog(evidence)
@@ -74,6 +80,7 @@ export function roundKernelView(
       ...toTenancyExchange(ex, custody),
       ...roundRunAxisStamps(evidence, ex, roundHostOrder(state, ex.exchangeId)),
       wireAuthCustody: planeOf(ex.exchangeId),
+      armIdentity: recordedArmIdentityOf(factLog?.getExchange(ex.exchangeId)),
     }
   }
 }

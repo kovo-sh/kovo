@@ -6,10 +6,6 @@
  *
  * Rule, per live mapper file: every object literal with a `wireAuthCustody` property also has an `armIdentity` property
  * (one sealed-planes literal spread into the view counts), and the file projects `armIdentity` at least once.
- *
- * The tenancy round view (`prove-derived-copy-plan.ts` `roundKernelView`) joins this list once the kernel's arm
- * relations compare a principal key instead of the whole jar multiset (a rotating analytics cookie vetoes a real
- * same-persona readback today; brief `arm-identity-whole-jar-over-veto.md`).
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant } from '../check-repo-invariants.mts'
@@ -19,6 +15,7 @@ const PROVE_DIR = 'src/server/verify/coding-prove'
 const LIVE_VIEW_MAPPERS: readonly string[] = [
   `${PROVE_DIR}/prove-fact-exchange-views.ts`,
   `${PROVE_DIR}/prove-rbac-settlement.ts`,
+  `${PROVE_DIR}/prove-derived-copy-plan.ts`,
 ]
 const CUSTODY = 'wireAuthCustody'
 const IDENTITY = 'armIdentity'
@@ -69,11 +66,18 @@ const CLEAN_VIEWS =
 const CLEAN_RBAC =
   'const sealed = id => ({ wireAuthCustody: deps.wireAuthCustodyOf(id), armIdentity: deps.armIdentityOf(id) })\n' +
   'export const toKernel = ex => ({ ...toRbacExchange(ex), ...sealed(ex.exchangeId) })\n'
+const CLEAN_ROUND_VIEW =
+  'export const roundKernelView = (log, planeOf) => ex => ({\n' +
+  '  ...toTenancyExchange(ex),\n' +
+  '  wireAuthCustody: planeOf(ex.exchangeId),\n' +
+  '  armIdentity: recordedArmIdentityOf(log.getExchange(ex.exchangeId)),\n' +
+  '})\n'
 
 export const invariant: RepoInvariant = {
   id: 'arm-identity-live-view-projection',
   description:
-    'live exchange-view mappers (round fact exchanges, RBAC toKernel) project the sealed armIdentity beside wireAuthCustody',
+    'live exchange-view mappers (round fact exchanges, RBAC toKernel, tenancy roundKernelView) project the sealed ' +
+    'armIdentity beside wireAuthCustody',
   check(ctx) {
     return LIVE_VIEW_MAPPERS.flatMap(file => fileViolations(file, ctx.sourceFile(file)))
   },
@@ -81,6 +85,7 @@ export const invariant: RepoInvariant = {
     clean: {
       [LIVE_VIEW_MAPPERS[0]!]: CLEAN_VIEWS,
       [LIVE_VIEW_MAPPERS[1]!]: CLEAN_RBAC,
+      [LIVE_VIEW_MAPPERS[2]!]: CLEAN_ROUND_VIEW,
     },
     violating: {
       // The view drops the identity beside the custody plane (the systemic-e448186a86 shape).
@@ -91,6 +96,11 @@ export const invariant: RepoInvariant = {
       // The mapper projects custody through its own literal and never the identity.
       [LIVE_VIEW_MAPPERS[1]!]:
         'export const toKernel = ex => ({ ...toRbacExchange(ex), wireAuthCustody: deps.wireAuthCustodyOf(ex.exchangeId) })\n',
+      // The tenancy round view stamps custody and drops the identity.
+      [LIVE_VIEW_MAPPERS[2]!]: CLEAN_ROUND_VIEW.replace(
+        '  armIdentity: recordedArmIdentityOf(log.getExchange(ex.exchangeId)),\n',
+        '',
+      ),
     },
   },
 }
