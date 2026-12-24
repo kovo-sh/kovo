@@ -12,7 +12,8 @@ Never let the lab call a real third-party service when a fake can answer. Try th
    login: leave the SMTP user and password unset) and one OpenID Connect sign-in provider (issuer `http://mock-idp:8080`)
    inside every lab. They are up before the app starts and stay up with the lab, so the app reaches them under these names
    while it seeds, while you test accounts and while a scan runs. Kovo's proofs rely on their records. Never add Emulate,
-   Mailpit or any other fake for sign-in or email: one fake per service. Point outgoing email at the mail catcher. When
+   Mailpit or any other fake for sign-in or email: one fake per service. Point outgoing email at the mail catcher; an app
+   that sends through Resend's API uses the `resend` fake of step 2, which hands its mail to the same catcher. When
    the app signs in with Google, Microsoft or OpenID Connect, turn on `signIn` in the lab file (see "Sign-in with Google,
    Microsoft or OpenID Connect" below); until then the provider refuses every sign-in.
    Nobody receives the lab's email. To open a sign-up, invite or password-reset link, run `kovo lab mail --json`: it
@@ -21,9 +22,10 @@ Never let the lab call a real third-party service when a fake can answer. Try th
    `--latest` for only the newest message with its text (for a code).
 2. **Other vendor APIs: Emulate.** [Emulate](https://github.com/vercel-labs/emulate) fakes vendor APIs offline,
    inside the lab. Kovo allows only the Emulate services it can check for accepting bogus credentials: `github` (REST
-   API and OAuth apps), `stripe`, `slack`, `clerk` and `aws` (Amazon S3 and S3-compatible object storage only; see "S3
-   object storage" below). For any other vendor, use step 4. Use Emulate only when the app's SDK can be pointed at it
-   with config or env alone (a base URL or host setting); never patch app code.
+   API and OAuth apps), `stripe`, `slack`, `clerk`, `aws` (Amazon S3 and S3-compatible object storage only; see "S3
+   object storage" below) and `resend` (sending email; see "Email through Resend" below). For any other vendor, use
+   step 4. Use Emulate only when the app's SDK can be pointed at it with config or env alone (a base URL or host
+   setting); never patch app code.
 3. **Anything else local: a stand-in container**, such as a database, when neither Kovo nor Emulate covers it. Object
    storage is not one of them: use the `aws` fake.
 4. **Last resort: the real service in test mode.** Use test-mode keys in `.kovo/.env` and list the host in
@@ -133,7 +135,8 @@ services:
 
 `kovo lab boot` refuses an `emulate` service (or one built from `.kovo/emulate/`) without `--host 0.0.0.0`, without
 `--service`, or not seeded from a read-only `.kovo/emulate.config.json` in which every service sets
-`strict_scopes: true`, or that lists a service other than `github`, `stripe`, `slack`, `clerk` or `aws` in `--service`.
+`strict_scopes: true`, or that lists a service other than `github`, `stripe`, `slack`, `clerk`, `aws` or `resend` in
+`--service`.
 
 Write the seed as JSON in `.kovo/emulate.config.json`. Kovo checks this file; it has no YAML parser, so a YAML seed is
 refused. In it, **every service sets `"strict_scopes": true`**, a pinned `port` and
@@ -287,6 +290,37 @@ in memory: restarting `emulate` empties the buckets, so seed files through the a
 `fetch('http://127.0.0.1:4007/').then(()=>process.exit(0),()=>process.exit(1))` as the healthcheck: an unsigned request
 answers 403.
 
+### Email through Resend
+
+For an app that sends mail with Resend (its SDK or `https://api.resend.com`), add `resend` to `--service`, add this block to
+the seed, and list what the app uses in `.kovo/lab.json`:
+
+```json
+{ "resend": { "port": 4008, "baseUrl": "http://emulate:4008", "strict_scopes": true } }
+```
+
+```json
+{ "vendors": { "resend": { "uses": ["emails"] } } }
+```
+
+`kovo lab boot` then makes up one API key in `.kovo/.env`, once. Pass it to the `emulate` service, and to the app under the
+name the app reads, usually `RESEND_API_KEY`:
+
+```yaml
+services:
+  emulate:
+    environment:
+      KOVO_RESEND_API_KEY: ${KOVO_RESEND_API_KEY}
+  app:
+    environment:
+      RESEND_API_KEY: ${KOVO_RESEND_API_KEY}
+```
+
+The app needs no other setting: Kovo routes `api.resend.com` to the fake (see "Faked vendor hosts" below). The fake refuses
+every other key. Each email it accepts goes to the lab's mail catcher, so `kovo lab mail --json` lists it with its links
+like mail sent over SMTP. The app may send from any domain. In a lab without `github`, use
+`fetch('http://127.0.0.1:4008/').then(()=>process.exit(0),()=>process.exit(1))` as the healthcheck.
+
 Never give a lab service a dotted name that looks like a public host: no network alias, `hostname`,
 `container_name` or service name such as `api.stripe.com`, `github.com` or `my-app.clerk.accounts.dev`. Kovo's server
 joins the lab network and would resolve that name to your container too. `kovo lab boot` refuses any dotted name
@@ -297,7 +331,8 @@ hardcoded host with no setting to change it, use step 4 of the ladder for that s
 After the app answers, `kovo lab boot` checks every service in `--service` from Kovo's own container on the lab
 network: it sends a random credential Kovo never seeded, shaped like the vendor's keys, to a route that needs one
 (`github` `GET /user`, `stripe` `GET /v1/customers`, `slack` `POST /api/auth.test`, `clerk` `GET /v1/users`, `aws`
-`GET /` signed with a made-up key and with the lab's key id and a made-up secret). Only a 401 or 403 (for Slack, `invalid_auth`) passes. A service that answers 2xx accepts any credential, so every
+`GET /` signed with a made-up key and with the lab's key id and a made-up secret, `resend` `POST /emails` with a made-up
+key and with no key). Only a 401 or 403 (for Slack, `invalid_auth`) passes. A service that answers 2xx accepts any credential, so every
 cross-account finding against it would be made up: the boot fails (`data.stage` `health`) and names the service. Any
 other answer, or no answer, also fails the boot. A service Kovo cannot check is refused before the lab starts.
 
@@ -311,7 +346,7 @@ rebuild or restart it while Kovo is scanning (`docker compose up --build app` re
 
 ## Vendor choice: fake, test mode or off
 
-For each vendor Kovo fakes (`github`, `stripe`, `slack`, `clerk`, `aws`), list in `.kovo/lab.json` `"vendors"` the features
+For each vendor Kovo fakes (`github`, `stripe`, `slack`, `clerk`, `aws`, `resend`), list in `.kovo/lab.json` `"vendors"` the features
 the app code calls:
 
 ```json
@@ -371,6 +406,17 @@ the ready message says so in one line (`Stripe: using Kovo fake; ask to use your
 | `aws`    | `s3_versioning`          | S3 bucket versioning: object versions and delete markers    | works                                                                |
 | `aws`    | `s3_bucket_settings`     | Bucket policy, CORS, lifecycle and tag calls                | lacks: bucket policy, CORS, lifecycle and tags answer NotImplemented |
 | `aws`    | `other`                  | Any other AWS call, such as SQS, SES or Cognito             | lacks: not checked against the fake                                  |
+| `resend` | `emails`                 | Send one email (`emails.send`, `POST /emails`)              | works                                                                |
+| `resend` | `emails_batch`           | Send up to 100 emails in one call (`batch.send`)            | works                                                                |
+| `resend` | `attachments`            | Files sent with an email as `content`, also inline images   | works                                                                |
+| `resend` | `attachments_from_url`   | Files given by URL (`path`)                                 | lacks: an attachment given by `path` is refused                      |
+| `resend` | `scheduled_emails`       | Sending later (`scheduled_at`)                              | lacks: an email with `scheduled_at` is refused                       |
+| `resend` | `templates`              | Templates stored at Resend                                  | lacks: no stored templates, so an email with `template` is refused   |
+| `resend` | `emails_read`            | Get, list, update or cancel sent emails                     | lacks: sent mail is read with `kovo lab mail`, not through the API   |
+| `resend` | `domains`                | Sender domains                                              | lacks: no domain calls, and mail from any sender domain is accepted  |
+| `resend` | `contacts`               | Contacts, segments, topics and broadcasts                   | lacks: no contacts, segments, topics or broadcasts                   |
+| `resend` | `webhooks`               | Resend events sent to the app                               | lacks: no delivery events or inbound mail                            |
+| `resend` | `other`                  | Any other Resend call                                       | lacks: not checked against the fake                                  |
 
 Kovo's Stripe fake runs subscriptions, invoices, subscription schedules, test clocks, Checkout and the billing portal,
 and signs its webhooks the way Stripe does. If the app verifies Stripe webhooks, set
@@ -442,7 +488,7 @@ claimed app). Clerk cannot deliver webhooks into the lab, so a Clerk webhook han
 ## Faked vendor hosts (transparent mode)
 
 For every vendor whose decision is `"use": "fake"`, the lab's name server answers the vendor's API host
-(`api.stripe.com`, `api.github.com`, `slack.com`, `api.clerk.com`, `s3.amazonaws.com`) with `kovo-egress`, which sends HTTPS for it to the
+(`api.stripe.com`, `api.github.com`, `slack.com`, `api.clerk.com`, `s3.amazonaws.com`, `api.resend.com`) with `kovo-egress`, which sends HTTPS for it to the
 `emulate` service. There, Kovo's layer presents a certificate for that host from a certificate authority Kovo created
 for this lab, and hands the request to the matching fake. The app needs no base URL, no proxy setting and no code
 change, whatever HTTP client it uses. The ready message lists each route

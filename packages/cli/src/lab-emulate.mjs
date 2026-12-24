@@ -32,11 +32,13 @@ import { ensureLabGitignore } from './lab-repo-config.mjs'
  * @typedef {import('./lab-entry.mjs').EntryNetwork} EntryNetwork
  * @typedef {'http' | 'slack'} EmulateRefusal how a service says no to a credential: `http` answers 401/403; `slack`
  *   is Slack's Web API, which answers HTTP 200 `{ ok: false, error: 'invalid_auth' }`
- * @typedef {{ kind: 'bearer', prefix: string } | { kind: 'aws_signature', keyIdEnv: string }} ProbeCredential how a
- *   service takes its credential: a bearer key of the vendor's shape, or an AWS Signature V4 made with an access key
- *   whose id the sidecar's `keyIdEnv` variable holds
- * @typedef {{ method: 'GET' | 'POST', path: string, credential: ProbeCredential, refusal: EmulateRefusal }}
- *   EmulateProbeRoute
+ * @typedef {{ kind: 'bearer', prefix: string } | { kind: 'required_bearer', prefix: string }
+ *   | { kind: 'aws_signature', keyIdEnv: string }} ProbeCredential how a service takes its credential: a bearer key of the
+ *   vendor's shape (`required_bearer`: the route is also asked with no key at all), or an AWS Signature V4 made with an
+ *   access key whose id the sidecar's `keyIdEnv` variable holds
+ * @typedef {{ method: 'GET' | 'POST', path: string, credential: ProbeCredential, refusal: EmulateRefusal,
+ *   sidecarKeys: string[] }} EmulateProbeRoute `sidecarKeys`: the variables the sidecar needs, holding the keys Kovo
+ *   mints for this fake (the service file's `vendor.fakeKeys`)
  * @typedef {EmulateProbeRoute & { composeService: string, network: EntryNetwork, service: string, port: number,
  *   env: Record<string, string> }} EmulateProbe one Emulate service to probe: `composeService` is the lab service
  *   running Emulate (`env` its environment), `service` the Emulate service name, `port` its pinned seed port
@@ -59,16 +61,24 @@ const SEED_TOKENS_KEY = 'tokens'
 /**
  * The Emulate services Kovo allows, each with one route that needs a credential (read from emulate@0.15.0's sources).
  * A bearer `prefix` gives the random credential the vendor's key shape, so a service that only checks the shape cannot
- * pass; S3 is asked with a made-up access key, and with the lab's own key id signed with a made-up secret. A service
- * missing here is refused: Kovo never assumes it safe.
+ * pass; S3 is asked with a made-up access key, and with the lab's own key id signed with a made-up secret. Resend's
+ * sending route is asked without a body, so even a fake that accepts the key sends nothing. A service missing here is
+ * refused: Kovo never assumes it safe.
  * @type {Readonly<Record<string, EmulateProbeRoute>>}
  */
 const EMULATE_PROBE_ROUTES = Object.freeze({
-  aws: { method: 'GET', path: '/', credential: { kind: 'aws_signature', keyIdEnv: 'KOVO_S3_ACCESS_KEY_ID' }, refusal: 'http' },
-  clerk: { method: 'GET', path: '/v1/users', credential: { kind: 'bearer', prefix: 'sk_test_' }, refusal: 'http' },
-  github: { method: 'GET', path: '/user', credential: { kind: 'bearer', prefix: 'ghp_' }, refusal: 'http' },
-  slack: { method: 'POST', path: '/api/auth.test', credential: { kind: 'bearer', prefix: 'xoxb-' }, refusal: 'slack' },
-  stripe: { method: 'GET', path: '/v1/customers', credential: { kind: 'bearer', prefix: 'sk_test_' }, refusal: 'http' },
+  aws: {
+    method: 'GET', path: '/', credential: { kind: 'aws_signature', keyIdEnv: 'KOVO_S3_ACCESS_KEY_ID' }, refusal: 'http',
+    sidecarKeys: ['KOVO_S3_ACCESS_KEY_ID', 'KOVO_S3_SECRET_ACCESS_KEY'],
+  },
+  clerk: { method: 'GET', path: '/v1/users', credential: { kind: 'bearer', prefix: 'sk_test_' }, refusal: 'http', sidecarKeys: [] },
+  github: { method: 'GET', path: '/user', credential: { kind: 'bearer', prefix: 'ghp_' }, refusal: 'http', sidecarKeys: [] },
+  resend: {
+    method: 'POST', path: '/emails', credential: { kind: 'required_bearer', prefix: 're_' }, refusal: 'http',
+    sidecarKeys: ['KOVO_RESEND_API_KEY'],
+  },
+  slack: { method: 'POST', path: '/api/auth.test', credential: { kind: 'bearer', prefix: 'xoxb-' }, refusal: 'slack', sidecarKeys: [] },
+  stripe: { method: 'GET', path: '/v1/customers', credential: { kind: 'bearer', prefix: 'sk_test_' }, refusal: 'http', sidecarKeys: [] },
 })
 /**
  * `node -e` probe run inside the Kovo server container: one request with the bogus credential's headers, printing
@@ -233,13 +243,13 @@ export function checkEmulateLab(model, { root, hostRoot, text }) {
     const env = svc.environment ?? {}
     for (const service of listed) {
       const route = EMULATE_PROBE_ROUTES[service]
-      if (route?.credential.kind === 'aws_signature' && !env[route.credential.keyIdEnv]) {
-        const { keyIdEnv } = route.credential
+      const unset = (route?.sidecarKeys ?? []).filter(key => !env[key])
+      if (unset.length > 0) {
         add(
           'environment',
-          `runs Emulate's ${service} without ${keyIdEnv}, the access key its S3 fake checks requests against`,
-          `List \`"vendors": { "${service}": { "uses": [...] } }\` in .kovo/lab.json and pass ${keyIdEnv} and ` +
-            'KOVO_S3_SECRET_ACCESS_KEY to this service (`KOVO_S3_ACCESS_KEY_ID: ${KOVO_S3_ACCESS_KEY_ID}`).',
+          `runs Emulate's ${service} without ${unset.join(' and ')}, which its fake checks requests against`,
+          `List \`"vendors": { "${service}": { "uses": [...] } }\` in .kovo/lab.json and add ` +
+            `${unset.map(key => `\`${key}: \${${key}}\``).join(' and ')} to this service's \`environment\`.`,
           ['environment'],
         )
         continue
@@ -411,7 +421,7 @@ export async function probeEmulateCredentials(ctx, engine, { kovoId, project, pr
     const verdict = await firstUnrefused(bogusCredentials(probe, url, ctx.now()), async ({ what, headers }) => {
       const answer = await bogusVerdict(ctx, engine, kovoId, url, method, headers, probe.refusal, deadline)
       checks.push({ service, tried: `${what}: ${asked}`, result: answer.kind })
-      return answer
+      return { ...answer, what }
     })
     switch (verdict.kind) {
       case 'refused':
@@ -419,8 +429,8 @@ export async function probeEmulateCredentials(ctx, engine, { kovoId, project, pr
       case 'accepted':
         return fail(
           'compose_file',
-          `Emulate's ${service} (service ${composeService}) answered ${asked} with ${verdict.status} to a random credential ` +
-            `Kovo never seeded, so it treats any credential as a real user and every cross-account finding against it ` +
+          `Emulate's ${service} (service ${composeService}) answered ${asked} with ${verdict.status} to a request with ` +
+            `${verdict.what}, so it treats anyone as a real user and every cross-account finding against it ` +
             `would be fabricated. Remove ${service} from \`--service\` and from ${SEED_SHOWN}, use the real ${service} ` +
             'in test mode (listed in .kovo/lab.json) instead, then retry.',
         )
@@ -440,6 +450,9 @@ export async function probeEmulateCredentials(ctx, engine, { kovoId, project, pr
 /** A random value Kovo never seeded. */
 const bogusValue = () => `kovo_bogus_${randomBytes(18).toString('hex')}`
 
+/** @param {string} prefix */
+const madeUpKey = prefix => ({ what: 'a made-up key', headers: { authorization: `Bearer ${prefix}${bogusValue()}` } })
+
 /**
  * Every bogus credential one service is asked with: what it is, in words, and its headers.
  * @param {EmulateProbe} probe @param {string} url @param {number} now
@@ -448,7 +461,9 @@ const bogusValue = () => `kovo_bogus_${randomBytes(18).toString('hex')}`
 function bogusCredentials({ credential, env, method, path }, url, now) {
   switch (credential.kind) {
     case 'bearer':
-      return [{ what: 'a made-up key', headers: { authorization: `Bearer ${credential.prefix}${bogusValue()}` } }]
+      return [madeUpKey(credential.prefix)]
+    case 'required_bearer':
+      return [madeUpKey(credential.prefix), { what: 'no key', headers: {} }]
     case 'aws_signature':
       return [
         { what: 'a made-up access key', keyId: bogusValue() },

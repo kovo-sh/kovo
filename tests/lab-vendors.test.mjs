@@ -168,7 +168,7 @@ test('lab.json vendors that Kovo cannot fake, or unknown feature ids, are refuse
   assert.equal(unknownVendor.kind, 'invalid')
   assert.match(
     unknownVendor.reason,
-    /no fake for "maps" \(it fakes aws, clerk, github, slack, stripe\)/,
+    /no fake for "maps" \(it fakes aws, clerk, github, resend, slack, stripe\)/,
   )
   const typo = await vendors.settleLabVendors(
     repoWith(t, { vendors: { stripe: { uses: ['subscription'] } } }),
@@ -184,7 +184,7 @@ test('lab.json vendors that Kovo cannot fake, or unknown feature ids, are refuse
 
 test('every layer service file exports feature coverage with a gap for each missing feature', async () => {
   const catalog = await vendors.vendorCatalog()
-  assert.deepEqual([...catalog.keys()], ['aws', 'clerk', 'github', 'slack', 'stripe'])
+  assert.deepEqual([...catalog.keys()], ['aws', 'clerk', 'github', 'resend', 'slack', 'stripe'])
   for (const [name, spec] of catalog) {
     const ids = spec.features.map(f => f.id)
     assert.equal(new Set(ids).size, ids.length, `${name} feature ids are unique`)
