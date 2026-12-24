@@ -25,7 +25,7 @@ const stats = (selected: number, deferredBuild: number, selection: string) => ({
   selection,
 })
 const diagnostics = (memoryKb: number, totalSec: number) =>
-  `Files: 10\nMemory used: ${memoryKb}K\nTotal time: ${totalSec}s\n`
+  `Files: 10\nLines: 2828601\nMemory used: ${memoryKb}K\nTotal time: ${totalSec}s\n`
 const CLEAN = diagnostics(1_000_000, 3)
 const SLOW_HOST = diagnostics(1_000_000, 500)
 const MEMORY_GROWTH = diagnostics(9_000_000, 3)

@@ -75,7 +75,7 @@ function realChecksReceipt(): string {
     const tsc = (): SpawnSyncReturns<string> => ({
       pid: 1,
       output: [],
-      stdout: 'Files: 10\nMemory used: 1000000K\nTotal time: 3s\n',
+      stdout: 'Files: 10\nLines: 2828601\nMemory used: 1000000K\nTotal time: 3s\n',
       stderr: '',
       status: 0,
       signal: null,
