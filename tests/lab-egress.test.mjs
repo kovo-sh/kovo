@@ -862,24 +862,6 @@ test('boot: when buildx cannot set up the sealed builder, the boot fails with a 
   assert.ok(tail.includes('rm -f egressbuild0001'), 'the build gate is removed')
 })
 
-test('lab down removes the lab builder and its cache volume with the lab', async t => {
-  const f = fixture(t)
-  const calls = []
-  const engine = {
-    kovoProject: 'kovo',
-    compose: async () => assert.fail('no compose'),
-    docker: async args => {
-      calls.push(args.join(' '))
-      return ok('')
-    },
-  }
-  const result = await lab.labDown(engine, f.home, f.project)
-  assert.equal(result.kind, 'down', JSON.stringify(result))
-  assert.ok(calls.includes(`buildx rm ${f.project}-build`))
-  assert.ok(calls.includes(`volume rm -f buildx_buildkit_${f.project}-build0_state`))
-  assert.ok(calls.includes(`ps -aq --filter label=sh.kovo.lab-build=${f.project}`))
-})
-
 test("lab down removes the volume a recreated database container mounts, the lab's labelled volumes and its CA, nothing else", async t => {
   const f = fixture(t)
   const caDir = join(f.home, 'labs', `${f.project}.ca`)
@@ -915,13 +897,13 @@ test("lab down removes the volume a recreated database container mounts, the lab
       return ok('')
     },
   }
-  const result = await lab.labDown(engine, f.home, f.project)
+  const result = await lab.labDown(engine, f.home, f.project, 'keep')
   assert.equal(result.kind, 'down', JSON.stringify(result))
   const mountsAt = calls.indexOf('inspect --format {{json .Mounts}} db1 web1')
   const rmAt = calls.indexOf('rm -f -v db1 web1')
   assert.ok(mountsAt !== -1 && mountsAt < rmAt, 'mounts are read before the containers go')
   assert.deepEqual(
-    calls.filter(c => c.startsWith('volume rm -f ') && !c.includes('buildx_buildkit')),
+    calls.filter(c => c.startsWith('volume rm -f ')),
     [`volume rm -f a1b2anon ${f.project}_pgdata`],
     "an external or another lab's volume is kept",
   )
@@ -944,7 +926,7 @@ test("lab down fails closed when it cannot read the lab containers' mounts", asy
       return ok('')
     },
   }
-  const result = await lab.labDown(engine, f.home, f.project)
+  const result = await lab.labDown(engine, f.home, f.project, 'keep')
   assert.equal(result.kind, 'failed')
   assert.match(
     result.reason,

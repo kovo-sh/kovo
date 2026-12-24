@@ -145,7 +145,7 @@ export async function cmdLabDown(ctx, flags, overrides = {}) {
     // A boot or restore under way holds the lab (its background job): stop it before removing what it is using.
     const stop = await deps.stopLabJob(home, repo)
     if (stop.kind === 'failed') return emit('error', stop.reason, {}, retry)
-    const result = await deps.labDown(deps.labEngine(ctx, home), home, project)
+    const result = await deps.labDown(deps.labEngine(ctx, home), home, project, flags.purge ? 'remove' : 'keep')
     if (result.kind === 'failed') return emit('error', redactText(result.reason), result, retry)
     const stopped =
       stop.kind === 'stopped'

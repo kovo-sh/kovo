@@ -464,7 +464,7 @@ describe('kovo lab boot', () => {
       'and changes nothing else',
     )
 
-    const down = await labBootCli.labDown(world.engine, world.home, world.project)
+    const down = await labBootCli.labDown(world.engine, world.home, world.project, 'keep')
     assert.equal(down.kind, 'down', JSON.stringify(down))
     assert.equal(
       world.calls.findLast(c => c.includes('/data/lab-ext/')),

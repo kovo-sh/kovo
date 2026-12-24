@@ -14,7 +14,9 @@
 // If buildx cannot set this up, the boot fails with a clear message and the relevant Docker output (a missing buildx
 // plugin is checked with `docker buildx version` first, so only a client without one is told to install it): Kovo
 // never builds with open network access.
-// Everything is removed after the builds except the builder's cache volume, which `kovo lab down` removes.
+// Everything is removed after the builds except the builder's cache volume, so a later build reuses the finished steps
+// (their layers, never a route out: every boot creates the network, gate and builder anew). `kovo lab down` keeps it too;
+// `kovo lab down --purge` and `kovo uninstall` remove it.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -64,6 +66,8 @@ const buildNetwork = project => `${project}_kovo-build`
 /** The builder's name; buildx keeps its cache in the `buildx_buildkit_<name>0_state` volume. */
 const builderName = project => `${project}-build`
 const builderVolume = project => `buildx_buildkit_${builderName(project)}0_state`
+/** The lab project a build cache volume belongs to. */
+const BUILDER_VOLUME = /^buildx_buildkit_(.+)-build0_state$/
 
 /**
  * buildkitd config for the builder: build steps look names up at the gate.
@@ -168,14 +172,42 @@ export async function stopLabBuild(engine, build) {
 }
 
 /**
- * Remove what lab builds leave behind (`kovo lab down`): the builder and its cache volume, and a build gate a crashed
- * boot left. The build network carries the lab's compose project label, so `labDown` removes it with the others.
- * @param {LabEngine} engine @param {string} project
- * @returns {Promise<{ kind: 'removed' } | { kind: 'failed', reason: string }>}
+ * @typedef {'keep' | 'remove'} BuildCacheFate what taking a lab down does with its build cache
+ * @typedef {{ kind: 'read', volumes: string[] } | { kind: 'failed', reason: string }} BuildCaches
  */
-export async function removeLabBuilder(engine, project) {
+
+/**
+ * The build cache volumes on the engine whose name contains `part`. They carry no lab label, only a name.
+ * @param {LabEngine} engine @param {string} part @returns {Promise<BuildCaches>}
+ */
+async function buildCaches(engine, part) {
+  const res = await engine.docker(['volume', 'ls', '-q', '--filter', `name=${part}`])
+  if (res.code !== 0) return { kind: 'failed', reason: `Could not list the lab build caches: ${lastLine(res)}` }
+  return { kind: 'read', volumes: res.stdout.split(/\s+/).filter(name => BUILDER_VOLUME.test(name)) }
+}
+
+/**
+ * The lab projects that have a build cache, a lab already taken down included.
+ * @param {LabEngine} engine @param {string} prefix of the project names
+ * @returns {Promise<{ kind: 'read', projects: string[] } | { kind: 'failed', reason: string }>}
+ */
+export async function buildCacheProjects(engine, prefix) {
+  const caches = await buildCaches(engine, `buildx_buildkit_${prefix}`)
+  if (caches.kind === 'failed') return caches
+  return { kind: 'read', projects: caches.volumes.map(name => name.replace(BUILDER_VOLUME, '$1')).filter(p => p.startsWith(prefix)) }
+}
+
+/**
+ * Remove what lab builds leave behind (`kovo lab down`): the builder, a build gate a crashed boot left and, with
+ * `cache` `remove`, the build cache. The build network carries the lab's compose project label, so `labDown` removes it
+ * with the others.
+ * @param {LabEngine} engine @param {string} project @param {BuildCacheFate} cache
+ * @returns {Promise<{ kind: 'removed', cache: boolean } | { kind: 'failed', reason: string }>} `cache`: whether a build
+ *   cache was deleted
+ */
+export async function removeLabBuilder(engine, project, cache) {
   // Absent unless a boot built images; buildx reports a missing builder as a failure.
-  await engine.docker(['buildx', 'rm', builderName(project)])
+  await engine.docker(['buildx', 'rm', '--keep-state', builderName(project)])
   const gates = await engine.docker(['ps', '-aq', '--filter', `label=${BUILD_LABEL}=${project}`])
   if (gates.code !== 0) return { kind: 'failed', reason: `Could not list the lab's build gate: ${lastLine(gates)}` }
   const ids = gates.stdout.split(/\s+/).filter(Boolean)
@@ -183,8 +215,12 @@ export async function removeLabBuilder(engine, project) {
     const res = await engine.docker(['rm', '-f', ...ids])
     if (res.code !== 0) return { kind: 'failed', reason: `Could not remove the lab's build gate: ${lastLine(res)}` }
   }
+  if (cache === 'keep') return { kind: 'removed', cache: false }
+  const caches = await buildCaches(engine, builderVolume(project))
+  if (caches.kind === 'failed') return caches
+  if (!caches.volumes.includes(builderVolume(project))) return { kind: 'removed', cache: false }
   const volume = await engine.docker(['volume', 'rm', '-f', builderVolume(project)])
   if (volume.code !== 0)
     return { kind: 'failed', reason: `Could not remove the lab's build cache: ${lastLine(volume)}` }
-  return { kind: 'removed' }
+  return { kind: 'removed', cache: true }
 }
