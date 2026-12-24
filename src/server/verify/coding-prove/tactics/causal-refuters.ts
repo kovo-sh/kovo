@@ -395,7 +395,12 @@ export async function completeTenancyCausalArms(
     const victimScope =
       listing !== null &&
       plan.owner !== undefined &&
-      (await isOwnerQueryScope(state.exchanges, { listing, probe, owner: plan.owner }, base, dispatch))
+      (await isOwnerQueryScope(
+        state.exchanges,
+        { listing, probe, owner: plan.owner },
+        base,
+        dispatch,
+      ))
     refuters.push([code, victimScope ? { kind: 'skipped.victim_scope' } : d])
   }
   const readbacks: readonly (readonly [PostProbeArmCode, ArmDecision<ReadbackArm>])[] = [

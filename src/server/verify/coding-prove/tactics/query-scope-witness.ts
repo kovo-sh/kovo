@@ -12,11 +12,7 @@
  * the kernel. Anything else (a failed or cut read, a volatile listing, one tenant) is no witness: the caller sends the
  * kept-query listing as before.
  */
-import {
-  type ArmDispatch,
-  type ArmRoundTranscript,
-  runArmSandwich,
-} from '../prove-arm-sandwich.ts'
+import { type ArmDispatch, type ArmRoundTranscript, runArmSandwich } from '../prove-arm-sandwich.ts'
 import type { ArmPlan, CausalArm } from '../prove-arm-plan.ts'
 import { queryPairsOfPathAndQuery } from '../prove-exchange-views.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
@@ -93,12 +89,16 @@ export async function isOwnerQueryScope(
     if (!sent || sent.kind === 'failed') return null
     return carriesBodyTruncatedMark(sent.exchange.responseHeaders) ? null : sent.exchange
   }
-  const item = await read(listing.persona, withoutPairs(`${probe.origin}${probe.pathAndQuery}`, pairs))
+  const item = await read(
+    listing.persona,
+    withoutPairs(`${probe.origin}${probe.pathAndQuery}`, pairs),
+  )
   if (item === null || !isRefusal(item.status)) return false
   const kept = await read(owner.actorPersona, keptUrl)
   if (kept === null || !isHttp2xx(kept.status)) return false
   const bare = await read(owner.actorPersona, bareUrl)
-  if (bare === null || !isHttp2xx(bare.status) || bare.responseBody !== kept.responseBody) return false
+  if (bare === null || !isHttp2xx(bare.status) || bare.responseBody !== kept.responseBody)
+    return false
   const own = await read(listing.persona, bareUrl)
   return own !== null && isHttp2xx(own.status) && own.responseBody !== bare.responseBody
 }
