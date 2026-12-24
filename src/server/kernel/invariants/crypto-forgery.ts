@@ -23,7 +23,12 @@ import type {
   HostSignableRecord,
   HostTranscriptEntry,
 } from '../../composite-receipt.ts'
-import { isReadMethod, routeFamily, stepReadsState } from '../../oracle-invariants.ts'
+import {
+  isMutatingMethod,
+  isReadMethod,
+  routeFamily,
+  stepReadsState,
+} from '../../oracle-invariants.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
 import {
   entryRefsEntity,
@@ -124,7 +129,7 @@ export const edgeTargetEntries = (
  * readback (`nonzero` delta, pre-write baselines, sole writer), and composite-receipt-6 requires that readback.
  */
 export const isCommittedNonSuccessShape = (e: HydratableEntry): boolean =>
-  ['POST', 'PUT', 'PATCH', 'DELETE'].includes(e.step.method.toUpperCase()) &&
+  isMutatingMethod(e.step.method) &&
   !stepReadsState(e.step) &&
   (e.step.status === 500 || entryIsPostRedirectGet(e))
 /**
