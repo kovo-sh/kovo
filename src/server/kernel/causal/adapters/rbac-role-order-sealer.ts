@@ -611,7 +611,7 @@ export interface SealedWireDominance {
    * ids one to one); `null` for a mixed, partial, extra or null-result reply, a single call or any other request.
    */
   readonly rpcBatchServed: (id: string) => readonly string[] | null
-  /** Whether `id` is a `2xx` whose sealed raw reply refuses every JSON-RPC call on a typed authorization code. */
+  /** Whether `id` is a `2xx` whose sealed raw reply refuses every JSON-RPC call with a clean typed (structured-code) denial. */
   readonly rpcBodyRefused: (id: string) => boolean
 }
 

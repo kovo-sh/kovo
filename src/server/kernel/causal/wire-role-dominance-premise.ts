@@ -32,9 +32,10 @@
  *  3. Causal quiet window and anonymous control: no write lands in `[min(dominance pair, separating pair, object
  *     mint), probe]` other than the object's mint, the probe, and auth-denied witness arms (a per-object grant or a
  *     role change inside separates by grant, never by role); for `rpc_batch_item` the window opens at the host-first
- *     of the dominance pair and the actor's refusal (the superior's earlier served call is observed through that
- *     refusal). A credential-free arm is auth-denied (`401` / `403`, or a `2xx` reply refusing every JSON-RPC call on
- *     a typed authorization code) on both the separating request and the probe's exact target.
+ *     of the dominance pair and the actor's refusal (the superior's earlier served batch is observed through that
+ *     refusal). A credential-free arm is auth-denied (`401` / `403`, or a `2xx` reply refusing every JSON-RPC call
+ *     with a clean typed denial: a structured denial code, never a bare server code) on both the separating request
+ *     (`rpc_batch_item`: the actor's refused call) and the probe's exact target.
  * Every arm is resolved from host custody by transcript id; an unresolved, unsealed or unordered reading fails closed.
  */
 import { canonicalMethod, isSafeMethod } from '../../core/http/method-semantics.ts'
@@ -303,7 +304,7 @@ function quietWindow(
   const ids = (es: readonly TxEntry[]) => es.map(e => e.fact.exchangeId)
   if (!ids([a.domServed, a.domDenied, a.sepServed, a.sepDenied]).every(id => s.before(id, pid)))
     return false
-  // `rpc_batch_item`: the superior's served call (itself a write) precedes the actor's refusal, which observes it.
+  // `rpc_batch_item`: the superior's served batch (itself a write) precedes the actor's refusal, which observes it.
   const starts = ids(
     scope.kind === 'rpc_batch_item'
       ? [a.domServed, a.domDenied, a.sepDenied]
