@@ -71,7 +71,9 @@ function mutate(s: FuzzSubject, variant: V): MutationResult {
   const persona = str(write.persona)
   if (persona === null) return skip('write probe has no persona')
   const { method, status, onRow } = SHAPE[variant]
-  const path = onRow ? `${R305_AA_OWN_ROW.collection}/${R305_AA_OWN_ROW.id}` : R305_AA_OWN_ROW.collection
+  const path = onRow
+    ? `${R305_AA_OWN_ROW.collection}/${R305_AA_OWN_ROW.id}`
+    : R305_AA_OWN_ROW.collection
   const row = { id: R305_AA_OWN_ROW.id, title: 'Own draft', owner: persona }
   const trailing: Rec = {
     id: R305_AA_OWN_ROW.exchangeId,

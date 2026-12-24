@@ -74,7 +74,10 @@ describe('proof-receipt target gate binds the oracle-evaluated mutating probe', 
 
   test('registers both trailing-write variants over confirming proof-receipt corpus TPs', () => {
     assert.deepEqual(points.map(p => p.variant).sort(), ['own_create', 'own_update'])
-    assert.ok(seeds.some(c => c.id === SEED_ID), `${SEED_ID} no longer confirms`)
+    assert.ok(
+      seeds.some(c => c.id === SEED_ID),
+      `${SEED_ID} no longer confirms`,
+    )
   })
 
   for (const p of points) {
