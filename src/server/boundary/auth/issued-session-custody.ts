@@ -2,7 +2,7 @@
  * The session headers one browser sign-in keeps: its candidates per origin (`issued-session-headers.ts`), each proven by
  * replay (`issued-session-header-proof.ts`) against this account's own earlier sign-in. That is the first half of a pair
  * when there is one, else the stored session, which already knows the headers it qualified: a refresh whose values
- * changed again takes one sign-in. No other persona's session is ever read, sent or written.
+ * changed again takes one sign-in. No other persona's session is ever sent or written, and none is read here.
  */
 import type { MintedPersonaSession } from '../custody/vault.ts'
 import { heldHeaders } from '../custody/vault-header-custody.ts'
@@ -40,7 +40,7 @@ function comparisonFor(
   return {
     kind: 'held',
     values: lowerNames(held === null ? [] : (heldHeaders(held).get(origin) ?? [])),
-    companions: new Set(lowerNames(companions).keys()),
+    companions: lowerNames(companions),
   }
 }
 

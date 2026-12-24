@@ -19,6 +19,7 @@ import type {
 } from './persona-auth-types.ts'
 import type { BrowserSessionChromiumLaunchOptions, PlaywrightBrowserLike } from './browser-session-auth.ts'
 import { isBrowserSessionConfig } from '../custody/vault.ts'
+import { peerHeaderCredentials } from '../custody/vault-peer-credentials.ts'
 import { personaSignIn } from '../custody/lab-sign-in-providers.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import type { CustodyVault } from '../custody/spi.ts'
@@ -318,6 +319,7 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
       const signIn = personaSignIn(storage, projectId, config, email)
       return {
         kind: 'credential', persona, config, email, password, targetOrigin, plaintext, signIn, afterSignIn, signal, tenantId, persist,
+        peerCredentials: () => peerHeaderCredentials(storage, projectId, persona.id),
       }
     }
     switch (adapter.requestKind) {

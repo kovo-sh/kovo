@@ -57,6 +57,7 @@ import type { SignInPass } from './issued-session-custody.ts'
 import { attestIssuedSameSite } from './issued-same-site.ts'
 import { issuedSessionHeaders } from './issued-session-headers.ts'
 import {
+  assertPersonalCredentials,
   candidateHeaders,
   candidateValues,
   settleSessionHeaders,
@@ -522,6 +523,7 @@ export async function browserLoginStrategy(
     }
     if (settled.needsSecondSignIn)
       return { kind: 'needs_second_sign_in', first, standing: { session, result } }
+    assertPersonalCredentials(validatedLoginUrl, session, request.peerCredentials())
     deps.finishSession(persona.sessionPath, session, persist)
     if (afterSignIn.kind === 'use_page') {
       deps.killSwitch.assertAllowed(tenantId)

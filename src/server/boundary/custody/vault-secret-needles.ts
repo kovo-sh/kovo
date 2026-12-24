@@ -21,7 +21,7 @@ import {
   refreshPersonaSecret,
   refreshPersonaSession,
 } from './vault-credential-files.ts'
-import { headerCredentialValues, undecidedIssuedValues } from './vault-header-custody.ts'
+import { issuedHeaderValues } from './vault-header-custody.ts'
 import { personaVaultSlotValue } from './vault-persona-slots.ts'
 import { personaExtraHeaderSecrets, registerLoginHeaderNeedles } from './vault-login-headers.ts'
 
@@ -569,13 +569,13 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
       }
     }
     addBundle(placeholder, persona.session?.bundle, 'heuristic_derived')
-    // 4b. Session headers a browser sign-in qualified, current and retired: primary whatever their name, length or
-    // padding, also beside a cookie. Issued headers it never qualified stay heuristic: one may be a tenant selector.
-    for (const value of persona.session ? headerCredentialValues(persona.session) : [])
+    // 4b. Every header value a browser sign-in issued, current and retired, qualified or not: primary whatever its
+    // name, length or padding, also beside a cookie. An older file that is no session any more keeps its values too.
+    for (const value of persona.session ? issuedHeaderValues(persona.session) : [])
       addRaw(placeholder, value, 'primary_credential')
     if (!persona.session && persona.authKind === 'login' && persona.sessionPath)
       for (const value of readLegacyIssuedHeaderNeedles(persona.sessionPath))
-        addRaw(placeholder, value, 'heuristic_derived')
+        addRaw(placeholder, value, 'primary_credential')
     // 5. Operator extra headers (static sidecar values, or login templates bound to the current session): every value
     // is primary (fail closed; neither the header name nor the value shape decides). A routing / tenant selector value
     // is non-secret only when the operator declares it as persona identity (`tenantRef`), which `finalize` excludes, or

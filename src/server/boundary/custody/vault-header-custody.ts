@@ -1,8 +1,9 @@
 /**
  * Which values of a sign-in's session headers are secrets, and at which tier (`SignInHeaderCustody`). A qualified
- * (minted) header and every value it held before are credentials whatever their shape. A required header that is none (a
- * tenant selector) is a companion: it rides beside the persona's credential unless the caller sent its own, and is never
- * a needle. Values only an older session file recorded (`issuedHeaders`) go through the shape gate.
+ * (minted) header, every value it held before and every other value a sign-in issued are primary needles whatever their
+ * shape: an unproven or left-out header may still be a live token. A required header that is no credential (a tenant
+ * selector) is a companion: it rides beside the persona's credential unless the caller sent its own. It is redacted too,
+ * because a static key cannot be told from a selector; a selector the operator declares (`tenantRef`) stays readable.
  */
 import type { SignInHeaderCustody } from './custody-manifest-schema.ts'
 import type { MintedPersonaSession } from './vault-bundle.ts'
@@ -30,26 +31,18 @@ export function heldHeaders({
 const mintedHeaderValues = (session: HeaderCustodySession): string[] =>
   [...heldHeaders(session).values()].flat().map(([, value]) => value)
 
-/** Every credential value of the session's qualified headers, current and retired. */
-export function headerCredentialValues(session: HeaderCustodySession): string[] {
-  return [...new Set([...mintedHeaderValues(session), ...(session.headerCustody?.retired ?? [])])]
-}
+/** The values of the headers the session's requests carry: qualified ones and companions. */
+const sentHeaderValues = (session: HeaderCustodySession): string[] => [
+  ...mintedHeaderValues(session),
+  ...Object.values(session.headerCustody?.companions ?? {}).flatMap(headers =>
+    Object.values(headers),
+  ),
+]
 
-/** Issued values of an older session file, except those of a header it had qualified. */
-export function undecidedIssuedValues(
-  issued: Readonly<Record<string, Readonly<Record<string, string>>>>,
-  custody: SignInHeaderCustody | undefined,
-): string[] {
-  return Object.entries(issued).flatMap(([origin, headers]) => {
-    const minted = new Set(custody?.minted[origin]?.map(name => name.toLowerCase()))
-    // Beside a qualified header the others were told apart from it: selectors, never needles.
-    return minted.size > 0 ? [] : Object.values(headers)
-  })
+/** Every value the session's sign-ins issued, sent and retired: all primary needles. */
+export function issuedHeaderValues(session: HeaderCustodySession): string[] {
+  return [...new Set([...sentHeaderValues(session), ...(session.headerCustody?.retired ?? [])])]
 }
-
-/** Values of the headers a session recorded as companions: public request state, never needles. */
-export const companionValues = ({ headerCustody }: HeaderCustodySession): string[] =>
-  Object.values(headerCustody?.companions ?? {}).flatMap(headers => Object.values(headers))
 
 /** The companion headers `persona`'s requests to `url` need; one it declares a routing header for has that value. */
 export function personaCompanionHeaders(
@@ -81,16 +74,16 @@ export function missingCompanionHeaders(
 }
 
 /**
- * The custody to write with `next` over `prior`: every credential value `prior` held is retired unless `next` still
- * sends it. Undefined when neither session ever qualified a header.
+ * The custody to write with `next` over `prior`: every issued value `prior` held is retired unless `next` still sends
+ * it. Undefined when neither session has any custody.
  */
 export function rollHeaderCustody(
   prior: HeaderCustodySession | null,
   next: HeaderCustodySession,
 ): SignInHeaderCustody | undefined {
   if (!prior?.headerCustody && !next.headerCustody) return undefined
-  const current = new Set(mintedHeaderValues(next))
-  const held = [...headerCredentialValues(prior ?? {}), ...headerCredentialValues(next)]
+  const current = new Set(sentHeaderValues(next))
+  const held = [...issuedHeaderValues(prior ?? {}), ...issuedHeaderValues(next)]
   return {
     minted: next.headerCustody?.minted ?? {},
     companions: next.headerCustody?.companions ?? {},
