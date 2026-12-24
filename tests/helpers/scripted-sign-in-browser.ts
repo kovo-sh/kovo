@@ -3,8 +3,15 @@
  * posts the typed email and password to `/auth/sign_in` as JSON, then runs the app's `PageScript`. With `oneTimeCode` the
  * page asks for a code first and posts it to `/auth/code`.
  */
+import {
+  PersonaAuthManager,
+  type PersonaAuthManagerOptions,
+} from '../../src/server/boundary/auth/persona-auth.ts'
+import type { SignInTimers } from '../../src/server/boundary/auth/sign-in-page-activity.ts'
+import { SIGN_IN_STEP_BUDGET } from '../../src/server/core/budgets/run-safety-budgets-auth.ts'
 import type { PlaywrightFormBrowserLike } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { fakeRoleButtons } from './fake-sign-in-page.ts'
+import { virtualHostRuntime } from './virtual-host-runtime.ts'
 
 export type Send = (
   method: string,
@@ -113,5 +120,56 @@ export function scriptedSignInBrowser(
       newContext: async () => context,
       close: async () => {},
     } as unknown as PlaywrightFormBrowserLike
+  }
+}
+
+/**
+ * The real manager over scripted sign-in pages, on virtual time: a page reports no request events, so its quiet window
+ * can observe nothing. The clock moves only while no page of this manager has a request under way (two personas may sign
+ * in at once), so a script that sends after its click returned still holds the window open.
+ */
+export class ScriptedSignInManager extends PersonaAuthManager {
+  readonly #timers: SignInTimers
+
+  constructor(
+    origin: string,
+    script: PageScript,
+    options: Omit<PersonaAuthManagerOptions, 'launchBrowser'>,
+  ) {
+    const clock = virtualHostRuntime()
+    let underWay = 0
+    let advancing = false
+    const advance = async (): Promise<void> => {
+      if (advancing) return
+      advancing = true
+      while (underWay === 0 && clock.pendingTimers() > 0)
+        await clock.advance(SIGN_IN_STEP_BUDGET.quietSettleMs)
+      advancing = false
+    }
+    const watched: PageScript = {
+      ...script,
+      signedIn: (send, answer) =>
+        script.signedIn(async (...request) => {
+          underWay += 1
+          try {
+            return await send(...request)
+          } finally {
+            underWay -= 1
+            void advance()
+          }
+        }, answer),
+    }
+    super({ ...options, launchBrowser: scriptedSignInBrowser(origin, watched) })
+    this.#timers = {
+      schedule: (ms, fire, liveness) => {
+        const timer = clock.schedule(ms, fire, liveness)
+        void advance()
+        return timer
+      },
+    }
+  }
+
+  protected override signInTimers(): SignInTimers {
+    return this.#timers
   }
 }

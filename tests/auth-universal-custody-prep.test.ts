@@ -31,6 +31,7 @@ import type {
   PlaywrightBrowserLike,
   PlaywrightStorageState,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { runSignInPair } from '../src/server/boundary/auth/sign-in-pair.ts'
 import type {
   PersonaAuthStrategyDeps,
@@ -808,6 +809,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
   const deps = {
     killSwitch: { assertAllowed() {} } as unknown as GlobalKillSwitch,
     timeoutMs: 2_000,
+    signInTimers: liveHostRuntime,
     resolveHost: async () => ['127.0.0.1'],
     launchBrowser: async () => browser,
     launchBrowserSession: undefined,

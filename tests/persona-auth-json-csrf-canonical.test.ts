@@ -37,6 +37,11 @@ function deps(prefetch: Prefetch, capture: LoginCapture): PersonaAuthStrategyDep
   return {
     killSwitch: globalKillSwitch,
     timeoutMs: 4_000,
+    signInTimers: {
+      schedule: () => {
+        throw new Error('sign-in timers not used')
+      },
+    },
     resolveHost: async () => ['127.0.0.1'],
     launchBrowser: async () => {
       throw new Error('browser not used')

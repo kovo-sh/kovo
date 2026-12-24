@@ -10,6 +10,7 @@ import {
   type RoutedSignInRequest,
   type SignInResponse,
 } from '../src/server/boundary/auth/sign-in-page-activity.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type {
   PlaywrightFormContext,
   PlaywrightFormPage,
@@ -45,7 +46,7 @@ describe('what the sign-in page is still doing', () => {
     const page = {
       on: (event: string, listener: () => void) => void onPage.set(event, listener),
     } as unknown as PlaywrightFormPage
-    const activity = new SignInPageActivity()
+    const activity = new SignInPageActivity(liveHostRuntime)
     activity.attach({
       on: (event: string, listener: (value: never) => void) => void listeners.set(event, listener),
     } as unknown as PlaywrightFormContext)
