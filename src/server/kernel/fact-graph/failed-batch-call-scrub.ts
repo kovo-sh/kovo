@@ -15,6 +15,7 @@
  *      spelling of a surviving member;
  *   c. tRPC input keys are canonical batch indices below the procedure count (the codec's batch input grammar).
  */
+import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { correlateJsonRpcBatch } from '../../protocol/codecs/jsonrpc-reply-ids.ts'
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
@@ -73,23 +74,36 @@ function scrubTrpcInput(text: string, failed: ReadonlySet<number>, n: number): s
   if (!isRecord(input)) return null
   const keys = Object.keys(input)
   if (!keys.every(k => INDEX_KEY.test(k) && Number(k) < n)) return null
-  return JSON.stringify(Object.fromEntries(keys.filter(k => !failed.has(Number(k))).map(k => [k, input[k]])))
+  return JSON.stringify(
+    Object.fromEntries(keys.filter(k => !failed.has(Number(k))).map(k => [k, input[k]])),
+  )
 }
 
-/** tRPC GET: rewrite the one `input` query member (`null` when absent, repeated or not the batch input grammar). */
-function scrubTrpcQuery(f: FactExchange, failed: ReadonlySet<number>, n: number): FailedCallScrub | null {
+/**
+ * tRPC GET: rewrite the one `input` query member, only when its raw segment is exactly the canonical
+ * `input=${encodeURIComponent(value)}` spelling (`null` when absent, repeated, malformed or spelled any other way), so
+ * the rewrite keeps every other byte of the path, query and fragment.
+ */
+function scrubTrpcQuery(
+  f: FactExchange,
+  failed: ReadonlySet<number>,
+  n: number,
+): FailedCallScrub | null {
   const hash = f.pathAndQuery.indexOf('#'),
     pq = hash < 0 ? f.pathAndQuery : f.pathAndQuery.slice(0, hash),
+    fragment = hash < 0 ? '' : f.pathAndQuery.slice(hash),
     at = pq.indexOf('?')
   if (at < 0) return null
+  const plane = parseDecodedQueryPlane(pq.slice(at + 1))
+  if (plane.kind !== 'unique') return null
+  const value = plane.entries.find(([k]) => k === 'input')?.[1]
+  if (value === undefined) return null
   const parts = pq.slice(at + 1).split('&'),
-    hits = parts.flatMap((p, i) => (new URLSearchParams(p).has('input') ? [i] : []))
-  if (hits.length !== 1) return null
-  const value = new URLSearchParams(parts[hits[0]!]).get('input') ?? ''
-  const scrubbed = scrubTrpcInput(value, failed, n)
+    hits = parts.flatMap((p, i) => (p === `input=${encodeURIComponent(value)}` ? [i] : []))
+  const scrubbed = hits.length === 1 ? scrubTrpcInput(value, failed, n) : null
   if (scrubbed === null) return null
   parts[hits[0]!] = `input=${encodeURIComponent(scrubbed)}`
-  return { kind: 'query', pathAndQuery: `${pq.slice(0, at + 1)}${parts.join('&')}` }
+  return { kind: 'query', pathAndQuery: `${pq.slice(0, at + 1)}${parts.join('&')}${fragment}` }
 }
 
 /**

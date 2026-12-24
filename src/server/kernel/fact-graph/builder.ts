@@ -739,7 +739,11 @@ export function buildEvidenceFactGraph(input: BuildEvidenceFactGraphInput): Evid
         freeze({
           ...base,
           transport: ex.transport,
-          ...publicVetoObjectIds(norm?.vetoLinks.fact ?? ex, norm?.vetoLinks.roots ?? [], oversized),
+          ...publicVetoObjectIds(
+            norm?.vetoLinks.fact ?? ex,
+            norm?.vetoLinks.roots ?? [],
+            oversized,
+          ),
           isSubstantive: ex.isSubstantive || gqlAnonData || anonSub,
         }),
       )

@@ -87,7 +87,9 @@ describe('anonymous tRPC batch: a failed target call beside a served public sibl
     })
   }
   test('noisy TP twin: the served member is the target read (the failure is the sibling) -> veto kept', () => {
-    const anon = anonGet(`[{"result":{"data":${PRIVATE}}},${trpcErr('BAD_REQUEST', 400, 'notice.list')}]`)
+    const anon = anonGet(
+      `[{"result":{"data":${PRIVATE}}},${trpcErr('BAD_REQUEST', 400, 'notice.list')}]`,
+    )
     assert.equal(vetoed([trpcProbe, anon]), true)
   })
   test('noisy TP twin: a served sibling result names the target -> veto kept', () => {
@@ -119,6 +121,17 @@ describe('anonymous tRPC batch: a failed target call beside a served public sibl
     const anon = anonGet(`[${trpcErr('BAD_REQUEST', 400, 'record.get')},${served},${served}]`)
     assert.equal(vetoed([trpcProbe, anon]), true)
   })
+  test('fail closed: a non-canonical query spelling or a repeated input member keeps every link', () => {
+    const body = `[${trpcErr('BAD_REQUEST', 400, 'record.get')},${served}]`
+    const input = JSON.stringify({ 0: { id: 42 }, 1: {} })
+    const loose = ex('anon', 2, { pathAndQuery: `${BATCH_PATH}${input}`, responseBody: body })
+    assert.equal(vetoed([trpcProbe, loose]), true)
+    const twice = ex('anon', 2, {
+      pathAndQuery: `${BATCH_PATH}${q({ 1: {} })}&input=${encodeURIComponent(input)}`,
+      responseBody: body,
+    })
+    assert.equal(vetoed([trpcProbe, twice]), true)
+  })
 })
 
 const rpcProbe = ex('prb', 1, {
@@ -145,7 +158,9 @@ const rpcServed = `{"jsonrpc":"2.0","id":2,"result":${NOTICES}}`
 describe('anonymous JSON-RPC batch: a failed target call beside a served sibling is no sighting', () => {
   for (const code of [-32603, -32602]) {
     test(`${code}: the errored record.get(42) params no longer veto`, () => {
-      const anon = rpcAnon(`[{"jsonrpc":"2.0","id":1,"error":{"code":${code},"message":"no"}},${rpcServed}]`)
+      const anon = rpcAnon(
+        `[{"jsonrpc":"2.0","id":1,"error":{"code":${code},"message":"no"}},${rpcServed}]`,
+      )
       assert.equal(vetoed([rpcProbe, anon]), false)
     })
   }
