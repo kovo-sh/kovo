@@ -110,20 +110,25 @@ export function responseLeavesOf(f: KisFact): ResponseLeaves {
   return responseLeaves({ body, json, binary: f.responseBinary }, 'folded')
 }
 
-/** A complete JSON body holding no scalar (`[]`, `{"items":[]}`): a readable empty state, not an undecodable one. */
-export function servesEmptyJson(f: KisFact): boolean {
-  if (carriesBrokerCutMark(f.responseHeaders) || f.responseBinary !== undefined) return false
+/**
+ * The root of a complete JSON body holding no scalar, a readable empty state: `container` (`[]`, `{"items":[]}`) or
+ * `null_value` (`null`, which states no collection). `null`: a cut, binary, blank or non-JSON body, or one with scalars.
+ */
+export function emptyJsonRootOf(f: KisFact): 'container' | 'null_value' | null {
+  if (carriesBrokerCutMark(f.responseHeaders) || f.responseBinary !== undefined) return null
+  if (responseLeavesOf(f).kind !== 'undecodable') return null
   const parsed =
     f.responseJson === undefined
       ? parseJsonSafe(f.responseBody)
       : { ok: true as const, value: f.responseJson }
-  if (!parsed.ok) return false
+  if (!parsed.ok) return null
   try {
-    return scalarLeaves(parsed.value).length === 0
+    if (scalarLeaves(parsed.value).length > 0) return null
   } catch (err) {
-    if (err instanceof NonAuthzLeafDepthExceededError) return false
+    if (err instanceof NonAuthzLeafDepthExceededError) return null
     throw err
   }
+  return parsed.value === null ? 'null_value' : 'container'
 }
 
 /**

@@ -27,6 +27,7 @@ import { surelyBefore } from './state-pollution.ts'
 import {
   claimReferencedIds,
   decodedRequestOf,
+  emptyJsonRootOf,
   isAnonymousKisFact,
   isSameOperation,
   isServedStatus,
@@ -36,7 +37,6 @@ import {
   requestTextOf,
   responseLeavesOf,
   restrictingPeerDenials,
-  servesEmptyJson,
 } from './wire-facts.ts'
 
 export type CounterpartyWitness =
@@ -46,12 +46,12 @@ export type CounterpartyWitness =
 
 type Leaves = ReadonlyMap<string, string>
 
-/** The leaves of a whole served body (none for an empty JSON state); `null`: cut, undecodable or not served. */
+/** The leaves of a whole served body (none for `[]`, `{"items":[]}`); `null`: cut, undecodable, a root `null`, not served. */
 function wholeLeavesOf(f: KisFact): Leaves | null {
   if (!isServedStatus(f.status) || carriesBrokerCutMark(f.responseHeaders)) return null
   const projected = responseLeavesOf(f)
   if (projected.kind === 'json' || projected.kind === 'markup') return projected.leaves
-  return servesEmptyJson(f) ? new Map() : null
+  return emptyJsonRootOf(f) === 'container' ? new Map() : null
 }
 
 const isWordChar = (c: string | undefined): boolean =>

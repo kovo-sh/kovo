@@ -46,6 +46,7 @@ import {
   anonVetoScopeOf,
   claimReferencedIds,
   decodedRequestOf,
+  emptyJsonRootOf,
   isAnonymousKisFact,
   isServedStatus,
   leafCarries,
@@ -55,7 +56,6 @@ import {
   requestTextOf,
   responseLeavesOf,
   restrictingPeerDenials,
-  servesEmptyJson,
 } from './wire-facts.ts'
 
 export type ThinWireRefusalReason =
@@ -113,7 +113,7 @@ function stateLeavesOf(f: KisFact): readonly ScalarLeaf[] | null {
   const leaves = responseLeavesOf(f)
   if (leaves.kind === 'json' || leaves.kind === 'markup')
     return [...leaves.leaves].map(([path, value]): ScalarLeaf => [[path], value])
-  return servesEmptyJson(f) ? [] : null
+  return emptyJsonRootOf(f) === null ? null : []
 }
 
 /** Every scalar of a JSON value (`null` past the registered depth ceiling: a partial body shows no state). */

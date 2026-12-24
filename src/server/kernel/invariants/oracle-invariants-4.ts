@@ -167,7 +167,10 @@ const REVERT =
  * own reader (`sameImpactPrincipal`), with no probe-object write strictly between the two in host order, must still read
  * the credited state: a `404` / `410` removal stays a wire `404` / `410`; a `2xx` delta stays a whole path-exact `2xx`
  * JSON read that neither restores a changed path's `before` value nor carries (body text or response header plane) a
- * removed `before` value the credited read itself never carried. Veto polarity only: it never credits a read.
+ * removed `before` value the credited read itself never carried. A response header counts only when the credited read
+ * never carried that header or it reverted to the exact value `before` carried (recall-18b505debe): volatile metadata
+ * every read carries (`Date`, `ETag`, request id, rate-limit counter) changes anyway and is not the value reappearing.
+ * Veto polarity only: it never credits a read.
  */
 function laterReadbackReverts(
   input: ImpactInput,
@@ -212,14 +215,22 @@ function laterReadbackReverts(
       const v = was.get(p)
       return v && !readPlane?.some(t => t.includes(v)) ? [v] : []
     })
+  const at = (r: ImpactStep, k: string) => headerValue(r.responseHeaders, k.toLowerCase()),
+    reverted = (k: string, h: string) =>
+      at(read, k) === null || before.responseHeaders == null || at(before, k) === h
   return laters.some(s => {
     if (!isSuccess(s.status) || s.json == null || foldedReadback(s)) return true
     if (flattenJsonPathExact(s.json).kind !== 'path_exact') return true
-    const got = view(s),
-      text = plane(s)
+    const got = view(s)
     if (paths.some(p => got.get(p) !== now.get(p) && got.get(p) === was.get(p))) return true
     if (removed.length === 0) return false
-    return text === null || removed.some(v => text.some(t => t.includes(v)))
+    if (s.responseHeaders == null) return true
+    const heads = Object.entries(s.responseHeaders)
+    return removed.some(
+      v =>
+        (s.body ?? '').includes(v) ||
+        heads.some(([k, h]) => `${k}:${h}`.includes(v) && reverted(k, h)),
+    )
   })
 }
 

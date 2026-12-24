@@ -41,6 +41,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import { ambiguousProbeTagOf, ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import { NON_AUTHZ_PREMISE_MINTS } from './prove-non-authz-mints.ts'
 import { sealedRoundFactsOf } from './prove-sealed-round-facts.ts'
 import { burstReleasesOf } from './prove-burst.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
@@ -93,7 +94,12 @@ export async function settleRound(
   }
   // One universal pass over the round's CURRENT transcript (sealed facts and candidates re-derived on every pass).
   const pass = async () => {
-    const facts = sealedRoundFactsOf(state, core.personaMap, burstReleasesOf(state))
+    const facts = sealedRoundFactsOf(
+      state,
+      core.personaMap,
+      burstReleasesOf(state),
+      NON_AUTHZ_PREMISE_MINTS,
+    )
     // Per-candidate isolation: each candidate consumes its own copy of the round's used plaintexts.
     const plaintexts = new Map<string, Set<string>>()
     const settledOf = new Map<string, SettledCandidate>()

@@ -101,6 +101,14 @@ describe('per-request leaves of the same object', () => {
     assert.equal(witnessOf(steps[0], steps[1], post(ACTOR, {}), steps[2]), null)
   })
 
+  test('a root null baseline states no empty view, unlike an empty list', () => {
+    const rows = [{ title: 'Their memo' }]
+    const round = (baseline: unknown) =>
+      witnessOf(get(OWNER, list, rows, asked), get(ACTOR, list, baseline), get(ACTOR, list, rows, asked))
+    assert.equal(round([]), 'same_object_served')
+    assert.equal(round(null), null)
+  })
+
   test('two empty views answered in the same second share only their clock', () => {
     const empty = (second: number) => ({ rows: [], generatedAt: at(second) })
     assert.equal(

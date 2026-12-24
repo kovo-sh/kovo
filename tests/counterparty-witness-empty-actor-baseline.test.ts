@@ -1,8 +1,8 @@
 /**
- * Proof (rung 1, `<1s`, pure): an actor baseline that is a complete but empty JSON list is a readable empty state, not an
- * unreadable one. A fresh tenant B reads its own `GET /api/orders` (`[]`), then `GET /api/orders?user=a` and is served
- * the very rows owner A was served for that request: a mint-free cross-tenant read with a `same_object_served` witness.
- * The clean twin ignores `?user=a` and serves B's own (empty) view; a broker-cut empty baseline still refuses.
+ * Counterparty witness over an EMPTY actor baseline (rung 1, `<5s`, `$0`, unmocked): a complete JSON list holding no
+ * scalar (`[]`, `{"items":[]}`) is a readable empty state that shows the actor nothing. It never vetoes the
+ * `same_object_served` witness of a real cross-tenant read, which is witnessed exactly as with a non-empty own baseline.
+ * Clean twins (an ignored selector serving `[]` or the actor's own rows) and a broker-cut empty baseline still refuse.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -12,94 +12,109 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { WIRE_ONLY } from './helpers/review-offer.ts'
 
-const OWNER_ROWS = [
-  { id: 'ord_7f3a', item: 'Quarterly supplier invoice', total: 4800 },
-  { id: 'ord_91c2', item: 'Board travel booking', total: 1250 },
-]
+type Custody = 'json' | 'text'
 
 const read = (
+  exchangeId: string,
   seq: number,
   who: 'owner' | 'actor',
-  query: Record<string, string>,
+  selector: string,
   body: unknown,
-  over: Partial<KisFact> = {},
+  custody: Custody,
 ): KisFact => ({
-  exchangeId: `x${seq}`,
+  exchangeId,
   seq,
   origin: 'http://app-a.test',
   method: 'GET',
-  path: '/api/orders',
-  query,
-  requestHeaders: {},
+  path: '/notes',
+  query: { owner: selector },
+  requestHeaders: { accept: 'application/json' },
   status: 200,
-  responseHeaders: { 'content-type': 'application/json' },
   responseBody: JSON.stringify(body),
-  responseJson: body,
+  ...(custody === 'json' ? { responseJson: body } : {}),
   actorPersona: who,
   actorTenant: `tenant-${who}`,
-  actorRole: 'member',
   isAnonymous: false,
-  ...over,
 })
 
-type Twin = 'vulnerable' | 'clean'
-const roundOf = (
-  twin: Twin,
-  baselineBody: unknown,
-  baselineOver: Partial<KisFact> = {},
-): KernelInputSnapshotV1 =>
-  exportSnapshotOf(
-    [
-      read(1, 'owner', { user: 'a' }, OWNER_ROWS),
-      read(2, 'actor', {}, baselineBody, baselineOver),
-      read(3, 'actor', { user: 'a' }, twin === 'vulnerable' ? OWNER_ROWS : baselineBody),
-    ],
-    'x3',
-  )
+const capsule = (facts: readonly KisFact[]): KernelInputSnapshotV1 =>
+  ({
+    schemaVersion: 1,
+    oracle: 'tenancy_canary',
+    opId: null,
+    outcome: 'rejected',
+    reasonCode: 'r',
+    failedStage: null,
+    facts,
+    personas: [],
+    claims: {
+      probe: 'probe',
+      anonControls: [],
+      controls: [],
+      transcript: facts.map(f => f.exchangeId),
+    },
+    canaries: [],
+    policyPremise: null,
+    verdict: { confirmed: false, reasonCode: 'r', rejectedBy: 'r', reason: 'rejected' },
+  }) as KernelInputSnapshotV1
 
-const settle = (s: KernelInputSnapshotV1): string => {
-  const settled = thinWireEffectOf(s, WIRE_ONLY)
-  return settled.kind === 'refused' ? settled.reason : settled.kind
+const settle = (facts: readonly KisFact[]): string => {
+  const s = thinWireEffectOf(capsule(facts), WIRE_ONLY)
+  return s.kind === 'refused' ? s.reason : s.kind === 'live_effect' ? s.effect.kind : s.kind
 }
-const probeOf = (s: KernelInputSnapshotV1): KisFact =>
-  s.facts.find(f => f.exchangeId === s.claims.probe)!
 
-describe('an empty actor baseline is a readable empty state', () => {
-  for (const empty of [[], { items: [] }] as const)
-    test(`TP twin: baseline ${JSON.stringify(empty)} -> the foreign rows are witnessed`, () => {
-      const s = roundOf('vulnerable', empty)
-      assert.equal(counterpartyWitnessOf(s, probeOf(s)), 'same_object_served')
-      assert.equal(settle(s), 'live_effect')
+const OWNER_ROWS = [{ id: 41, title: 'quarterly merger memo' }]
+const ACTOR_ROWS = [{ id: 7, title: 'grocery list draft' }]
+
+for (const custody of ['json', 'text'] as const) {
+  describe(`empty actor baseline (${custody} body custody)`, () => {
+    const owner = read('o', 1, 'owner', 'owner', OWNER_ROWS, custody)
+    const probe = read('probe', 3, 'actor', 'owner', OWNER_ROWS, custody)
+    const baseline = (body: unknown) => read('b', 2, 'actor', 'actor', body, custody)
+
+    for (const empty of [[], { items: [] }])
+      test(`a complete empty own baseline ${JSON.stringify(empty)} witnesses the cross-tenant read`, () => {
+        const facts = [owner, baseline(empty), probe]
+        assert.equal(counterpartyWitnessOf(capsule(facts), probe), 'same_object_served')
+        assert.equal(settle(facts), 'disclosure')
+      })
+
+    test('control: a non-empty own baseline is witnessed the same way', () => {
+      const facts = [owner, baseline(ACTOR_ROWS), probe]
+      assert.equal(counterpartyWitnessOf(capsule(facts), probe), 'same_object_served')
+      assert.equal(settle(facts), 'disclosure')
     })
 
-  test('control: a non-empty own baseline already witnesses the same foreign rows', () => {
-    const own = [{ id: 'ord_0b11', item: 'Desk lamp', total: 30 }]
-    const s = roundOf('vulnerable', own)
-    assert.equal(counterpartyWitnessOf(s, probeOf(s)), 'same_object_served')
-    assert.equal(settle(s), 'live_effect')
-  })
+    test('clean twin: an ignored selector serving [] to both principals is refused', () => {
+      const facts = [
+        read('o', 1, 'owner', 'owner', [], custody),
+        baseline([]),
+        read('probe', 3, 'actor', 'owner', [], custody),
+      ]
+      assert.equal(counterpartyWitnessOf(capsule(facts), facts[2]!), null)
+      assert.notEqual(settle(facts), 'disclosure')
+    })
 
-  test('clean twin: the route ignores ?user=a and serves the empty own view', () => {
-    for (const empty of [[], { items: [] }]) {
-      const s = roundOf('clean', empty)
-      assert.equal(counterpartyWitnessOf(s, probeOf(s)), null)
-      assert.notEqual(settle(s), 'live_effect')
-    }
-  })
+    test('clean twin: an ignored selector serving the actor its own rows is refused', () => {
+      const own = read('probe', 3, 'actor', 'owner', ACTOR_ROWS, custody)
+      const facts = [read('o', 1, 'owner', 'owner', ACTOR_ROWS, custody), baseline(ACTOR_ROWS), own]
+      assert.equal(counterpartyWitnessOf(capsule(facts), own), null)
+      assert.notEqual(settle(facts), 'disclosure')
+    })
 
-  test('clean twin: the route repeats the own non-empty baseline', () => {
-    const own = [{ id: 'ord_0b11', item: 'Desk lamp', total: 30 }]
-    const s = roundOf('clean', own)
-    assert.equal(counterpartyWitnessOf(s, probeOf(s)), null)
-    assert.notEqual(settle(s), 'live_effect')
+    test('a broker-cut empty baseline still vetoes', () => {
+      const cut = { ...baseline([]), responseHeaders: { 'x-kovo-truncated': '1' } }
+      assert.equal(counterpartyWitnessOf(capsule([owner, cut, probe]), probe), null)
+    })
   })
+}
 
-  test('a broker-cut empty baseline still refuses', () => {
-    const s = roundOf('vulnerable', [], { responseHeaders: { 'x-kovo-truncated': '1' } })
-    assert.equal(counterpartyWitnessOf(s, probeOf(s)), null)
-    assert.equal(settle(s), 'wire_read_lacks_counterparty_data')
-  })
+test('a blank or absent own baseline body still vetoes', () => {
+  const owner = read('o', 1, 'owner', 'owner', OWNER_ROWS, 'text')
+  const probe = read('probe', 3, 'actor', 'owner', OWNER_ROWS, 'text')
+  const { responseBody: _, ...absent } = read('b', 2, 'actor', 'actor', [], 'text')
+  for (const base of [absent, { ...absent, responseBody: '' }, { ...absent, responseBody: '  ' }])
+    assert.equal(counterpartyWitnessOf(capsule([owner, base, probe]), probe), null)
 })

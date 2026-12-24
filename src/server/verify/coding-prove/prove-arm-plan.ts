@@ -82,6 +82,7 @@ export type RoundSettlementIntent =
         | 'non_tenancy_oracle'
         | 'non_hop_tenancy_mode'
         | 'unauthenticated_probe'
+        | 'non_authz_mint'
     }
 
 /** A round's intent resolved for ONE probe hop (`prove-universal-intent.ts`): what the arm brokers switch on. */
