@@ -1,18 +1,27 @@
 /**
  * Phase-1-close explore intake: live authenticated 2xx explore hits no prove round sealed -> open `verification_leads`
- * rows. Sibling of the wire selector (`lead-admission.ts`), whose operation identity and status predicates it shares.
+ * rows. Sibling of the wire selector (`lead-admission.ts`), which imports the
+ * operation identity and status predicates defined here (this module takes only types from it: no runtime cycle).
  * Pure, synchronous, zero I/O over the run's recorded broker rows.
  */
 import { mintVerificationLead, type UnprovedExploreLead } from '../../../lead.ts'
-import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import {
-  is2xx,
-  isDenied,
-  leadOrigin,
-  sameLeadOperation,
-  type ConfirmedLeadOperation,
-  type LeadOperation,
-} from './lead-admission.ts'
+  canonicalLeadOperationKey,
+  leadOperationKeyCovers,
+} from '../../core/url/lead-operation-key.ts'
+import type { ConfirmedLeadOperation, LeadOperation } from './lead-admission.ts'
+
+/** Lead origin identity (trailing slashes dropped, lower-cased). */
+export const leadOrigin = (origin: string): string =>
+  origin.trim().replace(/\/+$/, '').toLowerCase()
+
+export const is2xx = (s: number): boolean => s >= 200 && s <= 299
+export const isDenied = (s: number): boolean => s === 401 || s === 403
+/** Same origin, and either operation key covers the other (template-aware both ways, opId-aware). */
+export const sameLeadOperation = (a: LeadOperation, b: LeadOperation): boolean =>
+  a.origin === b.origin &&
+  (leadOperationKeyCovers(a.operationKey, b.operationKey) ||
+    leadOperationKeyCovers(b.operationKey, a.operationKey))
 
 /** RFC 9110 `204 No Content` / `205 Reset Content`: a 2xx that by definition serves no representation. */
 const isNoContent = (s: number): boolean => s === 204 || s === 205

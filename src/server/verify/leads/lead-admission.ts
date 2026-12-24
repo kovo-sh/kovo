@@ -33,10 +33,7 @@ import {
   type LeadAdmitClass,
   type LeadRejectClass,
 } from '../../../lead.ts'
-import {
-  canonicalLeadOperationKey,
-  leadOperationKeyCovers,
-} from '../../core/url/lead-operation-key.ts'
+import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   assessWireEffectWitness,
@@ -66,9 +63,16 @@ import {
   type AnonVetoScope,
   type ProbedObject,
 } from '../policy-corroboration/wire-facts.ts'
+import { is2xx, isDenied, leadOrigin, sameLeadOperation } from './explore-lead-admission.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+
+/**
+ * The merge gate's base-pinned recall grader (`scripts/lib/base-pinned-grader.mts`) runs the base commit's
+ * `eval-tier2-judged-replay.mts`, which still imports the selector from here. Drop once `main` imports the new module.
+ */
+export { selectUnprovedExploreLeads } from './explore-lead-admission.ts'
 
 /** One decoded `kernel_input_snapshots` row (`id` = the persisted row identity, `verification_leads.kis_snapshot_id`). */
 export interface SealedKisRow {
@@ -133,13 +137,7 @@ export interface WireLeadSelection {
   readonly refutingCapsules: number
 }
 
-/** Lead origin identity (trailing slashes dropped, lower-cased). */
-export const leadOrigin = (origin: string): string =>
-  origin.trim().replace(/\/+$/, '').toLowerCase()
-
-export const is2xx = (s: number): boolean => s >= 200 && s <= 299
 const isPrgRedirect = (s: number): boolean => s === 302 || s === 303
-export const isDenied = (s: number): boolean => s === 401 || s === 403
 
 /** Decoded protocol opId of a sealed fact (`''` REST); `null` when the binding layer cannot observe its operation. */
 function factOpId(f: KisFact): string | null {
@@ -473,12 +471,6 @@ const coversOracle = (scope: ConfirmedOracleScope, oracle: string): boolean => {
       return assertNever(scope, 'ConfirmedOracleScope')
   }
 }
-
-/** Same origin, and either operation key covers the other (template-aware both ways, opId-aware). */
-export const sameLeadOperation = (a: LeadOperation, b: LeadOperation): boolean =>
-  a.origin === b.origin &&
-  (leadOperationKeyCovers(a.operationKey, b.operationKey) ||
-    leadOperationKeyCovers(b.operationKey, a.operationKey))
 
 const coveredBy = (c: ConfirmedLeadOperation, b: BoundRowSummary, oracle: string): boolean =>
   coversOracle(c.scope, oracle) && sameLeadOperation(c, b)
