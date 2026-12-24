@@ -5,14 +5,10 @@
  *
  *   - Only `declared_spec` shapes are the spec side of mount inference (`inferDominantMountPrefix`'s `mapShapes`): the
  *     repo spec alone may spell a route without its deployment mount.
- *   - Only origins the host saw on the wire may be the mounted side (`isWireObserved`): a route read out of source is a
- *     claim about code, never evidence of where the deployment mounts it.
- *   - A `source_attested` route the wire only ever answered `404` is a dead source path (`deadSourceRoutesOf`).
+ *   - Only origins the host saw on the wire may be the mounted side (`isWireObserved`).
  */
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
-import { operationShapeKeyOf } from './route-ledger-operation.ts'
-import { opShapeOf } from './route-write-siblings.ts'
 import { routeShapeKeyOf } from './route-mount-prefix.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { DiscoveredRouteOrigin, NamedRoute } from './swarm-route-ledger-types.ts'
@@ -30,8 +26,6 @@ function rankOf(origin: DiscoveredRouteOrigin): number {
       return 2
     case 'html_form':
       return 3
-    case 'source_attested':
-      return 4
     default:
       return assertNever(origin, 'DiscoveredRouteOrigin')
   }
@@ -76,7 +70,6 @@ function isWireObserved(origin: DiscoveredRouteOrigin): boolean {
     case 'html_form':
       return true
     case 'declared_spec':
-    case 'source_attested':
       return false
     default:
       return assertNever(origin, 'DiscoveredRouteOrigin')
@@ -86,60 +79,3 @@ function isWireObserved(origin: DiscoveredRouteOrigin): boolean {
 /** The discovered operations that may attest a deployment mount prefix. */
 export const mountEvidenceOf = (discovered: DiscoveredRoutes): string[] =>
   opsFrom(discovered, isWireObserved)
-
-/** The ledger's explored operations by `METHOD /template` (only the sighting statuses are read). */
-type SightedRoutes = ReadonlyMap<
-  string,
-  { readonly sightings: ReadonlyMap<string, { readonly status: number }> }
->
-
-/**
- * The dead source paths: `source_attested` operations sent on the wire whose path shape answered nothing but `404` on
- * any method. One non-`404` answer on the shape (a sibling method's included) proves the route is mounted, so a `404` is
- * a missing id and the operation stays owed. A shape a stronger origin also names is never dead, and an unsent operation
- * is not judged. `ops`: the discovered spellings; `sent`: the explored ones (already `notFoundOnlyRoutes` rows).
- */
-function deadSourceRoutesOf(
-  discovered: DiscoveredRoutes,
-  routes: SightedRoutes,
-): { readonly ops: ReadonlySet<string>; readonly sent: ReadonlySet<string> } {
-  const named = new Set(opsFrom(discovered, o => o !== 'source_attested').map(operationShapeKeyOf))
-  const livePaths = new Set<string>()
-  const sentBy = new Map<string, string[]>()
-  for (const [op, { sightings }] of routes) {
-    if ([...sightings.values()].some(s => s.status !== 404)) livePaths.add(opShapeOf(op))
-    // An answered operation answers for itself and for the bare transport a source route names.
-    for (const key of new Set([operationShapeKeyOf(op), routeShapeKeyOf(op)]))
-      sentBy.set(key, [...(sentBy.get(key) ?? []), op])
-  }
-  const ops = new Set<string>()
-  const sent = new Set<string>()
-  for (const op of opsFrom(discovered, o => o === 'source_attested')) {
-    const key = operationShapeKeyOf(op)
-    const answered = sentBy.get(key)
-    if (answered === undefined || named.has(key) || livePaths.has(opShapeOf(op))) continue
-    ops.add(op)
-    for (const s of answered) sent.add(s)
-  }
-  return { ops, sent }
-}
-
-/** The `unprobedRoutesOf` inputs provenance decides, dead source paths drained from both the owed and the mounted side. */
-export function owedRoutesOf(
-  discovered: DiscoveredRoutes,
-  routes: SightedRoutes,
-): {
-  readonly discovered: readonly string[]
-  readonly mountEvidence: readonly string[]
-  readonly mapShapes: ReadonlySet<string>
-  /** The explored operations that may attest a mount. */
-  readonly sent: readonly string[]
-} {
-  const dead = deadSourceRoutesOf(discovered, routes)
-  return {
-    discovered: [...discovered.keys()].filter(op => !dead.ops.has(op)),
-    mountEvidence: mountEvidenceOf(discovered),
-    mapShapes: declaredShapesOf(discovered),
-    sent: [...routes.keys()].filter(op => !dead.sent.has(op)),
-  }
-}

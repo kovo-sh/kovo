@@ -1,10 +1,10 @@
 /**
  * C3 W1 (Rung 1, hermetic, `$0`, < 5s), over the REAL `SwarmRouteLedger` and hop tap: each discovered route carries one
- * origin, only the declared spec is the spec side of mount inference, a source-read route is never mount evidence, and a
- * source-read route the wire only answered `404` drains to `notFoundOnlyRoutes` unless its shape is live.
+ * origin, only the declared spec is the spec side of mount inference, and every origin has a live production producer
+ * (pmr-32273f09af78: a hollow `source_attested` origin fed only by a test-only `declareSource`).
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -32,7 +32,7 @@ const rowsOf = (ops: readonly string[]) =>
   })
 
 let files = 0
-function ledgerOf(declared: readonly string[], source: readonly string[]) {
+function ledgerOf(declared: readonly string[]) {
   const counters = new Map<string, number>()
   const ledger = new SwarmRouteLedger({
     target: TARGET,
@@ -44,7 +44,6 @@ function ledgerOf(declared: readonly string[], source: readonly string[]) {
     onAnomaly: () => {},
   })
   ledger.seedDeclaredRoutes(rowsOf(declared))
-  ledger.declareSource(rowsOf(source))
   let n = 0
   const send = (method: string, path: string, status: number, persona = 'alice') =>
     ledger.recordHop(
@@ -71,15 +70,15 @@ function ledgerOf(declared: readonly string[], source: readonly string[]) {
   return { ledger, counters, send, browse, unprobed, notFound }
 }
 
-describe('origin precedence', () => {
-  const ORDER: readonly DiscoveredRouteOrigin[] = [
-    'declared_spec',
-    'served_spec',
-    'wire_index',
-    'html_form',
-    'source_attested',
-  ]
+const ORDER: readonly DiscoveredRouteOrigin[] = [
+  'declared_spec',
+  'served_spec',
+  'wire_index',
+  'html_form',
+]
+const ORIGINS: ReadonlySet<DiscoveredRouteOrigin> = new Set(ORDER)
 
+describe('origin precedence', () => {
   test('the stronger origin wins in either arrival order and keeps the first-seen position', () => {
     for (const [i, strong] of ORDER.entries())
       for (const weak of ORDER.slice(i + 1))
@@ -108,85 +107,67 @@ describe('origin precedence', () => {
   })
 
   test('a route named twice is one discovered operation', () => {
-    const { ledger, counters, unprobed } = ledgerOf(['GET /items'], ['GET /items', 'POST /items'])
+    const { ledger, browse, unprobed } = ledgerOf(['GET /items'])
+    browse(['GET /items', 'POST /items'])
     assert.equal(ledger.tally().discovered, 2)
-    assert.equal(counters.get('route_ledger.source_routes_registered'), 2)
     assert.deepEqual(unprobed(), ['GET /items', 'POST /items'])
   })
 })
 
-describe('mount inference is isolated from source-read routes', () => {
+describe('mount inference', () => {
   const API = ['GET /api/items', 'GET /api/users', 'DELETE /api/items/{id}']
   const MOUNTED = ['GET /ctx/api/items', 'GET /ctx/api/users']
 
-  test('mounted source-read routes never project the declared spec; the same browser frames do', () => {
-    const source = ledgerOf(API, MOUNTED)
-    assert.deepEqual(source.unprobed(), [...API, ...MOUNTED])
-    const browser = ledgerOf(API, [])
+  test('browser frames on a mount project the unprobed declared spec under it', () => {
+    const browser = ledgerOf(API)
     browser.browse(MOUNTED)
     assert.deepEqual(browser.unprobed(), [...MOUNTED, 'DELETE /ctx/api/items/{id}'])
   })
-
-  test('source-read routes are never the spec side: a mounted wire route is no evidence against them', () => {
-    const { send, unprobed } = ledgerOf([], API)
-    send('GET', '/ctx/api/items', 200)
-    send('GET', '/ctx/api/users', 200)
-    assert.deepEqual(unprobed(), API)
-  })
-
-  test('a dead source path the wire answered 404 is no mount evidence either', () => {
-    const { send, unprobed, notFound } = ledgerOf(API, MOUNTED)
-    send('GET', '/ctx/api/items', 404)
-    send('GET', '/ctx/api/users', 404)
-    assert.deepEqual(notFound(), MOUNTED)
-    assert.ok(unprobed().includes('DELETE /api/items/{id}'), unprobed().join(', '))
-  })
 })
 
-describe('404-only source-read routes drain', () => {
-  const DOC = '/docs/{docId}'
+describe('every discovered-route origin has a live production producer', () => {
+  const SRC_ROOT = new URL('../src/', import.meta.url)
+  const LEDGER = new URL('server/engine/coding-swarm/swarm-route-ledger.ts', SRC_ROOT)
+  const ledgerSrc = readFileSync(LEDGER, 'utf8')
+  /** Every other production source file under `src/`. */
+  const otherProd = readdirSync(SRC_ROOT, { recursive: true, encoding: 'utf8' })
+    .filter(f => f.endsWith('.ts') && new URL(f, SRC_ROOT).href !== LEDGER.href)
+    .map(f => readFileSync(new URL(f, SRC_ROOT), 'utf8'))
+    .join('\n')
 
-  test('a route every persona drew 404 on moves to notFoundOnlyRoutes; an unsent one stays owed', () => {
-    const { send, unprobed, notFound } = ledgerOf([], [`DELETE ${DOC}`, 'POST /ghost', 'PUT /new'])
-    send('DELETE', '/docs/7', 404)
-    send('DELETE', '/docs/7', 404, 'bob')
-    send('POST', '/ghost', 404)
-    assert.deepEqual(unprobed(), ['PUT /new'])
-    assert.deepEqual(notFound(), ['DELETE /docs/:id', 'POST /ghost'])
+  /** Ledger class members by name: their body lines and whether they are private. */
+  const members = new Map<string, { readonly isPrivate: boolean; readonly body: string[] }>()
+  let current: { isPrivate: boolean; body: string[] } | null = null
+  for (const line of ledgerSrc.split('\n')) {
+    const head = /^  (private )?([A-Za-z]\w*)\(/.exec(line)
+    if (head !== null)
+      members.set(head[2]!, (current = { isPrivate: head[1] !== undefined, body: [] }))
+    current?.body.push(line)
+  }
+  const ownerOf = (needle: string): string[] =>
+    [...members].filter(([, m]) => m.body.some(l => l.includes(needle))).map(([name]) => name)
+  /** Whether production code outside the ledger reaches `name`, directly or through the members calling it. */
+  const reached = (name: string, seen = new Set<string>()): boolean => {
+    if (seen.has(name)) return false
+    seen.add(name)
+    const m = members.get(name)
+    if (m !== undefined && !m.isPrivate && otherProd.includes(`.${name}(`)) return true
+    return ownerOf(`this.${name}(`).some(caller => reached(caller, seen))
+  }
+
+  test('the ledger has no test-only route-seeding entry point', () => {
+    assert.equal('declareSource' in SwarmRouteLedger.prototype, false)
   })
 
-  test('a sibling method that answered anything but 404 keeps the write owed, whatever the order', () => {
-    for (const status of [200, 302, 401, 403, 405, 500]) {
-      const { send, unprobed } = ledgerOf([], [`DELETE ${DOC}`])
-      send('DELETE', '/docs/7', 404)
-      assert.deepEqual(unprobed(), [])
-      send('GET', '/docs/1', status)
-      assert.deepEqual(unprobed(), [`DELETE ${DOC}`], `GET answered ${status}`)
-    }
-  })
-
-  test('a 404 sibling, or a live route on another shape, saves nothing', () => {
-    const { send, unprobed } = ledgerOf([], [`DELETE ${DOC}`])
-    send('DELETE', '/docs/7', 404)
-    send('GET', '/docs/7', 404)
-    send('GET', '/docs', 200)
-    assert.deepEqual(unprobed(), [])
-  })
-
-  test('its own non-404 refusal keeps it owed', () => {
-    const { send, unprobed } = ledgerOf([], [`DELETE ${DOC}`])
-    send('DELETE', '/docs/7', 404)
-    send('DELETE', '/docs/7', 403, 'bob')
-    assert.deepEqual(unprobed(), [`DELETE ${DOC}`])
-  })
-
-  test('a declared or browser-observed route never drains, even under another placeholder name', () => {
-    const declared = ledgerOf(['DELETE /docs/{id}'], [`DELETE ${DOC}`])
-    declared.send('DELETE', '/docs/7', 404)
-    assert.deepEqual(declared.unprobed(), ['DELETE /docs/{id}'])
-    const browser = ledgerOf([], ['POST /search'])
-    browser.browse(['POST /search'])
-    browser.send('POST', '/search', 404)
-    assert.deepEqual(browser.unprobed(), ['POST /search'])
+  test('each origin is admitted only inside members production code reaches', () => {
+    const admitted = new Set<string>()
+    for (const [owner, m] of members)
+      for (const line of m.body) {
+        const site = /admitRoute\(.*'(\w+)'\)/.exec(line)
+        if (site === null) continue
+        admitted.add(site[1]!)
+        assert.ok(reached(owner), `${site[1]}: ${owner} has no production caller`)
+      }
+    assert.deepEqual([...admitted].sort(), [...ORIGINS].sort())
   })
 })
