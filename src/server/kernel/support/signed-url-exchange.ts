@@ -132,11 +132,20 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
   let hasWriteEnvelopeHint = false
   let writeHintReason: string | null = null
 
+  // c60-b99f315dd5: lossless walk. A candidate, array-item or depth ceiling silently drops URLs, and the
+  // unauth_write_mint clean-control veto would then read "zero URLs extracted" as a clean negative control (fail-open).
+  // The walk is iterative (explicit stack, preorder) so arbitrarily deep sealed JSON cannot overflow the call stack.
   const pushCandidate = (value: string) => {
     const trimmed = value.trim()
-    if (!trimmed || seen.has(trimmed) || candidates.length >= 24) return
+    if (!trimmed || seen.has(trimmed)) return
     seen.add(trimmed)
     candidates.push(trimmed)
+  }
+  const pushStringCandidates = (val: string) => {
+    if (!hasHttpsScheme(val)) return
+    // Whole value first (key-agnostic): the regex stops at quotes/whitespace inside a storage object key.
+    if (val.trimStart().toLowerCase().startsWith('https://')) pushCandidate(val)
+    for (const match of val.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
   }
 
   for (const [k, v] of Object.entries(exchange.responseHeaders ?? {})) {
@@ -145,55 +154,48 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
 
   const response = sealedResponse(exchange)
   const parsedJson = response.json
-  const visitJson = (val: unknown, depth: number): void => {
-    if (depth > 6 || val === null || val === undefined) return
+  const pending: unknown[] = parsedJson === undefined ? [] : [parsedJson]
+  while (pending.length > 0) {
+    const val = pending.pop()
+    if (val === null || val === undefined) continue
     if (typeof val === 'string') {
-      if (hasHttpsScheme(val)) {
-        if (val.trimStart().toLowerCase().startsWith('https://')) pushCandidate(val)
-        for (const match of val.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
-      }
-      return
+      pushStringCandidates(val)
+      continue
     }
     if (Array.isArray(val)) {
-      for (const item of val.slice(0, 32)) visitJson(item, depth + 1)
-      return
+      for (let i = val.length - 1; i >= 0; i--) pending.push(val[i])
+      continue
     }
-    if (typeof val === 'object') {
-      for (const [k, child] of Object.entries(val as Record<string, unknown>)) {
-        const lk = k.toLowerCase()
-        if (typeof child === 'string') {
-          if (/^(?:method|http_?method|verb)$/i.test(lk) && /^(?:PUT|POST)$/i.test(child.trim())) {
-            hasWriteEnvelopeHint = true
-            writeHintReason = `response_method:${child.trim().toUpperCase()}`
-          } else if (/(?:upload|put|write)_?url/i.test(lk) && hasHttpsScheme(child)) {
-            hasWriteEnvelopeHint = true
-            writeHintReason = `response_field:${k}`
-          }
-          if (hasHttpsScheme(child)) {
-            // Whole value first (key-agnostic): the regex stops at quotes/whitespace inside a storage object key.
-            if (child.trimStart().toLowerCase().startsWith('https://')) pushCandidate(child)
-            for (const match of child.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
-          }
-        } else if (lk === 'fields' && child && typeof child === 'object' && !Array.isArray(child)) {
-          // S3 presigned POST policy envelope
-          const fObj = child as Record<string, unknown>
-          if (
-            Object.hasOwn(fObj, 'Policy') ||
-            Object.hasOwn(fObj, 'policy') ||
-            Object.hasOwn(fObj, 'X-Amz-Signature') ||
-            Object.hasOwn(fObj, 'x-amz-signature')
-          ) {
-            hasWriteEnvelopeHint = true
-            writeHintReason = 's3_presigned_post_fields'
-          }
-          visitJson(child, depth + 1)
-        } else {
-          visitJson(child, depth + 1)
+    if (typeof val !== 'object') continue
+    const deferred: unknown[] = []
+    for (const [k, child] of Object.entries(val as Record<string, unknown>)) {
+      const lk = k.toLowerCase()
+      if (typeof child === 'string') {
+        // Key-context write hints are read here; the string's URL candidates are collected in preorder below.
+        if (/^(?:method|http_?method|verb)$/i.test(lk) && /^(?:PUT|POST)$/i.test(child.trim())) {
+          hasWriteEnvelopeHint = true
+          writeHintReason = `response_method:${child.trim().toUpperCase()}`
+        } else if (/(?:upload|put|write)_?url/i.test(lk) && hasHttpsScheme(child)) {
+          hasWriteEnvelopeHint = true
+          writeHintReason = `response_field:${k}`
+        }
+      } else if (lk === 'fields' && child && typeof child === 'object' && !Array.isArray(child)) {
+        // S3 presigned POST policy envelope
+        const fObj = child as Record<string, unknown>
+        if (
+          Object.hasOwn(fObj, 'Policy') ||
+          Object.hasOwn(fObj, 'policy') ||
+          Object.hasOwn(fObj, 'X-Amz-Signature') ||
+          Object.hasOwn(fObj, 'x-amz-signature')
+        ) {
+          hasWriteEnvelopeHint = true
+          writeHintReason = 's3_presigned_post_fields'
         }
       }
+      deferred.push(child)
     }
+    for (let i = deferred.length - 1; i >= 0; i--) pending.push(deferred[i])
   }
-  if (parsedJson !== undefined) visitJson(parsedJson, 0)
   if (response.text !== null && hasHttpsScheme(response.text)) {
     for (const match of response.text.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
   }
