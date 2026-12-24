@@ -21,6 +21,8 @@ export const KOVO_SHARED_DIR = WORKER_SHARED_MOUNT_TARGET
 export const SHARED_PLANE_README_FILE = 'README.md'
 /** Durable mirror of every `kovo-board fact` (`appendSharedFact`, full `redact()` applied before the write). */
 export const SHARED_FACTS_FILE = 'shared-facts.jsonl'
+/** Every source-declared route a worker registered (`kovo-board route`, `SourceRouteSink`), one line each. */
+export const SOURCE_ROUTES_FILE = 'source-routes.jsonl'
 /** Plane subdir of the scrubbed per-receipt capsules (`SharedReceiptCapsules`, one JSON per new board confirmation). */
 export const RECEIPT_CAPSULES_SUBDIR = 'receipts'
 /** Plane index of every new board confirmation (`SharedReceiptCapsules`, one scrubbed line each, board order). */
@@ -72,9 +74,20 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
   },
   {
     path: S(SHARED_FACTS_FILE),
-    writer: 'every kovo-board fact (exact-text deduplicated, redacted before the write)',
+    writer:
+      'every kovo-board fact (exact-text deduplicated, redacted before the write); ' +
+      `kovo-board fact --prelude '<app-wide auth / CSRF fact>' also freezes it into ${S(APP_PRELUDE_FILE)}`,
     schema: '{seq, workerId, text}',
     oneLiner: `jq -r '[.seq, .workerId, .text] | @tsv' ${S(SHARED_FACTS_FILE)}`,
+  },
+  {
+    path: S(SOURCE_ROUTES_FILE),
+    writer:
+      "every kovo-board route batch: `kovo-board route - <<'EOF'`, one `METHOD /path file:line [guard]` row per " +
+      'line, then `EOF`. The host checks each file:line against /repos; one bad row exits 2 and registers nothing. ' +
+      "A flaw goes to the board instead: `kovo-board lead --at file:line --route 'METHOD /path' --oracle <id> <text>`",
+    schema: '{workerId, method, pathTemplate, at, note}',
+    oneLiner: `jq -r '[.method, .pathTemplate, .at] | @tsv' ${S(SOURCE_ROUTES_FILE)}`,
   },
   {
     path: S(CONFIRMED_FINDINGS_FILE),
@@ -190,7 +203,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
   {
     path: S(APP_PRELUDE_FILE),
     writer:
-      'the host, once per run at the first sub-worker opening (never rewritten): the shared facts already inline at ' +
+      'the host, once per run at the first kovo-board fact --prelude or sub-worker opening (never rewritten): the ' +
+      'shared facts already inline at ' +
       'the top of every sub-worker conversation',
     schema: 'plain text',
     oneLiner: `cat ${S(APP_PRELUDE_FILE)}`,
