@@ -371,6 +371,7 @@ const LEDGER_MINT_SOURCE: Readonly<Record<RoundLedgerMintKind, HostMintKind | nu
     booleanOperandA: 'booleanOperands',
     booleanOperandEqual: 'booleanOperands',
     booleanOperandUnequal: 'booleanOperands',
+    prg_witness: null,
   })
 
 /** The script-level `kovo.mint` kinds behind a round's ledger kinds (composite components fold to their mint). */

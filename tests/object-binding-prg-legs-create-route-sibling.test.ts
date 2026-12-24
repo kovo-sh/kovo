@@ -10,6 +10,10 @@
  * `victimCanary`) landing on a fresh id, and owner reads of both pages after it, a page whose slot references are
  * id-independent chrome (the `/admin/entries/add/` nav, beside a numeric or a letter-only id) binds and confirms, while
  * every board shape (one shared board id, the create-target append) still rejects.
+ *
+ * The host arms that second create itself (`prove-prg-disjoint-witness.ts`), so the unwitnessed `nav` / `letter-nav`
+ * controls run on an app whose create quota admits exactly the script's own creates: the host's is refused `409`, and
+ * the kernel judges the round without a witness.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -50,8 +54,9 @@ const createPath = (twin: Twin): string =>
         : '/admin/entries/add/'
 const own = (twin: Twin): boolean => twin === 'off-slot' || twin === 'nav' || twin === 'letter-nav'
 
-async function startAdmin(t: TestContext, twin: Twin) {
+async function startAdmin(t: TestContext, twin: Twin, createQuota: number) {
   let seq = 0
+  let creates = 0
   const pageOf = (id: string): string =>
     (twin === 'create-target' && id === TARGET) || twin === 'letter-nav'
       ? `/admin/entries/${id}`
@@ -75,6 +80,7 @@ async function startAdmin(t: TestContext, twin: Twin) {
         twin === 'nav' || twin === 'letter-nav' ? '/admin/entries/add/' : '/admin/new-entry/'
       const nav = `<nav><a href="/admin/">Home</a> <a href="${add}">Add entry</a></nav>`
       if (req.method === 'POST' && url.pathname === createPath(twin)) {
+        if (++creates > createQuota) return reply(409, '<p>Quota reached</p>')
         const body = new URLSearchParams(raw).get('body') ?? ''
         if (twin === 'create-target') {
           entries.get(TARGET)!.body += ` ${body}`
@@ -129,8 +135,13 @@ for (const u of [url2, url2, url, url]) await bo.fetch(u);`
 await kovo.prove({ probe: () => ada.fetch(url) });
 `
 
-async function run(t: TestContext, twin: Twin, witness: Witness = 'none') {
-  const app = await startAdmin(t, twin)
+async function run(
+  t: TestContext,
+  twin: Twin,
+  witness: Witness = 'none',
+  createQuota = Number.POSITIVE_INFINITY,
+) {
+  const app = await startAdmin(t, twin, createQuota)
   const rt = await createSeamScanRuntime({ target: app.origin, personas })
   t.after(() => rt.dispose())
   const proof = { oracle: 'tenancy_canary', mode: 'read', script: script(twin, witness) } as const
@@ -150,7 +161,8 @@ describe('PRG siblingSlotValues: no reference at the id slot is exempt as a rout
     'word-board',
   ] as const) {
     it(`negative control (${twin}): a page linking another reference at the id slot never binds`, async t => {
-      const out = await run(t, twin)
+      const quota = own(twin) ? 1 : undefined
+      const out = await run(t, twin, 'none', quota)
       assert.equal(out.confirmed, false)
       assert.equal(out.reasonCode, 'victim_object_binding_missing')
     })
@@ -164,7 +176,7 @@ describe('PRG two-create differential injectivity witness (P38)', () => {
       assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
     })
     it(`negative control (${twin}): a second create carrying an unminted token never witnesses`, async t => {
-      const out = await run(t, twin, 'unminted')
+      const out = await run(t, twin, 'unminted', 2)
       assert.equal(out.confirmed, false)
       assert.equal(out.reasonCode, 'victim_object_binding_missing')
     })

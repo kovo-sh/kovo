@@ -29,6 +29,7 @@ import type { PlantedRowRef } from '../prove-db-plant-binding.ts'
 import type { CodingProvePersonaInfo } from '../prove-host-core.ts'
 import { formattedDrawOf, type ProveCanaryFormat } from '../prove-mint-formats.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
+import { assertNever } from '../../../run-status.ts'
 import { isRedirectStatus } from '../../../boundary/egress/gateway-headers.ts'
 import { decodedRequestOf, isHttp2xx } from '../prove-request-targets.ts'
 
@@ -39,10 +40,13 @@ import { decodedRequestOf, isHttp2xx } from '../prove-request-targets.ts'
 export const proveOperationKeyOf = (ex: RecordedProveExchange): string =>
   decodedRequestOf(ex).operationKey
 
-/** A host canary mint (`kovo.mint('victimCanary' | 'mutationCanary')`) and its host-attributed owner. */
+/**
+ * A host canary mint and its host-attributed owner: `kovo.mint('victimCanary' | 'mutationCanary')`, or the host-only
+ * `prg_witness` canary of a P38 second owner create (`prove-prg-disjoint-witness.ts`; never a primary owner seed).
+ */
 export interface ProveCanaryMint {
   readonly handle: string
-  readonly kind: 'victimCanary' | 'mutationCanary'
+  readonly kind: 'victimCanary' | 'mutationCanary' | 'prg_witness'
   readonly plaintext: string
   /** `kovo.mint('victimCanary', { format })`: self-substituting strict-field secret (no kernel seed prefix). */
   readonly format?: ProveCanaryFormat
@@ -127,6 +131,22 @@ export interface OwnerBaselineBinding<E> {
 }
 
 /**
+ * The kernel purpose of a round mint. A `prg_witness` is a second host-minted seed of the same owner: the kernel reads
+ * every owner `victim_seed` other than the claim's victim canary as a second-create witness token.
+ */
+function ledgerPurposeOf(kind: ProveCanaryMint['kind']): HostCanaryMintRecord['purpose'] {
+  switch (kind) {
+    case 'victimCanary':
+    case 'prg_witness':
+      return 'victim_seed'
+    case 'mutationCanary':
+      return 'attacker_mutation'
+    default:
+      return assertNever(kind, 'ProveCanaryMint.kind')
+  }
+}
+
+/**
  * The kernel mint ledger: attributed host seed mints (a formatted one stamped with its host draw, which the kernel's seed
  * bar and pre-birth custody read) plus an explicit baseline-id binding. A mint whose secret IS the bound baseline id is
  * the baseline, never also a seed (the kernel prefers a seed record of the same value).
@@ -143,7 +163,7 @@ export function hostMintLedgerOf<E extends RecordedProveExchange>(
         canary: c.plaintext,
         ownerPersona: c.ownerPersona!,
         ownerTenant: c.ownerTenant!,
-        purpose: c.kind === 'victimCanary' ? 'victim_seed' : 'attacker_mutation',
+        purpose: ledgerPurposeOf(c.kind),
         ...(c.mintedInExchangeId ? { mintedInExchangeId: c.mintedInExchangeId } : {}),
         ...(c.mintedSeq !== undefined ? { mintedSeq: c.mintedSeq } : {}),
         ...(c.plantedRow ? { plantedRow: c.plantedRow } : {}),

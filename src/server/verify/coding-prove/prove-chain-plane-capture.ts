@@ -267,7 +267,7 @@ function actorAddressesOf(
     state.canaries
       .filter(
         c =>
-          c.kind !== 'victimCanary' &&
+          c.kind === 'mutationCanary' &&
           c.format !== undefined &&
           producer.usedHandles.includes(c.handle) &&
           state.exchanges.filter(ex => ex.usedHandles.includes(c.handle)).every(admitted),
