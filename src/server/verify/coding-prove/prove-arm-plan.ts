@@ -24,7 +24,8 @@ export type CounterSink = (name: string, delta?: number) => void
  *   URL, else of the create's `Location`), the peer's `forgery_plane_render` (a read), `owner_baseline_reread` (an
  *   adopted entity's single owner read replayed), `control_first_anon`, `control_first_peer`, then `post_control_reread`;
  * - post-probe tenancy arms (`tactics/causal-refuters.ts`): `owner_probe_readback` (the owner's view of the probe's
- *   exact safe read), `prober_listing` / `prober_source_read` (E2 prior-entitlement witnesses), `after_read_replay`
+ *   exact safe read), `prober_listing` / `prober_source_read` (E2 prior-entitlement witnesses), `query_scope_witness`
+ *   (`tactics/query-scope-witness.ts`: whose scope the prober listing's kept query names), `after_read_replay`
  *   (the owner's bodiless `beforeRead` replayed after a write / delete probe) and `after_read_reread` (DJ-3: that
  *   owner readback replayed once more after it, the persistence witness `afterAgain` of a write);
  * - `db_read_probe_replay` (`prove-db-read-bracket.ts`, G5b): a `kovo.bind` read probe's byte-exact replay by its own
@@ -49,6 +50,7 @@ export type ArmDemandCode =
   | 'post_control_reread'
   | 'owner_probe_readback'
   | 'prober_listing'
+  | 'query_scope_witness'
   | 'prober_source_read'
   | 'after_read_replay'
   | 'after_read_reread'
