@@ -185,8 +185,8 @@ export function evaluateStateDeltaAndConservation(input: StateDeltaConservationI
     tol = input.tolerance ?? DEFAULT_TOL
   if (input.structuralOnly) {
     if (stubRec(f)) return pDeny(P_STATE, 'terminal_impact_unproven_intermediate_stub')
-    // c60-f7910c6032: an `unread` side has no fingerprint, so a null-vs-state mismatch is never a persisted delta.
-    if (readBodyJson(b).kind === 'unread' || readBodyJson(f).kind === 'unread')
+    // c60-f7910c6032: a repeated-key side has no fingerprint, so a null-vs-state mismatch is never a persisted delta.
+    if (repeatsJsonKey(b.body) || repeatsJsonKey(f.body))
       return pDeny(P_STATE, 'unread_state_readback', 'structural_delta')
     return readbackStateFingerprint(b.json, b.body) === readbackStateFingerprint(f.json, f.body)
       ? pDeny(P_STATE, 'zero_state_delta', 'structural_delta')
@@ -781,8 +781,9 @@ function canonicalReadbackState(node: unknown, d = 0): unknown {
   return Object.fromEntries(es.map(([k, v]) => [k, canonicalReadbackState(v, d + 1)]))
 }
 export function readbackStateFingerprint(json: unknown, body?: string): string | null {
+  // c60-f7910c6032: a repeated key has no one state (null, never last-wins); other unread text keeps its raw text.
+  if (typeof body === 'string' && repeatsJsonKey(body)) return null
   const reading = readBodyJson({ json, body })
-  if (reading.kind === 'unread') return null // c60-f7910c6032: a repeated key or a cut has no one state
   const parsed = reading.kind === 'parsed' ? reading.value : undefined
   if (parsed !== undefined) {
     try {

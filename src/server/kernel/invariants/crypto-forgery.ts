@@ -40,6 +40,7 @@ import {
   originsAgree,
   readbackStateFingerprint,
 } from '../../v8-oracle-families.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
@@ -49,7 +50,7 @@ import { isProtocolSucceedingEntry, protocolOperationsAgree } from './victim-set
 import { nonCredHeadersMatch, type HeaderPlane } from '../support/request-credentials.ts'
 import { hasDuplicateJsonKeyInRaw, stepRequestBody } from '../support/v8-family-evidence.ts'
 import * as HO from '../support/host-order.ts'
-import { readBodyJson, readStepJson } from '../support/json-leaves.ts'
+import { readStepJson } from '../support/json-leaves.ts'
 import {
   entryIsPostRedirectGet,
   foldStatus,
@@ -483,12 +484,14 @@ function canonicalReadbackRouteKey(e: HydratableEntry): string {
 }
 
 /**
- * State-slice fingerprint for baseline bracketing (default: whole readback body). c60-f7910c6032: an `unread` body (a
- * broker cut, a repeated key) is null, so its baseline is unobserved and never credits a persisted delta.
+ * State-slice fingerprint for baseline bracketing (default: whole readback body). c60-f7910c6032: a broker-cut or a
+ * repeated-key body (`readbackStateFingerprint`) is null, so its baseline is unobserved and never credits a delta.
  */
 type ReadbackStateFp = (e: HydratableEntry) => string | null
 const wholeStateFp: ReadbackStateFp = e =>
-  readBodyJson(e.step).kind === 'unread' ? null : readbackStateFingerprint(e.step.json, e.step.body)
+  carriesBrokerCutMark(e.step.responseHeaders)
+    ? null
+    : readbackStateFingerprint(e.step.json, e.step.body)
 const idOf = (x: unknown): string | null =>
   typeof x === 'string' || typeof x === 'number' ? String(x).trim().toLowerCase() : null
 /** Hits of `ids` among scalar values and object keys: whole tree, iterative, uncapped, cycle-safe. */

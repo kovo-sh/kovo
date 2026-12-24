@@ -1663,6 +1663,9 @@ describe('R3 part B (c60-f7910c6032 / c60-9115017b76): parseJsonOrBody is delete
     const f3 = await import('../src/server/kernel/oracles/family-3.ts')
     assert.equal(f3.readbackStateFingerprint(undefined, DUP_BASELINE), null)
     assert.notEqual(f3.readbackStateFingerprint(undefined, '{"id":"42","role":"member"}'), null)
+    // A multi-frame (JSON-shaped, repeat-free) wire text is `unread` yet lossless: it keeps its raw-text fingerprint.
+    const frames = '{"type":"data","payload":{"id":"42"}}\n{"type":"ack"}'
+    assert.equal(f3.readbackStateFingerprint(undefined, frames), `text:${frames}`)
     const rec = (id: string, ts: number, o: Record<string, unknown> = {}) => ({
       id,
       hostSignature: SIG,
