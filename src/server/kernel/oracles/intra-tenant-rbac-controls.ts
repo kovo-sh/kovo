@@ -177,10 +177,11 @@ function sealedAnonDenied(
     .flatMap(f => s.p.arm(f) ?? [])
   const am = responseMediaType(s.p, s.a),
     pm = bodyless204TargetMediaType(s.p, s.q, sameTarget)
-  // S1-RK5: a bodyless `204` states no media type, so ANY anon denial must match its sealed same-operation and
-  // same-target `2xx` references' (none stating one: `''`): an HTML edge challenge mismatches, as do references that
-  // disagree, and a typed denial with no reference fails closed.
-  if ((wireForbiddenOrNotFound || bodyless) && (am === null || pm === null || am !== pm))
+  // S1-RK5: a bodyless `204` states no media type, so ANY typed anon denial (a `401` too) must match its sealed
+  // same-operation and same-target `2xx` references' (none stating one: `''`): an HTML edge challenge mismatches, as do
+  // references that disagree, and a typed denial with no reference fails closed. An untyped denial (`am === ''`, e.g. a
+  // `303` sign-in bounce) states no media type to compare and stays on the legacy reading.
+  if ((wireForbiddenOrNotFound || (bodyless && am !== '')) && (am === null || pm === null || am !== pm))
     return false
   return true
 }
