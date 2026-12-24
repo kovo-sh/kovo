@@ -286,15 +286,23 @@ function urlCarrierConflicts(req: ProtocolRequestView, raws: unknown[], merged: 
   return typeof name === 'string' && (merged || only?.operationName !== name)
 }
 
+/** The raw URL envelope runs a GraphQL document or persisted operation (never a REST search `?query=` term). */
+function carriesGraphql(raw: Record<string, unknown>): boolean {
+  const env = envelopeOf(raw)
+  return env !== null && (selectOperation(env).op !== null || env.persisted.kind !== 'none')
+}
+
 /**
- * P0 2aa44d85ac: a URL-only conflict fails closed only when a GraphQL envelope key itself repeats with
- * differing copies AND the folded URL decodes to a document. A REST read whose `?query=` is no GraphQL document (or
- * whose repeated key is a facet / paging key) keeps its REST decode and its read polarity.
+ * P0 2aa44d85ac: a URL-only conflict fails closed only when a GraphQL envelope key itself repeats with differing
+ * copies AND some copy decodes to a document. A REST read whose `?query=` copies are no GraphQL document (or whose
+ * repeated key is a facet / paging key) keeps its REST decode and its read polarity. R3-05: every copy is judged, never
+ * only the last-wins fold (`?query=mutation{..}&query=<term>`: a first-wins server runs the mutation).
  */
-function urlOnlyCarrierConflicts(req: ProtocolRequestView, envs: readonly GqlEnvelope[]): boolean {
-  const keys = req.conflictingQueryKeys ?? []
-  if (!keys.some(isUrlEnvelopeKey)) return false
-  return envs.some(env => selectOperation(env).op !== null || env.persisted.kind !== 'none')
+function urlOnlyCarrierConflicts(req: ProtocolRequestView): boolean {
+  return Object.entries(req.conflictingQueryCopies ?? {}).some(
+    ([k, copies]) =>
+      isUrlEnvelopeKey(k) && copies.some(v => carriesGraphql({ ...req.query, [k]: v })),
+  )
 }
 
 const TRUNCATED_PAIR = {
@@ -343,7 +351,7 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
   // repeat has one reading on every server, so it still decodes (QA-0B992CAB0 n9 binds it).
   const conflict = bodyCarrier
     ? urlCarrierConflicts(req, raws, merged)
-    : urlOnlyCarrierConflicts(req, envs as GqlEnvelope[])
+    : urlOnlyCarrierConflicts(req)
   const pairs = (envs as GqlEnvelope[]).map(env => {
     const s = selectOperation(env)
     const op = conflict && (!s.op || s.op.type === 'query') ? TRUNCATED_OP : s.op

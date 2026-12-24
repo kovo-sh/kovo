@@ -64,20 +64,25 @@ export function toRequestView(req: ProtocolRequestInput): ProtocolRequestView {
   // repeated query key instead of reading the target as a bare `/`.
   let dup = !hasTarget && req.body !== undefined && req.body !== null && req.body !== ''
   const conflicting = new Set<string>()
+  // Every copy of each key in wire order: a codec judges each copy (first-wins servers run an earlier one).
+  const copies = new Map<string, string[]>()
+  const add = (k: string, v: string) => {
+    if (query.has(k) && query.get(k) !== v) conflicting.add(k)
+    const prior = copies.get(k)
+    if (prior) prior.push(v)
+    else copies.set(k, [v])
+    query.set(k, v)
+  }
   if (qIdx >= 0) {
     for (const [k, v] of new URLSearchParams(rawPath.slice(qIdx + 1).split('#')[0])) {
       if (query.has(k)) dup = true
-      if (query.has(k) && query.get(k) !== v) conflicting.add(k)
-      query.set(k, v)
+      add(k, v)
     }
   }
   for (const [k, v] of Object.entries(req.query ?? {})) {
     if (typeof v !== 'string') continue
-    if (query.has(k) && query.get(k) !== v) {
-      dup = true
-      conflicting.add(k)
-    }
-    query.set(k, v)
+    if (query.has(k) && query.get(k) !== v) dup = true
+    add(k, v)
   }
   const bodyText = typeof req.body === 'string' ? req.body : undefined
   const bodyJson =
@@ -91,7 +96,13 @@ export function toRequestView(req: ProtocolRequestInput): ProtocolRequestView {
     query: Object.fromEntries(query),
     headers: lowerHeaders(req.headers),
     ...(dup ? { hasDuplicateQueryKey: true } : {}),
-    ...(conflicting.size > 0 ? { conflictingQueryKeys: [...conflicting].sort() } : {}),
+    ...(conflicting.size > 0
+      ? {
+          conflictingQueryCopies: Object.fromEntries(
+            [...conflicting].sort().map(k => [k, copies.get(k) ?? []] as const),
+          ),
+        }
+      : {}),
     ...(bodyJson === undefined && isOversizedJsonText(bodyText) ? { oversizedBody: true } : {}),
     ...(bodyText !== undefined ? { bodyText } : {}),
     ...(bodyJson !== undefined ? { bodyJson } : {}),

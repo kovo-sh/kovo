@@ -82,16 +82,28 @@ describe('P0 2aa44d85ac: a URL-only conflict needs a repeated GraphQL envelope k
     const twoOps = enc('query A { a } query B { b }')
     const selector = get(`/graphql?query=${twoOps}&operationName=A&operationName=B`)
     assert.equal(selector.isReadOperation, false)
+    // R3-05: every copy is judged, never only the last-wins fold: a first-wins server runs the earlier mutation.
+    for (const tail of ['budget', '', enc('{ viewer')]) {
+      const shadowed = get(`/graphql?query=${enc('mutation { del }')}&query=${tail}`)
+      assert.equal(shadowed.transport, 'graphql', tail)
+      assert.equal(shadowed.isReadOperation, false, tail)
+    }
+    const viaQueryBag = decodeProtocolRequest({
+      method: 'GET',
+      path: `/graphql?query=${enc('mutation { del }')}`,
+      query: { query: 'budget' },
+    })
+    assert.equal(viaQueryBag.isReadOperation, false, 'a query-bag copy folds like a URL repeat')
     const same = get(`/graphql?query=${enc('{ viewer }')}&query=${enc('{ viewer }')}`)
     assert.equal(same.isReadOperation, true, 'a byte-identical repeat has one reading')
   })
 
   it('the request view names exactly the conflicting keys', () => {
     const view = toRequestView({ method: 'GET', path: `/api/docs?${SEARCH_PLANE}&page=2&page=2` })
-    assert.deepEqual(view.conflictingQueryKeys, ['facet'])
+    assert.deepEqual(view.conflictingQueryCopies, { facet: ['title', 'owner'] })
     assert.equal(view.hasDuplicateQueryKey, true)
     assert.equal(
-      toRequestView({ method: 'GET', path: '/api/docs?q=1' }).conflictingQueryKeys,
+      toRequestView({ method: 'GET', path: '/api/docs?q=1' }).conflictingQueryCopies,
       undefined,
     )
   })
