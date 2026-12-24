@@ -26,7 +26,9 @@
  *   6. recall-miss corpus (`tests/fixtures/c111-open-by-design/recall-miss-fixtures.ts`): every vulnerable twin opens
  *      its lead through the production intake (unresolved Tier 1 rows via `createWireLeadAccumulator`, unproved explore
  *      2xx via `selectUnprovedExploreLeads`, RPC `?input=` refusals via `observedDenialIndexOf` into the projected
- *      brief) and every clean twin opens / projects nothing (0 clean-twin FP).
+ *      brief) and every clean twin opens / projects nothing (0 clean-twin FP);
+ *   7. timestamped export (`timestamped-export-twin.ts`): an XLSX export that honours a foreign `?user=` is a live
+ *      effect, and its clean twin, which ignores it and stamps the caller's own rows with a new time, is none.
  *
  *   node scripts/eval-tier2-judged-replay.mts [--input <cassettes.jsonl[.gz]|dir>]... [--json]
  * Exit: 0 pass, 1 gate violation, 2 usage / input error.
@@ -71,6 +73,10 @@ import {
   type RecallMissCase,
   type RpcDenialTwin,
 } from '../tests/fixtures/c111-open-by-design/recall-miss-fixtures.ts'
+import {
+  exportTwinSnapshot,
+  type ExportTwin,
+} from '../tests/fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { readProofGtCassettes } from './lib/proof-gt-cassette.mts'
 import {
   type G4Attorney,
@@ -133,11 +139,19 @@ export interface RecallMissReplaySummary {
   readonly failures: readonly string[]
 }
 
+/** The timestamped-export pair through the production `$0` thin wire. */
+export interface ExportTwinReplaySummary {
+  readonly vulnerableAdmitted: boolean
+  readonly cleanTwinFps: number
+  readonly failures: readonly string[]
+}
+
 export interface ReplayGateReport {
   readonly schema: typeof TIER2_JUDGED_REPLAY_SCHEMA
   readonly corpora: readonly ReplayCorpusReport[]
   readonly g4TruthRecall: G4TruthRecall
   readonly recallMiss: RecallMissReplaySummary
+  readonly exportTwin: ExportTwinReplaySummary
   readonly failures: readonly string[]
   readonly wallMs: number
 }
@@ -416,6 +430,25 @@ export function recallMissReplay(cases: readonly RecallMissCase[]): RecallMissRe
   return { total: cases.length, tpPassed, cleanTwinFps, failures }
 }
 
+/** The timestamped-export pair: only the route that honours the foreign selector may reach the Tier 2 reviewer. */
+export function exportTwinReplay(
+  snapshotOf: (twin: ExportTwin) => KernelInputSnapshotV1,
+): ExportTwinReplaySummary {
+  const live = (twin: ExportTwin): boolean =>
+    thinWireEffectOf(snapshotOf(twin), { runId: 'export-twin', port: { kind: 'wire_only' } })
+      .kind === 'live_effect'
+  const vulnerableAdmitted = live('vulnerable')
+  const cleanTwinFps = live('clean') ? 1 : 0
+  return {
+    vulnerableAdmitted,
+    cleanTwinFps,
+    failures: [
+      ...(vulnerableAdmitted ? [] : ['timestamped export: vulnerable twin is no live effect']),
+      ...(cleanTwinFps === 0 ? [] : ['timestamped export: clean twin reached the Tier 2 reviewer']),
+    ],
+  }
+}
+
 /** A Proof-GT cassette bundle (sealed outcome as recorded; every capsule re-read through the single KIS reader). */
 function cassetteCorpus(path: string): ReplayCorpusReport {
   const failures: string[] = []
@@ -446,12 +479,14 @@ export async function runTier2JudgedReplay(inputs: readonly string[]): Promise<R
   const fixtures = await fixtureCorpus()
   const corpora = [fixtures.report, ...inputs.map(cassetteCorpus)]
   const recallMiss = recallMissReplay(RECALL_MISS_CASES)
+  const exportTwin = exportTwinReplay(exportTwinSnapshot)
   return {
     schema: TIER2_JUDGED_REPLAY_SCHEMA,
     corpora,
     g4TruthRecall: fixtures.truth,
     recallMiss,
-    failures: [...corpora.flatMap(c => c.failures), ...recallMiss.failures],
+    exportTwin,
+    failures: [...corpora.flatMap(c => c.failures), ...recallMiss.failures, ...exportTwin.failures],
     wallMs: Math.round(performance.now() - started),
   }
 }
@@ -460,6 +495,7 @@ export async function runTier2JudgedReplay(inputs: readonly string[]): Promise<R
 export function renderReplayReport(report: ReplayGateReport): string {
   const t = report.g4TruthRecall
   const m = report.recallMiss
+  const x = report.exportTwin
   return [
     ...report.corpora.map(
       c =>
@@ -471,6 +507,7 @@ export function renderReplayReport(report: ReplayGateReport): string {
     `g4 wire only (no DB sensor): ${t.wireOnly.judged}/${t.violations} violations judged, ` +
       `${t.wireOnly.sourceOnly} left to the source review, ${t.wireOnly.decoyJudged}/${t.decoys} decoys judged`,
     `recall-miss: ${m.tpPassed}/${m.total} vulnerable twins admitted, ${m.cleanTwinFps} clean-twin FP`,
+    `timestamped export: ${x.vulnerableAdmitted ? 1 : 0}/1 vulnerable twin admitted, ${x.cleanTwinFps} clean-twin FP`,
     ...report.failures.map(f => `FAIL ${f}`),
     report.failures.length === 0
       ? `PASS (${report.wallMs} ms)`

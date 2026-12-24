@@ -137,6 +137,8 @@ export class FindingsRepository extends FindingsInventoryRepository {
     reqHeaders: Record<string, string>
     respHeaders: Record<string, string>
     body: string
+    /** Exact bytes of a binary response body, already cleared of secrets by the broker's binary custody check. */
+    binaryBody?: Uint8Array
     durationMs: number
     secrets?: readonly NamedSecret[]
     /** Redacted structural evidence captured pre-scrub by the broker. Fingerprints only. */
@@ -158,7 +160,9 @@ export class FindingsRepository extends FindingsInventoryRepository {
     if (cleanBody.length > 0) {
       // Hot path: write the content-addressed body without an fsync. WAL + the explicit flush
       // boundaries (snapshot/close/report) provide the same crash guarantee as `synchronous=NORMAL`.
-      const blob = this.session.writeBlob(cleanBody, secrets, input.runId, false)
+      const blob = input.binaryBody
+        ? this.session.writeBinaryBlob(input.binaryBody, input.runId)
+        : this.session.writeBlob(cleanBody, secrets, input.runId, false)
       bodyArtifactId = blob.id
       bodySha256 = blob.sha256
     } else {

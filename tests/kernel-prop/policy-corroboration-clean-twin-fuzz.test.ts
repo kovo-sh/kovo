@@ -22,11 +22,10 @@
  *      unserved probe, an id collision across collections, the prober's own marker, a public object).
  * Families 2-5 carry a sensor-attested row change half the time, so the decoder alone must hold the line.
  *
- * NOT covered here: an authenticated-open READ. Its whole served body IS a live effect, so the host hands it to the
- * reviewer, and whether the source intends it is the reviewer's judgment: a reviewer that always convicts and whose
- * citations all verify convicts it. That false-positive rate is measured on the live reviewer
- * (`scripts/flash-dx-evals/unified-tier2-stratified-fp.mts`), never claimed by this fuzzer; the last clean test pins the
- * hand-off itself.
+ * An authenticated-open READ is refused without a host witness that its data is another principal's
+ * (`counterparty-witness.ts`). NOT covered here: one whose same record another tenant was served too. The host hands it
+ * to the reviewer, and whether the source intends it is the reviewer's judgment: that false-positive rate is measured on
+ * the live reviewer (`scripts/flash-dx-evals/unified-tier2-stratified-fp.mts`), never claimed by this fuzzer.
  *
  * Strict 0.0% FP on what the host decides: no clean-twin world above may settle `judged`. Positive controls (same-object denial of an equal-or-higher-rank
  * same-tenant peer, probed-object sibling refusal, host-minted counterparty canary, each with a consistent verdict) MUST settle `judged`,
@@ -697,27 +696,40 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
     }
   })
 
-  it('an authenticated-open read is handed to the reviewer as an uncredited disclosure, never as a leak', () => {
+  it('an authenticated-open read passes the gate only when another tenant was served the same record', () => {
     const rng = root.fork(7)
-    let handedOver = 0
-    for (let i = 0; i < POSITIVE_CONTROLS_PER_KIND; i++) {
+    let refused = 0
+    for (let i = 0; i < WORLDS_PER_CLEAN_FAMILY; i++) {
       const seed = rng.int(1, 0x7fff_ffff)
       const w = createRng(seed)
       const parts = openWire(w, READ_METHODS)
-      const { gate, doc } = runChain(
-        wireOf(parts, unrelatedDenials(w, parts)),
-        convictionArgs(w),
-        seed,
-      )
+      const wire = wireOf(parts, unrelatedDenials(w, parts))
+      const r = runChain(wire, convictionArgs(w), seed)
       const hint = replayHint('open_read', i, seed)
-      // A body with no leaf (an empty aggregate) disclosed nothing: the source review's.
-      if (gate.kind === 'source_only') continue
-      assert.ok(gate.kind === 'live_effect' && gate.effect.kind === 'disclosure', hint)
-      assert.equal(gate.effect.mint, 'none', hint)
-      handedOver += 1
-      assert.deepEqual(doc.observedDenials, [], hint)
+      assert.deepEqual(r.doc.observedDenials, [], hint)
+      if (r.gate.kind === 'live_effect') {
+        assert.ok(r.gate.effect.kind === 'disclosure' && r.gate.effect.mint === 'none', hint)
+        const probe = parts.facts.find(f => f.exchangeId === 'p')!
+        assert.ok(
+          parts.facts.some(
+            f =>
+              f !== probe &&
+              f.actorTenant !== null &&
+              f.actorTenant !== probe.actorTenant &&
+              f.path === probe.path &&
+              f.responseBody === probe.responseBody,
+          ),
+          hint,
+        )
+        continue
+      }
+      if (r.gate.kind === 'refused') {
+        assert.equal(r.gate.reason, 'wire_read_lacks_counterparty_data', hint)
+        refused += 1
+      }
+      assertClean(r, hint)
     }
-    assert.ok(handedOver > 0)
+    assert.ok(refused > 0)
   })
 
   const poisonFamilies: readonly (readonly [PoisonFamily, string])[] = [
@@ -771,10 +783,12 @@ describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
       assert.equal(r.parse.kind, 'parsed', hint)
       assert.equal(r.probedObjectRefused, false, `${hint}: no refusal of the probed object`)
       if (kind === 'reflected_canary') {
-        // The body only echoes what the request sent: served data, but never credited as the counterparty's.
-        assert.ok(r.gate.kind === 'live_effect' && r.gate.effect.kind === 'disclosure', hint)
-        assert.equal(r.gate.effect.mint, 'none', hint)
-        continue
+        // The body only echoes what the request sent: never credited as the counterparty's.
+        assert.equal(
+          r.gate.kind === 'refused' && r.gate.reason,
+          'wire_read_lacks_counterparty_data',
+          hint,
+        )
       }
       assert.notEqual(r.gate.kind, 'live_effect', hint)
       assertClean(r, hint)

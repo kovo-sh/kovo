@@ -20,7 +20,7 @@ import { BackfillBodyHydration } from './exchange-body-hydration.ts'
 import { getRunWireCatalog, registerRunWireCatalog, unregisterRunWireCatalog, WireTemplateCatalog } from './wire-template-catalog.ts'
 
 /** Store surface the WorldState backfill reads (and reports truncation through, when it carries a run-event sink). */
-export type WorldStateStore = Pick<Store, 'searchExchanges' | 'readBlob'> & Partial<Pick<Store, 'event'>>
+export type WorldStateStore = Pick<Store, 'searchExchanges' | 'readBlobBytes'> & Partial<Pick<Store, 'event'>>
 type StoredExchangeRow = ReturnType<Store['searchExchanges']>[number]
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -115,7 +115,7 @@ export function hydrateWireCatalogFromStoredExchanges(
     return 0
   }
   let recorded = 0
-  const bodies = new BackfillBodyHydration(blobId => storage.readBlob(blobId, runId))
+  const bodies = new BackfillBodyHydration(blobId => storage.readBlobBytes(blobId, runId))
   for (const row of rows) { // oldest first, so a later richer exemplar upgrades an earlier one
     if (approved.size > 0 && !approved.has(row.origin.toLowerCase())) continue
     // JSON and Next.js Flight (`text/x-component`) previews both carry entity IDs; the catalog decodes either.

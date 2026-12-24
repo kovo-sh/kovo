@@ -14,6 +14,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { KIS_CAUSAL_SCHEMA_VERSION } from '../src/server/verify/replay/kis-causal-capsule-upcast.ts'
 import { KIS_CAUSAL_ORACLE } from '../src/server/verify/replay/kis-causal-capsule.ts'
+import { withPeerRefusal } from './helpers/witnessed-read.ts'
 
 const ORIGIN = 'http://app-a.test'
 const REPORTS = '/api/v1/reports'
@@ -77,9 +78,7 @@ test('a causal RBAC capsule on a publicly served object is refused like its exch
     const settled = thinWireEffectOf(s, WIRE_ONLY)
     assert.equal(settled.kind === 'refused' && settled.reason, 'anonymous_public_object')
   }
-  // Clean twin: the anonymous caller was never served, so the family's read is reviewed.
-  assert.equal(
-    thinWireEffectOf(causalSnapshot('intra_tenant_rbac', facts.slice(0, 1), {}), WIRE_ONLY).kind,
-    'live_effect',
-  )
+  // Clean twin: the anonymous caller was never served, so the family's witnessed read is reviewed.
+  const read = withPeerRefusal(causalSnapshot('intra_tenant_rbac', facts.slice(0, 1), {}))
+  assert.equal(thinWireEffectOf(read, WIRE_ONLY).kind, 'live_effect')
 })

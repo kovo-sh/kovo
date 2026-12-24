@@ -6,13 +6,15 @@
  * through `recordWireExchange`, so the row always carries the same normalized fields: requested-persona fallback,
  * the C10 alias-invariant `credentialFingerprint` (broker `principalCredentialFingerprint`), copied headers,
  * finite status / latency, pre-scrub `secretMatches`, write-time body + header redaction (`Store.recordExchange`), and
- * the broker's redacted request-body projection (`reqBody`) persisted as the row's `reqBodyArtifactId` blob.
+ * the byte-exact binary response body the broker preserved (`rawResponseBodyBase64`, so an archived ZIP / XLSX / PDF still
+ * parses), and the broker's redacted request-body projection (`reqBody`) persisted as the row's `reqBodyArtifactId` blob.
  * Storage stamps every row with the store-global monotonic `wireSeq`; hops that attest C47 multi-worker attribution
  * (`workerId`, `authGeneration`, `leaseMode`, `lockWaitMs`, `originMutationEpoch`) pass it through `attribution`; a broker
  * exchange's `originQuiesce` stamp (lease mode, mutation epoch, barrier wait) is folded in automatically.
  */
+import { projectResponseBodyCustody } from '../boundary/transport/broker-response-custody.ts'
 import type { BrokerExchangeResult } from '../boundary/transport/broker-types.ts'
-import type { NamedSecret } from '../redact.ts'
+import { redact, type NamedSecret } from '../redact.ts'
 import type { Run, Store } from '../store.ts'
 
 /** A wire exchange as the broker returned it, or a host replay-transcript row projected onto the same fields. */
@@ -34,6 +36,7 @@ export type WireExchange = Pick<
       | 'principalCredentialFingerprint'
       | 'originQuiesce'
       | 'reqBody'
+      | 'rawResponseBodyBase64'
     >
   >
 
@@ -48,6 +51,21 @@ interface RecordWireExchangeInput {
   readonly attribution?: Parameters<Store['recordExchange']>[0]['attribution']
 }
 
+/**
+ * The preserved bytes of a binary response body, or `null` for a text one. The recorder may hold more run secrets than the
+ * broker did, so the bytes pass the one binary custody check again under them; a hit archives the redacted text instead.
+ */
+function binaryBodyOf(ex: WireExchange, secrets: readonly NamedSecret[]): Uint8Array | null {
+  if (ex.rawResponseBodyBase64 === undefined) return null
+  const bytes = Buffer.from(ex.rawResponseBodyBase64, 'base64')
+  const { outcome } = projectResponseBodyCustody(bytes, {
+    rawBody: ex.body,
+    safeBody: redact(ex.body, secrets),
+    effectiveSecrets: secrets,
+  })
+  return outcome === 'preserved' ? bytes : null
+}
+
 /** Persist one wire exchange under the canonical row shape and return its host exchange id. */
 export function recordWireExchange(
   storage: Pick<Store, 'recordExchange'>,
@@ -58,6 +76,7 @@ export function recordWireExchange(
   const durationMs = Number.isFinite(ex.durationMs)
     ? Math.max(0, Math.round(ex.durationMs ?? 0))
     : 0
+  const binaryBody = binaryBodyOf(ex, input.secrets)
   const saved = storage.recordExchange({
     runId: input.run.id,
     assignmentId: input.assignmentId,
@@ -73,6 +92,7 @@ export function recordWireExchange(
     reqHeaders: { ...ex.reqHeaders },
     respHeaders: { ...ex.respHeaders },
     body: ex.body ?? '',
+    ...(binaryBody === null ? {} : { binaryBody }),
     durationMs,
     // C10 principal-disjointness: alias-invariant (the persona-salted `credentialFingerprint` stays on custody meta).
     credentialFingerprint: ex.principalCredentialFingerprint ?? null,

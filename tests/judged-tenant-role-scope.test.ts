@@ -33,6 +33,7 @@ import {
   loadG4Cases,
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
+import { withPeerRefusal } from './helpers/witnessed-read.ts'
 
 const TENANT_ROLE_TP = 'workspace-tenant-editor-cross-tenant-doc'
 const PLATFORM_CLEAN_TWIN = 'workspace-platform-superuser-doc'
@@ -76,7 +77,7 @@ test('tenant-role TP convicts; platform-superuser clean twin is acquitted (0 FP)
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-t2-tenant-role-'))
   try {
     const repos = new Map([[tp.app, await stageAppRepo(tp.app, scratch)] as const])
-    const staged = cases.map(item => ({ item, snapshot: g4SnapshotOf(item) }))
+    const staged = cases.map(item => ({ item, snapshot: withPeerRefusal(g4SnapshotOf(item)) }))
     const pass = (attorney: G4Attorney) =>
       runG4Pass({
         staged,
@@ -125,7 +126,7 @@ test('inline platform-global admin branch: acquitted; a held-authority convictio
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-t2-platform-branch-'))
   try {
     const repos = new Map([[twin.app, await stageAppRepo(twin.app, scratch)] as const])
-    const staged = [{ item: twin, snapshot: g4SnapshotOf(twin) }]
+    const staged = [{ item: twin, snapshot: withPeerRefusal(g4SnapshotOf(twin)) }]
     const verdictOf = async (attorney: G4Attorney) =>
       (
         await runG4Pass({

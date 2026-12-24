@@ -57,12 +57,15 @@ function fact(
   }
 }
 
-const PROBE = fact('p', 'member_a', 'GET', DOC, 200, { id: 7, title: 'Plan' })
+const RANK = { actorTenant: 'team-a', actorRole: 'member' } as const
+const PROBE = fact('p', 'member_a', 'GET', DOC, 200, { id: 7, title: 'Plan' }, RANK)
+/** The witness that the probe's data is not simply its own: an equal-rank peer was refused the same record. */
+const PEER_REFUSED = fact('peer', 'member_c', 'GET', DOC, 403, undefined, RANK)
 
 /** A rejected round whose probe disclosed a record; `runWide` exchanges came from the rest of the run. */
 function capsule(
   runWide: readonly KisFact[] = [],
-  facts: readonly KisFact[] = [PROBE],
+  facts: readonly KisFact[] = [PROBE, PEER_REFUSED],
 ): KernelInputSnapshotV1 {
   return {
     schemaVersion: 1,

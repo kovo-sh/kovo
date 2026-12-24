@@ -144,7 +144,7 @@ test('backfill: sealed bodies hydrate past the preview up to the vault ceiling; 
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const storage: WorldStateStore = {
     searchExchanges: (...args) => store.searchExchanges(...args),
-    readBlob: (...args) => store.readBlob(...args),
+    readBlobBytes: (...args) => store.readBlobBytes(...args),
     event: (run, kind, message, detail = {}) => {
       events.push({ kind, detail })
       return store.event(run, kind, message, detail)

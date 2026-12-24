@@ -3,7 +3,7 @@
  *
  * The store keeps an 8 KiB `bodyPreview` column plus the full redacted body as a content-addressed blob
  * (`bodyArtifactId`) whose digest is `bodySha256`. A body is `complete` ONLY when the blob read succeeds and
- * `sha256(text) === bodySha256` (a bodyless row is complete as `''` only when its digest is the empty digest). Every
+ * `sha256(blob) === bodySha256` (over the stored bytes, so a binary body verifies too; `text` is then its lossy decoding) (a bodyless row is complete as `''` only when its digest is the empty digest). Every
  * other outcome is `truncated` with a typed reason and a `ClippedBodyPreview`: an opaque wrapper (not a `string`
  * subtype) so a clipped preview can never be passed where a verification body string is expected without an explicit,
  * greppable `.clippedText` read.
@@ -41,7 +41,10 @@ export interface SealedStoredBodyRow {
   readonly bodySha256: string
 }
 
-const sha256Hex = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
+const sha256Hex = (blob: string | Uint8Array): string =>
+  createHash('sha256').update(blob).digest('hex')
+/** UTF-8 with a leading BOM kept, as the text was stored. */
+const BLOB_TEXT = new TextDecoder('utf-8', { ignoreBOM: true })
 const EMPTY_BODY_SHA256 = sha256Hex('')
 
 const truncated = (
@@ -56,21 +59,21 @@ const truncated = (
 /** Hash-verified lossless body hydration of one stored exchange row (fail closed; never a silent preview). */
 export function resolveSealedStoredBody(
   row: SealedStoredBodyRow,
-  readExchangeBlob: (blobId: string) => string,
+  readExchangeBlob: (blobId: string) => string | Uint8Array,
 ): SealedStoredBody {
   if (!row.bodyArtifactId) {
     return row.bodySha256 === EMPTY_BODY_SHA256
       ? { kind: 'complete', text: '' }
       : truncated('blob_missing', row)
   }
-  let text: string
+  let blob: string | Uint8Array
   try {
-    text = readExchangeBlob(row.bodyArtifactId)
+    blob = readExchangeBlob(row.bodyArtifactId)
   } catch {
     return truncated('blob_unreadable', row)
   }
-  return sha256Hex(text) === row.bodySha256
-    ? { kind: 'complete', text }
+  return sha256Hex(blob) === row.bodySha256
+    ? { kind: 'complete', text: typeof blob === 'string' ? blob : BLOB_TEXT.decode(blob) }
     : truncated('sha256_mismatch', row)
 }
 

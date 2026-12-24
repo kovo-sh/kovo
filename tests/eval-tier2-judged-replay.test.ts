@@ -23,6 +23,7 @@ import { bothRoles } from './helpers/review-offer.ts'
 import type { SpanCitation } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
+  exportTwinReplay,
   MIN_G4_VIOLATION_RECALL,
   recallMissReplay,
   renderReplayReport,
@@ -32,6 +33,7 @@ import {
   RECALL_MISS_CASES,
   type RecallMissCase,
 } from './fixtures/c111-open-by-design/recall-miss-fixtures.ts'
+import { exportTwinSnapshot } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { G4_FIXTURE_ROOT, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { main as flashDxEval } from '../scripts/flash-dx-eval.mts'
@@ -76,6 +78,10 @@ describe('real CLI', { concurrency: true }, () => {
       cleanTwinFps: 0,
       failures: [],
     })
+    assert.deepEqual(report.exportTwin, { vulnerableAdmitted: true, cleanTwinFps: 0, failures: [] })
+    // Non-vacuous: a gate that sees the vulnerable round in the clean slot reports the FP.
+    const broken = exportTwinReplay(() => exportTwinSnapshot('vulnerable'))
+    assert.deepEqual([broken.cleanTwinFps, broken.failures.length], [1, 1])
 
     assertPassingSummary(renderReplayReport(report), openItems)
     assert.match(renderReplayReport(report), /^PASS \(\d+ ms\)$/m)

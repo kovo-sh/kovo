@@ -243,14 +243,14 @@ export function rankRelationOf(role: string | null, actorRole: string | null): R
   return rank < actor ? 'lower' : 'higher'
 }
 
-interface Principal {
+export interface Principal {
   readonly handle: string | null
   readonly tenant: string | null
   readonly role: string | null
 }
 
 /** The principal of a fact: its own sealed tenant / role, else the capsule's provisioned persona row. */
-function principalOf(snapshot: KernelInputSnapshotV1, f: KisFact): Principal {
+export function principalOf(snapshot: KernelInputSnapshotV1, f: KisFact): Principal {
   const row = snapshot.personas.find(p => p.handle === f.actorPersona)
   return {
     handle: f.actorPersona,
@@ -311,7 +311,7 @@ export function probedObjectOf(snapshot: KernelInputSnapshotV1, f: KisFact): Pro
  * requests must carry the same ones. An argument the host cannot prove irrelevant, or a multiplexed request it cannot
  * decode in full, is a different object (fail closed).
  */
-function namesProbedObject(snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean {
+export function namesProbedObject(snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean {
   if (f.path !== probe.path) return false
   const [mine, theirs] = [decodedRequestOf(f), decodedRequestOf(probe)]
   const [args, probeArgs] = [objectArgsOf(f, mine), objectArgsOf(probe, theirs)]

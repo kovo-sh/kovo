@@ -115,7 +115,7 @@ test('stored-exchange backfill requests the 600-row budget and fans out per orig
         .sort((a, b) => b.createdAt - a.createdAt)
         .slice(0, page)
     },
-    readBlob: () => '{}',
+    readBlobBytes: () => Buffer.from('{}'),
     event: (
       _run: string | null,
       kind: string,

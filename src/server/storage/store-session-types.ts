@@ -472,6 +472,8 @@ export interface DbSession {
     durable?: boolean,
     tenantId?: string,
   ): { id: string; sha256: string }
+  writeBinaryBlob(bytes: Uint8Array, runId: string): { id: string; sha256: string }
+  readBlobBytes(blobId: string, runId?: string, tenantId?: string): Buffer
   readBlob(blobId: string, runId?: string, tenantId?: string): string
   collectRunCleanupFiles(runId: string): { sessionIds: string[]; artifactIds: Set<string> }
   filterUnreferencedFlatArtifacts(artifactIds: ReadonlySet<string>): string[]

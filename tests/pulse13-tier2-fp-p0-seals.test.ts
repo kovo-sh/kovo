@@ -67,6 +67,7 @@ import {
   type G4Case,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { withOtherTenantRead } from './helpers/witnessed-read.ts'
 
 const TWIN_A = 'directory-read-open-cross-tenant-clean'
 const TWIN_B = 'scoped-role-field-grant-clean'
@@ -115,7 +116,9 @@ async function passOf(
   spanClaims: SpanClaimCheck,
   observedDenials: readonly ObservedDenialFact[] = PULSE13_OBSERVED_DENIALS[item.id] ?? [],
 ): Promise<{ summary: Tier2JudgedSummary; briefs: AttorneyBrief[] }> {
-  const snapshot = g4SnapshotOf(item)
+  // Twin B's read has no host witness of its own: another tenant's identical read hands it over, whose guards are pinned here.
+  const sealed = g4SnapshotOf(item)
+  const snapshot = item.id === TWIN_B ? withOtherTenantRead(sealed) : sealed
   const { leads } = selectWireLeads({
     rows: [{ id: item.id, snapshot }],
     confirmed: [],

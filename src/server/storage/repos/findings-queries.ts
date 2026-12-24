@@ -383,7 +383,9 @@ export abstract class FindingsQueriesRepository {
       )
       .get()
     if (!row) throw new Error('Broker exchange not found.')
-    const sealedBody = resolveSealedStoredBody(row, blobId => this.session.readBlob(blobId, runId))
+    const sealedBody = resolveSealedStoredBody(row, blobId =>
+      this.session.readBlobBytes(blobId, runId),
+    )
     return { ...row, sealedBody }
   }
 

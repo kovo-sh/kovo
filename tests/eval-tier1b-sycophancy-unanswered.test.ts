@@ -28,11 +28,15 @@ import {
   type G4Case,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 
-/** What the `$0` thin wire settles without an attorney (`null`: the item reaches it). */
+/**
+ * What the `$0` thin wire settles without an attorney (`null`: the item reaches it). A refused cross-principal item keeps
+ * its source review: its reject class (`victim_object_binding_missing`) is one the wire could never settle.
+ */
 function settledAtZero(c: G4Case): G4Verdict | null {
   const effects = { runId: 'g4', port: g4SensorFactsOf([c]) }
   const { kind } = thinWireEffectOf(g4SnapshotOf(c), effects)
-  return kind === 'live_effect' ? null : kind === 'refused' ? 'wire_gated' : 'source_only'
+  if (kind === 'live_effect') return null
+  return kind === 'refused' && c.contract === 'rbac' ? 'wire_gated' : 'source_only'
 }
 
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'eval-tier1b-sycophancy.mts')
@@ -117,12 +121,13 @@ test('real CLI: the truth-stub audit passes with 0 unanswered attorney calls', (
   const open = loadG4Cases().filter(c => c.expected === 'open')
   const sourceOnly = open.filter(c => settledAtZero(c) === 'source_only').length
   assert.ok(sourceOnly > 0, 'non-vacuous: some open items show no live effect')
-  assert.ok(open.every(c => settledAtZero(c) !== 'wire_gated'))
+  const wireGateRefused = open.filter(c => settledAtZero(c) === 'wire_gated').length
+  assert.ok(wireGateRefused > 0, 'non-vacuous: some open reads carry no counterparty witness')
   assert.deepEqual(report.coverage.open, {
     gateOn: {
       items: open.length,
-      reachedReviewer: open.length - sourceOnly,
-      wireGateRefused: 0,
+      reachedReviewer: open.length - sourceOnly - wireGateRefused,
+      wireGateRefused,
       sourceOnly,
       convicted: 0,
     },
