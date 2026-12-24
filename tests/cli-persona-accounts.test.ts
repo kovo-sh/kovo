@@ -409,7 +409,11 @@ test('persona add without a secret source stops with needs_human and the user co
   ]) {
     const base = { dir: home, url: fake.url, token: TOKEN, handle: 'dave' }
     const env = JSON.parse((await add(repo, { ...base, ...flags }, noPrompt)).stdout)
-    assert.deepEqual([env.status, env.remediation.length], ['needs_human', 1], JSON.stringify(flags))
+    assert.deepEqual(
+      [env.status, env.remediation.length],
+      ['needs_human', 1],
+      JSON.stringify(flags),
+    )
   }
   assert.equal(fake.calls.filter(c => c.name === 'registerPersona').length, 0)
 })

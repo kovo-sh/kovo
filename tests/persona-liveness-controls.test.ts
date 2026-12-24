@@ -148,7 +148,7 @@ test('a stable page confirms the session: held ones are reused, a dead one is re
 })
 
 const answer = (body: string, over: Partial<CheckAnswer> = {}): CheckAnswer => ({
-  ...{ status: 200, redirectPath: null, body, bodySha256: body, bodyTruncated: false },
+  ...{ status: 200, redirectPath: null, body: { kind: 'complete', text: body } },
   ...{ throttled: false, ...over },
 })
 
@@ -223,7 +223,10 @@ test('a difference counts only where repeated signed-out answers agree', async (
     ]),
     'unreadable',
   )
-  assert.equal(await compared(mine, [['out', answer('si', { bodyTruncated: true })]]), 'unreadable')
+  assert.equal(
+    await compared(mine, [['out', answer('', { body: { kind: 'truncated', prefix: 'si' } })]]),
+    'unreadable',
+  )
 })
 
 test('a throttled sign-in quotes the app when no header names a wait, and never claims there is none', () => {
@@ -239,7 +242,7 @@ test('a throttled sign-in quotes the app when no header names a wait, and never 
   ])
     assert.match(said(body), new RegExp(`HTTP 429 and said "${words}"\\. The credentials`), body)
   for (const body of [undefined, '', '<!doctype html><p>Slow down</p>', '{"status":429}', '{"mes'])
-    assert.match(said(body), /with HTTP 429\. The credentials were not judged\.$/, body)
+    assert.match(said(body), /with HTTP 429\. The credentials were not judged\.$/, String(body))
   assert.match(said(words, 60), /with HTTP 429 and asked to wait 60 s\. /)
   assert.doesNotMatch(said('Slow\u001b[31m down'), /\u001b/)
 })

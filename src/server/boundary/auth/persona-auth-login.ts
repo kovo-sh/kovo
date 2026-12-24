@@ -755,7 +755,11 @@ export async function browserLoginStrategy(
     const lead = blocked === null ? refusedBeforeControl(observation) : `${blocked} `
     // The throttled sign-in request itself stays rate limiting, whatever else was refused beside it.
     if (error instanceof PersonaRateLimitedError)
-      throw new PersonaRateLimitedError(lead + withoutSecrets(error.message, secrets), error.retryAfterSec, observation)
+      throw new PersonaRateLimitedError(
+        lead + withoutSecrets(error.message, secrets),
+        error.retryAfterSec,
+        observation,
+      )
     // A throttled request explains the failure at any step, and never reads as a refusal of the credentials. An MFA or
     // origin-policy stop is its own verdict.
     const limited =
@@ -767,7 +771,11 @@ export async function browserLoginStrategy(
         ? signInRateLimit({ exchanges, typed, responderOf })
         : null
     if (limited !== null)
-      throw new PersonaRateLimitedError(withoutSecrets(limited.message, secrets), limited.retryAfterSec, observation)
+      throw new PersonaRateLimitedError(
+        withoutSecrets(limited.message, secrets),
+        limited.retryAfterSec,
+        observation,
+      )
     if (error instanceof UnprovenSessionHeadersError)
       throw new UnprovenSessionHeadersError(`${lead}${error.message}`, observation)
     if (error instanceof PersonaAuthError) {

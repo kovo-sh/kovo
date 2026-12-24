@@ -45,7 +45,7 @@ function ownWords(body: string | undefined): string | null {
   if (text === '' || text.startsWith('<')) return null
   const { codes, message } = providerWords(parseJson(text))
   const json = text.startsWith('{') || text.startsWith('[')
-  const said = message ?? (json ? codes.join(', ') : text.split(/\r?\n/, 1)[0]!)
+  const said = message ?? (json ? codes.join(', ') : text.split('\n', 1)[0]!)
   // It reaches a terminal: no control character of the app's does.
   return said.replace(/[\s\p{Cc}]+/gu, ' ').trim() || null
 }

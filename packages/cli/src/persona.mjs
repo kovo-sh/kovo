@@ -135,7 +135,8 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
         const message = `${secret.reason} The user (not the agent) runs the line below in their own terminal and types `
           + 'it at a hidden prompt. Agents: relay that line in full and wait; never ask for the secret in chat or '
           + 'put it on a command line.'
-          + (byMail.length === 0 ? '' : ' An account the app mails a link or a code has no secret: run its --sign-in-via line yourself.')
+          + (byMail.length === 0 ? '' : ' An account the app mails a link or a code has no secret: run its --sign-in-via mail-link or '
+            + 'mail-code line yourself.')
         return emit('needs_human', message, { projectId: project.projectId, handle: flags.handle },
           [{ text: 'The user runs this in their own terminal', command }, ...byMail])
       }

@@ -5,19 +5,30 @@
  * differs. Every check, `GET` or `POST`, is judged here.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { readCompleteBrokerBody } from '../transport/broker-captured-body.ts'
+import type { CapturedResponseBody } from '../transport/broker-captured-body.ts'
+import type { BrokerExchangeResult } from '../transport/broker.ts'
 import { stableAuthDocument } from './session-liveness.ts'
+import { rateLimitAnswer } from './sign-in-rate-limit.ts'
 
 /** One answer to the check request, after the one redirect the check may follow. */
 export interface CheckAnswer {
   readonly status: number
   /** The same-origin path the request was redirected to; null when it was not. */
   readonly redirectPath: string | null
-  readonly body: string
-  readonly bodySha256: string
-  readonly bodyTruncated: boolean
+  readonly body: CapturedResponseBody
   /** The app rate limited the request, so the answer says nothing about the session. */
   readonly throttled: boolean
 }
+
+/** The broker's exchange as one side of the comparison. */
+export const checkAnswer = (
+  res: BrokerExchangeResult,
+  redirectPath: string | null,
+): CheckAnswer => ({
+  ...{ status: res.status, redirectPath, body: readCompleteBrokerBody(res) },
+  throttled: rateLimitAnswer(res.status, Object.entries(res.respHeaders), Date.now()) !== null,
+})
 
 export type SignedOutDifferential =
   | {
@@ -37,9 +48,8 @@ function differenceOf(a: CheckAnswer, b: CheckAnswer): Difference {
   if (a.throttled || b.throttled) return 'throttled'
   if (a.status !== b.status) return 'status'
   if (a.redirectPath !== b.redirectPath) return 'redirect'
-  if (a.bodyTruncated || b.bodyTruncated) return 'truncated'
-  return a.bodySha256 === b.bodySha256 ||
-    stableAuthDocument(a.body, 'diff') === stableAuthDocument(b.body, 'diff')
+  if (a.body.kind === 'truncated' || b.body.kind === 'truncated') return 'truncated'
+  return stableAuthDocument(a.body.text, 'diff') === stableAuthDocument(b.body.text, 'diff')
     ? 'none'
     : 'body'
 }

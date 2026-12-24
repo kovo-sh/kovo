@@ -8,7 +8,7 @@
  */
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import type { PersonaAuthTestOutcome, PersonaVerifyRequest } from '../../../domain.ts'
-import type { BrokerExchangeResult, RequestBroker } from '../transport/broker.ts'
+import type { RequestBroker } from '../transport/broker.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from '../transport/persona-auth-custody.ts'
 import {
   recordPersonaSignInCheck,
@@ -33,7 +33,7 @@ import { personaSignInFailureError } from './session-liveness-refusal.ts'
 import { isAuthRefusal } from './issued-session-header-proof.ts'
 import type { SignInObservation } from './sign-in-observation.ts'
 import { witnessPathsOn } from './signed-in-page-gets.ts'
-import { compareSignedOut, describeDifferential } from './signed-out-differential.ts'
+import { checkAnswer, compareSignedOut, describeDifferential } from './signed-out-differential.ts'
 import type { CheckAnswer, SignedOutDifferential } from './signed-out-differential.ts'
 import { personaCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { personaSecrets, refreshPersonaSession, resolveRunPersonas } from '../custody/vault.ts'
@@ -481,9 +481,6 @@ async function checkOnPageGet(
   return null
 }
 
-const isThrottled = ({ status, respHeaders }: BrokerExchangeResult) =>
-  rateLimitAnswer(status, Object.entries(respHeaders), Date.now()) !== null
-
 /**
  * Ask for the check page once more, with the session (`persona`) or signed out, following a redirect only where the first
  * answer's led (`followed`).
@@ -510,15 +507,6 @@ async function askAgain(
     res = await send({ method: 'GET', path: redirectPath })
   return checkAnswer(res, redirectPath)
 }
-
-const checkAnswer = (res: BrokerExchangeResult, redirectPath: string | null): CheckAnswer => ({
-  status: res.status,
-  redirectPath,
-  body: res.body,
-  bodySha256: res.bodySha256,
-  bodyTruncated: res.bodyTruncated,
-  throttled: isThrottled(res),
-})
 
 /** Open the check page with the persona's current session and compare it with signed-out requests. */
 async function checkSession(
