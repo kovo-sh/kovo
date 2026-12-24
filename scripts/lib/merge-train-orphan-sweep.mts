@@ -98,7 +98,7 @@ import {
   dispatchRejection,
   rejectionFailure,
 } from './merge-train-orphan-dispatch-log.mts'
-import { acquireRepairClaim, type RepairClaim } from './kovo-dispatch-repair-claim.mts'
+import { acquireBrokerClaim, type BrokerClaim } from './kovo-dispatch-repair-claim.mts'
 import { kernelRepairBlock } from './kovo-dispatch-repair-brief.mts'
 import {
   type EscalateDecision,
@@ -406,7 +406,7 @@ export interface OrphanSweepDeps {
   readonly now?: () => number
   readonly say?: Say
   readonly processTable?: () => readonly ProcessRow[]
-  readonly acquireClaim?: (stream: string) => Pick<RepairClaim, 'release'> | null
+  readonly acquireClaim?: (stream: string) => Pick<BrokerClaim, 'release' | 'handOff'> | null
   readonly kernelDiff?: (branch: string) => string[] | null
   readonly spawnDispatch?: (launch: DispatchLaunch) => number | undefined
 }
@@ -447,7 +447,7 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
   settleSupersededConflicts()
   let liveOwners: ReturnType<typeof liveDispatchOwners> | undefined
   const owners = () => (liveOwners ??= liveDispatchOwners(processes()))
-  const acquireClaim = deps.acquireClaim ?? ((s: string) => acquireRepairClaim(s, { env, say }))
+  const acquireClaim = deps.acquireClaim ?? ((s: string) => acquireBrokerClaim(s, { env, say }))
   // Any other writer's moved head re-enters the queue (merge-train-requeue-moved-head.mts): never repaired at the old sha.
   const repairInFlight = (e: OrphanQueueEntry) =>
     !!e.orphanRepairDispatch || pendingFresh(e, nowMs, intervalMs)
@@ -492,7 +492,7 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
     const scope = scopeOrphanTicket(repo, entry)
     let marked = false
     try {
-      let job: Omit<OrphanRepairJob, 'pid'>
+      let job: Omit<OrphanRepairJob, 'pid'> | undefined
       try {
         marked = markOrphanRepairPending(file, entry, { nowMs, intervalMs })
         if (!marked) continue
@@ -522,9 +522,10 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
         }
         job = prepared.job
       } finally {
-        claim.release() // before spawn: the dispatch takes the claim itself
+        if (!job) claim.release() // no spawn: this daemon is never recorded as the claim's holder
       }
-      out.push({ ...job, pid: spawnJob(entry, job) })
+      const ready = job // handOff records the spawned dispatch (which takes the claim itself) as the holder
+      out.push({ ...ready, pid: claim.handOff(() => spawnJob(entry, ready)) })
     } catch (err) {
       if (!marked) throw err // queue lock / claim failure: nothing pending, the caller logs ORPHAN_SWEEP_FAILED
       const reason = errText(err)

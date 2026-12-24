@@ -67,7 +67,7 @@ function fixture(t: TestContext, globs: readonly string[] = ['src/**']) {
       file,
       say: l => says.push(l),
       processTable: () => [],
-      acquireClaim: () => ({ release: () => {} }),
+      acquireClaim: () => ({ release: () => {}, handOff: spawn => spawn() }),
       kernelDiff: () => [],
       spawnDispatch: launch => (launches.push(launch), 9000 + launches.length),
     })
