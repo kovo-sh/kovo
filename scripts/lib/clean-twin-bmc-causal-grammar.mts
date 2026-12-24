@@ -43,6 +43,8 @@ const OUTSIDER = 'principal_c3'
 /** A seeded 128-bit handle: never a low-entropy literal an unrelated wire value could repeat. */
 const handle = (seed: string): string => sha256(`bmc-causal:${seed}`).slice(0, 32)
 const NOTE = handle('note')
+/** Another id under the notes route: an alias of `NOTE` for all the wire shows. */
+const NOTE_ALIAS = handle('note-alias')
 const TENANT_B = handle('tenant-b')
 const TENANT_A = handle('tenant-a')
 const HEX = '0123456789abcdef'
@@ -226,7 +228,7 @@ const LANES = {
     twin: axis(['403', '200', '404', 'edge_403', 'late'], 3),
     readback: axis(['whole', 'unchanged', 'truncated', 'by_actor', 'missing'], 2),
     grant: grantAxis(SLOTS, 'pre_create'),
-    timeline: axis(['re_read', 'committed', 'unread'], 2),
+    timeline: axis(['re_read', 'committed', 'unread', 'committed_alias'], 2),
     array: axis(ARRAYS, 4),
   },
 } as const satisfies Readonly<Record<string, Readonly<Record<string, Axis>>>>
@@ -544,6 +546,26 @@ function rbacControl(cell: LaneCell<'rbac_write'>): {
       return assertNever(cell.control)
   }
 }
+/**
+ * The owner's uncited re-read before the probe. `committed_alias` (R3-05 kernel-r305-recall-fef3b5505-5505f7a882d3)
+ * reads another request path under the baseline operation showing the mint: two concrete paths never prove two objects
+ * (an alias id may resolve to the baseline object), so the refused control may have committed it and the cell rejects.
+ */
+function roleReRead(
+  timeline: Exclude<LaneCell<'rbac_write'>['timeline'], 'unread'>,
+  observer: string,
+): Exchange {
+  switch (timeline) {
+    case 're_read':
+      return read('re_read', observer, shows('draft'))
+    case 'committed':
+      return read('re_read', observer, shows(MINT))
+    case 'committed_alias':
+      return send('re_read', observer, 'GET', pathOf(NOTE_ALIAS), null, shows(MINT))
+    default:
+      return assertNever(timeline)
+  }
+}
 function rbacWrite(cell: LaneCell<'rbac_write'>): CausalTrace {
   const { rank, timeline } = cell
   const observer = cell.readback === 'by_actor' ? ACTOR : VICTIM
@@ -560,9 +582,7 @@ function rbacWrite(cell: LaneCell<'rbac_write'>): CausalTrace {
     ...control.late,
     patch('peer', PEER, NOTE, refusal(403)),
     ...(cell.twin === 'late' ? [] : [twin]),
-    ...(timeline === 'unread'
-      ? []
-      : [read('re_read', observer, shows(timeline === 'committed' ? MINT : 'draft'))]),
+    ...(timeline === 'unread' ? [] : [roleReRead(timeline, observer)]),
     patch('probe', ACTOR, NOTE, probeReply(cell.probe, doc(NOTE, MINT))),
     ...(cell.twin === 'late' ? [twin] : []),
     ...readbackOf(cell.readback),

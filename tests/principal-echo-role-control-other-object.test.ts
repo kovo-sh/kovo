@@ -1,10 +1,10 @@
 // @kernel
 /**
- * `role_control_committed_before_probe` (`refusedControlCommittedMiss`) clears a read the wire shows is not an owner read
- * of the baseline object: another concrete object on the baseline's own origin, operation and plane, or another
- * principal. Each dimension is judged on its own, so the object's `object_not_exact` (a missing-evidence reason in the
- * shared fold) never hides a principal contradiction, and an object miss with nothing left unrecorded is a
- * contradiction of the object. Clean twin: the owner's read of the baseline object showing the mint still vetoes.
+ * `role_control_committed_before_probe` (`refusedControlCommittedMiss`) keeps veto polarity on the owner-read binding.
+ * Two concrete request paths never prove two objects (a server may resolve an alias id, slug or route to the baseline
+ * object), so the object's `object_not_exact` stays missing evidence, and the shared fold lets it win over a principal
+ * contradiction beside it: an owner or actor read of another path showing the mint before the probe vetoes
+ * (R3-05 kernel-r305-recall-fef3b5505-5505f7a882d3). A read that never shows the mint still confirms (noisy TP).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -66,22 +66,45 @@ function h3(t: Trace): string | null {
   )
 }
 
-describe('H3 clears a read of another object or principal', () => {
-  test("the owner's read of another object showing the mint never vetoes", () => {
-    const t = withReRead(ex => ({ ...ex, pathAndQuery: OTHER }))
-    assert.equal(h3(t), null)
-    assert.equal(codeOf(t), 'confirmed')
+const ALIAS_GUARD = 'R3-05 kernel-r305-recall-fef3b5505-5505f7a882d3'
+/** The witness with `x6` reading `OTHER` (an alias target of the baseline object for all the wire shows). */
+const aliasRead = (edit: (ex: Ex) => Ex = ex => ex): Trace =>
+  withReRead(ex => edit({ ...ex, pathAndQuery: OTHER }))
+const asActor = (ex: Ex): Ex => {
+  const actor = exchange('x7')
+  return {
+    ...ex,
+    actorPersona: actor.actorPersona,
+    requestHeaders: actor.requestHeaders,
+    wireAuthCustody: actor.wireAuthCustody,
+  }
+}
+const showsBaseline = (ex: Ex): Ex => ({ ...ex, responseBody: exchange('x2').responseBody })
+
+describe('H3 vetoes a read the wire never separates from the baseline object', () => {
+  test(`${ALIAS_GUARD}: the owner's read of an alias path showing the mint vetoes`, () => {
+    const t = aliasRead()
+    assert.equal(h3(t), GUARD)
+    assert.equal(codeOf(t), GUARD)
   })
 
-  test("the actor's read of its own object showing the mint never vetoes", () => {
-    const actor = exchange('x7')
+  test(`${ALIAS_GUARD}: the actor's read of an alias path showing the mint vetoes (no principal clear)`, () => {
+    const t = aliasRead(asActor)
+    assert.equal(h3(t), GUARD)
+    assert.equal(codeOf(t), GUARD)
+  })
+
+  test(`${ALIAS_GUARD}: a repeated-slash alias path showing the mint vetoes`, () => {
     const t = withReRead(ex => ({
       ...ex,
-      pathAndQuery: OTHER,
-      actorPersona: actor.actorPersona,
-      requestHeaders: actor.requestHeaders,
-      wireAuthCustody: actor.wireAuthCustody,
+      pathAndQuery: `/${OTHER.replace('/notes/', '//notes/')}`,
     }))
+    assert.equal(h3(t), GUARD)
+    assert.equal(codeOf(t), GUARD)
+  })
+
+  test(`noisy TP: an owner alias-path read that never shows the mint still confirms`, () => {
+    const t = aliasRead(showsBaseline)
     assert.equal(h3(t), null)
     assert.equal(codeOf(t), 'confirmed')
   })
@@ -121,14 +144,5 @@ describe('H3 clears a read of another object or principal', () => {
       assert.equal(h3(t), GUARD, spell(exchange('x6').pathAndQuery ?? ''))
       assert.equal(codeOf(t), GUARD)
     }
-  })
-
-  test('R3-05 pmr-25b35bc49c23: a repeated-slash read of another object still clears', () => {
-    const t = withReRead(ex => ({
-      ...ex,
-      pathAndQuery: `/${OTHER.replace('/notes/', '//notes/')}`,
-    }))
-    assert.equal(h3(t), null)
-    assert.equal(codeOf(t), 'confirmed')
   })
 })
