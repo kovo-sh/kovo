@@ -470,7 +470,7 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
 
   // ---- surface 2: confirmed-findings.jsonl + receipt capsules (production custody: `secrets: []`)
   const board = new SwarmBoard(() => undefined)
-  const capsules = new SharedReceiptCapsules({ runId, secrets: [], count: () => undefined })
+  const capsules = new SharedReceiptCapsules({ runId, secrets: () => [], count: () => undefined })
   board.bindReceiptPlane(capsules)
   t.after(() => {
     capsules.dispose()

@@ -206,6 +206,5 @@ describe('swarm agent ceiling from live memory headroom', () => {
     assert.equal(ceiling(20.9, 8), 12)
     assert.equal(ceiling(4, 8), 1)
     assert.equal(ceiling(Number.NaN, 0), 1)
-    assert.equal(resolveSwarmAgentHostCeiling(20 * agent), 20)
   })
 })

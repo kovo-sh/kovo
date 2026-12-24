@@ -76,14 +76,12 @@ export interface HostMemoryHeadroom {
 
 /**
  * Live agents (Root included, >= 1) the host runs at once (`SWARM_AGENT_HOST_MEMORY_BOUNDS`): sized from the live
- * `MemAvailable - standbyReserve` headroom, or from a plain byte count (total RAM, which ignores what is in use). Pure.
+ * `MemAvailable - standbyReserve` headroom, never total RAM (which ignores what is in use). Pure.
  */
-export function resolveSwarmAgentHostCeiling(hostMemory: number | HostMemoryHeadroom): number {
+export function resolveSwarmAgentHostCeiling(hostMemory: HostMemoryHeadroom): number {
   const bytes =
-    typeof hostMemory === 'number'
-      ? finiteNonNegative(hostMemory)
-      : finiteNonNegative(hostMemory.memAvailableBytes) -
-        finiteNonNegative(hostMemory.standbyReserveBytes)
+    finiteNonNegative(hostMemory.memAvailableBytes) -
+    finiteNonNegative(hostMemory.standbyReserveBytes)
   const agents = bytes / SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
   return Math.max(1, Math.floor(agents))
 }

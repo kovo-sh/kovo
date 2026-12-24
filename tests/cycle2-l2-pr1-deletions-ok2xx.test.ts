@@ -36,7 +36,7 @@ describe('deleted spawn cages', () => {
       assert.equal(schema.includes(token), false, token)
     const board = newBoard()
     const lead = board.postLead('w9', 'src/items', 'free-text hunch').event
-    const focus = parseSpawnFocus({ lens: 'nope', mode: 'audit', lead: lead.seq }, board)
+    const focus = parseSpawnFocus({ lens: 'nope', mode: 'audit', lead: lead.seq }, board, () => null)
     assert.deepEqual(focus, { attempt: null, lead })
   })
 })

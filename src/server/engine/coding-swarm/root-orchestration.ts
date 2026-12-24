@@ -31,12 +31,11 @@
  *     (never a prefix rewrite).
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
  */
-import { totalmem } from 'node:os'
-
 import {
   resolveBurnBoundMaxSubWorkers,
   resolveMaxSubWorkers,
   resolveSwarmAgentHostCeiling,
+  type HostMemoryHeadroom,
   type LiveMaxSubWorkers,
   type ResolvedMaxSubWorkers,
 } from '../../core/budgets/run-safety-budgets-workload.ts'
@@ -49,6 +48,7 @@ import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../../run-safety-budgets.ts'
+import type { LeadPacketReader } from './anchor-packet-attach.ts'
 import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
 import { seededSessionLiveness, type PersonaSendTally } from './persona-auth-401-rate.ts'
 import {
@@ -232,6 +232,10 @@ export interface RootOrchestratorOptions {
   readonly host: RootOrchestrationHost
   /** Board id the Root posts under. */
   readonly rootId: string
+  /** Memory the swarm may still take at boot: sizes the host agent ceiling. */
+  readonly hostMemory: HostMemoryHeadroom
+  /** The cached source lines of an anchored board lead, attached to the worker spawned on it. */
+  readonly leadPacket: LeadPacketReader
   readonly now: () => number
 }
 
@@ -296,7 +300,7 @@ export class RootOrchestrator {
     this.topologyResolved = resolveMaxSubWorkers(
       cfg.concurrencyTopology,
       cfg.budgetUsd,
-      resolveSwarmAgentHostCeiling(totalmem()),
+      resolveSwarmAgentHostCeiling(o.hostMemory),
       {
         RUN_WORKER_CONCURRENCY_DEFAULTS,
         RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
@@ -466,7 +470,7 @@ export class RootOrchestrator {
     const area = canonicalLeaseArea(rawArea)
     if (area === null)
       return `spawn_worker: area '${rawArea}' is not a repo-relative path prefix or label (empty or '..')`
-    const focus = parseSpawnFocus(args, board)
+    const focus = parseSpawnFocus(args, board, this.o.leadPacket)
     if (typeof focus === 'string') return focus
     const active = host.activeChildren()
     const live = this.liveMaxChildren()
@@ -496,6 +500,7 @@ export class RootOrchestrator {
         : ` attempt_fork_room=${forkBranchFactor(focus.attempt.k, live, active)}`
     if (focus.attempt !== null) host.counter('root.spawn.attempt')
     if (focus.lead !== null) host.counter('root.spawn.lead_followup')
+    if (focus.packet !== null) host.counter('root.spawn.anchor_packet_attached')
     return (
       `spawned ${workerId} area='${area}'${spawnFocusFacts(focus, lease)}; ` +
       `active_children=${active + 1} max_children=${live.maxChildren}${forkRoom}`

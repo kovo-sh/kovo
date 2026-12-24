@@ -159,6 +159,8 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
       board,
       host,
       rootId: 'root',
+      hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+      leadPacket: () => null,
       now: () => 0,
     })
     board.postLead('w9', 'src', 'lead', { route: 'GET /api', oracle: 'bola' })
