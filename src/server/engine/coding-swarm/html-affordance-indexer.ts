@@ -8,8 +8,8 @@
  *   - A form is read as the browser submits it: an empty / missing `action` is the page's own URL, any other resolves
  *     against `<base href>`, each submit control's `formaction` / `formmethod` overrides it, a missing or invalid method
  *     is `GET`, `method="dialog"` sends nothing, and a `POST`'s override carrier names its verb (`effectiveMethodOf`).
- *   - Only state-changing form operations are returned for the route ledger. Links stay in the file: they never become
- *     owed routes, and no affordance ever opens a lead.
+ *   - Only state-changing form operations are returned for the route ledger. Links never become owed routes, and
+ *     no affordance ever opens a lead; the unsent ones are `unsent_html_affordance` rows (`route-live-frontier.ts`).
  *   - A clipped body is skipped and counted, never half-read. An explore exchange that followed a redirect records no
  *     final URL, so its page resolves against the URL it requested.
  */
@@ -202,8 +202,8 @@ const isHtml = (contentType: string): boolean => {
 
 /** The run-scoped affordance index (owned and disposed by the run's route ledger). */
 export class HtmlAffordanceIndex {
-  /** Affordances already written this run. */
-  private readonly written = new Set<string>()
+  /** Affordances already written this run, by `affordanceKeyOf`, first-shown order. */
+  private readonly written = new Map<string, HtmlAffordance>()
   /** Closed browser visits (host sidecar paths) already read. */
   private readonly visits = new Set<string>()
   private readonly target: string
@@ -218,6 +218,11 @@ export class HtmlAffordanceIndex {
     this.target = o.target
     this.counter = o.counter
     this.routeKeyOf = o.routeKeyOf
+  }
+
+  /** Every distinct affordance the run was shown, first-shown order. */
+  shown(): Iterable<HtmlAffordance> {
+    return this.written.values()
   }
 
   /** Index one round's pages: the state-changing form operations they show, and the round's counts (`null`: no HTML fact). */
@@ -245,7 +250,7 @@ export class HtmlAffordanceIndex {
       this.counter('html_affordance.indexed', fresh.length)
     }
     // Marked only once written: a failed append leaves the round's pages open to the next one.
-    for (const [key] of fresh) this.written.add(key)
+    for (const [key, a] of fresh) this.written.set(key, a)
     for (const sidecar of visits) this.visits.add(sidecar)
     const all = [...round.values()]
     const forms = all.filter(a => a.kind === 'form')

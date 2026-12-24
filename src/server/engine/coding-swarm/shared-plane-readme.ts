@@ -164,7 +164,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     schema:
       '{unprobedRoutes, notFoundOnlyRoutes, observedLivePrefixes, unprefixedNotFoundOnly, unprovedLive2xxOps, ' +
       'redirected_writes: [{op, sightings: [{persona, status, locationTemplate}]}], ' +
-      'routeStrataGaps: [{kind, op, missing? | liveExemplar?, unsentWriteSiblings?, sentAs?}], untouchedDirs, ' +
+      'routeStrataGaps: [{kind, op, missing? | liveExemplar?, unsentWriteSiblings?, sentAs?, via?, url?, queryNames?}], ' +
+      'untouchedDirs, ' +
       'thrashRoutes: [{op, nonConfirming}]}',
     oneLiner: `jq -r '.unprobedRoutes[]' ${S('route-coverage.json')}`,
   },

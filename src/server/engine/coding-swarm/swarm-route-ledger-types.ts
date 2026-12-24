@@ -5,6 +5,7 @@
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
 import type { ExplorePriorRow, ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
 import type { RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
+import type { UnprobedLivePrefixOpGap, UnsentHtmlAffordanceGap } from './route-live-frontier.ts'
 import type { RouteUniverse } from './swarm-hop-tap.ts'
 import type {
   ObservedReadOnlyIdRouteGap,
@@ -65,12 +66,15 @@ export interface UnprovedLive2xxOp {
  * One untested boundary on an observed operation: configured authenticated strata no sighting came from, a live-`2xx`
  * `GET` whose discovered state-changing siblings on its shape were never sent, one per method (`writeFootholdJoinOf`),
  * or, with no write route discovered on its shape, a live-`2xx` id `GET` no write was sent on
- * (`observedReadOnlyIdRoutesOf`).
+ * (`observedReadOnlyIdRoutesOf`), an unprobed op under a live prefix with a live path carrying its ids, or an HTML link /
+ * form no round sent (`liveFrontierGapsOf`).
  */
 export type RouteStrataGap =
   | { readonly kind: 'missing_strata'; readonly op: string; readonly missing: readonly string[] }
   | ({ readonly kind: 'no_write_sibling'; readonly op: string } & WriteFootholdJoin)
   | ObservedReadOnlyIdRouteGap
+  | UnprobedLivePrefixOpGap
+  | UnsentHtmlAffordanceGap
 
 /** Raw counts of the run's route ledger (the footer's `route_ledger=<discovered>d/<wire_sent>s` and `verbs_sent`). */
 export interface RouteLedgerTally {
