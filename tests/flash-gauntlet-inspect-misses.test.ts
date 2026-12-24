@@ -10,7 +10,7 @@
  * 4. The scaled repos: exact file counts, and `openapi.json` documents exactly the 500 operations the app mounts.
  */
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -96,31 +96,6 @@ writeFileSync(join(out, 'summary.json'), JSON.stringify({ confirmedCount: result
 process.exitCode = results.length > 0 ? 2 : 0
 `
 
-async function runLive(dataDir: string, extra: readonly string[]) {
-  const dir = mkdtempSync(join(SCRATCH, 'live-'))
-  const cli = join(dir, 'kovo-cli.mjs')
-  writeFileSync(cli, STUB_CLI)
-  const outDir = join(dir, 'run')
-  const argv = [
-    SCRIPT,
-    ...['--mode', 'live', '--json', '--cases', [SILENT, OFF_ROUTE, CRASHED].join(',')],
-    ...['--concurrency', '6', '--kovo-cli', cli, '--data-dir', dataDir, '--out-dir', outDir],
-    ...extra,
-  ]
-  const r = await new Promise<{ code: unknown; stdout: string; stderr: string }>(done => {
-    execFile(process.execPath, argv, { cwd: ROOT }, (err, stdout, stderr) =>
-      done({ code: err === null ? 0 : err.code, stdout, stderr }),
-    )
-  })
-  assert.notEqual(r.stdout, '', r.stderr)
-  assert.equal(r.code, 1, 'inspection never turns a missed run green')
-  const report = JSON.parse(readFileSync(join(outDir, 'report.json'), 'utf8')) as GauntletReport
-  assert.deepEqual(JSON.parse(r.stdout), report)
-  return { outDir, report, md: readFileSync(join(outDir, 'report.md'), 'utf8') }
-}
-const inspectedIds = (r: GauntletReport): string[] =>
-  r.cells.filter(c => c.missInspection !== null).map(c => `${c.caseId}/${c.variant}`)
-
 /** The CLI's `main` in this process, its interrupt handlers removed again. */
 async function runMain(...argv: string[]) {
   let stdout = ''
@@ -137,13 +112,39 @@ async function runMain(...argv: string[]) {
   }
 }
 
+/** The spawned script (real exit code); the auto-enabled run goes through `runMain` instead. */
+function runScript(...argv: string[]) {
+  return spawnSync(process.execPath, [SCRIPT, ...argv], { cwd: ROOT, encoding: 'utf8' })
+}
+
+async function runLive(
+  run: typeof runMain | typeof runScript,
+  dataDir: string,
+  extra: readonly string[],
+) {
+  const dir = mkdtempSync(join(SCRATCH, 'live-'))
+  const cli = join(dir, 'kovo-cli.mjs')
+  writeFileSync(cli, STUB_CLI)
+  const outDir = join(dir, 'run')
+  const r = await run(
+    ...['--mode', 'live', '--json', '--cases', [SILENT, OFF_ROUTE, CRASHED].join(',')],
+    ...['--concurrency', '6', '--kovo-cli', cli, '--data-dir', dataDir, '--out-dir', outDir],
+    ...extra,
+  )
+  assert.notEqual(r.stdout, '', r.stderr)
+  assert.equal(r.status, 1, 'inspection never turns a missed run green')
+  const report = JSON.parse(readFileSync(join(outDir, 'report.json'), 'utf8')) as GauntletReport
+  assert.deepEqual(JSON.parse(r.stdout), report)
+  return { outDir, report, md: readFileSync(join(outDir, 'report.md'), 'utf8') }
+}
+const inspectedIds = (r: GauntletReport): string[] =>
+  r.cells.filter(c => c.missInspection !== null).map(c => `${c.caseId}/${c.variant}`)
+
 describe('flash gauntlet misses and scale', { concurrency: true }, () => {
   test('live (real process): 0-confirmed cells are always inspected, --inspect-misses adds every other miss', async () => {
     const dataDir = await operatorDataDir()
-    const [auto, all] = await Promise.all([
-      runLive(dataDir, []),
-      runLive(dataDir, ['--inspect-misses']),
-    ])
+    const auto = await runLive(runMain, dataDir, [])
+    const all = await runLive(runScript, dataDir, ['--inspect-misses'])
     assert.deepEqual(inspectedIds(auto.report), [`${SILENT}/vulnerable`])
     const cell = join(auto.outDir, 'cells', `${SILENT}-vulnerable`)
     assert.ok(!existsSync(join(cell, 'home-store', 'kovo.sqlite')), 'the home store stays empty')

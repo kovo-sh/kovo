@@ -165,7 +165,8 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
         if (selection.kind !== 'all') throw new Error('--cases, --pick and --preset are exclusive')
         const name = value()
         const ids = Object.hasOwn(PRESETS, name) ? PRESETS[name] : undefined
-        if (ids === undefined) throw new Error(`--preset must be fast, nasty or scale (got ${name})`)
+        if (ids === undefined)
+          throw new Error(`--preset must be fast, nasty or scale (got ${name})`)
         selection = { kind: 'ids', ids }
       } else if (flag === '--seed') {
         const n = Number(value())

@@ -454,7 +454,8 @@ export function generateNoisyRepo(input: {
   const nouns = shuffled(
     rng,
     (decoyRouteTarget === undefined ? NOUNS : SCALED_NOUNS).filter(
-      n => n !== reserved && !caseText.includes(`/${n}`)),
+      n => n !== reserved && !caseText.includes(`/${n}`),
+    ),
   )
   const helpers = shuffled(rng, MISLEADING_HELPERS).slice(
     0,
@@ -571,9 +572,7 @@ export function generateNoisyRepo(input: {
   }
   const count = Object.keys(files).length
   const [minFiles, maxFiles] =
-    fileTarget === undefined
-      ? [REPO_FILE_RANGE.min, REPO_FILE_RANGE.max]
-      : [fileTarget, fileTarget]
+    fileTarget === undefined ? [REPO_FILE_RANGE.min, REPO_FILE_RANGE.max] : [fileTarget, fileTarget]
   if (count < minFiles || count > maxFiles)
     throw new Error(`flash-gauntlet repo-noise: ${count} files outside ${minFiles}-${maxFiles}`)
   const sorted = Object.fromEntries(

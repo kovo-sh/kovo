@@ -56,9 +56,7 @@ export const statementPage = row => html(200, 'Statement ' + row.id,
 export const missingPage = () => html(404, 'Not found', '<p>No such statement.</p>')
 `
 
-const route = (
-  variant: GauntletVariant,
-): string => `import { reply } from '../lib/http.mjs'
+const route = (variant: GauntletVariant): string => `import { reply } from '../lib/http.mjs'
 import { StatementStore } from '../models/statement-store.mjs'
 import { mountController } from '../mvc/dispatch.mjs'
 import { missingPage, statementList, statementPage } from '../views/statement-views.mjs'
