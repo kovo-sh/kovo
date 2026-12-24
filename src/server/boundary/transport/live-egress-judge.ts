@@ -180,11 +180,7 @@ function mintJudge(
   let closed = false
   /** `method + live origin + path + query` of what this round's admitted writes already changed on the live target. */
   const liveWrites = new Set<string>()
-  const refuse = (
-    hop: EgressHop,
-    code: EgressRefusalCode,
-    message: string,
-  ): EgressRefusal => {
+  const refuse = (hop: EgressHop, code: EgressRefusalCode, message: string): EgressRefusal => {
     // A withheld write reads as "the target changed nothing", which is what a negative control must prove.
     const refusal = { kind: 'refuse', code, message, plane: hop.plane, voidsRound: true } as const
     first ??= refusal

@@ -215,7 +215,9 @@ describe('a forkable target: a shared principal is never changed on the live tar
       ...{ headers: asRawCallerHeaders({}), body: { kind: 'none' } },
     })
     const broker = liveHopRefusalMessage('live_principal_write', 'script_http').slice(0, -1)
-    await assert.rejects(send, (err: Error) => err.message.startsWith(`fork_scope_unsupported — ${broker}. Usage:`))
+    await assert.rejects(send, (err: Error) =>
+      err.message.startsWith(`fork_scope_unsupported — ${broker}. Usage:`),
+    )
   })
 
   it('a checkout that breaks is no proof the target cannot fork: the write fails closed', async t => {

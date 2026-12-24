@@ -69,17 +69,30 @@ test('the broker judge refuses with the one live-hop concern every live-target g
   const url = new URL('/users/bob', 'http://127.0.0.1:3000')
   const judge = judges.judgeOf('run-1', 'r1')
   const signal = AbortSignal.timeout(5_000)
-  const write = await judge.judge({ kind: 'http_request', plane: 'script_http', method: 'PATCH', url, dial }, signal)
+  const write = await judge.judge(
+    { kind: 'http_request', plane: 'script_http', method: 'PATCH', url, dial },
+    signal,
+  )
   assert.equal(write.kind, 'refuse')
   assert.equal(write.kind === 'refuse' && write.code, 'live_principal_write')
-  assert.equal(write.kind === 'refuse' && write.message, liveHopRefusalMessage('live_principal_write', 'script_http'))
+  assert.equal(
+    write.kind === 'refuse' && write.message,
+    liveHopRefusalMessage('live_principal_write', 'script_http'),
+  )
   const frame = await judge.judge(
     {
-      ...{ kind: 'ws_c2s_frame', plane: 'script_ws', upgradeUrl: new URL('ws://127.0.0.1:3000/ws') },
+      ...{
+        kind: 'ws_c2s_frame',
+        plane: 'script_ws',
+        upgradeUrl: new URL('ws://127.0.0.1:3000/ws'),
+      },
       ...{ negotiatedSubprotocol: null, dial, opcode: 'binary', payload: Buffer.from([1]) },
     },
     signal,
   )
   assert.equal(frame.kind === 'refuse' && frame.code, 'ws_frame_shared_principal')
-  assert.equal(frame.kind === 'refuse' && frame.message, liveHopRefusalMessage('ws_frame_shared_principal', 'script_ws'))
+  assert.equal(
+    frame.kind === 'refuse' && frame.message,
+    liveHopRefusalMessage('ws_frame_shared_principal', 'script_ws'),
+  )
 })

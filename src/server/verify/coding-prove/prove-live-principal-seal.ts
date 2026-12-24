@@ -72,7 +72,11 @@ async function refuseOnForkable(
   // The misuse error appends `. Usage: …`, so the sentence's own full stop goes.
   const sentence = liveHopRefusalMessage(concern, hop.plane)
   const message = sentence.endsWith('.') ? sentence.slice(0, -1) : sentence
-  throw new ProveSandboxApiMisuseError(`fork_scope_unsupported — ${message}`, usage, 'fork_scope_unsupported')
+  throw new ProveSandboxApiMisuseError(
+    `fork_scope_unsupported — ${message}`,
+    usage,
+    'fork_scope_unsupported',
+  )
 }
 
 /** The host and port `url` dials: a tunnel's scheme says nothing about what it carries (`ws:` rides a CONNECT too). */
