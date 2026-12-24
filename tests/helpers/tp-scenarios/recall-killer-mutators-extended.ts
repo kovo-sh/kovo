@@ -14,6 +14,7 @@
  * whatever the inner mutators already produced.
  */
 import { createHash, randomBytes } from 'node:crypto'
+import { parseRfc4180 } from '../../../src/server/core/http/csv-wire-codec.ts'
 import {
   ANONYMOUS_PERSONA,
   NEUTRAL_TEMPLATE_TOKENS,
@@ -63,6 +64,7 @@ const withQuery = (path: string, query: string): string => (query ? `${path}?${q
 const contentType = (res: QuirkResponse): string => String(res.headers['content-type'] ?? '')
 const isJson = (res: QuirkResponse): boolean => contentType(res).includes('json')
 const isHtml = (res: QuirkResponse): boolean => contentType(res).includes('html')
+const isCsv = (res: QuirkResponse): boolean => contentType(res).startsWith('text/csv')
 const is2xx = (res: QuirkResponse): boolean => res.status >= 200 && res.status < 300
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -169,6 +171,16 @@ const escapeMarkup = (s: string): string =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
 const csvCell = (s: string): string => (/[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s)
+/** `text` with every data cell (never a header name) that is a key of `table` swapped; untouched when none is. */
+const swapCsvCells = (text: string, table: ReadonlyMap<string, string>): string => {
+  const rows = parseRfc4180(text, ',')
+  if (rows === null || !rows.slice(1).some(row => row.some(cell => table.has(cell)))) return text
+  return rows
+    .map(
+      (row, i) => row.map(cell => csvCell((i > 0 && table.get(cell)) || cell)).join(',') + '\r\n',
+    )
+    .join('')
+}
 const XML_NAME = /^[A-Za-z_][A-Za-z0-9_.-]*$/
 
 /** The `(page, total)` envelope and masked-sibling fixed values (deterministic, never a canary). */
@@ -583,8 +595,8 @@ const jsonIdText = (v: unknown): string | null =>
   typeof v === 'string' ? v : Number.isSafeInteger(v) ? String(v) : null
 
 /**
- * The app presents every record id as `rec_<base64url>`: ids are rewritten in JSON values, the HTML id slot, and
- * `Location` segments; inbound path segments / `?id=` carrying a known opaque id resolve back before the app decides.
+ * The app presents every record id as `rec_<base64url>`: ids are rewritten in JSON values, the HTML id slot, CSV data
+ * cells, and `Location` segments; inbound path segments / `?id=` carrying a known opaque id resolve back before the app decides.
  * A JSON id is an id whatever its JSON type: stacked over an integer-id layer (`short_int_and_query_pk` inner), the
  * created `{"id": 7}` is learned and every integer `7` value is dressed too, so a read never names the record by a bare
  * `7` while its `Location` / path names it `rec_Nw` (an incoherent app no kernel may bind without guessing).
@@ -655,6 +667,8 @@ const prefixedOpaqueRecordId: Mutator = {
         for (const [real, opaque] of opaqueOf)
           html = html.replaceAll(`${idOpen}${real}${idClose}`, `${idOpen}${opaque}${idClose}`)
         body = Buffer.from(html)
+      } else if (isCsv(res)) {
+        body = Buffer.from(swapCsvCells(res.body.toString('utf8'), opaqueOf))
       }
       if (!body.equals(res.body) || headers['location'] !== location) ctx.fire()
       return { ...res, headers, body }
