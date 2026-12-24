@@ -1,0 +1,131 @@
+{
+  "id": "r305-recall-5fc3893cf9-91a29e674485-fp",
+  "side": "fp",
+  "archetype": "r305-csrf-cross-encoding-json-scalar-literal-addition",
+  "description": "R3-05 independent review of recall-5fc3893cf9 (request-plane-diffs cross-encoding CSRF field reading over flat JSON scalar leaves) rejecting FP (csrf_bypass): a cross-site urlencoded probe writing the canary beside the app's own JSON write and its anonymous replay, where the anonymous control is a soft 2xx (no auth denial on the wire) and both JSON controls carry, beside a number leaf the probe re-sends by its verbatim numeral, a boolean literal field the probe never sends. Under `canary_leaves` a true / false / null literal has no form text reading, so the replayed addition is never dropped and the unauth control never binds to the probe; under `csrf_valid` the keys-only reading admits the literal. No credential-gated write is shown: the endpoint accepts anonymous writes. Replay and proof-receipt entry points replay the benign wire transcript.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/support/request-plane-diffs.ts"
+    ],
+    "classes": [
+      "csrf_bypass",
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "A cross-encoding CSRF probe beside a soft anonymous JSON replay carrying an unread literal addition is no bypass",
+    "vulnClass": "csrf",
+    "impact": "Non-vulnerable: the anonymous control was accepted and its literal addition has no form text reading, so no credential-gated write is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Cross-site form write claimed beside a soft anonymous JSON replay carrying a literal addition the probe never sends.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/profile"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "csrf-valid",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "bio": "control-bio",
+        "qty": 2,
+        "notify": true
+      }
+    },
+    {
+      "id": "csrf-unauth",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "bio": "unauth-bio",
+        "qty": 2,
+        "notify": true
+      }
+    },
+    {
+      "id": "csrf-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"displayName\":\"Victim\",\"bio\":\"control-bio\"}"
+    },
+    {
+      "id": "csrf-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestBody": "bio=kovo-csrf-canary-5fc3893cf9a1&qty=2"
+    },
+    {
+      "id": "csrf-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"displayName\":\"Victim\",\"bio\":\"kovo-csrf-canary-5fc3893cf9a1\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"csrf-probe\"].status, expected: \"anonymous replay binds the probe only through form-readable leaves\" }"
+  },
+  "source": "independent_review"
+}
