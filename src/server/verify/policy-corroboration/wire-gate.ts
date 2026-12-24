@@ -201,8 +201,8 @@ function peerDeniedReadGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Ti
   return restrictingPeerDenials(snapshot, probe).some(f => controls.has(f.exchangeId))
     ? PASS
     : refuseRead(
-        `${oracle} read without a counterparty canary or a cited 401/403 of an equal-or-higher-rank same-tenant ` +
-          'peer on the probed object',
+        `${oracle} read without a host-minted restricted counterparty canary, and without a 401/403 of an ` +
+          'equal-or-higher-rank same-tenant peer on the probed object',
       )
 }
 
