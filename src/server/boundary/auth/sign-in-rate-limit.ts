@@ -47,6 +47,7 @@ function ownWords(body: string | undefined): string | null {
   const json = text.startsWith('{') || text.startsWith('[')
   const said = message ?? (json ? codes.join(', ') : text.split('\n', 1)[0]!)
   // It reaches a terminal: no control character of the app's does.
+  // @syntactic-regex: wire-grammar Unicode General_Category Cc and White_Space — folded to one space
   return said.replace(/[\s\p{Cc}]+/gu, ' ').trim() || null
 }
 
