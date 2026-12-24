@@ -5,7 +5,7 @@
 //
 //   <DevRowBadge kind="finding" findingId={f.id} />                       // overlay verdict tag on a finding row
 //   <DevRowBadge kind="exchange" method="GET" origin={o} pathAndQuery={p} /> // expected-target marker on an exchange
-//   <DevOverlaySummary onWhy={…} />  // label, compare bundle, reached / missed targets, finding verdicts
+//   <DevOverlaySummary onWhy={…} />  // label, compare bundle, vulnerability funnels, targets, finding verdicts
 //   <DevFindingOverlay findingId workerIds />  // finding inspector: verdict + finding -> session deep links
 //   <DevExchangeJoins exchangeId workerId />   // exchange inspector: exchange -> round -> tool call -> session + diff
 import { useState } from 'react'
@@ -97,6 +97,7 @@ export function DevOverlaySummary({ onWhy }: { onWhy: (opId: string) => void }) 
   const { detail } = useRun()
   const model = useRunModel()
   const links = useLinks()
+  const openSession = useOpenSession()
   const overlay = useInspectOverlay(detail.run.id)
   if (overlay.kind === 'off' || overlay.kind === 'pending') return null
   if (overlay.kind === 'none') {
@@ -146,7 +147,9 @@ export function DevOverlaySummary({ onWhy }: { onWhy: (opId: string) => void }) 
             wrap
           />
         )}
-        {a.expectedTargets.length > 0 && <DevOverlayTargets runId={detail.run.id} onWhy={onWhy} />}
+        {(a.expectedTargets.length > 0 || a.expectedVulnerabilities > 0) && (
+          <DevOverlayTargets runId={detail.run.id} onWhy={onWhy} onSession={openSession} />
+        )}
         {labelled.map(([id, l]) => {
           const f = model.findingById.get(id)
           return (

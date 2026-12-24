@@ -26,14 +26,24 @@ import type {
   JsonColumn,
   Lookup,
   OverlayCoverage,
+  OverlayExpectations,
+  RouteEvidence,
   RunListing,
   RunSummary,
   RunWorker,
+  SessionTurn,
+  TargetCoverage,
   TimelineEvent,
   TimelineFilter,
   WhyFilter,
   WorkerOverlayCoverage,
 } from './types.ts'
+import {
+  confirmingFindings,
+  readSourceMentions,
+  vulnerabilityCoverage,
+  workerStage,
+} from './vuln-coverage.ts'
 
 /** Host path of a data dir's run DB. */
 export const runDbPath = (dataDir: string): string => join(dataDir, 'kovo.sqlite')
@@ -261,29 +271,39 @@ function readCurrentFindings(db: DatabaseSync, run: Row): FindingCitations[] {
   })
 }
 
-/** Count each finding, by its overlay label, for every worker that recorded its cited evidence or exchanges. */
-function countWorkerFindings(
+/** Finding id -> every worker that recorded its cited evidence or exchanges. */
+function findingOwnersOf(
   db: DatabaseSync,
   runId: string,
   findings: readonly FindingCitations[],
   exchangeOwners: ReadonlyMap<string, string>,
-  verdicts: ReadonlyMap<string, FindingVerdict>,
-): Map<string, WorkerOverlayCoverage['findings']> {
+): Map<string, ReadonlySet<string>> {
   const evidence = hasTable(db, 'evidence')
     ? (db.prepare('SELECT id, assignment_id FROM evidence WHERE run_id = ?').all(runId) as Row[])
     : []
   const evidenceOwners = new Map(
     evidence.map(e => [text(e.id), ownerWorkerOf(text(e.assignment_id))]),
   )
+  return new Map(
+    findings.map(f => {
+      const owners = [
+        ...f.evidenceIds.map(id => evidenceOwners.get(id)),
+        ...f.exchangeIds.map(id => exchangeOwners.get(id)),
+      ]
+      return [f.id, new Set(owners.filter(o => o !== undefined))]
+    }),
+  )
+}
+
+/** Count each finding, by its overlay label, for every worker that contributed to it. */
+function countWorkerFindings(
+  findingOwners: ReadonlyMap<string, ReadonlySet<string>>,
+  verdicts: ReadonlyMap<string, FindingVerdict>,
+): Map<string, WorkerOverlayCoverage['findings']> {
   const out = new Map<string, WorkerOverlayCoverage['findings']>()
-  for (const f of findings) {
-    const owners = new Set([
-      ...f.evidenceIds.map(id => evidenceOwners.get(id)),
-      ...f.exchangeIds.map(id => exchangeOwners.get(id)),
-    ])
-    const verdict = verdicts.get(f.id)
+  for (const [findingId, owners] of findingOwners) {
+    const verdict = verdicts.get(findingId)
     for (const owner of owners) {
-      if (owner === undefined) continue
       const n = out.get(owner) ?? NO_FINDINGS
       out.set(owner, {
         truePositive: n.truePositive + Number(verdict === 'true_positive'),
@@ -297,49 +317,77 @@ function countWorkerFindings(
 }
 const NO_FINDINGS = { truePositive: 0, falsePositive: 0, needsReview: 0, unlabeled: 0 } as const
 
-/** Match every overlay target against ALL exchanges, leads and rejected snapshots of the run, in total and per worker. */
+/** Accumulates the rows on any of `routes`; each row counts once however many of them it matches. */
+const routeMatcher = (routes: readonly ExpectedTarget[]) => ({
+  routes,
+  hits: 0,
+  workerHits: new Map<string, number>(),
+  statuses: new Set<number>(),
+  personas: new Set<string | null>(),
+  samples: new Map<string, string>(),
+  /** Matching exchanges that a current finding cites. */
+  citedExchangeIds: new Set<string>(),
+  leadIds: [] as string[],
+  operations: [] as { opId: string; count: number }[],
+})
+type RouteMatcher = ReturnType<typeof routeMatcher>
+
+const evidenceOf = (m: RouteMatcher): RouteEvidence => ({
+  hits: m.hits,
+  statuses: [...m.statuses].sort((a, b) => a - b),
+  personas: [...m.personas],
+  sampleExchangeIds: [...m.samples.values()],
+  leadIds: m.leadIds,
+  rejects: { count: m.operations.reduce((n, op) => n + op.count, 0), operations: m.operations },
+})
+
+/**
+ * Match every overlay target and expected vulnerability against ALL exchanges, leads and rejected snapshots of the run,
+ * in total and per worker. `turnsOf` reads one worker session, only when a vulnerability names source anchors.
+ */
 export function readOverlayCoverage(
   db: DatabaseSync,
   runId: string,
-  targets: readonly ExpectedTarget[],
-  verdicts: ReadonlyMap<string, FindingVerdict>,
+  expected: OverlayExpectations,
+  turnsOf: (sessionId: string) => readonly SessionTurn[],
 ): OverlayCoverage {
   const run = db.prepare('SELECT * FROM runs WHERE id = ?').get(runId) as Row | undefined
   if (run === undefined) return { kind: 'not_found', id: runId }
+  const { verdicts } = expected
   const findings = readCurrentFindings(db, run)
   const cited = new Set(findings.flatMap(f => f.exchangeIds))
   const exchangeOwners = new Map<string, string>()
-  const found = targets.map(target => ({
-    target,
-    hits: 0,
-    workerHits: new Map<string, number>(),
-    statuses: new Set<number>(),
-    personas: new Set<string | null>(),
-    samples: new Map<string, string>(),
-    leadIds: [] as string[],
-    operations: [] as { opId: string; count: number }[],
+  const targets = expected.targets.map(target => ({ target, m: routeMatcher([target]) }))
+  // One matcher per vulnerability, never per distinct route: two vulnerabilities on one route both count its rows.
+  const vulns = expected.vulnerabilities.map(vulnerability => ({
+    vulnerability,
+    m: routeMatcher(vulnerability.routes),
+    routes: vulnerability.routes.map(target => ({ target, m: routeMatcher([target]) })),
   }))
+  const matchers = [...targets, ...vulns, ...vulns.flatMap(v => v.routes)].map(x => x.m)
   const exchanges = db
     .prepare(`SELECT id, assignment_id, method, origin, path_and_query, persona_handle, status
     FROM broker_exchanges WHERE run_id = ? ORDER BY created_at, id`)
     .iterate(runId) as Iterable<Row>
   for (const r of exchanges) {
+    const id = text(r.id)
     const exchange = {
       method: text(r.method),
       origin: text(r.origin),
       pathAndQuery: text(r.path_and_query),
     }
     const owner = ownerWorkerOf(text(r.assignment_id))
-    if (cited.has(text(r.id))) exchangeOwners.set(text(r.id), owner)
-    for (const f of found) {
-      if (!targetMatchesExchange(f.target, exchange)) continue
+    if (cited.has(id)) exchangeOwners.set(id, owner)
+    for (const m of matchers) {
+      if (!m.routes.some(t => targetMatchesExchange(t, exchange))) continue
       const [status, persona] = [int(r.status), nullableText(r.persona_handle)]
       const variant = JSON.stringify([status, persona])
-      f.hits++
-      f.workerHits.set(owner, (f.workerHits.get(owner) ?? 0) + 1)
-      f.statuses.add(status)
-      f.personas.add(persona)
-      if (!f.samples.has(variant)) f.samples.set(variant, text(r.id))
+      m.hits++
+      m.workerHits.set(owner, (m.workerHits.get(owner) ?? 0) + 1)
+      m.statuses.add(status)
+      m.personas.add(persona)
+      if (!m.samples.has(variant)) m.samples.set(variant, id)
+      if (cited.has(id)) m.citedExchangeIds.add(id)
     }
   }
   if (hasTable(db, 'verification_leads')) {
@@ -348,12 +396,12 @@ export function readOverlayCoverage(
         'SELECT id, origin, operation_key FROM verification_leads WHERE run_id = ? ORDER BY created_at, id',
       )
       .all(runId) as Row[]
-    for (const l of leads)
-      for (const f of found) {
-        const { origin } = f.target
-        if (origin !== null && originOf(origin) !== originOf(text(l.origin))) continue
-        if (operationOnTarget(f.target, text(l.operation_key))) f.leadIds.push(text(l.id))
-      }
+    for (const l of leads) {
+      const onRoute = (t: ExpectedTarget): boolean =>
+        (t.origin === null || originOf(t.origin) === originOf(text(l.origin))) &&
+        operationOnTarget(t, text(l.operation_key))
+      for (const m of matchers) if (m.routes.some(onRoute)) m.leadIds.push(text(l.id))
+    }
   }
   let unattributedRejects = 0
   if (hasTable(db, 'kernel_input_snapshots')) {
@@ -365,37 +413,60 @@ export function readOverlayCoverage(
       const [opId, count] = [text(r.op_id), int(r.n)]
       if (splitLeadOperationKey(opId).method === '') unattributedRejects += count
       else
-        for (const f of found)
-          if (operationOnTarget(f.target, opId)) f.operations.push({ opId, count })
+        for (const m of matchers)
+          if (m.routes.some(t => operationOnTarget(t, opId))) m.operations.push({ opId, count })
     }
   }
-  const workerFindings = countWorkerFindings(db, runId, findings, exchangeOwners, verdicts)
+  const findingOwners = findingOwnersOf(db, runId, findings, exchangeOwners)
+  const workerFindings = countWorkerFindings(findingOwners, verdicts)
+  const workers = readRunWorkers(db, runId).map(w => ({
+    workerId: ownerWorkerOf(w.workerId),
+    sessionId: w.sessionId,
+  }))
+  const targetCoverage = (t: (typeof targets)[number]): TargetCoverage => ({
+    target: t.target,
+    ...evidenceOf(t.m),
+  })
+  const sourceReads = readSourceMentions(expected.vulnerabilities, workers, turnsOf)
+  const confirmations = confirmingFindings(
+    vulns.map(v => ({
+      matchedFindingIds: v.vulnerability.matchedFindingIds,
+      citedExchangeIds: v.m.citedExchangeIds,
+    })),
+    findings,
+    verdicts,
+  )
+  const vulnerabilities = vulns.map((v, i) =>
+    vulnerabilityCoverage({
+      vulnerability: v.vulnerability,
+      evidence: evidenceOf(v.m),
+      routes: v.routes.map(targetCoverage),
+      ...confirmations[i]!,
+      sourceReads: sourceReads[i]!,
+    }),
+  )
   const workerIds = new Set([
-    ...readRunWorkers(db, runId).map(w => ownerWorkerOf(w.workerId)),
-    ...found.flatMap(f => [...f.workerHits.keys()]),
+    ...workers.map(w => w.workerId),
+    ...targets.flatMap(t => [...t.m.workerHits.keys()]),
+    ...vulns.flatMap(v => [...v.m.workerHits.keys()]),
     ...workerFindings.keys(),
   ])
   const workerCoverage = (id: string): WorkerOverlayCoverage => ({
-    reachedTargets: found.flatMap((f, targetIndex) => {
-      const hits = f.workerHits.get(id)
-      return hits === undefined ? [] : [{ targetIndex, target: f.target, hits }]
+    reachedTargets: targets.flatMap(({ target, m }, targetIndex) => {
+      const hits = m.workerHits.get(id)
+      return hits === undefined ? [] : [{ targetIndex, target, hits }]
+    }),
+    vulnerabilities: vulnerabilities.flatMap((v, vulnerabilityIndex) => {
+      const hits = vulns[vulnerabilityIndex]!.m.workerHits.get(id) ?? 0
+      const stage = workerStage(id, v, hits, findingOwners)
+      return stage === null ? [] : [{ vulnerabilityIndex, id: v.vulnerability.id, stage, hits }]
     }),
     findings: workerFindings.get(id) ?? NO_FINDINGS,
   })
   return {
     kind: 'coverage',
-    targets: found.map(f => ({
-      target: f.target,
-      hits: f.hits,
-      statuses: [...f.statuses].sort((a, b) => a - b),
-      personas: [...f.personas],
-      sampleExchangeIds: [...f.samples.values()],
-      leadIds: f.leadIds,
-      rejects: {
-        count: f.operations.reduce((n, op) => n + op.count, 0),
-        operations: f.operations,
-      },
-    })),
+    targets: targets.map(targetCoverage),
+    vulnerabilities,
     unattributedRejects,
     workers: Object.fromEntries([...workerIds].map(id => [id, workerCoverage(id)])),
   }

@@ -6,13 +6,19 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { loadInspectOverlay, type InspectOverlay } from '../scripts/lib/inspect-overlay.ts'
 import { resolveInspectScratch, startInspectServer } from '../scripts/lib/inspect-serve.ts'
 import { Store } from '../src/server/store.ts'
-import { primaryWorkerOf, targetMatchesExchange } from '../src/shared/inspect-view.ts'
+import {
+  primaryWorkerOf,
+  sourceAnchorBasename,
+  targetMatchesExchange,
+  textNamesFile,
+} from '../src/shared/inspect-view.ts'
 import {
   dataDirEntries,
   seedInspectDataDir,
@@ -135,6 +141,7 @@ test('overlay-coverage matches every exchange, lead and rejected snapshot of the
   assert.equal(res.status, 200)
   const { result } = await res.json()
   assert.equal(result.kind, 'coverage')
+  assert.deepEqual(result.vulnerabilities, [], 'a route-only overlay expects no vulnerability')
   assert.equal(result.unattributedRejects, 1, 'the snapshot without an op_id is reported, not lost')
   const [reads, query, deletes, otherOrigin, graphql, missed] = result.targets
   assert.deepEqual(reads, {
@@ -258,6 +265,7 @@ test('overlay-coverage attributes targets and labelled findings to each worker, 
     // The 4 hits are older than 620 newer exchanges.
     [f.workerId]: {
       reachedTargets: [{ targetIndex: 0, target: reads, hits: 4 }],
+      vulnerabilities: [],
       findings: { truePositive: 1, falsePositive: 0, needsReview: 0, unlabeled: 1 },
     },
     [second]: {
@@ -265,11 +273,164 @@ test('overlay-coverage attributes targets and labelled findings to each worker, 
         { targetIndex: 0, target: reads, hits: 2 },
         { targetIndex: 2, target: { ...boards, origin: null, note: null }, hits: 1 },
       ],
+      vulnerabilities: [],
       findings: { truePositive: 1, falsePositive: 1, needsReview: 1, unlabeled: 0 },
     },
   })
   assert.equal(result.targets[0].hits, 6, 'worker hits add up to the run total')
   assert.deepEqual(sqliteDigests(f.dataDir), digests, 'SQLite SHA-256 unchanged, no -wal / -shm')
+})
+
+/** One session turn: a multi-line `bash` call and its result. */
+function seedSession(f: Seeded, command: string, result: string): void {
+  mkdirSync(join(f.dataDir, 'agent-sessions'), { recursive: true })
+  const db = new DatabaseSync(join(f.dataDir, 'agent-sessions', `${f.sessionId}.sqlite`))
+  db.exec('CREATE TABLE entries (id TEXT PRIMARY KEY, commit_seq INTEGER, record TEXT)')
+  const model = [
+    {
+      role: 'assistant',
+      content: [{ type: 'toolCall', id: 'call-1', name: 'bash', arguments: { command } }],
+    },
+    { role: 'toolResult', toolCallId: 'call-1', content: [{ type: 'text', text: result }] },
+  ]
+  db.prepare('INSERT INTO entries VALUES (?, 1, ?)').run('e1', JSON.stringify({ model }))
+  db.close()
+}
+
+test('expected vulnerabilities: every stage, and full independent coverage of a shared route', async t => {
+  const f = seed(t)
+  const second = seedWorkerFindings(f)
+  seedSession(f, 'cd src\nnotes.ts', 'opened tags.ts and footnotes.ts')
+  const session = join(f.dataDir, 'agent-sessions')
+  const digests = [sqliteDigests(f.dataDir), sqliteDigests(session)]
+  const reads = { method: 'GET', pathAndQuery: '/api/notes/:id', origin: ORIGIN }
+  const readN1 = { method: 'GET', pathAndQuery: '/api/notes/n1' }
+  const deletes = { method: 'DELETE', pathAndQuery: '/api/notes/:id' }
+  const boards = { method: 'PUT', pathAndQuery: '/api/boards/:id' }
+  const never = { method: 'PATCH', pathAndQuery: '/api/never' }
+  const vuln = (id: string, routes: unknown[], extra: object = {}) => ({
+    id,
+    title: `Title ${id}`,
+    routes,
+    ...extra,
+  })
+  const path = join(f.dir, 'vulns.json')
+  writeFileSync(
+    path,
+    JSON.stringify({
+      schemaVersion: 1,
+      expectedVulnerabilities: [
+        vuln('by-id', [reads, readN1], { severity: 'high', matchedFindingIds: ['f-tp-shared'] }),
+        vuln('same-route', [reads], { sourceAnchors: ['src/notes.ts:42'] }),
+        vuln('by-label', [boards], { matchedFindingIds: ['f-old-goal'] }),
+        vuln('rejected', [deletes, readN1]),
+        vuln('source', [never], { sourceAnchors: ['src/lib/tags.ts#L3', 'src/unread.ts'] }),
+        vuln('missed', [never], { sourceAnchors: ['lib/notes.tsx'] }),
+        vuln('labelled-fp', [never], { matchedFindingIds: ['f-fp', 'f-superseded'] }),
+      ],
+      findingLabels: {
+        'f-tp-shared': { verdict: 'true_positive' },
+        'f-fp': { verdict: 'false_positive' },
+      },
+    }),
+  )
+  const url = await serve(t, f, loadInspectOverlay(path))
+  const read = async () =>
+    (await (await fetch(`${url}/api/inspect/runs/${f.runId}/overlay-coverage`)).json()).result
+  const result = await read()
+  assert.deepEqual(result.targets, [])
+  const vulns = Object.fromEntries(
+    result.vulnerabilities.map((v: { vulnerability: { id: string } }) => [v.vulnerability.id, v]),
+  )
+  assert.deepEqual(
+    result.vulnerabilities.map((v: { stage: string }) => v.stage),
+    ['confirmed', 'wire_hit', 'wire_hit', 'proof_rejected', 'source_read', 'missed', 'missed'],
+  )
+  // Same route: both count all 6 exchanges; the finding matched to `by-id` does not also confirm its neighbour.
+  assert.deepEqual([vulns['by-id'].hits, vulns['same-route'].hits], [6, 6])
+  assert.deepEqual(vulns['by-id'].statuses, [200, 403])
+  assert.deepEqual(vulns['by-id'].personas, ['alice', 'mallory', null])
+  assert.deepEqual(vulns['by-id'].sampleExchangeIds, ['ex-owner', 'ex-peer', 'ex-anon'])
+  assert.deepEqual(
+    vulns['by-id'].routes.map((r: { hits: number }) => r.hits),
+    [6, 2],
+    'a row on two routes counts once for the vulnerability',
+  )
+  assert.deepEqual(vulns['by-id'].confirmedFindingIds, ['f-tp-shared'])
+  assert.deepEqual(vulns['same-route'].confirmedFindingIds, [])
+  assert.deepEqual(vulns['by-label'].absentFindingIds, ['f-old-goal'], 'not a current finding')
+  assert.deepEqual(vulns['labelled-fp'].absentFindingIds, ['f-superseded'])
+  assert.deepEqual([vulns.rejected.rejects.count, vulns.rejected.leadIds], [3, [f.leadId]])
+  assert.equal(vulns.rejected.hits, 2, 'a rejected proof outranks its wire hits')
+  assert.deepEqual(vulns.source.sourceReads, [
+    { anchor: 'src/lib/tags.ts#L3', workerId: f.workerId, turn: 1, toolCallId: 'call-1' },
+  ])
+  assert.equal(vulns['same-route'].sourceReads.length, 1, 'read in a multi-line command')
+
+  const perWorker = (id: string) =>
+    result.workers[id].vulnerabilities.map((v: Record<string, unknown>) => [v.id, v.stage, v.hits])
+  assert.deepEqual(perWorker(f.workerId), [
+    ['by-id', 'confirmed', 4],
+    ['same-route', 'wire_hit', 4],
+    ['rejected', 'wire_hit', 2],
+    ['source', 'source_read', 0],
+  ])
+  assert.deepEqual(perWorker(second), [
+    ['by-id', 'confirmed', 2],
+    ['same-route', 'wire_hit', 2],
+    ['by-label', 'wire_hit', 1],
+  ])
+  assert.deepEqual([sqliteDigests(f.dataDir), sqliteDigests(session)], digests)
+})
+
+test('a true-positive label confirms every vulnerability on the route the finding cites', async t => {
+  const f = seed(t)
+  seedWorkerFindings(f)
+  const path = join(f.dir, 'labels-only.json')
+  const routes = [{ method: 'GET', pathAndQuery: '/api/notes/:id' }]
+  writeFileSync(
+    path,
+    JSON.stringify({
+      schemaVersion: 1,
+      expectedVulnerabilities: [
+        { id: 'a', title: 'a', routes },
+        { id: 'b', title: 'b', routes },
+        { id: 'c', title: 'c', routes: [{ method: 'PUT', pathAndQuery: '/api/boards/b1' }] },
+      ],
+      findingLabels: { 'f-tp-shared': { verdict: 'true_positive' } },
+    }),
+  )
+  const url = await serve(t, f, loadInspectOverlay(path))
+  const { result } = await (
+    await fetch(`${url}/api/inspect/runs/${f.runId}/overlay-coverage`)
+  ).json()
+  assert.deepEqual(
+    result.vulnerabilities.map((v: { stage: string }) => v.stage),
+    ['confirmed', 'confirmed', 'wire_hit'],
+  )
+})
+
+test('the overlay schema refuses malformed expected vulnerabilities', t => {
+  const f = seedInspectDataDir(t)
+  const path = join(f.dir, 'bad.json')
+  const load = (overlay: object) => {
+    writeFileSync(path, JSON.stringify({ schemaVersion: 1, ...overlay }))
+    return loadInspectOverlay(path)
+  }
+  const ok = { id: 'v', title: 't', routes: [{ method: 'GET', pathAndQuery: '/a' }] }
+  const loaded = load({ expectedVulnerabilities: [ok] })
+  assert.ok(loaded.kind === 'annotation')
+  assert.deepEqual(loaded.annotation.expectedTargets, [])
+  const refused: object[] = [
+    {},
+    { expectedVulnerabilities: [ok, ok] },
+    { expectedVulnerabilities: [{ ...ok, routes: [] }] },
+    { expectedVulnerabilities: [{ ...ok, severity: 'severe' }] },
+    { expectedVulnerabilities: [{ ...ok, sourceAnchors: ['src/'] }] },
+    { expectedVulnerabilities: [{ ...ok, stage: 'confirmed' }] },
+  ]
+  for (const overlay of refused)
+    assert.throws(() => load(overlay), /not an AnnotationOverlayV1/, JSON.stringify(overlay))
 })
 
 test('overlay-coverage answers { kind: none } without an overlay', async t => {
@@ -317,4 +478,10 @@ test('shared rules: primary worker, and :param / query / origin target matching'
   assert.equal(hit('/a?x=1', '/a?x=2'), false)
   assert.equal(hit('/a/1', '/a/:id'), false, 'only the target is a template')
   assert.equal(hit('/a', '/a', OTHER), false)
+  assert.equal(sourceAnchorBasename('app/[id]/route.ts:10-20'), 'route.ts')
+  assert.equal(sourceAnchorBasename('src/a.ts#L1'), 'a.ts')
+  for (const text of ['cat src/a.ts', 'see a.ts.', '"a.ts":1', 'xa.ts then a.ts'])
+    assert.equal(textNamesFile(text, 'a.ts'), true, text)
+  for (const text of ['ba.ts', 'a.tsx', 'a.ts.bak', 'x.a.ts', '-a.ts', ''])
+    assert.equal(textNamesFile(text, 'a.ts'), false, text)
 })

@@ -258,12 +258,13 @@ export interface InspectExpectedTarget {
 export interface InspectAnnotation {
   label: string | null
   expectedTargets: InspectExpectedTarget[]
+  /** How many vulnerabilities the overlay expects; `overlayCoverage` answers each one in full. */
+  expectedVulnerabilities: number
   findingLabels: Record<string, { verdict: InspectFindingVerdict; note: string | null }>
   compareBundlePath: string | null
 }
-/** One expected target matched by the server over the whole run DB (`TargetCoverage`). */
-export interface InspectTargetCoverage {
-  target: InspectExpectedTarget
+/** What the server matched over the whole run DB on one or more expected routes (`RouteEvidence`). */
+interface InspectRouteEvidence {
   hits: number
   statuses: number[]
   personas: (string | null)[]
@@ -271,9 +272,43 @@ export interface InspectTargetCoverage {
   leadIds: string[]
   rejects: { count: number; operations: { opId: string; count: number }[] }
 }
+export interface InspectTargetCoverage extends InspectRouteEvidence {
+  target: InspectExpectedTarget
+}
+export type InspectVulnerabilityStage =
+  | 'confirmed'
+  | 'proof_rejected'
+  | 'wire_hit'
+  | 'source_read'
+  | 'missed'
+/** One expected vulnerability and how far the run got on it (`VulnerabilityCoverage`). */
+export interface InspectVulnerabilityCoverage extends InspectRouteEvidence {
+  vulnerability: {
+    id: string
+    title: string
+    severity: 'critical' | 'high' | 'medium' | 'low' | 'info' | null
+    category: string | null
+    routes: InspectExpectedTarget[]
+    sourceAnchors: string[]
+    matchedFindingIds: string[]
+    note: string | null
+  }
+  stage: InspectVulnerabilityStage
+  routes: InspectTargetCoverage[]
+  confirmedFindingIds: string[]
+  absentFindingIds: string[]
+  sourceReads: { anchor: string; workerId: string; turn: number; toolCallId: string | null }[]
+}
+export interface InspectWorkerVulnerability {
+  vulnerabilityIndex: number
+  id: string
+  stage: Extract<InspectVulnerabilityStage, 'confirmed' | 'wire_hit' | 'source_read'>
+  hits: number
+}
 /** What one worker (sub-workers included) reached and which labelled findings it contributed to. */
 export interface InspectWorkerOverlay {
   reachedTargets: { targetIndex: number; target: InspectExpectedTarget; hits: number }[]
+  vulnerabilities: InspectWorkerVulnerability[]
   findings: {
     truePositive: number
     falsePositive: number
@@ -287,6 +322,7 @@ export type InspectOverlayCoverage =
   | {
       kind: 'coverage'
       targets: InspectTargetCoverage[]
+      vulnerabilities: InspectVulnerabilityCoverage[]
       unattributedRejects: number
       /** Keyed by assignment id: the id of a worker node of the workflow graph. */
       workers: Record<string, InspectWorkerOverlay>
@@ -325,10 +361,17 @@ function overlayOf(raw: unknown): InspectOverlayState {
   if (!isObject(raw) || raw.kind !== 'annotation' || typeof raw.path !== 'string' || !isObject(a))
     return { kind: 'invalid', detail: 'envelope overlay is not an InspectOverlay' }
   const targets = Array.isArray(a.expectedTargets) ? a.expectedTargets.map(targetOf) : null
+  const vulns = a.expectedVulnerabilities === undefined ? [] : a.expectedVulnerabilities
   const labels = a.findingLabels === undefined ? {} : a.findingLabels
   const label = optText(a.label)
   const bundle = optText(a.compareBundlePath)
-  if (a.schemaVersion !== 1 || !targets || targets.includes(null) || !isObject(labels))
+  if (
+    a.schemaVersion !== 1 ||
+    !targets ||
+    targets.includes(null) ||
+    !Array.isArray(vulns) ||
+    !isObject(labels)
+  )
     return { kind: 'invalid', detail: 'overlay annotation is not an AnnotationOverlayV1' }
   if (label === undefined || bundle === undefined)
     return { kind: 'invalid', detail: 'overlay label / compareBundlePath is not a string' }
@@ -346,7 +389,13 @@ function overlayOf(raw: unknown): InspectOverlayState {
   return {
     kind: 'annotation',
     path: raw.path,
-    annotation: { label, expectedTargets, findingLabels, compareBundlePath: bundle },
+    annotation: {
+      label,
+      expectedTargets,
+      expectedVulnerabilities: vulns.length,
+      findingLabels,
+      compareBundlePath: bundle,
+    },
   }
 }
 
