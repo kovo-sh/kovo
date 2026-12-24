@@ -372,6 +372,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         isRunning: id => p.isRunning(id),
         stopWorker: (id, reason) => p.stop(id, reason),
         activeChildren: () => p.busy,
+        activeModes: () => p.activeModes(),
         uncollectedReports: () => p.uncollected,
         waitForWorkers: (waitSec, idleSurface) => p.waitForWorkers(waitSec, idleSurface),
         provesRun: () => ({ ...ctx.provesRun }),

@@ -95,6 +95,7 @@ function parkedPool(deadline: number | null) {
   pool.launch({
     workerId: 'w1',
     area: 'area',
+    mode: 'prover',
     brief: 'verify',
     lead: UNANCHORED_LEAD,
   })

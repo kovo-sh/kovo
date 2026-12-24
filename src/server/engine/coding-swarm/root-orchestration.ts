@@ -3,7 +3,7 @@
  * ONE `SwarmBoard`, consumed by the Root session of the worker loop (`worker-loop.ts` via `root-session.ts`, W1-S4).
  * Host-owned facts only; the Root (an LLM) owns every decision about what to spawn, message, or finish.
  *
- *   - `spawn_worker({ area, brief, lead?, attempt? })` (optional: the Root spawns only on its own judgment): a full
+ *   - `spawn_worker({ area, brief, mode?, lead?, attempt? })` (optional: the Root spawns only on its own judgment): a full
  *     Script API worker on a canonical path-prefix area (`root-spawn-focus.ts`); running workers' areas may overlap.
  *     When no sub-worker slot is free (`max_children === 0` included: the tool stays in the run-constant schema) or a
  *     pass@k attempt group has no free slot, the call is refused with ONE raw `[host facts]` line, never an error.
@@ -107,6 +107,7 @@ import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import { renderTopThrash } from './root-route-probe-coverage.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
 import { forkBranchFactor } from './worker-prefix-fork.ts'
+import type { WorkerMode, WorkerModeCounts } from './worker-mode.ts'
 
 // ---- Root orchestration port ----
 
@@ -115,6 +116,7 @@ export interface RootWorkerSpec {
   readonly workerId: string
   /** Canonical area (scopes the board leads and lifecycle it reads). */
   readonly area: string
+  readonly mode: WorkerMode
   readonly brief: string
   /** The exact operation of the board lead it follows (`UNANCHORED_LEAD`: none named). */
   readonly lead: LeadAnchor
@@ -129,6 +131,8 @@ export interface RootOrchestrationHost {
   stopWorker(workerId: string, reason: string): RootStopWorkerOutcome
   /** Running + queued sub-workers. */
   activeChildren(): number
+  /** The same running sub-workers, by mode. */
+  activeModes(): WorkerModeCounts
   /** Settled sub-worker reports `waitForWorkers` has not delivered to the Root yet. */
   uncollectedReports(): number
   /**
@@ -401,6 +405,7 @@ export class RootOrchestrator {
     const elapsedSec = o.host.elapsedSec()
     const notice = renderNarrationOnlyNotice({
       activeWorkers: active,
+      activeModes: o.host.activeModes(),
       idleSlots: Math.max(0, this.liveMaxChildren().maxChildren - active),
       spendUsd: o.host.spendUsd(),
       budgetUsd: o.cfg.budgetUsd,
@@ -418,6 +423,7 @@ export class RootOrchestrator {
       spendUsd: host.spendUsd(),
       secondsLeft: this.secondsLeft(),
       activeChildren: host.activeChildren(),
+      activeModes: host.activeModes(),
       maxChildren: this.liveMaxChildren().maxChildren,
       uncollectedReports: host.uncollectedReports(),
       provesRun: host.provesRun(),
@@ -487,13 +493,15 @@ export class RootOrchestrator {
         focus.lead === null
           ? UNANCHORED_LEAD
           : { route: focus.lead.route, oracle: focus.lead.oracle }
-      host.launch({ workerId, area, brief: focusedWorkerBrief(focus, lease, brief), lead })
+      const { mode } = focus
+      host.launch({ workerId, area, mode, brief: focusedWorkerBrief(focus, lease, brief), lead })
     } catch (err) {
       board.releaseAttempt(workerId)
       board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: 'launch_failed' })
       throw err
     }
     host.counter('root.spawn')
+    host.counter(`root.spawn.${focus.mode}`)
     // A spawn past the opening wave is a realized-burn widening (Harness Law #2): counted so live width is attributable.
     if (active >= this.topologyResolved.maxChildren) host.counter('root.spawn.burn_widened')
     const forkRoom =
@@ -505,7 +513,7 @@ export class RootOrchestrator {
     if (focus.packet !== null) host.counter('root.spawn.anchor_packet_attached')
     return (
       `spawned ${workerId} area='${area}'${spawnFocusFacts(focus, lease)}; ` +
-      `active_children=${active + 1} max_children=${live.maxChildren}${forkRoom}`
+      `mode=${focus.mode} active_children=${active + 1} max_children=${live.maxChildren}${forkRoom}`
     )
   }
 

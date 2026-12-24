@@ -144,6 +144,7 @@ test(
       pool.launch({
         workerId: 'w1',
         area: 'area',
+        mode: 'prover',
         brief: 'verify',
         lead: UNANCHORED_LEAD,
       })
@@ -313,6 +314,7 @@ test(
       pool.launch({
         workerId: 'w1',
         area: 'items',
+        mode: 'prover',
         brief: 'brief',
         lead: UNANCHORED_LEAD,
       })

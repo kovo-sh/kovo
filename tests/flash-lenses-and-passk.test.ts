@@ -41,6 +41,7 @@ function harness() {
     isRunning: id => launched.some(s => s.workerId === id),
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
+    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
@@ -142,7 +143,7 @@ describe('pass@k attempt slots', () => {
     )
     assert.equal(counters.filter(c => c === 'root.spawn.refused_attempt').length, 2)
     assert.match(await spawn({ area: 'src/api', attempt: { group: 'g2', k: 2 } }), /g2#1\/2/)
-    assert.ok(launched[2]!.brief.startsWith('[attempt g1 slot 1/3] 3 independent attempts'))
+    assert.ok(launched[2]!.brief.includes('\n[attempt g1 slot 1/3] 3 independent attempts'))
     assert.ok(
       Object.keys((SPAWN_WORKER_PI_TOOL.parameters as { properties: object }).properties).includes(
         'attempt',

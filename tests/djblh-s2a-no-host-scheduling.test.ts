@@ -5,7 +5,8 @@
  *   (a) Turn 0 delivers raw host facts inline (personas + planted counts, observed routes, white-box structure) and the
  *       Root owns the full read / explore / prove loop: no Turn-0 blind fan-out imperative, no class-balance cue, no
  *       audit-vs-verify lane split in its brief, static head or opening tail;
- *   (b) `spawn_worker` offers no lens and no mode: a bare `{ area, brief }` spawn launches a full Script API worker;
+ *   (b) `spawn_worker` offers no lens; its optional `mode` (C3-M5 sign-off) only frames the brief: a bare
+ *       `{ area, brief }` spawn launches a full Script API worker;
  *   (c) every kernel-settled unconfirmed prove appends one `outcome: 'rejected'` raw fact line beside the
  *       `outcome: 'confirmed'` rows of `/kovo-shared/confirmed-findings.jsonl`;
  *   (d) an agent's own explore round admits each auto-matrix proof through its live stop facts (`{ kind: 'gated' }`:
@@ -50,6 +51,7 @@ import {
   runMinimalCodingWorker,
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { renderWorkerModeLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 
@@ -150,6 +152,7 @@ function orchestrator() {
     isRunning: id => launched.some(s => s.workerId === id),
     stopWorker: () => 'not_running',
     activeChildren: () => launched.length,
+    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
@@ -195,12 +198,18 @@ function orchestrator() {
 }
 
 describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
-  it('the schema offers neither a lens nor a mode', () => {
+  it('the schema offers no lens; the optional mode is the C3-M5 finder / prover framing', () => {
     const params = SPAWN_WORKER_PI_TOOL.parameters as {
       properties: Record<string, unknown>
       required: string[]
     }
-    assert.deepEqual(Object.keys(params.properties).sort(), ['area', 'attempt', 'brief', 'lead'])
+    assert.deepEqual(Object.keys(params.properties).sort(), [
+      'area',
+      'attempt',
+      'brief',
+      'lead',
+      'mode',
+    ])
     assert.deepEqual(params.required, ['area', 'brief'])
     const text = JSON.stringify(SPAWN_WORKER_PI_TOOL)
     for (const token of ['lens', 'audit', 'mode=', 'cross_tenant', 'browser_client'])
@@ -220,7 +229,7 @@ describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
     assert.match(out.kind === 'output' ? out.text : '', /^spawned w1 area='src\/api'; /)
     assert.deepEqual(
       launched.map(s => [s.workerId, s.area, s.brief]),
-      [['w1', 'src/api', 'check owners']],
+      [['w1', 'src/api', `${renderWorkerModeLine('finder')}\ncheck owners`]],
     )
     board.dispose()
   })

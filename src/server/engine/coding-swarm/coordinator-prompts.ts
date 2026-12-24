@@ -23,6 +23,7 @@
 import { assertNever, type TargetMode } from './seam-contracts.ts'
 import { OPENAPI_ROUTES_DOC } from './shared-plane-readme.ts'
 import { STRUCTURAL_INDEX_DOC } from '../../discovery/stage1-structural-index.ts'
+import type { WorkerModeCounts } from './worker-mode.ts'
 
 function targetModeLine(mode: TargetMode): string {
   switch (mode.kind) {
@@ -114,8 +115,10 @@ export function renderRootBrief(f: RootBriefFacts): string {
     planePointersLine(f.targetMode),
     `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
       'any time).',
-    'Worker briefs: one focused hypothesis each, short and provable: read the handler, probe the live wire with its ' +
-      'exact HTTP verb and prove the differential with a kovo.prove script (plain `kovo-run`, no flag).',
+    'Default split (yours to change; same tools): finders sweep disjoint areas and post kovo-board leads; as ' +
+      'wait_for_workers or a board update shows a lead, a prover spawned with lead: N opens on it and its source lines.',
+    'Worker briefs: a finder gets an area; a prover gets one focused hypothesis (handler, exact HTTP verb) to ' +
+      'settle with a kovo.prove script (plain `kovo-run`, no flag).',
     ...focusReportLines(f.focusReport),
     ...focusEndpointLines(f.focusEndpoints),
   ].join('\n')
@@ -154,6 +157,8 @@ export function renderWorkerFocusLines(f: WorkerFocusFacts): string[] {
 export interface NarrationOnlyFacts {
   /** Running sub-workers. */
   readonly activeWorkers: number
+  /** The running sub-workers by mode. */
+  readonly activeModes: WorkerModeCounts
   readonly idleSlots: number
   readonly spendUsd: number
   readonly budgetUsd: number
@@ -176,7 +181,8 @@ export function coordinatorWindowSec(
 export function renderNarrationOnlyNotice(f: NarrationOnlyFacts): string {
   const window = f.windowSec === null ? 'none' : `${f.windowSec}s`
   return (
-    `[host notice] No tool called (narration only). active_workers=${f.activeWorkers} idle_slots=${f.idleSlots} ` +
+    `[host notice] No tool called (narration only). active_workers=${f.activeWorkers} ` +
+    `active_finders=${f.activeModes.finder} active_provers=${f.activeModes.prover} idle_slots=${f.idleSlots} ` +
     `spend=$${f.spendUsd.toFixed(2)}/$${f.budgetUsd.toFixed(2)} elapsed=${Math.round(f.elapsedSec)}s/${window}.`
   )
 }

@@ -226,6 +226,7 @@ const ZERO: RootFooterFacts = {
   spendUsd: 0,
   secondsLeft: 300,
   activeChildren: 0,
+  activeModes: { finder: 0, prover: 0 },
   maxChildren: 3,
   uncollectedReports: 0,
   provesRun: { authz: 0, nonAuthz: 0 },
@@ -365,7 +366,8 @@ describe('Root and worker doctrine', () => {
     assert.equal(
       SESSION_OPENING_TAIL.root,
       'If your orientation card lists multiple disjoint areas and idle_worker_slots > 0, make THIS turn several ' +
-        'spawn_worker calls (one disjoint area each) with no bash read first.',
+        'spawn_worker calls (one disjoint area each, mode finder) with no bash read first; then spawn a prover per ' +
+        'kovo-board lead worth proving.',
     )
   })
 })

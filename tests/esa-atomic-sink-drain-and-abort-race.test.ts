@@ -440,6 +440,7 @@ async function poolHarness(t: TestContext, openWorkspace: MinimalSwarmRuntime['o
     pool.launch({
       workerId: 'w1',
       area: 'area',
+      mode: 'prover',
       brief: 'verify',
       lead: UNANCHORED_LEAD,
     })

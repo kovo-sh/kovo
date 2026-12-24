@@ -540,6 +540,7 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     spendUsd: 0,
     secondsLeft: null,
     activeChildren: 0,
+    activeModes: { finder: 0, prover: 0 },
     maxChildren: 2,
     uncollectedReports: 0,
     provesRun: { authz: 3, nonAuthz: 0 },

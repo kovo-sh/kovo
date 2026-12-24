@@ -32,6 +32,7 @@ function rootOver(ledger: SwarmRouteLedger) {
     isRunning: () => false,
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
+    activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
     waitForWorkers: async (_waitSec, idleSurface) => {
       const surface = idleSurface()
