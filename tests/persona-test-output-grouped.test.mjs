@@ -86,8 +86,13 @@ const unsure = { outcome: 'inconclusive' }
 const rejected = { outcome: 'rejected', status: null }
 const count = (text, part) => text.split(part).length - 1
 const testAll = `kovo persona test ada alice bob --project ${PROJECT}`
+/** The two ways to name a better request for the accounts of `again`. */
+const otherRequest = again => [
+  `${again} --verify-path '/<path>' --json`,
+  `${again} --verify 'POST /<path>' --verify-body '{}' --verify-read-only --json`,
+]
 
-test('three accounts with one inconclusive outcome are one group with one remediation', async t => {
+test('three accounts with one inconclusive outcome are one group that names its commands once', async t => {
   const people = HANDLES.map(handle => row(handle))
   const { code, stdout, env } = await personaTest(t, people, all(unsure))
   assert.equal(code, 7)
@@ -95,8 +100,10 @@ test('three accounts with one inconclusive outcome are one group with one remedi
     env.data.message,
     /^0 of 3 personas sign in\. ada, alice, bob reached http:\/\/app-a-web:3000\/ \(HTTP 200\), but/,
   )
-  assert.equal(env.remediation.length, 1)
-  assert.ok(env.remediation[0].message.includes(`${testAll} --verify-path /<path>`), stdout)
+  assert.deepEqual(
+    env.remediation.map(r => r.command),
+    [...otherRequest(testAll), null],
+  )
   assert.equal(count(stdout, 'looks the same signed out'), 1)
   assert.equal(count(stdout, 'Retry with a page only signed-in users can open'), 1)
   assert.deepEqual(
@@ -147,13 +154,14 @@ test('different outcomes are separate groups, each with its own accounts and com
   )
   assert.deepEqual(
     env.remediation.map(r => r.command),
-    [null, ...['alice', 'carl'].map(h => `kovo persona remove ${h} --project ${PROJECT} --json`)],
+    [
+      ...otherRequest(`kovo persona test ada bob --project ${PROJECT}`),
+      null,
+      ...['alice', 'carl'].map(h => `kovo persona remove ${h} --project ${PROJECT} --json`),
+    ],
   )
-  assert.match(
-    env.remediation[0].message,
-    /^ada, bob: Retry .* kovo persona test ada bob --project/,
-  )
-  assert.match(env.remediation[1].message, /^alice, carl: Remove the persona/)
+  assert.match(env.remediation[0].message, /^ada, bob: Retry /)
+  assert.match(env.remediation[3].message, /^alice, carl: Remove the persona/)
 })
 
 test('one group whose fix is a command gets that command for every account', async t => {
@@ -197,7 +205,7 @@ test('the terminal says a group in a few lines', async t => {
   )
   assert.deepEqual([code, stdout], [7, ''])
   const lines = stderr.trimEnd().split('\n')
-  assert.equal(lines.length, 3, stderr)
+  assert.equal(lines.length, 5, stderr)
   assert.match(lines[1], /^ada, alice, bob reached/)
   assert.ok(lines[2].includes(testAll))
 })

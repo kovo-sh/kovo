@@ -386,7 +386,9 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
       const preferredOrigin = typeof cfg?.verifyOrigin === 'string' && persona.originAllowlist.includes(cfg.verifyOrigin)
         ? cfg.verifyOrigin
         : undefined
-      const preferredPath = typeof cfg?.verifyPath === 'string' && cfg.verifyPath.startsWith('/') && !cfg.verifyPath.startsWith('//')
+      // A saved POST check replaces the path, so the server picks it.
+      const preferredPath = !persona.verifyRequest
+        && typeof cfg?.verifyPath === 'string' && cfg.verifyPath.startsWith('/') && !cfg.verifyPath.startsWith('//')
         ? cfg.verifyPath
         : undefined
       const res = await testPersonaAuthAction({

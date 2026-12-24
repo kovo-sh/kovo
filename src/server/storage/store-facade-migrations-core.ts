@@ -86,6 +86,7 @@ const CORE_SCHEMA_DDL = `
           privilege TEXT,
           entitlement TEXT,
           verify_path TEXT,
+          verify_request TEXT,
           sign_in_check TEXT,
           origin_allowlist TEXT NOT NULL,
           auth_kind TEXT NOT NULL,

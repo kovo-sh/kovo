@@ -213,7 +213,7 @@ test('a 403 after a finished sign-in is the page refusing the persona, never rem
   )
   assert.equal(env.data.check.outcome, 'page_refused')
   assert.doesNotMatch(JSON.stringify(env), /remove|rejected|verify credentials/i)
-  assert.match(env.remediation[0].message, /kovo persona test alice .*--verify-path \/<path>/)
+  assert.match(env.remediation[0].command, /^kovo persona test alice .*--verify-path '\/<path>'/)
 })
 
 test('a refusal of the credentials stays rejected, with the remove advice', async t => {
