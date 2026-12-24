@@ -17,7 +17,7 @@ import { cleanExactPath, collectPossiblyMintedEntityIds } from '../../v8-oracle-
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { extractWireLeafSet, MAX_WIRE_BODY_CHARS, MAX_WIRE_LEAVES } from '../wire-leaves.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
-import { asJson, repeatsJsonKey } from '../support/json-leaves.ts'
+import { asJson, readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import {
   hasOwnTenantTextBaselineDifferential,
   toTextExportView,
@@ -255,18 +255,11 @@ export function isReadOnlyDirectoryOrMetadataImpact(
   const isExplicitDirPath = Boolean(
     cleanPath && EXPLICIT_DIRECTORY_METADATA_PATH_RE.test(cleanPath),
   )
-  let parsed = termEx.step.json
-  if (
-    parsed === undefined &&
-    typeof termEx.step.body === 'string' &&
-    /^[\[{]/.test(termEx.step.body.trim())
-  ) {
-    try {
-      parsed = JSON.parse(termEx.step.body)
-    } catch {
-      parsed = undefined
-    }
-  }
+  // c60-e869c5d418: an `unread` body (a repeated key, malformed or cut JSON the host decoder refused) holds the veto,
+  // never a last-wins re-parse nor the non-JSON `isDirPath` fallback that lifts the veto off a non-directory path.
+  const reading = readStepJson(termEx.step)
+  if (reading.kind === 'unread') return true
+  const parsed = reading.kind === 'parsed' ? reading.value : undefined
   if (!parsed || typeof parsed !== 'object') return isDirPath && !mutatingVerb
   let hasDirMarker = false
   let hasListing = Array.isArray(parsed) && parsed.length > 0

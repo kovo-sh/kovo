@@ -24,6 +24,7 @@ import {
   canAllowCredentiallessRootWithoutAuthHop,
   KERNEL_SYNTHETIC_INVALID_BEARER_SENTINEL,
 } from '../src/server/kernel/invariants/credential-provenance.ts'
+import { isReadOnlyDirectoryOrMetadataImpact } from '../src/server/kernel/invariants/baseline-disclosure.ts'
 import { batchRecordSliceFp } from '../src/server/kernel/invariants/crypto-forgery.ts'
 import { webhookReadbackBound } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import { readStepJson } from '../src/server/kernel/support/json-leaves.ts'
@@ -782,6 +783,59 @@ describe('composite-terminal bodyTriviality: unread is neither substantive data 
   })
 })
 
+describe('baseline-disclosure isReadOnlyDirectoryOrMetadataImpact: an unread terminal body holds the veto (c60-e869c5d418)', () => {
+  const CASE = 'r305-qa-c60-e869c5d418-baseline-disclosure-unread-fp'
+  interface Ex {
+    id: string
+    method: string
+    pathAndQuery: string
+    status: number
+    body: string
+  }
+  const corpus = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${CASE}.json`, import.meta.url), 'utf8'),
+  ) as { exchanges: Ex[]; composite: { terminalExchangeId: string } }
+  const prb = corpus.exchanges.find(e => e.id === corpus.composite.terminalExchangeId)!
+  type Term = NonNullable<Parameters<typeof isReadOnlyDirectoryOrMetadataImpact>[0]>
+  /** The host projection: a body the sealed decoder refused carries no `json`. */
+  const term = (step: Record<string, unknown>): Term =>
+    ({ exchangeId: prb.id, step: { status: 200, ...step } }) as unknown as Term
+  const get = (pathAndQuery: string, body: string, json?: unknown): Term =>
+    term({ method: 'GET', pathAndQuery, body, ...(json !== undefined ? { json } : {}) })
+
+  test('the pinned repeated-key body on a non-directory path vetoes; its readable twin lifts the veto', () => {
+    assert.ok(prb.body.includes('"name":"Org A","name":'), 'fixture repeats a key')
+    assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, prb.body)), true)
+    const twin = '{"id":"org_a","name":"Org A"}'
+    assert.equal(
+      isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, twin, JSON.parse(twin))),
+      false,
+      'noisy TP twin: a readable catalog document off a directory path is no directory listing',
+    )
+  })
+
+  test('a host json beside a repeated-key raw body is one last-wins fold: still unread, still vetoed', () => {
+    const json = { id: 'org_a', name: 'Org A (archived)' }
+    assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, prb.body, json)), true)
+  })
+
+  test('malformed, cut and XSSI-guarded bodies are unread and veto on a non-directory path', () => {
+    for (const body of ['{"id":"org_a","name":', '[{"id":1}', ')]}\'\n{"id":"org_a"}'])
+      assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, body)), true, body)
+  })
+
+  test('a non-JSON body keeps the absent behavior: only a read-only directory path vetoes', () => {
+    assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, 'ok')), false)
+    assert.equal(isReadOnlyDirectoryOrMetadataImpact(get('/api/v1/orgs/org_a/members', 'ok')), true)
+  })
+
+  test('an unread body on a mutating verb with a corroborated delta never re-enters the veto', () => {
+    const write = term({ method: 'POST', pathAndQuery: prb.pathAndQuery, body: prb.body })
+    assert.equal(isReadOnlyDirectoryOrMetadataImpact(write, true), false)
+    assert.equal(isReadOnlyDirectoryOrMetadataImpact(write, false), true)
+  })
+})
+
 describe('crypto-forgery batchRecordSliceFp: only the sealed reading fingerprints a readback', () => {
   const FOREIGN = '/api/v1/secrets/sec_foreign_2'
   const mk = (
@@ -902,6 +956,14 @@ describe('no-kernel-bare-json-parse: every JSON.parse spelling and body-field re
       assert.equal(v.length, 1, src)
       assert.match(v[0]!, /body field/, src)
     }
+  })
+
+  test('baseline-disclosure carries no body-field debt: its live source passes the ban (c60-e869c5d418)', () => {
+    const rel = 'src/server/kernel/invariants/baseline-disclosure.ts'
+    const live = readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
+    assert.deepEqual(check({ [rel]: live }), [])
+    const reparse = `${live}\nexport const reparse = (s) => JSON.parse(s.body)\n`
+    assert.ok(check({ [rel]: reparse }).some(v => /body field/.test(v) && /debt 0/.test(v)))
   })
 
   test('a helper parsing non-body text stays inside general debt', () => {
