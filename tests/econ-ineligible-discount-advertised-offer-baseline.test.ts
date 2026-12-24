@@ -6,6 +6,9 @@
  * advertised beside the applied one on the final read was read as already applied and cancelled the real delta.
  * Clean twins: an unchanged applied discount, an advertised number the final read moved into the applied block, and an
  * advertised number the final read dropped or changed all still bind it as `before` (no confirmation).
+ * R3-05 P0 18040487c2 retired that exclusion: a number that persists unchanged at one position cannot tell an advertised
+ * offer from an already-applied discount (`tests/hydrate-5-baseline-discount-summary-mirror.test.ts`), so the advertised
+ * offer binds `before` again and the first case is a fail-closed recall gap, not a confirmation.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -73,13 +76,12 @@ const ADVERTISED = `"available_promotions":[${OFFER}]`
 const APPLIED = `"applied":${OFFER}`
 const BASE = `{"id":1,"subtotal":40,"total":40,"status":"pending",${ADVERTISED}}`
 
-test('ineligible_discount TP: an offer advertised beside the applied one never cancels the applied delta', () => {
+test('ineligible_discount: an offer advertised on the baseline binds before even beside the applied one', () => {
   const fin = `{"id":1,"subtotal":40,"total":20,"status":"pending",${APPLIED},${ADVERTISED}}`
   const { out, d } = run(BASE, fin)
   assert.equal(out.discountApplied, 20)
-  assert.equal(out.baselineDiscount, 0)
-  assert.equal(d.satisfied, true)
-  assert.equal(d.reason, 'ineligible_discount_applied_below_threshold')
+  assert.equal(out.baselineDiscount, 20)
+  assert.equal(d.satisfied, false, `confirmed with reason=${d.reason}`)
 })
 
 test('ineligible_discount FP: an unchanged applied discount beside an advertised offer is no window delta', () => {
