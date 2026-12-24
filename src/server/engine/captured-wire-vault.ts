@@ -24,6 +24,7 @@ import {
 } from '../core/ports/run-graph.ts'
 import { decodeURIComponentSafe } from '../core/dedup/dedupe.ts'
 import { defaultRuntimeEnv, type RuntimeEnv } from '../core/fx/index.ts'
+import { ATTESTED_AUTH_DIGEST_PREFIX } from '../core/http/attested-auth-digest.ts'
 import { ANTI_FORGERY_HEADER_NAMES } from '../core/http/credential-headers.ts'
 import { extractNextActionFlightData } from '../core/http/next-flight.ts'
 import { compileSecretMatcher, type SecretMatcher } from '../core/redact/redact-matcher.ts'
@@ -216,7 +217,7 @@ export function scrubAttestedAuthHeaders(
     out: Record<string, string> = {}
   for (const [k, v] of Object.entries(headers)) {
     out[k] = names.has(k.trim().toLowerCase())
-      ? `attested-sha256:${createHash('sha256').update(v.trim()).digest('hex').slice(0, 32)}`
+      ? `${ATTESTED_AUTH_DIGEST_PREFIX}${createHash('sha256').update(v.trim()).digest('hex').slice(0, 32)}`
       : v
   }
   return out

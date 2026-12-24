@@ -4,7 +4,8 @@
  *
  * {@link completeRbacCausalArms} resolves the probe's live role premise from the run's role-denial ledger, in order: the
  * resolver itself; a write round's own `wire_role_dominance` arms (zero sends); a `write_field_mask`; one soft-denial
- * corroboration read; one replayed dominance pair; one `memberAlive` read, then the markup triad. A premise still unresolved
+ * corroboration read; one replayed dominance pair; one `memberAlive` read (a read premise's missing post-probe re-denial
+ * rides it, or goes out alone without a self read), then the markup triad. A premise still unresolved
  * arms the NEXT round's pre-probe, parent-collection and collection-gate witnesses, never this one.
  * {@link brokerPreProbeRoleRestriction} sends a delete probe's role-restriction witness before the probe itself.
  *
@@ -42,7 +43,12 @@ import {
 } from '../prove-rbac-field-mask-arms.ts'
 import { ledgerWitnessesOf, settlementPersonaOrder } from '../prove-rbac-premise-query.ts'
 import type { TypedPersonaPrivilege } from '../../../core/auth/persona-rank.ts'
-import { ensureMarkupAliveTriad, sendWithinBudget } from '../prove-rbac-witness-plumbing.ts'
+import {
+  brokeredReadRequest,
+  ensureDenialCompletion,
+  ensureMarkupAliveTriad,
+  sendWithinBudget,
+} from '../prove-rbac-witness-plumbing.ts'
 import {
   collectionGateReplayLabel,
   replayCollectionGateOwner,
@@ -97,7 +103,7 @@ export interface RbacCausalArms {
   readonly witnesses: readonly LiveDynamicDenialWitness[]
   readonly unresolved: DynamicPremiseUnresolvedReason | null
   readonly live: RbacLivePremise
-  /** The broker's `memberAlive` read outcome (`not_probed`: the resolver named no liveness miss). */
+  /** The broker's `memberAlive` read outcome (`not_probed`: the resolver named no liveness or re-denial miss). */
   readonly aliveProbe: RbacAliveProbeFact
   /** The before / after reads the settlement hands the kernel. */
   readonly readback: RbacReadbackArms
@@ -124,6 +130,10 @@ function aliveProbeFactOf(alive: Awaited<ReturnType<typeof probeMemberAlive>>): 
 /** The resolver's liveness sub-reasons (no post-denial alive read, or an alive read that anchors no actor subject). */
 const isLivenessMiss = (r: DynamicPremiseUnresolvedReason | null): boolean =>
   r === 'missing_member_active_exchange' || r === 'missing_actor_subject'
+
+/** A read premise that lacks only its re-denial after the probe: the completion of the alive read supplies it. */
+const isPostProbeDenialMiss = (r: DynamicPremiseUnresolvedReason | null): boolean =>
+  r === 'read_premise_no_post_probe_denial'
 
 const LIVE_DENIAL_WITNESS_RECORDED = 'coding_prove.rbac.live_denial_witness_recorded'
 
@@ -296,8 +306,9 @@ export async function completeRbacCausalArms(
       resolved = resolve()
     }
   }
-  if (isLivenessMiss(resolved.unresolved)) {
-    // No post-denial liveness read: one host-brokered `memberAlive` read joins the round, then re-resolve.
+  if (isLivenessMiss(resolved.unresolved) || isPostProbeDenialMiss(resolved.unresolved)) {
+    // No post-denial liveness read, or no re-denial after the probe: one host-brokered `memberAlive` read (its completion
+    // replays the principal's own refused reads) joins the round, then re-resolve.
     const alive = await probeMemberAlive(
       deps.memberAlive,
       deps.roleWitnesses,
@@ -317,6 +328,26 @@ export async function completeRbacCausalArms(
           outranks = orderOf()
           resolved = resolve()
         }
+    } else if (
+      isPostProbeDenialMiss(resolved.unresolved) &&
+      alive.kind === 'unavailable' &&
+      alive.reason === 'no_alive_probe_target' &&
+      deps.memberAlive.kind === 'bound' &&
+      deps.roleWitnesses.kind === 'bound'
+    ) {
+      // A re-denial needs no liveness: without a self read to lead them, the refused reads are replayed on their own.
+      const completion = await ensureDenialCompletion({
+        roleWitnessPort: deps.roleWitnesses,
+        credKey: probe.actorPersona,
+        origin: probe.origin,
+        budget: { timeoutMs: deps.memberAlive.budgetMs() },
+        send: deps.memberAlive.send,
+      })
+      deps.onCounter(`coding_prove.rbac.post_probe_denial.${completion.kind}`)
+      if (completion.kind === 'sent') {
+        outranks = orderOf()
+        resolved = resolve()
+      }
     }
   }
   if (resolved.unresolved !== null && witnesses.length > 0)
@@ -580,15 +611,14 @@ export async function corroborateSingleSoftDenial(input: {
     .sort()[0]
   if (route === undefined) return { kind: 'skipped', reason: 'no_owner_route' }
   done.add(pairKey)
-  return sendWithinBudget(port.send, {
-    origin: probe.origin,
-    method: 'GET',
-    pathAndQuery: route,
-    credKey: probe.actorPersona,
-    disableAutoReauth: true,
-    followRedirects: false,
-    quiesceMode: 'EXCLUSIVE_PROVE',
-    timeoutMs: port.budgetMs(),
-    completion: [],
-  })
+  return sendWithinBudget(
+    port.send,
+    brokeredReadRequest({
+      origin: probe.origin,
+      pathAndQuery: route,
+      framingHeaders: [],
+      credKey: probe.actorPersona,
+      timeoutMs: port.budgetMs(),
+    }),
+  )
 }

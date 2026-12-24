@@ -14,7 +14,7 @@
  * (`sibling_path_not_prefix` / `sibling_collection_missing_probe_id`: the ledger holds a pair, but none on an
  * ancestor-prefix read of the probe's path) replays ancestor-prefix candidates only. {@link replayReadAsOwner} is the
  * run's ONE owner-replay send seam: the `collection_read_gate` owner replay goes through it too, and its once-per-run
- * key is the EXACT wire request (origin, owner, pathAndQuery), so no distinct read is ever reported as already replayed.
+ * key is the EXACT wire request (origin, owner, pathAndQuery, framing headers), so no distinct read is ever reported as already replayed.
  * The one re-send: a listing served without an item the run probed since is refreshed once per such item
  * ({@link ReplayPurpose}); a refused read is never sent again.
  * Object-ACL Separation (`galois-rbac-calibration.ts`): only a template calibrated for ROLE dominance (object-unscoped,
@@ -30,7 +30,13 @@ import { isEmptyListing, norm, pathSegs } from '../inline/live-dynamic-role-prem
 import { carrierOf } from '../inline/live-dynamic-soft-denial-proof.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 import type { RbacMemberAlivePort } from './prove-rbac-cutover-wiring.ts'
-import { sendWithinBudget, type AliveProbeRequest } from './prove-rbac-witness-plumbing.ts'
+import {
+  brokeredReadRequest,
+  replayFramingOf,
+  sendWithinBudget,
+  type AliveProbeRequest,
+  type ReplayHop,
+} from './prove-rbac-witness-plumbing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   calibrateRoleDominance,
@@ -129,31 +135,37 @@ export type OwnerReplaySend =
   | { readonly kind: 'already_replayed' }
   | { readonly kind: 'budget_exhausted'; readonly timeoutMs: number }
 
+/** A recorded read as it is re-sent: its exact target in the framing it was recorded with. */
+export type ReplayableReadTarget = Pick<ReplayHop, 'pathAndQuery' | 'framingHeaders'>
+
 /** One recorded read re-sent as `GET` under `persona` (no redirects, no re-auth, the held exclusive window). */
 export const replayRequestOf = (
   port: Extract<RbacMemberAlivePort, { readonly kind: 'bound' }>,
   origin: string,
   persona: string,
-  pathAndQuery: string,
-): AliveProbeRequest => ({
-  origin,
-  method: 'GET',
-  pathAndQuery,
-  credKey: persona,
-  disableAutoReauth: true,
-  followRedirects: false,
-  quiesceMode: 'EXCLUSIVE_PROVE',
-  timeoutMs: port.budgetMs(),
-  completion: [],
-})
+  { pathAndQuery, framingHeaders }: ReplayableReadTarget,
+): AliveProbeRequest =>
+  brokeredReadRequest({
+    origin,
+    pathAndQuery,
+    framingHeaders,
+    credKey: persona,
+    timeoutMs: port.budgetMs(),
+  })
 
 /** The once-per-run key IS the wire request: derived from the very request object that is sent, never a template. */
 const sentRequestKey = (req: AliveProbeRequest): string =>
-  JSON.stringify([norm(req.origin), req.method, norm(req.credKey), req.pathAndQuery])
+  JSON.stringify([
+    norm(req.origin),
+    req.method,
+    norm(req.credKey),
+    req.pathAndQuery,
+    req.framingHeaders.map(([name, value]) => [name.trim().toLowerCase(), value.trim()]).sort(),
+  ])
 
 /**
- * Replay a recorded read as `GET` under the outranking `owner`, at most once per exact `(origin, owner, pathAndQuery)`
- * per run (every RBAC owner replay goes through here, so the dedup record is shared across callers), plus one refresh
+ * Replay a recorded read as `GET` under the outranking `owner`, at most once per exact `(origin, owner, pathAndQuery,
+ * framing)` per run (every RBAC owner replay goes through here, so the dedup record is shared across callers), plus one refresh
  * per probed item a served parent listing does not carry yet.
  */
 export async function replayReadAsOwner(input: {
@@ -162,11 +174,11 @@ export async function replayReadAsOwner(input: {
   readonly port: Extract<RbacMemberAlivePort, { readonly kind: 'bound' }>
   readonly origin: string
   readonly owner: string
-  readonly pathAndQuery: string
+  readonly read: ReplayableReadTarget
   readonly purpose: ReplayPurpose
 }): Promise<OwnerReplaySend> {
   const { port, purpose } = input
-  const req = replayRequestOf(port, input.origin, input.owner, input.pathAndQuery)
+  const req = replayRequestOf(port, input.origin, input.owner, input.read)
   const done = REPLAYED.get(input.runScope) ?? new Map<string, ReplayRecord>()
   REPLAYED.set(input.runScope, done)
   const key = sentRequestKey(req)
@@ -181,8 +193,6 @@ export async function replayReadAsOwner(input: {
   return out
 }
 
-type ReadObservation = CalibrationRead
-
 const templateOf = readTemplateOf
 const isSafeRead = (method: string): boolean => {
   const m = method.trim().toUpperCase()
@@ -194,22 +204,51 @@ const sharedPrefix = (a: readonly string[], b: readonly string[]): number => {
   return i
 }
 
-/** A round exchange as the recorded wire exchange {@link readOutcomeOf} classifies. */
-export const recordedReadOf = (
-  e: RecordedProveExchange,
-): RecordedRequestExchange & { readonly persona: string } => ({
-  exchangeId: e.exchangeId,
-  origin: e.origin,
-  method: e.method,
-  pathAndQuery: e.pathAndQuery,
-  persona: e.actorPersona,
-  requestHeaders: { ...e.requestHeaders },
-  ...(e.requestBody === undefined ? {} : { requestBody: e.requestBody }),
-  status: e.status,
-  responseHeaders: { ...e.responseHeaders },
-  responseBody: e.responseBody,
-  timestampMs: e.seq,
-})
+/** A recorded exchange as calibration and replay read it. */
+export interface RecordedRead extends RecordedRequestExchange {
+  readonly persona: string
+  /** The framing a replay carries (`null`: ambiguous, so the read is never replayed; it still calibrates). */
+  readonly framingHeaders: ReplayHop['framingHeaders'] | null
+}
+
+/**
+ * The run's recorded exchanges: the ledger's same-origin transcript, then every round hop it does not hold. A hop in both
+ * is read from the ledger, whose request headers are the ones its pairs compare.
+ */
+export function recordedReadsOf(
+  ledgerHops: readonly RecordedRequestExchange[],
+  round: readonly RecordedProveExchange[],
+): readonly RecordedRead[] {
+  const held = new Set(ledgerHops.map(e => e.exchangeId))
+  return [
+    ...ledgerHops.map(e => ({
+      ...e,
+      persona: e.persona ?? '',
+      framingHeaders: replayFramingOf(e.requestHeaders, 'ledger'),
+    })),
+    ...round
+      .filter(e => !held.has(e.exchangeId))
+      .map(e => ({
+        exchangeId: e.exchangeId,
+        origin: e.origin,
+        method: e.method,
+        pathAndQuery: e.pathAndQuery,
+        persona: e.actorPersona,
+        requestHeaders: { ...e.requestHeaders },
+        ...(e.requestBody === undefined ? {} : { requestBody: e.requestBody }),
+        status: e.status,
+        responseHeaders: { ...e.responseHeaders },
+        responseBody: e.responseBody,
+        timestampMs: e.seq,
+        framingHeaders: replayFramingOf(e.requestHeaders, 'round'),
+      })),
+  ]
+}
+
+/** One recorded safe read: what calibration judges, plus the framing its replay carries. */
+interface ReadObservation extends CalibrationRead {
+  readonly framingHeaders: RecordedRead['framingHeaders']
+}
 
 /** The run's recorded safe reads on the probe origin: the ledger's complete same-origin transcript plus the round. */
 function observedReads(
@@ -219,10 +258,7 @@ function observedReads(
 ): ReadObservation[] {
   const transcript = witnesses.kind === 'bound' ? witnesses.sameOriginExchanges(probe.origin) : null
   const ledgerHops = transcript?.kind === 'complete' ? transcript.exchanges : []
-  return [
-    ...ledgerHops.map(e => ({ ...e, persona: e.persona ?? '' })),
-    ...exchanges.map(e => recordedReadOf(e)),
-  ].flatMap(e =>
+  return recordedReadsOf(ledgerHops, exchanges).flatMap(e =>
     norm(e.origin) === norm(probe.origin) && isSafeRead(e.method)
       ? [
           {
@@ -230,6 +266,7 @@ function observedReads(
             pathAndQuery: e.pathAndQuery,
             persona: e.persona,
             outcome: readOutcomeOf(e),
+            framingHeaders: e.framingHeaders,
           },
         ]
       : [],
@@ -246,7 +283,7 @@ function dominanceCandidatesOf(
   scope: DominanceCandidateScope,
   outranksProbe: (persona: string) => boolean,
   onCounter: (name: string) => void,
-): readonly string[] {
+): readonly ReplayableReadTarget[] {
   const member = norm(probe.actorPersona)
   const calibration = calibrateRoleDominance({
     reads: reads.map(r => ({ ...r, persona: norm(r.persona) })),
@@ -263,10 +300,12 @@ function dominanceCandidatesOf(
   const probeSegs = pathSegs(probe.path)
   const inScope = (pq: string): boolean =>
     scope === 'any_template' || isStrictAncestorPrefix(pathSegs(pq), probeSegs)
-  const byTemplate = new Map<string, string>()
+  const byTemplate = new Map<string, ReplayableReadTarget>()
   for (const r of reads) {
     const t = templateOf(r.pathAndQuery)
+    const { pathAndQuery, framingHeaders } = r
     if (
+      framingHeaders === null ||
       norm(r.persona) !== member ||
       !inScope(r.pathAndQuery) ||
       r.outcome !== 'refused' ||
@@ -276,11 +315,14 @@ function dominanceCandidatesOf(
     )
       continue
     const kept = byTemplate.get(t)
-    if (kept === undefined || r.pathAndQuery < kept) byTemplate.set(t, r.pathAndQuery)
+    // One path refused in several framings: the latest one.
+    if (kept === undefined || pathAndQuery <= kept.pathAndQuery)
+      byTemplate.set(t, { pathAndQuery, framingHeaders })
   }
   const closeness = (pq: string): number => sharedPrefix(pathSegs(pq), probeSegs)
   return [...byTemplate.values()].sort(
-    (a, b) => closeness(b) - closeness(a) || (a < b ? -1 : a > b ? 1 : 0),
+    ({ pathAndQuery: a }, { pathAndQuery: b }) =>
+      closeness(b) - closeness(a) || (a < b ? -1 : a > b ? 1 : 0),
   )
 }
 
@@ -312,14 +354,14 @@ export async function brokerDominancePair(input: {
   )
   let sent = 0
   for (const peer of peers)
-    for (const pathAndQuery of candidates) {
+    for (const read of candidates) {
       const out = await replayReadAsOwner({
         runScope: input.runScope,
         port,
         origin: probe.origin,
         owner: peer,
-        pathAndQuery,
-        purpose: replayPurposeOf(pathAndQuery, probe.path),
+        read,
+        purpose: replayPurposeOf(read.pathAndQuery, probe.path),
       })
       if (out.kind === 'already_replayed') continue
       if (out.kind === 'budget_exhausted') return out

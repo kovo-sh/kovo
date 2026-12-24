@@ -13,7 +13,8 @@
  * same principal (`replayableReadOf`: a body-less GET / HEAD or a protocol read operation such as a GraphQL `query`
  * POST), the request's planned ledger denial replays (`completion`: wire 403 or 2xx structured denial, each with its
  * verbatim body) go out on the same dispatch path, signal and budget, so a read premise's post-probe re-denial follows
- * the alive read in host order. A served exchange is never replayed. Then the host `RoleOrderWitness` arms
+ * the alive read in host order. A principal with no self read leads with its first planned replay instead (`lead`), which
+ * no 2xx gates. A served exchange is never replayed. Then the host `RoleOrderWitness` arms
  * (`planRoleOrderMirrors`): each separating superior sends the alive read and the probe's exact request.
  * Counters: `coding_prove.rbac.witness_broker.planned` (hops planned) / `.recorded` (hops recorded) /
  * `.replay.<wire_403|structured_2xx>` / `.role_order_mirror` (mirror arms planned).
@@ -133,29 +134,37 @@ function roundAlivePort(core: ProveHostCore, state: RoundState): RbacMemberAlive
       if (replays.length < req.completion.length)
         core.onCounter?.(`${WITNESS_BROKER}.completion_not_read_probe`, req.completion.length)
       core.onCounter?.(`${WITNESS_BROKER}.planned`, 1 + replays.length)
-      const aliveHop: ReplayHop = {
+      const { lead } = req
+      const leadHop: ReplayHop = {
         method: req.method,
         pathAndQuery: req.pathAndQuery,
-        framingHeaders: [],
-        body: null,
+        framingHeaders: req.framingHeaders,
+        body: req.body,
       }
-      const alive = await brokeredRead(core, state, req, aliveHop)
-      if (alive.status < 200 || alive.status >= 300) return alive
+      if (lead.kind === 'denial_replay')
+        core.onCounter?.(`${WITNESS_BROKER}.replay.${lead.replay.denial}`)
+      const led = await brokeredRead(core, state, req, leadHop)
+      if (lead.kind === 'read' && (led.status < 200 || led.status >= 300)) return led
       for (const replay of replays) {
         // Every replay re-checks the shared budget signal: a lapsed deadline stops the completion mid-plan.
         signal.throwIfAborted()
         core.onCounter?.(`${WITNESS_BROKER}.replay.${replay.denial}`)
         await brokeredRead(core, state, req, replay)
       }
-      const arms = probe === null ? [] : [{ exchangeId: alive.exchangeId, hop: aliveHop }, probe]
-      const mirrors = planRoleOrderMirrors(req.credKey, replays, arms)
+      // A leading denial replay is a separating pair's refused side, never an actor arm a superior has to cover.
+      const [denials, aliveArms] =
+        lead.kind === 'denial_replay'
+          ? [[lead.replay, ...replays], []]
+          : [replays, [{ exchangeId: led.exchangeId, hop: leadHop }]]
+      const arms = probe === null ? [] : [...aliveArms, probe]
+      const mirrors = planRoleOrderMirrors(req.credKey, denials, arms)
       if (mirrors.length > 0)
         core.onCounter?.(`${WITNESS_BROKER}.role_order_mirror`, mirrors.length)
       for (const mirror of mirrors) {
         signal.throwIfAborted()
         await brokeredRead(core, state, { ...req, credKey: mirror.superiorCredKey }, mirror.hop)
       }
-      return alive
+      return led
     },
   }
 }

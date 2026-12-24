@@ -42,7 +42,7 @@ import { isConcreteIdValue } from '../../../inline/role-premise-coverage.ts'
 import { withParentCollectionQuery } from '../../parent-collection-query.ts'
 import type { RbacMemberAlivePort } from '../../prove-rbac-cutover-wiring.ts'
 import { dominancePairScopeOf } from '../../prove-rbac-dominance-pair.ts'
-import { sendWithinBudget } from '../../prove-rbac-witness-plumbing.ts'
+import { brokeredReadRequest, sendWithinBudget } from '../../prove-rbac-witness-plumbing.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 
 const BROKERED = 'coding_prove.auto_armer.rbac_witness_brokered'
@@ -225,17 +225,16 @@ async function arm(
   const key = JSON.stringify([origin, target, norm(member), norm(owner)])
   if (!claimAttempt(input.runScope, key)) return notArmed('already_attempted')
   const read = (credKey: string) =>
-    sendWithinBudget(port.send, {
-      origin: probe.origin,
-      method: 'GET',
-      pathAndQuery: target,
-      credKey,
-      disableAutoReauth: true,
-      followRedirects: false,
-      quiesceMode: 'EXCLUSIVE_PROVE',
-      timeoutMs,
-      completion: [],
-    })
+    sendWithinBudget(
+      port.send,
+      brokeredReadRequest({
+        origin: probe.origin,
+        pathAndQuery: target,
+        framingHeaders: [],
+        credKey,
+        timeoutMs,
+      }),
+    )
   const ownerRead = await read(owner)
   if (ownerRead.kind === 'budget_exhausted') return ownerRead
   const o = ownerRead.exchange
@@ -413,17 +412,16 @@ async function sendParentPair(
   // A pre-probe pair also spends the run's one next-round arm: the same round's settlement never re-sends it.
   attemptsOf(input.runScope).add(key)
   const read = (credKey: string) =>
-    sendWithinBudget(port.send, {
-      origin: probe.origin,
-      method: 'GET',
-      pathAndQuery: target,
-      credKey,
-      disableAutoReauth: true,
-      followRedirects: false,
-      quiesceMode: 'EXCLUSIVE_PROVE',
-      timeoutMs,
-      completion: [],
-    })
+    sendWithinBudget(
+      port.send,
+      brokeredReadRequest({
+        origin: probe.origin,
+        pathAndQuery: target,
+        framingHeaders: [],
+        credKey,
+        timeoutMs,
+      }),
+    )
   const ownerRead = await read(owner)
   if (ownerRead.kind === 'budget_exhausted') return ownerRead
   const o = ownerRead.exchange
