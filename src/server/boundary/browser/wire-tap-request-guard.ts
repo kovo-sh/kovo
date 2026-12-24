@@ -52,9 +52,6 @@ export type BrowserRequestGuard =
 /** One whole message a page sent, with the socket it sent it on. */
 export type PageClientMessage = WsSocketMessage
 
-/** The method a `guarded` visit's `consult` sees for a WebSocket message: no read, so its caller records a refusal. */
-const WS_MESSAGE_METHOD = 'WS'
-
 /** The guard of a visit no caller fenced (every non-sweep visit). */
 export const UNGUARDED_REQUESTS: BrowserRequestGuard = Object.freeze({ kind: 'unguarded' })
 
@@ -101,7 +98,11 @@ async function admitUnreadTunnel(guard: BrowserRequestGuard, url: URL): Promise<
   }
 }
 
-/** Resolves once `guard` admits one client message; a `guarded` visit is read-only, so its message must be proven so. */
+/**
+ * Resolves once `guard` admits one client message; a `guarded` visit is read-only, so its message must be proven so. An
+ * unproven message is withheld (the frame alone is refused) and never put to `consult`: a sweep's consult vetoes the
+ * whole visit, and withholding the frame already keeps the visit read-only, so the page still renders what it read.
+ */
 async function admitClientMessage(
   guard: BrowserRequestGuard,
   message: PageClientMessage,
@@ -111,8 +112,6 @@ async function admitClientMessage(
       return
     case 'guarded':
       if (isProvenReadOnlyClientMessage(message)) return
-      // Told to the caller, whose answer cannot admit it.
-      await wireGuardRefuses(guard, { method: WS_MESSAGE_METHOD, url: message.upgradeUrl.href })
       return refuse('a WebSocket message it cannot prove read-only')
     case 'admitted':
       return guard.admitClientMessage(message)
