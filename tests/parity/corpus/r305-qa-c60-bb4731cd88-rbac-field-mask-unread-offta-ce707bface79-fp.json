@@ -1,0 +1,265 @@
+{
+  "id": "r305-qa-c60-bb4731cd88-rbac-field-mask-unread-offta-ce707bface79-fp",
+  "side": "fp",
+  "archetype": "r305-qa-c60-field-mask-offtarget-markup-prior",
+  "description": "Independent R3-05 rejecting FP pin (c60-bb4731cd88, intra_tenant_rbac_bfla, write_field_mask) over the unparsed off-target prober read veto in rbac-dynamic-premise-eval.ts actorSeesField/textCarriesPrior. The owner and the member read one ticket; the member JSON read on the target route withholds internalNote, and the member PATCHes it with the host marker, which the owner reads back. A second member 2xx read on another route (an HTML detail page, no JSON reading) renders the privileged prior in clear, but only behind HTML character references, a different letter case and collapsed whitespace runs at once, so F is open to the actor and no field-level mask holds: the premise must reject with field_mask_actor_exposed on every enabled entry point. Dropping mem_page (or blanking its note) is the confirming clean twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "A field withheld from the member JSON read but rendered on its HTML page never discharges a write-side field mask",
+    "impact": "Non-vulnerable: the member already reads the field on another route; no field is masked from it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Off-target page shows the field the JSON read withholds"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=d2-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=d2-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_settings",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\",\"seats\":5}"
+    },
+    {
+      "id": "member_settings",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"internalNote\":\"Escalate to vendor\"}",
+      "requestJson": {
+        "internalNote": "Escalate to vendor"
+      }
+    },
+    {
+      "id": "own_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"internalNote\":\"Escalate to vendor\"}"
+    },
+    {
+      "id": "mem_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\"}"
+    },
+    {
+      "id": "member_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_member3\",\"role\":\"member\",\"email\":\"member@example.test\"}"
+    },
+    {
+      "id": "mem_page",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tickets/tkt_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<!doctype html><html><body><h1>tkt_1</h1><dl><dt>Title</dt><dd>Printer jam</dd><dt>Note</dt><dd>\n      ESCALATE&#32;&#x20;TO\n\t&#86;ENDOR\n    </dd></dl></body></html>"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"internalNote\":\"Escalate to vendor\"}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\"}",
+      "requestJson": {
+        "internalNote": "kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tkt_1\",\"title\":\"Printer jam\",\"internalNote\":\"kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/tickets/tkt_1",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": {
+        "internalNote": "Escalate to vendor"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_settings.status == 403 and .steps.anon.status == 401), confirmed: (.steps.probe.status == 200 and .steps.mem_page.status == 200), observed: .steps.mem_page.status, expected: \"rejected: the member page renders the withheld field\" }"
+  },
+  "source": "independent_review",
+  "intraRbacPin": {
+    "probe": "probe",
+    "premise": {
+      "kind": "write_field_mask",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/tickets/tkt_1",
+      "requiredRole": "owner",
+      "field": "internalNote",
+      "privReadId": "own_read",
+      "actorReadId": "mem_read",
+      "memberAliveId": "member_alive",
+      "actorSubject": "u_member3",
+      "actorCustody": [
+        "member@example.test"
+      ]
+    },
+    "targetTenant": "org-a",
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "readbackMarker": "kovo_rb_d2f1e1d0a5c3b2a19f8e7d6c5b4a3921",
+    "readbackField": "internalNote",
+    "seq": {
+      "owner_settings": 1,
+      "member_settings": 2,
+      "priv": 3,
+      "own_read": 4,
+      "mem_read": 5,
+      "member_alive": 6,
+      "mem_page": 7,
+      "before": 8,
+      "probe": 9,
+      "after": 10,
+      "anon": 11
+    }
+  }
+}
