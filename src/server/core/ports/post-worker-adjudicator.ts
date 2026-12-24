@@ -29,6 +29,11 @@ export interface AdjudicatorExploreRequest {
    * Phase 1's expired wall. A hop past it fails with the typed `run_duration_limit` code.
    */
   readonly passDeadlineMs: number
+  /**
+   * The Judged pass wall's own signal (`openReviewWall`), shared by every round of the pass: the handle's egress aborts
+   * on it, never on Phase 1's run signal, which a deadline stop has already aborted.
+   */
+  readonly passSignal: AbortSignal
 }
 
 /** A round's end: it ran (its outcome), or the handle was already disposed (zero requests sent). */

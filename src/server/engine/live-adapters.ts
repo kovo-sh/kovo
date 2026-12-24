@@ -93,6 +93,7 @@ import {
   type V9WebSocketRequest,
   type V9WebSocketTransport,
 } from './live-egress.ts'
+import { createV9AdjudicatorTransport } from './live-adjudicator-egress.ts'
 import { createV9TurnDriver } from './live-turn-driver.ts'
 import type { NonProbeArm, Option7RunResult, Option7TurnDriver } from './engine-contracts.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
@@ -311,21 +312,9 @@ export function buildV9LiveSeam(
     deadlineMs: { atMs: () => horizon.deadlineMs, settleGraceMs: runSettleGraceMs(maxDurationMs) },
   }
   const v9Transport = createV9BrokerTransport(egress)
-  // The Tier 2 adjudicator's own run limit: fresh metrics (never Phase 1's latched `timed_out`) bound to its pass
-  // deadline; signal, budget, grant, breaker and fact log stay the scan's egress verbatim.
-  const v9AdjudicatorTransportOf = (deadline: RunDeadline) =>
-    createV9BrokerTransport({
-      ...egress,
-      metrics: {
-        probesSent: 0,
-        costUsd: 0,
-        tokens: 0,
-        confirmedPersisted: 0,
-        startedAt: host.runtime.wallNow(),
-        terminationReason: 'completed',
-      },
-      deadlineMs: deadline,
-    })
+  // The Tier 2 adjudicator's own run limit and read scope; budget, breaker and fact log stay the scan's.
+  const v9AdjudicatorTransportOf = (deadline: RunDeadline, signal: AbortSignal) =>
+    createV9AdjudicatorTransport(egress, deadlineMs, deadline, signal)
   const v9WebSocketTransport = createV9BrokerWebSocketTransport(egress)
   // The run's pure shell pool: `/repos` + sticky `/kovo-scratch` / `/kovo-shared` worker sessions (no `/kovo-rpc`).
   const workerShellPool: WorkerShellPool | null = host.backend

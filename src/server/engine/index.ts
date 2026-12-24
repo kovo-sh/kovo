@@ -107,10 +107,13 @@ export interface V9Option7ExecutionSeam {
   readonly v9Transport?: V9BrokerHttpTransport | null
   /**
    * Opens the post-worker adjudicator's OWN egress over the run broker: a fresh run-limit
-   * context bound to the Tier 2 pass `deadline`, never Phase 1's latched `timed_out` (same signal, budget, grant,
-   * breaker and fact log).
+   * context bound to the Tier 2 pass `deadline` and review `signal`, never Phase 1's latched `timed_out`, aborted
+   * run signal or `running`-only read scope (same budget, breaker and fact log: `live-adjudicator-egress.ts`).
    */
-  readonly v9AdjudicatorTransportOf: (deadline: RunDeadline) => V9BrokerHttpTransport
+  readonly v9AdjudicatorTransportOf: (
+    deadline: RunDeadline,
+    signal: AbortSignal,
+  ) => V9BrokerHttpTransport
   readonly v9WebSocketTransport?: V9WebSocketTransport | null
   /** The run's real broker-proxied `ScopedBrowser`, grant-bound to the approved origins (`bindScopedBrowserGrant`). */
   readonly browser: ScopedBrowserRuntime | null

@@ -6,6 +6,7 @@
  *
  *   1. Phase 1 stops on `--timeout-sec` with a lead open: Phase 2 outlives the hard stop, also when Phase 1 takes longer
  *      than the drain window to unwind, and it and the whole close tail still persist (no write after the store closed).
+ *      Its reviewer still reads the running app, although the stop already aborted the scan's own egress.
  *   2. A pooled read-only shell and a promoted workspace's shell are each SIGKILLed under a running command: both
  *      commands succeed in a fresh container and the run finishes.
  *   3. An app past the sealed-capture row ceiling, with unrelated writes and an unrelated authority flip before the
@@ -26,6 +27,8 @@ import { fileURLToPath } from 'node:url'
 import { createSynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
 import type { PlannedSynthReply, SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
 import { DB_ROW_SNAPSHOT_MAX_ROWS } from '../src/server/core/budgets/run-safety-budgets-lab.ts'
+import { POST_RUN_SEALED_EVENT } from '../src/server/core/ports/post-worker-adjudicator.ts'
+import { ADJUDICATOR_CLOSED_EVENT } from '../src/server/engine/coding-swarm/post-worker-adjudicator.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
@@ -202,6 +205,16 @@ const VERDICT_OPEN = verdict({
   label: 'INSUFFICIENT_EVIDENCE',
   citations: [],
 })
+/** A reviewer that convicts nothing, each reply served under `faults`. */
+const openReviewer =
+  (faults: PlannedSynthReply['faults']): Brain =>
+  () => ({ ...VERDICT_OPEN, faults })
+/** The same after one live read of the app. */
+const LIVE_READ = bashReply(
+  'live-read',
+  `kovo-run <<'EOF'\n${readAs('/api/reports/7', ['ann'])}\nEOF`,
+)
+const liveReviewer: Brain = v => (v.results.length === 0 ? LIVE_READ : VERDICT_OPEN)
 const SLOW_REPLY = { kind: 'ttfb_stall', ms: 2_900 } as const
 
 /** The reviewer: reads the guard and the return below it from `/repos`, then submits what that source says. */
@@ -442,6 +455,16 @@ function assertClosedCleanly(s: Scan, status: 'complete' | 'stopped'): void {
   assert.deepEqual(s.lab.engine.leftovers(), [])
 }
 
+/** The recorded status of every request the reviewer sent to the running app after the scan. */
+function liveStatusesOf(s: Scan): readonly number[] {
+  const ids = s.store
+    .eventsAfter(s.runId, 0)
+    .filter(e => e.kind === POST_RUN_SEALED_EVENT)
+    .flatMap(e => e.detail['exchangeIds'] as string[])
+  const row = s.store.client.prepare('SELECT status FROM broker_exchanges WHERE id = ?')
+  return ids.map(id => Number(row.get(id)?.['status']))
+}
+
 /** What a scan reports per tier: the confirmed, live-verified and source-evidenced rows it persisted. */
 function findingsOf(s: Scan) {
   return {
@@ -454,24 +477,32 @@ function findingsOf(s: Scan) {
 // Three at once: the deadline cases are nearly all fixed waits, so they share the host with the CPU-bound ones.
 describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
   // The stopping run's default drain window is 5s. The review's wall is the whole timeout (15s or more).
-  for (const { name, unwindMs, reviewFaults } of [
+  for (const { name, unwindMs, review, liveReads } of [
     {
       // It starts half a window after the stop and is answered 2.9s in: past the end of the one, inside the other.
       name: 'Phase 2 outlives the drain window',
       unwindMs: 2_400,
-      reviewFaults: { http: SLOW_REPLY },
+      review: openReviewer({ http: SLOW_REPLY }),
+      liveReads: 0,
     },
     {
       // Phase 1 itself outlasts the drain window: Phase 2 must still find it open, pin the repo and settle.
       name: 'Phase 1 unwinds past the drain window and Phase 2 still pins the repo',
       unwindMs: 6_000,
-      reviewFaults: {},
+      review: openReviewer({}),
+      liveReads: 0,
+    },
+    {
+      // The stop aborted Phase 1's run signal before the review began: the live read rides the review's own.
+      name: 'the reviewer still reads the live app',
+      unwindMs: 0,
+      review: liveReviewer,
+      liveReads: 1,
     },
   ])
     it(`a deadline stop with an open lead: ${name}, and the close tail persists`, async t => {
       // Once the lead is recorded the Root only waits: nothing but the deadline ends Phase 1.
       const root = rootOf([LEAD_ROUND], bashReply('wait', 'sleep 0.5'))
-      const review: Brain = () => ({ ...VERDICT_OPEN, faults: reviewFaults })
       const stoppedAtDeadline = async (timeoutSec: number): Promise<Scan> => {
         const lab = await startLab(t, 'vulnerable')
         const out = join(lab.dir, 'out')
@@ -490,6 +521,10 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       assert.equal(s.detailOf(TIER2_JUDGED_EVENT.started)['leads'], 1, s.report)
       assert.equal(s.detailOf(TIER2_JUDGED_EVENT.settled)['argued'], 1, s.report)
       assert.ok(!s.kinds.has('seam.close.review_cut_short'), s.report)
+      const live = s.detailOf(ADJUDICATOR_CLOSED_EVENT)['counters'] as Record<string, number>
+      assert.equal(live['coding_prove.explore.failed.run_aborted'] ?? 0, 0, s.report)
+      assert.equal(live['adjudicator.explore_rounds'] ?? 0, liveReads, s.report)
+      assert.deepEqual(liveStatusesOf(s), Array(liveReads).fill(200), s.report)
       assert.doesNotMatch(JSON.stringify(s.store.eventsAfter(s.runId, 0)), /repo_unpinned/)
       assertClosedCleanly(s, 'stopped')
     })

@@ -323,6 +323,7 @@ describe('3. the read-only attorney kovo-run never runs a kovo.prove script', ()
         leadId: 'lead-1',
         signal: new AbortController().signal,
         passDeadlineMs: Date.now() + 5_000,
+        passSignal: new AbortController().signal,
       })
     }
     for (const out of [

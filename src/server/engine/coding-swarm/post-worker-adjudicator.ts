@@ -3,7 +3,8 @@
  * (`core/ports/post-worker-adjudicator.ts`). One prove host over the SAME seam send primitive (`createSeamSend`) and
  * round custody (`createSeamRoundCustody`, so each round's session jar is released at round end) the scan used, bound
  * on its OWN per-handle state (never the closed bridge's counters, coverage ledger or transcript) and its OWN egress
- * run limit (`seam.v9AdjudicatorTransportOf`: the Tier 2 pass deadline, never Phase 1's expired wall):
+ * run limit (`seam.v9AdjudicatorTransportOf`: the Tier 2 pass deadline and review signal, never Phase 1's expired wall
+ * or its aborted run signal):
  *
  *   - every round is stamped `post_worker_adjudicator`, so the seam send refuses any method but `GET` / `HEAD` before
  *     the wire (`ADJUDICATOR_READ_ONLY`);
@@ -25,7 +26,7 @@ import type {
   PostWorkerAdjudicator,
 } from '../../core/ports/post-worker-adjudicator.ts'
 import type { RuntimeRoundCaller } from '../../core/ports/kovo-scan-runtime.ts'
-import type { V9Option7ExecutionSeam } from '../index.ts'
+import type { V9BrokerHttpTransport, V9Option7ExecutionSeam } from '../index.ts'
 import { createSeamRoundCustody } from './seam-round-custody.ts'
 import { createSeamSend, type SeamBridgeState } from './seam-runtime-assembly.ts'
 import type { SeamProveSend } from './seam-kernel-port.ts'
@@ -60,7 +61,22 @@ export function createPostWorkerAdjudicator(
   // The handle's OWN egress run limit: the Tier 2 pass deadline each explore carries (`passDeadlineMs`), never
   // Phase 1's latched `timed_out`. Before any explore no hop is admitted.
   let passDeadlineMs = Number.NEGATIVE_INFINITY
-  const transport = seam.v9AdjudicatorTransportOf(() => passDeadlineMs)
+  // One egress per review pass, opened by its first explore on the pass's own signal and shared by all its rounds. It
+  // also aborts with the handle, so `dispose` cuts an in-flight request.
+  let pass: { readonly signal: AbortSignal; readonly transport: V9BrokerHttpTransport } | null =
+    null
+  const bindPass = (signal: AbortSignal): void => {
+    if (pass?.signal === signal) return
+    const egressSignal = AbortSignal.any([signal, lifetime.signal])
+    pass = {
+      signal,
+      transport: seam.v9AdjudicatorTransportOf(() => passDeadlineMs, egressSignal),
+    }
+  }
+  const transport: V9BrokerHttpTransport = async req => {
+    if (pass === null) throw new Error('post-worker adjudicator: no review pass is bound')
+    return pass.transport(req)
+  }
   const personaIds = new Set(personas.map(p => p.id))
   const { proveSend } = createSeamSend(st, personaIds, () => undefined, transport)
   // Every hop also aborts with the handle: a disposed broker never receives a late wire write.
@@ -111,17 +127,18 @@ export function createPostWorkerAdjudicator(
   return {
     kind: 'live',
     explore: async (req): Promise<AdjudicatorExploreResult> => {
-      if (disposed || req.signal.aborted) {
+      if (disposed || req.signal.aborted || req.passSignal.aborted) {
         st.bump('adjudicator.explore_refused_disposed')
         return { kind: 'disposed' }
       }
       const caller: RuntimeRoundCaller = Object.freeze({
         kind: 'post_worker_adjudicator',
         leadId: req.leadId,
-        signal: AbortSignal.any([req.signal, lifetime.signal]),
+        signal: AbortSignal.any([req.signal, req.passSignal, lifetime.signal]),
       })
       st.bump('adjudicator.explore_rounds')
       passDeadlineMs = Math.max(passDeadlineMs, req.passDeadlineMs)
+      bindPass(req.passSignal)
       const outcome = await host.runExploreScript({
         script: req.script,
         ...(req.args === null ? {} : { args: req.args }),

@@ -5,6 +5,7 @@
  * `Execution`'s backstop for a session that ended without settling its run row.
  */
 import { type LiveRunGraph, type LiveRunSessionClose } from '../engine/live-adapters.ts'
+import { stoppedAtSessionDeadline } from '../engine/live-adjudicator-egress.ts'
 import {
   persistV9ThreatModel,
   recordV9OriginCoverage,
@@ -259,9 +260,9 @@ export function postLoopReviewMandateOf(
 ): PostLoopReviewMandate | null {
   const owns = sessionOwnsRun(session.run, fresh)
   if (runStatus !== null && owns) return { kind: 'settlement', signal: session.graph.signal }
-  if (session.graph.runtime.wallNow() < session.deadlineMs) return null
-  const stoppedFromSession =
-    fresh.status === 'stopped' && fresh.sessionEpoch === session.run.sessionEpoch + 1
+  const nowMs = session.graph.runtime.wallNow()
+  if (nowMs < session.deadlineMs) return null
+  const stoppedFromSession = stoppedAtSessionDeadline(session.run, fresh, session.deadlineMs, nowMs)
   return owns || stoppedFromSession
     ? { kind: 'deadline_stop', ...openDeadlineReviewSignal(session.graph.signal) }
     : null

@@ -110,9 +110,10 @@ function phase1TimedOut(): Fixture {
     hostRuntime: liveHostRuntime,
     storage: { event: () => {}, run: (id: string) => ({ id, approvedPersonaIds: [] }) },
     v9Transport: createV9BrokerTransport(egress),
-    v9AdjudicatorTransportOf: deadline =>
+    v9AdjudicatorTransportOf: (deadline, signal) =>
       createV9BrokerTransport({
         ...egress,
+        host: { ...egress.host, signal },
         metrics: { ...egress.metrics, probesSent: 0, terminationReason: 'completed' },
         deadlineMs: deadline,
       }),
@@ -138,6 +139,7 @@ async function explore(f: Fixture, script: string, passDeadlineMs: number): Prom
     signal: new AbortController().signal,
     timeoutMs: 3_000,
     passDeadlineMs,
+    passSignal: new AbortController().signal,
   })
   assert.equal(res.kind, 'ran')
   if (res.kind !== 'ran') throw new Error('unreachable')
