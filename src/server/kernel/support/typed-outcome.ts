@@ -974,7 +974,6 @@ function requestBodyOf(p: FactEvidenceProjection, arm: CustodyArm): string | nul
 export type ProbeAcceptanceMode =
   | { readonly kind: 'served_2xx_only' }
   | { readonly kind: 'effect_witnessed_prg_mutation'; readonly followUpGet: CustodyArm }
-  | { readonly kind: 'bodyless_204_reference'; readonly references: readonly CustodyArm[] }
 
 export const SERVED_2XX_ONLY: ProbeAcceptanceMode = Object.freeze({ kind: 'served_2xx_only' })
 
@@ -990,7 +989,8 @@ export function isBodyless204(p: FactEvidenceProjection, arm: CustodyArm): boole
  * media type a bodyless `204` never states).
  */
 function sameOperation2xx(p: FactEvidenceProjection, r: CustodyArm, probe: CustodyArm): boolean {
-  if (!p.owns(r) || r.ref === probe.ref || foldSealedOutcome(p.view, r.ref).kind !== 'ok') return false
+  if (!p.owns(r) || r.ref === probe.ref || foldSealedOutcome(p.view, r.ref).kind !== 'ok')
+    return false
   const body = p.view.rawBodyText(r.ref, 'response')
   if ('kind' in body || p.view.read(body) === '') return false
   const dims = ['origin', 'object', 'operation'] as const
@@ -998,10 +998,21 @@ function sameOperation2xx(p: FactEvidenceProjection, r: CustodyArm, probe: Custo
 }
 
 /**
+ * S1-RK5: the one media type of the sealed same-operation `2xx` references the projection holds for a bodyless `204`
+ * (`''`: none, so a typed denial never matches it; references that disagree or state none: `null`, fail closed).
+ */
+function bodyless204MediaType(p: FactEvidenceProjection, probe: CustodyArm): string | null {
+  const refs = p.facts.flatMap(f => p.arm(f) ?? []).filter(r => sameOperation2xx(p, r, probe))
+  const ms = new Set(refs.map(r => responseMediaType(p, r)))
+  if (ms.size === 0) return ''
+  const [m] = ms
+  return ms.size === 1 && m !== '' ? (m ?? null) : null
+}
+
+/**
  * The media type a control's denial must match: the probe's own; under a PRG acceptance a probe with NO `Content-Type`
- * (`''`) reads its follow-up `GET`'s (a repeated / unobserved header, `null`, still fails closed). S1-RK5: a bodyless
- * `204` with no `Content-Type` reads its sealed same-operation `2xx` references' one media type (references that
- * disagree or state none: `null`); with no reference it stays `''`, so a typed denial never matches it (fail closed).
+ * (`''`) reads its follow-up `GET`'s (a repeated / unobserved header, `null`, still fails closed). S1-RK5: a served
+ * bodyless `204` with no `Content-Type` reads its sealed same-operation `2xx` references' (`bodyless204MediaType`).
  */
 export function probeMediaType(
   p: FactEvidenceProjection,
@@ -1011,17 +1022,9 @@ export function probeMediaType(
   const own = responseMediaType(p, probe)
   switch (acceptance.kind) {
     case 'served_2xx_only':
-      return own
+      return own === '' && isBodyless204(p, probe) ? bodyless204MediaType(p, probe) : own
     case 'effect_witnessed_prg_mutation':
       return own === '' ? responseMediaType(p, acceptance.followUpGet) : own
-    case 'bodyless_204_reference': {
-      if (own !== '' || !isBodyless204(p, probe)) return own
-      const refs = acceptance.references.filter(r => sameOperation2xx(p, r, probe))
-      const ms = new Set(refs.map(r => responseMediaType(p, r)))
-      if (ms.size === 0) return own
-      const [m] = ms
-      return ms.size === 1 && m !== '' ? (m ?? null) : null
-    }
     default: {
       const unreachable: never = acceptance
       throw new TypeError(`unknown probe acceptance ${JSON.stringify(unreachable)}`)

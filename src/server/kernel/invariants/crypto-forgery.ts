@@ -123,7 +123,7 @@ export const edgeTargetEntries = (
  * without serving a 2xx. It credits nothing alone: `state-witness.ts` admits it as a terminal only through its strict
  * readback (`nonzero` delta, pre-write baselines, sole writer), and composite-receipt-6 requires that readback.
  */
-export const isCommittedNonSuccessShape = (e: HostTranscriptEntry): boolean =>
+export const isCommittedNonSuccessShape = (e: HydratableEntry): boolean =>
   ['POST', 'PUT', 'PATCH', 'DELETE'].includes(e.step.method.toUpperCase()) &&
   !stepReadsState(e.step) &&
   (e.step.status === 500 || entryIsPostRedirectGet(e))

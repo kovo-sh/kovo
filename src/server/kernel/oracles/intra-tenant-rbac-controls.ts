@@ -19,6 +19,7 @@ import {
   projectFactEvidence,
   responseMediaType,
   sealedPartialOkVeto,
+  SERVED_2XX_ONLY,
 } from '../support/typed-outcome.ts'
 import {
   hasUnambiguousQuery,
@@ -101,9 +102,7 @@ function sealedAnonPair(
 ) {
   const p = projectFactEvidence([aFact, probeFact, ...refs], sealLiveEvidenceView)
   const [a, q] = [p?.arm(aFact) ?? null, p?.arm(probeFact) ?? null]
-  const references = refs.flatMap(f => p?.arm(f) ?? [])
-  const acceptance = { kind: 'bodyless_204_reference', references } as const
-  return p && a && q ? { p, a, q, acceptance } : null
+  return p && a && q ? { p, a, q } : null
 }
 /**
  * C84-W1 (E3): the legacy denied-control reading of an anon arm, minus a denial that is `410` (`gone`) or an edge
@@ -119,20 +118,22 @@ function sealedAnonDenied(
 ): boolean {
   // c60-4dbb02aa5b: the canonical anon refusal (credential-free arm, no 2xx soft denial on a write).
   if (!isAnonReplayRefused(anonArmOf(anon, aFact, graph), DENIED_OR_NOT_FOUND, false)) return false
-  const refs = graph.exchanges.filter(
-    f =>
-      probeFact.status === 204 &&
-      f.exchangeId !== probeFact.exchangeId &&
-      f.exchangeId !== aFact.exchangeId &&
-      f.operationKey === probeFact.operationKey &&
-      isOk2xx(f),
-  )
-  const s = sealedAnonPair(aFact, probeFact, refs)
+  // S1-RK5: a bodyless `204` probe is re-sealed beside its same-operation `2xx` facts (its media-type references).
+  const pair = sealedAnonPair(aFact, probeFact)
+  const refs = (): FactExchange[] =>
+    graph.exchanges.filter(
+      f =>
+        f.exchangeId !== probeFact.exchangeId &&
+        f.exchangeId !== aFact.exchangeId &&
+        f.operationKey === probeFact.operationKey &&
+        isOk2xx(f),
+    )
+  const s = pair && isBodyless204(pair.p, pair.q) ? sealedAnonPair(aFact, probeFact, refs()) : pair
   if (!s) return false
   const ao = foldSealedOutcome(s.p.view, s.a.ref)
   if (ao.kind === 'unsealed') return false
   if (ao.kind === 'other' && ao.outcome.kind === 'not_found' && ao.outcome.gone) return false
-  const d = assessBoundDenialControl(s.p, s.a, s.q, null, s.acceptance)
+  const d = assessBoundDenialControl(s.p, s.a, s.q)
   if (d.kind === 'no_premise' && (d.gap === 'gone' || d.gap === 'edge_challenge_not_authz'))
     return false
   const wireForbiddenOrNotFound =
@@ -142,7 +143,7 @@ function sealedAnonDenied(
       !ao.outcome.gone &&
       ao.outcome.source === 'wire')
   const am = responseMediaType(s.p, s.a),
-    pm = probeMediaType(s.p, s.q, s.acceptance)
+    pm = probeMediaType(s.p, s.q, SERVED_2XX_ONLY)
   // S1-RK5: a bodyless `204` states no media type, so ANY typed anon denial (a `401` too) must match its sealed
   // same-operation `2xx` reference's: an HTML edge challenge mismatches, and no reference fails closed.
   const typed204 = isBodyless204(s.p, s.q) && am !== ''

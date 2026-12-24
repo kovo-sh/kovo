@@ -301,7 +301,13 @@ function decodePass(t: string): Pass {
   while (i < t.length) {
     const c = t[i]
     const step =
-      c === '%' ? percentStep(t, i) : c === '\\' ? backslashStep(t, i) : c === '&' ? ampStep(t, i) : null
+      c === '%'
+        ? percentStep(t, i)
+        : c === '\\'
+          ? backslashStep(t, i)
+          : c === '&'
+            ? ampStep(t, i)
+            : null
     if (step === 'opaque') return { kind: 'opaque' }
     if (step === null) {
       out += c
@@ -318,7 +324,7 @@ function decodePass(t: string): Pass {
  */
 function decodedLayers(raw: string): readonly string[] | null {
   const layers = [raw]
-  for (let cur = raw; ; ) {
+  for (let cur = raw; ;) {
     const next = decodePass(cur)
     if (next.kind === 'opaque') return null
     if (next.text === cur) return layers

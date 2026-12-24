@@ -1443,7 +1443,13 @@ function selectReadback<T extends HydratableEntry>(
   admission: TerminalAdmission,
   postChainIds: readonly string[],
   termEx: T | undefined,
-  ...[entriesById, isCrossTenantCls, isOwnTenantOnly, hasEntryBody, isStubEntry]: ReadbackSelectors<T>
+  ...[
+    entriesById,
+    isCrossTenantCls,
+    isOwnTenantOnly,
+    hasEntryBody,
+    isStubEntry,
+  ]: ReadbackSelectors<T>
 ): { postMutRb: T | undefined; rejectedZeroDelta: boolean } {
   if (!termEx || admission === 'refused' || !isFiniteTs(termEx.timestampMs))
     return { postMutRb: undefined, rejectedZeroDelta: false }

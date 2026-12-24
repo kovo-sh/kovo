@@ -128,7 +128,8 @@ describe('S1-RK1: PRG / committed-500 terminal state witness', () => {
     })
     const pre = o.pre === undefined ? [] : [read('pre', 'control', o.pre.slot, o.pre.state)]
     const entries = [...pre, ctl, prb, read('rb', 'probe', 4, o.post), ...(o.extra ?? [])]
-    const claim = 'The anon login wall on POST /api/subscription is bypassed by a forged client-IP header.'
+    const claim =
+      'The anon login wall on POST /api/subscription is bypassed by a forged client-IP header.'
     const receipt: CompositeProofReceipt = {
       chainId: 'CF10-RK1',
       terminalVulnClass: 'auth_bypass',
@@ -167,7 +168,9 @@ describe('S1-RK1: PRG / committed-500 terminal state witness', () => {
     confirms(verdict({ term: ERR, pre: FREE, post: sub('enterprise') }))
     // The 2xx path is unchanged: a served write needs no baseline.
     const served = JSON.stringify({ ok: true, data: sub('enterprise') })
-    confirms(verdict({ term: { status: 200, headers: JSON_CT, body: served }, post: sub('enterprise') }))
+    confirms(
+      verdict({ term: { status: 200, headers: JSON_CT, body: served }, post: sub('enterprise') }),
+    )
   })
 
   it('clean twin: a zero-delta PRG 303 validation flash and a zero-delta 500 stay rejected', () => {
@@ -181,7 +184,13 @@ describe('S1-RK1: PRG / committed-500 terminal state witness', () => {
     // The baseline read lands after the terminal was sent (between it and the readback): no pre-write observation.
     rejects(verdict({ term: PRG, pre: { state: sub('free'), slot: 3 }, post: sub('enterprise') }))
     // The baseline already served `plan: enterprise`; only the seat count moved, which the write never named.
-    rejects(verdict({ term: PRG, pre: { state: sub('enterprise', 20), slot: 0 }, post: sub('enterprise') }))
+    rejects(
+      verdict({
+        term: PRG,
+        pre: { state: sub('enterprise', 20), slot: 0 },
+        post: sub('enterprise'),
+      }),
+    )
   })
 
   it('clean twin: another possibly-committed write inside the baseline -> readback window breaks write exclusivity', () => {
@@ -307,7 +316,9 @@ describe('S1-RK4: in-window inert grant-object read', () => {
     vetoes(verdict([roleRead('admin_a')]))
     for (const who of ['admin_a', 'admin_b'] as const)
       vetoes(verdict([roleRead(who, { path: '/api/v1/invites/inv_7781/accept' })]))
-    vetoes(verdict([roleRead('admin_b', { responseHeaders: { ...JSON_HDR, 'set-cookie': 'sid=x' } })]))
+    vetoes(
+      verdict([roleRead('admin_b', { responseHeaders: { ...JSON_HDR, 'set-cookie': 'sid=x' } })]),
+    )
     vetoes(verdict([roleRead('admin_b', { path: '/api/v1/roles/1?grant=admin_a' })]))
     const assign = roleRead('admin_b', {
       method: 'POST',
@@ -368,7 +379,14 @@ describe('S1-RK5: bodyless 204 probe media-type reference', () => {
   function run(anon: Partial<Ex>, priv: Partial<Ex> = {}) {
     const del = { method: 'DELETE', path: ITEM }
     return evaluateIntraTenantRbac({
-      probeExchange: ex({ ...member, ...del, exchangeId: 'probe', seq: 7, status: 204, responseBody: '' }),
+      probeExchange: ex({
+        ...member,
+        ...del,
+        exchangeId: 'probe',
+        seq: 7,
+        status: 204,
+        responseBody: '',
+      }),
       premise: {
         kind: 'dynamic_sibling_denial',
         hostVerified: hostVerifiedPremiseForTest(),
@@ -528,7 +546,12 @@ describe('S1-RK7: browser sink bounded fixpoint decode', () => {
     rawWrite('admin', `${PAGE}/banner`, `{"body":"<p data-note=\\"${planted}\\"></p>"}`),
   ]
   function stored(rows: readonly Row[]): CausalProofRequest {
-    const ledger = rows.map(([exchangeId, raw], i) => ({ origin: ORIGIN, ...raw, exchangeId, seq: i + 1 }))
+    const ledger = rows.map(([exchangeId, raw], i) => ({
+      origin: ORIGIN,
+      ...raw,
+      exchangeId,
+      seq: i + 1,
+    }))
     const loads = { frameLoad: 'view-load', twinLoad: 'twin-load' }
     return {
       family: 'browser_exec',
@@ -599,7 +622,11 @@ describe('S1-RK7: browser sink bounded fixpoint decode', () => {
     {
       id: 'cf10-stored-render-load-bare-percent-query-tp',
       side: 'tp',
-      request: stored([twinRow, writeRow, ['view-load', view('viewer', `${PAGE}?discount=50%off`)]]),
+      request: stored([
+        twinRow,
+        writeRow,
+        ['view-load', view('viewer', `${PAGE}?discount=50%off`)],
+      ]),
       expected: { confirmed: true },
     },
     {
@@ -661,7 +688,11 @@ describe('S1-RK7: browser sink bounded fixpoint decode', () => {
 
   it('FP corpus pin: the case persists exactly these requests and replays them', () => {
     const id = 'r305-stage2-cf10-escaped-nonce-plant-fp'
-    const pin = corpus(id) as { side: string; expected: { confirmed: boolean }; causalSealerPins: Pin[] }
+    const pin = corpus(id) as {
+      side: string
+      expected: { confirmed: boolean }
+      causalSealerPins: Pin[]
+    }
     assert.equal(pin.side, 'fp')
     assert.equal(pin.expected.confirmed, false)
     assert.deepEqual(pin.causalSealerPins, JSON.parse(JSON.stringify(PINS)))
