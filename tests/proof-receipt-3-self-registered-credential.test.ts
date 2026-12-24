@@ -103,6 +103,18 @@ describe('auth_bypass: a probe re-sending the prober-registered credential is or
       replayCase(transcript(byId('signup'), byId('ctl'), unregisteredProbe, later)),
       CONFIRMED,
     )
+    // The model re-running the identical request first, and an earlier same-route attempt bounced by the login wall.
+    const rerun: Exchange = { ...unregisteredProbe, id: 'rerun', arm: 'setup' }
+    const bounced: Exchange = {
+      ...byId('ctl'),
+      id: 'bounced',
+      arm: 'setup',
+      requestJson: { debug_session: UNREGISTERED },
+    }
+    assert.deepEqual(
+      replayCase(transcript(byId('signup'), rerun, bounced, byId('ctl'), unregisteredProbe)),
+      CONFIRMED,
+    )
     assert.deepEqual(
       replayCase(transcript(byId('signup'), later, byId('ctl'), unregisteredProbe)),
       REJECTED,
@@ -122,10 +134,10 @@ describe('auth_bypass: a probe re-sending the prober-registered credential is or
   } as const
 
   test('registers both sign-up variants over confirming auth_bypass corpus TPs', () => {
-    assert.deepEqual(
-      points.map(p => p.variant).sort(),
-      ['form_signup_body_login', 'json_signup_query_login'],
-    )
+    assert.deepEqual(points.map(p => p.variant).sort(), [
+      'form_signup_body_login',
+      'json_signup_query_login',
+    ])
     for (const id of Object.values(SEEDS))
       assert.ok(
         seeds.some(c => c.id === id),

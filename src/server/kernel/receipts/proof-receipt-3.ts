@@ -13,7 +13,11 @@ import {
   strictlyBeforeByHostOrder,
 } from '../support/host-order.ts'
 import { classifyErrorEnvelope } from '../../protocol/operation-ir.ts'
-import { foldTranscriptEntryOutcome, outcomeIsOk } from '../support/typed-outcome.ts'
+import {
+  foldTranscriptEntryOutcome,
+  outcomeIsAuthDenial,
+  outcomeIsOk,
+} from '../support/typed-outcome.ts'
 import type { HostSanitizedReceipt } from '../../evidence-provenance.ts'
 import { bindEvidence, entryOperationRequirement } from '../support/evidence-binding.ts'
 import type { NonceBinding } from '../../nonce-ledger.ts'
@@ -136,9 +140,10 @@ const carriesIdGradeRun = (v: string): boolean =>
 
 /**
  * R3-05 P0 bf50bdf0c2: the exchange whose request already carried a value the probe's query / body adds over the
- * control: another operation (method or route) on the same origin, not denied 401 / 403 and not provably after the probe
- * (a sign-up, login or profile write). The probe then presents the prober's own credential: ordinary authentication past
- * a 401 or an anon login wall, never a bypass. Key names are never read; any doubt (unordered, unread plane) vetoes.
+ * control (a sign-up, login or profile write on the same origin): neither denied (a 401 / 403, an envelope denial or
+ * the probe's own anon login wall) nor provably after the probe, nor a byte-identical replay of the probe's request (the
+ * probe itself again). The probe then presents the prober's own credential: ordinary authentication past a 401 or an
+ * anon login wall, never a bypass. Key names are never read; any doubt (unordered, unread plane) vetoes.
  */
 function proberSentProbeAddition(
   control: ReceiptTranscriptEntry,
@@ -148,13 +153,18 @@ function proberSentProbeAddition(
   const ctl = requestLeafValues(control)
   const added = [...requestLeafValues(probe)].filter(v => !ctl.has(v) && carriesIdGradeRun(v))
   if (added.length === 0) return null
-  const prbMethod = probe.step.method.toUpperCase(),
-    prbRoute = routeOf(probe.step)
+  const prbBody = requestBodyOfEntry(probe)
+  const replaysProbe = (e: ReceiptTranscriptEntry): boolean =>
+    prbBody !== null &&
+    probe.step.pathAndQuery !== undefined &&
+    e.step.method.toUpperCase() === probe.step.method.toUpperCase() &&
+    e.step.pathAndQuery === probe.step.pathAndQuery &&
+    requestBodyOfEntry(e) === prbBody
   for (const e of allEntries) {
     if (e.exchangeId === probe.exchangeId || e.exchangeId === control.exchangeId) continue
-    if (e.step.method.toUpperCase() === prbMethod && routeOf(e.step) === prbRoute) continue
     if (e.origin !== undefined && probe.origin !== undefined && e.origin !== probe.origin) continue
-    if (e.step.status === 401 || e.step.status === 403) continue
+    if (outcomeIsAuthDenial(foldTranscriptEntryOutcome(e)) || authBypassDenies(e, probe)) continue
+    if (replaysProbe(e)) continue
     if (strictlyBeforeByHostOrder(clockArmOf(probe), clockArmOf(e), legacyClockStrictlyBefore))
       continue
     const leaves = requestLeafValues(e)
