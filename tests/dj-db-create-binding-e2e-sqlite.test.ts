@@ -18,6 +18,13 @@
  *     through `POST /api/notes/save` naming it only in the form body (`200 {"success":true}`), alice's HTML list reads
  *     the write back: confirmed on the span's mutated `sPostProbe`; its twin denies the save behind the same `200`
  *     (`mutation_canary_not_in_bound_object`);
+ *   - TP-4 (`created_wire_key`): `POST /items/add/ -> 302 Location: /items/3/change/` files the owned item AND an owned
+ *     polymorphic activity row (`activity` 7 -> `members` -> alice, no FK to `items`) holding the canary; the span
+ *     narrows the two owned rows to the one the create's minted `Location` key names, and bob's
+ *     `GET /items/add/?copy_item=3` confirms. Its clean twins (0 FP): the copy view refuses bob `403`; a log row sharing
+ *     key `3` stays `multiple_owned_rows`; a foreign-owned or no-FK copy refuses before any key narrowing
+ *     (`unowned_copy` / `owned_plus_no_fk_copy`); an owned `audit_log` row one FK hop from alice's identity row rides the
+ *     sealed reads' grant frontier, so the untouched kernel refuses it (`db_row_diff_canary_unlocated`);
  *   - KIS: every tapped input also persists through production `saveKernelInputSnapshot` (sanitize + `kis-cas/v3`)
  *     and replays to the same span verdict, its host-signed reads byte-exact despite a credential-shaped cell;
  *   - clean twins (0 FP, the claim stays `victim_object_binding_missing`, the span's exact `db_row_diff_*` verdict):
@@ -52,6 +59,7 @@ import {
   spanVerdictOf,
   type Proved,
   type Tapped,
+  type Twin,
 } from './helpers/db-create-binding-harness.ts'
 
 /**
@@ -120,6 +128,28 @@ const TENANT_ITEM_READ = `
   await kovo.http('principal_a', { method: 'GET', url: at });
   const id = at.split('/edit/')[1].split('/')[0];
   await kovo.diff({ probe: () => kovo.http('principal_b', { method: 'GET', url: '/t-b/items/edit/' + id + '/' }) });`
+
+/** alice's item create (its log row filed beside it), the PRG readback, then bob's copy view of the minted id. */
+const ITEM_LOG_COPY_READ = `
+  const c = kovo.mint('victimCanary', { format: 'slug' });
+  const created = await kovo.http('principal_a', { method: 'POST', url: '/items/add/', form: { title: c } });
+  const at = created.headers['location'];
+  await kovo.http('principal_a', { method: 'GET', url: at });
+  await kovo.http('principal_a', { method: 'GET', url: at });
+  const id = at.split('/')[2];
+  await kovo.diff({ probe: () => kovo.http('principal_b', { method: 'GET', url: '/items/add/?copy_item=' + id }) });`
+
+/**
+ * The next item is `items` 3; the log row beside it is `activity` 7 (or `audit_log` 7), `collide`: key 3 too. Each
+ * `members` row hangs off one user (alice's 5, carol's 6): an `activity` row reaches its owner two FK hops away.
+ */
+const itemLogSeed = (collide: boolean): string => `
+  CREATE TABLE members (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id));
+  CREATE TABLE activity (id INTEGER PRIMARY KEY, member_id INTEGER NOT NULL REFERENCES members(id), body TEXT);
+  INSERT INTO members (id, user_id) VALUES (5, 101), (6, 103);
+  INSERT INTO items (id, owner_id, title) VALUES (2, 103, 'carol item');
+  INSERT INTO activity (id, member_id, body) VALUES (${collide ? 2 : 6}, 6, 'seeded');
+  INSERT INTO audit_log (id, actor_id, body) VALUES (6, 103, 'seeded');`
 
 /** Confirmed, every round's span attested by the kernel, and every tapped input replays from its KIS capsule. */
 function assertSpanConfirmed(r: Proved): void {
@@ -322,5 +352,55 @@ describe('DB-BINDING S2 clean twins: the span never credits a row the owner did 
     assert.equal(r.out.reasonCode, 'mutation_canary_not_in_bound_object', dump(r))
     // The span still binds the row (the create is sound); the unchanged `sPostProbe` credits no mutation.
     for (const x of r.tapped) assert.equal(spanVerdictOf(x.input), 'attested', dump(r))
+  })
+})
+
+describe('P38: created_wire_key narrows an owned item beside its owned polymorphic log row', () => {
+  const voidedAs = (r: Proved, cause: string): number =>
+    r.counters.get(`coding_prove.db_create_span.void.canary_row_ambiguous.${cause}`) ?? 0
+  const itemCopy = (twin: Twin, collide = false) => ({
+    mode: 'read' as const,
+    twin,
+    script: ITEM_LOG_COPY_READ,
+    seedSql: itemLogSeed(collide),
+  })
+
+  it('TP-4: the minted Location key names the ONE owned row: bob copying it confirms', async t => {
+    const r = await prove(t, itemCopy('item_activity'))
+    assertSpanConfirmed(r)
+    assert.equal(voidedAs(r, 'multiple_owned_rows'), 0, dump(r))
+  })
+
+  it('TP-4 twin enforced_403: the copy view refuses bob, never confirms', async t => {
+    const r = await prove(t, itemCopy('item_activity_enforced'))
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.ok(r.tapped.length >= 1, dump(r))
+    for (const x of r.tapped) assert.equal(x.verdict.confirmed, false, dump(r))
+  })
+
+  it('TP-4 twin same_pk_collision: the minted key names both owned rows, stays multiple_owned_rows', async t => {
+    const r = await prove(t, itemCopy('item_activity', true))
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.counters.get('coding_prove.db_create_span.sealed'), undefined, dump(r))
+    assert.ok(voidedAs(r, 'multiple_owned_rows') >= 1, dump(r))
+  })
+
+  for (const [twin, cause] of [
+    ['item_activity_foreign', 'unowned_copy'],
+    ['item_board', 'owned_plus_no_fk_copy'],
+  ] as const)
+    it(`TP-4 twin ${twin}: refused as ${cause} before any key narrowing`, async t => {
+      const r = await prove(t, itemCopy(twin))
+      assert.equal(r.out.confirmed, false, dump(r))
+      assert.equal(r.counters.get('coding_prove.db_create_span.sealed'), undefined, dump(r))
+      assert.ok(voidedAs(r, cause) >= 1, dump(r))
+    })
+
+  it('TP-4 frontier pin: an owned audit row one FK hop from the owner rides the frontier, kernel refuses', async t => {
+    const r = await prove(t, itemCopy('item_audit'))
+    // The host narrows and seals the span; the untouched kernel sees the canary on a grant-frontier row (fail closed).
+    assert.equal(voidedAs(r, 'multiple_owned_rows'), 0, dump(r))
+    assert.ok((r.counters.get('coding_prove.db_create_span.sealed') ?? 0) >= 1, dump(r))
+    assertSpanRefused(r, 'db_row_diff_canary_unlocated')
   })
 })
