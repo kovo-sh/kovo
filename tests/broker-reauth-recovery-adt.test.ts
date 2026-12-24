@@ -66,7 +66,13 @@ function retry(
       isolatedKey: null,
       servedIsolated: null,
     },
-    ...{ isolatedSessions: new IsolatedSessionCache(), universe: CANONICAL_LOGIN, reauthHandler, callerSignal, surface },
+    ...{
+      isolatedSessions: new IsolatedSessionCache(),
+      universe: CANONICAL_LOGIN,
+      reauthHandler,
+      callerSignal,
+      surface,
+    },
     rebuildSharedHeaders: () => ({ Authorization: 'Bearer fresh' }),
     clearJarCookies: rebuilt => void cleared.push(rebuilt),
   })

@@ -250,7 +250,11 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     }
     if (req.sessionGroupRole === 'control' || req.sessionGroupRole === 'probe')
       return [resolveJarKey({ ...req, sessionGroupRole: 'setup' }, grant).jarKey]
-    return [(req.sessionGroupRole ?? 'default') === 'default' && req.session !== undefined ? baseKey : null]
+    return [
+      (req.sessionGroupRole ?? 'default') === 'default' && req.session !== undefined
+        ? baseKey
+        : null,
+    ]
   }
 
   protected getOrCreateSessionJar(req: BrokerHttpRequest, grant: Grant): SessionJar | undefined {
@@ -275,9 +279,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
         ? [frozenSourceKey, live === null ? null : this.frozenForkSourceKey(live, grant)]
         : [
             ...this.jarSeedKeys(req, grant, baseKey),
-            ...(live && liveJar
-              ? [liveJar.jarKey, ...this.jarSeedKeys(live, grant, baseKey)]
-              : []),
+            ...(live && liveJar ? [liveJar.jarKey, ...this.jarSeedKeys(live, grant, baseKey)] : []),
           ]
     const seed = seedKeys.flatMap(k => (k === null ? [] : (this.sessionJars.get(k) ?? []))).at(0)
     // A frozen fork clones its source's live jar only: no source jar, no fork (never a baseline stand-in).

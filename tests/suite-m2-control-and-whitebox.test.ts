@@ -182,10 +182,11 @@ describe('RequestBroker isolated control sessions', () => {
     assert.equal(authManager.sessions.session('member_b', runId)?.value, 'tok_minted_seq_1_abcdef123456')
     assert.deepEqual(buildPersonaHeader(grantMember, targetOrigin), sharedHeaderBefore)
 
+    const live = { storage, origin: targetOrigin, universe: CANONICAL_LOGIN }
     // Static non-login personas return null cleanly without making any login HTTP calls.
-    assert.equal(await authManager.mintIsolatedPersonaSession('static_viewer', runId, { storage, origin: targetOrigin, universe: CANONICAL_LOGIN }), null)
-    assert.equal(await authManager.mintIsolatedPersonaSession('static_api', runId, { storage, origin: targetOrigin, universe: CANONICAL_LOGIN }), null)
-    assert.equal(await authManager.mintIsolatedPersonaSession('unknown_actor', runId, { storage, origin: targetOrigin, universe: CANONICAL_LOGIN }), null)
+    assert.equal(await authManager.mintIsolatedPersonaSession('static_viewer', runId, live), null)
+    assert.equal(await authManager.mintIsolatedPersonaSession('static_api', runId, live), null)
+    assert.equal(await authManager.mintIsolatedPersonaSession('unknown_actor', runId, live), null)
     assert.equal(getLoginCount(), 2)
   })
 

@@ -481,8 +481,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       isolatedKey,
       servedIsolated: params.servedIsolated,
       isolatedSessions: req.forkDial === undefined ? this.isolatedSessions : this.forkSessions,
-      universe:
-        req.forkDial === undefined ? CANONICAL_LOGIN : { kind: 'fork', dial: req.forkDial },
+      universe: req.forkDial === undefined ? CANONICAL_LOGIN : { kind: 'fork', dial: req.forkDial },
       ...(this.mintIsolatedSessionHandler !== undefined
         ? { mintIsolatedSession: this.mintIsolatedSessionHandler }
         : {}),

@@ -9,7 +9,10 @@ import { randomUUID } from 'node:crypto'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
-import { attestVaultCookieSameSite, VaultCookieReissueLedger } from './broker-vault-cookie-samesite.ts'
+import {
+  attestVaultCookieSameSite,
+  VaultCookieReissueLedger,
+} from './broker-vault-cookie-samesite.ts'
 import { buildPersonaHeader } from '../custody/vault.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
 import { classifyTargetClass } from '../../target-load-policy.ts'

@@ -9,7 +9,13 @@ type IssuedSameSite = NonNullable<PersonaCookieRecord['issuedSameSite']>
 /** A raw-`Set-Cookie`-parsed `SameSite` (`null` / unrecognized = attribute absent) as an issued attribute. */
 const issuedSameSiteOf = (raw: string | null | undefined): IssuedSameSite => {
   const lower = raw?.toLowerCase()
-  return lower === 'strict' ? 'Strict' : lower === 'lax' ? 'Lax' : lower === 'none' ? 'None' : 'omitted'
+  return lower === 'strict'
+    ? 'Strict'
+    : lower === 'lax'
+      ? 'Lax'
+      : lower === 'none'
+        ? 'None'
+        : 'omitted'
 }
 
 /**
@@ -38,12 +44,17 @@ export function attestVaultCookieSameSite(params: {
   for (const name of params.vaultCookieNames) {
     const value = params.vaultCookies.get(name)
     if (value === undefined) continue
-    const issued = new Set(records.filter(r => r.name === name && r.value === value).map(r => r.issuedSameSite))
+    const issued = new Set(
+      records.filter(r => r.name === name && r.value === value).map(r => r.issuedSameSite),
+    )
     const [only] = issued
     const key = name.toLowerCase()
     const jar = jarIssued.get(key) ?? new Set<IssuedSameSite>()
     const attested =
-      issued.size === 1 && only !== undefined && !params.reissued.has(key) && [...jar].every(v => v === only)
+      issued.size === 1 &&
+      only !== undefined &&
+      !params.reissued.has(key) &&
+      [...jar].every(v => v === only)
         ? only
         : null
     byKey.set(key, byKey.has(key) && byKey.get(key) !== attested ? null : attested)
@@ -67,7 +78,11 @@ export class VaultCookieReissueLedger {
     runKey: string,
     handle: string,
     records: readonly PersonaCookieRecord[] | undefined,
-    issued: Iterable<{ readonly name: string; readonly value: string; readonly sameSite?: string | null }>,
+    issued: Iterable<{
+      readonly name: string
+      readonly value: string
+      readonly sameSite?: string | null
+    }>,
   ): void {
     const attested = (records ?? []).filter(r => r.issuedSameSite !== undefined)
     if (attested.length === 0) return
@@ -76,7 +91,12 @@ export class VaultCookieReissueLedger {
       const named = attested.filter(r => r.name.toLowerCase() === key)
       if (named.length === 0) continue
       const attr = issuedSameSiteOf(cookie.sameSite)
-      if (cookie.value && named.some(r => r.name === cookie.name && r.value === cookie.value && r.issuedSameSite === attr))
+      if (
+        cookie.value &&
+        named.some(
+          r => r.name === cookie.name && r.value === cookie.value && r.issuedSameSite === attr,
+        )
+      )
         continue
       const run = this.byRun.get(runKey) ?? new Map<string, Set<string>>()
       this.byRun.set(runKey, run.set(handle, (run.get(handle) ?? new Set()).add(key)))

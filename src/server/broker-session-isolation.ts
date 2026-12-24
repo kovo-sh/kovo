@@ -721,7 +721,8 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
       const { lookup } = outcome
       extraSecrets.push(...lookup.generation.ownSecrets)
       // Only a live login can evict the live shared session: a fork's own login is never probed for it.
-      const isolatedFreshMint = lookup.fresh && universe.kind === 'canonical' ? { origin: initialOrigin, startedAt, headers: lookup.headers } : null
+      const evicts = lookup.fresh && universe.kind === 'canonical'
+      const isolatedFreshMint = evicts ? { origin: initialOrigin, startedAt, headers: lookup.headers } : null
       return {
         ...{ kind: 'resolved', personaHeaders: lookup.headers, isolatedKey, recoveryKey: isolatedKey, isolatedMintedAt: lookup.mintedAt },
         ...{ isolatedCookieScopes: lookup.cookieScopes, isolatedFreshMint },

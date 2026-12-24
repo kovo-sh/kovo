@@ -254,7 +254,7 @@ async function forkedRun(t: Pick<TestContext, 'after'>) {
     attachCanaryBroker: () => undefined,
   }
   const { broker } = composeExecutionServices(
-    ...[store, runtime, { personaAuth }] as const,
+    ...([store, runtime, { personaAuth }] as const),
     ({ storage }) => new RequestBroker({ storage }),
   )
   t.after(async () => {
@@ -332,7 +332,10 @@ describe('a session that expires inside a lab fork', () => {
     // The same round's live hop: the live credential, no re-login, and no cookie the fork issued.
     const back = await send('alice', 'GET', '/api/notes/alice')
     assert.equal(back.status, 200, back.body)
-    assert.deepEqual(live.seen.map(s => [s.line, s.sid]), [['GET /api/notes/alice', sid]])
+    assert.deepEqual(
+      live.seen.map(s => [s.line, s.sid]),
+      [['GET /api/notes/alice', sid]],
+    )
   })
 
   it('keeps a cookie the fork set out of the live jar of the same round', async t => {
@@ -375,7 +378,10 @@ describe('a session that expires inside a lab fork', () => {
     assert.deepEqual([live.seen, custody('alice')], [[], before])
     // The live account is not fenced by its fork's failure.
     assert.equal((await send('alice', 'GET', '/api/me')).status, 200)
-    assert.deepEqual(live.seen.map(s => s.sid), [sid])
+    assert.deepEqual(
+      live.seen.map(s => s.sid),
+      [sid],
+    )
   })
 
   it('control: a session that expires on the live target still re-logs in there, never on the fork', async t => {
