@@ -314,11 +314,12 @@ describe('direct blind_exec_sentinel settlement over real host mints', () => {
     )
     const c = mint('blindExecChallenge', { template: '{{ {a}*{b} }}' }) as Record<string, string>
     const rec = blindExecChallengesOf(state).at(-1)!
+    assert.ok(rec.channel.kind === 'fs_sentinel_drop', 'a planted sentinel keeps the drop channel')
     const ops = rec.pairs.flatMap(p => p.operands)
     assert.equal(new Set(ops).size, 4, 'four distinct operands')
     for (const o of ops) assert.ok(BigInt(o) >= 1n << 96n && BigInt(o) < 1n << 97n, o)
     for (const p of rec.pairs) {
-      assert.equal(p.evaluated, product(...p.operands))
+      assert.equal(p.evaluated, product(p.operands[0]!, p.operands[1]!))
       assert.ok(BigInt(p.evaluated) >= 1n << 192n, 'a product above the 128-bit causal floor')
       assert.ok(
         !p.operands.some(o => p.evaluated.includes(o)),

@@ -96,6 +96,9 @@ function harness(opts: HarnessOptions) {
     http: sink,
     sensors,
     oidc: idpIssuanceLedgerPlane({ snapshotIssuanceLedger: () => EMPTY_ISSUANCE_LEDGER }),
+    execObserver: {
+      fence: async () => ({ kind: 'unavailable', reason: 'bpf_daemon_absent', detail: 'test' }),
+    },
   }
   const issued: string[] = []
   const counters: string[] = []

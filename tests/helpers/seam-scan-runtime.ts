@@ -7,7 +7,10 @@
  *
  * Lives under `tests/` (never `src/`): no production module may import a test factory.
  */
-import type { ProveForkUniversePort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
+import type {
+  ProveForkUniversePort,
+  ProvePlaneCapturePort,
+} from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { maxRpsPerOriginCeiling } from '../../src/domain/primitives.ts'
@@ -72,6 +75,8 @@ export interface SeamScanRuntimeOptions {
    * the live session's `LabRunner.forkPortFor`; absent => the in-process cell's own `unavailable` binding.
    */
   readonly forkUniverse?: ProveForkUniversePort
+  /** The run's lab ext capture planes (physical sensor journal + exec observer fence); default: the cell's own. */
+  readonly planeCaptures?: ProvePlaneCapturePort
   readonly seedTemplates?: readonly RuntimeWireTemplate[]
   readonly capabilityTier?: 0 | 1 | 2 | 3
   readonly goal?: string
@@ -261,7 +266,14 @@ async function bindSeamScanRuntime(
   }
   let bridge: ReturnType<typeof buildCodingSwarmRuntimeFromSeam>
   try {
-    const seam = opts.forkUniverse ? { ...cell.seam, v9ForkUniverse: opts.forkUniverse } : cell.seam
+    const seam =
+      opts.forkUniverse || opts.planeCaptures
+        ? {
+            ...cell.seam,
+            ...(opts.forkUniverse ? { v9ForkUniverse: opts.forkUniverse } : {}),
+            ...(opts.planeCaptures ? { v9PlaneCaptures: opts.planeCaptures } : {}),
+          }
+        : cell.seam
     bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: cell.run.id })
   } catch (err) {
     await cell.dispose().finally(closeBrowser).finally(removeStore)

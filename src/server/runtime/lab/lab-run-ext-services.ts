@@ -22,6 +22,7 @@ import type { IdpIssuanceLedgerPlane } from './ext-oidc-issuance-ledger.ts'
 import type { LabPhysicalSensorJournal } from './physical-sensor-envelope.ts'
 import { openRunSensorJournal } from './lab-runner-sensors.ts'
 import type {
+  LabExecObserverPort,
   LabForkSensorRelease,
   LabRunSensorContainers,
   LabRunSensorJournalSource,
@@ -42,7 +43,12 @@ export interface LabExtPlaneCapturePort {
   >
   /** The mock IdP's issuance ledger: host-signed snapshots in host `seq` order, read back fail closed. */
   readonly oidc: IdpIssuanceLedgerPlane
+  /** The run's eBPF exec observer drain fence (`LabRunSensors.fence`): records land on `sensors`. */
+  readonly execObserver: LabExecObserverPort
 }
+
+/** The ext host's own planes: the run registry adds the run's exec observer once its sensors attach. */
+export type LabExtHostPlaneCaptures = Omit<LabExtPlaneCapturePort, 'execObserver'>
 
 /** A run's capture planes: `bound` once its ext host is bound, else `unbound` (never a silent empty plane). */
 export type LabExtPlaneCaptures =
@@ -54,7 +60,7 @@ export interface LabRunExtServicesBinding {
   readonly endpoints: LabExternalEndpoints
   readonly canonical: readonly LabExtCanonicalOrigin[]
   /** The host's own SMTP inbox / HTTP sink / physical-sensor journal / IdP issuance ledger, read-only. */
-  readonly planeCaptures: LabExtPlaneCapturePort
+  readonly planeCaptures: LabExtHostPlaneCaptures
   /** The host's physical sensor journal: the run's DB taps and eBPF collector record into it (`lab-runner-sensors.ts`). */
   readonly sensorJournal: LabRunSensorJournalSource
   close(): Promise<void>
@@ -103,9 +109,17 @@ export class LabRunExtServices {
       opened => opened,
       () => null, // the attach failure itself is rethrown below, after the binding is released
     )
+    const execObserver: LabExecObserverPort = {
+      fence: async signal => {
+        const opened = await attached
+        return opened === null
+          ? { kind: 'disconnected', detail: 'run sensors failed to attach' }
+          : opened.fence(signal)
+      },
+    }
     this.#runs.set(runId, {
       resolver,
-      planeCaptures: binding.planeCaptures,
+      planeCaptures: { ...binding.planeCaptures, execObserver },
       sensors: attached,
       close: async () => {
         const report = await (await attached)?.close()

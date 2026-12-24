@@ -128,7 +128,7 @@ export function bindRunLabSensors(
     binding,
     planeCaptures: {
       kind: 'bound',
-      port: { smtp: raw.smtp, http: raw.http, sensors, oidc: raw.oidc },
+      port: { smtp: raw.smtp, http: raw.http, sensors, oidc: raw.oidc, execObserver: raw.execObserver },
     },
     admit: factLog => {
       const sensorsAdmitted: { sensor: LabPhysicalSensorKind; status: string; records: number }[] =

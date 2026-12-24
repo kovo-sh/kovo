@@ -1,8 +1,20 @@
-/** Host preparation of `blind_exec_sentinel` (`layer: verify`): closes the host watch of the planted sentinel's drop tree. */
+/**
+ * Host preparation of `blind_exec_sentinel` (`layer: verify`): closes the host watch of the round's challenge channel —
+ * the planted sentinel's drop tree, or (mountless) the lab exec observer, whose watch closes only after the
+ * synchronous BPF ringbuf-drain fence: every exec the kernel committed before it is journaled (or a gap) when the host
+ * stamps the watch end, so a late-delivered literal-control exec can never be missed (it vetoes; never a silent pass).
+ */
+import type { HostExecSensor } from '../../../kernel/causal/effects/oob-blind-exec-effect.ts'
+import { processHostOrderClock } from '../../../runtime/lab/physical-sensor-envelope.ts'
 import type { ArmPrepare } from '../oracle-module-contract.ts'
 import { waitWithinDrain } from '../oob-round-drain.ts'
 import { blindExecRoundOf, type DropWatch } from '../projector/builders/blind-exec-sentinel.ts'
-import { blindExecWatchDueMs } from '../prove-causal-blind-exec-producer.ts'
+import type { BlindExecObserverWatch } from '../prove-blind-exec-mints.ts'
+import {
+  blindExecWatchDueMs,
+  type BlindExecObserverWatchClose,
+} from '../prove-causal-blind-exec-producer.ts'
+import type { ProveHostCore } from '../prove-host-core.ts'
 import { snapshotFsSentinel, type FsSentinelRecord } from '../prove-host-mints-nonauthz.ts'
 import { openOobDrainWindow } from '../prove-oob-custody.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
@@ -36,11 +48,47 @@ async function closeHostWatch(
   }
 }
 
+const unattested = (
+  reason: Extract<HostExecSensor, { kind: 'unavailable' }>['reason'],
+): BlindExecObserverWatchClose => ({ kind: 'unattested', sensor: { kind: 'unavailable', reason } })
+
+/**
+ * Closes the mountless exec watch: await the ringbuf-drain fence (bounded by the registered drain window and the
+ * round's signal), stamp the watch end on the shared host order clock, then read the journal's exec envelope. A fence
+ * that does not drain leaves the sensor unattested (the kernel rejects the channel).
+ */
+async function closeExecWatch(
+  core: Pick<ProveHostCore, 'planeCaptures' | 'onCounter'>,
+  state: RoundState,
+  watch: BlindExecObserverWatch,
+): Promise<DropWatch> {
+  const captures = core.planeCaptures
+  if (captures.kind !== 'bound') return { kind: 'exec_closed', close: unattested('unattested') }
+  const { controlWatch } = openOobDrainWindow(effectiveRoundSignal(state.signal))
+  const fenced = await captures.port.execObserver.fence(controlWatch.signal)
+  core.onCounter?.(`coding_prove.blind_exec.fence.${fenced.kind}`)
+  if (fenced.kind === 'unavailable')
+    return { kind: 'exec_closed', close: unattested(fenced.reason) }
+  if (fenced.kind !== 'drained') return { kind: 'exec_closed', close: unattested('unattested') }
+  const until = processHostOrderClock().stamp()
+  const close: BlindExecObserverWatchClose = {
+    kind: 'fenced',
+    envelope: captures.port.sensors.envelopeFor('host_exec_observer'),
+    watchedDigests: watch.watchedDigests,
+    from: watch.from,
+    until,
+  }
+  return { kind: 'exec_closed', close }
+}
+
 /** A round whose arms never bound has no watch to close: its builder names the gap. */
 export const prepare: ArmPrepare = async ctx => {
   const round = blindExecRoundOf(ctx)
   if (round.kind === 'gap') return { kind: 'transcript' }
-  const { ledger, pairs, rec } = round
+  const { ledger, pairs, custody } = round
+  if (custody.kind === 'host_exec_observer')
+    return { kind: 'drop_watch', watch: await closeExecWatch(ctx.core, ctx.state, custody.watch) }
+  const { rec } = custody
   const watch = await closeHostWatch(ctx.state, rec, () => {
     const due = pairs.map(p => blindExecWatchDueMs(ledger, p, rec.snapshots))
     return due.some(d => d !== null) ? Math.max(...due.map(d => d ?? 0)) : null

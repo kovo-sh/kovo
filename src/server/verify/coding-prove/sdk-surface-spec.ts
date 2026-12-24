@@ -189,7 +189,9 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     doc:
       'Two host-drawn 96-bit operand pairs rendered into `template` (`{a}` / `{b}` once each: code that writes the ' +
       'value into a NEW file under the fsSentinel `dir`) plus a host-minted inert `control` literal; send `control`, ' +
-      '`exprA`, `exprB` once each in the same field, with `kovo.mint("fsSnapshot")` after every send.',
+      '`exprA`, `exprB` once each in the same field, with `kovo.mint("fsSnapshot")` after every send. Mountless ' +
+      '(no fsSentinel, lab exec observer): `{a1}`..`{b3}` slots, three 31-bit pairs whose concatenated products the ' +
+      'code runs as a command name, e.g. `; $(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))`.',
   },
   corsCanaryOrigin: {
     opts: NO_OPTS,

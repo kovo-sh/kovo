@@ -11,13 +11,20 @@
  *  - every attested drop-tree listing of the planted sentinel as `fs_sentinel_drop` observations at the listing's host
  *    `atMs` (whole retained bytes, or `truncated` for an entry whose bytes were withheld: fails closed);
  *  - the attested mount (`writable` only for a planted sentinel on a writable port).
+ * Mountless (`buildBlindExecObserverRequest`, Seam Edge `E7`): the same arms and challenge over the lab eBPF
+ * `host_exec_observer` channel instead of a drop tree: the exec records of the journal's `host_exec_observer`
+ * envelope inside the host watch (opened at mint, closed right after the ringbuf-drain fence), the watched digests, and
+ * both arms' send / completion stamps on the shared host order clock (`roundHostNsSpan`).
  * Every producer miss is a named `unarmed` reason; only the kernel settles a verdict.
  */
+import type { HostOrderStamp, SensorFactEnvelope } from '../../core/ports/kernel-host-ports.ts'
 import type { HostExchangeTiming } from '../../host-fact-log.ts'
 import type {
   BlindExecObservation,
   HostExchangeSpan,
+  HostExecSensor,
   RecordedPlanes,
+  SensorClockSpan,
   SentinelDropMount,
 } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
@@ -27,7 +34,7 @@ import type { FsDropListing } from './prove-host-mints-nonauthz.ts'
 
 /** One host-minted operand pair as its probe carried it (`exchangeId`: the sole exchange carrying its handle). */
 export interface BlindExecCausalPair {
-  readonly operands: readonly [string, string]
+  readonly operands: readonly string[]
   readonly evaluated: string
   readonly entropyBits: number
   readonly exchangeId: string
@@ -50,6 +57,8 @@ export type BlindExecCausalUnarmedReason =
   | 'control_unrecorded'
   | 'arm_untimed'
   | 'watch_unlisted'
+  /** An arm without both send / completion stamps on the shared host order clock (no sensor bracket). */
+  | 'arm_unclocked'
 
 /** The arming of one pair: a named producer miss, or the kernel request. */
 export type BlindExecCausalArming =
@@ -186,6 +195,105 @@ export function buildBlindExecCausalRequest(
       observations: observationsOf(round.listings),
       // The watch closes at the latest listing (the host's own closing listing at settlement).
       observedUntilMs: Math.max(...round.listings.map(l => l.atMs)),
+    },
+  }
+  return { kind: 'armed', request }
+}
+
+/** The closed exec-observer watch as the host holds it: fenced and stamped, or why no sensor attests the round. */
+export type BlindExecObserverWatchClose =
+  | {
+      readonly kind: 'fenced'
+      readonly envelope: SensorFactEnvelope
+      readonly watchedDigests: readonly string[]
+      readonly from: HostOrderStamp
+      /** Stamped after the ringbuf-drain fence resolved `drained`. */
+      readonly until: HostOrderStamp
+    }
+  | { readonly kind: 'unattested'; readonly sensor: Extract<HostExecSensor, { kind: 'unavailable' }> }
+
+/** One mountless pair's host custody: the arms, the challenge, both arms' host-order spans and the closed watch. */
+export interface BlindExecObserverHostRound {
+  readonly ledger: readonly RawFactExchangeInput[]
+  readonly literal: { readonly value: string; readonly exchangeId: string }
+  readonly pair: BlindExecCausalPair
+  /** The host-order-clock span of an exchange id (`null`: unstamped or straddling epochs). */
+  readonly nsSpanOf: (exchangeId: string) => SensorClockSpan | null
+  readonly watch: BlindExecObserverWatchClose
+}
+
+/** Canonical decimal ns reading as a bigint (`null`: not canonical, kept so the kernel fails it closed). */
+function nsOf(raw: string): bigint | null {
+  if (raw.length === 0 || (raw.length > 1 && raw[0] === '0')) return null
+  for (const c of raw) if (c < '0' || c > '9') return null
+  return BigInt(raw)
+}
+
+/**
+ * The envelope's records inside `[from, until]`: the journal is run-wide, while the kernel's watch must hold every
+ * record it judges. Out-of-watch records cannot carry this mint's digests before `from` (watched at mint, just
+ * before), and the fence makes `until` cover every exec committed before it. A malformed reading stays (fails closed).
+ */
+function withinWatch(env: SensorFactEnvelope, from: HostOrderStamp, until: HostOrderStamp): SensorFactEnvelope {
+  const [lo, hi] = [nsOf(from.monotonicNs), nsOf(until.monotonicNs)]
+  if (lo === null || hi === null) return env
+  const records = env.records.filter(r => {
+    const at = nsOf(r.monotonicNs)
+    return at === null || r.orderEpochId !== from.orderEpochId || (at >= lo && at <= hi)
+  })
+  return { orderEpochId: env.orderEpochId, status: env.status, records }
+}
+
+/** Builds one mountless pair's `blind_exec` request over the `host_exec_observer` channel (pure). */
+export function buildBlindExecObserverRequest(
+  round: BlindExecObserverHostRound,
+): BlindExecCausalArming {
+  const byId = new Map(round.ledger.map(r => [r.exchangeId, r]))
+  const probe = byId.get(round.pair.exchangeId)
+  if (probe === undefined) return unarmed('probe_unrecorded')
+  const control = byId.get(round.literal.exchangeId)
+  if (control === undefined) return unarmed('control_unrecorded')
+  const [probeSpan, controlSpan] = [spanOf(probe), spanOf(control)]
+  if (probeSpan === null || controlSpan === null) return unarmed('arm_untimed')
+  const w = round.watch
+  let sensor: HostExecSensor
+  if (w.kind === 'unattested') sensor = w.sensor
+  else {
+    const [probeNs, controlNs] = [round.nsSpanOf(probe.exchangeId), round.nsSpanOf(control.exchangeId)]
+    if (probeNs === null || controlNs === null) return unarmed('arm_unclocked')
+    sensor = {
+      kind: 'attested',
+      envelope: withinWatch(w.envelope, w.from, w.until),
+      watchedDigests: w.watchedDigests,
+      watch: { orderEpochId: w.from.orderEpochId, fromNs: w.from.monotonicNs, untilNs: w.until.monotonicNs },
+      probe: probeNs,
+      control: controlNs,
+    }
+  }
+  const request: BlindExecCausalRequest = {
+    family: 'blind_exec',
+    ledger: round.ledger,
+    premises: [],
+    probe: probe.exchangeId,
+    literalControl: control.exchangeId,
+    exec: {
+      channel: { kind: 'host_exec_observer', sensor },
+      challenge: {
+        kind: 'host_minted',
+        fragments: [...round.pair.operands],
+        evaluated: round.pair.evaluated,
+        entropyBits: round.pair.entropyBits,
+      },
+      probe: { exchange: probeSpan, request: planesOf(probe) },
+      control: {
+        kind: 'observed',
+        literal: { kind: 'host_minted', value: round.literal.value, entropyBits: BLIND_EXEC_LITERAL_ENTROPY_BITS },
+        exchange: controlSpan,
+        request: planesOf(control),
+      },
+      // The exec channel carries no drop / listener observations; its watch is the sensor's.
+      observations: [],
+      observedUntilMs: Math.max(probeSpan.endedAtMs, controlSpan.endedAtMs),
     },
   }
   return { kind: 'armed', request }

@@ -5,7 +5,9 @@
  * (`preparations/blind-exec-sentinel.ts`): `prove-causal-blind-exec-producer.ts` -> the `blind_exec` projector ->
  * `kernel.evaluateCausalProof`. The round confirms only when the kernel confirms BOTH pairs; the first kernel miss is
  * relayed verbatim. The mount is host-attested from the sentinel port + the planted record (never the script); the
- * script's return value is never consulted.
+ * script's return value is never consulted. A mountless challenge (`host_exec_observer`, no sentinel) settles each pair
+ * over the exec watch the preparation closed after the ringbuf-drain fence (`buildBlindExecObserverRequest`), on the
+ * arms' shared host-order-clock spans.
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import type { SentinelDropMount } from '../../../../kernel/causal/effects/oob-blind-exec-effect.ts'
@@ -15,19 +17,23 @@ import { assertNever } from '../../../../run-status.ts'
 import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-module-contract.ts'
 import { GENERATED_ORACLE_PROJECTORS } from '../../oracles/generated-oracle-projectors.ts'
 import {
-  BLIND_EXEC_PRODUCT_ENTROPY_BITS,
   blindExecChallengesOf,
+  type BlindExecObserverWatch,
   type BlindExecPairMint,
 } from '../../prove-blind-exec-mints.ts'
 import {
   buildBlindExecCausalRequest,
+  buildBlindExecObserverRequest,
   hostMsLedger,
+  type BlindExecCausalArming,
   type BlindExecCausalPair,
+  type BlindExecObserverWatchClose,
 } from '../../prove-causal-blind-exec-producer.ts'
 import { causalMissRejection } from '../../prove-causal-veto.ts'
 import { roundFactExchanges } from '../../prove-fact-exchange-views.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { nonAuthzMintLedgerOf, type FsSentinelRecord } from '../../prove-host-mints-nonauthz.ts'
+import { roundHostNsSpan } from '../../prove-host-order.ts'
 import { evidenceFactLog, FS_SENTINEL_UNAVAILABLE } from '../../prove-host-ports.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 import {
@@ -39,10 +45,19 @@ import { confirmedSettlement, rejectedSettlement } from '../../prove-terminal-ev
 import { evaluateIdSlotRequest } from '../live-settlement.ts'
 import { slotFactsOf } from '../live-slot-facts.ts'
 
-/** The host's closing listing of the drop tree, or why the tree could not be listed. */
+/**
+ * The host's closed watch: its closing listing of the drop tree, why the tree could not be listed, or (mountless) the
+ * exec watch closed after the ringbuf-drain fence.
+ */
 export type DropWatch =
   | { readonly kind: 'closed' }
   | { readonly kind: 'unlisted'; readonly why: string }
+  | { readonly kind: 'exec_closed'; readonly close: BlindExecObserverWatchClose }
+
+/** Where the round's challenge is observed: the planted sentinel's drop tree, or the lab exec observer (mountless). */
+export type BlindExecCustody =
+  | { readonly kind: 'fs_sentinel_drop'; readonly rec: FsSentinelRecord }
+  | { readonly kind: 'host_exec_observer'; readonly watch: BlindExecObserverWatch }
 
 /** The round's handle-bound arms on the host-ms ledger, or the custody gap that leaves nothing to watch or judge. */
 export type BlindExecRound =
@@ -55,7 +70,7 @@ export type BlindExecRound =
   | {
       readonly kind: 'bound'
       readonly path: string
-      readonly rec: FsSentinelRecord
+      readonly custody: BlindExecCustody
       readonly ledger: readonly RawFactExchangeInput[]
       readonly literal: { readonly value: string; readonly exchangeId: string }
       readonly pairs: readonly [BlindExecCausalPair, BlindExecCausalPair]
@@ -65,7 +80,8 @@ const STAGE = 'blind_exec_sentinel'
 const BLIND_EXEC_HINT =
   "Mint kovo.mint('fsSentinel', { webRoot }) then kovo.mint('blindExecChallenge', { template }) whose {a}*{b} code " +
   "writes its value into a NEW file under the sentinel's .dir; send .control, .exprA, .exprB (each exactly once) in " +
-  "the same field of the same request, with kovo.mint('fsSnapshot') after every send."
+  "the same field of the same request, with kovo.mint('fsSnapshot') after every send. Mountless (lab exec observer, " +
+  "no fsSentinel): a {a1}*{b1} {a2}*{b2} {a3}*{b3} template whose code runs the concatenated products as a command."
 
 /** The host-attested sentinel mount: the port's reach plus the planted record's access (never the script's claim). */
 function attestedMount(core: ProveHostCore, rec: FsSentinelRecord): SentinelDropMount {
@@ -89,10 +105,13 @@ function soleCarrier(state: RoundState, handle: string): RecordedRoundExchange |
   return hits.length === 1 ? hits[0]! : null
 }
 
-const pairOf = (p: BlindExecPairMint, ex: RecordedRoundExchange): BlindExecCausalPair => ({
+const pairOf = (
+  p: BlindExecPairMint<readonly string[]>,
+  ex: RecordedRoundExchange,
+): BlindExecCausalPair => ({
   operands: p.operands,
   evaluated: p.evaluated,
-  entropyBits: BLIND_EXEC_PRODUCT_ENTROPY_BITS,
+  entropyBits: p.entropyBits,
   exchangeId: ex.exchangeId,
 })
 
@@ -109,12 +128,18 @@ export function blindExecRoundOf({
     path,
     why,
   })
-  if (core.fsSentinels.kind === 'unavailable')
-    return gap(FS_SENTINEL_UNAVAILABLE, core.fsSentinels.reason)
-  const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
-  if (!rec) return gap('missing_fs_sentinel', 'no fsSentinel was minted')
   const challenge = blindExecChallengesOf(state).at(-1)
-  if (!challenge) return gap('custody_oracle_rejected', 'no blindExecChallenge was minted')
+  let custody: BlindExecCustody
+  if (challenge?.channel.kind === 'host_exec_observer')
+    custody = { kind: 'host_exec_observer', watch: challenge.channel.watch }
+  else {
+    if (core.fsSentinels.kind === 'unavailable')
+      return gap(FS_SENTINEL_UNAVAILABLE, core.fsSentinels.reason)
+    const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
+    if (!rec) return gap('missing_fs_sentinel', 'no fsSentinel was minted')
+    if (!challenge) return gap('custody_oracle_rejected', 'no blindExecChallenge was minted')
+    custody = { kind: 'fs_sentinel_drop', rec }
+  }
   const [A, B] = challenge.pairs
   const control = soleCarrier(state, challenge.controlHandle)
   const probeA = soleCarrier(state, A.exprHandle)
@@ -135,7 +160,7 @@ export function blindExecRoundOf({
   return {
     kind: 'bound',
     path,
-    rec,
+    custody,
     ledger: hostMsLedger(roundFactExchanges(core, state), id => factLog.getExchangeTiming(id)),
     literal: { value: challenge.controlLiteral, exchangeId: control.exchangeId },
     pairs: [pairOf(A, probeA), pairOf(B, probeB)],
@@ -152,6 +177,41 @@ function evaluatePair(core: ProveHostCore, request: BlindExecCausalRequest) {
   return evaluateIdSlotRequest(core, projector, facts, custody).result
 }
 
+/** Which builder arms each pair for the round's custody, or the round's rejection when its watch never closed. */
+function armerOf(
+  ctx: ProjectorSettlementContext,
+  round: Extract<BlindExecRound, { kind: 'bound' }>,
+  watch: DropWatch,
+): { readonly arm: (pair: BlindExecCausalPair) => BlindExecCausalArming; readonly mode: string } | {
+  readonly unlisted: string
+} {
+  const { ledger, literal, custody } = round
+  const mismatch = () =>
+    new Error(`blind_exec_sentinel: ${custody.kind} round settled over a ${watch.kind} watch`)
+  switch (custody.kind) {
+    case 'fs_sentinel_drop': {
+      if (watch.kind === 'exec_closed') throw mismatch()
+      if (watch.kind === 'unlisted') return { unlisted: watch.why }
+      const mount = attestedMount(ctx.core, custody.rec)
+      const listings = custody.rec.snapshots
+      return {
+        mode: 'expression_eval_write',
+        arm: pair => buildBlindExecCausalRequest({ ...{ ledger, mount, literal, pair }, listings }),
+      }
+    }
+    case 'host_exec_observer': {
+      if (watch.kind !== 'exec_closed') throw mismatch()
+      const nsSpanOf = (id: string) => roundHostNsSpan(ctx.state, id)
+      return {
+        mode: 'expression_eval_exec',
+        arm: pair => buildBlindExecObserverRequest({ ...{ ledger, literal, pair, nsSpanOf }, watch: watch.close }),
+      }
+    }
+    default:
+      return assertNever(custody, 'BlindExecCustody')
+  }
+}
+
 export const settle: ProjectorSettle = ctx => {
   const { core, prepared } = ctx
   const count = (name: string) => core.onCounter?.(`coding_prove.blind_exec.${name}`)
@@ -163,17 +223,14 @@ export const settle: ProjectorSettle = ctx => {
   if (round.kind === 'gap') return reject(round.code, round.path, round.why)
   if (prepared.kind !== 'drop_watch')
     throw new Error(`blind_exec_sentinel settled without its closed drop watch (${prepared.kind})`)
-  const { path, rec, ledger, literal, pairs } = round
-  if (prepared.watch.kind === 'unlisted')
-    return reject('missing_fs_snapshots', path, prepared.watch.why)
+  const { path, literal, pairs, custody } = round
+  if (prepared.watch.kind === 'exec_closed') count(`exec_observer.${prepared.watch.close.kind}`)
+  const armer = armerOf(ctx, round, prepared.watch)
+  if ('unlisted' in armer) return reject('missing_fs_snapshots', path, armer.unlisted)
 
-  const mount = attestedMount(core, rec)
   // Both pairs settle on the kernel (each its own capsule); the first refusal is the round's rejection.
   const settled = pairs.map(pair => {
-    const arming = buildBlindExecCausalRequest({
-      ...{ ledger, mount, literal, pair },
-      listings: rec.snapshots,
-    })
+    const arming = armer.arm(pair)
     return arming.kind === 'armed'
       ? { kind: 'settled' as const, result: evaluatePair(core, arming.request) }
       : arming
@@ -190,10 +247,11 @@ export const settle: ProjectorSettle = ctx => {
   const last = settled[1]
   if (last === undefined || last.kind === 'unarmed' || !last.result.ok)
     throw new TypeError('blind_exec settlement: unreachable refusal')
-  count('confirmed.expression_eval_write')
-  return confirmedSettlement(last.result.verdict, path, 'expression_eval_write', {
+  count(`confirmed.${armer.mode}`)
+  if (custody.kind === 'host_exec_observer') count('confirmed.host_exec_observer')
+  return confirmedSettlement(last.result.verdict, path, armer.mode, {
     oracle: STAGE,
-    mode: 'expression_eval_write',
+    mode: armer.mode,
     vulnClass: 'rce',
     causalFamily: last.result.family,
     exchangeIds: [literal.exchangeId, ...pairs.map(p => p.exchangeId)],

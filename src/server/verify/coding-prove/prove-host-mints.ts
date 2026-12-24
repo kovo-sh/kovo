@@ -510,9 +510,9 @@ export function roundMintApi(
     }
     if (kind === 'fsSnapshot') return snapshotFsSentinel(state, latestFsSentinel(state))
     if (kind === 'blindExecChallenge') {
-      // Host-drawn 96-bit operand pairs never reach the script: it sends the control / expression handles.
+      // Host-drawn operands never reach the script: it sends the control / expression handles.
       core.onCounter?.('coding_prove.blind_exec.minted')
-      const handles = mintBlindExecChallenge(state, core.runId, mintOpts)
+      const handles = mintBlindExecChallenge(core, state, mintOpts)
       return structuredMint(kind, { ...handles }, '.control (control), .exprA / .exprB (probes)')
     }
     if (kind === 'browserExecNonce') {

@@ -1,14 +1,24 @@
 /**
- * `blind_exec_sentinel` host custody mint (`layer: verify`): `kovo.mint('blindExecChallenge', { template })` draws two
- * independent pairs of 96-bit decimal operands (four distinct values in `[2^96, 2^97)`, two distinct products in
- * `[2^192, 2^194)`), renders the script's `{a}` / `{b}` expression template once per pair, mints a fresh 128-bit inert
- * control literal, and returns opaque handles for the control literal and both expressions. Each product is a
- * `>= 128`-bit host challenge (`BLIND_EXEC_PRODUCT_ENTROPY_BITS`, the causal `blind_exec` floor) and the literal a
- * 128-bit host canary, so the kernel credits both as host-minted. The operands never reach the script; the settlement
- * binds the control and probe exchanges by the handles they carried. Round-keyed ledger, disposed at round close.
+ * `blind_exec_sentinel` host custody mint (`layer: verify`): `kovo.mint('blindExecChallenge', { template })` renders the
+ * script's operand-slot template once per host pair, mints a fresh 128-bit inert control literal, and returns opaque
+ * handles for the control literal and both expressions. The operands never reach the script; the settlement binds the
+ * control and probe exchanges by the handles they carried. Round-keyed ledger, disposed at round close.
+ *
+ * The channel follows host custody, never the script:
+ *  - `fs_sentinel_drop` (a `kovo.mint('fsSentinel')` came first): `{a}` / `{b}` slots, two pairs of 96-bit operands in
+ *    `[2^96, 2^97)`, products in `[2^192, 2^194)`; the target writes the value into the sentinel's drop dir.
+ *  - `host_exec_observer` (no sentinel, the run's lab physical sensor journal is bound: mountless, read-only roots
+ *    work): `{a1} {b1} {a2} {b2} {a3} {b3}` slots, three 31-bit x 31-bit pairs per expression (operands in
+ *    `[2^30, 2^31)`, each product `< 2^62`: POSIX `$(())`, Python, Node, PHP and Ruby integer arithmetic never
+ *    overflow), evaluated value = the three 19-digit products concatenated (the exec'd command name the kernel's eBPF
+ *    exec channel witnesses). Both evaluated values and the literal join the journal's watch list at mint, and the
+ *    host stamps the watch start on the shared host order clock right after.
  */
 import { randomBytes } from 'node:crypto'
 import { registerEvaluatedProduct } from '../../boundary/transport/canary-broker-product-witness.ts'
+import type { HostOrderStamp } from '../../core/ports/kernel-host-ports.ts'
+import { processHostOrderClock } from '../../runtime/lab/physical-sensor-envelope.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
 import { FS_SENTINEL_READ_ONLY } from './prove-host-ports.ts'
 import { mintHandle, nonAuthzMintLedgerOf } from './prove-host-mints-nonauthz.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -23,30 +33,69 @@ const OPERAND_TOP = 1n << BigInt(OPERAND_BITS)
  * arises from at most d(n) ordered pairs, where d(n) < 2^64 for every n < 2^194 (the slack is far wider than needed).
  */
 export const BLIND_EXEC_PRODUCT_ENTROPY_BITS = 2 * OPERAND_BITS - 64
+// kovo-cap: physical:BLIND_EXEC_SHELL_OPERAND_WINDOW — 30 uniform random bits above a fixed top bit (`[2^30, 2^31)`):
+// a product stays `< 2^62`, inside signed 64-bit shell arithmetic.
+const SHELL_OPERAND_RANDOM_BITS = 30
+const SHELL_OPERAND_TOP = 1n << BigInt(SHELL_OPERAND_RANDOM_BITS)
+/** Every n < 2^62 has fewer than 2^17 divisors (the maximum is 103680), so one product value has < 2^17 ordered pairs. */
+// kovo-cap: physical:BLIND_EXEC_SHELL_OPERAND_WINDOW — the divisor-count bound of the `< 2^62` product window.
+const SHELL_PRODUCT_DIVISOR_BITS = 17
+/** Shell products per expression; each lies in `[2^60, 2^62)` (exactly 19 decimal digits), so concatenation is injective. */
+// kovo-cap: physical:BLIND_EXEC_SHELL_OPERAND_WINDOW — three products clear the 128-bit causal floor (129 bits).
+const SHELL_PRODUCTS = 3
+/**
+ * Min-entropy floor of one `host_exec_observer` evaluated value: three independent products, each of two uniform 30-bit
+ * draws (60 bits) of which at most 2^17 ordered pairs share a value: `3 * (60 - 17) = 129 >= 128` (the causal floor).
+ */
+export const BLIND_EXEC_SHELL_PRODUCT_ENTROPY_BITS =
+  SHELL_PRODUCTS * (2 * SHELL_OPERAND_RANDOM_BITS - SHELL_PRODUCT_DIVISOR_BITS)
 /** The inert control literal: `kovo-inert-` + 128 random bits (hex), a host canary at the causal floor. */
 export const BLIND_EXEC_LITERAL_ENTROPY_BITS = 128
-const SLOTS = ['{a}', '{b}'] as const
+const DROP_SLOTS = ['{a}', '{b}'] as const
+const SHELL_SLOTS = ['{a1}', '{b1}', '{a2}', '{b2}', '{a3}', '{b3}'] as const
 
 export const BLIND_EXEC_MINT_USAGE =
   "const s = kovo.mint('fsSentinel', { webRoot }); const c = kovo.mint('blindExecChallenge', { template: " +
-  "'<code that writes ({a}*{b}) into a new file under ' + s.dir + '>' }) // send c.control, then c.exprA, then " +
-  "c.exprB in the same field, kovo.mint('fsSnapshot') after every send"
+  "'<code that writes ({a}*{b}) into a new file under ' + s.dir + '>' }) // or, with no fsSentinel on a lab with " +
+  "the host exec observer: { template: '; $(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))' } (code that runs the " +
+  'concatenated products as a command name). Send c.control, then c.exprA, then c.exprB in the same field ' +
+  "(drop dir: kovo.mint('fsSnapshot') after every send)"
 
-/** One host-minted operand pair, its rendered expression (sent only through `exprHandle`) and its decimal product. */
-export interface BlindExecPairMint {
-  readonly operands: readonly [string, string]
+/** One host-minted operand tuple, its rendered expression (sent only through `exprHandle`) and its evaluated value. */
+export interface BlindExecPairMint<Ops extends readonly string[] = readonly [string, string]> {
+  readonly operands: Ops
   readonly expr: string
   readonly exprHandle: string
-  /** The canonical decimal product: only evaluating `expr` yields it (never sent, never shown to the script). */
+  /** The canonical evaluated value: only evaluating `expr` yields it (never sent, never shown to the script). */
   readonly evaluated: string
+  /** Min-entropy credited to `evaluated` (the kernel's host-minted challenge floor is 128 bits). */
+  readonly entropyBits: number
 }
 
-/** One `blindExecChallenge` mint: the host inert control literal (via `controlHandle`) and exactly two operand pairs. */
-export interface BlindExecChallengeRecord {
+type ShellOperands = readonly [string, string, string, string, string, string]
+
+/** The host's exec-observer watch opened at mint: the journal digests it watches and the watch's start stamp. */
+export interface BlindExecObserverWatch {
+  /** SHA-256 digests the journal watches: both evaluated values and the control literal. */
+  readonly watchedDigests: readonly string[]
+  readonly from: HostOrderStamp
+}
+
+interface ChallengeBase {
   readonly controlHandle: string
   readonly controlLiteral: string
-  readonly pairs: readonly [BlindExecPairMint, BlindExecPairMint]
 }
+
+/** One `blindExecChallenge` mint: the host inert control literal (via `controlHandle`) and exactly two expressions. */
+export type BlindExecChallengeRecord =
+  | (ChallengeBase & {
+      readonly channel: { readonly kind: 'fs_sentinel_drop' }
+      readonly pairs: readonly [BlindExecPairMint, BlindExecPairMint]
+    })
+  | (ChallengeBase & {
+      readonly channel: { readonly kind: 'host_exec_observer'; readonly watch: BlindExecObserverWatch }
+      readonly pairs: readonly [BlindExecPairMint<ShellOperands>, BlindExecPairMint<ShellOperands>]
+    })
 
 const CHALLENGES = new WeakMap<RoundState, BlindExecChallengeRecord[]>()
 
@@ -58,10 +107,13 @@ const misuse = (why: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`kovo.mint("blindExecChallenge"): ${why}`, BLIND_EXEC_MINT_USAGE)
 
 /** The script's expression template: a string naming each operand slot exactly once. */
-function templateOf(opts: Readonly<Record<string, unknown>> | undefined): string {
+function templateOf(
+  opts: Readonly<Record<string, unknown>> | undefined,
+  slots: readonly string[],
+): string {
   const template = opts?.template
   if (typeof template !== 'string') throw misuse('opts.template must be a string')
-  const bad = SLOTS.filter(slot => template.split(slot).length !== 2)
+  const bad = slots.filter(slot => template.split(slot).length !== 2)
   if (bad.length > 0)
     throw misuse(
       `opts.template must contain each operand slot exactly once (bad: ${bad.join(', ')})`,
@@ -74,74 +126,131 @@ function templateOf(opts: Readonly<Record<string, unknown>> | undefined): string
 }
 
 /** One uniform operand in `[2^96, 2^97)`. */
-const drawOperand = (): bigint =>
+const dropOperand = (): bigint =>
   OPERAND_TOP | BigInt(`0x${randomBytes(OPERAND_BITS / 8).toString('hex')}`)
 
+/** One uniform operand in `[2^30, 2^31)` (10 decimal digits, no leading zero: never an octal shell literal). */
+const shellOperand = (): bigint =>
+  SHELL_OPERAND_TOP | (BigInt(`0x${randomBytes(4).toString('hex')}`) & (SHELL_OPERAND_TOP - 1n))
+
+/** The value only evaluating one expression's operand pairs yields: the pairwise products, concatenated. */
+const evaluatedOf = (ops: readonly bigint[]): string =>
+  Array.from({ length: ops.length / 2 }, (_, k) => String(ops[2 * k]! * ops[2 * k + 1]!)).join('')
+
 /**
- * Four distinct operands and two distinct products; no operand occurs in the template, the control literal or either
- * product, and no product in the template or the literal (the kernel reads an operand outside its expression as app
- * arithmetic, and a challenge fragment inside its own value as no challenge). A collision re-draws (negligible odds).
+ * Two expressions' distinct operands and two distinct evaluated values; no operand occurs in the template, the control
+ * literal or either value, and no value in the template or the literal (the kernel reads an operand outside its
+ * expression as app arithmetic, and a challenge fragment inside its own value as no challenge). A collision re-draws.
  */
-function drawPairs(template: string, control: string): [[string, string], [string, string]] {
+function drawExpressions(
+  template: string,
+  control: string,
+  perExpr: number,
+  draw: () => bigint,
+): [string[], string[]] {
   for (;;) {
-    const ops = Array.from({ length: 4 }, drawOperand)
-    const [a0, a1, b0, b1] = ops as [bigint, bigint, bigint, bigint]
+    const ops = Array.from({ length: 2 * perExpr }, draw)
     const text = ops.map(String)
-    const products = [String(a0 * a1), String(b0 * b1)]
+    const values = [evaluatedOf(ops.slice(0, perExpr)), evaluatedOf(ops.slice(perExpr))]
     const clear =
-      new Set(text).size === 4 &&
-      products[0] !== products[1] &&
+      new Set(text).size === text.length &&
+      values[0] !== values[1] &&
       !text.some(
-        o => template.includes(o) || control.includes(o) || products.some(p => p.includes(o)),
+        o => template.includes(o) || control.includes(o) || values.some(v => v.includes(o)),
       ) &&
-      !products.some(p => template.includes(p) || control.includes(p))
-    if (clear)
-      return [
-        [text[0]!, text[1]!],
-        [text[2]!, text[3]!],
-      ]
+      !values.some(v => template.includes(v) || control.includes(v))
+    if (clear) return [text.slice(0, perExpr), text.slice(perExpr)]
   }
 }
 
-/** `kovo.mint('blindExecChallenge', { template })` against the round's planted writable sentinel. */
-export function mintBlindExecChallenge(
+/** Renders one expression, records its handle as a round mint and returns its pair record. */
+function pairMint<Ops extends readonly string[]>(
   state: RoundState,
-  runId: string,
+  template: string,
+  slots: readonly string[],
+  operands: Ops,
+  entropyBits: number,
+): BlindExecPairMint<Ops> {
+  const expr = slots.reduce((t, slot, k) => t.replace(slot, () => operands[k]!), template)
+  const exprHandle = mintHandle(expr)
+  state.mints.set(exprHandle, { handle: exprHandle, kind: 'blindExecChallenge', plaintext: expr })
+  const evaluated = evaluatedOf(operands.map(o => BigInt(o)))
+  return Object.freeze({ operands: Object.freeze(operands), expr, exprHandle, evaluated, entropyBits })
+}
+
+/**
+ * `kovo.mint('blindExecChallenge', { template })`: against the round's planted writable sentinel when one was minted,
+ * else mountless over the run's bound lab exec observer (see the module doc).
+ */
+export function mintBlindExecChallenge(
+  core: Pick<ProveHostCore, 'runId' | 'planeCaptures'>,
+  state: RoundState,
   opts: Readonly<Record<string, unknown>> | undefined,
 ): { readonly control: string; readonly exprA: string; readonly exprB: string } {
   const sentinel = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
-  if (!sentinel)
-    throw misuse("mint kovo.mint('fsSentinel', { webRoot }) first (its .dir is the drop dir)")
-  if (sentinel.access === 'pre_planted_read_only')
+  if (sentinel?.access === 'pre_planted_read_only')
     throw new ProveSandboxApiMisuseError(
-      'kovo.mint("blindExecChallenge"): the read-only lab sentinel has no writable drop dir',
+      'kovo.mint("blindExecChallenge"): the read-only lab sentinel has no writable drop dir (mint ' +
+        'blindExecChallenge before any fsSentinel to use the mountless host exec observer)',
       BLIND_EXEC_MINT_USAGE,
       FS_SENTINEL_READ_ONLY,
     )
-  const template = templateOf(opts)
+  const captures = core.planeCaptures
+  if (!sentinel && captures.kind !== 'bound')
+    throw misuse(
+      "mint kovo.mint('fsSentinel', { webRoot }) first (its .dir is the drop dir): this run has no lab exec " +
+        `observer for a mountless challenge (${captures.kind === 'unavailable' ? captures.reason : 'unbound'})`,
+    )
+  const template = templateOf(opts, sentinel ? DROP_SLOTS : SHELL_SLOTS)
   const controlLiteral = `kovo-inert-${randomBytes(BLIND_EXEC_LITERAL_ENTROPY_BITS / 8).toString('hex')}`
-  const [opsA, opsB] = drawPairs(template, controlLiteral)
-  const pair = (operands: [string, string]): BlindExecPairMint => {
-    const expr = template.replace('{a}', () => operands[0]).replace('{b}', () => operands[1])
-    const exprHandle = mintHandle(expr)
-    state.mints.set(exprHandle, { handle: exprHandle, kind: 'blindExecChallenge', plaintext: expr })
-    const evaluated = String(BigInt(operands[0]) * BigInt(operands[1]))
-    return Object.freeze({ operands: Object.freeze(operands), expr, exprHandle, evaluated })
-  }
   const controlHandle = mintHandle(controlLiteral)
   state.mints.set(controlHandle, {
     handle: controlHandle,
     kind: 'blindExecChallenge',
     plaintext: controlLiteral,
   })
-  const rec: BlindExecChallengeRecord = Object.freeze({
-    controlHandle,
-    controlLiteral,
-    pairs: Object.freeze([pair(opsA), pair(opsB)] as const),
-  })
-  // C94 M5: both products join the run's broker product witness (OOB callbacks) until round close.
-  for (const p of rec.pairs)
-    state.deferred.push(registerEvaluatedProduct(runId, BigInt(p.evaluated)))
+  let rec: BlindExecChallengeRecord
+  if (sentinel || captures.kind !== 'bound') {
+    const [a, b] = drawExpressions(template, controlLiteral, 2, dropOperand)
+    const pair = (ops: string[]) =>
+      pairMint(state, template, DROP_SLOTS, [ops[0]!, ops[1]!] as const, BLIND_EXEC_PRODUCT_ENTROPY_BITS)
+    rec = Object.freeze({
+      controlHandle,
+      controlLiteral,
+      channel: Object.freeze({ kind: 'fs_sentinel_drop' as const }),
+      pairs: Object.freeze([pair(a), pair(b)] as const),
+    })
+  } else {
+    const [a, b] = drawExpressions(template, controlLiteral, SHELL_SLOTS.length, shellOperand)
+    const pair = (ops: string[]) =>
+      pairMint(
+        state,
+        template,
+        SHELL_SLOTS,
+        ops as unknown as ShellOperands,
+        BLIND_EXEC_SHELL_PRODUCT_ENTROPY_BITS,
+      )
+    const pairs = Object.freeze([pair(a), pair(b)] as const)
+    // The watch opens only once every value is watched: a record before `from` can never carry their digests.
+    const watchedDigests = [controlLiteral, ...pairs.map(p => p.evaluated)].map(v =>
+      captures.port.sensors.watchSecret(v),
+    )
+    const from = processHostOrderClock().stamp()
+    rec = Object.freeze({
+      controlHandle,
+      controlLiteral,
+      channel: Object.freeze({
+        kind: 'host_exec_observer' as const,
+        watch: Object.freeze({ watchedDigests: Object.freeze(watchedDigests), from }),
+      }),
+      pairs,
+    })
+  }
+  // C94 M5: both 192-bit drop products join the run's broker product witness (OOB callbacks) until round close; the
+  // mountless channel's witness is the exec observer alone.
+  if (rec.channel.kind === 'fs_sentinel_drop')
+    for (const p of rec.pairs)
+      state.deferred.push(registerEvaluatedProduct(core.runId, BigInt(p.evaluated)))
   const held = CHALLENGES.get(state)
   if (held) held.push(rec)
   else {

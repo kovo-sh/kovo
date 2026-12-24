@@ -17,7 +17,7 @@ import {
 } from '../src/server/runtime/lab/ext-oidc-issuance-ledger.ts'
 import {
   LabRunExtServices,
-  type LabExtPlaneCapturePort,
+  type LabExtHostPlaneCaptures,
 } from '../src/server/runtime/lab/lab-run-ext-services.ts'
 import { IDENTITY_BINDING_MODE } from '../src/server/verify/coding-prove/oracle-spec-authz-rows.ts'
 import { settleJwtOauthBypassCausal } from '../src/server/verify/coding-prove/prove-causal-jwt-producer.ts'
@@ -78,7 +78,7 @@ const unread = (): never => assert.fail('the ledger plumbing never reads mail, s
 
 /** The run's ext capture planes as a real `LabRunExtServices` binding serves them to the prove host. */
 async function boundCaptures(oidc: IdpIssuanceLedgerPlane): Promise<ProvePlaneCapturePort> {
-  const port: LabExtPlaneCapturePort = {
+  const port: LabExtHostPlaneCaptures = {
     smtp: { list: () => [], get: unread, extractLinks: () => [], telemetry: unread },
     http: { exchanges: () => [], exchange: unread, telemetry: unread },
     sensors: { envelopeFor: unread, status: unread, telemetry: unread, watchSecret: unread },

@@ -48,7 +48,7 @@ import {
   createForkLoopbackForwarder,
   writeLabForkTarget,
 } from '../src/server/runtime/lab/lab-proxy-relay.ts'
-import type { LabExtPlaneCapturePort } from '../src/server/runtime/lab/lab-run-ext-services.ts'
+import type { LabExtHostPlaneCaptures } from '../src/server/runtime/lab/lab-run-ext-services.ts'
 import { LabRunWireSensors } from '../src/server/runtime/lab/lab-run-wire-sensors.ts'
 import type { LabUniversePort } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -760,7 +760,7 @@ test('labForkTemplateOf is undefined until the primary launched and the proxy is
   ])
 })
 
-function fakePlaneCaptures(): LabExtPlaneCapturePort {
+function fakePlaneCaptures(): LabExtHostPlaneCaptures {
   return {
     smtp: {
       list: () => [],
@@ -812,7 +812,13 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
   )
   const bound = runner.extPlaneCapturesFor('run-ext-planes')
   assert.equal(bound.kind, 'bound')
-  if (bound.kind === 'bound') assert.equal(bound.port, planeCaptures)
+  if (bound.kind === 'bound') {
+    const { execObserver, ...hostPlanes } = bound.port
+    assert.deepEqual(hostPlanes, planeCaptures)
+    for (const plane of ['smtp', 'http', 'sensors', 'oidc'] as const)
+      assert.equal(hostPlanes[plane], planeCaptures[plane], plane)
+    assert.equal(typeof execObserver.fence, 'function', 'the run registry adds the exec observer fence')
+  }
   await runner.stopLabTarget('run-ext-planes')
   assert.equal(closes, 1)
   assert.equal(runner.extPlaneCapturesFor('run-ext-planes').kind, 'unbound')

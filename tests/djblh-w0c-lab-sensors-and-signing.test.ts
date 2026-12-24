@@ -140,6 +140,9 @@ function labPlanes(journal: LabPhysicalSensorJournal): LabExtPlaneCapturePort {
     },
     sensors: journal,
     oidc: idpIssuanceLedgerPlane({ snapshotIssuanceLedger: () => EMPTY_ISSUANCE_LEDGER }),
+    execObserver: {
+      fence: async () => ({ kind: 'unavailable', reason: 'bpf_daemon_absent', detail: 'test' }),
+    },
   }
 }
 

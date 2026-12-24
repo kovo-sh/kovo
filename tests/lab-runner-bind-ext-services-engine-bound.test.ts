@@ -11,7 +11,7 @@ import { test, type TestContext } from 'node:test'
 import { LabRunner, type DockerRunner } from '../src/server/lab-runner.ts'
 import { labRunAttachScope } from '../src/server/runtime/lab/lab-attach-fork.ts'
 import type {
-  LabExtPlaneCapturePort,
+  LabExtHostPlaneCaptures,
   LabRunExtServicesBinding,
 } from '../src/server/runtime/lab/lab-run-ext-services.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
@@ -31,7 +31,7 @@ function wedgedEngine(calls: string[][]): DockerRunner {
 }
 
 const unread = (): never => assert.fail('the bind never reads capture planes')
-const planeCaptures: LabExtPlaneCapturePort = {
+const planeCaptures: LabExtHostPlaneCaptures = {
   smtp: { list: () => [], get: unread, extractLinks: () => [], telemetry: unread },
   http: { exchanges: () => [], exchange: unread, telemetry: unread },
   sensors: { envelopeFor: unread, status: unread, telemetry: unread, watchSecret: unread },

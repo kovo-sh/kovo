@@ -13,12 +13,20 @@
  *     starts (never awaited there: a wedged daemon never holds a teardown; the run's collector close settles it).
  *     A run with no attached collector, an unmapped fork container or a disconnected daemon watches nothing and
  *     counts the refusal: the fork still serves its round, its proofs simply find no sensor record (fail closed).
+ *   - {@link LabRunSensors.fence} (Seam Edge `E7`): the synchronous ringbuf-drain fence a mountless `blind_exec`
+ *     round awaits before it closes its exec watch, so every exec the kernel committed before the fence is journaled
+ *     (or a gap) when the host stamps the watch end. No attached collector answers `unavailable` with its reason.
  *   - {@link LabRunSensors.close}: detach the DB taps, close the collector, and return the final status.
  */
 import { resolveLabContainerCgroup } from './lab-cgroup-resolver.ts'
 import type { LabCgroupV2Id } from './lab-cgroup-resolver.ts'
 import { attachLabEbpfSensors } from './lab-ebpf-sensor-collector.ts'
-import type { LabEbpfAttachment, LabEbpfSensorStatus } from './lab-ebpf-sensor-collector.ts'
+import type {
+  LabEbpfAttachment,
+  LabEbpfFenceOutcome,
+  LabEbpfSensorStatus,
+  LabEbpfUnavailableReason,
+} from './lab-ebpf-sensor-collector.ts'
 import type { DbWireAstJournal } from './lab-db-wire-ast.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import type { LabPhysicalSensorJournal } from './physical-sensor-envelope.ts'
@@ -62,6 +70,16 @@ export interface LabRunSensorReport {
   readonly forkCgroups: Readonly<LabForkSensorWatchTelemetry>
 }
 
+/** The exec observer's drain fence outcome: the collector's own, or why the run has no collector to fence. */
+export type LabExecObserverFence =
+  | LabEbpfFenceOutcome
+  | { readonly kind: 'unavailable'; readonly reason: LabEbpfUnavailableReason; readonly detail: string }
+
+/** The prove host's view of the run's exec observer: only the drain fence (records are read from the journal). */
+export interface LabExecObserverPort {
+  fence(signal: AbortSignal): Promise<LabExecObserverFence>
+}
+
 /** Leaves a watched fork container (idempotent; never rejects: a failed `watch_remove` is counted). */
 export type LabForkSensorRelease = () => Promise<void>
 
@@ -89,6 +107,12 @@ export class LabRunSensors {
   /** The collector's live status (`unavailable` when the attach found no daemon / cgroup). */
   status(): LabEbpfSensorStatus {
     return this.#ebpf.kind === 'attached' ? this.#ebpf.collector.status() : this.#ebpf
+  }
+
+  /** Drain the kernel ring buffer into the journal (`unavailable`: the attach found no daemon / cgroup). */
+  fence(signal: AbortSignal): Promise<LabExecObserverFence> {
+    const ebpf = this.#ebpf
+    return ebpf.kind === 'attached' ? ebpf.collector.fence(signal) : Promise.resolve(ebpf)
   }
 
   /** Join `container` (a fork's app container) to the run's watched cgroups until the returned release runs. */

@@ -76,7 +76,7 @@ export const SDK_MINT_SPECS = Object.freeze({
     'record',
     true,
     ['template'],
-    '{ control, exprA, exprB }: host inert literal + two 96-bit {a}*{b} pairs.',
+    '{ control, exprA, exprB }: host inert literal + two 96-bit {a}*{b} pairs (no fsSentinel: 3x31-bit {a1}..{b3}).',
   ),
   corsCanaryOrigin: sdkMint('handle', true, [], 'Unregistered canary `Origin`.'),
   redirectCanary: sdkMint('handle', true, [], 'Canary URL an open redirect must reach.'),
