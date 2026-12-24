@@ -317,6 +317,8 @@ interface Scan {
   readonly store: Store
   readonly runId: string
   readonly summary: Readonly<Record<string, unknown>>
+  /** `0`: a finished scan without a confirmed finding; `1`: one the CLI stopped at its deadline. */
+  readonly exitCode: number | null
   readonly stderr: string
   /** The Root's tool outputs, in order. */
   readonly rootOutputs: readonly string[]
@@ -336,8 +338,6 @@ async function scan(
     readonly root: Brain
     readonly review: Brain
     readonly timeoutSec: number
-    /** `0`: a finished scan without a confirmed finding; `1`: one the CLI stopped at its deadline. */
-    readonly exitCode: 0 | 1
   },
 ): Promise<Scan> {
   const { lab, out, root, review, timeoutSec } = input
@@ -363,7 +363,6 @@ async function scan(
     { cwd: REPO_ROOT, env, signal: t.signal },
   )
   const report = `exit ${cli.status}\n${cli.stderr}\nengine refusals: ${lab.engine.refusals.join('\n')}`
-  assert.equal(cli.status, input.exitCode, report)
   const summaryFile = join(out, 'summary.json')
   assert.ok(existsSync(summaryFile), report)
   const summary = JSON.parse(readFileSync(summaryFile, 'utf8')) as Scan['summary']
@@ -387,6 +386,7 @@ async function scan(
     store,
     runId,
     summary,
+    exitCode: cli.status,
     stderr: cli.stderr,
     rootOutputs,
     kinds,
@@ -397,8 +397,20 @@ async function scan(
 }
 
 /** A scan its Root finishes, far inside the timeout. */
-const finishedScan = (t: TestContext, lab: Lab, root: Brain): Promise<Scan> =>
-  scan(t, { lab, out: join(lab.dir, 'out'), root, review: reviewer, timeoutSec: 60, exitCode: 0 })
+async function finishedScan(t: TestContext, lab: Lab, root: Brain): Promise<Scan> {
+  const out = join(lab.dir, 'out')
+  const s = await scan(t, { lab, out, root, review: reviewer, timeoutSec: 60 })
+  assert.equal(s.exitCode, 0, s.report)
+  return s
+}
+
+/**
+ * The deadline cut the lead round itself off: no lead persisted and the Root never read the round's statuses. A round
+ * that did answer without leaving a lead is a defect, not a slow host, so it is not one of these.
+ */
+const cutBeforeLead = (s: Scan): boolean =>
+  s.detailOf('v9.lead.settled')['persisted'] === 0 &&
+  !s.rootOutputs.some(o => o.includes('return: [200,403]'))
 
 /** Settles once the scan's run row reads `stopped` (or the test ends): the CLI gave up waiting for Phase 1. */
 async function runStopped(t: TestContext, out: string): Promise<void> {
@@ -444,8 +456,8 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
   it('a deadline stop with an open lead: Phase 2 outlives the drain window and the close tail persists', async t => {
     // Once the lead is recorded the Root only waits: nothing but the deadline ends Phase 1.
     const root = rootOf([LEAD_ROUND], bashReply('wait', 'sleep 0.5'))
-    // The stopping run's default drain window is 5s, and so is the review's wall at this timeout. The review starts half
-    // a window after the stop and is answered 2.9s in: past the end of the one, and well inside the other.
+    // The stopping run's default drain window is 5s; the review's wall is the whole timeout (15s or more). The review
+    // starts half a window after the stop and is answered 2.9s in: past the end of the one, and well inside the other.
     const unwindMs = 2_400
     const review: Brain = () => ({ ...VERDICT_OPEN, faults: { http: SLOW_REPLY } })
     const stoppedAtDeadline = async (timeoutSec: number): Promise<Scan> => {
@@ -453,13 +465,15 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       const out = join(lab.dir, 'out')
       // Phase 1 cannot unwind before the CLI's hard stop, so the review always starts on an already stopped run.
       lab.engine.holdSessionRemovals(runStopped(t, out).then(() => delay(unwindMs)))
-      return scan(t, { lab, out, root, review, timeoutSec, exitCode: 1 })
+      return scan(t, { lab, out, root, review, timeoutSec })
     }
     // A host too loaded to record the lead inside the budget has not reached the case yet: it gets twice the budget.
-    let timeoutSec = 5 // the CLI's minimum
+    // Such a run may even exit 0 (no worker container to hold Phase 1 open), so the exit code is read after the retry.
+    let timeoutSec = 15
     let s = await stoppedAtDeadline(timeoutSec)
-    while (s.rootOutputs.length === 0) s = await stoppedAtDeadline((timeoutSec *= 2))
+    while (cutBeforeLead(s)) s = await stoppedAtDeadline((timeoutSec *= 2))
 
+    assert.equal(s.exitCode, 1, s.report)
     assert.equal(s.detailOf('v9.option7.completed')['stopReason'], 'deadline', s.report)
     assert.equal(s.detailOf(TIER2_JUDGED_EVENT.started)['leads'], 1, s.report)
     assert.equal(s.detailOf(TIER2_JUDGED_EVENT.settled)['argued'], 1, s.report)
