@@ -7,7 +7,7 @@
  * fork's wire with another fork's rows. A fork bracket opening with no fork port is counted and opens nothing.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import type { DbRowDiffOriginQuiesce } from '../../kernel/causal/db-row-diff-types.ts'
+import type { DbBracketQuiesce } from './prove-db-bracket-scope.ts'
 import {
   changedTablesOf,
   type DbMutationDeltaInput,
@@ -74,13 +74,14 @@ export function snapshotPortOfRound(core: BracketPortCore, state: Pick<RoundStat
  * `HostDbMutationWitness` (`core.dbMutationWitnesses`, read-only for Council 1), in the universe the bracket read. A
  * probe fork is always a fresh zero-traffic checkout and its sole client (`clean_s0_heap`, `sole_client_fork`); the
  * canonical lab's app heap served the whole run, so its delta is never `clean_s0_heap`, and it is sealed only when
- * the broker attests the origin quiesced over the bracket. A window whose reads are not whole seals nothing.
+ * the broker attests the origin quiesced over the bracket so far (`quiesce`, read only for a canonical round). A window
+ * whose reads are not whole seals nothing.
  */
 export function sealRoundMutationWitness(
   core: Pick<ProveHostCore, 'dbMutationWitnesses' | 'onCounter'>,
   state: Pick<RoundState, 'fork' | 'dbRowSnapshots'>,
   probeExchangeId: string,
-  originQuiesce: DbRowDiffOriginQuiesce,
+  quiesce: () => Pick<DbBracketQuiesce, 'originQuiesce'>,
 ): void {
   const fact = (phase: DbBracketPhase) =>
     state.dbRowSnapshots.snapshots.find(s => s.phase === phase)?.fact
@@ -89,7 +90,7 @@ export function sealRoundMutationWitness(
   const db = roundDbUniverseOf(state.fork)
   const count = (outcome: string) => core.onCounter?.(`coding_prove.db_mutation_witness.${outcome}`)
   if (pre === undefined || post === undefined || ambientTables === null) return count('unsealed')
-  const sealed = sealedUniverseOf(db, originQuiesce)
+  const sealed = sealedUniverseOf(db, quiesce)
   if (typeof sealed === 'string') return count(sealed)
   core.dbMutationWitnesses.seal({ probeExchangeId, ...sealed, pre, post, ambientTables })
   count('sealed')
@@ -98,11 +99,11 @@ export function sealRoundMutationWitness(
 /** Which universe a witness is sealed in, and its isolation and attribution (a string: why none is sealed). */
 function sealedUniverseOf(
   db: ReturnType<typeof roundDbUniverseOf>,
-  originQuiesce: DbRowDiffOriginQuiesce,
+  quiesce: () => Pick<DbBracketQuiesce, 'originQuiesce'>,
 ): Pick<DbMutationDeltaInput, 'universe' | 'stateIsolation' | 'attribution'> | string {
   switch (db.kind) {
     case 'canonical':
-      if (originQuiesce.kind !== 'broker_origin_quiesced') return 'unquiesced'
+      if (quiesce().originQuiesce.kind !== 'broker_origin_quiesced') return 'unquiesced'
       return {
         universe: { kind: 'canonical' },
         stateIsolation: 'db_reset_dirty_heap',

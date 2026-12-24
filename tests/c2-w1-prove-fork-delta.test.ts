@@ -1,0 +1,393 @@
+/**
+ * Council 2 Wave 1 (`c2-w1-prove-fork-delta`, `<5s`, `$0`, Rung 1, zero LLM):
+ *   - a `kovo.fork` proof round's DB brackets read the probe fork's OWN database through its fork-bound snapshot port
+ *     and never the live lab DB (CF-01), while a fork with no port of its own still opens no bracket;
+ *   - the host-signed `HostDbMutationWitness` row delta (boolean flip, delete, insert; no text canary) verifies under
+ *     the ledger's key only, carries no rows on a partial read, and the read-only port hands out only verified ones;
+ *   - every round host tick is stamped on the process's ONE monotonic order clock (`processHostOrderClock()`);
+ *   - the `RoundUniverseState` ADT's transitions and the DB universe each state reads;
+ *   - only an explore round may run on a warm pod; a proof round's pod is always a fresh `heapEpoch === 0` app.
+ * Real seams: `createCodingProveHost` over two real 127.0.0.1 SQLite-backed universes, the real snapshot binding and
+ * untouched kernel; the lab's checkout and its in-container `sqlite3` CLI are the faked edges.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { after, describe, it, type TestContext } from 'node:test'
+import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type {
+  DbRowObservation,
+  HostDbRowSnapshotFact,
+} from '../src/server/host-db-snapshot-log.ts'
+import {
+  captureDbMutationDelta,
+  changedTablesOf,
+  openDbMutationWitnessLedger,
+  verifyHostDbMutationWitness,
+} from '../src/server/runtime/lab/lab-db-mutation-delta.ts'
+import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
+import { checkoutWarmPod, resetOrReuseWarmPod } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
+import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import {
+  activeDialOf,
+  newSharedRoundForkLedger,
+  roundDbUniverseOf,
+  roundUniverseUseOf,
+} from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import {
+  enterSettlementFork,
+  releaseRoundFork,
+  roundHopDialOf,
+} from '../src/server/verify/coding-prove/prove-fork-universe.ts'
+import {
+  nextHostTick,
+  recordHostOrder,
+  roundHostNsSpan,
+} from '../src/server/verify/coding-prove/prove-host-order.ts'
+import type {
+  ProveForkUniverse,
+  ProveForkUniversePort,
+} from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
+import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
+import {
+  loopbackProveHost,
+  startJsonFixture,
+  type FixtureReply,
+  type FixtureRequest,
+  type LoopbackPersona,
+} from './helpers/universal-prove-loopback.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+const USER: Readonly<Record<string, string>> = {
+  alice: '0c9e4b7a-1f36-4d82-9b5e-7a6c8d9e0f1a',
+  bob: '2e7a6d5c-3b58-4fa4-9d7a-9c8eaf1b2c3d',
+  carol: '4a5c8f3e-5d7a-4bc6-9f9c-beafc13d4e5f',
+}
+const PERSONAS: readonly LoopbackPersona[] = ['alice', 'bob', 'carol'].map(handle => ({
+  handle,
+  tenant: `tenant-${handle}`,
+  role: 'member',
+  token: `sess-${handle}-5c1e93b07a`,
+}))
+
+const dir = mkdtempSync(join(tmpdir(), 'c2-w1-fork-delta-'))
+after(() => rmSync(dir, { recursive: true, force: true }))
+
+let universes = 0
+/** One universe: a seeded SQLite file and the app serving it (any signed-in user writes any record: the flaw). */
+async function serveUniverse(t: TestContext) {
+  const file = join(dir, `universe-${++universes}.sqlite`)
+  const seed = new DatabaseSync(file)
+  seed.exec(`
+    CREATE TABLE users (id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE);
+    CREATE TABLE records (
+      id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), title TEXT NOT NULL,
+      exported BOOLEAN NOT NULL DEFAULT 0
+    );`)
+  for (const [handle, id] of Object.entries(USER))
+    seed.prepare('INSERT INTO users VALUES (?, ?)').run(id, handle)
+  seed.close()
+  const hops: string[] = []
+  const serve = (db: DatabaseSync, { actor, method, url, json }: FixtureRequest): FixtureReply => {
+    const me = actor === null ? null : USER[actor]!
+    if (me === null) return [401, { error: 'unauthorized' }]
+    if (url.pathname === '/api/records' && method === 'POST') {
+      const id = randomUUID()
+      const insert = db.prepare('INSERT INTO records (id, owner_id, title) VALUES (?, ?, ?)')
+      insert.run(id, me, String(json.title))
+      return [201, { id }]
+    }
+    const id = /^\/api\/records\/([\w-]+)$/.exec(url.pathname)?.[1]
+    const row = db.prepare('SELECT id, title, exported FROM records WHERE id = ?').get(id ?? '')
+    if (id === undefined || row === undefined) return [404, { error: 'not_found' }]
+    if (method === 'GET') return [200, row]
+    db.prepare('UPDATE records SET exported = ? WHERE id = ?').run(Number(json.exported), id)
+    return [200, { ok: true }]
+  }
+  const origin = await startJsonFixture(t, PERSONAS, req => {
+    hops.push(`${req.actor ?? 'anonymous'} ${req.method}`)
+    const db = new DatabaseSync(file)
+    try {
+      return serve(db, req)
+    } finally {
+      db.close()
+    }
+  })
+  return { origin, file, hops }
+}
+
+/** A snapshot port over `file`, counting every engine query it issues. */
+function sqlitePortOf(file: string, onQuery: () => void) {
+  return bindLabDbSnapshotPort({
+    exec: {
+      run: async argv => {
+        onQuery()
+        assertSandboxRuleArgv(argv, 'lab')
+        return runFakeSqlite3Cli(argv, dir, (db, sql) => {
+          const row = db.prepare(sql).get() as Record<string, unknown> | undefined
+          return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+        })
+      },
+    },
+    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
+  })
+}
+
+/** One `kovo.fork` proof over a live universe; each fork gets its own DB port iff `forkDb`. */
+async function proveInFork(t: TestContext, forkDb: boolean, body: string) {
+  const live = await serveUniverse(t)
+  const queries = { live: 0, fork: 0 }
+  const forkHops: string[][] = []
+  const forkUniverse: ProveForkUniversePort = {
+    kind: 'bound',
+    port: {
+      forkability: forkableAtS0,
+      fork: async () => {
+        const { origin, file, hops } = await serveUniverse(t)
+        forkHops.push(hops)
+        const forkId = `kovo_fork_${String(forkHops.length).padStart(16, '0')}`
+        const dbSnapshots = forkDb ? sqlitePortOf(file, () => void queries.fork++) : NO_FORK_DB
+        const fork: ProveForkUniverse = {
+          forkId,
+          origin,
+          fsSentinel: { kind: 'not_mounted' },
+          dbSnapshots,
+          dispose: async () => undefined,
+        }
+        return { kind: 'forked', fork }
+      },
+    },
+  }
+  const dbSnapshots = sqlitePortOf(live.file, () => void queries.live++)
+  const { host, counters } = loopbackProveHost(t, live.origin, PERSONAS, {
+    forkUniverse,
+    dbSnapshots,
+  })
+  const proof: Omit<ProofScriptInput, 'script'> = { oracle: 'tenancy_canary', mode: 'write' }
+  const out = await host.runProofScript({ ...proof, script: `await kovo.fork(async () => {${body}})` })
+  const count = (name: string): number => counters.get(`coding_prove.${name}`) ?? 0
+  const dump = JSON.stringify([out, [...counters], live.hops, forkHops, queries])
+  return { count, queries, live, forkHops, dump }
+}
+
+const OWNER_CREATE_AND_FOREIGN_WRITE = `
+  const c = kovo.mint('victimCanary');
+  const made = await kovo.http('bob', { method: 'POST', url: '/api/records', json: { title: c } });
+  const url = '/api/records/' + (await made.json()).id;
+  await kovo.http('bob', { method: 'GET', url });
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url, json: { exported: 1 } }) });`
+
+describe('a probe fork brackets its OWN database, never the live one (CF-01)', () => {
+  it('a fork with its own snapshot port opens its brackets there: zero live DB queries', async t => {
+    const r = await proveInFork(t, true, OWNER_CREATE_AND_FOREIGN_WRITE)
+    assert.equal(r.queries.live, 0, r.dump)
+    assert.ok(r.queries.fork > 0, r.dump)
+    assert.ok(r.count('db_create_span.opened') >= 1, r.dump)
+    assert.equal(r.count('db_bracket.fork_unbracketed'), 0, r.dump)
+    assert.deepEqual(r.live.hops, [], r.dump)
+    // The probe's row delta is sealed in the fork's universe (Seam Edge `E12`).
+    assert.equal(r.count('db_mutation_witness.sealed'), 1, r.dump)
+  })
+
+  it('a fork with no port of its own still opens no bracket and reads no live DB', async t => {
+    const r = await proveInFork(t, false, OWNER_CREATE_AND_FOREIGN_WRITE)
+    assert.equal(r.queries.live, 0, r.dump)
+    assert.equal(r.count('db_create_span.opened'), 0, r.dump)
+    assert.ok(r.count('db_bracket.fork_unbracketed') >= 1, r.dump)
+  })
+})
+
+const cell = (column: string, valueClass: 'text' | 'boolean', spelling: string) =>
+  ({ column, valueClass, value: { kind: 'text', spelling } }) as const
+const row = (pk: string, exported: string, presence: 'present' | 'absent' = 'present') =>
+  ({
+    table: 'records',
+    pk,
+    presence,
+    owner: { kind: 'owned', principal: 'bob', tenant: 'tenant-bob' },
+    cells:
+      presence === 'absent'
+        ? []
+        : [cell('title', 'text', 'q3'), cell('exported', 'boolean', exported)],
+  }) satisfies DbRowObservation
+const fact = (
+  phase: 's1' | 's2',
+  rows: readonly DbRowObservation[],
+  at: number,
+): HostDbRowSnapshotFact => ({
+  snapshotId: `epoch:${phase}`,
+  epochId: 'epoch',
+  phase,
+  ownershipDigest: 'a'.repeat(64),
+  span: { startOrder: at, endOrder: at + 1 },
+  catalogDigest: 'c'.repeat(64),
+  tables: ['records'],
+  capture: { kind: 'complete', rows, rowCount: rows.length, digest: 'd'.repeat(64) },
+  hostSignature: 'e'.repeat(64),
+})
+const DELTA = {
+  probeExchangeId: 'ex-probe',
+  universe: { kind: 'fork', forkId: 'kovo_fork_1' },
+  stateIsolation: 'clean_s0_heap',
+  attribution: 'sole_client_fork',
+  ambientTables: [],
+} as const
+
+describe('HostDbMutationWitness: the host-signed row delta of one probe', () => {
+  it('a canary-free boolean flip, a delete and an insert seal as typed rows; the HMAC binds every member', () => {
+    const pre = fact('s1', [row('r1', '0'), row('r2', '0'), row('r3', '0', 'absent')], 3)
+    const post = fact('s2', [row('r1', '1'), row('r2', '0', 'absent'), row('r3', '0')], 6)
+    const key = 'k'.repeat(64)
+    const w = captureDbMutationDelta({ ...DELTA, pre, post }, key)
+    assert.equal(w.capture.kind, 'complete')
+    const rows = w.capture.kind === 'complete' ? w.capture.rows : []
+    assert.deepEqual(
+      rows.map(r => [r.pk, r.mutation, r.changedCells.map(c => c.column)]),
+      [
+        ['r1', 'updated', ['exported']],
+        ['r2', 'deleted', ['exported', 'title']],
+        ['r3', 'inserted', ['exported', 'title']],
+      ],
+    )
+    assert.deepEqual(rows[0]!.changedCells[0], {
+      column: 'exported',
+      valueClass: 'boolean',
+      before: { kind: 'text', spelling: '0' },
+      after: { kind: 'text', spelling: '1' },
+    })
+    assert.equal(verifyHostDbMutationWitness(w, key), true)
+    assert.equal(verifyHostDbMutationWitness(w, 'x'.repeat(64)), false)
+    const forged = { ...w, universe: { kind: 'canonical' } } as const
+    assert.equal(verifyHostDbMutationWitness(forged, key), false)
+  })
+
+  it('a partial read, a moved catalog or a reversed window carries no rows at all', () => {
+    const pre = fact('s1', [row('r1', '0')], 3)
+    const post = fact('s2', [row('r1', '1')], 6)
+    const truncated = { ...post, capture: { kind: 'truncated', cause: 'row_ceiling' } } as const
+    const key = 'k'.repeat(64)
+    assert.deepEqual(captureDbMutationDelta({ ...DELTA, pre, post: truncated }, key).capture, {
+      kind: 'truncated',
+      cause: 'row_ceiling',
+    })
+    const moved = { ...post, catalogDigest: 'f'.repeat(64) }
+    assert.deepEqual(captureDbMutationDelta({ ...DELTA, pre, post: moved }, key).capture, {
+      kind: 'refused',
+      reason: 'catalog_moved',
+    })
+    const reversed = captureDbMutationDelta({ ...DELTA, pre: post, post: pre }, key)
+    assert.deepEqual(reversed.capture, { kind: 'refused', reason: 'snapshot_order_reversed' })
+    assert.equal(changedTablesOf(pre, truncated), null)
+    assert.deepEqual(changedTablesOf(pre, post), ['records'])
+    assert.deepEqual(changedTablesOf(pre, pre), [])
+  })
+
+  it('the ledger port hands out only the witness of a bracketed probe, signed under its own key', () => {
+    const ledger = openDbMutationWitnessLedger()
+    assert.equal(ledger.port.kind, 'bound')
+    const witnessOf = ledger.port.kind === 'bound' ? ledger.port.witnessOf : () => null
+    assert.equal(witnessOf('ex-probe'), null)
+    const pre = fact('s1', [row('r1', '0')], 3)
+    const sealed = ledger.seal({ ...DELTA, pre, post: fact('s2', [row('r1', '1')], 6) })
+    assert.deepEqual(witnessOf('ex-probe'), sealed)
+    assert.equal(witnessOf('ex-other'), null)
+  })
+})
+
+describe('one monotonic host order clock for every round hop', () => {
+  it('each tick is stamped on processHostOrderClock(): one epoch, strictly increasing ns', () => {
+    const state = { fork: newSharedRoundForkLedger() } as unknown as RoundState
+    const ticks = [nextHostTick(state), nextHostTick(state), nextHostTick(state)]
+    recordHostOrder(state, 'ex-a', ticks[0]!, ticks[1]!)
+    recordHostOrder(state, 'ex-b', ticks[1]!, ticks[2]!)
+    const [a, b] = [roundHostNsSpan(state, 'ex-a'), roundHostNsSpan(state, 'ex-b')]
+    assert.ok(a !== null && b !== null)
+    assert.equal(a.orderEpochId, processHostOrderClock().orderEpochId)
+    assert.ok(BigInt(a.sentNs) < BigInt(a.doneNs))
+    assert.equal(a.doneNs, b.sentNs)
+    assert.ok(BigInt(b.doneNs) < BigInt(processHostOrderClock().stamp().monotonicNs))
+    assert.equal(roundHostNsSpan(state, 'never-dispatched'), null)
+  })
+})
+
+describe('RoundUniverseState: one exhaustive universe per round', () => {
+  const fork: ProveForkUniverse = {
+    forkId: 'kovo_fork_1',
+    origin: 'http://127.0.0.1:4202',
+    fsSentinel: { kind: 'not_mounted' },
+    dbSnapshots: NO_FORK_DB,
+    dispose: async () => undefined,
+  }
+  const dial = {
+    kind: 'fork',
+    role: 'probe',
+    fork: {
+      forkId: fork.forkId,
+      loopbackOrigin: fork.origin,
+      canonicalOrigin: 'http://127.0.0.1:4201',
+    },
+  } as const
+
+  it('uncommitted -> live on the first canonical hop: the live DB serves its brackets', () => {
+    const state = { fork: newSharedRoundForkLedger() }
+    assert.deepEqual(roundDbUniverseOf(state.fork), { kind: 'canonical' })
+    assert.equal(roundHopDialOf(state, 'http://127.0.0.1:4201').kind, 'canonical')
+    assert.deepEqual(state.fork.universe, { kind: 'live' })
+    assert.equal(roundUniverseUseOf(state.fork), 'live')
+  })
+
+  it('a held probe fork settles on its own dial and DB, then is spent: no hop reaches live again', async () => {
+    const state = { fork: newSharedRoundForkLedger() }
+    state.fork.universe = { kind: 'fork_held', fork, dial }
+    assert.equal(activeDialOf(state.fork).kind, 'canonical')
+    assert.throws(() => roundHopDialOf(state, 'http://127.0.0.1:4201'), /fork_scope_unsupported/)
+    enterSettlementFork(state)
+    assert.equal(state.fork.universe.kind, 'fork_settling')
+    assert.deepEqual(activeDialOf(state.fork), dial)
+    assert.deepEqual(roundDbUniverseOf(state.fork), {
+      kind: 'probe_fork',
+      forkId: fork.forkId,
+      port: NO_FORK_DB,
+    })
+    await releaseRoundFork(state, { onCounter: undefined })
+    assert.deepEqual(state.fork.universe, { kind: 'fork_spent' })
+    assert.deepEqual(roundDbUniverseOf(state.fork), { kind: 'none' })
+    assert.throws(() => roundHopDialOf(state, 'http://127.0.0.1:4201'), /fork_scope_unsupported/)
+  })
+
+  it('an explore auto-fork and a twins scope never serve a DB bracket', () => {
+    const state = { fork: newSharedRoundForkLedger() }
+    state.fork.universe = { kind: 'explore_fork', dial: { ...dial, role: 'explore' } }
+    assert.deepEqual(roundDbUniverseOf(state.fork), { kind: 'none' })
+    state.fork.universe = { kind: 'fork_scope', dial, probe: null, life: 'open' }
+    assert.deepEqual(roundDbUniverseOf(state.fork), { kind: 'none' })
+    state.fork.universe = { kind: 'fork_scope', dial, probe: fork, life: 'released' }
+    assert.deepEqual(roundDbUniverseOf(state.fork), { kind: 'none' })
+  })
+})
+
+describe('warm pods serve explore rounds only', () => {
+  it('a proof round always checks out a fresh zero-traffic app; an explore round may take a warm one', () => {
+    const idle = {
+      heapEpoch: 3,
+      reset: { kind: 'unbound', reason: 'test' },
+      persistentMounts: 'unmutated',
+    } as const
+    assert.deepEqual(checkoutWarmPod({ kind: 'proof' }, idle), {
+      kind: 'fresh_app',
+      stateIsolation: 'clean_s0_heap',
+      heapEpoch: 0,
+    })
+    assert.equal(checkoutWarmPod({ kind: 'explore' }, idle).kind, 'warm')
+    const spent = resetOrReuseWarmPod(idle, { kind: 'proof' }, { kind: 'read_only' })
+    assert.deepEqual(spent, { kind: 'cold_fork', reason: 'proof_round_spent' })
+  })
+})

@@ -60,6 +60,7 @@ import {
   locatedTargetsOf,
   norm,
   openDbBracketCursor,
+  originQuiesceOf,
   signRoundDbRead,
   sealedRoundLedgerOf,
   swapTargetSlot,
@@ -609,6 +610,7 @@ export async function armDbRowDiffRequest(
     return { kind: 'unarmed', reason: 'db_bracket_probe_unbracketed' }
   const signal = effectiveRoundSignal(state.signal)
   await captureRoundDbSnapshot(core, state, 's2PostProbe', signal)
+  sealRoundMutationWitness(core, state, probe.exchangeId, () => originQuiesceOf(core, state, scope.cursor))
   // CE-7: an autonomous replay never seals a row disappearance (a background job may have deleted it in the window).
   const window = checkAutoReplayDbDiffWindow({
     authorship: probeAuthorshipOf(state, probe),
@@ -652,7 +654,6 @@ export async function armDbRowDiffRequest(
   const sealed = sealedRoundLedgerOf(core, state, scope.cursor)
   if (sealed.kind === 'unarmed') return sealed
   if (sealed.raced) core.onCounter?.('coding_prove.db_row_bracket.quiesce_raced')
-  sealRoundMutationWitness(core, state, probe.exchangeId, sealed.originQuiesce)
   const bracket: DbRowDiffBracketArgs = {
     probeId: probe.exchangeId,
     controlIds: controls.map(e => e.exchangeId),
