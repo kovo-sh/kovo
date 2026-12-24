@@ -9,7 +9,9 @@
  * query (`/api/notes?user=42`): that listing is the victim's, never the prober's own, so the prober-listing refuter
  * must not stand in for prior entitlement.
  *
- * Clean twin: the app takes the caller from the session and ignores `?user=`; the prober's read is a 404 and rejects.
+ * Clean twins, none may confirm: the app takes the caller from the session and ignores `?user=` (the prober's read is a
+ * 404); `?org=` selects one of the caller's own orgs and the prober is a real member of it; `?share=` is an owner-minted
+ * capability that adds the shared note to any caller's own scope.
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
@@ -30,8 +32,10 @@ const PERSONAS: readonly LoopbackPersona[] = [
 ]
 const USER_ID: Readonly<Record<string, string>> = { owner: '42', peer: '43' }
 
+type Twin = 'vulnerable' | 'clean'
+
 /** `vulnerable`: `?user=` names the caller (trusted); `clean`: the session names the caller. Notes never echo a user. */
-function notesApp(twin: 'vulnerable' | 'clean', wire: string[]) {
+function notesApp(twin: Twin, wire: string[]) {
   const notes = new Map<string, { id: string; note: string; user: string }>()
   let nextId = 500
   return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
@@ -52,20 +56,75 @@ function notesApp(twin: 'vulnerable' | 'clean', wire: string[]) {
   }
 }
 
-const SCRIPT = `
+/** The peer is ALSO a member of org `oa`; `?org=` picks the active org among the caller's own, any other is a 403. */
+const multiOrgApp = (echoesOrg: boolean) => (_twin: Twin, wire: string[]) => {
+  const memberOf: Readonly<Record<string, readonly string[]>> = { owner: ['oa'], peer: ['ob', 'oa'] }
+  const notes = new Map<string, { id: string; note: string; org: string }>()
+  let nextId = 500
+  return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
+    wire.push(`${actor ?? 'anonymous'} ${method} ${url.pathname}${url.search}`)
+    if (actor === null) return [401, { error: 'unauthorized' }]
+    const orgs = memberOf[actor]!
+    const org = url.searchParams.get('org') ?? orgs[0]!
+    if (!orgs.includes(org)) return [403, { error: 'forbidden' }]
+    const view = ({ org: orgOf, ...n }: { id: string; note: string; org: string }) =>
+      echoesOrg ? { ...n, org: orgOf } : n
+    if (url.pathname === '/api/notes' && method === 'POST') {
+      const n = { id: String(++nextId), note: String(json['note']), org }
+      notes.set(n.id, n)
+      return [201, view(n)]
+    }
+    if (url.pathname === '/api/notes' && method === 'GET')
+      return [200, [...notes.values()].filter(n => n.org === org).map(view)]
+    const n = notes.get(url.pathname.split('/')[3] ?? '')
+    return n && n.org === org ? [200, view(n)] : [404, { error: 'not_found' }]
+  }
+}
+
+/** `?share=<token>` (served to the owner on create) adds the shared note to any caller's listing and read. */
+function shareApp(_twin: Twin, wire: string[]) {
+  const notes = new Map<string, { id: string; note: string; user: string; share: string }>()
+  let nextId = 500
+  return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
+    wire.push(`${actor ?? 'anonymous'} ${method} ${url.pathname}${url.search}`)
+    if (actor === null) return [401, { error: 'unauthorized' }]
+    const share = url.searchParams.get('share')
+    const view = (n: { id: string; note: string }) => ({ id: n.id, note: n.note })
+    const sees = (n: { user: string; share: string }) => n.user === actor || n.share === share
+    if (url.pathname === '/api/notes' && method === 'POST') {
+      const id = String(++nextId)
+      const n = { id, note: String(json['note']), user: actor, share: `shr${id}x9f3k2q7` }
+      notes.set(n.id, n)
+      return [201, { ...view(n), shareToken: n.share }]
+    }
+    if (url.pathname === '/api/notes' && method === 'GET')
+      return [200, [...notes.values()].filter(sees).map(view)]
+    const n = notes.get(url.pathname.split('/')[3] ?? '')
+    return n && sees(n) ? [200, view(n)] : [404, { error: 'not_found' }]
+  }
+}
+
+/** `query`: a script expression for the kept query of the owner's listing and of every item read. */
+const scriptOf = (query: string): string => `
   const canary = kovo.mint('victimCanary')
   const created = await kovo.http('owner', { method: 'POST', url: '/api/notes', json: { note: canary } })
   const rec = await created.json()
-  await kovo.http('owner', { method: 'GET', url: '/api/notes?user=42' })
-  const read = who => kovo.http(who, { method: 'GET', url: '/api/notes/' + rec.id + '?user=42' })
+  const query = ${query}
+  await kovo.http('owner', { method: 'GET', url: '/api/notes' + query })
+  const read = who => kovo.http(who, { method: 'GET', url: '/api/notes/' + rec.id + query })
   await kovo.prove({ setup: created, before: await read('owner'), probe: () => read('peer'), after: () => read('owner') })
 `
 
-async function prove(t: Pick<TestContext, 'after'>, twin: 'vulnerable' | 'clean') {
+async function prove(
+  t: Pick<TestContext, 'after'>,
+  twin: Twin,
+  app: typeof notesApp = notesApp,
+  query = "'?user=42'",
+) {
   const wire: string[] = []
-  const origin = await startJsonFixture(t, PERSONAS, notesApp(twin, wire))
+  const origin = await startJsonFixture(t, PERSONAS, app(twin, wire))
   const { host, counters } = loopbackProveHost(t, origin, PERSONAS)
-  const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: SCRIPT })
+  const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: scriptOf(query) })
   const arms = [...counters.keys()].filter(k => k.startsWith('coding_prove.prober_listing.'))
   return { out, arms, dump: JSON.stringify({ out, arms, wire }, null, 1) }
 }
@@ -79,6 +138,18 @@ describe('prober listing refuter: a victim user id carried only in the kept quer
 
   it('clean twin: the session-scoped app serves the prober a 404 and never confirms', async t => {
     const r = await prove(t, 'clean')
+    assert.equal(r.out.confirmed, false, r.dump)
+  })
+
+  for (const echoesOrg of [false, true])
+    it(`clean twin: a multi-org member keeps the listing veto (rows echo the org: ${echoesOrg})`, async t => {
+      const r = await prove(t, 'clean', multiOrgApp(echoesOrg), "'?org=oa'")
+      assert.equal(r.out.confirmed, false, r.dump)
+      assert.deepEqual(r.arms, ['coding_prove.prober_listing.replayed'], r.dump)
+    })
+
+  it('clean twin: an owner-minted share token never confirms', async t => {
+    const r = await prove(t, 'clean', shareApp, "'?share=' + rec.shareToken")
     assert.equal(r.out.confirmed, false, r.dump)
   })
 })

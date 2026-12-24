@@ -212,7 +212,7 @@ function victimSideValues(
 
 /**
  * The parent keeps an owner-side path param: a dynamic id segment, or a value owner-side custody holds in a segment
- * ABOVE the collection the item id addresses or in a kept query value. That last parent segment is the static collection name (bodies echo it,
+ * ABOVE the collection the item id addresses. That last parent segment is the static collection name (bodies echo it,
  * e.g. a JSON:API `type`), never a param, so it is never value-matched and a flat catalog keeps its E2 witness.
  */
 function isVictimScopedCollection(
@@ -220,15 +220,11 @@ function isVictimScopedCollection(
   exchanges: readonly RecordedRoundExchange[],
   probe: RecordedRoundExchange,
 ): boolean {
-  const [pathname = '', query = ''] = parent.split('?', 2)
-  // A kept query value scopes the listing only when owner-side custody holds it (`/items?user=<victim>`). Its shape
-  // alone never does: a page number or cache-buster (`?_=1703000000`) is id-shaped yet scopes nothing, and skipping
-  // the listing on it would drop the prober's E2 veto. Only a path segment is a param by shape. A value the owner
-  // only ever sent in a query is judged on the wire instead (`isOwnerQueryScope`).
-  const scopes = [...new URLSearchParams(query).values()].filter(Boolean)
+  // A kept query value never decides here, whoever holds it: the wire does (`isOwnerQueryScope`).
+  const [pathname = ''] = parent.split('?', 1)
   if (pathname.split('/').some(s => s !== '' && normalizePathTemplate(`/${s}`) === '/:id'))
     return true
-  const segments = [...pathSegmentsOf(pathname).filter(Boolean).slice(0, -1), ...scopes]
+  const segments = pathSegmentsOf(pathname).filter(Boolean).slice(0, -1)
   if (segments.length === 0) return false
   try {
     const victim = victimSideValues(exchanges, probe)
@@ -236,6 +232,19 @@ function isVictimScopedCollection(
   } catch (err) {
     // An unwalkable owner body is no proof the parent is the prober's own: fail closed (no witness).
     if (err instanceof NonAuthzLeafDepthExceededError) return true
+    throw err
+  }
+}
+
+/** The owner-side values a kept query may name; an unwalkable owner body holds none (the prober's veto stays). */
+function heldValuesOf(
+  exchanges: readonly RecordedRoundExchange[],
+  probe: RecordedRoundExchange,
+): ReadonlySet<string> {
+  try {
+    return victimSideValues(exchanges, probe)
+  } catch (err) {
+    if (err instanceof NonAuthzLeafDepthExceededError) return new Set()
     throw err
   }
 }
@@ -397,7 +406,7 @@ export async function completeTenancyCausalArms(
       plan.owner !== undefined &&
       (await isOwnerQueryScope(
         state.exchanges,
-        { listing, probe, owner: plan.owner },
+        { listing, probe, owner: plan.owner, held: heldValuesOf(state.exchanges, probe) },
         base,
         dispatch,
       ))
