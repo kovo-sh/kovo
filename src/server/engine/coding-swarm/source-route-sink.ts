@@ -13,15 +13,16 @@
  * Like the board's planes it starts unbound and refuses until the coordinator binds the run (`dispose` unbinds it).
  */
 import { join } from 'node:path'
-import { canonicalParamsOf, isHttpMethod } from '../../core/url/exact-operation.ts'
+import { isHttpMethod } from '../../core/url/exact-operation.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { redact } from '../../redact.ts'
 import { loadJailedSourceLines, type JailedSourceLines } from '../source-tools.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
+import { namedOperationOf } from './prove-rejection-disposition.ts'
+import { operationShapeKeyOf } from './route-ledger-operation.ts'
 import { routeShapeKeyOf } from './route-mount-prefix.ts'
 import { isStateChangingOp } from './route-write-siblings.ts'
 import { SOURCE_ROUTES_FILE } from './shared-plane-readme.ts'
-import { leadRouteOf } from './swarm-board.ts'
 import type { SwarmRouteLedger } from './swarm-route-ledger.ts'
 import { freezeAppPrelude, type AppPreludeFreeze } from './worker-prelude.ts'
 
@@ -65,6 +66,7 @@ type RouteRegistration =
 
 interface SourceRouteRow {
   readonly method: string
+  /** `/template[?dispatch][#protocol-op]`: handlers multiplexed on one URL are distinct rows. */
   readonly pathTemplate: string
   /** Repo-relative `path:line` of the handler. */
   readonly at: string
@@ -117,7 +119,7 @@ function anchorPacketOf(load: SourceLoader, raw: string): AnchorRead {
 function routeRowOf(load: SourceLoader, raw: string): SourceRouteRow | string {
   const cells = raw.includes('\t') ? raw.split('\t') : raw.split(' ')
   const [method = '', path = '', at = '', ...note] = cells.map(c => c.trim()).filter(Boolean)
-  const route = leadRouteOf(`${method} ${canonicalParamsOf(path)}`)
+  const route = namedOperationOf(`${method} ${path}`)
   if (route === null || at === '') return 'not METHOD /path file:line [guard]'
   const space = route.indexOf(' ')
   const verb = route.slice(0, space)
@@ -137,7 +139,7 @@ export class SourceRouteSink {
   private state: SinkState = { kind: 'unbound' }
   /** Every registered row, as its worker-independent JSON. */
   private readonly rows = new Set<string>()
-  /** Route shape -> the handler file its first registration named. */
+  /** Operation shape (`operationShapeKeyOf`) -> the handler file its first registration named. */
   private readonly handlers = new Map<string, string>()
   /** Board lead seq -> its verified anchor. */
   private readonly leadAnchors = new Map<number, SourceAnchorPacket>()
@@ -187,7 +189,7 @@ export class SourceRouteSink {
     }
     for (const [key, r] of fresh) {
       this.rows.add(key)
-      const shape = routeShapeKeyOf(`${r.method} ${r.pathTemplate}`)
+      const shape = operationShapeKeyOf(`${r.method} ${r.pathTemplate}`)
       if (!this.handlers.has(shape)) this.handlers.set(shape, r.at.slice(0, r.at.lastIndexOf(':')))
     }
     const { discovered, wireSent } = routeLedger.tally()
@@ -202,9 +204,11 @@ export class SourceRouteSink {
     }
   }
 
-  /** The handler file a registered route names (`null`: none), as a lead's target area. */
+  /** The handler file registered for a route's exact operation, else for its bare URL (`null`: none), as a lead's area. */
   areaOfRoute(route: string | null): string | null {
-    return route === null ? null : (this.handlers.get(routeShapeKeyOf(route)) ?? null)
+    if (route === null) return null
+    const { handlers } = this
+    return handlers.get(operationShapeKeyOf(route)) ?? handlers.get(routeShapeKeyOf(route)) ?? null
   }
 
   /** Keep a posted lead's verified anchor for the worker that follows it up. */

@@ -1,7 +1,7 @@
 /**
  * DJ-2 S4 (< 5s, hermetic):
  *   (a) (retired) the route-IR walk is declared-spec only; source navigation is the agent's (`rg`, warm repo plane);
- *   (b) a designed role-partitioned `status_split` (each attested role one answer, denials 401 / 403) posts no board
+ *   (b) a designed role-partitioned `principal_split` (each attested role one answer, denials 401 / 403) posts no board
  *       lead, while a same-role cross-tenant split, an anonymous 2xx, and a 404 split still do;
  *   (c) the live doctrine reads every stratum through the v2 `kovo.users.all` idiom (never the purged v1
  *       `kovo.matrix`), cues signed-in personas on redirect sinks, and (source-mounted runs only) the unscoped-twin grep.
@@ -78,7 +78,7 @@ function ledger() {
   return { counters, leads, fold }
 }
 
-describe('(b) role-partitioned status_split demotion', () => {
+describe('(b) role-partitioned principal_split demotion', () => {
   it('a designed admin-2xx / member-403 split stays a raw delta fact and posts no lead', () => {
     const h = ledger()
     const delta = h.fold([
@@ -88,7 +88,7 @@ describe('(b) role-partitioned status_split demotion', () => {
     ])
     assert.deepEqual(
       delta.facts.map(f => f.kind),
-      ['status_split'],
+      ['principal_split'],
     )
     assert.deepEqual(h.leads, [])
     assert.equal(h.counters['route_ledger.status_split_role_partitioned'], 1)
@@ -102,9 +102,9 @@ describe('(b) role-partitioned status_split demotion', () => {
     assert.deepEqual(
       h.leads.map(l => `${l.kind} ${l.method} ${l.pathTemplate}`),
       [
-        'status_split GET /api/items/:id',
-        'status_split GET /api/report',
-        'status_split GET /api/files/:id',
+        'principal_split GET /api/items/:id',
+        'authentication_split GET /api/report',
+        'principal_split GET /api/files/:id',
       ],
     )
     assert.equal(h.counters['route_ledger.status_split_role_partitioned'], undefined)
@@ -134,7 +134,7 @@ describe('(b) role-partitioned status_split demotion', () => {
       for (const exchanges of folds) h.fold(exchanges)
       assert.deepEqual(
         h.leads.map(l => `${l.kind} ${l.method} ${l.pathTemplate}`),
-        ['status_split GET /api/projects/:id'],
+        ['principal_split GET /api/projects/:id'],
       )
     }
   })

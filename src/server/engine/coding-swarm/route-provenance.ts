@@ -9,8 +9,8 @@
  *     claim about code, never evidence of where the deployment mounts it.
  *   - A `source_attested` route the wire only ever answered `404` is a dead source path (`deadSourceRoutesOf`).
  */
-import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import { operationTemplateOf } from './prove-rejection-disposition.ts'
 import { operationShapeKeyOf } from './route-ledger-operation.ts'
 import { opShapeOf } from './route-write-siblings.ts'
 import { routeShapeKeyOf } from './route-mount-prefix.ts'
@@ -41,9 +41,11 @@ function rankOf(origin: DiscoveredRouteOrigin): number {
   }
 }
 
-/** `METHOD /template` of one declared row (a template, never a URL: `new URL` would percent-encode its placeholders). */
-export const declaredOpOf = (r: NamedRoute): string =>
-  `${canonicalMethod(r.method)} ${normalizePathTemplate(r.pathTemplate)}`
+/** `METHOD /template[?dispatch][#protocol-op]` of one declared row (a template: its placeholders stay verbatim). */
+export const declaredOpOf = (r: NamedRoute): string => {
+  const method = canonicalMethod(r.method)
+  return `${method} ${operationTemplateOf(method, r.pathTemplate)}`
+}
 
 /** Record `op` under `origin` (its strongest one wins, its first-seen position is kept); returns the origin it had. */
 export function admitRoute(

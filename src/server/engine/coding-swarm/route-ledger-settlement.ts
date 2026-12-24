@@ -1,13 +1,74 @@
 /**
  * What the run's settled proves close on the route ledger: method-exact operations, their route families, and the posted
  * wire anomalies in each verdict's scope. Fed solely by `proveDispositionOf`; a prove that settled nothing (a gap, a
- * refused actor, a transient failure) closes nothing, whatever its method.
+ * refused actor, a transient failure) closes nothing, whatever its method. Also which status splits a route's sightings
+ * show (`statusSplitsOf`), and whether one is designed role gating (`rolePartitioned`).
  */
+import { statusBucketOf } from './kovo-run-render.ts'
 import { methodFamilyOf } from './route-write-siblings.ts'
 import { settlesOperation, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { sameOperation } from './route-ledger-operation.ts'
 import { assertNever } from './seam-contracts.ts'
-import type { WireAnomalyKind } from './swarm-route-ledger-types.ts'
+import type {
+  LedgerPersona,
+  RouteSighting,
+  StatusSplitKind,
+  WireAnomalyKind,
+} from './swarm-route-ledger-types.ts'
+
+/** The first sighting per status bucket (`2xx`, `4xx`, ...); a split when two or more. */
+function firstPerBucket(sightings: readonly RouteSighting[]): RouteSighting[] {
+  const byBucket = new Map<string, RouteSighting>()
+  for (const s of sightings) {
+    const bucket = statusBucketOf(s.status)
+    if (!byBucket.has(bucket)) byBucket.set(bucket, s)
+  }
+  return [...byBucket.values()]
+}
+
+/** A route's status splits by whose answers differ (`StatusSplitKind`), each in sighting order. */
+export function statusSplitsOf(
+  sightings: readonly RouteSighting[],
+): { readonly kind: StatusSplitKind; readonly split: RouteSighting[] }[] {
+  const unauth = sightings.find(s => !s.authenticated)
+  // The unauthenticated answer represents its own bucket, whoever drew that bucket first.
+  const apart =
+    unauth === undefined
+      ? []
+      : firstPerBucket([unauth, ...sightings]).sort(
+          (a, b) => sightings.indexOf(a) - sightings.indexOf(b),
+        )
+  return [
+    { kind: 'authentication_split' as const, split: apart },
+    {
+      kind: 'principal_split' as const,
+      split: firstPerBucket(sightings.filter(s => s.authenticated)),
+    },
+  ].filter(({ split }) => split.length >= 2)
+}
+
+/**
+ * Whether a route's principal split is the designed role partition, never a lead: every authenticated sighting carries
+ * a host-attested role, each role drew exactly one status, and every non-2xx answer is a 401 / 403. A same-role split
+ * (cross-tenant included), an unresolved role, or a 404 / 5xx answer stays a lead.
+ */
+export function rolePartitioned(
+  sightings: readonly RouteSighting[],
+  roster: ReadonlyMap<string, LedgerPersona>,
+): boolean {
+  const answerByRole = new Map<string, string>()
+  for (const s of sightings) {
+    if (!s.authenticated) continue
+    const role = roster.get(s.persona)?.role ?? null
+    if (role === null) return false
+    const answer = statusBucketOf(s.status) === '2xx' ? '2xx' : String(s.status)
+    if (answer !== '2xx' && answer !== '401' && answer !== '403') return false
+    const seen = answerByRole.get(role)
+    if (seen !== undefined && seen !== answer) return false
+    answerByRole.set(role, answer)
+  }
+  return answerByRole.size >= 2
+}
 
 /**
  * Which settled verdicts retire an anomaly (and keep it from posting): `any_oracle`, a raw differential fact any

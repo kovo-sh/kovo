@@ -297,7 +297,7 @@ describe('kovo-board lead --at', () => {
     }
     const post = (pathTemplate: string) =>
       postWireFactLead(sink, {
-        kind: 'status_split',
+        kind: 'principal_split',
         method: 'DELETE',
         pathTemplate,
         exchangeIds: ['x1'],

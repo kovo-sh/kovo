@@ -3,7 +3,7 @@
  *   1. D1–D7: a child's final reply persists once and never enters the live board, a label area falls
  *      back to the poster's spawn area, leads reach only overlapping workers, identical leads dedupe, a
  *      `--route` / `--oracle` lead renders its canonical anchor, and `openLeads` rows carry the lead text;
- *   2. `SwarmRouteLedger` folds `status_split` (with attested auth tags), `multi_persona_write`, `foreign_canary`,
+ *   2. `SwarmRouteLedger` folds `authentication_split` (with attested auth tags), `multi_persona_write`, `foreign_canary`,
  *      `redirect_canary`, browser `unexplored_template` and auto-matrix `wire_leak_unconfirmed` anomalies;
  *   3. unbound anomalies fail closed (`wire_lead.unbound`), bound ones post once with a `--from r<N>` handle (host
  *      `wire_fact` lead + durable source lead), and `proveDispositionOf` verdicts retire them run-wide.
@@ -222,7 +222,7 @@ const ledgerHarness = () => {
 }
 
 describe('SwarmRouteLedger wire-anomaly index', () => {
-  it('folds status_split with attested auth tags and multi_persona_write, each bound to exchange ids', () => {
+  it('folds authentication_split with attested auth tags and multi_persona_write, each bound to exchange ids', () => {
     const { fold, posted, counters } = ledgerHarness()
     fold([ex('principal_b', 'GET', '/api/docs/12', 200), ex('anon', 'GET', '/api/docs/12', 401)])
     fold([ex('principal_a', 'PATCH', '/api/docs/3', 200)], 'r2')
@@ -230,7 +230,7 @@ describe('SwarmRouteLedger wire-anomaly index', () => {
     assert.deepEqual(
       posted.map(a => [a.kind, `${a.method} ${a.pathTemplate}`]),
       [
-        ['status_split', 'GET /api/docs/:id'],
+        ['authentication_split', 'GET /api/docs/:id'],
         ['multi_persona_write', 'PATCH /api/docs/:id'],
       ],
     )

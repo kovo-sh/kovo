@@ -3,7 +3,7 @@
  * run's `SourceRouteSink` (never a board post). `source-leads.ts` serves it to every session; `tool-surface.ts` renders
  * {@link KOVO_BOARD_USAGE} into the `bash` tool schema.
  */
-import { canonicalParamsOf, isExactOperation } from '../../core/url/exact-operation.ts'
+import { isExactOperation } from '../../core/url/exact-operation.ts'
 import { splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import {
   APP_PRELUDE_FILE,
@@ -11,7 +11,8 @@ import {
   SHARED_FACTS_FILE,
   SOURCE_ROUTES_FILE,
 } from './shared-plane-readme.ts'
-import { leadRouteOf, UNANCHORED_LEAD, type LeadAnchor, type SwarmBoard } from './swarm-board.ts'
+import { namedOperationOf } from './prove-rejection-disposition.ts'
+import { UNANCHORED_LEAD, type LeadAnchor, type SwarmBoard } from './swarm-board.ts'
 // Type-only: `tool-surface.ts` imports `KOVO_BOARD_USAGE` from here, so a value import back would be an ESM cycle.
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
@@ -147,10 +148,10 @@ function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
     const value = tail[i + 1]?.trim() ?? ''
     if (flag === '--route') {
       if (route !== null) return 'duplicate --route'
-      const named = leadRouteOf(value)
+      const named = namedOperationOf(value)
       if (named === null)
         return `--route '${value}' is not "METHOD /path" (usage: ${KOVO_BOARD_USAGE})`
-      route = canonicalParamsOf(named)
+      route = named
     } else if (flag === '--oracle') {
       if (oracle !== null) return 'duplicate --oracle'
       if (value === '' || value.includes(' ')) return `--oracle '${value}' is not one oracle id`
