@@ -851,8 +851,15 @@ const setupGrantsAccessOrTargetsAttacker = (
   })
 }
 
-/** A request-value sink: trimmed (<= 2048-char) values, JSON-in-value decoded; `exhausted` when absence is unproven. */
-function requestValueSink(skipKey: (k: string) => boolean, includeNumbers = true) {
+/** A request-value sink: trimmed (<= 2048-char) values, JSON-in-value decoded; `exhausted` when absence is unproven.
+ * `foldedParam`: `exhaust` when the sink must prove a value UNSENT (prober / veto planes); `raw` when it only lists
+ * what the setup principal WROTE (authorship: unread members mean fewer authored values, never an unobserved reading
+ * that widens fresh-leaf admission to server prose). */
+function requestValueSink(
+  skipKey: (k: string) => boolean,
+  foldedParam: 'exhaust' | 'raw',
+  includeNumbers = true,
+) {
   const values = new Set<string>()
   let walk: BoundedJsonWalk['kind'] = 'complete'
   const add = (raw: string): void => {
@@ -875,7 +882,7 @@ function requestValueSink(skipKey: (k: string) => boolean, includeNumbers = true
     for (const [k, v] of params.entries())
       if (!skipKey(k.trim()) && v.trim()) {
         add(v)
-        if (hasFoldedJsonString(v, false)) walk = 'budget_exhausted'
+        if (foldedParam === 'exhaust' && hasFoldedJsonString(v, false)) walk = 'budget_exhausted'
         else walkVal(jsonText(v))
       }
   }
@@ -914,7 +921,7 @@ function collectNonCredRequestValues(
   entry: HostTranscriptEntry,
   includeBody: boolean,
 ): { values: Set<string>; walk: BoundedJsonWalk['kind'] } {
-  const sink = requestValueSink(k => CREDENTIAL_KEY_RE.test(k))
+  const sink = requestValueSink(k => CREDENTIAL_KEY_RE.test(k), 'exhaust')
   const pq = entryRawPath(entry)
   if (pq) {
     const noHash = pq.split('#', 1)[0] ?? '',
@@ -938,6 +945,7 @@ function collectNonCredRequestValues(
 function setupAuthorship(setupEx: HostTranscriptEntry): SetupAuthorship {
   const sink = requestValueSink(
     k => CREDENTIAL_KEY_RE.test(k) || SCOPE_OR_META_ID_KEY_RE.test(k),
+    'raw',
     false,
   )
   if (!collectRequestBodyValues(setupEx, sink))
