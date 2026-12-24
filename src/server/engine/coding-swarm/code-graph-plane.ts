@@ -25,6 +25,7 @@ import {
   renderHeaderHeads,
   runCodeGraphQuery,
 } from '../../discovery/code-graph/index.ts'
+import { spawnDisposable } from '../../runtime/disposable-handles.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import {
@@ -64,6 +65,7 @@ const OVERVIEW_OPTIONS = {
   up: false,
   without: null,
   stdin: '',
+  spawnChild: spawnDisposable,
 } as const
 
 /**
@@ -227,7 +229,11 @@ export async function runKovoGraphBuiltin(
       const status = codeGraphStatus(plane.hostDir)
       if (status.kind !== 'ready') return render(1, [], [unavailableLine(plane, status)])
       const input = codeGraphReadsStdin(parsed.argv) ? (stdin ?? '') : ''
-      const r = await runCodeGraphQuery(dbPath, parsed.argv, { ...parsed.options, stdin: input })
+      const r = await runCodeGraphQuery(dbPath, parsed.argv, {
+        ...parsed.options,
+        stdin: input,
+        spawnChild: spawnDisposable,
+      })
       if (parsed.argv[0] === 'sql') bump('code_graph.sql_async')
       return render(r.code, r.stdout, r.stderr)
     }

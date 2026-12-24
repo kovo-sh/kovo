@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
 import { buildCodeGraph, runCodeGraphQuery } from '../src/server/discovery/code-graph/index.ts'
+import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 
 const OPTS = {
   json: false,
@@ -17,6 +18,7 @@ const OPTS = {
   up: false,
   without: null,
   stdin: '',
+  spawnChild: spawnDisposable,
 } as const
 
 const APP = {

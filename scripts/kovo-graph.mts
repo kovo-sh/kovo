@@ -18,6 +18,7 @@ import {
   parseCodeGraphArgv,
   runCodeGraphQuery,
 } from '../src/server/discovery/code-graph/index.ts'
+import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 
 async function main(argv: readonly string[]): Promise<number> {
   const defaultDb =
@@ -40,6 +41,7 @@ async function main(argv: readonly string[]): Promise<number> {
       const res = await runCodeGraphQuery(parsed.db ?? defaultDb, parsed.argv, {
         ...parsed.options,
         stdin,
+        spawnChild: spawnDisposable,
       })
       if (res.stdout.length > 0) process.stdout.write(`${res.stdout.join('\n')}\n`)
       if (res.stderr.length > 0) process.stderr.write(`${res.stderr.join('\n')}\n`)

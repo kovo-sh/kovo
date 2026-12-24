@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
 import { runCodeGraphQuery } from '../src/server/discovery/code-graph/index.ts'
+import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 
 const OPTS = {
   json: false,
@@ -18,6 +19,7 @@ const OPTS = {
   up: false,
   without: null,
   stdin: '',
+  spawnChild: spawnDisposable,
 } as const
 
 /** The ceilings are read when the query starts, so restoring the env once `fn` returned its promise is enough. */

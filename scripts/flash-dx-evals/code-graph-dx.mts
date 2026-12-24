@@ -27,6 +27,7 @@ import {
   parseCodeGraphArgv,
   runCodeGraphQuery,
 } from '../../src/server/discovery/code-graph/index.ts'
+import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { fencedBlocks } from '../lib/flash-dx-eval-graders.mts'
 import type { GraderInput, GraderVerdict } from '../lib/flash-dx-eval-spec.mts'
 
@@ -353,6 +354,7 @@ const QUERY_DEFAULTS = {
   up: false,
   without: null,
   stdin: '',
+  spawnChild: spawnDisposable,
 } as const
 
 /** One graph per scenario repo, built on first grade (bounded by the scenario list) and removed at process exit. */
@@ -515,7 +517,7 @@ async function gradeGraphUse(s: Scenario, text: string): Promise<GraderVerdict> 
         'graph_usage_error',
         `${shown}: the host serves the prebuilt graph (no build / --db)`,
       )
-    const out = await runCodeGraphQuery(db, parsed.argv, { ...parsed.options, stdin: '' })
+    const out = await runCodeGraphQuery(db, parsed.argv, { ...QUERY_DEFAULTS, ...parsed.options })
     if (out.code === 2) return fail('graph_unknown_command', `${shown}: ${out.stderr.join(' ')}`)
     resolved ||= out.stdout.map(stripHopPrefix).some(row => {
       if (!row.startsWith(`${s.expect.file}:`)) return false

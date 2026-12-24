@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { buildCodeGraph, runCodeGraphQuery } from '../src/server/discovery/code-graph/index.ts'
+import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { buildRepoSourceIndex } from '../src/server/discovery/repo-walk.ts'
 import {
   codeGraphOpeningLine,
@@ -45,6 +46,7 @@ const OPTS = {
   up: false,
   without: null,
   stdin: '',
+  spawnChild: spawnDisposable,
 } as const
 
 async function graph(files: Readonly<Record<string, string>>) {

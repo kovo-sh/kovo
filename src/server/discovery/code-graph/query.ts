@@ -13,7 +13,6 @@ import {
   type CodeGraphSqlBudgets,
   resolveCodeGraphSqlBudgets,
 } from '../../core/budgets/run-safety-budgets-code-graph.ts'
-import { spawnDisposable } from '../../runtime/disposable-handles.ts'
 import { codeGraphGaps, codeGraphSkipOf } from './coverage.ts'
 import { tierToRank } from './grammar-fields.ts'
 import { renderOverview } from './overview.ts'
@@ -28,7 +27,7 @@ import {
   type DefRow,
 } from './query-session.ts'
 import { CODE_GRAPH_SCHEMA_HINT, rowOf, rowsOf } from './schema.ts'
-import type { QueryOptions, QueryOutput } from './types.ts'
+import type { QueryOptions, QueryOutput, SpawnSqlChild } from './types.ts'
 
 const symbols: Cmd = (s, [target]) => {
   if (!target) return usage(s, 'symbols requires <name|Owner.name|dir/prefix|path:line|->')
@@ -446,9 +445,13 @@ type SqlChildEnd =
     }
 
 /** Run one `sql-child.ts` query to its end or to the first ceiling it crosses (SIGKILL); rejects if it cannot run. */
-async function runSqlChild(input: string, budgets: CodeGraphSqlBudgets): Promise<SqlChildEnd> {
+async function runSqlChild(
+  spawnChild: SpawnSqlChild,
+  input: string,
+  budgets: CodeGraphSqlBudgets,
+): Promise<SqlChildEnd> {
   await using teardown = new AsyncDisposableStack()
-  const { child } = spawnDisposable(teardown, process.execPath, [SQL_CHILD], { stdio: 'pipe' })
+  const { child } = spawnChild(teardown, process.execPath, [SQL_CHILD], { stdio: 'pipe' })
   let crossed: 'time_ceiling' | 'output_ceiling' | null = null
   const kill = (ceiling: 'time_ceiling' | 'output_ceiling'): void => {
     crossed ??= ceiling
@@ -494,7 +497,8 @@ const sqlAt =
   async (s, [q]) => {
     if (!q) return usage(s, 'sql requires "<SELECT...>"')
     const budgets = resolveCodeGraphSqlBudgets()
-    const r = await runSqlChild(JSON.stringify({ dbPath, query: q, json: s.opts.json }), budgets)
+    const { json, spawnChild } = s.opts
+    const r = await runSqlChild(spawnChild, JSON.stringify({ dbPath, query: q, json }), budgets)
     if (r.kind !== 'exited') {
       const ceiling =
         r.kind === 'time_ceiling'
