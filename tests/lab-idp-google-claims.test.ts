@@ -14,7 +14,12 @@ import type { IdpLab } from './helpers/lab-idp-lab.ts'
 const APP = 'http://app-a-web:3000'
 const CALLBACK = '/auth/callback'
 /** A Workspace account with a full name, and a personal one whose name is Kovo's default (the email's local part). */
-const ADA = { email: 'ada@app-a.test', password: 'lab-ada-1', name: 'Ada van Owner', hd: 'app-a.test' }
+const ADA = {
+  email: 'ada@app-a.test',
+  password: 'lab-ada-1',
+  name: 'Ada van Owner',
+  hd: 'app-a.test',
+}
 const BOB = { email: 'bob@app-b.test', password: 'lab-bob-1' }
 const ACCOUNTS = [{ ...ADA, roles: ['admin'] }, BOB]
 
@@ -91,7 +96,10 @@ test("Google's ID token and every userinfo carry the documented claims of a Work
 test('a personal Google account has no hd, and a one-word name still has both parts', async t => {
   const { claims } = await signIn(await google(t), GOOGLE, BOB)
   assert.equal('hd' in claims, false)
-  assert.deepEqual([claims['name'], claims['given_name'], claims['family_name']], ['bob', 'bob', 'Lab'])
+  assert.deepEqual(
+    [claims['name'], claims['given_name'], claims['family_name']],
+    ['bob', 'bob', 'Lab'],
+  )
 })
 
 test("the picture is on Google's own picture host, is served inside the lab and stays the same", async t => {

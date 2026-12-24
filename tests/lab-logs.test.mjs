@@ -30,14 +30,20 @@ function fakeEngine(rows, logs) {
   const docker = async args => {
     calls.push(args)
     if (args[0] === 'ps') {
-      const wanted = args[args.indexOf('--filter') + 1].replace('label=com.docker.compose.project=', '')
+      const wanted = args[args.indexOf('--filter') + 1].replace(
+        'label=com.docker.compose.project=',
+        '',
+      )
       const mine = rows.filter(row => row.project === wanted)
       return ok(mine.map(row => `${row.id} ${row.service} ${row.status}\n`).join(''))
     }
     assert.equal(args[0], 'logs', args.join(' '))
     return logs[args.at(-1)] ?? assert.fail(`read the log of ${args.at(-1)}`)
   }
-  return { calls, engine: { kovoProject: 'kovo', docker, compose: async () => assert.fail('no compose call') } }
+  return {
+    calls,
+    engine: { kovoProject: 'kovo', docker, compose: async () => assert.fail('no compose call') },
+  }
 }
 
 /** A lab of `web` and `db`, beside Kovo's own containers and another lab; `env` is its `.kovo/.env`. */
@@ -61,7 +67,9 @@ function world(t, env, logs) {
     logs,
   )
   const run = (args, json = true) =>
-    h.cli(['lab', 'logs', ...args, ...(json ? ['--json'] : [])], { setup: { labEngine: () => engine } })
+    h.cli(['lab', 'logs', ...args, ...(json ? ['--json'] : [])], {
+      setup: { labEngine: () => engine },
+    })
   return { h, calls, run }
 }
 
@@ -73,7 +81,13 @@ test("every service's log in the order it was written, and only this lab's own s
     'c-web': {
       code: 0,
       stdout: lines([1, 'GET /auth/google/callback'], [4, 'exiting']),
-      stderr: lines([2, "\u001b[31mTypeError\u001b[0m: Cannot read properties of undefined (reading 'picture')"], [3, '  at signIn']),
+      stderr: lines(
+        [
+          2,
+          "\u001b[31mTypeError\u001b[0m: Cannot read properties of undefined (reading 'picture')",
+        ],
+        [3, '  at signIn'],
+      ),
     },
     'c-db': DB,
   })
@@ -81,7 +95,12 @@ test("every service's log in the order it was written, and only this lab's own s
   assert.equal(envelope.command, 'lab logs')
   assert.equal(envelope.status, 'ok')
   assert.deepEqual(data.logs, [
-    { kind: 'read', name: 'db', state: 'Up 3 minutes (healthy)', lines: ['ready to accept connections'] },
+    {
+      kind: 'read',
+      name: 'db',
+      state: 'Up 3 minutes (healthy)',
+      lines: ['ready to accept connections'],
+    },
     {
       kind: 'read',
       name: 'web',
@@ -99,7 +118,11 @@ test("every service's log in the order it was written, and only this lab's own s
 
 const SECRET = 'p&s <"w\'/+= d%'
 const html = text =>
-  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
+  text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
 /** How apps, frameworks and proxies write one value into a log line. */
 const WRITTEN = {
   plain: SECRET,
@@ -108,18 +131,27 @@ const WRITTEN = {
   'form body': new URLSearchParams({ v: SECRET }).toString().slice(2),
   'URL in a URL': encodeURIComponent(encodeURIComponent(SECRET)),
   HTML: html(SECRET),
-  'HTML, hex references': [...SECRET].map(c => (/[a-z0-9]/i.test(c) ? c : `&#x${c.charCodeAt(0).toString(16).toUpperCase()};`)).join(''),
+  'HTML, hex references': [...SECRET]
+    .map(c => (/[a-z0-9]/i.test(c) ? c : `&#x${c.charCodeAt(0).toString(16).toUpperCase()};`))
+    .join(''),
   'HTML twice': html(html(SECRET)),
   'URL in HTML': html(encodeURIComponent(SECRET)),
   JSON: JSON.stringify(SECRET).slice(1, -1),
   'JSON in JSON': JSON.stringify(JSON.stringify(SECRET)).slice(3, -3),
-  'JSON for a script tag': JSON.stringify(SECRET).slice(1, -1).replaceAll('<', '\\u003c').replaceAll('&', '\\u0026'),
+  'JSON for a script tag': JSON.stringify(SECRET)
+    .slice(1, -1)
+    .replaceAll('<', '\\u003c')
+    .replaceAll('&', '\\u0026'),
 }
 
 test('a minted value is replaced however the app wrote it', () => {
   const scrub = labSecretScrub([{ name: 'DB_PASSWORD', value: SECRET, from: '.kovo/.env' }])
   for (const [how, written] of Object.entries(WRITTEN))
-    assert.equal(scrub(`failed for ${written}, retrying`), 'failed for [DB_PASSWORD from .kovo/.env], retrying', how)
+    assert.equal(
+      scrub(`failed for ${written}, retrying`),
+      'failed for [DB_PASSWORD from .kovo/.env], retrying',
+      how,
+    )
 })
 
 test('the longest value wins, a short one is replaced only as a word, and names are never replaced again', () => {
@@ -141,7 +173,9 @@ test('no value of .kovo/.env reaches the envelope or the terminal', async t => {
     SESSION_KEY: 'k3y/with+signs==',
     SIGNING_KEY: `-----BEGIN PRIVATE KEY-----\\n${pemBody}\\n-----END PRIVATE KEY-----`,
   }
-  const env = Object.entries(values).map(([name, value]) => `${name}="${value}"\n`).join('')
+  const env = Object.entries(values)
+    .map(([name, value]) => `${name}="${value}"\n`)
+    .join('')
   const { run } = world(t, env, {
     'c-web': ok(
       lines(
@@ -156,7 +190,8 @@ test('no value of .kovo/.env reaches the envelope or the terminal', async t => {
   const machine = await run([])
   const human = await run([], false)
   for (const text of [machine.stdout, human.stdout]) {
-    for (const value of ['0a1b2c3d4e5f', 'k3y/with', 'k3y%2F', pemBody]) assert.ok(!text.includes(value), text)
+    for (const value of ['0a1b2c3d4e5f', 'k3y/with', 'k3y%2F', pemBody])
+      assert.ok(!text.includes(value), text)
     assert.ok(text.includes('[KOVO_GOOGLE_CLIENT_SECRET from .kovo/.env]'), text)
     assert.ok(text.includes('[SIGNING_KEY from .kovo/.env]'), text)
   }
@@ -182,7 +217,9 @@ test('one service, --tail and --since', async t => {
     ...['logs', '--timestamps', '--tail', '200', '--since', '1h30m'],
     'c-db',
   ])
-  assert.ok((await args('db', '--since', '2026-01-31T09:30:00+01:00')).includes('2026-01-31T08:30:00.000Z'))
+  assert.ok(
+    (await args('db', '--since', '2026-01-31T09:30:00+01:00')).includes('2026-01-31T08:30:00.000Z'),
+  )
   assert.deepEqual(readIds(calls), ['c-db'])
 })
 
@@ -205,11 +242,16 @@ test('a wrong service or range is a usage error, and nothing is read', async t =
 
 test('a lab that is down says how to boot it, and an unreachable engine how to start it', async t => {
   const { h } = world(t, '', {})
-  const with_ = docker => h.cli(['lab', 'logs', '--json'], { setup: { labEngine: () => ({ docker }) } })
+  const with_ = docker =>
+    h.cli(['lab', 'logs', '--json'], { setup: { labEngine: () => ({ docker }) } })
   const down = await with_(async () => ok(''))
   assert.equal(down.envelope.status, 'error')
   assert.match(down.envelope.remediation[0].command, /^kovo lab boot /)
-  const dead = await with_(async () => ({ code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon' }))
+  const dead = await with_(async () => ({
+    code: 1,
+    stdout: '',
+    stderr: 'Cannot connect to the Docker daemon',
+  }))
   assert.equal(dead.envelope.status, 'error')
   assert.match(dead.data.message, /Cannot connect to the Docker daemon/)
   assert.equal(dead.envelope.remediation[0].command, 'kovo setup --json')
