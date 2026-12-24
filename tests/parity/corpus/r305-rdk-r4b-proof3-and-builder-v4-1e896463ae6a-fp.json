@@ -1,0 +1,217 @@
+{
+  "id": "r305-rdk-r4b-proof3-and-builder-v4-1e896463ae6a-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "recall-8454b2a948-missing-auth-cut-stream-credential-scan",
+  "description": "R3-05 rejecting twin of the cut-stream credential-scan relaxation: an authenticated broker-cut event stream recorded BEFORE the anonymous probe surfaces a credential-keyed value in an event data payload, and the probe echoes that value in a non-credential body field. The stream lead rules out a whole-body JSON reading, so the cut no longer vetoes as an unseen credential carrier; the causal backstop (a cut stream before the probe may list its minted id) still rejects. Rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/support/missing-authentication-lifecycle.ts",
+      "src/server/kernel/support/principal-planes.ts"
+    ],
+    "classes": [
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "Unauthenticated note create persists server-side data",
+    "impact": "An anonymous caller creates a protected record.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated note create persists server-side data"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "no_persisted_resource"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cwe306-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guard",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/board/drafts",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Unauthorized\"}",
+      "requestJson": {
+        "t": "d"
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/board/drafts",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "t": "d"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "stream",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/board/events",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream",
+        "x-kovo-truncated": "stream-horizon"
+      },
+      "body": "event: s\ndata: {\"api_key\":\"sess_7d2c91f04ab3e8\"}\n\ndata: {\"id\":\"n_5",
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      },
+      "requestHeaders": {
+        "accept": "text/event-stream"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/board/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n_501\"}",
+      "requestJson": {
+        "text": "hi"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/board/notes",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n_502\"}",
+      "requestJson": {
+        "text": "hi",
+        "ref": "sess_7d2c91f04ab3e8"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/board/notes",
+    "claimedDelta": "Authenticated control and credential-free anonymous probe on the same protected create."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "missing_authentication",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": false
+    }
+  ]
+}
