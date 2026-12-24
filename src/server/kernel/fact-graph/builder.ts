@@ -586,16 +586,15 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     (!isMasked && vetoTextSub)
   return { fact, vetoSub, oversizedJson, repeatedHeaders, roots }
 }
-/** Batch-member codecs whose decode reads `hasSubstantiveData` as "any member served data" (worst-outcome envelope). */
-const BATCH_MEMBER_TRANSPORTS: ReadonlySet<string> = new Set(['trpc', 'jsonrpc'])
 /**
- * c60-0a80a4e2f2 (VETO polarity only): a 2xx tRPC / JSON-RPC batch whose decode reads a non-refusal failure (`invalid` /
+ * c60-0a80a4e2f2 (VETO polarity only): a 2xx tRPC / JSON-RPC batch (codecs reading `hasSubstantiveData` as "any member
+ * served data" beside a worst-outcome envelope) whose decode reads a non-refusal failure (`invalid` /
  * `error`: a `BAD_REQUEST` or `INTERNAL_SERVER_ERROR` sibling) while a member served data. {@link servedBesideRefusal}
  * reads refusals only, and `vetoSubstantive` needs `ok`, so the served member minted no public veto. Never credits.
  */
 const servedBesideBatchFailure = (f: FactExchange, anyMemberServed: boolean): boolean =>
   anyMemberServed &&
-  BATCH_MEMBER_TRANSPORTS.has(f.transport) &&
+  (f.transport === 'trpc' || f.transport === 'jsonrpc') &&
   f.status !== null &&
   isHttp2xx(f.status) &&
   f.semanticOutcome !== 'ok'

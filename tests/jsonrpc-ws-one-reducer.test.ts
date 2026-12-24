@@ -5,7 +5,8 @@
  *     a bare `{type:"pong"}` is chatter on every path, a top-level `ok:false` / `success:false` envelope fails on every
  *     path, and a JSON-RPC reply weighs only its `result` (HTTP and WS alike).
  *  2. Batch / multi-frame folds fail closed: a batch with an undecodable member stays JSON-RPC (never a REST fallback)
- *     and its reply is an `error`; a batch over the call bound is an `error`; a failed fold credits no sibling's data.
+ *     and its reply is an `error`; a batch over the call bound is an `error`; a failed fold credits no success (a served
+ *     JSON-RPC batch item stays veto substance, c60-0a80a4e2f2; a failed WS tuple or conversation fold carries none).
  *  3. Op ids come from one branded constructor: no wire token forges the `:` delimiter.
  */
 import assert from 'node:assert/strict'
@@ -109,7 +110,7 @@ describe('folds fail closed', () => {
       { jsonrpc: '2.0', id: 2, error: { code: 403, message: 'forbidden' } },
     ])
     assert.notEqual(d.outcome, 'ok')
-    assert.equal(d.hasSubstantiveData, false)
+    assert.equal(d.hasSubstantiveData, true) // c60-0a80a4e2f2: veto substance, never ok credit
     const multi = reply(
       WS_REQ,
       { frames: [{ type: 'data', payload: { id: 7 } }, { type: 'error' }] },
@@ -128,7 +129,7 @@ describe('folds fail closed', () => {
     const d = reply(req, [{ jsonrpc: '2.0', id: 1, result: { id: 7 } }])
     assert.equal(d.transport, 'jsonrpc')
     assert.equal(d.outcome, 'error')
-    assert.equal(d.hasSubstantiveData, false)
+    assert.equal(d.hasSubstantiveData, true) // served item: veto substance only
     // Clean twin: no framed member at all is still a REST body.
     assert.equal(rpc([{ id: 1, method: 'a' }]).transport, 'rest')
   })
@@ -141,7 +142,7 @@ describe('folds fail closed', () => {
     const ok = calls.map(c => ({ jsonrpc: '2.0', id: c.id, result: { id: c.id } }))
     const d = reply(req, ok)
     assert.equal(d.outcome, 'error')
-    assert.equal(d.hasSubstantiveData, false)
+    assert.equal(d.hasSubstantiveData, true) // served items: veto substance only
     // A member past the bound that does not decode can never be credited either.
     assert.equal(rpc([...calls.slice(0, 32), { id: 99 }]).opId.endsWith(',+overflow:33'), true)
     // Clean twin: exactly at the bound the batch is ok.
@@ -194,7 +195,7 @@ describe('c60-5029b44728 item 1: a mixed / refused JSON-RPC batch fails closed o
       for (const body of [[answered], answered, { frames: [answered] }]) {
         const d = reply(req, body, 101)
         assert.equal(d.outcome, 'error', `${req.opId} ${JSON.stringify(body)}`)
-        assert.equal(d.hasSubstantiveData, false)
+        assert.equal(d.hasSubstantiveData, true) // served item: veto substance only
       }
       const empty = decodeProtocolResponse(req, { status: 101, headers: {}, body: '' })
       assert.equal(empty.outcome, 'error')
@@ -219,7 +220,7 @@ describe('c60-5029b44728 item 1: a mixed / refused JSON-RPC batch fails closed o
       const body = [answered, second]
       for (const d of [reply(wsReq, body, 101), reply(httpReq, body)]) {
         assert.equal(d.outcome, 'error', JSON.stringify(second))
-        assert.equal(d.hasSubstantiveData, false, JSON.stringify(second))
+        assert.equal(d.hasSubstantiveData, true, JSON.stringify(second)) // veto substance
       }
     }
     // A partial error + partial result item, and a mixed result / denial batch, never read ok.
@@ -227,7 +228,7 @@ describe('c60-5029b44728 item 1: a mixed / refused JSON-RPC batch fails closed o
     assert.notEqual(reply(rpc(call('a', 1)), partial[0]).outcome, 'ok')
     const mixed = [answered, { jsonrpc: '2.0', id: 2, error: { code: 403, message: 'forbidden' } }]
     assert.equal(reply(wsReq, mixed, 101).outcome, 'denied')
-    assert.equal(reply(wsReq, mixed, 101).hasSubstantiveData, false)
+    assert.equal(reply(wsReq, mixed, 101).hasSubstantiveData, true)
     // Clean twin: a fully answered batch is ok with data on both transports.
     const ok = [answered, { jsonrpc: '2.0', id: 2, result: { id: 2 } }]
     for (const d of [reply(wsReq, ok, 101), reply(httpReq, ok)]) {

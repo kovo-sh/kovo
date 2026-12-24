@@ -64,18 +64,22 @@ const stage = (anonBody: string) =>
   })
 const decode = (body: string) =>
   decodeJsonRpcResponse(
-    { status: 200, headers: JSON_CT, body, json: JSON.parse(body) as unknown },
+    { status: 200, headers: JSON_CT, bodyText: body, json: JSON.parse(body) as unknown },
     { rpcIds: ['1', '2'] },
   )
 
 describe('JSON-RPC mixed batch: a served member beside an error sibling is anonymous public substance', () => {
-  test('the fold keeps the worst outcome but reads any served member as substance', () => {
+  test('the JSON-RPC fold keeps the worst outcome but reads any served item as substance; WS tuples stay ok-only', () => {
     const d = decode(MIXED)
     assert.notEqual(d.outcome, 'ok')
     assert.equal(d.hasSubstantiveData, true)
     const ok = { envelope: { outcome: 'ok' as const }, substantive: true }
     const err = { envelope: { outcome: 'error' as const }, substantive: false }
-    assert.deepEqual(foldWsMemberOutcomes([ok, err]), { envelope: { outcome: 'error' }, substantive: true })
+    assert.deepEqual(foldWsMemberOutcomes([ok, err], 'any_member'), {
+      envelope: { outcome: 'error' },
+      substantive: true,
+    })
+    assert.equal(foldWsMemberOutcomes([ok, err], 'ok_fold').substantive, false)
   })
 
   test('the anonymous mixed batch vetoes the auth_bypass probe as public', () => {
