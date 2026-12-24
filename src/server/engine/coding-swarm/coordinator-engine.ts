@@ -52,20 +52,13 @@ import { openEngineScratch } from './engine-scratch.ts'
 import { boardFloorConfirmations, reconcileBoardLedger } from './host-confirmation-boarding.ts'
 import { runFocusReportAuthPreflight } from './focus-report-boot.ts'
 import { absorbRootProviderOutages } from './root-provider-outage.ts'
-import {
-  ProveRejectTally,
-  ProveTransportErrorLedger,
-  type RouteCoverageFacts,
-} from './root-finish-telemetry.ts'
+import { writeRouteCoverage } from './root-finish-telemetry.ts'
 import { RoundProjections } from './round-projections.ts'
-import { ProveThrashTally } from './root-route-probe-coverage.ts'
-import { foldExploreRound } from './kovo-run-diff.ts'
+import { RunRoundLedger, type LedgeredSwarmRuntime } from './run-round-ledger.ts'
 import { SwarmRouteLedger } from './swarm-route-ledger.ts'
 import { mountSpecProbePortOf } from './served-openapi-ops.ts'
 import { bootMountEvidenceOf } from './boot-mount-evidence.ts'
-import { exploreExchangesHostDir } from '../../verify/coding-prove/prove-explore.ts'
 import { postWireFactLead } from './source-leads.ts'
-import { proveDispositionOf, settledOracleOf } from './prove-rejection-disposition.ts'
 import {
   coverageFactsOf,
   UNTRACKED_COVERAGE_FACTS,
@@ -74,7 +67,7 @@ import {
   type CoverageFacts,
 } from './root-coverage-frontier.ts'
 import { RefusedWriteFrontier, refusedWriteLeadSink } from './refused-write-lead.ts'
-import { callerWorkerIdOf, roundCancelOf, withRootIdentity } from './seam-worker-identity.ts'
+import { withRootIdentity } from './seam-worker-identity.ts'
 import { planeOpenapiRoutesOf } from './seam-surface.ts'
 import {
   RootOrchestrator,
@@ -85,7 +78,12 @@ import { bindOriginLiveness, type OriginLivenessMonitor } from './origin-livenes
 import { authenticatedPersonaSends } from './persona-auth-401-rate.ts'
 import { personaExchangeCounts } from './persona-exchange-coverage.ts'
 import { bindPersonaAuthNotes, type PersonaAuthNotesBinding } from './persona-auth-notes.ts'
-import { sharedWireIndexFile, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
+import {
+  sharedWireIndexFile,
+  WorkerScratch,
+  type RunSharedPlane,
+  type SwarmWorkspace,
+} from './run-artifacts.ts'
 import { classifySwarmRunFailure, SwarmRunFailedError } from './run-failure-settlement.ts'
 import { deadShellAtRunEnd } from './shell-health.ts'
 import {
@@ -105,7 +103,7 @@ import {
   publishRepoTree,
   SharedFactMirror,
 } from './shared-plane-surface.ts'
-import { rejectedProveOf, SharedReceiptCapsules } from './shared-plane-receipts.ts'
+import { SharedReceiptCapsules } from './shared-plane-receipts.ts'
 import { buildBoardVaultScrubber, SwarmBoard, WHOLE_TARGET_LEASE_AREA } from './swarm-board.ts'
 import {
   floorSummaryFact,
@@ -175,7 +173,7 @@ interface AgenticContext {
   readonly liveness: OriginLivenessMonitor
   readonly counter: Counter
   readonly now: () => number
-  /** Every non-dry-run kernel prove of the Root or a sub-worker, split by oracle class (the floor's ran before). */
+  /** Every non-dry-run kernel prove of the Root, a sub-worker or the depth-0 seed, split by oracle class. */
   readonly provesRun: { authz: number; nonAuthz: number }
   /** The host coverage ledger's frontier facts; `null` when the runtime tracks none. */
   readonly coverageFacts: CoverageFacts | null
@@ -249,6 +247,46 @@ function oracleClassSplit(byOracle: Readonly<Record<string, number>>): OracleCla
   return { authz, nonAuthz }
 }
 
+/** The run-wide ledgers both modes hand their {@link RunRoundLedger}. */
+const roundLedgerDepsOf = (
+  c: Pick<
+    AgenticContext,
+    | 'srt'
+    | 'gate'
+    | 'liveness'
+    | 'routeLedger'
+    | 'receiptCapsules'
+    | 'refusedWrites'
+    | 'provesRun'
+    | 'counter'
+  >,
+) => ({
+  srt: c.srt,
+  signal: c.gate.signal,
+  liveness: c.liveness,
+  routeLedger: c.routeLedger,
+  receiptCapsules: c.receiptCapsules,
+  refusedWrites: c.refusedWrites,
+  provesRun: c.provesRun,
+  counter: c.counter,
+})
+
+/** `--no-llm`: the depth-0 seed's runtime over the same run ledgers, spilling onto the seed scratch's `plane`. */
+function floorSeedRuntime(
+  deps: ReturnType<typeof roundLedgerDepsOf>,
+  coverage: CoverageFacts | null,
+  plane: RunSharedPlane,
+): LedgeredSwarmRuntime {
+  deps.receiptCapsules.bindPlane(plane)
+  const rounds: RunRoundLedger = new RunRoundLedger({
+    ...deps,
+    untouchedDirs: () => (coverage ?? UNTRACKED_COVERAGE_FACTS).untouchedDirs(),
+    wireIndexFile: () => sharedWireIndexFile(plane),
+    spillRouteCoverage: () => void writeRouteCoverage(plane, rounds.routeCoverage()),
+  })
+  return rounds.runtimeFor(FLOOR_ID)
+}
+
 /** How the agentic phase ended: the Root's accepted disposition and its loop exit (`null` = the Root never ran). */
 interface AgenticOutcome {
   readonly accepted: TerminalDisposition | null
@@ -284,84 +322,16 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       withinBudget: () => gate.open(),
       onTurnBudget: () => gate.stop('turn_budget'),
     })
-    // Every kernel prove of the Root or a sub-worker is a `proves_run` fact (the floor's `$0` proofs ran before),
-    // split by the same non-AuthZ classifier as the result's `nonAuthzConfirmedCount`.
-    const { provesRun } = ctx
-    const transportErrors = new ProveTransportErrorLedger()
-    const rejectClasses = new ProveRejectTally()
-    const thrash = new ProveThrashTally()
-    const personas = srt.personas ?? []
+    const tracked = ctx.coverageFacts ?? untrackedCoverageFacts(counter)
+    const coverage = withRefusedWriteFrontier(tracked, ctx.refusedWrites)
     const { routeLedger } = ctx
-    const kernel: MinimalSwarmRuntime['kernel'] = {
-      ...srt.kernel,
-      runProofScript: async input => {
-        // a static dry run proves nothing
-        if (input.dryRun === true) return srt.kernel.runProofScript(input)
-        const outcome = ctx.liveness.classifyProve(await srt.kernel.runProofScript(input))
-        // A universal (flagless `kovo.prove`) proof tallies under the oracle it settled through (unsettled: AuthZ).
-        if (isSwarmNonAuthzOracle(settledOracleOf(input.oracle, outcome))) provesRun.nonAuthz += 1
-        else provesRun.authz += 1
-        transportErrors.settle(input, outcome)
-        const disposition = proveDispositionOf(input, outcome)
-        const workerId = callerWorkerIdOf(input.caller, ROOT_ID)
-        // The kernel settled this round: failed host bookkeeping is counted, never a lost (retried) verdict.
-        const projections = new RoundProjections('prove', counter)
-        const hops = outcome.timeline ?? []
-        projections.run('reject_fact', undefined, () => {
-          const rejected = rejectedProveOf(input, outcome, disposition, workerId)
-          if (rejected !== null) ctx.receiptCapsules.recordReject(rejected)
-        })
-        // Run-wide `settledOps`; the round's hops were sighted off the wire by the hop tap.
-        projections.run('route_ledger', undefined, () => routeLedger.settleProve(disposition))
-        projections.run('refused_writes', undefined, () => ctx.refusedWrites.settleProveHops(hops))
-        projections.run('reject_tally', undefined, () => {
-          thrash.settle(disposition)
-          rejectClasses.settle(outcome, { input, workerId })
-        })
-        projections.run('route_coverage', undefined, () => orchestrator.spillRouteCoverage())
-        return outcome
-      },
-      runExploreScript: async input => {
-        const outcome = await srt.kernel.runExploreScript(input)
-        // The round ran: its outcome is always delivered; each failed projection below is a host note on it.
-        const projections = new RoundProjections('explore', counter)
-        const sessionWorkerId = ROOT_ID
-        const folded = projections.run('route_ledger', outcome, () =>
-          foldExploreRound({
-            ledger: routeLedger,
-            input,
-            outcome,
-            personas,
-            sessionWorkerId,
-            counter,
-          }),
-        )
-        const workerId = callerWorkerIdOf(input.caller, ROOT_ID)
-        const autoMatrix = outcome.autoMatrix ?? []
-        // An unbound round (no archive: counted `route_ledger.round_unbound`) has no `r<N>` replay handle to cite.
-        if (input.archive !== undefined) {
-          const { runTag: roundId, scratchDir, shared } = input.archive
-          projections.run('wire_anomalies', undefined, () =>
-            routeLedger.foldRound({ workerId, roundId, autoMatrix, wireIndexFile }),
-          )
-          projections.run('served_specs', undefined, () => {
-            const { exchanges } = outcome
-            const exchangesDir = exploreExchangesHostDir(scratchDir)
-            routeLedger.foldServedSpecs({ exchanges, exchangesDir, plane: shared.dir })
-          })
-          // Live traffic revealed a mount prefix no spec probe covered yet: probe its spec locations once. A worker's
-          // own stop (`stop_worker`) cancels the walk like the run's, so a stopped round never sends trailing GETs.
-          const probeSignal = roundCancelOf(gate.signal, input.caller) ?? gate.signal
-          await projections.settle('mount_specs', () =>
-            routeLedger.probeMountSpecs(mountSpecProbePortOf(srt, probeSignal), shared.dir),
-          )
-        }
-        // `/kovo-shared/route-coverage.json` after every round fold and settled prove
-        projections.run('route_coverage', undefined, () => orchestrator.spillRouteCoverage())
-        return projections.annotate(folded)
-      },
-    }
-    const art: MinimalSwarmRuntime = { ...srt, kernel }
+    const rounds = new RunRoundLedger({
+      ...roundLedgerDepsOf(ctx),
+      untouchedDirs: () => coverage.untouchedDirs(),
+      wireIndexFile: () => wireIndexFile,
+      spillRouteCoverage: () => orchestrator.spillRouteCoverage(),
+    })
+    const art = rounds.runtimeFor(ROOT_ID)
     const toolOutputMaxBytes = resolveToolOutputMaxBytes(contextWindow)
     const p = new SwarmWorkerPool({
       rt: art,
@@ -386,8 +356,6 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       },
     })
     pool = p
-    const tracked = ctx.coverageFacts ?? untrackedCoverageFacts(counter)
-    const coverage = withRefusedWriteFrontier(tracked, ctx.refusedWrites)
     const orchestrator = new RootOrchestrator({
       cfg,
       board: ctx.board,
@@ -400,23 +368,19 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         activeChildren: () => p.busy,
         uncollectedReports: () => p.uncollected,
         waitForWorkers: (waitSec, idleSurface) => p.waitForWorkers(waitSec, idleSurface),
-        provesRun: () => ({ ...provesRun }),
+        provesRun: () => ({ ...ctx.provesRun }),
         // The ledger's per-oracle tally equals the board's receipts (`reconcile` fails the run otherwise).
         confirmed: () => oracleClassSplit(ctx.ledger.confirmedByOracle),
-        unresolvedTransportErrorProves: () => transportErrors.unresolved(),
-        repeatedRejectClasses: () => rejectClasses.repeated(),
-        proveRejects: () => rejectClasses.facts(),
+        unresolvedTransportErrorProves: () => rounds.transportErrors.unresolved(),
+        repeatedRejectClasses: () => rounds.rejects.repeated(),
+        proveRejects: () => rounds.rejects.facts(),
         forbiddenShare: () => ({ forbidden: ctx.ledger.sends403, sends: ctx.ledger.sends }),
         authenticatedPersonaSends: () =>
           authenticatedPersonaSends(ctx.ledger.sendsByPersona, srt.personas),
         personaExchanges: () => personaExchangeCounts(ctx.ledger.sendsByPersona, srt.personas),
         ...coverage,
         unprobedRouteFamilies: () => routeLedger.unprobedRouteFamilies(),
-        routeCoverage: (): RouteCoverageFacts => ({
-          ...routeLedger.coverage(),
-          untouchedDirs: coverage.untouchedDirs(),
-          thrashRoutes: thrash.routes(),
-        }),
+        routeCoverage: () => rounds.routeCoverage(),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),
         counter,
@@ -442,7 +406,9 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     ctx.receiptCapsules.bindPlane(scratch.shared)
     orchestrator.bindSharedPlane(scratch.shared) // `finish_scan` spills `/kovo-shared/finish-facts.json`
     spillFinalCoverage = () => orchestrator.spillRouteCoverage()
-    if (ctx.seedRun !== null) seed = launchDepthZeroSeed(ctx.seedRun, scratch)
+    if (ctx.seedRun !== null) {
+      seed = launchDepthZeroSeed(ctx.seedRun, rounds.runtimeFor(FLOOR_ID), scratch)
+    }
     routeLedger.seedDeclaredRoutes(planeOpenapiRoutesOf(scratch.shared.hostDir)) // raw coverage only
     // Turn 0 sees context-mounted served specs: probe the floor's + Phase-0 vault's live mount prefixes and the target
     // pathname before the brief renders (the run's stop signal cancels the walk; `route-coverage.json` then carries
@@ -665,13 +631,23 @@ async function runCodingSwarmCoordinator(
     } else if (gate.open()) {
       // Dead sessions failed fast above; the seed's own rounds are admitted by the gate (deadline + USD).
       const { target } = cfg
-      seedRun = { srt, target, board, ledger, gate, failures, counter, floorId: FLOOR_ID }
+      seedRun = { target, board, ledger, gate, failures, counter, floorId: FLOOR_ID }
     }
+    const run = { srt, gate, routeLedger, receiptCapsules, refusedWrites, provesRun, counter }
     if (llm === null) {
       counter('no_llm_floor_only')
       // `--no-llm` subset parity: the seed is part of the floor-only run
       if (seedRun !== null)
-        settlement.wireIndexFrames = await runFloorOnlySeed(seedRun, CODING_SWARM_COORDINATOR_ID)
+        settlement.wireIndexFrames = await runFloorOnlySeed(
+          seedRun,
+          { engineId: CODING_SWARM_COORDINATOR_ID, runScratchDir: srt.runScratchDir ?? null },
+          plane =>
+            floorSeedRuntime(
+              roundLedgerDepsOf({ ...run, liveness: liveness.monitor }),
+              coverageFacts,
+              plane,
+            ),
+        )
     }
     // Stopped before the Root (pre-aborted upstream, floor-exhausted budget / deadline): skip it cleanly.
     else if (!gate.open()) counter('agentic.skipped_stopped')

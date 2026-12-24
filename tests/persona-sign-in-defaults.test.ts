@@ -12,10 +12,13 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { browserLoginStrategy } from '../src/server/boundary/auth/persona-auth-login.ts'
+import { runSignInPair } from '../src/server/boundary/auth/sign-in-pair.ts'
 import type { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
-import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import {
+  CLOSE_AFTER_SIGN_IN,
+  PersonaAuthError,
+} from '../src/server/boundary/auth/persona-auth-types.ts'
 import type { PersonaAuthStrategyDeps } from '../src/server/boundary/auth/persona-auth-types.ts'
 import {
   createProjectPersona,
@@ -55,16 +58,22 @@ test('without a configured login URL the browser login opens the app root', asyn
     ],
   ] as const) {
     await assert.rejects(
-      browserLoginStrategy(
+      runSignInPair(
         deps,
-        persona,
-        config,
-        'ada@app-a.test',
-        PASSWORD,
-        ORIGIN,
-        'local_lab',
-        NO_SIGN_IN,
-        { issuedOn: () => [] },
+        {
+          kind: 'credential',
+          persona,
+          config,
+          email: 'ada@app-a.test',
+          password: PASSWORD,
+          targetOrigin: ORIGIN,
+          plaintext: 'local_lab',
+          signIn: NO_SIGN_IN,
+          afterSignIn: CLOSE_AFTER_SIGN_IN,
+          signal: undefined,
+          tenantId: null,
+          persist: false,
+        },
         { kind: 'no_run' },
       ),
       /stop after the login URL is chosen/,

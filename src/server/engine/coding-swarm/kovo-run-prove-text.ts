@@ -460,17 +460,17 @@ export function renderProveRunPlainText(view: ProveTextView): string {
   return [
     doc.header,
     ...(doc.ceiling === null ? [] : [ceilingLine(doc.ceiling)]),
-    // Front-loaded diagnosis: `why:` / `fix:` start on line 2, ahead of every evidence block (`head` previews).
+    // Front-loaded diagnosis: `why:` / `fix:` start on line 2 and `hint:` precedes every evidence block (`head` previews).
     ...doc.why.map(l => `why: ${l}`),
     ...doc.fix.map(l => `fix: ${l}`),
     ...diagnosticLinesOf(doc.diagnostics),
     ...(doc.receiptId === null ? [] : [`receipt: ${doc.receiptId}`]),
+    ...doc.hint.map(l => `hint: ${l}`),
     ...doc.cleanup,
     ...(doc.kernel === null ? [] : [kernelLine(doc.kernel)]),
     ...doc.diagnostics.candidateRejects.map(c => candidateLineOf(c, s.text)),
     ...renderProveWireTimelineLines(doc.timeline, doc.diagnostics.trace),
     ...(doc.codeFrame.length === 0 ? [] : ['frame:', ...doc.codeFrame.map(l => `  ${l}`)]),
-    ...doc.hint.map(l => `hint: ${l}`),
     ...(doc.console.length === 0 ? [] : ['console:', ...doc.console.map(l => `  ${l}`)]),
     ...(doc.escalation === null ? [] : [`escalation: ${JSON.stringify(doc.escalation)}`]),
     ...(doc.repeatCount === null || doc.repeatCount.crossRoute < 2

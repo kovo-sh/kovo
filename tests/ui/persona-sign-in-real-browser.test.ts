@@ -1,5 +1,5 @@
 /**
- * UI tier (real Chromium): the production browser sign-in driver (`browserLoginStrategy`, the default sandboxed
+ * UI tier (real Chromium): the production browser sign-in driver (`runSignInPair`, the default sandboxed
  * Chromium launcher and the form-login egress proxy) against local fixture pages (`tests/fixtures/sign-in-pages/`),
  * each one structural shape of a real auth widget: hidden submit decoys before the visible control, an untyped submit
  * button, a late-rendered form, an identifier → password → one-time-code flow, an Enter-only form, a sign-in API that
@@ -18,12 +18,15 @@ import { after, before, test } from 'node:test'
 import { chromium } from 'playwright-core'
 import type { PersonaSignIn } from '../../src/server/boundary/custody/lab-sign-in-providers.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
-import { browserLoginStrategy } from '../../src/server/boundary/auth/persona-auth-login.ts'
+import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
 import {
   PersonaAuthError,
   PersonaAuthManager,
 } from '../../src/server/boundary/auth/persona-auth.ts'
-import { PersonaRateLimitedError } from '../../src/server/boundary/auth/persona-auth-types.ts'
+import {
+  CLOSE_AFTER_SIGN_IN,
+  PersonaRateLimitedError,
+} from '../../src/server/boundary/auth/persona-auth-types.ts'
 
 const PAGES = resolve(import.meta.dirname, '../fixtures/sign-in-pages')
 const EMAIL = 'ada@app-a.test'
@@ -167,20 +170,23 @@ async function signIn(page: string) {
     secret: PASSWORD,
     canaryMarkers: [],
   } as unknown as ResolvedPersona
-  return await browserLoginStrategy(
+  return await runSignInPair(
     manager.deps(),
-    persona,
-    { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}/${page}` },
-    EMAIL,
-    PASSWORD,
-    origin,
-    'local_lab',
-    SIGN_IN,
-    { issuedOn: () => [] },
+    {
+      kind: 'credential',
+      persona,
+      config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}/${page}` },
+      email: EMAIL,
+      password: PASSWORD,
+      targetOrigin: origin,
+      plaintext: 'local_lab',
+      signIn: SIGN_IN,
+      afterSignIn: CLOSE_AFTER_SIGN_IN,
+      signal: undefined,
+      tenantId: null,
+      persist: false,
+    },
     { kind: 'no_run' },
-    undefined,
-    null,
-    false,
   )
 }
 

@@ -7,6 +7,8 @@
  * `SWARM_EMPTY_RESPONSE_RETRIES` consecutive empty turns (no thinking either) it settles as `empty_response`, never
  * `finished`. A thinking-only turn is non-empty: it resets the glitch streak and is re-asked with the raw host fact
  * `thought_only_streak=N` (never the false "Empty response" notice), never counted toward the glitch retries.
+ *
+ * A child's first text-only reply is answered with ONE appended notice (`endWarning`); its next one ends the session.
  */
 import { SWARM_EMPTY_RESPONSE_RETRIES } from '../../core/budgets/run-safety-budgets-swarm.ts'
 
@@ -22,6 +24,10 @@ export type TextOnlyTurn =
 const EMPTY_RESPONSE_NOTICE =
   '[host notice] Empty response received (0 tool calls, 0 text). Continue or summarize your conclusion.'
 
+const TEXT_ONLY_END_NOTICE =
+  '[host notice] Text-only reply (0 tool calls): it is saved in your report, and your next text-only reply ends this ' +
+  'session. Call a tool to keep working, or reply again to finish.'
+
 export class WorkerTurnShape {
   /** Text of the worker's latest served turn ('' when that turn carried no prose), never an older turn's text. */
   private lastText = ''
@@ -30,6 +36,7 @@ export class WorkerTurnShape {
   /** Replies the session kept going after (an unread message to the worker): the report still carries each one. */
   private readonly heldReplies: string[] = []
   private emptyStreak = 0
+  private endWarned = false
   /** Consecutive served turns that carried only thinking (no tool call, no text); reset by any other turn. */
   private thoughtOnlyStreak = 0
 
@@ -56,11 +63,21 @@ export class WorkerTurnShape {
       }
     }
     this.emptyStreak += 1
-    if (this.emptyStreak > SWARM_EMPTY_RESPONSE_RETRIES) return { kind: 'exhausted' }
+    if (this.emptyStreak > SWARM_EMPTY_RESPONSE_RETRIES) {
+      this.emptyStreak = 0 // a Root's fresh session (`emptyResponseReset`) starts its own streak
+      return { kind: 'exhausted' }
+    }
     return { kind: 'retry', notice: EMPTY_RESPONSE_NOTICE }
   }
 
-  /** The latest reply does not end the session (a message arrived meanwhile): keep it for the report. */
+  /** The one notice before a text-only reply ends the session; `null` once it was given. */
+  endWarning(): string | null {
+    if (this.endWarned) return null
+    this.endWarned = true
+    return TEXT_ONLY_END_NOTICE
+  }
+
+  /** The latest reply does not end the session (unread message, or its one warning): keep it for the report. */
   holdReply(): void {
     this.heldReplies.push(this.lastText)
   }

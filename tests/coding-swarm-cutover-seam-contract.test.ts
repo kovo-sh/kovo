@@ -103,7 +103,13 @@ function scriptedLlm() {
       if (isRoot(id) && turn === 3) releaseWorkers()
       if (!isRoot(id) && turn === 1) await rootSpawned
       const turns = isRoot(id) ? rootTurns : workerTurns
-      return turns[turn] ?? reply(isRoot(id) ? '' : 'done', [])
+      const scripted = turns[turn]
+      if (scripted !== undefined) return scripted
+      if (!isRoot(id)) return reply('done', [])
+      // Past the script: collect the children's reports, then finish.
+      return turn % 2 === 1
+        ? reply('', [['wait_for_workers', {}]])
+        : reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
     },
   }
   return { port, seen }

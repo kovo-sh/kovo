@@ -59,11 +59,13 @@ import {
   roundLabPersonasOf,
   signRoundDbFact,
   signRoundDbRead,
+  snapshotPortOn,
   timedRoundDbRead,
   type DbBracketQuiesceCursor,
   type RoundDbRead,
   type TimedRoundDbRead,
 } from './prove-db-bracket-scope.ts'
+import type { HopDial } from './prove-fork-universe.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder, runAxisDbReadSpan } from './prove-host-order.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
@@ -163,7 +165,7 @@ function victimMintsOf(state: RoundState, hop: PreProbeHop) {
  * `victimCanary` (beside any other host mints) while no span is open (none yet, or the last one voided). An
  * authenticated write carrying a `victimCanary` that opens none counts its first failed gate (`skip.<gate>`).
  */
-function openerOf(core: ProveHostCore, state: RoundState, hop: PreProbeHop) {
+function openerOf(core: ProveHostCore, state: RoundState, hop: PreProbeHop, dial: HopDial) {
   const who = personaInfoOf(core, hop.persona)
   if (!who.authenticated || isReplaySafeReadMethod(hop.method)) return null
   const mints = victimMintsOf(state, hop)
@@ -180,8 +182,8 @@ function openerOf(core: ProveHostCore, state: RoundState, hop: PreProbeHop) {
   if (hop.role !== undefined) return skip('hop_role_tagged')
   if (who.tenant === null) return skip('tenant_unresolved')
   if (evidenceFactLog(core.evidence) === undefined) return skip('run_log_unbound')
-  const port = boundSnapshotPort(core)
-  if (port === null) return skip('port_unbound')
+  const port = snapshotPortOn(core, dial)
+  if (port === null) return skip(dial.kind === 'fork' ? 'fork_dial' : 'port_unbound')
   const [mint, ...more] = mints.fresh
   if (mint === undefined) return skip('victim_canary_planted')
   if (more.length > 0) return skip('victim_canary_ambiguous')
@@ -209,7 +211,8 @@ function isProbeCandidate(
 
 /**
  * The hop's pre-wire leg (after its pre-probe arms): a fresh owner plant write opens the span with its keyed pre read;
- * a candidate probe of the landed span reads its `sPreProbe` (returned as the hop's leg). Every other hop reads nothing.
+ * a candidate probe of the landed span reads its `sPreProbe` (returned as the hop's leg). Every other hop, a
+ * fork-dialed one included (`snapshotPortOn`), reads nothing.
  */
 export async function bracketDbCreatePreWindow(
   core: ProveHostCore,
@@ -217,13 +220,15 @@ export async function bracketDbCreatePreWindow(
   hop: PreProbeHop,
   signal: AbortSignal,
   plant: HopPlantProvenance,
+  dial: HopDial,
 ): Promise<DbCreateProbeLeg> {
   const open = state.dbRowSnapshots.createBracket
   if (open?.kind === 'created') {
-    if (!isProbeCandidate(core, open, hop)) return NO_PROBE_LEG
+    if (!isProbeCandidate(core, open, hop) || snapshotPortOn(core, dial) === null)
+      return NO_PROBE_LEG
     return capturePreProbe(core, state, open, signal)
   }
-  const opener = openerOf(core, state, hop)
+  const opener = openerOf(core, state, hop, dial)
   if (opener === null) return NO_PROBE_LEG
   const { port, mint, canary } = opener
   // Catalog discovery is the run's one-time cost: it spends the round's clock, never the per-read bound.

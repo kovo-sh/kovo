@@ -93,7 +93,7 @@ function fakePort(clock: { now: number }) {
     async visit({ url, guard }): Promise<RenderSweepVisit> {
       visits.push(url)
       const startedAtMs = (clock.now += 10)
-      const event = { method: 'GET', url, setCookie: false }
+      const event = { method: 'GET', url }
       if (guard.kind === 'consult' && guard.consult(event) === 'abort')
         return { kind: 'aborted', event, startedAtMs, endedAtMs: clock.now }
       return {

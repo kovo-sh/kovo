@@ -4,7 +4,7 @@ import {
   ISSUED_HEADERS,
   SIGN_IN_HEADER_CUSTODY,
 } from './custody-manifest-schema.ts'
-import { undecidedIssuedValues } from './vault-header-custody.ts'
+import { headerCredentialValues, undecidedIssuedValues } from './vault-header-custody.ts'
 import { staticPersonaFrame } from './persona-extra-headers.ts'
 import { loginPersonaFrame } from './vault-login-headers.ts'
 import { withPersonaRoutingHeaders } from './persona-routing-headers.ts'
@@ -31,10 +31,13 @@ export function readVerifiedSecretFile(path: string): {
   return { secret, mtimeMs: stat.mtimeMs, ino: stat.ino }
 }
 
+/** A session file as written; `issuedHeaders` only by a version that compared accounts with each other. */
+type SessionPayload = Partial<MintedPersonaSession> & { readonly issuedHeaders?: unknown }
+
 /** The parsed JSON of an owner-only session file, unvalidated; null when there is none. */
 function readSessionPayload(
   path: string,
-): { parsed: Partial<MintedPersonaSession>; mtimeMs: number; ino: number } | null {
+): { parsed: SessionPayload; mtimeMs: number; ino: number } | null {
   let stat: ReturnType<typeof statSync>
   try {
     stat = statSync(path)
@@ -48,22 +51,31 @@ function readSessionPayload(
   accessSync(path, constants.R_OK)
   const raw = readFileSync(path, 'utf8').trim()
   if (!raw) return null
-  const parsed = JSON.parse(raw) as Partial<MintedPersonaSession>
+  const parsed = JSON.parse(raw) as SessionPayload
   return { parsed, mtimeMs: stat.mtimeMs, ino: stat.ino }
 }
 
-function issuedHeadersOf(
-  parsed: Partial<MintedPersonaSession>,
-): MintedPersonaSession['issuedHeaders'] {
-  if (parsed.issuedHeaders === undefined) return undefined
+const scrubTokensOf = ({ scrubTokens }: SessionPayload): string[] =>
+  Array.isArray(scrubTokens)
+    ? scrubTokens.filter((v): v is string => typeof v === 'string' && v.length > 0)
+    : []
+
+/** The recorded issued values of an older file that may be credentials. */
+function legacyIssuedValues(parsed: SessionPayload): string[] {
+  if (parsed.issuedHeaders === undefined) return []
   const issued = ISSUED_HEADERS.safeParse(parsed.issuedHeaders)
   if (!issued.success) throw new Error('Invalid persona session issued headers.')
-  return issued.data
+  return undecidedIssuedValues(issued.data, headerCustodyOf(parsed))
 }
 
-function headerCustodyOf(
-  parsed: Partial<MintedPersonaSession>,
-): MintedPersonaSession['headerCustody'] {
+/**
+ * A header session of a version that told credentials from selectors by comparing accounts: it may send a selector in
+ * place of the session token, so it is no session any more and the persona signs in afresh.
+ */
+const isUntrustedHeaderSession = (parsed: SessionPayload): boolean =>
+  parsed.issuedHeaders !== undefined && parsed.headerType === 'header'
+
+function headerCustodyOf(parsed: SessionPayload): MintedPersonaSession['headerCustody'] {
   if (parsed.headerCustody === undefined) return undefined
   const custody = SIGN_IN_HEADER_CUSTODY.safeParse(parsed.headerCustody)
   if (!custody.success) throw new Error('Invalid persona session header custody.')
@@ -71,29 +83,26 @@ function headerCustodyOf(
 }
 
 /**
- * Recorded issued values that may be credentials, also from a file that holds no session. Always `heuristic_derived`:
- * a tenant selector may be among them.
+ * The values of an older session file that may be credentials, also when the file is no session (any more). Always
+ * `heuristic_derived`: a tenant selector may be among them.
  */
 export function readLegacyIssuedHeaderNeedles(path: string): string[] {
   const payload = readSessionPayload(path)
   if (payload === null) return []
-  const issuedHeaders = issuedHeadersOf(payload.parsed)
-  const headerCustody = headerCustodyOf(payload.parsed)
-  return undecidedIssuedValues({
-    ...(issuedHeaders ? { issuedHeaders } : {}),
+  const { parsed } = payload
+  const issued = legacyIssuedValues(parsed)
+  if (!isUntrustedHeaderSession(parsed)) return issued
+  const headerCustody = headerCustodyOf(parsed)
+  const bundle = normalizePersonaBundle(parsed.bundle)
+  const held = headerCredentialValues({
+    ...(bundle ? { bundle } : {}),
     ...(headerCustody ? { headerCustody } : {}),
   })
+  const value = typeof parsed.value === 'string' && parsed.value ? [parsed.value] : []
+  return [...new Set([...value, ...scrubTokensOf(parsed), ...held, ...issued])]
 }
 
-/** The headers the persona's last browser sign-in was issued, whether or not that sign-in left a session. */
-export function readRecordedIssuedHeaders(
-  path: string,
-): NonNullable<MintedPersonaSession['issuedHeaders']> | null {
-  const payload = readSessionPayload(path)
-  return payload === null ? null : (issuedHeadersOf(payload.parsed) ?? null)
-}
-
-/** The persona's session; null when the file is absent or records issued headers alone. */
+/** The persona's session; null when the file is absent, holds none, or holds one this version does not trust. */
 export function readVerifiedSessionFile(
   path: string,
 ): { session: MintedPersonaSession; mtimeMs: number; ino: number } | null {
@@ -105,7 +114,8 @@ export function readVerifiedSessionFile(
       parsed.headerType !== 'bearer' &&
       parsed.headerType !== 'header') ||
     typeof parsed.value !== 'string' ||
-    !parsed.value
+    !parsed.value ||
+    isUntrustedHeaderSession(parsed)
   ) {
     return null
   }
@@ -115,7 +125,7 @@ export function readVerifiedSessionFile(
       ? undefined
       : CUSTODY_MANIFEST.safeParse(parsed.custodyManifest)
   if (custody && !custody.success) throw new Error('Invalid persona session custody manifest.')
-  const issued = issuedHeadersOf(parsed)
+  const scrubTokens = [...scrubTokensOf(parsed), ...legacyIssuedValues(parsed)]
   const headerCustody = headerCustodyOf(parsed)
   const session: MintedPersonaSession = {
     headerType: parsed.headerType,
@@ -125,16 +135,9 @@ export function readVerifiedSessionFile(
     value: parsed.value,
     ...(typeof parsed.expiresAt === 'number' ? { expiresAt: parsed.expiresAt } : {}),
     adapterUsed: typeof parsed.adapterUsed === 'string' ? parsed.adapterUsed : 'login',
-    ...(Array.isArray(parsed.scrubTokens)
-      ? {
-          scrubTokens: parsed.scrubTokens.filter(
-            (v): v is string => typeof v === 'string' && v.length > 0,
-          ),
-        }
-      : {}),
+    ...(Array.isArray(parsed.scrubTokens) || scrubTokens.length > 0 ? { scrubTokens } : {}),
     ...(bundle ? { bundle } : {}),
     ...(custody?.data ? { custodyManifest: custody.data } : {}),
-    ...(issued ? { issuedHeaders: issued } : {}),
     ...(headerCustody ? { headerCustody } : {}),
     ...(typeof parsed.updatedAt === 'number' ? { updatedAt: parsed.updatedAt } : {}),
   }

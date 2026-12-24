@@ -260,7 +260,7 @@ export interface SwarmWaitResult {
   readonly openLeadCount: number
   /** Only the lead notes posted since the previous `wait()` that no Root turn has read (`boardLeadRows`, board order). */
   readonly openLeads: readonly OpenBoardLead[]
-  /** Untouched-surface names (`slots: 'idle'`) or busy-slot live write-sibling gaps; `null`: nothing to name. */
+  /** Untouched-surface names (`slots: 'idle' | 'solo'`) or busy-slot gaps and rejects; `null`: nothing to name. */
   readonly idleSurface: RootIdleSurfaceFacts | null
 }
 
@@ -436,9 +436,9 @@ export class SwarmWorkerPool {
     }
     if (result.idleSurface !== null)
       this.o.counter(
-        result.idleSurface.slots === 'idle'
-          ? 'root.wait_idle_surface_facts'
-          : 'root.wait_busy_write_sibling_facts',
+        result.idleSurface.slots === 'busy'
+          ? 'root.wait_busy_write_sibling_facts'
+          : 'root.wait_idle_surface_facts',
       )
     const text = JSON.stringify(result, null, 1)
     return { text, reports: result.reports.length, openLeads: result.openLeads.length }

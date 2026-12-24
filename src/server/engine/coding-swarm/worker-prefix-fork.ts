@@ -8,9 +8,9 @@
  *     request of any sibling must re-send it byte for byte). A drifted head fails closed (throws): a fork never
  *     silently runs over a different prefix.
  *   - A member's kernel `CONFIRMED` receipt cancels exactly the running siblings whose own anchored lead (`spawn_worker`
- *     `lead`) it settles (`confirmationSettlesLead`: same operation, and same oracle when the lead names one): each
+ *     `lead`) it settles (`confirmationSettlesLead`: same operation and same oracle): each
  *     sibling's own `AbortController` (the pool's `stop_worker` path, so its report still reaches the Root). An
- *     unrelated confirmation, or a sibling with no anchored lead, cancels nothing: the board's `attempt_group` fact
+ *     unrelated confirmation, or a sibling whose lead names no route or no oracle, cancels nothing: the board's `attempt_group` fact
  *     already tells every sibling, and the model decides.
  *   - Branch factor: how many of the group's `k` forks the live burn-bound width (`resolveBurnBoundMaxSubWorkers`)
  *     funds right now (`forkBranchFactor`): never a static concurrency count.
@@ -73,10 +73,10 @@ type AttemptConfirmation = Pick<
   'workerId' | 'oracle' | 'operationKey'
 >
 
-/** Whether a confirmation settles the lead `anchor` names: its exact route, and its oracle when it names one. */
+/** Whether a confirmation settles the lead `anchor` names: its exact route AND oracle (a lead naming no oracle: never). */
 function confirmationSettlesLead(anchor: LeadAnchor, c: AttemptConfirmation): boolean {
   if (anchor.route === null || c.operationKey === undefined) return false
-  if (anchor.oracle !== null && anchor.oracle !== c.oracle) return false
+  if (anchor.oracle !== c.oracle) return false
   return operationMatchesLeadRoute(anchor.route, c.operationKey)
 }
 

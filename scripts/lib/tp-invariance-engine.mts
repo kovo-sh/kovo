@@ -50,6 +50,8 @@ export interface Fixture {
 export interface IdentityMiss {
   readonly id: string
   readonly side: FixtureSide
+  /** The untransformed verdict: a confirming `fp` fixture is a kernel or replay-harness false positive. */
+  readonly confirmed: boolean
   readonly reason: string
 }
 
@@ -68,8 +70,8 @@ export interface CellResult {
 export type Evaluate = (c: CorpusCase) => ReplayVerdict
 
 /**
- * Discovers TP fixtures + mirror decoys (no replay). The identity gate (the untransformed replay must reproduce the
- * corpus label) runs lazily in {@link runFuzz}, only when a transformed replay comes back unexpected.
+ * Discovers TP fixtures + mirror decoys (no replay). {@link runFuzz} runs the identity gate (the untransformed replay
+ * must reproduce the corpus label) over every one of them first.
  */
 export function discoverFixtures(cases: readonly CorpusCase[]): Fixture[] {
   const replayable = cases.filter(c => replayRoute(c) !== null)
@@ -149,7 +151,7 @@ export interface FuzzRun {
   readonly cells: readonly CellResult[]
   /** Combo pairs no sampled fixture accepts (every candidate left one transform with nothing to rewrite). */
   readonly inapplicablePairs: readonly string[]
-  /** Drawn fixtures whose untransformed replay disagrees with the corpus label (never fuzzed). */
+  /** Fixtures whose untransformed replay disagrees with the label (never fuzzed); an `fp` one is a false positive. */
   readonly identityMisses: readonly IdentityMiss[]
 }
 
@@ -159,35 +161,24 @@ export function runFuzz(
   evaluate: Evaluate,
   opts: { readonly combos: boolean; readonly exhaustive: boolean },
 ): FuzzRun {
-  const pools: Record<FixtureSide, Fixture[]> = {
-    tp: fixtures.filter(f => f.side === 'tp'),
-    fp: fixtures.filter(f => f.side === 'fp'),
+  // The identity gate covers every fixture up front: gating only unexpected transformed verdicts would hide a confirming
+  // clean twin whose transformed replays all reject, or that the sampler never draws.
+  const identityMisses: IdentityMiss[] = []
+  const pools: Record<FixtureSide, Fixture[]> = { tp: [], fp: [] }
+  for (const f of fixtures) {
+    const v = evaluate(f.source)
+    if (v.confirmed === (f.side === 'tp')) pools[f.side].push(f)
+    else identityMisses.push({ id: f.id, side: f.side, confirmed: v.confirmed, reason: v.reason })
   }
   const applicable = new Map<string, boolean>() // `${transformId}|${fixtureId}` -> single transform rewrites the fixture
   const cells: CellResult[] = []
-  const identity = new Map<string, boolean>()
-  const identityMisses: IdentityMiss[] = []
-  const reproduces = (f: Fixture): boolean => {
-    const known = identity.get(f.id)
-    if (known !== undefined) return known
-    const v = evaluate(f.source)
-    const ok = v.confirmed === (f.side === 'tp')
-    identity.set(f.id, ok)
-    if (!ok) identityMisses.push({ id: f.id, side: f.side, reason: v.reason })
-    return ok
-  }
-  /**
-   * Replays a transformed fixture. Only an unexpected verdict (TP drop / decoy confirm) needs the identity gate: when the
-   * untransformed replay already disagrees with the corpus label the cell is a harness miss, not recorded (`false`).
-   */
   const record = (
     kind: CellResult['kind'],
     transformKey: string,
     f: Fixture,
     c: CorpusCase,
-  ): boolean => {
+  ): void => {
     const v = evaluate(c)
-    if (v.confirmed !== (f.side === 'tp') && !reproduces(f)) return false
     cells.push({
       cell: `${transformKey}::${f.id}`,
       kind,
@@ -198,7 +189,6 @@ export function runFuzz(
       confirmed: v.confirmed,
       reason: v.reason,
     })
-    return true
   }
   for (const tr of WIRE_TRANSFORMS) {
     for (const side of ['tp', 'fp'] as const) {
@@ -212,7 +202,9 @@ export function runFuzz(
         if (taken >= want) break
         const out = applyToFixture(f, [tr])
         applicable.set(`${tr.id}|${f.id}`, out !== null)
-        if (out !== null && record('single', tr.id, f, out)) taken++
+        if (out === null) continue
+        record('single', tr.id, f, out)
+        taken++
       }
     }
   }
@@ -226,7 +218,9 @@ export function runFuzz(
     const hit = rankBy(pair.id, pools[side]).find(f => {
       if (knownInapplicable(a, f) || knownInapplicable(b, f)) return false
       const out = applyToFixture(f, pair.transforms)
-      return out !== null && record('combo', pair.id, f, out)
+      if (out === null) return false
+      record('combo', pair.id, f, out)
+      return true
     })
     if (hit === undefined) inapplicablePairs.push(`${side}:${pair.id}`)
   }
@@ -241,11 +235,16 @@ export function runFuzz(
       for (const f of rankBy(st.id, pools[side])) {
         if (taken >= want) break
         const out = applyStack(f, st)
-        if (out !== null && record('stack', st.id, f, out)) taken++
+        if (out === null) continue
+        record('stack', st.id, f, out)
+        taken++
       }
     }
   return {
-    fixtures: { tp: pools.tp.length, fp: pools.fp.length },
+    fixtures: {
+      tp: fixtures.filter(f => f.side === 'tp').length,
+      fp: fixtures.filter(f => f.side === 'fp').length,
+    },
     transforms: WIRE_TRANSFORMS.length,
     comboPairs: pairs.length,
     stacks: TOP_STACKS.length,

@@ -2,7 +2,8 @@
  * The no-anchor tenancy settlement diagnostic (`layer: verify`, pure): when settlement bound no owner anchor it names
  * the ONE hop that broke (facts over the recorded round, never a re-mint when a mint exists). Write mode needs no
  * canary: a canary-less write settles on the causal kernel (`prove-canaryless-write-settlement.ts`) before this hint
- * is ever rendered, so write hints never claim a canary is required; only delete mode keeps the verbatim seed pair.
+ * is ever rendered, so write hints never claim a canary is required. A `mutationCanary` the probe never carried does not
+ * hold that settlement back in either mode; one it carried, or a refused owner setup, still lands here.
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../run-status.ts'
@@ -54,11 +55,11 @@ function strictFieldAdvice(mode: TenancyHintMode): string {
   }
 }
 
-/** The canary-less write recipe: the host arms the controls; the causal kernel judges the owner's reads. */
+/** The canary-less write recipe: the causal kernel judges the owner's reads, or the host's DB row-diff bracket. */
 const WRITE_RECIPE =
   'the owner creates its object (kovo.bind({ victimSetup: res })) or reads a pre-seeded one (kovo.bind({ beforeRead: ' +
   'res })), the other tenant writes it (the kovo.diff probe arm), the owner reads it back (kovo.bind({ afterRead: res' +
-  ' })); the host sends the controls first'
+  ' })), or the host DB row-diff bracket judges the probe; the host sends the controls first'
 
 /** The canary-less delete recipe: `collection_removal` on the owner's reads, or the host's DB row-diff bracket. */
 const DELETE_RECIPE =

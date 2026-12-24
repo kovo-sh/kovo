@@ -72,7 +72,13 @@ function caller(
       onSleep()
     },
   }
-  const options = { spawnJob, deadline: now + 2_000, yieldOn: () => false, keep: () => false }
+  const options = {
+    spawnJob,
+    deadline: now + 2_000,
+    yieldOn: () => false,
+    keep: () => false,
+    onRunning: 'wait',
+  }
   return jobs.awaitJob(ctx, home, JOB, TASK, options)
 }
 

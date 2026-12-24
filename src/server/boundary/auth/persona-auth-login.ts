@@ -6,15 +6,9 @@
  * `PersonaAuthManager` through `PersonaAuthStrategyDeps`.
  */
 
-import {
-  CLOSE_AFTER_SIGN_IN,
-  PersonaAuthError,
-  PersonaRateLimitedError,
-} from './persona-auth-types.ts'
+import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
 import type {
-  AfterSignIn,
   AuthenticateResult,
-  CredentialPlaintextGrant,
   PersonaAuthStrategyDeps,
   PlaywrightFormBrowserLike,
   PlaywrightFormContext,
@@ -24,29 +18,28 @@ import type {
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { decodeJwtPayload } from './auth-credential-codec.ts'
-import { refreshIntervalSecOf, resolveRefreshCadence } from './persona-refresh-flight.ts'
+import {
+  browserLoginSession,
+  passwordLoginCadence,
+  type SecondSignInNeeded,
+  type SignedIn,
+} from './browser-login-session.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
-import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
-import type { PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
+import type { MintedPersonaSession } from '../custody/vault.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import { openLabVendorRelay } from '../browser/lab-vendor-relay.ts'
 import type { LabVendorRelay } from '../browser/lab-vendor-relay.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
+import type { CapturedExchange } from './credential-provenance.ts'
 import { chooseSubmitControl, LOGIN_AFFORDANCES } from './login-affordances.ts'
 import { signInErrorResponses, type SignInResponder } from './login-observation.ts'
 import {
   allowedHostnames,
-  allowlistOrigins,
-  buildImportedBundle,
   captureStorageSnapshot,
   isOriginInScope,
   personaCookieRecords,
 } from './persona-auth-cookies.ts'
-import {
-  bindWireTruthBearers,
-  harvestStorageTokenCandidates,
-  selectLoginWireTruthBearers,
-} from './session-liveness.ts'
+import { harvestStorageTokenCandidates, selectLoginWireTruthBearers } from './session-liveness.ts'
 import {
   installFormContextEgressGuards,
   installFormLoginRouteGuard,
@@ -58,10 +51,24 @@ import { detectInteractiveProxyResponseError } from './browser-session-auth-inte
 import { isLabCredentialOrigin, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import { createAuthWireObserver } from './auth-wire-observer.ts'
-import { proveIssuedSessionHeaders } from './issued-session-custody.ts'
-import { recordIssuedHeaders } from '../custody/vault-browser-session.ts'
-import type { SignInPeers } from './issued-header-peers.ts'
+import type { SignInPass } from './issued-session-custody.ts'
 import { issuedSessionHeaders } from './issued-session-headers.ts'
+import {
+  candidateHeaders,
+  candidateValues,
+  settleSessionHeaders,
+  UnprovenSessionHeadersError,
+  unprovenHeadersMessage,
+} from './session-header-settlement.ts'
+import {
+  firstReached,
+  isRenderedInput,
+  loginFieldSelector,
+  OTP_INPUT,
+  SSO_HANDOFF_LINK,
+  type LoginFieldSelector,
+} from './sign-in-fields.ts'
+import type { CredentialAuthRequest } from './spi.ts'
 import { signedInPageGets } from './signed-in-page-gets.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
@@ -72,63 +79,6 @@ import { signInFactorCode, type SignInFactorRun } from './factor-custody.ts'
 import { parseTotpSeed } from './totp.ts'
 import { answerLabIdp, hasLabIdp, LAB_IDP_FORM, labIdpRequest } from './lab-idp-sign-in.ts'
 
-/** One-time-code input by its HTML autofill token / OTP field name (never by label copy). */
-const OTP_INPUT = 'input[autocomplete="one-time-code"], input[name*="otp" i]'
-/** OAuth authorization-request link (RFC 6749 §4.1.1 required parameters) or an explicit operator marker. */
-const SSO_HANDOFF_LINK = '[data-kovo-sso], a[href*="client_id="][href*="response_type="]'
-
-/** Present in the DOM and, when the driver can tell, visible (a hidden autofill decoy is not the next step). */
-async function isRenderedInput(locator: PlaywrightFormLocator): Promise<boolean> {
-  if ((await locator.count()) === 0) return false
-  return locator.isVisible ? await locator.isVisible() : true
-}
-
-/** One state a sign-in step waits for: Playwright `locator.waitFor` on the selector's first match. */
-interface StepWait {
-  readonly selector: string
-  readonly state: 'visible' | 'hidden'
-}
-
-/**
- * Wait until the first of `waits` holds (Playwright `locator.waitFor`), within `timeoutMs`; false when none does.
- * Not reaching any of them is no error here: the step's own structural check right after names the failure.
- */
-async function firstReached(
-  page: PlaywrightFormPage,
-  waits: readonly StepWait[],
-  timeoutMs: number,
-): Promise<boolean> {
-  return await Promise.any(
-    waits.map(w =>
-      page.locator(w.selector).first().waitFor({ state: w.state, timeout: timeoutMs }),
-    ),
-  ).then(
-    () => true,
-    () => false,
-  )
-}
-
-/**
- * Exact `name` attribute match for an operator-declared login field (`config.emailField` / `passwordField`).
- * The value is a CSS double-quoted string, so only `\` and `"` need escaping; bracketed form names such as
- * `person[login_identity]` match verbatim.
- */
-function declaredFieldSelector(name: string): string {
-  const escaped = name.replaceAll('\\', '\\\\').replaceAll('"', '\\"')
-  return `input[name="${escaped}"]`
-}
-
-/** A declared field resolves to its exact selector (no affordance fallback); an undeclared one to the catalog. */
-type LoginFieldSelector =
-  | { readonly kind: 'declared'; readonly name: string; readonly selector: string }
-  | { readonly kind: 'affordance'; readonly selector: string }
-
-function loginFieldSelector(declared: string | undefined, affordance: string): LoginFieldSelector {
-  return declared
-    ? { kind: 'declared', name: declared, selector: declaredFieldSelector(declared) }
-    : { kind: 'affordance', selector: affordance }
-}
-
 /**
  * Universal browser credential login through the persona's origin allowlist plus the lab sign-in identity providers
  * the host registered for it (`labSignIn`: navigate and submit only, never a credential origin), answering a one-time
@@ -136,25 +86,32 @@ function loginFieldSelector(declared: string | undefined, affordance: string): L
  * origin-guarded and DNS-pinned.
  * Without a configured `loginUrl` the login page is the app root (`<targetOrigin>/`): an app signing in elsewhere
  * sets `loginUrl` (`kovo persona add --login-url`); Kovo never guesses sign-in paths.
+ *
+ * Only the first `pass` may ask for a second sign-in (`sign-in-pair.ts`, the one caller); it then stores nothing and
+ * leaves `afterSignIn` to the sign-in that finishes.
  */
+export function browserLoginStrategy(
+  deps: PersonaAuthStrategyDeps,
+  request: CredentialAuthRequest,
+  pass: Extract<SignInPass, { kind: 'second' }>,
+  factorRun: SignInFactorRun,
+): Promise<SignedIn>
+export function browserLoginStrategy(
+  deps: PersonaAuthStrategyDeps,
+  request: CredentialAuthRequest,
+  pass: SignInPass,
+  factorRun: SignInFactorRun,
+): Promise<SignedIn | SecondSignInNeeded>
 export async function browserLoginStrategy(
   deps: PersonaAuthStrategyDeps,
-  persona: ResolvedPersona,
-  config: PersonaLoginConfig,
-  email: string,
-  password: string,
-  targetOrigin: string,
-  plaintext: CredentialPlaintextGrant,
-  labSignIn: PersonaSignIn,
-  peers: SignInPeers,
+  request: CredentialAuthRequest,
+  pass: SignInPass,
   /** The run whose spent-step record this sign-in's TOTP code joins (`factor-custody.ts`). */
   factorRun: SignInFactorRun,
-  signal?: AbortSignal,
-  tenantId?: string | null,
-  persist = true,
-  afterSignIn: AfterSignIn = CLOSE_AFTER_SIGN_IN,
-): Promise<AuthenticateResult> {
-  deps.killSwitch.assertAllowed(tenantId ?? null)
+): Promise<SignedIn | SecondSignInNeeded> {
+  const { persona, config, email, password, targetOrigin, plaintext, signal, tenantId } = request
+  const { signIn: labSignIn, afterSignIn, persist } = request
+  deps.killSwitch.assertAllowed(tenantId)
   if (signal?.aborted) {
     throw signal.reason instanceof Error
       ? signal.reason
@@ -268,6 +225,15 @@ export async function browserLoginStrategy(
 
   // Faked vendor pages carry no persona credential: the typed password, TOTP seed and configured headers never leave.
   const vendorSecrets = [password, totpSeed, ...Object.values(ext.headers ?? {})]
+  let usedTotpStep: number | null = null
+  // The app's own token headers, as its signed-in page sent them: candidates until the app's answers prove them.
+  const candidatesIn = (exchanges: readonly CapturedExchange[]) =>
+    issuedSessionHeaders({
+      exchanges,
+      typed,
+      issuesSessions: origin => responderOf(origin) !== null,
+      receivesCredentials: origin => isOriginInScope(origin, persona.originAllowlist),
+    })
   // One vendor session per sign-in context: routed vendor requests and the relay's redirect hops share its cookies.
   const vendorCustody = { session: new LabVendorSession(), secrets: () => vendorSecrets }
 
@@ -427,6 +393,8 @@ export async function browserLoginStrategy(
         : labSignIn.emailCode.kind === 'vendor_test_code'
           ? labSignIn.emailCode.code
           : null
+      // After the draw, which may wait out a step the run already spent: the pair's second sign-in skips this one.
+      if (totpSeed) usedTotpStep = totpStepAt(Date.now())
       if (code === null) {
         throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
       }
@@ -464,143 +432,56 @@ export async function browserLoginStrategy(
     }
 
     const cookieRecords = personaCookieRecords(await context.cookies([...persona.originAllowlist]))
-    // The app's own token headers, as its signed-in page sent them: only those the app's answers prove sign it in.
-    const candidateHeaders = issuedSessionHeaders({
-      exchanges: seen.exchanges,
-      typed,
-      issuesSessions: origin => responderOf(origin) !== null,
-      receivesCredentials: origin => isOriginInScope(origin, persona.originAllowlist),
-    })
-    const verifyUrl = config.verifyPath
-      ? URL.parse(config.verifyPath, config.verifyOrigin ?? targetOrigin)
-      : null
-    const settleHeaders = await proveIssuedSessionHeaders({
-      deps,
-      persona: persona.handle,
-      identifier: email,
-      candidates: candidateHeaders,
-      peers,
-      verifyUrl,
+    const candidates = candidatesIn(seen.exchanges)
+    const settled = await settleSessionHeaders({
+      ...{ deps, persona: persona.handle, identifier: email, candidates, pass, signal, tenantId },
+      held: persona.session ?? null,
+      verifyUrl: config.verifyPath
+        ? URL.parse(config.verifyPath, config.verifyOrigin ?? targetOrigin)
+        : null,
+      pages: signedInPageGets(seen.exchanges, typed).filter(url =>
+        isOriginInScope(new URL(url).origin, persona.originAllowlist),
+      ),
       scope: { allowlist: persona.originAllowlist, plaintext },
-      signal,
-      tenantId: tenantId ?? null,
+      cookies: cookieRecords,
+      declared: ext.headers ?? {},
     })
+    const { provenOrigins } = settled
     const storage = await harvestStorageTokenCandidates(page)
     const storageTokens = storage.map(candidate => candidate.value)
     const storageByOrigin = await captureStorageSnapshot(page, persona.originAllowlist)
     // Value-flow sign-in custody: the capture exchange that carried the vault password into a consumed credential.
     const capture = await observer.settleCustody()
-    // No `await` from here to `finishSession` on the way to a session (`proveIssuedSessionHeaders`).
-    const { proven: issuedHeaders, unproven } = settleHeaders()
-    const observedHeaders = Object.fromEntries(
-      [...candidateHeaders].map(([origin, { headers }]) => [origin, Object.fromEntries(headers)]),
-    )
-    const issuedValues = [...issuedHeaders.values()].flatMap(headers => [...headers.values()])
     // Token headers seen on the wire are that origin's credential: its storage never adds a guessed bearer beside them.
+    const { wireBearers } = observer.snapshot()
     const loginBearers = selectLoginWireTruthBearers(
       targetOrigin,
-      observer.snapshot().wireBearers,
-      storage.filter(candidate => !issuedHeaders.has(candidate.origin)),
+      wireBearers,
+      storage.filter(candidate => !provenOrigins.has(candidate.origin)),
     )
     const { primary: bearerToken } = loginBearers
-    const headersByOrigin = new Map<string, Record<string, string>>()
-    if (ext.headers && typeof ext.headers === 'object') {
-      for (const origin of allowlistOrigins(persona.originAllowlist)) {
-        headersByOrigin.set(origin, { ...ext.headers })
-      }
-    }
-    // An operator-declared header keeps its declared value.
-    const declared = new Set(Object.keys(ext.headers ?? {}).map(name => name.toLowerCase()))
-    const minted = new Map<string, readonly string[]>()
-    for (const [origin, headers] of issuedHeaders) {
-      const added = [...headers].filter(([name]) => !declared.has(name.toLowerCase()))
-      if (added.length > 0)
-        minted.set(
-          origin,
-          added.map(([name]) => name),
-        )
-      headersByOrigin.set(origin, {
-        ...headersByOrigin.get(origin),
-        ...Object.fromEntries(added),
-      })
-      console.info(
-        JSON.stringify({
-          type: 'auth.session_headers.captured',
-          persona: persona.handle,
-          origin,
-          names: added.map(([name]) => name),
-        }),
-      )
-    }
-
-    if (!cookieRecords.length && !bearerToken && issuedHeaders.size === 0) {
+    // Beside candidate headers, cookies are a session only when the app's answers say so, and a bearer only when the
+    // page sent it (a token merely found in storage may be one of those headers).
+    const stands =
+      candidates.size === 0
+        ? bearerToken !== null || cookieRecords.length > 0
+        : provenOrigins.size > 0 ||
+          settled.cookieStands ||
+          selectLoginWireTruthBearers(targetOrigin, wireBearers, []).primary !== null
+    const first = { byOrigin: candidateHeaders(candidates), usedTotpStep }
+    if (!stands) {
+      if (settled.needsSecondSignIn) return { kind: 'needs_second_sign_in', first, standing: null }
       await assertNoDroppedSecureCookie()
-      if (candidateHeaders.size > 0) {
-        // The next account to sign in needs these to compare with, or no account of a header-only app ever could.
-        const recorded = persist && persona.sessionPath !== undefined
-        if (recorded) recordIssuedHeaders(persona.sessionPath!, observedHeaders)
-        const reasons = [...new Set(unproven.values())]
-        const next = !reasons.includes('no_peer')
-          ? "A header is kept only when another account's value in its place signs that account in, on a page or " +
-            'verify path that names the account; otherwise use a token-based persona.'
-          : recorded
-            ? 'No other account has signed in yet to compare them with. They are recorded: sign a second account in, ' +
-              'then sign this one in again.'
-            : 'No other account has signed in yet to compare them with: sign a second account in first.'
-        throw new PersonaAuthError(
-          'AUTH_FAILED',
-          `Browser login on ${validatedLoginUrl} issued request headers, but no replayed GET proved that they alone ` +
-            `sign the persona in (${reasons.join(', ')}). ${next}`,
+      if (candidates.size > 0)
+        throw new UnprovenSessionHeadersError(
+          unprovenHeadersMessage(validatedLoginUrl, settled.unproven),
         )
-      }
       throw new PersonaAuthError(
         'INVALID_CREDENTIALS',
         `Browser login on ${validatedLoginUrl} produced no session cookies, token headers or Bearer JWT for allowlisted origins.`,
       )
     }
 
-    // Cookies kept while the token headers beside them stayed unproven may be no session at all: say so.
-    if (issuedHeaders.size === 0 && !bearerToken && unproven.size > 0)
-      console.warn(
-        JSON.stringify({
-          type: 'auth.session_headers.cookies_only',
-          persona: persona.handle,
-          reasons: [...new Set(unproven.values())],
-        }),
-      )
-
-    let session: MintedPersonaSession
-    if (!cookieRecords.length && bearerToken && issuedHeaders.size === 0) {
-      const claims = decodeJwtPayload(bearerToken)
-      session = {
-        headerType: 'bearer',
-        value: bearerToken,
-        adapterUsed: 'browser_session',
-        ...(claims?.exp ? { expiresAt: claims.exp * 1000 } : {}),
-        scrubTokens: [bearerToken, ...storageTokens, ...observer.snapshot().interceptedBearers],
-      }
-    } else {
-      bindWireTruthBearers(headersByOrigin, loginBearers.byOrigin, origin =>
-        isOriginInScope(origin, persona.originAllowlist),
-      )
-      const imported = buildImportedBundle({
-        cookies: cookieRecords,
-        headersByOrigin,
-        storageByOrigin,
-        allowlist: persona.originAllowlist,
-        fallbackOrigin: loginTarget.url.origin,
-      })
-      session = { ...imported.session, adapterUsed: 'browser_session' }
-      session.scrubTokens = [
-        ...new Set([
-          ...(session.scrubTokens ?? []),
-          ...issuedValues,
-          ...(bearerToken
-            ? [bearerToken, ...storageTokens, ...observer.snapshot().interceptedBearers]
-            : []),
-        ]),
-      ]
-    }
     const signIn = deriveSignInOperation(capture.exchanges, password)
     console.info(
       JSON.stringify({
@@ -609,21 +490,15 @@ export async function browserLoginStrategy(
         ...(signIn.kind === 'ok' ? { target: signIn.target } : { refused: signIn.reason }),
       }),
     )
-    session.custodyManifest = captureCustodyManifest(capture)
-    if (candidateHeaders.size > 0) session.issuedHeaders = observedHeaders
-    if (minted.size > 0)
-      session.headerCustody = {
-        minted: Object.fromEntries(minted),
-        companions: {},
-        retired: [],
-      }
-    deps.finishSession(persona.sessionPath, session, persist)
-    if (afterSignIn.kind === 'use_page') {
-      deps.killSwitch.assertAllowed(tenantId ?? null)
-      await afterSignIn.run(page)
-    }
+    const session = browserLoginSession({
+      ...{ settled, cookies: cookieRecords, bearers: loginBearers, storageTokens, storageByOrigin },
+      interceptedBearers: observer.snapshot().interceptedBearers,
+      allowlist: persona.originAllowlist,
+      fallbackOrigin: loginTarget.url.origin,
+      custodyManifest: captureCustodyManifest(capture),
+    })
     const claims = session.headerType === 'bearer' ? decodeJwtPayload(session.value) : null
-    return {
+    const result: AuthenticateResult = {
       personaId: persona.id,
       handle: persona.handle,
       adapterUsed: 'browser_session',
@@ -632,12 +507,20 @@ export async function browserLoginStrategy(
       // Same wire credentials the session carries: the bearer, token headers + jar cookie values (JWT-shaped ones schedule).
       ...passwordLoginCadence(config, [
         ...(bearerToken ? [bearerToken] : []),
-        ...issuedValues,
+        ...settled.provenValues,
         ...cookieRecords.map(c => c.value),
       ]),
       pageGets: signedInPageGets(capture.exchanges, typed),
       session,
     }
+    if (settled.needsSecondSignIn)
+      return { kind: 'needs_second_sign_in', first, standing: { session, result } }
+    deps.finishSession(persona.sessionPath, session, persist)
+    if (afterSignIn.kind === 'use_page') {
+      deps.killSwitch.assertAllowed(tenantId)
+      await afterSignIn.run(page)
+    }
+    return { kind: 'signed_in', result }
   } catch (error) {
     // Every sign-in failure on an open page (Kovo's own refusal or a browser error such as a Playwright timeout)
     // carries what the browser saw: step, page, status, rendered inputs and the app's or IdP's error answers.
@@ -645,13 +528,19 @@ export async function browserLoginStrategy(
     if (!page || error instanceof KillSwitchTrippedError) throw error
     if (error instanceof PersonaAuthError && error.observation !== null) throw error
     const { exchanges } = await observer.settleCustody()
+    // What either sign-in of a pair was issued may be a live token: an error answer never repeats it.
+    const secrets = [
+      ...vendorSecrets,
+      ...(pass.kind === 'second' ? candidateValues(pass.first.byOrigin) : []),
+      ...candidateValues(candidateHeaders(candidatesIn(exchanges))),
+    ]
     const errorResponses = signInErrorResponses({
       exchanges,
       typed,
       responderOf,
-      secrets: vendorSecrets,
+      secrets,
     })
-    const blockedRequests = blocks.blockedRequests(vendorSecrets)
+    const blockedRequests = blocks.blockedRequests(secrets)
     const observation = await observeSignInPage(
       page,
       step,
@@ -683,6 +572,8 @@ export async function browserLoginStrategy(
         : null
     if (limited !== null)
       throw new PersonaRateLimitedError(limited.message, limited.retryAfterSec, observation)
+    if (error instanceof UnprovenSessionHeadersError)
+      throw new UnprovenSessionHeadersError(`${lead}${error.message}`, observation)
     if (error instanceof PersonaAuthError) {
       const code =
         blocked !== null && error.code === 'INVALID_CREDENTIALS' ? 'AUTH_FAILED' : error.code
@@ -703,22 +594,8 @@ export async function browserLoginStrategy(
   }
 }
 
-/**
- * Proactive re-login cadence of a password login (the run refresher re-runs this login on the interval): only when a
- * JWT was minted (its own `iat`/`exp` refresh point via `resolveRefreshCadence`) or the operator configured one; a
- * cookie session without either keeps the reactive expiry re-auth (no Chromium relaunch loop).
- */
-function passwordLoginCadence(
-  config: PersonaLoginConfig,
-  credentials: readonly string[],
-): { refreshIntervalSec?: number } {
-  const cadence = resolveRefreshCadence('browser_session', {
-    credentials,
-    configuredSec: config.refreshIntervalSec,
-    nowMs: Date.now(),
-  })
-  // The `exp`-less browser band interval is no JWT evidence: unconfigured, it schedules nothing.
-  if (cadence.kind === 'fixed' && config.refreshIntervalSec === undefined) return {}
-  const refreshIntervalSec = refreshIntervalSecOf('browser_session', cadence)
-  return refreshIntervalSec === undefined ? {} : { refreshIntervalSec }
-}
+/** The RFC 6238 default time step. */
+export const TOTP_STEP_MS = 30_000
+
+/** The RFC 6238 time step `atMs` falls in; a code of one step signs in once. */
+export const totpStepAt = (atMs: number): number => Math.floor(atMs / TOTP_STEP_MS)

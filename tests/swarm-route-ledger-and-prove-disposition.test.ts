@@ -565,14 +565,11 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
 
   it('renders the disposition split and elides it at zero', () => {
     const tally = new ProveRejectTally()
-    const attempt = (workerId: string, opId: string) => ({
-      input: { oracle: 'intra_tenant_rbac', opId },
-      workerId,
-    })
-    tally.settle(verdict({ reasonCode: 'not_applicable' }), attempt('w1', 'GET /api/items/1'))
-    tally.settle(verdict({ errorClass: 'script_error' }), attempt('w1', 'PATCH /api/items/1'))
-    tally.settle(verdict({ errorClass: 'http_error' }), attempt('w2', 'GET /api/b'))
-    tally.settle(verdict({ confirmed: true, receiptId: 'r' }), attempt('w2', 'GET /api/c'))
+    const attempt = (opId: string) => ({ oracle: 'intra_tenant_rbac', opId })
+    tally.settle(attempt('GET /api/items/1'), verdict({ reasonCode: 'not_applicable' }))
+    tally.settle(attempt('PATCH /api/items/1'), verdict({ errorClass: 'script_error' }))
+    tally.settle(attempt('GET /api/b'), verdict({ errorClass: 'http_error' }))
+    tally.settle(attempt('GET /api/c'), verdict({ confirmed: true, receiptId: 'r' }))
     const facts = tally.facts()
     assert.deepEqual(facts.split, {
       notApplicable: 1,

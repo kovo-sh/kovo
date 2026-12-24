@@ -31,6 +31,7 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
+import { dispatchQueryOf } from './route-dispatch-identity.ts'
 import { assertNever } from './seam-contracts.ts'
 
 export type ProveDispositionKind = 'confirmed' | 'not_applicable' | ProveGapKind | 'transient'
@@ -115,7 +116,7 @@ const probingActorOf = (outcome: Pick<ProofScriptOutcome, 'decisive'>): string |
 }
 
 /**
- * `METHOD /template[#protocol-op] oracle` from an operation of the exact `METHOD /path[#protocol-op]` shape, else `null`
+ * `METHOD /template[?dispatch][#protocol-op] oracle` from an operation of the exact `METHOD /path[#protocol-op]` shape, else `null`
  * (fail closed). A protocol op carrying a host marker is dropped, as the hop tap drops it.
  */
 function operationKeyFrom(op: string, oracle: string): string | null {
@@ -126,7 +127,14 @@ function operationKeyFrom(op: string, oracle: string): string | null {
   if (!path.startsWith('/') || path.includes(' ')) return null
   const { path: transport, opId } = splitOperationSuffix(path)
   const template = normalizePathTemplate(foldHostMarkers(transport))
-  return `${method} ${withOperationSuffix(template, foldHostMarkers(opId) === opId ? opId : '')} ${oracle}`
+  const query = transport.includes('?')
+    ? dispatchQueryOf(
+        method,
+        new URL(transport.slice(transport.indexOf('?')), `http://host${template}`),
+      )
+    : ''
+  const route = `${template}${foldHostMarkers(query) === query ? query : ''}`
+  return `${method} ${withOperationSuffix(route, foldHostMarkers(opId) === opId ? opId : '')} ${oracle}`
 }
 
 /**

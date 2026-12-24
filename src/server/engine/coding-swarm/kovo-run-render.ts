@@ -427,10 +427,16 @@ function foreignCanaryLinesOf(ex: ProveExploreExchange): string[] {
   return (ex.foreignCanaryHits ?? []).map(hit => `   ${renderForeignCanaryHit(hit)}`)
 }
 
-/** Explore round as a compact table: `[r<N>]` header, one line per exchange, console, notes, return value. */
+/** Explore round as a compact table: `[r<N>]` header, notes, one line per exchange, console, return value. */
 export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): string {
   const n = out.exchanges.length
   const lines = [`[${scriptId}] explore ${out.ok ? 'ok' : 'failed'}: ${n} exchange(s)`]
+  // Host notes lead the evidence: a spilled result's inline head still shows them.
+  if (out.notes.length > 0) {
+    const noteText = (x: (typeof out.notes)[number]) =>
+      `${x.label}${x.detail ? `: ${x.detail}` : ''}`
+    lines.push('notes:', ...out.notes.flatMap(x => indentedLines('  ', noteText(x), '    ')))
+  }
   out.exchanges.forEach((ex, i) => {
     const snippet = oneLine(ex.preview)
     const row = `${ex.persona} ${ex.method} ${ex.path} -> ${ex.status} (${ex.bytes} B)`
@@ -449,11 +455,6 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
   if (ids.length > 0) lines.push(`ids: ${ids.join(' ')}`)
   if (out.consoleLines.length > 0) {
     lines.push('console:', ...out.consoleLines.flatMap(l => indentedLines('  ', l, '  ')))
-  }
-  if (out.notes.length > 0) {
-    const noteText = (x: (typeof out.notes)[number]) =>
-      `${x.label}${x.detail ? `: ${x.detail}` : ''}`
-    lines.push('notes:', ...out.notes.flatMap(x => indentedLines('  ', noteText(x), '    ')))
   }
   if (out.returnValue !== undefined) lines.push(`return: ${JSON.stringify(out.returnValue)}`)
   const e = out.error

@@ -596,6 +596,9 @@ function knownRepeat(personas, persona) {
   } }
 }
 
+/** How long the server may take: a sign-in check signs in twice when one sign-in cannot tell the session headers. */
+const SIGN_IN_CHECK_RPC_TIMEOUT_MS = 180_000
+
 /**
  * Sign in as one persona on the server and say its verdict (`ok` signed in; `inconclusive` looked like anonymous;
  * anything else failed).
@@ -613,7 +616,7 @@ async function checkSignIn(ctx, conn, flags, project, persona, words) {
     result = await rpcCall(ctx, conn, 'testPersonaAuthAction', {
       projectId: project.projectId, personaId: persona.id,
       ...(flags.origin === undefined ? {} : { origin: normalizeOrigin(flags.origin) }), ...(path === undefined ? {} : { path }),
-    })
+    }, { timeoutMs: SIGN_IN_CHECK_RPC_TIMEOUT_MS })
   } catch (error) {
     // The sign-in itself threw on the server: report its words (no internal RPC name) as a failed check.
     if (!(error instanceof RpcServerError)) throw error

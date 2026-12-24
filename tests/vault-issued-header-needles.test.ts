@@ -2,103 +2,33 @@
  * Redaction needles of the headers a browser sign-in was issued (real loopback app, real vault files):
  *   - a qualified session header is a primary needle whatever its length or padding, also beside a junk cookie, and stays
  *     one after every later sign-in replaced its value; the tenant selector beside it is never one;
- *   - a value no sign-in qualified, also one only recorded by a failed sign-in or an older session file, is a needle by
- *     its shape alone, never at the primary tier;
- *   - a sign-in never changes another persona's session file.
+ *   - a value only an older session file recorded is a needle by its shape alone, never at the primary tier; an older
+ *     header session is no session any more, an older cookie or bearer one still is.
  */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
-import { recordIssuedHeaders } from '../src/server/boundary/custody/vault-browser-session.ts'
 import {
   readLegacyIssuedHeaderNeedles,
   readVerifiedSessionFile,
 } from '../src/server/boundary/custody/vault-credential-files.ts'
 import { looksLikeCookieHeaderString } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import {
-  buildPersonaHeader,
-  createProjectPersona,
   type MintedPersonaSession,
-  personaSecrets,
-  resolveRunPersonas,
   writePersonaSessionFile,
 } from '../src/server/boundary/custody/vault.ts'
-import { Store } from '../src/server/store.ts'
-import { listenDisposable } from './helpers/disposable.ts'
-import { PEER_EMAIL, signInPeer } from './helpers/peer-sign-in.ts'
-import { scriptedSignInBrowser, type PageScript } from './helpers/scripted-sign-in-browser.ts'
-import { withEnv } from './helpers/with-env.ts'
+import { issuedHeaderLab } from './helpers/issued-header-lab.ts'
 
-const EMAIL = 'ada@app-a.test'
-const PASSWORD = 'issued-needle-pass-51c9'
 const ORG = 'org-7f3a'
-const PEER_TOKEN = 'Bq8Tn4Wc6Hs1Kd3V'
 
-/** An app that answers `ada`'s sign-ins with `tokens` in turn; its API reads only `x-app-sid`. */
-async function app(t: TestContext, tokens: readonly string[]) {
-  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
-  t.after(() => env[Symbol.dispose]())
-  let signIns = 0
-  const { origin } = await listenDisposable(t, async (req, res) => {
-    let raw = ''
-    for await (const chunk of req) raw += String(chunk)
-    const reply = (status: number, body: unknown) =>
-      res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
-    if (req.method === 'POST') {
-      const peer = (JSON.parse(raw) as { email: string }).email === PEER_EMAIL
-      return void reply(200, {
-        token: peer ? PEER_TOKEN : tokens[signIns++],
-        org: peer ? 'org-9c1e' : ORG,
-      })
-    }
-    const sid = String(req.headers['x-app-sid'])
-    if (sid === PEER_TOKEN) return void reply(200, { email: PEER_EMAIL })
-    reply(tokens.includes(sid) ? 200 : 401, tokens.includes(sid) ? { email: EMAIL } : {})
-  })
-  const page: PageScript = {
-    signedIn: (send, { body }) => {
-      const { token, org } = JSON.parse(body) as { token: string; org: string }
-      return send('GET', '/api/me', { 'x-app-sid': token, 'x-org-id': org })
-    },
+/** An app that answers sign-ins with `tokens` in turn; its API reads only `x-app-sid`. */
+const app = (t: TestContext, tokens: readonly string[]) =>
+  issuedHeaderLab(t, {
+    issue: n => ({ 'x-app-sid': tokens[n - 1]!, 'x-org-id': ORG }),
+    answer: headers => ({ status: tokens.includes(String(headers['x-app-sid'])) ? 200 : 401 }),
     cookies: [{ name: 'locale', value: 'en' }],
-  }
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-issued-needles-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const storage = new Store(dir)
-  t.after(() => storage.close())
-  const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Issued needles', seeds: [origin] },
-    environment: 'local-lab',
   })
-  const { id } = createProjectPersona(storage, {
-    ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Member' },
-    ...{ originAllowlist: [origin], authKind: 'login', secret: PASSWORD, canaryMarkers: [] },
-    loginConfig: { adapter: 'browser_session', email: EMAIL },
-  })
-  const manager = new PersonaAuthManager({
-    ...{ launchBrowser: scriptedSignInBrowser(origin, page), timeoutMs: 2_000 },
-    resolveHost: async () => ['127.0.0.1'],
-  })
-  const resolve = (handle: string) => {
-    const { id: personaId } = storage.session
-      .listProjectPersonas(projectId)
-      .find(row => row.handle === handle)!
-    return resolveRunPersonas(storage, projectId, [personaId])
-  }
-  return {
-    origin,
-    signIn: () => manager.authenticatePersona(storage, projectId, id),
-    signInPeer: () =>
-      signInPeer({ storage, projectId, origin, password: PASSWORD, signedIn: page.signedIn }),
-    header: () => buildPersonaHeader(resolve('ada').get('ada')!, origin),
-    sessionPath: (handle = 'ada') => resolve(handle).get(handle)!.sessionPath!,
-    needles: () => personaSecrets(resolve('ada')).map(({ value }) => value),
-  }
-}
 
 const cookieSession = (extra: Partial<MintedPersonaSession> = {}): MintedPersonaSession => ({
   headerType: 'cookie',
@@ -106,89 +36,127 @@ const cookieSession = (extra: Partial<MintedPersonaSession> = {}): MintedPersona
   adapterUsed: 'browser_session',
   ...extra,
 })
+const writeRaw = (path: string, payload: unknown) => {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  writeFileSync(path, JSON.stringify(payload), { mode: 0o600 })
+}
 
 test('short and base64 session tokens beside a junk cookie stay needles across sign-ins', async t => {
-  const tokens = ['s_19', 'Q2xhZGFiblY4cQ==', 's_21']
+  const tokens = ['s_19', 'Q2xhZGFiblY4cQ==', 's_21', 's_22']
   const lab = await app(t, tokens)
-  await lab.signInPeer()
-  for (const [index, token] of tokens.entries()) {
+  const path = lab.persona().sessionPath!
+  // The first login is a pair; every later one a single sign-in.
+  for (const current of [1, 2]) {
     await lab.signIn()
-    assert.deepEqual(lab.header(), { Cookie: 'locale=en', 'x-app-sid': token })
-    const { session } = readVerifiedSessionFile(lab.sessionPath())!
-    assert.deepEqual(session.headerCustody, {
-      minted: { [lab.origin]: ['x-app-sid'] },
-      companions: {},
-      retired: tokens.slice(0, index).reverse(),
-    })
+    assert.deepEqual(lab.header(), { Cookie: 'locale=en', 'x-app-sid': tokens[current]! })
+    const { session } = readVerifiedSessionFile(path)!
+    assert.deepEqual(session.headerCustody?.minted, { [lab.origin]: ['x-app-sid'] })
+    assert.deepEqual([...session.headerCustody!.retired].sort(), tokens.slice(0, current).sort())
     const needles = lab.needles()
-    for (const seen of tokens.slice(0, index + 1)) assert.ok(needles.includes(seen), seen)
+    for (const seen of tokens.slice(0, current + 1)) assert.ok(needles.includes(seen), seen)
     assert.ok(!needles.includes(ORG), 'the selector beside a qualified token is no secret')
   }
+  const file = readFileSync(path, 'utf8')
+  const isolated = await lab.signIn('ada', { persist: false })
+  assert.equal(isolated.session?.bundle?.attachments?.[0]?.headers?.['x-app-sid'], tokens[3])
+  assert.equal(readFileSync(path, 'utf8'), file)
   // A refresh that qualifies nothing keeps every earlier token.
-  writePersonaSessionFile(lab.sessionPath(), cookieSession())
-  for (const token of tokens) assert.ok(lab.needles().includes(token), token)
+  writePersonaSessionFile(path, cookieSession())
+  for (const token of tokens.slice(0, 3)) assert.ok(lab.needles().includes(token), token)
 })
 
-test('a token left unproven is a needle, and a selector stops being one once the token is qualified', async t => {
-  const [first, second] = ['Sx7Lm2Rz9Wb4YcQv', 'Tk1qVx7Lm2Rz9Wb4']
-  const lab = await app(t, [first!, second!])
-  await lab.signIn()
-  assert.deepEqual(lab.header(), { Cookie: 'locale=en' }, 'no other account yet')
-  assert.ok(lab.needles().includes(first!))
-  assert.ok(lab.needles().includes(ORG), 'nothing tells it from a token yet')
-  await lab.signInPeer()
-  const peerFile = readFileSync(lab.sessionPath('bea'), 'utf8')
-  await lab.signIn()
-  const needles = lab.needles()
-  assert.ok(needles.includes(first!) && needles.includes(second!))
-  assert.ok(!needles.includes(ORG))
-  assert.equal(readFileSync(lab.sessionPath('bea'), 'utf8'), peerFile, 'byte-identical')
-})
-
-test('recorded values without a session are heuristic needles, and survive the next session', async t => {
-  const lab = await app(t, [])
-  const path = lab.sessionPath()
-  const issued = { 'x-session': 'Q2xhZGFiblY4cQ==', 'x-org-id': 'acme' }
-  recordIssuedHeaders(path, { [lab.origin]: issued })
+test('G4-C3 an older header session is no session any more, and its values stay heuristic needles', async t => {
+  const lab = await app(t, ['Sx7Lm2Rz9Wb4YcQv', 'Tk1qVx7Lm2Rz9Wb4'])
+  const path = lab.persona().sessionPath!
+  const old = { 'x-app-sid': 'Q2xhZGFiblY4cQ==', 'x-org-id': 'acme' }
+  writeRaw(path, {
+    ...{
+      headerType: 'header',
+      headerName: 'x-org-id',
+      value: 'acme',
+      adapterUsed: 'browser_session',
+    },
+    issuedHeaders: { [lab.origin]: old },
+  })
   assert.equal(readVerifiedSessionFile(path), null)
-  assert.deepEqual(readLegacyIssuedHeaderNeedles(path), Object.values(issued))
+  assert.deepEqual(readLegacyIssuedHeaderNeedles(path).sort(), Object.values(old).sort())
   assert.ok(lab.needles().includes('Q2xhZGFiblY4cQ=='))
   assert.ok(!lab.needles().includes('acme'), 'never the primary tier, which takes four characters')
 
-  const written = writePersonaSessionFile(path, cookieSession())
-  assert.equal(
-    written.headerCustody,
-    undefined,
-    'an unqualified value is never retired as a credential',
-  )
+  await lab.signIn()
+  assert.equal(lab.signIns(), 2, 'the old session is nothing to compare with')
+  const { session } = readVerifiedSessionFile(path)!
+  assert.deepEqual(session.headerCustody?.retired, ['Sx7Lm2Rz9Wb4YcQv'])
+  assert.ok(!readFileSync(path, 'utf8').includes('issuedHeaders'))
   assert.ok(lab.needles().includes('Q2xhZGFiblY4cQ=='))
   assert.ok(!lab.needles().includes('acme'))
 })
 
-test('values of a failed sign-in are needles beside a held session that qualified that header', async t => {
+test('an older cookie or bearer session keeps working, with its issued values as heuristic needles', async t => {
+  const token = 'Q2xhZGFiblY4cQ=='
+  const bearer = 'Zk4vQ9sLw2Xn7Rb1'
+  for (const held of [
+    cookieSession(),
+    { ...cookieSession(), headerType: 'bearer' as const, value: bearer },
+  ]) {
+    const lab = await app(t, [])
+    const path = lab.persona().sessionPath!
+    writeRaw(path, {
+      ...held,
+      issuedHeaders: { [lab.origin]: { 'x-a': token, 'x-org-id': 'acme' } },
+    })
+    const { session } = readVerifiedSessionFile(path)!
+    assert.equal(session.value, held.value)
+    assert.ok(!('issuedHeaders' in session))
+    assert.equal(session.headerCustody, undefined, 'never retired as a credential')
+    assert.deepEqual(
+      lab.header(),
+      held.headerType === 'bearer'
+        ? { Authorization: `Bearer ${bearer}` }
+        : { Cookie: 'locale=en' },
+    )
+    assert.ok(lab.needles().includes(token))
+    assert.ok(!lab.needles().includes('acme'))
+    writePersonaSessionFile(path, cookieSession())
+    assert.ok(lab.needles().includes(token), 'also after the next session')
+  }
+})
+
+test('recorded values without a session are heuristic needles', async t => {
   const lab = await app(t, [])
-  const path = lab.sessionPath()
-  const minted = { [lab.origin]: ['X-App-Sid'] }
+  const path = lab.persona().sessionPath!
+  const issued = { 'x-session': 'Q2xhZGFiblY4cQ==', 'x-org-id': 'acme' }
+  writeRaw(path, { issuedHeaders: { [lab.origin]: issued } })
+  assert.equal(readVerifiedSessionFile(path), null)
+  assert.deepEqual(readLegacyIssuedHeaderNeedles(path), Object.values(issued))
+  assert.ok(lab.needles().includes('Q2xhZGFiblY4cQ=='))
+  assert.ok(!lab.needles().includes('acme'))
+})
+
+test('a companion of a held session is no secret', async t => {
+  const lab = await app(t, [])
+  const project = 'proj-9f8e7d6c5b4a3210'
   writePersonaSessionFile(
-    path,
+    lab.persona().sessionPath!,
     cookieSession({
+      scrubTokens: [project],
       bundle: { v: 2, attachments: [{ origin: lab.origin, headers: { 'x-app-sid': 's_19' } }] },
-      headerCustody: { minted, companions: { [lab.origin]: { 'x-org-id': ORG } }, retired: [] },
+      headerCustody: {
+        minted: { [lab.origin]: ['X-App-Sid'] },
+        companions: { [lab.origin]: { 'x-project-id': project } },
+        retired: [],
+      },
     }),
   )
-  recordIssuedHeaders(path, { [lab.origin]: { 'x-app-sid': 'Tk1qVx7Lm2Rz9Wb4' } })
-  const needles = lab.needles()
-  assert.ok(needles.includes('s_19') && needles.includes('Tk1qVx7Lm2Rz9Wb4'))
-  assert.ok(!needles.includes(ORG), 'a companion is no secret')
+  assert.ok(lab.needles().includes('s_19'))
+  assert.ok(!lab.needles().includes(project))
 })
 
 test('a session file with malformed header custody fails closed', async t => {
   const lab = await app(t, [])
-  const path = lab.sessionPath()
+  const path = lab.persona().sessionPath!
   const custody = { minted: {}, companions: {}, retired: [], extra: 1 }
-  writeFileSync(path, JSON.stringify({ ...cookieSession(), headerCustody: custody }), {
-    mode: 0o600,
-  })
+  writeRaw(path, { ...cookieSession(), headerCustody: custody })
   assert.throws(() => readVerifiedSessionFile(path), /Invalid persona session header custody/)
 })
 

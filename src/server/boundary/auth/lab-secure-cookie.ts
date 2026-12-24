@@ -10,17 +10,15 @@
  * instead of a rejected password.
  */
 import type { IncomingHttpHeaders } from 'node:http'
+import { cookieNameRequiresSecure } from '../custody/lab-cookie-origin.ts'
 import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
 import { cookieCodec } from './auth-credential-codec.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
+import type { ValidatedCredentialTarget } from './persona-auth-types.ts'
 
-/** RFC 6265bis cookie-name prefixes that require `Secure`: stripping it would make the browser reject the cookie. */
-const SECURE_REQUIRED_PREFIXES = ['__secure-', '__host-'] as const
-
-function requiresSecure(line: string): boolean {
-  const name = line.slice(0, line.indexOf('=')).trim().toLowerCase()
-  return SECURE_REQUIRED_PREFIXES.some(prefix => name.startsWith(prefix))
-}
+/** Whether the `Set-Cookie` line's name requires `Secure`: stripping it would make the browser reject the cookie. */
+const requiresSecure = (line: string): boolean =>
+  cookieNameRequiresSecure(line.slice(0, line.indexOf('=')))
 
 /** One `Set-Cookie` line without its `Secure` attribute (the leading `name=value` pair is never an attribute). */
 function withoutSecureAttribute(line: string): string {
@@ -44,6 +42,25 @@ export function keepLabSecureCookies(
       'set-cookie': lines.map(line => (requiresSecure(line) ? line : withoutSecureAttribute(line))),
     }
   }
+}
+
+/**
+ * A credential-fetch (JSON sign-in) response under the same lab transform the form-login proxy applies
+ * ({@link keepLabSecureCookies}), so both sign-ins keep a lab app's `Secure` session cookie. Any other response is
+ * returned as is.
+ */
+export function keepLabSecureCookiesOf(
+  res: Response,
+  target: Pick<ValidatedCredentialTarget, 'url' | 'labOrigin'>,
+): Response {
+  if (!target.labOrigin) return res
+  const issued = { 'set-cookie': res.headers.getSetCookie() }
+  const kept = keepLabSecureCookies(() => true)(target.url, issued)
+  if (kept === issued) return res
+  const headers = new Headers(res.headers)
+  headers.delete('set-cookie')
+  for (const line of kept['set-cookie'] ?? []) headers.append('set-cookie', line)
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
 }
 
 function setCookieLines(value: string | readonly string[] | undefined): string[] {

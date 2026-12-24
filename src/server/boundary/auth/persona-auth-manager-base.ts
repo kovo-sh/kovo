@@ -58,6 +58,7 @@ import type { ScopeEvaluator } from '../../core/scope/spi.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { defaultAuthAdapterRegistry } from './registry.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
+import { keepLabSecureCookiesOf } from './lab-secure-cookie.ts'
 import {
   createAuthLoopbackProxy,
   isCredentialAddressAdmitted,
@@ -191,19 +192,21 @@ export abstract class PersonaAuthManagerBase {
     try {
       warnIfEnvProxyEnabled()
       if (this.fetchImpl) {
-        return await fetchWithInjectedTransport(
-          this.fetchImpl,
+        const { fetchImpl } = this
+        const res = await fetchWithInjectedTransport(
+          fetchImpl,
           url,
           init,
           timeoutMs,
           ksBound.signal,
         )
+        return keepLabSecureCookiesOf(res, target)
       }
       const hostname = normalizeHostname(target.url.hostname.replace(/^\[|\]$/g, ''))
       const allowLoopback = target.exactAllowlisted
       const labOrigin = target.labOrigin ? target.url.origin : null
       try {
-        return await this.egress.fetch(
+        const res = await this.egress.fetch(
           url,
           { ...init, redirect: 'manual', signal: ksBound.signal },
           {
@@ -223,6 +226,7 @@ export abstract class PersonaAuthManagerBase {
               : {}),
           },
         )
+        return keepLabSecureCookiesOf(res, target)
       } catch (err) {
         if (err instanceof KillSwitchTrippedError) throw err
         if (this.killSwitch.isActive(tenantId ?? null))

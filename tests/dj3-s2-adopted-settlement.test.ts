@@ -382,6 +382,7 @@ describe('DJ-3 S2: CONTROL_FIRST owner_baseline_reread broker', () => {
       resolvedHeaders: { 'content-type': 'application/json' },
       resolvedBody: '{"archived":true}',
       resolvedWireBody: undefined,
+      usedHandles: new Set(),
     }
     await brokerControlFirstWriteArms(core, state, hop, { round: dispatch, control: dispatch })
     return { codes: sent.map(a => a.code), sent, counters }

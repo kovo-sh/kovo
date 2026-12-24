@@ -59,7 +59,10 @@ import {
   type PreProbeHop,
 } from './prove-pre-probe-arms.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
-import { proveOperationKeyOf } from './support/prove-exchange-custody-leaves.ts'
+import {
+  carriesMutationCanary,
+  proveOperationKeyOf,
+} from './support/prove-exchange-custody-leaves.ts'
 import { hopSettlementIntentOf } from './prove-universal-intent.ts'
 import {
   liveTenantOf,
@@ -135,8 +138,9 @@ export async function brokerControlFirstWriteArms(
   const anchor =
     scripted.kind === 'none' &&
     scripted.reason === 'baseline_missing' &&
-    // The legacy canary-write lane: a served pre-probe peer control would land the probe's own canary first.
-    !state.canaries.some(c => c.kind === 'mutationCanary')
+    // The legacy canary-write lane: a served pre-probe peer control would land the probe's own canary first. A mint the
+    // probe never carries is no such canary (the settlement's own rule).
+    !carriesMutationCanary(state.canaries, hop.usedHandles)
       ? await readMissingBaseline(core, state, hop, scripted, dispatch.round, onCounter)
       : scripted
   if (anchor.kind === 'none')

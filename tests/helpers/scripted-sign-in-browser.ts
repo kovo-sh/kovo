@@ -1,6 +1,7 @@
 /**
  * A sign-in page fake that sends real HTTP requests the way the app's own script would (no Chromium): submitting the form
- * posts the typed email and password to `/auth/sign_in` as JSON, then runs the app's `PageScript`.
+ * posts the typed email and password to `/auth/sign_in` as JSON, then runs the app's `PageScript`. With `oneTimeCode` the
+ * page asks for a code first and posts it to `/auth/code`.
  */
 import type { PlaywrightFormBrowserLike } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { fakeRoleButtons } from './fake-sign-in-page.ts'
@@ -16,6 +17,7 @@ export type Send = (
 export interface PageScript {
   readonly signedIn: (send: Send, answer: { res: Response; body: string }) => Promise<unknown>
   readonly cookies: ReadonlyArray<{ name: string; value: string }>
+  readonly oneTimeCode?: true
 }
 
 /** A sign-in page over real HTTP: submitting the password form runs the app's script (sign in, then its API calls). */
@@ -25,16 +27,19 @@ export function scriptedSignInBrowser(
 ): () => Promise<PlaywrightFormBrowserLike> {
   return async () => {
     const listeners: Array<(value: unknown) => void> = []
+    const requestListeners: Array<(value: unknown) => void> = []
     const filled = new Map<string, string>()
     let signedIn = false
+    let asksCode = false
     const send: Send = async (method, path, headers, body) => {
-      const res = await fetch(origin + path, { method, headers, ...(body ? { body } : {}) })
-      const text = await res.text()
       const request = {
         ...{ url: () => origin + path, method: () => method, resourceType: () => 'fetch' },
         ...{ headers: () => headers, allHeaders: async () => headers },
         ...{ postData: () => body ?? null, isNavigationRequest: () => false, frame: () => null },
       }
+      for (const listener of requestListeners) listener(request)
+      const res = await fetch(origin + path, { method, headers, ...(body ? { body } : {}) })
+      const text = await res.text()
       const respHeaders = Object.fromEntries(res.headers)
       const response = {
         ...{ url: () => origin + path, status: () => res.status, request: () => request },
@@ -45,25 +50,30 @@ export function scriptedSignInBrowser(
       return { res, body: text }
     }
     const submit = async () => {
+      const typed = asksCode
+        ? { code: filled.get('code') }
+        : { email: filled.get('email'), password: filled.get('password') }
       const { res, body } = await send(
         'POST',
-        '/auth/sign_in',
+        asksCode ? '/auth/code' : '/auth/sign_in',
         { 'content-type': 'application/json', 'x-build': 'b-19Fk3Qz8Wm' },
-        JSON.stringify({ email: filled.get('email'), password: filled.get('password') }),
+        JSON.stringify(typed),
       )
       if (!res.ok) return
+      if (script.oneTimeCode && !asksCode) return void (asksCode = true)
+      asksCode = false
       signedIn = true
       await script.signedIn(send, { res, body })
     }
     const locator = (selector: string) => {
       const field = selector.includes('one-time-code')
-        ? null
+        ? 'code'
         : selector.includes('type="password"') || selector.includes('current-password')
           ? 'password'
           : selector.includes('email')
             ? 'email'
             : null
-      const shown = () => field !== null && !signedIn
+      const shown = () => field !== null && !signedIn && (field === 'code') === asksCode
       const self = {
         count: async () => (shown() ? 1 : 0),
         ...{ first: () => self, and: () => self, filter: () => self },
@@ -85,6 +95,7 @@ export function scriptedSignInBrowser(
       ...{ locator, getByRole: () => fakeRoleButtons(), mainFrame: () => null, frames: () => [] },
       on: (event: string, listener: (value: unknown) => void) => {
         if (event === 'response') listeners.push(listener)
+        if (event === 'request') requestListeners.push(listener)
       },
       evaluate: async () => [],
       close: async () => {},

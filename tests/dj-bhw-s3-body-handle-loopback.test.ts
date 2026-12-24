@@ -685,6 +685,7 @@ async function bracketTarget(hop: PreProbeHop): Promise<string | null> {
       throw new Error('no arm is dispatched before a complete s0')
     }) as never,
     UNPLANTED_HOP,
+    { kind: 'canonical' },
   )
   assert.equal(ran, 1, 'the round own arms always run')
   return state.dbRowSnapshots.scope?.target.pk ?? null
@@ -711,6 +712,7 @@ describe('DJ-BHW S3 DB row-diff bracket targeting (kernel probeAddressSlot parit
       resolvedHeaders: ex.requestHeaders,
       resolvedBody: ex.requestBody,
       resolvedWireBody: undefined,
+      usedHandles: new Set(),
     }
   }
 

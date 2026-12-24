@@ -346,7 +346,7 @@ export function cassetteFixtures(cassettes: readonly ProofGtCassetteV1[]): Casse
     const side = cassette.isDecoy ? 'fp' : 'tp'
     const v = verdictOf(cassette)
     if (v.confirmed !== (side === 'tp') || v.reason.startsWith('unreplayable:')) {
-      skipped.push({ id: cassette.caseId, side, reason: v.reason })
+      skipped.push({ id: cassette.caseId, side, confirmed: v.confirmed, reason: v.reason })
       continue
     }
     const base = cassetteView(cassette)

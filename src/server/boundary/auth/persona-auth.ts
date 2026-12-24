@@ -35,8 +35,7 @@ import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { isJwtTokenCharCode } from './auth-credential-codec.ts'
-import { browserLoginStrategy } from './persona-auth-login.ts'
-import { projectSignInPeers } from './issued-header-peers.ts'
+import { runSignInPair } from './sign-in-pair.ts'
 import { collectRunModifiedPaths } from './run-modified-paths.ts'
 import { browserSessionLoginStrategy } from './persona-auth-browser.ts'
 import { PersonaAuthManagerBase } from './persona-auth-manager-base.ts'
@@ -321,13 +320,10 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
   private authAdapterContext(storage: Store, projectId: string, runId?: string): AuthAdapterContext {
     const host: AuthStrategyHost = {
       authenticateBrowserLogin: r =>
-        this.authenticateBrowserLogin(
-          r.persona, r.config, r.email, r.password, r.targetOrigin, r.plaintext, r.signIn,
-          projectSignInPeers({
-            storage, projectId, persona: r.persona, identifier: r.email, custody: this.custody,
-          }),
+        runSignInPair(
+          this.strategyDeps,
+          r,
           runId === undefined ? { kind: 'no_run' } : { kind: 'run', runId },
-          r.signal, r.tenantId, r.persist, r.afterSignIn,
         ),
       authenticateJson: r =>
         this.authenticateJson(
@@ -403,10 +399,6 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
 
   private async authenticateJson(...args: StrategyArgs<typeof jsonLoginStrategy>): Promise<AuthenticateResult> {
     return await jsonLoginStrategy(this.strategyDeps, ...args)
-  }
-
-  private async authenticateBrowserLogin(...args: StrategyArgs<typeof browserLoginStrategy>): Promise<AuthenticateResult> {
-    return await browserLoginStrategy(this.strategyDeps, ...args)
   }
 
   /** `imported` custody: each (re)mint re-reads the persona credential file, so an operator re-import is picked up. */
