@@ -20,11 +20,11 @@
  *     closed on missing diagnostics, and verifies CI sets `--max-old-space-size=6144`.
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { detectStructuralGuards } from '../scripts/lib/repeat-hit-adt-gate.mts'
 import {
@@ -32,6 +32,7 @@ import {
   evaluateTscBudget,
   parseTscDiagnostics,
 } from '../scripts/check-tsc-budget.ts'
+import { spawnAsync, type SpawnAsyncResult } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const HOOK_SRC = join(REPO_ROOT, '.githooks/reference-transaction')
@@ -46,33 +47,18 @@ function makeTempDir(t: { after: (fn: () => void) => void }, prefix: string): st
   return dir
 }
 
-type RunResult = { status: number | null; stdout: string; stderr: string }
-
-/** Async `spawnSync` equivalent (same status/stdout/stderr shape) so R3-01.1–.3 can run concurrently. */
-function run(cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Promise<RunResult> {
-  return new Promise((resolveRun, reject) => {
-    const child = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] })
-    let stdout = ''
-    let stderr = ''
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))
-    child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk))
-    child.on('error', reject)
-    child.on('close', status => resolveRun({ status, stdout, stderr }))
-  })
-}
-
-async function initGuardedTempRepo(t: { after: (fn: () => void) => void }, prefix: string): Promise<{
+async function initGuardedTempRepo(t: TestContext, prefix: string): Promise<{
   repo: string
   stateDir: string
   git: (...args: string[]) => Promise<string>
-  gitRaw: (args: string[], extraEnv?: Record<string, string>) => Promise<RunResult>
+  gitRaw: (args: string[], extraEnv?: Record<string, string>) => Promise<SpawnAsyncResult>
 }> {
   const repo = makeTempDir(t, prefix)
   const stateDir = makeTempDir(t, `${prefix}state-`)
   const gitRaw = (args: string[], extraEnv: Record<string, string> = {}) =>
-    run('git', args, { cwd: repo, env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, ...extraEnv } })
+    spawnAsync(t, 'git', args, { cwd: repo, signal: t.signal, env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, ...extraEnv } })
   const git = async (...args: string[]) => {
-    const res = await run('git', args, { cwd: repo, env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir } })
+    const res = await spawnAsync(t, 'git', args, { cwd: repo, signal: t.signal, env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir } })
     if (res.status !== 0) throw new Error(`git ${args.join(' ')} exited ${res.status}: ${res.stderr}`)
     return res.stdout.trim()
   }
@@ -87,8 +73,8 @@ async function initGuardedTempRepo(t: { after: (fn: () => void) => void }, prefi
   await git('add', '.')
   await git('commit', '-m', 'initial main')
 
-  const installRes = await run('bash', [INSTALL_GUARD_SH, '--repo', repo], {
-    cwd: repo,
+  const installRes = await spawnAsync(t, 'bash', [INSTALL_GUARD_SH, '--repo', repo], {
+    cwd: repo, signal: t.signal,
     env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir },
   })
   assert.equal(installRes.status, 0, `install-main-guard.sh failed: ${installRes.stderr}`)
@@ -192,11 +178,11 @@ describe('R3-01 guarded repos', { concurrency: true }, () => {
 
     // 2a. Red CI from gh only warns: GitHub red never writes main-red.lock or blocks a landing (12-18 policy).
     const redGh = makeFakeGh(shimDir, 'fake-gh-red', '[{"conclusion":"failure","status":"completed","databaseId":45824078785}]')
-    const redRes = await run(
+    const redRes = await spawnAsync(t, 
       'bash',
       [MERGE_STREAM_SH, 'feat/queued', '--base', 'main', '--gate-cmd', 'true', '--dry-run', '--json'],
       {
-        cwd: repo,
+        cwd: repo, signal: t.signal,
         env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },
       },
     )
@@ -207,16 +193,16 @@ describe('R3-01 guarded repos', { concurrency: true }, () => {
     assert.equal(await git('rev-parse', 'main'), baseSha, '--dry-run never moves main')
 
     // Our own gates still lock main: an operator hold blocks the landing until --clear-red-lock re-verifies it.
-    const hold = await run('bash', [MERGE_STREAM_SH, '--set-red-lock', 'operator hold'], {
-      cwd: repo,
+    const hold = await spawnAsync(t, 'bash', [MERGE_STREAM_SH, '--set-red-lock', 'operator hold'], {
+      cwd: repo, signal: t.signal,
       env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir },
     })
     assert.equal(hold.status, 0, hold.stderr)
-    const blockedRes = await run(
+    const blockedRes = await spawnAsync(t, 
       'bash',
       [MERGE_STREAM_SH, 'feat/queued', '--base', 'main', '--gate-cmd', 'true', '--json'],
       {
-        cwd: repo,
+        cwd: repo, signal: t.signal,
         env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },
       },
     )
@@ -226,11 +212,11 @@ describe('R3-01 guarded repos', { concurrency: true }, () => {
     assert.equal(await git('rev-parse', 'main'), baseSha)
 
     // 2b. --clear-red-lock passes gate, stamps refs/notes/merge-gate BEFORE ff, and satisfies reference-transaction hook!
-    const clearRes = await run(
+    const clearRes = await spawnAsync(t, 
       'bash',
       [MERGE_STREAM_SH, 'feat/queued', '--base', 'main', '--clear-red-lock', '--gate-cmd', 'true', '--json'],
       {
-        cwd: repo,
+        cwd: repo, signal: t.signal,
         env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },
       },
     )
@@ -254,11 +240,11 @@ describe('R3-01 guarded repos', { concurrency: true }, () => {
     const offlineSha = await git('rev-parse', 'HEAD')
     await git('checkout', 'main')
 
-    const offlineRes = await run(
+    const offlineRes = await spawnAsync(t, 
       'bash',
       [MERGE_STREAM_SH, 'feat/offline', '--base', 'main', '--gate-cmd', 'true', '--verbose'],
       {
-        cwd: repo,
+        cwd: repo, signal: t.signal,
         env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: '/nonexistent/gh-missing' },
       },
     )
@@ -284,16 +270,16 @@ describe('R3-01 guarded repos', { concurrency: true }, () => {
     await git('commit', '-m', 'legit branch')
     await git('checkout', 'main')
 
-    const mergeRes = await run(
+    const mergeRes = await spawnAsync(t, 
       'bash',
       [MERGE_STREAM_SH, 'feat/legit', '--base', 'main', '--skip-ci-check', '--gate-cmd', 'true'],
-      { cwd: repo, env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir } },
+      { cwd: repo, signal: t.signal, env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir } },
     )
     assert.equal(mergeRes.status, 0, mergeRes.stderr)
 
     // Pulse with green CI and only queued fast-forward -> ZERO ACTION NON-QUEUE MERGE, CI GREEN.
-    const cleanPulse = await run('bash', [PARALLEL_PULSE_SH], {
-      cwd: repo,
+    const cleanPulse = await spawnAsync(t, 'bash', [PARALLEL_PULSE_SH], {
+      cwd: repo, signal: t.signal,
       env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: greenGh },
     })
     assert.equal(cleanPulse.status, 0, cleanPulse.stderr)
@@ -307,8 +293,8 @@ describe('R3-01 guarded repos', { concurrency: true }, () => {
     assert.equal(direct.status, 0, String(direct.stderr))
 
     // Pulse with red CI -> MUST print BOTH `ACTION NON-QUEUE MERGE` AND `CI RED`!
-    const redPulse = await run('bash', [PARALLEL_PULSE_SH], {
-      cwd: repo,
+    const redPulse = await spawnAsync(t, 'bash', [PARALLEL_PULSE_SH], {
+      cwd: repo, signal: t.signal,
       env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },
     })
     assert.equal(redPulse.status, 0, redPulse.stderr)
@@ -316,8 +302,8 @@ describe('R3-01 guarded repos', { concurrency: true }, () => {
     assert.match(redPulse.stdout, /CI RED/)
 
     // JSON mode also exposes structured nonQueueMerges and ci.state === 'red'.
-    const redPulseJson = await run('bash', [PARALLEL_PULSE_SH, '--json'], {
-      cwd: repo,
+    const redPulseJson = await spawnAsync(t, 'bash', [PARALLEL_PULSE_SH, '--json'], {
+      cwd: repo, signal: t.signal,
       env: { ...process.env, KOVO_GATE_STATE_DIR: stateDir, KOVO_GH_BIN: redGh },
     })
     assert.equal(redPulseJson.status, 0, redPulseJson.stderr)
