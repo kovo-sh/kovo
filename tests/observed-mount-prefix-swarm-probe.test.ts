@@ -329,6 +329,29 @@ describe('probeMountSpecs: authenticated ladder, multi-spec harvest, root fallba
     assert.equal(h.sent.length, before, 'a settled root is retired')
   })
 
+  it('a target refusing anonymous everywhere costs one GET per location once a persona answers', async t => {
+    const plan = mountedOnlySpecProbePlan([''])
+    const paths = [...plan.directPaths, ...plan.linksetPaths]
+    const h = guarded(Object.fromEntries(paths.map(p => [p, '{}'])), id =>
+      id === 'anonymous' ? 401 : 404,
+    )
+    t.after(() => rmSync(h.plane, { recursive: true, force: true }))
+    h.ledger.openRootSpecProbe()
+    await h.ledger.probeMountSpecs(h.port, h.plane)
+    assert.deepEqual(h.sent, [`anonymous ${paths[0]}`, ...paths.map(p => `bob ${p}`)])
+  })
+
+  it('walks the open root beside the mounts, never after them', async t => {
+    const h = guarded({}, () => 404, [], ['/app-ctx/api/v1/auth/login'])
+    t.after(() => rmSync(h.plane, { recursive: true, force: true }))
+    h.ledger.openRootSpecProbe()
+    await h.ledger.probeMountSpecs(h.port, h.plane)
+    const isRoot = (x: string) => !x.startsWith('anonymous /app-ctx/')
+    const firstRoot = h.sent.findIndex(isRoot)
+    assert.ok(firstRoot >= 0 && firstRoot < h.sent.findLastIndex(x => !isRoot(x)), `${h.sent}`)
+    assert.equal(new Set(h.sent).size, h.sent.length)
+  })
+
   it('stops at the first authorized persona and never sends as a persona of another origin', async t => {
     const scoped = { ...persona('eve', 'member'), originAllowlist: ['http://127.0.0.2:9'] }
     const h = guarded({ '/api-docs': specOf('/items') }, id => (id === 'anonymous' ? 401 : 200), [

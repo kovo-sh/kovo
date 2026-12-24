@@ -283,28 +283,30 @@ export class SwarmRouteLedger {
    * Probe the spec locations of every observed (+ `extra` boot evidence) mount prefix: one probe per prefix over its not
    * yet probed ancestors, single-flight. A declared spec, or one served elsewhere, never suppresses another prefix; a
    * document already folded is skipped by digest. The run's stop or a broker refusal ends the remaining prefixes too.
-   * An open origin root (`openRootSpecProbe`) is probed last, as the prefix `''`.
+   * An open origin root (`openRootSpecProbe`) is probed beside the mounts, as the prefix `''`: Turn 0 waits for
+   * the longer of the two walks, never their sum.
    */
   async probeMountSpecs(
     port: MountSpecProbePort,
     plane: string,
     extra: readonly MountPrefixEvidence[] = [],
   ) {
-    let stopped = false
-    const batches = specProbePrefixesOf(this.routes, port.authPaths, extra).map(prefix =>
-      expandMountPrefixAncestors([prefix]),
-    )
-    if (this.rootSpecProbe === 'open') batches.push([''])
-    for (const batch of batches) {
-      if (stopped) return
+    const probe = async (batch: readonly string[]): Promise<'stopped' | 'walked'> => {
+      let end: 'stopped' | 'walked' = 'walked'
       await this.mountSpecFlights.run(batch, async fresh => {
         this.counter('route_ledger.mount_spec_probe_prefixes', fresh.length)
         const probed = await probeObservedMountSpecs(port, fresh, this.servedSpecs)
         this.admitServedOps(probed.kind === 'absent' ? [] : probed.rows, plane)
-        stopped = probed.kind === 'unsettled' && probed.reason !== 'send_failed'
+        if (probed.kind === 'unsettled' && probed.reason !== 'send_failed') end = 'stopped'
         return probed.kind === 'unsettled' ? 'unsettled' : 'settled'
       })
+      return end
     }
+    const mounts = async (): Promise<void> => {
+      for (const prefix of specProbePrefixesOf(this.routes, port.authPaths, extra))
+        if ((await probe(expandMountPrefixAncestors([prefix]))) === 'stopped') return
+    }
+    await Promise.all([mounts(), ...(this.rootSpecProbe === 'open' ? [probe([''])] : [])])
   }
 
   /** Seed `discovered` with served-spec ops and append their rows to the plane's `openapi-routes.jsonl`. */

@@ -450,10 +450,6 @@ async function walkServiceDescChainFromBootFacts(
     s => s !== 'llm turn0' && s !== 'send /' && !s.startsWith('send /app-ctx/'),
   )
   assert.deepEqual(offMount, rootSends, 'off the mount: only the root plan, Phase-0 read no spec')
-  assert.ok(
-    at(offMount[0]!.slice('send '.length)) > chain[2]!,
-    'the root is probed after the mount',
-  )
   assert.equal(turn0?.openapiRows, 2)
   assert.equal(turn0?.counters.get('coding_swarm.route_ledger.served_spec_ops'), 2)
 }

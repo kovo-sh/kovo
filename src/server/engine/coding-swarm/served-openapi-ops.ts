@@ -232,7 +232,9 @@ export function phase0ServedSpecOn(rows: readonly OpenapiRouteRow[], target: str
  * walk ends on its first new spec, so it repeats until `absent`: one document never hides another of the batch.
  *
  * A location is asked as `anonymous` first; a `401` / `403` (or a refusal of that persona alone) asks it as the next
- * persona of `port.auth`, any other answer settles it. An answered `(persona, path)` is never sent again
+ * persona of `port.auth`, any other answer settles it. Later locations start at the persona that last drew an answer (the
+ * refused ones are asked last), so a target that refuses `anonymous` everywhere costs one GET per location, not two.
+ * An answered `(persona, path)` is never sent again
  * (`mountProbed`). Another non-`2xx` or a broker-cut body (the reserved cut mark, or fewer bytes than its
  * `content-length`: never parsed) is skipped. A transport error is counted and leaves its pair unsent, and a structural
  * broker refusal or the run's stop signal ends the walk (`mount_spec_probe_stopped.<reason>`): either settles the probe
@@ -251,17 +253,19 @@ export async function probeObservedMountSpecs(
   const projected = new Set<string>()
   const rows: ServedSpecRoutes['rows'][number][] = []
   let sendFailed = false
+  /** Ladder index of the persona that last drew an answer: the next location starts there, not at a refused rung. */
+  let lead = 0
   const askLocation = async (
     path: string,
   ): Promise<
     SpecLocationAnswer | { readonly kind: 'stop'; readonly reason: MountSpecProbeStop }
   > => {
-    for (const persona of personas) {
+    if (personas.some(p => s.mountProbed.get(probeKeyOf(p, path)) === 'answered'))
+      return { kind: 'skip' }
+    for (const persona of [...personas.slice(lead), ...personas.slice(0, lead)]) {
       if (port.signal.aborted) return { kind: 'stop', reason: 'aborted' }
       const key = probeKeyOf(persona, path)
-      const known = s.mountProbed.get(key)
-      if (known === 'refused') continue
-      if (known === 'answered') return { kind: 'skip' }
+      if (s.mountProbed.has(key)) continue // refused earlier this run
       s.mountProbed.set(key, 'answered') // claimed before the send: a concurrent walk never repeats it
       s.counter('route_ledger.mount_spec_probe_sends')
       let res: Awaited<ReturnType<MountSpecProbePort['send']>>
@@ -289,6 +293,7 @@ export async function probeObservedMountSpecs(
         s.mountProbed.set(key, 'refused')
         continue
       }
+      lead = personas.indexOf(persona)
       if (statusBucketOf(res.status) !== '2xx') return { kind: 'skip' }
       const declared = Number(res.headers['content-length'])
       const captured = readCompleteBrokerBody({
