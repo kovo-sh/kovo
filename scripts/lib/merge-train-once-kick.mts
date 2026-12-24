@@ -47,10 +47,18 @@ function summaryOf(out: string, exit: ChildExit, lastErr: string): OnceDrainSumm
 export function runOnceDrain(
   cmd: string,
   args: readonly string[],
-  o: { readonly cwd: string; readonly env: NodeJS.ProcessEnv; readonly say: (line: string) => void },
+  o: {
+    readonly cwd: string
+    readonly env: NodeJS.ProcessEnv
+    readonly say: (line: string) => void
+  },
 ): Promise<OnceDrainSummary> {
   return new Promise(resolve => {
-    const child = spawn(cmd, [...args], { cwd: o.cwd, env: o.env, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(cmd, [...args], {
+      cwd: o.cwd,
+      env: o.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
     const stdout: Buffer[] = []
     let lastErr = ''
     let spawnError = ''
@@ -69,7 +77,9 @@ export function runOnceDrain(
       const exit: ChildExit = spawnError
         ? { kind: 'spawn_error', message: spawnError }
         : closeExit(code, signal, '')
-      void logged.then(() => resolve(summaryOf(Buffer.concat(stdout).toString('utf8'), exit, lastErr)))
+      void logged.then(() =>
+        resolve(summaryOf(Buffer.concat(stdout).toString('utf8'), exit, lastErr)),
+      )
     })
   })
 }

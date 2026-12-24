@@ -22,7 +22,10 @@ function fixture(t: TestContext) {
   mkdirSync(repo, { recursive: true })
   mkdirSync(queueDir, { recursive: true })
   const run = (args: readonly string[]) =>
-    spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
+    spawnSync('git', ['-C', repo, ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' },
+    })
   const git = (...args: string[]) => {
     const r = run(args)
     assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
@@ -31,7 +34,17 @@ function fixture(t: TestContext) {
   const commit = (file: string, body: string) => {
     writeFileSync(join(repo, file), body)
     git('add', '-A')
-    git('-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-qm', file)
+    git(
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@t',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-qm',
+      file,
+    )
     return git('rev-parse', 'HEAD')
   }
   git('init', '-q', '-b', 'main')
@@ -40,15 +53,31 @@ function fixture(t: TestContext) {
   const head = commit('a.txt', 'branch edit\n')
   git('checkout', '-q', 'main')
   const m1 = commit('a.txt', 'main edit\n')
-  const m2 = git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit-tree', `${m1}^{tree}`, '-p', m1, '-m', 'm2')
+  const m2 = git(
+    '-c',
+    'user.name=t',
+    '-c',
+    'user.email=t@t',
+    'commit-tree',
+    `${m1}^{tree}`,
+    '-p',
+    m1,
+    '-m',
+    'm2',
+  )
   // This host's train record names the fixture repo: writer and reader resolve the train main from it.
   writeFileSync(join(queueDir, 'merge-train-host.json'), JSON.stringify({ host: hostname(), repo }))
   const check = (landDuringCheck: boolean) => {
     // The process edge: real git; the train lands M2 the moment the check builds its merged tree.
     const gitPort = (cwd: string, args: string[]) => {
-      if (landDuringCheck && args.includes('merge-tree')) git('update-ref', 'refs/heads/main', m2, m1)
+      if (landDuringCheck && args.includes('merge-tree'))
+        git('update-ref', 'refs/heads/main', m2, m1)
       const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' })
-      return { code: r.status ?? 1, stdout: (r.stdout ?? '').trim(), stderr: (r.stderr ?? '').trim() }
+      return {
+        code: r.status ?? 1,
+        stdout: (r.stdout ?? '').trim(),
+        stderr: (r.stderr ?? '').trim(),
+      }
     }
     const env = { ...process.env, KOVO_STATE_DIR: queueDir }
     const job = { stream: 's1', branch: 'feature' }
@@ -72,7 +101,11 @@ test('a FAIL computed while main moved is anchored to the tested main and re-arm
   assert.equal(fx.mainNow(), fx.m2, 'the train landed M2 during the check')
   const row = fx.row()
   assert.equal(row.verdict.kind, 'failed')
-  assert.deepEqual(row.main, { kind: 'main', sha: fx.m1 }, 'ledgered against the main the check merged with')
+  assert.deepEqual(
+    row.main,
+    { kind: 'main', sha: fx.m1 },
+    'ledgered against the main the check merged with',
+  )
   assert.deepEqual(preEnqueueStanding(fx.queueDir, 'feature', fx.head), {
     kind: 'admitted',
     fact: { kind: 'unchecked' },

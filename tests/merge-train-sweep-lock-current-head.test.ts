@@ -81,7 +81,10 @@ test('a base that moved past the swept head records the red result without locki
   const fx = fixture(t)
   const r = fx.run(fx.next)
   assert.equal(r.status, 1, r.stderr)
-  assert.match(r.stderr, new RegExp(`POST_MERGE_FULL_SWEEP_RED_NOT_LOCKED sha=${fx.swept} reason=base_moved`))
+  assert.match(
+    r.stderr,
+    new RegExp(`POST_MERGE_FULL_SWEEP_RED_NOT_LOCKED sha=${fx.swept} reason=base_moved`),
+  )
   assert.equal(existsSync(fx.lockFile), false, 'no main-red.lock on a head the sweep never tested')
   const row = fx.regression()
   assert.equal(row?.sha, fx.swept)

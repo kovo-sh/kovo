@@ -268,7 +268,8 @@ function writeRow(queueDir: string, row: LedgerRow): void {
 function verdictAnchor(queueDir: string, r: PreEnqueueResult): MainAnchor {
   const tested = r.testedMain
   if (tested === undefined) return trainMainAnchor(queueDir)
-  if (!SHA_RE.test(tested)) throw new Error(`pre-enqueue verdict: tested main ${tested} is not a 40-hex sha`)
+  if (!SHA_RE.test(tested))
+    throw new Error(`pre-enqueue verdict: tested main ${tested} is not a 40-hex sha`)
   return { kind: 'main', sha: tested }
 }
 
@@ -310,7 +311,8 @@ export function recordPreEnqueueVerdict(
   now: () => Date = () => new Date(),
 ): void {
   const verdict = preEnqueueVerdictOf(row.result)
-  if (verdict !== null) ledgerVerdict(queueDir, row, verdict, verdictAnchor(queueDir, row.result), now)
+  if (verdict !== null)
+    ledgerVerdict(queueDir, row, verdict, verdictAnchor(queueDir, row.result), now)
 }
 
 /** `recordFlakeRecheckOutcome`'s outcome: the final verdict was ledgered, or the head keeps its row (`why`). */
