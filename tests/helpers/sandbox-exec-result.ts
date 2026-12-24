@@ -32,6 +32,7 @@ export function spilledSandboxExecResult(
     ...FACTS,
     head: '',
     tail: '',
+    omitted: { firstByte: 0, lastByte: spill.totalBytes - 1, firstLine: 1, lastLine: 1 },
     spillTruncated: false,
     ...spill,
     stdout: '',

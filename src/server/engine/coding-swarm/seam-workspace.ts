@@ -134,6 +134,7 @@ async function execOnLease(
         ...(req.cwd !== undefined ? { cwd: req.cwd } : {}),
         ...(req.env !== undefined ? { env: { ...req.env } } : {}),
         ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+        ...(req.maxInlineBytes !== undefined ? { maxInlineBytes: req.maxInlineBytes } : {}),
         // Only a relay serves host builtins, so only its marker can pause the shell's clock.
         ...(req.hostWaitMs !== undefined && relay !== null
           ? { hostWait: { markerPath: relay.waitMarkerPath, maxMs: req.hostWaitMs } }
