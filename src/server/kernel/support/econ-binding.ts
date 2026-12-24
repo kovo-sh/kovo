@@ -151,7 +151,7 @@ function objectAddress(e: Entry, verbs: number): string | null {
   // an all-digit segment (`/orders/1`) is an `:id` slot here too, so the address stays the literal path through it.
   const fam = routeFamily(path)
       .split('/')
-      .map(g => (/^\d+$/.test(g) ? ':id' : g)),
+      .map(g => (g !== '' && [...g].every(ch => ch >= '0' && ch <= '9') ? ':id' : g)),
     last = fam.lastIndexOf(':id')
   if (!raw.slice(1).every(g => /^[\w~-][\w.~-]*$/.test(g))) return null
   const tail = raw.slice(last + 1)

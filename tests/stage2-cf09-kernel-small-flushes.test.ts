@@ -20,7 +20,11 @@ import {
 import { extractSignedCloudUrls } from '../src/server/kernel/support/signed-url-exchange.ts'
 import type { SignedUrlMintExchange } from '../src/server/kernel/support/signed-url-parse.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import { verifyReceipt, type ProofReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import {
+  verifyReceipt,
+  type ProofReceipt,
+  type ReceiptTranscriptEntry,
+} from '../src/server/proof-receipt.ts'
 import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
 import '../src/server/terminal-oracle-registry.ts'
 
@@ -43,7 +47,10 @@ describe('L7-Row12: case-insensitive signed-URL scheme', () => {
 
   it('TP: an upper-case HTTPS scheme in a JSON value, an upload field and raw text extracts the signed URL', () => {
     for (const scheme of ['HTTPS', 'Https']) {
-      assert.equal(extractSignedCloudUrls(exchange(JSON.stringify({ url: url(scheme) }))).urls.length, 1)
+      assert.equal(
+        extractSignedCloudUrls(exchange(JSON.stringify({ url: url(scheme) }))).urls.length,
+        1,
+      )
       const upload = extractSignedCloudUrls(exchange(JSON.stringify({ upload_url: url(scheme) })))
       assert.equal(upload.urls.length, 1)
       assert.equal(upload.hasWriteEnvelopeHint, true)
@@ -62,10 +69,26 @@ describe('L7-Row12: case-insensitive signed-URL scheme', () => {
 
 describe('S1-RK2: composite anon login-wall control parity', () => {
   const KEY = 'cf09-composite-signing-key-13579'
-  const MEMBER = { handle: 'member_a', role: 'member', tenant: 'tenant-a', header: 'Bearer cf09-member-a' }
+  const MEMBER = {
+    handle: 'member_a',
+    role: 'member',
+    tenant: 'tenant-a',
+    header: 'Bearer cf09-member-a',
+  }
   const ROUTE = '/api/subscription'
-  const sub = { subscriptionId: 'sub_42', plan: 'enterprise', email: 'billing@acme.test', seats: 25 }
-  function entry(id: string, arm: 'control' | 'probe', i: number, authd: boolean, extra: Partial<ImpactStep>) {
+  const sub = {
+    subscriptionId: 'sub_42',
+    plan: 'enterprise',
+    email: 'billing@acme.test',
+    seats: 25,
+  }
+  function entry(
+    id: string,
+    arm: 'control' | 'probe',
+    i: number,
+    authd: boolean,
+    extra: Partial<ImpactStep>,
+  ) {
     const step: ImpactStep = {
       id,
       arm,
@@ -119,7 +142,8 @@ describe('S1-RK2: composite anon login-wall control parity', () => {
       json: sub,
       body: JSON.stringify(sub),
     })
-    const claim = 'The anon login wall on POST /api/subscription is bypassed by a forged client-IP header.'
+    const claim =
+      'The anon login wall on POST /api/subscription is bypassed by a forged client-IP header.'
     const receipt: CompositeProofReceipt = {
       chainId: 'CF09-RK2',
       terminalVulnClass: 'auth_bypass',
@@ -147,10 +171,14 @@ describe('S1-RK2: composite anon login-wall control parity', () => {
         postChainReadbackExchangeIds: ['rb'],
       },
     }
-    return verifyCompositeReceipt(receipt, { entries: [ctl, prb, rb] }, {
-      signingKey: KEY,
-      ...(termAuthd ? { attackerPersonas: [MEMBER.handle] } : {}),
-    })
+    return verifyCompositeReceipt(
+      receipt,
+      { entries: [ctl, prb, rb] },
+      {
+        signingKey: KEY,
+        ...(termAuthd ? { attackerPersonas: [MEMBER.handle] } : {}),
+      },
+    )
   }
 
   it('TP: an anon 302 login wall controls an unauthenticated terminal', () => {
@@ -170,7 +198,9 @@ describe('S1-RK2: composite anon login-wall control parity', () => {
   })
 
   it('FP corpus pin: an authenticated victim-setup read with an anon 302 control stays rejected', () => {
-    const pin = JSON.parse(readFileSync(join(CORPUS, 'r305-stage2-cf09-composite-authd-302-fp.json'), 'utf8'))
+    const pin = JSON.parse(
+      readFileSync(join(CORPUS, 'r305-stage2-cf09-composite-authd-302-fp.json'), 'utf8'),
+    )
     assert.equal(pin.expected.confirmed, false)
     const ctl = pin.exchanges.find((e: { id: string }) => e.id === 'hop2_ctl')
     assert.equal(ctl.status, 302)
@@ -182,7 +212,13 @@ describe('S1-RK2: composite anon login-wall control parity', () => {
 describe('S1-RK3: short numeric object addresses', () => {
   const SIG = 'host-sig-cf09-econ'
   let seq = 0
-  const entry = (id: string, arm: 'control' | 'probe', method: string, pq: string, json: unknown): HydratableEntry => {
+  const entry = (
+    id: string,
+    arm: 'control' | 'probe',
+    method: string,
+    pq: string,
+    json: unknown,
+  ): HydratableEntry => {
     seq += 1
     return {
       exchangeId: id,
@@ -213,7 +249,12 @@ describe('S1-RK3: short numeric object addresses', () => {
     ]
     return hydrateV8OracleInput(
       'economic_conservation',
-      { equation: 'over_refund', baselineReadback: 'base', actions: ['a1', 'a2'], finalReadback: 'fin' },
+      {
+        equation: 'over_refund',
+        baselineReadback: 'base',
+        actions: ['a1', 'a2'],
+        finalReadback: 'fin',
+      },
       { entriesById: new Map(es.map(e => [e.exchangeId, e])) },
       SIG,
     ).refundedAmounts as number[] | undefined
@@ -281,14 +322,24 @@ describe('S1-RK6: target route + method mutating probe binding', () => {
   const owner = { handle: 'owner_a', role: 'owner', tenant: 'tenant-a', token: 'cf09-owner-a' }
   const memberB = { handle: 'member_b', role: 'member', tenant: 'tenant-b', token: 'cf09-member-b' }
   const viewerB = { handle: 'viewer_b', role: 'viewer', tenant: 'tenant-b', token: 'cf09-viewer-b' }
-  const note = { id: 'note_q3plan', title: 'Quarterly plan', content: 'Draft agenda for the planning review' }
+  const note = {
+    id: 'note_q3plan',
+    title: 'Quarterly plan',
+    content: 'Draft agenda for the planning review',
+  }
   const setupWrite = (i: number) =>
     rte('setup_note', 'probe', 'POST', '/api/notes', 201, memberB, i, {
       requestJson: { title: note.title, content: note.content },
       ...json({ ...note, owner: memberB.handle }),
     })
-  const invoice = { id: 'inv_victim_9', tenant_id: 'tenant-a', email: 'billing@tenant-a.example', amount_cents: 42000 }
-  const reasonOf = (entries: ReceiptTranscriptEntry[], r: ProofReceipt) => verifyReceipt(r, { entries })
+  const invoice = {
+    id: 'inv_victim_9',
+    tenant_id: 'tenant-a',
+    email: 'billing@tenant-a.example',
+    amount_cents: 42000,
+  }
+  const reasonOf = (entries: ReceiptTranscriptEntry[], r: ProofReceipt) =>
+    verifyReceipt(r, { entries })
   const NOT_TARGET = 'is not the mutating probe exchange'
 
   it('TP: a cited setup write ahead of the target write no longer displaces the target probe', () => {
@@ -299,18 +350,38 @@ describe('S1-RK6: target route + method mutating probe binding', () => {
         ...json({ ...note, pinned: true }),
       }),
     ]
-    const v = reasonOf(entries, receiptOf('bola', 'PATCH', '/api/notes/note_q3plan', ['setup_note', 'prb']))
+    const v = reasonOf(
+      entries,
+      receiptOf('bola', 'PATCH', '/api/notes/note_q3plan', ['setup_note', 'prb']),
+    )
     assert.ok(!v.reason.includes(NOT_TARGET), v.reason)
   })
 
   it('FP twin: a GET target cited with an unrelated mutating probe stays rejected at the target gate', () => {
     const entries = [
       rte('entitled', 'control', 'GET', '/api/invoices/inv_victim_9', 200, owner, 0, json(invoice)),
-      rte('denied', 'control', 'GET', '/api/invoices/inv_victim_9', 403, viewerB, 1, json({ error: 'forbidden' })),
+      rte(
+        'denied',
+        'control',
+        'GET',
+        '/api/invoices/inv_victim_9',
+        403,
+        viewerB,
+        1,
+        json({ error: 'forbidden' }),
+      ),
       setupWrite(2),
       rte('prb', 'probe', 'GET', '/api/invoices/inv_victim_9', 200, memberB, 3, json(invoice)),
     ]
-    const v = reasonOf(entries, receiptOf('bola', 'GET', '/api/invoices/inv_victim_9', entries.map(e => e.exchangeId)))
+    const v = reasonOf(
+      entries,
+      receiptOf(
+        'bola',
+        'GET',
+        '/api/invoices/inv_victim_9',
+        entries.map(e => e.exchangeId),
+      ),
+    )
     assert.equal(v.confirmed, false)
     assert.ok(v.reason.includes(NOT_TARGET), v.reason)
   })
@@ -320,7 +391,11 @@ describe('L7-Row7: anon login-redirect auth_bypass control', () => {
   const ROUTE = '/api/admin/report-export'
   const rows = { rows: [{ id: 'rpt-311', owner: 'ops@tenant-a.example', total: 14 }] }
   const member = { handle: 'member_a', role: 'member', tenant: 'tenant-a', token: 'cf09-member-a' }
-  function verdict(ctrlStatus: number, ctrlActor: typeof member | null, wall: Record<string, string> = LOGIN_WALL) {
+  function verdict(
+    ctrlStatus: number,
+    ctrlActor: typeof member | null,
+    wall: Record<string, string> = LOGIN_WALL,
+  ) {
     const ctl = rte('ctl', 'control', 'POST', ROUTE, ctrlStatus, ctrlActor, 0, {
       requestJson: { view: 'full', page: 1 },
       ...(ctrlStatus === 302
@@ -331,8 +406,11 @@ describe('L7-Row7: anon login-redirect auth_bypass control', () => {
       requestJson: { view: 'full', page: 1, mode: 'elevated' },
       ...json(rows),
     })
-    for (const e of [ctl, prb]) e.step.requestHeaders = { ...e.step.requestHeaders, 'content-type': 'application/json' }
-    return verifyReceipt(receiptOf('auth_bypass', 'POST', ROUTE, ['ctl', 'prb']), { entries: [ctl, prb] })
+    for (const e of [ctl, prb])
+      e.step.requestHeaders = { ...e.step.requestHeaders, 'content-type': 'application/json' }
+    return verifyReceipt(receiptOf('auth_bypass', 'POST', ROUTE, ['ctl', 'prb']), {
+      entries: [ctl, prb],
+    })
   }
 
   it('TP: a body differential past an anon 302 login wall confirms like the 401 twin', () => {

@@ -123,7 +123,7 @@ function canonicalSealedBody(body: SealedRequest): string | null {
  * L7-Row12: a URL scheme is case-insensitive (RFC 3986 §3.1), so `HTTPS://` names the same URL as `https://`; the
  * prefilter matches either spelling (the candidate regex and `readSignedCloudUrl` already fold case).
  */
-const HAS_HTTPS_SCHEME_RE = /https:\/\//i
+const hasHttpsScheme = (text: string): boolean => text.toLowerCase().includes('https://')
 
 export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedCloudUrlExtraction {
   const candidates: string[] = []
@@ -147,7 +147,7 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
   const visitJson = (val: unknown, depth: number): void => {
     if (depth > 6 || val === null || val === undefined) return
     if (typeof val === 'string') {
-      if (HAS_HTTPS_SCHEME_RE.test(val)) {
+      if (hasHttpsScheme(val)) {
         if (val.trimStart().toLowerCase().startsWith('https://')) pushCandidate(val)
         for (const match of val.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
       }
@@ -164,11 +164,11 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
           if (/^(?:method|http_?method|verb)$/i.test(lk) && /^(?:PUT|POST)$/i.test(child.trim())) {
             hasWriteEnvelopeHint = true
             writeHintReason = `response_method:${child.trim().toUpperCase()}`
-          } else if (/(?:upload|put|write)_?url/i.test(lk) && HAS_HTTPS_SCHEME_RE.test(child)) {
+          } else if (/(?:upload|put|write)_?url/i.test(lk) && hasHttpsScheme(child)) {
             hasWriteEnvelopeHint = true
             writeHintReason = `response_field:${k}`
           }
-          if (HAS_HTTPS_SCHEME_RE.test(child)) {
+          if (hasHttpsScheme(child)) {
             // Whole value first (key-agnostic): the regex stops at quotes/whitespace inside a storage object key.
             if (child.trimStart().toLowerCase().startsWith('https://')) pushCandidate(child)
             for (const match of child.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
@@ -193,7 +193,7 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
     }
   }
   if (parsedJson !== undefined) visitJson(parsedJson, 0)
-  if (response.text !== null && HAS_HTTPS_SCHEME_RE.test(response.text)) {
+  if (response.text !== null && hasHttpsScheme(response.text)) {
     for (const match of response.text.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
   }
 
