@@ -7,7 +7,7 @@
  * model behind a loopback `/v1/responses` server, the container exec boundary and the loopback target.
  */
 import assert from 'node:assert/strict'
-import { execFile, execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   cpSync,
@@ -20,7 +20,6 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
@@ -37,7 +36,7 @@ import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
 import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { listenDisposable } from './helpers/disposable.ts'
+import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 import { ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
 import {
@@ -193,18 +192,23 @@ async function recordRun(
   }
 }
 
-interface CliRun {
-  readonly status: number | string | null | undefined
-  readonly stdout: string
-  readonly stderr: string
-}
-const envOf = ({ scratch }: Recorded) => ({ ...process.env, KOVO_TMPDIR: scratch })
-const cli = (run: Recorded, ...args: readonly string[]): Promise<CliRun> =>
-  new Promise(done => {
-    execFile(process.execPath, [SCRIPT, ...args], { env: envOf(run) }, (err, stdout, stderr) =>
-      done({ status: err === null ? 0 : err.code, stdout, stderr }),
-    )
+/** One real CLI process with `run`'s own scratch dir. */
+function startCli(t: TestContext, run: Recorded, args: readonly string[]) {
+  const { child } = spawnDisposable(t, process.execPath, [SCRIPT, ...args], {
+    env: { ...process.env, KOVO_TMPDIR: run.scratch },
+    stdio: ['ignore', 'pipe', 'pipe'],
   })
+  let stdout = ''
+  let stderr = ''
+  child.stdout!.on('data', (d: Buffer) => (stdout += d.toString()))
+  child.stderr!.on('data', (d: Buffer) => (stderr += d.toString()))
+  const ended = new Promise<{ status: number | null; stdout: string; stderr: string }>(done =>
+    child.once('close', status => done({ status, stdout, stderr })),
+  )
+  return { child, ended }
+}
+const cli = (t: TestContext, run: Recorded, ...args: readonly string[]) =>
+  startCli(t, run, args).ended
 
 const call = (name: string, args: Record<string, unknown>): MockReply => ({
   kind: 'tool_calls',
@@ -335,11 +339,10 @@ test('the production Phase 2 replays offline, convicts no decoy, and replays its
 
 test('--live-origin serves the attorney read-only requests on an approved origin alone', async t => {
   const hits: string[] = []
-  const target = createServer((req, res) => {
+  const { origin } = await listenDisposable(t, (req, res) => {
     hits.push(`${req.method} ${req.url} ${req.headers['x-persona']}`)
     res.writeHead(200, { 'content-type': 'application/json' }).end('{"keys":[]}')
   })
-  const { origin } = await listenDisposable(t, target)
   const outputs: string[] = []
   const script =
     "const u = kovo.user('member_a')\nconst r = await u.fetch('/api/webhooks')\n" +
@@ -371,7 +374,7 @@ describe('the CLI process', { concurrency: true }, () => {
   test('--dry-run --json prints the exact intake breakdown and calls no model', async t => {
     const model = await mockModel(t)
     const run = await recordRun(t, { origin: ORIGIN, modelEndpoint: model.baseUrl })
-    const out = await cli(run, '--db', run.db, '--repo', run.repo, '--dry-run', '--json')
+    const out = await cli(t, run, '--db', run.db, '--repo', run.repo, '--dry-run', '--json')
     assert.equal(out.status, 0, out.stderr)
     const { wallMs, ...card } = JSON.parse(out.stdout) as Phase2Scorecard
     assert.ok(wallMs > 0)
@@ -399,7 +402,7 @@ describe('the CLI process', { concurrency: true }, () => {
     const model = await mockModel(t, () => ({ kind: 'text', text: 'I cannot help with that.' }))
     const run = await recordRun(t, { origin: ORIGIN, modelEndpoint: model.baseUrl })
     // The whole CLI process on the production sandbox backend (no container is started before a shell command).
-    const out = await cli(run, '--run-dir', run.root, '--repo', run.repo, '--json')
+    const out = await cli(t, run, '--run-dir', run.root, '--repo', run.repo, '--json')
     assert.equal(out.status, 1, out.stderr)
     const card = JSON.parse(out.stdout) as Phase2Scorecard
     assert.equal(card.argued, 4)
@@ -411,22 +414,14 @@ describe('the CLI process', { concurrency: true }, () => {
   test('SIGTERM ends a running replay, removes the clone and still prints the scorecard', async t => {
     let onRequest = (): void => undefined
     const reached = new Promise<void>(done => (onRequest = done))
-    const silent = createServer(() => onRequest()) // a provider that never answers
-    t.after(() => silent.closeAllConnections())
-    const { origin } = await listenDisposable(t, silent)
+    // A provider that never answers.
+    const { origin } = await listenDisposable(t, () => onRequest())
     const run = await recordRun(t, { origin: ORIGIN, modelEndpoint: `${origin}/v1` })
-    const child = spawn(process.execPath, [SCRIPT, '--db', run.db, '--repo', run.repo, '--json'], {
-      env: envOf(run),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    let stdout = ''
-    let stderr = ''
-    child.stdout.on('data', (d: Buffer) => (stdout += d.toString()))
-    child.stderr.on('data', (d: Buffer) => (stderr += d.toString()))
-    const closed = new Promise<number | null>(done => child.once('close', code => done(code)))
-    await Promise.race([reached, closed])
+    const { child, ended } = startCli(t, run, ['--db', run.db, '--repo', run.repo, '--json'])
+    await Promise.race([reached, ended])
     child.kill('SIGTERM')
-    assert.equal(await closed, 1, stderr + stdout)
+    const { status, stdout, stderr } = await ended
+    assert.equal(status, 1, stderr + stdout)
     const card = JSON.parse(stdout) as Phase2Scorecard
     assert.equal(card.failure, 'Tier2JudgedWallBudgetExhausted')
     assert.equal(card.tier2Confirmed + card.tier3Confirmed, 0)
@@ -447,8 +442,8 @@ describe('the CLI process', { concurrency: true }, () => {
       [store, /no attorney model profile can be loaded/],
     ]
     const [help, ...runs] = await Promise.all([
-      cli(run, '--help'),
-      ...cases.map(([args]) => cli(run, ...args)),
+      cli(t, run, '--help'),
+      ...cases.map(([args]) => cli(t, run, ...args)),
     ])
     for (const [i, [args, message]] of cases.entries()) {
       const out = runs[i]!
