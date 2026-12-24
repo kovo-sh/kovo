@@ -53,8 +53,10 @@ export interface FreshStateReadings<X extends RaceExchange, T extends { readonly
   readonly targetOf: (x: X | null | undefined) => T | null
   readonly isMutating: (t: T) => boolean
   readonly isAccepted: (x: X) => boolean
-  /** `v` is a leaf of `x`'s response JSON (the response minted it). */
+  /** Credit side: `v` is a leaf of `x`'s attested response JSON (the response minted it). */
   readonly responseMints: (x: X, v: string) => boolean
+  /** Veto side: `v` is a response leaf on any reading of `x` (broad by design; a superset of {@link responseMints}). */
+  readonly responseLists: (x: X, v: string) => boolean
   readonly requestCarries: (x: X, v: string) => boolean
   /** C60-S6F (n8): `v` rides a request header only. */
   readonly headerCarries: (x: X, v: string) => boolean
@@ -215,7 +217,7 @@ export function freshStateTokens<
     const responseMinted = H.responseMints(x, tok)
     const requestAttested = payloadCarriesVerbatim(x, tok, r) && !H.headerCarries(x, tok)
     if (!responseMinted && !requestAttested) return 'fresh_state_unattested'
-    if (witnessValues.some(val => H.requestCarries(x, val) || H.responseMints(x, val)))
+    if (witnessValues.some(val => H.requestCarries(x, val) || H.responseLists(x, val)))
       return 'fresh_state_unattested'
     const arms = v.arms.map(a => a.exchange)
     const order = sealRace([x, ...arms])
@@ -236,7 +238,7 @@ export function freshStateTokens<
     const own = [setups[i]!, ...v.cited]
     for (const tok of tokens.filter((_, j) => j !== i)) {
       if (own.some(x => H.requestCarries(x, tok))) return 'fresh_state_reused'
-      if (H.responseMints(setups[i]!, tok)) return 'fresh_state_reused'
+      if (H.responseLists(setups[i]!, tok)) return 'fresh_state_reused'
     }
   }
   for (const [i, a] of views.entries()) {
