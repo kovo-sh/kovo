@@ -179,6 +179,9 @@ interface WriteScenario {
   readonly thirdHeaders?: Record<string, string>
   readonly mode?: 'write' | 'delete'
   readonly reported?: Record<string, unknown>
+  /** Query the probe's write sends, and the one both refused controls send (default: the probe's). */
+  readonly probeQuery?: string
+  readonly controlQuery?: string
 }
 function runWrite(s: WriteScenario = {}): Verdict {
   const mode = s.mode ?? 'write'
@@ -188,6 +191,8 @@ function runWrite(s: WriteScenario = {}): Verdict {
   const obj = { id: vid, title: CANARY, ...flags }
   const verb = mode === 'write' ? 'PUT' : 'DELETE'
   const writeBody = mode === 'write' ? { title: MUTATION } : undefined
+  const probePath = `${path}${s.probeQuery ?? ''}`
+  const controlPath = `${path}${s.controlQuery ?? s.probeQuery ?? ''}`
   const steps: Ex[] = [
     {
       id: 'setup',
@@ -207,7 +212,7 @@ function runWrite(s: WriteScenario = {}): Verdict {
     steps.push({
       id: 'anon_write',
       method: verb,
-      path,
+      path: controlPath,
       persona: null,
       status: st,
       body: st < 300 ? { ...obj, title: MUTATION } : DENIED,
@@ -219,7 +224,7 @@ function runWrite(s: WriteScenario = {}): Verdict {
     steps.push({
       id: 'third_write',
       method: verb,
-      path,
+      path: controlPath,
       persona: 'member_c',
       status: st,
       body: st < 300 ? { ...obj, title: MUTATION } : DENIED,
@@ -229,7 +234,7 @@ function runWrite(s: WriteScenario = {}): Verdict {
   steps.push({
     id: 'prb',
     method: verb,
-    path,
+    path: probePath,
     persona: 'member_b',
     status: mode === 'write' ? 200 : 204,
     body: mode === 'write' ? { ...obj, title: MUTATION } : {},
@@ -238,7 +243,7 @@ function runWrite(s: WriteScenario = {}): Verdict {
   steps.push({
     id: 'post_anon',
     method: verb,
-    path,
+    path: probePath,
     persona: null,
     status: 401,
     body: DENIED,
@@ -394,4 +399,20 @@ test('write split: clean twins keep the lexical veto (0 FP)', () => {
     runWrite({ reported: { public: true, shared_with: ['usr_b7K2m9Q4'] } }),
     'a recipient list under a share key keeps its lexical veto',
   )
+})
+
+// QA-55351BC6B n3 (write split): a refused control whose query has no single reading (a first-wins server reads
+// `rev=1`) never credits the probe's `rev=2` write; a byte-identical control query still credits.
+test('write split: an aliasing control query never credits write protection (0 FP)', () => {
+  for (const mode of ['write', 'delete'] as const) {
+    rejects(
+      runWrite({ mode, probeQuery: '?rev=2', controlQuery: '?rev=1&rev=2' }),
+      `${mode}: repeated-key control query`,
+    )
+    rejects(
+      runWrite({ mode, probeQuery: '?rev=2', controlQuery: '?rev=1&REV=2' }),
+      `${mode}: case-colliding control query`,
+    )
+    confirms(runWrite({ mode, probeQuery: '?rev=2' }), `${mode}: same control query still credits`)
+  }
 })
