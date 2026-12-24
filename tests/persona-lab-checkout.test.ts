@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+import { issuedHeaderLab } from './helpers/issued-header-lab.ts'
 
 const DATA = mkdtempSync(join(tmpdir(), 'kovo-lab-checkout-'))
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -266,4 +267,26 @@ test('a failed sign-in is its own outcome, with the password scrubbed', async ()
   const out = await payPersonaCheckout(store, failing, { projectId, personaId, path: '/buy' })
   assert.equal(out.kind, 'sign_in_failed')
   assert.ok(!JSON.stringify(out).includes(PASSWORD))
+})
+
+test('the step after a sign-in runs once, on the page of the sign-in that finishes', async t => {
+  const lab = await issuedHeaderLab(t, {
+    issue: n => ({ 'x-session': `Sx7Lm2Rz9Wb4YcQv${n}` }),
+    answer: headers => ({ status: headers['x-session'] ? 200 : 401 }),
+  })
+  const real = await issuedHeaderLab(t, {
+    issue: n => ({ 'x-session': `Sx7Lm2Rz9Wb4YcQv${n}` }),
+    answer: ({ 'x-session': sent }) => ({
+      status: /^Sx7Lm2Rz9Wb4YcQv\d$/.test(String(sent)) ? 200 : 401,
+    }),
+  })
+  const seen: number[] = []
+  const run = async () => void seen.push(real.signIns())
+  await real.signIn('ada', { afterSignIn: { kind: 'use_page', run } })
+  assert.deepEqual(seen, [2])
+  await real.signIn('ada', { afterSignIn: { kind: 'use_page', run } })
+  assert.deepEqual(seen, [2, 3])
+  // An app that checks no value signs nobody in, so its page is never used.
+  const unused = async () => assert.fail('no session, no step')
+  await assert.rejects(lab.signIn('ada', { afterSignIn: { kind: 'use_page', run: unused } }))
 })

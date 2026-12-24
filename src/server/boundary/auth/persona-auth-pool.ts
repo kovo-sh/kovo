@@ -18,6 +18,7 @@ import type {
   PersonaSessionRegistration,
 } from './persona-auth-types.ts'
 import { randomUUID } from 'node:crypto'
+import { PersonaRateLimitedError } from './persona-auth-types.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { frameForSessionOrigin, isSessionExpired } from '../custody/vault.ts'
 import type {
@@ -468,8 +469,15 @@ export class PersonaSessionPool {
   private static recordRefreshFailure(
     entry: PersonaSessionPoolEntry,
     now = entry.policy.now(),
+    error?: unknown,
   ): void {
     const policy = entry.policy
+    // A throttled refresh judged nothing: it waits as long as the server asked and never opens the circuit.
+    if (error instanceof PersonaRateLimitedError) {
+      const askedMs = (error.retryAfterSec ?? 0) * 1_000
+      entry.nextRetryAt = now + Math.max(policy.failureBackoffBaseMs, askedMs)
+      return
+    }
     entry.consecutiveFailures += 1
     const exp = Math.min(10, Math.max(0, entry.consecutiveFailures - 1))
     const backoffMs = Math.min(policy.failureBackoffMaxMs, policy.failureBackoffBaseMs * 2 ** exp)
@@ -576,7 +584,7 @@ export class PersonaSessionPool {
       if (err instanceof KillSwitchTrippedError) throw err
       if (isPersonaRefreshCancellation(err, signal)) return 'failed' // cancellation: no backoff, no warning
       const stale = superseded()
-      if (!stale) PersonaSessionPool.recordRefreshFailure(entry)
+      if (!stale) PersonaSessionPool.recordRefreshFailure(entry, policy.now(), err)
       try {
         entry.onRefreshError?.(err)
       } catch {

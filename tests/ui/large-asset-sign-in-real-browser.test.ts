@@ -1,7 +1,7 @@
 /**
  * UI tier (real Chromium): Kovo's browsers load a page whose script is larger than anything Kovo records. The script
  * renders the page only in its last bytes, so a cut delivery can never pass:
- *   - the sign-in browser (`browserLoginStrategy` behind the form-login egress proxy) signs in on such a page;
+ *   - the sign-in browser (`runSignInPair` behind the form-login egress proxy) signs in on such a page;
  *   - the scan browser (`ScopedBrowser.visitPage` behind the request broker) renders it, while the recorded exchange is a
  *     cut capture (`bodyTruncated`), never whole evidence;
  *   - a script Kovo's own proxy refuses is named in the sign-in observation and said first.
@@ -13,11 +13,12 @@ import { existsSync } from 'node:fs'
 import type { TestContext } from 'node:test'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright-core'
-import { browserLoginStrategy } from '../../src/server/boundary/auth/persona-auth-login.ts'
+import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
 import {
   PersonaAuthError,
   PersonaAuthManager,
 } from '../../src/server/boundary/auth/persona-auth.ts'
+import { CLOSE_AFTER_SIGN_IN } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
 import { UNGUARDED_REQUESTS } from '../../src/server/boundary/browser/wire-tap-request-guard.ts'
 import type { PersonaSignIn } from '../../src/server/boundary/custody/lab-sign-in-providers.ts'
@@ -128,20 +129,20 @@ async function signIn(path: string, timeoutMs: number) {
     secret: PASSWORD,
     canaryMarkers: [],
   } as unknown as ResolvedPersona
-  return await browserLoginStrategy(
-    manager.deps(),
+  return await runSignInPair(manager.deps(), {
+    kind: 'credential',
     persona,
-    { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}${path}` },
-    EMAIL,
-    PASSWORD,
-    origin,
-    'local_lab',
-    NO_VENDOR,
-    { issuedOn: () => [] },
-    undefined,
-    null,
-    false,
-  )
+    config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}${path}` },
+    email: EMAIL,
+    password: PASSWORD,
+    targetOrigin: origin,
+    plaintext: 'local_lab',
+    signIn: NO_VENDOR,
+    afterSignIn: CLOSE_AFTER_SIGN_IN,
+    signal: undefined,
+    tenantId: null,
+    persist: false,
+  })
 }
 
 test('the sign-in browser signs in on a page whose script is larger than what Kovo records', async () => {

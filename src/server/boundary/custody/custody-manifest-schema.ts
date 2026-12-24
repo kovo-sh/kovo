@@ -12,7 +12,7 @@ const CUSTODY_TUPLE = z.strictObject({
   method: z.string().regex(/^[A-Z]+$/),
   path: z.string().startsWith('/'),
 })
-/** `MintedPersonaSession.issuedHeaders`: origin -> header name -> value. */
+/** `issuedHeaders` of a session file written before `headerCustody`, read for its redaction needles only. */
 export const ISSUED_HEADERS = z.record(CUSTODY_ORIGIN, z.record(z.string(), z.string()))
 /** `MintedPersonaSession.headerCustody`: which session headers a browser sign-in qualified as credentials. */
 export const SIGN_IN_HEADER_CUSTODY = z.strictObject({

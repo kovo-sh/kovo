@@ -103,11 +103,6 @@ export interface MintedPersonaSession {
   bundle?: PersonaCredentialBundle
   /** Host credential-login capture custody (`signInCustodyManifest`): minter tuples only, never a value. */
   custodyManifest?: ObservedCustodyManifest
-  /**
-   * Per origin, every header the browser sign-in was issued, proven a credential or not: what another account's sign-in
-   * compares its own with (`auth/issued-header-peers.ts`). Never sent as such, and only in this 0600 host file.
-   */
-  issuedHeaders?: Readonly<Record<string, Readonly<Record<string, string>>>>
   /** The headers of `bundle` a browser sign-in qualified as credentials, and their retired values. Host file only. */
   headerCustody?: SignInHeaderCustody
   updatedAt?: number
