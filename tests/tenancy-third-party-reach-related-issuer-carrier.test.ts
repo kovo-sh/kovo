@@ -141,6 +141,15 @@ describe('P0 fix-forward: a run-related third-tenant issuer carrying the display
     const carry = laterHop('admin_d', { method: 'POST', requestBody: { code: TOKEN } })
     vetoes('body', verdict([roleRead('admin_d'), namesProbed('admin_d'), carry]))
   })
+  it('the related issuer sends it JSON-escaped in a raw request body (R3-05 review)', () => {
+    const raw = `{"code":"\\u${TOKEN.charCodeAt(0).toString(16).padStart(4, '0')}${TOKEN.slice(1)}"}`
+    const carry = laterHop('admin_d', {
+      method: 'POST',
+      requestHeaders: JSON_HDR,
+      requestBody: raw,
+    })
+    vetoes('escaped body', verdict([roleRead('admin_d'), namesProbed('admin_d'), carry]))
+  })
   it('the identical transcript with a different related third-tenant carrier vetoes too', () => {
     const carry = laterHop('admin_c', { requestHeaders: { 'x-share-token': TOKEN } })
     vetoes('other carrier', verdict([roleRead('admin_d'), namesProbed('admin_c'), carry]))
@@ -153,6 +162,14 @@ describe('P0 fix-forward noisy TPs beside the boundary still confirm', () => {
       'no carry',
       verdict([roleRead('admin_d'), namesProbed('admin_d'), laterHop('admin_d')]),
     )
+  })
+  it('the related issuer sending an escaped body that decodes to another value confirms', () => {
+    const carry = laterHop('admin_d', {
+      method: 'POST',
+      requestHeaders: JSON_HDR,
+      requestBody: '{"note":"\\u0068ello"}',
+    })
+    confirms('escaped other', verdict([roleRead('admin_d'), namesProbed('admin_d'), carry]))
   })
   it('an unrelated issuer sending the displayed value on its own hop confirms', () => {
     const carry = laterHop('admin_c', { requestHeaders: { 'x-share-token': TOKEN } })
