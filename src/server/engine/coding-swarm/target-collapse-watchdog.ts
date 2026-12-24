@@ -117,7 +117,11 @@ export function bindTargetCollapseWatchdog(
   const w = createTargetCollapseWatchdog(target, c => {
     counter('target_collapse.detected')
     const fact = renderTargetSurfaceCollapse(c, counter)
-    board.postFact(hostId, `[host] ${fact}: the target state changed under the run.`, UNANCHORED_LEAD)
+    board.postFact(
+      hostId,
+      `[host] ${fact}: the target state changed under the run.`,
+      UNANCHORED_LEAD,
+    )
   })
   watchdogs.set(board, w)
   /** The runtime with floor sends + explore rounds folded into the watchdog (results untouched). */

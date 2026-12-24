@@ -48,8 +48,14 @@ export function runKovoBoardCommand(
 ): CodingSwarmToolOutput {
   const [kind, ...rest] = argv
   if (kind === 'route') return registerSourceRoutes(sources, workerId, boardTextOf(rest, stdin))
-  if (kind === 'fact' && rest[0] === '--prelude' && (rest[1] === '--route' || rest[1] === '--oracle'))
-    return boardUsageError('kovo-board fact --prelude: a prelude fact is app-wide (drop --route / --oracle)')
+  if (
+    kind === 'fact' &&
+    rest[0] === '--prelude' &&
+    (rest[1] === '--route' || rest[1] === '--oracle')
+  )
+    return boardUsageError(
+      'kovo-board fact --prelude: a prelude fact is app-wide (drop --route / --oracle)',
+    )
   if (kind === 'fact' && rest[0] === '--prelude')
     return postPreludeFact(board, workerId, boardTextOf(rest.slice(1), stdin), sources)
   if (kind === 'fact') return postBoardFact(board, workerId, rest, stdin)
@@ -183,14 +189,19 @@ function postBoardFact(
   const parsed = leadFlagsOf(rest)
   if (typeof parsed === 'string') return boardUsageError(`kovo-board fact: ${parsed}`)
   if (parsed.at !== null)
-    return boardUsageError('kovo-board fact: --at is a lead flag (kovo-board lead <area> --at <file:line>)')
+    return boardUsageError(
+      'kovo-board fact: --at is a lead flag (kovo-board lead <area> --at <file:line>)',
+    )
   const text = boardTextOf(parsed.words, stdin)
   if (!text.trim()) return boardUsageError('kovo-board fact: empty text')
   const e = board.postFact(workerId, text, { route: parsed.route, oracle: parsed.oracle })
   if (e === null)
     return { exitCode: 0, text: 'fact already on the board (exact-text duplicate; not re-posted)' }
   const scope = [parsed.route, parsed.oracle].filter(v => v !== null).join(' ')
-  return { exitCode: 0, text: factPostedLine(e.seq) + (scope === '' ? '' : ` scoped to [${scope}]`) }
+  return {
+    exitCode: 0,
+    text: factPostedLine(e.seq) + (scope === '' ? '' : ` scoped to [${scope}]`),
+  }
 }
 
 const factPostedLine = (seq: number): string =>

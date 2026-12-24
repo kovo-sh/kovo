@@ -11,7 +11,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { sessionPromptText } from '../scripts/lib/session-prompt-token-budget.mts'
-import { KOVO_BOARD_USAGE, runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
+import {
+  KOVO_BOARD_USAGE,
+  runKovoBoardCommand,
+} from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import {
   rootIdleSurfaceOf,
   UnprobedWriteRouteDeltas,
@@ -42,10 +45,20 @@ describe('kovo-board route in the worker tool docs; the scoring objective is unt
     for (const kind of ['root', 'child_verify'] as const) {
       const { head } = sessionPromptText(kind)
       assert.ok(head.includes(WORKER_TOOL_DOCS), kind)
-      assert.equal(head.split(PROVE_ONLY_OBJECTIVE_PIN).length, 2, `${kind}: objective once, verbatim`)
+      assert.equal(
+        head.split(PROVE_ONLY_OBJECTIVE_PIN).length,
+        2,
+        `${kind}: objective once, verbatim`,
+      )
     }
-    assert.match(sessionPromptText('child_verify').head, /scope a rule-out to the route and oracle you tested/)
-    assert.match(KOVO_BOARD_USAGE, /kovo-board fact \[--prelude \| --route 'METHOD \/path' --oracle <id>\]/)
+    assert.match(
+      sessionPromptText('child_verify').head,
+      /scope a rule-out to the route and oracle you tested/,
+    )
+    assert.match(
+      KOVO_BOARD_USAGE,
+      /kovo-board fact \[--prelude \| --route 'METHOD \/path' --oracle <id>\]/,
+    )
   })
 })
 
@@ -116,8 +129,7 @@ describe('the idle wait_for_workers surface names untouched dirs and the live pr
       provesRun: { authz: 33, nonAuthz: 2 },
       repeatedRejectClasses: [],
     })
-    assert.equal(surface?.slots, 'idle')
-    assert.ok(surface !== null && surface.slots !== 'busy')
+    if (surface?.slots !== 'idle') return assert.fail(`idle surface expected: ${JSON.stringify(surface)}`)
     assert.deepEqual(surface.untouchedDirs, ['src/admin', 'src/templates'])
     assert.deepEqual(surface.provesRun, { authz: 33, nonAuthz: 2 })
   })
@@ -156,7 +168,10 @@ describe('an unconfirmed universal set attributes its reject to the verdict-bear
     const { r, counters } = await settle(tenancyReject)
     assert.equal(r.confirmed, false)
     assert.equal(r.reasonCode, 'probe_not_2xx')
-    assert.match(r.hint ?? '', /^universal candidates rejected \(intra_tenant_rbac: missing_role_restriction_premise; /)
+    assert.match(
+      r.hint ?? '',
+      /^universal candidates rejected \(intra_tenant_rbac: missing_role_restriction_premise; /,
+    )
     assert.match(r.hint ?? '', /tenancy kernel: the cross-tenant probe was refused$/)
     assert.equal(r.witness?.kind, 'unconfirmed')
     if (r.witness?.kind !== 'unconfirmed') return
@@ -232,6 +247,9 @@ describe('a target-denied probe leads the RBAC reject hint', () => {
     const probe = exchange(200, { id: 7, name: 'n' })
     const served = probeServedFactOf(probe)
     assert.equal(served.served, true)
-    assert.equal(rbacRejectHintHead('kernel reason', null, probe, '/api/settings/:id', served), 'kernel reason')
+    assert.equal(
+      rbacRejectHintHead('kernel reason', null, probe, '/api/settings/:id', served),
+      'kernel reason',
+    )
   })
 })

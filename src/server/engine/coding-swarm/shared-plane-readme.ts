@@ -77,7 +77,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer:
       'every kovo-board fact (exact-text deduplicated, redacted before the write); ' +
       `kovo-board fact --prelude '<app-wide auth / CSRF fact>' also freezes it into ${S(APP_PRELUDE_FILE)}`,
-    schema: '{seq, workerId, route, oracle, text} (route / oracle: the scope of a scoped fact, else null)',
+    schema:
+      '{seq, workerId, route, oracle, text} (route / oracle: the scope of a scoped fact, else null)',
     oneLiner: `jq -r '[.seq, .workerId, .route, .oracle, .text] | @tsv' ${S(SHARED_FACTS_FILE)}`,
   },
   {

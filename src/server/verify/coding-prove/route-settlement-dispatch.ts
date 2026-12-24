@@ -161,7 +161,8 @@ export async function settleUniversalSet(
   }
   onCounter('coding_prove.universal.unconfirmed')
   const primary = attributedRejectOf(settled)
-  if (primary !== settled[0]) onCounter(`coding_prove.universal.reject_attributed.${primary.oracle}`)
+  if (primary !== settled[0])
+    onCounter(`coding_prove.universal.reject_attributed.${primary.oracle}`)
   const head = primary.result
   const reasons = settled.map(s => `${s.oracle}: ${s.result.reasonCode}`).join('; ')
   const rejects = [primary, ...settled.filter(s => s !== primary)].map(candidateRejectOf)
@@ -179,9 +180,9 @@ export async function settleUniversalSet(
  * round's own claim ({@link isVerdictBearingReject}), else the first in menu order. A cross-tenant round thus reports its
  * `tenancy_canary` kernel reject, never the `missing_role_restriction_premise` of an inapplicable RBAC twin.
  */
-function attributedRejectOf<S extends { readonly oracle: string; readonly result: RoundExecutionResult }>(
-  settled: readonly S[],
-): S {
+function attributedRejectOf<
+  S extends { readonly oracle: string; readonly result: RoundExecutionResult },
+>(settled: readonly S[]): S {
   return settled.find(s => isVerdictBearingReject(s.result)) ?? settled[0]!
 }
 
