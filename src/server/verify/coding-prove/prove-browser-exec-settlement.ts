@@ -581,8 +581,14 @@ const prewriteTwinsByRound = new WeakMap<
 /** The resolved hop `prepareExchange` is about to send (handles substituted), plus the round handles it carried. */
 export type RenderSweepWriteHop = Pick<
   PreProbeHop,
-  'persona' | 'method' | 'resolvedUrl' | 'query' | 'resolvedHeaders' | 'resolvedBody'
-> & { readonly usedHandles: ReadonlySet<string> }
+  | 'persona'
+  | 'method'
+  | 'resolvedUrl'
+  | 'query'
+  | 'resolvedHeaders'
+  | 'resolvedBody'
+  | 'usedHandles'
+>
 
 /**
  * Before the round's first `browserExecNonce`-carrying non-read hop reaches the wire, capture `principal_b`'s clean

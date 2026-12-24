@@ -69,6 +69,8 @@ export interface PreProbeHop {
   readonly resolvedHeaders: NonNullable<HeaderBag>
   readonly resolvedBody: string | undefined
   readonly resolvedWireBody: ProveWireBody | undefined
+  /** The mint handles the hop's request carries (the ones its recorded exchange will name). */
+  readonly usedHandles: ReadonlySet<string>
 }
 
 type DecodedHop = ReturnType<typeof decodeProtocolRequest>
