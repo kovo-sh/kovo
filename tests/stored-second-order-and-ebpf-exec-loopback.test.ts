@@ -543,7 +543,7 @@ async function execRound(
     kind: 'host_exec_observer',
     sensor: {
       kind: 'attested',
-      envelope: journal.envelope(),
+      envelope: journal.envelopeFor('host_exec_observer'),
       watchedDigests,
       watch: {
         orderEpochId: watchFrom.orderEpochId,

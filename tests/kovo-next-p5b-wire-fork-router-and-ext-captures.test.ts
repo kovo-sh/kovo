@@ -772,7 +772,7 @@ function fakePlaneCaptures(): LabExtPlaneCapturePort {
       telemetry: () => assert.fail(),
     },
     sensors: {
-      envelope: () => assert.fail(),
+      envelopeFor: () => assert.fail(),
       status: () => assert.fail(),
       telemetry: () => assert.fail(),
       watchSecret: () => assert.fail(),

@@ -80,7 +80,7 @@ async function boundCaptures(oidc: IdpIssuanceLedgerPlane): Promise<ProvePlaneCa
   const port: LabExtPlaneCapturePort = {
     smtp: { list: () => [], get: unread, extractLinks: () => [], telemetry: unread },
     http: { exchanges: () => [], exchange: unread, telemetry: unread },
-    sensors: { envelope: unread, status: unread, telemetry: unread, watchSecret: unread },
+    sensors: { envelopeFor: unread, status: unread, telemetry: unread, watchSecret: unread },
     oidc,
   }
   const services = new LabRunExtServices()

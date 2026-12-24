@@ -75,10 +75,10 @@ describe('eBPF openat access mode', () => {
     })
     assert.ok(attachment.kind === 'attached', JSON.stringify(attachment))
     t.after(() => attachment.collector.close())
-    while (journal.envelope().records.length < flags.length)
+    while (journal.envelopeFor('vfs_access').records.length < flags.length)
       await new Promise(resolve => setTimeout(resolve, 2))
     assert.deepEqual(
-      journal.envelope().records.map(r => (r.kind === 'vfs_access' ? r.entry.kind : r.kind)),
+      journal.envelopeFor('vfs_access').records.map(r => r.entry.kind),
       ['open_read', 'write', 'write', 'open_read', 'write'],
     )
   })
