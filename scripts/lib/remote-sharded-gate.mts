@@ -375,7 +375,11 @@ interface PoolLibs {
   loadPoolConfig(): PoolNode[]
   selectNode(nodes: PoolNode[], job: string, inflight: unknown, o: object): object
   /** pool-headroom: full-lane floor pick (admission + gate cap + RAM, no CPU headroom floor). */
-  selectShardFloorNode(nodes: PoolNode[], inflight: unknown, o: object): object
+  selectShardFloorNode(
+    nodes: PoolNode[],
+    inflight: unknown,
+    o: { lastPlacedAt: unknown; cleanHeldShards: number; fitHeldShards: number },
+  ): object
   /** pool-headroom: one node's straggler floor verdict (containers / CPU PSI thresholds). */
   shardFloorStragglerCheck(node: PoolNode): FloorStragglerCheck
   /** pool-headroom: one node's non-yielding load verdict for one billed merge-gate shard. */
