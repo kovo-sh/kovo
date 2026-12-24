@@ -133,7 +133,7 @@ export const R305_AN_FACTORIES: { readonly [N in R305ANMutatorName]: (v: V) => M
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
   kind: 'parameterized',
-  order: 100,
+  order: 39,
   variants: R305_AN_VARIANTS,
   factories: R305_AN_FACTORIES,
   families: { interposeUnreadRequestBeforeControl: 'r305_an_unread_request_before_control' },
