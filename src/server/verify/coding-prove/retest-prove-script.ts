@@ -10,6 +10,10 @@
  * The refutation also needs same-persona liveness: every credentialed persona the target answered `401` also got a
  * `2xx` (an accepted WebSocket upgrade) of its own, and no hop was throttled (`429`); else `retest_persona_unanswered`
  * / `retest_rate_limited` (a dead session or a rate limiter is never a fix).
+ * An SQL round the retest could not re-probe for statement containment (no DB statement journal in a trial lab) was
+ * judged by its response windows alone: its refutation is `retest_statement_journal_unavailable` unless those same windows
+ * confirmed the finding (`queryEvidence`) or the unpatched baseline reproduced under them (a blind sink confirmed by its
+ * journal refutes them while unpatched).
  * A script / transport / timeout error, a Round-2 divergence after a confirmed Round 1, a premise-gap, glue-class (a
  * non-2xx owner setup included) or unclassified rejection, an unroutable oracle, an invalid artifact, a
  * `redacted_display_only` artifact (custody changed a replay input), persona-binding drift, or a vault disposable pool the
@@ -29,6 +33,7 @@ import {
   ProveArtifactValidationError,
   validatePersistedProveArtifact,
   type PersistedProveArtifact,
+  type ProveArtifactQueryEvidence,
 } from './prove-artifact.ts'
 import {
   createCodingProveHost,
@@ -46,6 +51,7 @@ import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type { ProveWebsocketPort } from './prove-host-core.ts'
 import type { ProveSessionEnd } from './prove-host-ports.ts'
 import { DISPOSABLE_VAULT_EMPTY_COUNTER } from './prove-disposable-pool.ts'
+import { STATEMENT_PROBE_UNJOURNALED_COUNTER } from './prove-statement-probe.ts'
 import { ProveWsRequestError, type CodingProveWsSend } from './prove-ws-external.ts'
 import { sendRecordedWsConversation } from './prove-ws-fact.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from './prove-redeemed-token-custody.ts'
@@ -75,7 +81,10 @@ export interface RetestProveScriptDeps {
   readonly sourceRepo: CodingProveHostOptions['sourceRepo']
   /** The lab's brokered `kovo.ws` port ({@link brokerRetestWebsocketPort}); `unavailable` fails `kovo.ws` closed. */
   readonly sendWebsocket: ProveWebsocketPort
-  /** The unpatched baseline's differential positive control (the only way a refutation over an open stream is `fixed`). */
+  /**
+   * The unpatched baseline's differential positive control: the only way a refutation over an open stream, or of an SQL
+   * round judged without its statement journal, is `fixed`.
+   */
   readonly positiveControl: RetestPositiveControl
   readonly onCounter?: (name: string, delta?: number) => void
   /** Per-round timeout (host default when absent). */
@@ -237,6 +246,30 @@ function admitRefutation(
     case 'none':
       onCounter?.(`retest.prove_script.stream_horizon.${open[0]!.by}`)
       return { verdict: 'inconclusive', reasonCode: 'retest_stream_horizon_open' }
+    default:
+      return assertNever(control, 'RetestPositiveControl')
+  }
+}
+
+/**
+ * A refutation of a round whose statement probe had no journal to read is `fixed` only when those journal-less windows
+ * are known to show the unpatched flaw: they confirmed the finding (`wire_windows`), or the unpatched baseline
+ * reproduced under them. Else the retest cannot tell a patched sink from an unpatched one only a journal ever showed.
+ */
+function admitUnjournaledRefutation(
+  refuted: { verdict: ProveScriptRetestVerdict; reasonCode: string },
+  unjournaled: boolean,
+  evidence: ProveArtifactQueryEvidence,
+  control: RetestPositiveControl,
+  onCounter: ((name: string, delta?: number) => void) | undefined,
+): { verdict: ProveScriptRetestVerdict; reasonCode: string } {
+  if (refuted.verdict !== 'fixed' || !unjournaled || evidence === 'wire_windows') return refuted
+  switch (control.kind) {
+    case 'unpatched_reproduced':
+      return refuted
+    case 'none':
+      onCounter?.('retest.prove_script.statement_journal_unavailable')
+      return { verdict: 'inconclusive', reasonCode: 'retest_statement_journal_unavailable' }
     default:
       return assertNever(control, 'RetestPositiveControl')
   }
@@ -405,8 +438,10 @@ export async function retestProveScript(
   // P1-A: the run's vault pool slots outlive this host core; a round that found the pool exhausted (every pool user
   // held, parked or retired by the run's earlier cores) ran without its fresh account, so the retest is inconclusive.
   let vaultPoolExhausted = false
+  let statementProbeUnjournaled = false
   const onCounter = (name: string, delta?: number): void => {
     if (name === DISPOSABLE_VAULT_EMPTY_COUNTER) vaultPoolExhausted = true
+    if (name === STATEMENT_PROBE_UNJOURNALED_COUNTER) statementProbeUnjournaled = true
     deps.onCounter?.(name, delta)
   }
   const host = createCodingProveHost({
@@ -451,6 +486,7 @@ export async function retestProveScript(
     planeCaptures: { kind: 'unavailable', reason: 'retest_no_lab_ext' },
     // Nor any lab fork universe: a retest's `kovo.fork` / `kovo.prove({ twins })` fail closed (`fork_unavailable`).
     forkUniverse: { kind: 'unavailable', reason: 'retest_no_lab_fork' },
+    // Nor any DB statement journal: an SQL refutation without one needs wire evidence or a control (`admitUnjournaledRefutation`).
     statementJournal: { kind: 'unavailable', reason: 'retest_no_lab_db' },
     onCounter,
   })
@@ -476,9 +512,11 @@ export async function retestProveScript(
       settled: outcome,
     })
   }
-  const verdict = admitRefutation(
-    admitLiveRefutation(classifySettled(outcome), horizon.liveness(), deps.onCounter),
-    horizon.openHorizons(),
+  const live = admitLiveRefutation(classifySettled(outcome), horizon.liveness(), deps.onCounter)
+  const verdict = admitUnjournaledRefutation(
+    admitRefutation(live, horizon.openHorizons(), deps.positiveControl, deps.onCounter),
+    statementProbeUnjournaled,
+    artifact.queryEvidence,
     deps.positiveControl,
     deps.onCounter,
   )

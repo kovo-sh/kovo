@@ -354,6 +354,11 @@ describe('retestProveScript: live kovo.ws port, fixed only on complete_eof or an
       proof: { oracle: 'query_differential', mode: 'sqli_boolean', script: SCRIPT },
       targetOrigin: ORIGIN,
       personas: [],
+      // The response windows confirmed this finding, so they alone may refute it (no statement journal in a retest).
+      receipt: {
+        round1: { queryEvidence: 'wire_windows' },
+        round2: { queryEvidence: 'wire_windows' },
+      },
       createdAt: 0,
     })
     const ws: ProveWebsocketPort = {

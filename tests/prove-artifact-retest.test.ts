@@ -250,6 +250,11 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
     'sealed',
     'a credential-free script persists verbatim and replayable',
   )
+  assert.equal(
+    artifact.queryEvidence,
+    'wire_windows',
+    'the seam records what confirmed the finding',
+  )
   assert.equal(artifact.targetOrigin, target.origin)
   assert.ok(artifact.mintSpecs.length > 0)
   assert.ok(artifact.mintSpecs.every(s => s.mintKinds.includes('booleanPair')))
@@ -281,6 +286,24 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   assert.equal(fixed.settled?.confirmed, false)
   assert.equal(fixed.reasonCode, 'kernel_refuted:true_not_baseline_equivalent')
   assert.equal(counters.get('retest.prove_script.settled'), 2)
+
+  // The same refutation is `fixed` for a journal-confirmed or legacy (unmarked) SQL finding only behind the control.
+  const { queryEvidence: _recorded, ...unmarked } = artifact
+  const legacy = validatePersistedProveArtifact(unmarked)
+  assert.equal(legacy.queryEvidence, 'unrecorded')
+  for (const a of [legacy, { ...artifact, queryEvidence: 'statement_journal' as const }]) {
+    const open = await retestProveScript(a, { ...deps, runId: `${runId}-${a.queryEvidence}` })
+    assert.deepEqual(
+      [open.verdict, open.reasonCode],
+      ['inconclusive', 'retest_statement_journal_unavailable'],
+    )
+    const controlled = await retestProveScript(a, {
+      ...deps,
+      runId: `${runId}-${a.queryEvidence}-control`,
+      positiveControl: { kind: 'unpatched_reproduced', reasonCode: 'prove_script_reproduced' },
+    })
+    assert.equal(controlled.verdict, 'fixed', controlled.reasonCode)
+  }
 
   // Fail closed: a tampered script seal or drifted persona binding is inconclusive, never `fixed`.
   const tampered = { ...artifact, scriptSource: `${artifact.scriptSource}\n// edited` }

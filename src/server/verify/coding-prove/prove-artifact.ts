@@ -12,7 +12,7 @@
  * by persistence custody, so its `scriptSource` is display text only and a retest refuses it (`inconclusive`).
  */
 import { createHash } from 'node:crypto'
-import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { redact, redactJsonValue } from '../../redact.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from './prove-dialects-catalog.ts'
 import type { CodingProvePersonaInfo } from './prove-host-core.ts'
@@ -22,6 +22,13 @@ export const PROVE_ARTIFACT_VERSION = 1
 
 /** Replay custody of a stored artifact: replay the sealed script verbatim, or never (redacted display copy). */
 export type ProveArtifactReplay = 'sealed' | 'redacted_display_only'
+
+/**
+ * What confirmed a `query_differential` finding: `wire_windows` (both rounds settled on their response windows, which any
+ * retest replays), `statement_journal` (a round settled on the DB servers' statement journal, which a trial lab lacks), or
+ * `unrecorded` (another oracle, a row persisted before this field, or a caller that named no receipt).
+ */
+export type ProveArtifactQueryEvidence = 'wire_windows' | 'statement_journal' | 'unrecorded'
 
 /** One host dialect the confirming settlement routes through, with the mint kinds it consumes. */
 export interface ProveArtifactMintSpec {
@@ -60,6 +67,7 @@ export interface PersistedProveArtifact {
   readonly targetOrigin: string
   readonly targetPath: string | null
   readonly roleBindings: ProveArtifactRoleBindings
+  readonly queryEvidence: ProveArtifactQueryEvidence
   /** Epoch ms. */
   readonly createdAt: number
 }
@@ -88,11 +96,22 @@ function proveArtifactMintSpecs(oracle: string, mode: string | null): ProveArtif
     .map(d => ({ dialectId: d.id, mintKinds: [...d.mintKinds] }))
 }
 
+/** The confirming rounds' `queryEvidence` receipt fields: one journal round makes the proof journal-dependent. */
+function queryEvidenceOf(receipt: ProofScriptOutcome['receipt']): ProveArtifactQueryEvidence {
+  const rounds = [receipt?.['round1'], receipt?.['round2']].map(r =>
+    isPlainObject(r) ? r['queryEvidence'] : undefined,
+  )
+  if (rounds.includes('statement_journal')) return 'statement_journal'
+  return rounds.every(r => r === 'wire_windows') ? 'wire_windows' : 'unrecorded'
+}
+
 /** Build the artifact of a host-confirmed proof script (pure; `createdAt` is injected by the caller). */
 export function buildPersistedProveArtifact(input: {
   readonly proof: ProofScriptInput
   readonly targetOrigin: string
   readonly personas: readonly CodingProvePersonaInfo[]
+  /** The confirming outcome's 2-round receipt; absent reads `unrecorded` (an SQL retest then fails closed). */
+  readonly receipt?: ProofScriptOutcome['receipt']
   readonly createdAt: number
 }): PersistedProveArtifact {
   const { proof } = input
@@ -118,6 +137,7 @@ export function buildPersistedProveArtifact(input: {
         ...(p.parentTenant ? { parentTenant: p.parentTenant } : {}),
       })),
     },
+    queryEvidence: queryEvidenceOf(input.receipt),
     createdAt: input.createdAt,
   })
 }
@@ -137,6 +157,7 @@ const ARTIFACT_KEYS: ReadonlySet<string> = new Set([
   'targetOrigin',
   'targetPath',
   'roleBindings',
+  'queryEvidence',
   LEGACY_MATRIX_CELL_KEY,
   'createdAt',
 ])
@@ -224,6 +245,13 @@ function parseReplay(v: unknown): ProveArtifactReplay {
   return fail('prove_artifact_field_invalid', 'replay must be "sealed" or "redacted_display_only"')
 }
 
+/** A row persisted before the field existed carries none: `unrecorded`. */
+function parseQueryEvidence(v: unknown): ProveArtifactQueryEvidence {
+  if (v === undefined) return 'unrecorded'
+  if (v === 'wire_windows' || v === 'statement_journal' || v === 'unrecorded') return v
+  return fail('prove_artifact_field_invalid', 'queryEvidence names no known evidence kind')
+}
+
 /** Fail-closed structural validation (unknown version / key / field shape, or a tampered script seal). */
 export function validatePersistedProveArtifact(raw: unknown): PersistedProveArtifact {
   if (!isPlainObject(raw)) fail('prove_artifact_not_object', 'artifact must be a JSON object')
@@ -266,6 +294,7 @@ export function validatePersistedProveArtifact(raw: unknown): PersistedProveArti
     targetOrigin,
     targetPath: nullableString(raw['targetPath'], 'targetPath'),
     roleBindings: parseRoleBindings(raw['roleBindings']),
+    queryEvidence: parseQueryEvidence(raw['queryEvidence']),
     createdAt,
   }
 }

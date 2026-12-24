@@ -308,6 +308,12 @@ describe('C2-W2A M2: 1-request SQL Token-Containment over cloned statement journ
     })
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assertOneRequestRounds(lab)
+    for (const round of ['round1', 'round2'])
+      assert.equal(
+        (out.receipt?.[round] as { queryEvidence?: string } | null)?.queryEvidence,
+        'statement_journal',
+        'the receipt names the journal the confirmation rests on',
+      )
   })
 
   it('MySQL / MariaDB kovo-db-tap: an interpolated COM_QUERY confirms, a backslash-escaped one rejects', async () => {
