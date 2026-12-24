@@ -43,6 +43,14 @@ export function personaVaultSlotValue(persona: ResolvedPersona, rawSlot: string)
   }
 }
 
+/**
+ * The persona's enrolled TOTP seed, `null` when its record holds none. Deliberately no `PersonaVaultSlot`: a script may
+ * send a step-up code (`factor-custody.ts`), never the seed itself.
+ */
+export function personaTotpSeed(persona: ResolvedPersona): string | null {
+  return nonEmpty(persona.loginConfig?.totpSeed)
+}
+
 const originOf = (raw: string): string | null =>
   URL.canParse(raw) ? new URL(raw).origin.toLowerCase() : null
 

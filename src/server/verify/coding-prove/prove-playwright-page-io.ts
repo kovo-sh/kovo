@@ -21,10 +21,13 @@ import {
   type BrowserUrlScope,
   type ProveBrowserCustody,
 } from './prove-browser.ts'
+import { OWNER_SENDER } from '../../boundary/auth/factor-custody.ts'
+import { FactorStepSpentError } from './prove-hop-vault-secrets.ts'
 import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   holdsSecretPlaceholder,
   labelSecretPlaceholders,
+  requestFactors,
   resolveSecretPlaceholders,
   type SecretPlaceholderCustody,
 } from './prove-secret-placeholders.ts'
@@ -150,7 +153,13 @@ export function pageIoOf(deps: PageIoDeps): PageIo {
     if (!holdsSecretPlaceholder(deps.secrets, s)) return run(s, s)
     if (target.framed) refuse('frame', 'a frameLocator fill has no host-attested document origin')
     const origin = originOf(target.url())
-    const resolved = resolveSecretPlaceholders(deps.secrets, s, origin)
+    // The page's form names the account the code is checked for, so the code counts as its owner's.
+    const factors = requestFactors('draw', OWNER_SENDER)
+    const resolved = resolveSecretPlaceholders(deps.secrets, s, origin, factors)
+    if (resolved.kind === 'refused' && resolved.reason === 'factor_step_spent') {
+      deps.emitCounter(`${SECRET_REFUSED_COUNTER}.factor_step_spent`)
+      throw new FactorStepSpentError('live page', resolved.retryAfterMs)
+    }
     if (resolved.kind === 'refused')
       return refuse('origin', `${origin} is not the persona's registered login origin`)
     for (const secret of resolved.used) revealed.set(secret.value, secret)

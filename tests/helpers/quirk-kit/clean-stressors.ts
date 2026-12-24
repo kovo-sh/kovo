@@ -43,6 +43,7 @@ import {
   type QueryDiffExchange,
   type QueryDiffInput,
 } from '../query-diff-canaries.ts'
+import { PRE_W1_ARM_IDENTITY } from '../pre-w1-arm-identity.ts'
 
 /** Normalized kernel outcome: `reasonCode` is the oracle's own rejection / confirmation code. */
 export interface KernelOutcome {
@@ -309,7 +310,17 @@ const withinWait = (served: Served, carrier: Carrier = String) =>
 type Arm = PS.CsrfBypassInput['validCsrfControl']
 const PS_ORIGIN = 'https://app.example.test'
 const arm = (id: string, seq: number, method: string, path: string, o: Partial<Arm>): Arm => {
-  return { exchangeId: id, seq, origin: PS_ORIGIN, method, pathAndQuery: path, status: 200, ...o }
+  return {
+    exchangeId: id,
+    seq,
+    origin: PS_ORIGIN,
+    method,
+    pathAndQuery: path,
+    status: 200,
+    armIdentity: PRE_W1_ARM_IDENTITY,
+    requestHeaders: {},
+    ...o,
+  }
 }
 const NL = '/api/newsletter/subscribe'
 const NL_C = 'kovo-nl-canary-3c9e1a7f52'

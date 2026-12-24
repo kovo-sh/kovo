@@ -28,6 +28,7 @@ import {
   credentialPlaneMatch,
   nonCredHeadersCover,
 } from '../src/server/kernel/support/request-credentials.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://api.rkp1.example.test'
 const CROSS_SITE = 'https://elsewhere.rkp1.example.test'
@@ -59,7 +60,8 @@ type S = Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' | 'method' | 'statu
 type Extra = Partial<HostTranscriptEntry>
 const ex = (s: S, seq: number, extra: Extra = {}): HostTranscriptEntry => ({
   exchangeId: s.id,
-  step: { actor: MEMBER, ...s } as ImpactStep,
+  // systemic-26b15aeae5: the host records an observed (possibly empty) request header plane on every step.
+  step: { actor: MEMBER, requestHeaders: {}, ...s } as ImpactStep,
   actorPersona: MEMBER.handle,
   cleanSession: true,
   timestampMs: 1000 + seq * 100,
@@ -335,12 +337,16 @@ describe('different-method pre-chain control body (c60-d0952c460f)', () => {
       pathAndQuery: ROLES,
       headers: { requestHeaders: { authorization: 'Bearer a' }, attestedAuthHeaders: [] },
       body,
+      armIdentity: PRE_W1_ARM_IDENTITY,
     })
     const denied = { kind: 'any_operation', principal: 'denied', body: 'same_method' } as const
     const probe = planes('POST', BODY)
     assert.equal(sameTargetExceptValue(probe, planes('DELETE', '{"role":"owner"}'), denied), false)
     assert.equal(sameTargetExceptValue(probe, planes('DELETE', BODY), denied), true)
-    assert.equal(sameTargetExceptValue(probe, planes('DELETE', ''), denied), true)
+    // QA route-keyed P2 (COUNCIL-ARM-IDENTITY W1-KERNEL): a bodyless DELETE is no bodiless read, so its empty body never
+    // stands in for the write's body; only a bodiless GET / HEAD control may carry none.
+    assert.equal(sameTargetExceptValue(probe, planes('DELETE', ''), denied), false)
+    assert.equal(sameTargetExceptValue(probe, planes('GET', ''), denied), true)
   })
 })
 
@@ -361,6 +367,7 @@ describe('pre-chain principal & cross-principal readbacks (c60-d0952c460f)', () 
       pathAndQuery: '/api/settings',
       headers: { requestHeaders: { cookie }, attestedAuthHeaders: [] },
       body: method === 'GET' ? '' : BODY,
+      armIdentity: PRE_W1_ARM_IDENTITY,
     })
     const other = { kind: 'any_operation', principal: 'other', body: 'free' } as const
     const probe = p('sid=s1; current_org=org-a')
@@ -598,9 +605,10 @@ describe('rk2 G9 content negotiation binds (c60-f5e7249f93)', () => {
       pathAndQuery: ROLES,
       headers: { requestHeaders: h, attestedAuthHeaders: [] },
       body,
+      armIdentity: PRE_W1_ARM_IDENTITY,
     })
     const a = planes({ accept: 'application/vnd.org-a+json', 'content-type': 'application/json' })
-    const denied = { kind: 'denied_control', principal: 'same' } as const
+    const denied = { kind: 'denied_control', principal: 'same', body: { kind: 'equal' } } as const
     const read = { kind: 'any_operation', principal: 'other', body: 'free' } as const
     const b = planes({ accept: 'application/vnd.org-b+json' })
     assert.equal(sameTargetExceptValue(a, b, denied), false)
@@ -637,22 +645,30 @@ describe('rk2 repeated header names under a denied control', () => {
   })
 })
 
-describe('rk2 G9 read pairings: one-sided negotiation binds, a differing value never does', () => {
+describe('rk2 G9 read pairings: negotiation binds exactly, one-sided or differing never does', () => {
   const read = (h: Headers): SealedRequestPlanes => ({
     origin: ORIGIN,
     method: 'GET',
     pathAndQuery: ROLES,
     headers: { requestHeaders: h, attestedAuthHeaders: [] },
     body: '',
+    armIdentity: PRE_W1_ARM_IDENTITY,
   })
   const none = { kind: 'none' } as const
   const readback = { kind: 'any_operation', principal: 'other', body: 'free' } as const
-  it('@kernel clean twins: a reader adding its own generic Accept binds (repeated read and readback)', () => {
-    assert.equal(sameTargetExceptValue(read({}), read({ accept: 'application/json' }), none), true)
+  it('@kernel FP: a reader adding its own Accept never binds (COUNCIL-ARM-IDENTITY W1-KERNEL strict negotiation)', () => {
+    // Absent binds only absent: host controls carry the probe's recorded wire negotiation (`withRecordedNegotiation`).
+    assert.equal(sameTargetExceptValue(read({}), read({ accept: 'application/json' }), none), false)
     assert.equal(
       sameTargetExceptValue(read({}), read({ accept: 'application/json' }), readback),
-      true,
+      false,
     )
+  })
+  it('@kernel clean twins: the same recorded Accept (or none on both) binds (repeated read and readback)', () => {
+    const json = { accept: 'application/json' }
+    assert.equal(sameTargetExceptValue(read(json), read({ ...json }), none), true)
+    assert.equal(sameTargetExceptValue(read(json), read({ ...json }), readback), true)
+    assert.equal(sameTargetExceptValue(read({}), read({}), readback), true)
   })
   it('@kernel FP: a repeated read or readback negotiating another vendor media type never binds', () => {
     const [a, b] = [

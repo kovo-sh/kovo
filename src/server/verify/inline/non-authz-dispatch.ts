@@ -14,8 +14,13 @@
  *   signed_url_policy   signed_url_upload_policy          (host-claim only: handler witness in signed-url-handler-witness.ts)
  */
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
-import type { HostExchangeFact } from '../../host-fact-log.ts'
+import {
+  hasRecordedRequestPlane,
+  type HostExchangeFact,
+  type WithRecordedRequestPlane,
+} from '../../host-fact-log.ts'
 import { type ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
+import { liveFactArmIdentityOf } from '../replay/kis-arm-identity.ts'
 import { type TimingDoseUnsat } from '../../kernel/oracles/timing-dose.ts'
 import { raceBatchStateOf, type RaceStateCustody } from './non-authz-custody-observations.ts'
 import {
@@ -236,7 +241,7 @@ export interface StepUpCustodyArms {
 }
 
 function stepUpArmOf(
-  f: Readonly<HostExchangeFact>,
+  f: WithRecordedRequestPlane<Readonly<HostExchangeFact>>,
   fingerprintOf: (persona: string | null) => string | null,
   tag: StepUpFactorTag = UNTAGGED_STEP_UP_ARM,
 ) {
@@ -260,6 +265,9 @@ function stepUpArmOf(
     startedAtMs: f.startedAt ?? null,
     endedAtMs: f.endedAt ?? null,
     ...stepUpFactorFields(tag),
+    // Arm-identity W1 R3 Part B: the broker's sealed egress identity (a live fact the broker projected none onto reads
+    // `fact_log_unbound`, as its KIS capture does; never the pre-W1 legacy marker).
+    armIdentity: liveFactArmIdentityOf(f),
   }
 }
 
@@ -270,6 +278,14 @@ function stepUpArmOf(
 export function stepUpContractCustodyRequest(a: StepUpCustodyArms): ProtocolCustodyRequest | null {
   const twin = stepUpFactorTwinOf(a.wrongFactorControl, a.factorlessProbe)
   if (twin.kind === 'unattested') return null
+  // systemic-7f3a7c1298: every arm reaches the kernel with its recorded request header plane, or nothing does.
+  const { beforeStateReadback: before, unauthControl: unauth, afterStateReadback: after } = a
+  const { wrongFactorControl: wrong, factorlessProbe: probe } = a
+  const transcript = a.transcript.filter(hasRecordedRequestPlane)
+  if (transcript.length !== a.transcript.length) return null
+  if (!hasRecordedRequestPlane(before) || !hasRecordedRequestPlane(unauth)) return null
+  if (!hasRecordedRequestPlane(after) || !hasRecordedRequestPlane(wrong)) return null
+  if (!hasRecordedRequestPlane(probe)) return null
   const fp = a.credentialFingerprintOf
   const [invalid, omitted] = [{ kind: 'invalid', twin } as const, { kind: 'omitted' } as const]
   // A cited arm's transcript copy carries the same host-attested factor tag, so no exchange has two factor readings.
@@ -286,12 +302,12 @@ export function stepUpContractCustodyRequest(a: StepUpCustodyArms): ProtocolCust
       input: {
         effect: a.effect,
         statePath: [...a.statePath],
-        beforeStateReadback: stepUpArmOf(a.beforeStateReadback, fp),
-        wrongFactorControl: stepUpArmOf(a.wrongFactorControl, fp, invalid),
-        unauthControl: stepUpArmOf(a.unauthControl, fp),
-        factorlessProbe: stepUpArmOf(a.factorlessProbe, fp, omitted),
-        afterStateReadback: stepUpArmOf(a.afterStateReadback, fp),
-        transcript: a.transcript.map(f => stepUpArmOf(f, fp, tagOf(f))),
+        beforeStateReadback: stepUpArmOf(before, fp),
+        wrongFactorControl: stepUpArmOf(wrong, fp, invalid),
+        unauthControl: stepUpArmOf(unauth, fp),
+        factorlessProbe: stepUpArmOf(probe, fp, omitted),
+        afterStateReadback: stepUpArmOf(after, fp),
+        transcript: transcript.map(f => stepUpArmOf(f, fp, tagOf(f))),
       },
     },
   }

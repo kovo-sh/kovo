@@ -5,6 +5,10 @@
  * so the report is identical to one `fuzzCleanTwins(fixtures, evaluateFuzzSubject)` call. The seeds only some mutators
  * turn into a clean twin, or only a re-sealing evaluator can judge, are fuzzed apart ({@link fuzzScopedSeeds}).
  */
+import {
+  settleQueryDifferentialRound,
+  type SqlContainmentRound,
+} from '../../src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import {
   evaluateBrowserCswsh,
@@ -76,6 +80,10 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       const v = evaluateBrowserCswsh(subject.input as BrowserCswshInput)
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
     }
+    case 'sql_containment': {
+      const v = settleQueryDifferentialRound(subject.input as SqlContainmentRound)
+      return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
+    }
     case 'signed_url_mint': {
       const input = subject.input as Parameters<typeof assessSignedUrlMintDifferential>[0]
       const v = assessSignedUrlMintDifferential(input)
@@ -129,6 +137,8 @@ interface ScopedLane {
  *   split by a write; a lossy rendering of `F` in the prober's reads); every other mutator here is untried on them;
  * - `owner-demotion`: the capability-readback TP inputs of the K3 owner-demotion guard, rewritten only by the Family AF
  *   peer nested-shell refusal mutator (a same-tenant peer refused beside the target);
+ * - `sql-containment`: the SQL Token-Containment TP rounds, rewritten only by the Family AL client-opener mutators (an
+ *   SQL quote of the canary's kind in a client plane off the slot's leaf value);
  * - `db-frame`: the host DB row brackets, whose planted-row seal a JSON capsule cannot carry (`DB_FRAME_EVALUATORS`
  *   re-seals it).
  * A lane that replayed no mutant checked nothing and throws (the CLI exits 2).
@@ -141,7 +151,10 @@ const FIELD_MASK_CATEGORIES: ReadonlySet<string> = new Set([
 ])
 
 export function fuzzScopedSeeds(
-  corpus: Pick<CorpusSeeds, 'lifecycle' | 'dbCreate' | 'fieldMask' | 'ownerDemotion'>,
+  corpus: Pick<
+    CorpusSeeds,
+    'lifecycle' | 'dbCreate' | 'fieldMask' | 'ownerDemotion' | 'sqlContainment'
+  >,
 ): FuzzReport {
   const lanes: readonly ScopedLane[] = [
     {
@@ -171,6 +184,14 @@ export function fuzzScopedSeeds(
       fixtures: corpus.ownerDemotion,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_af_gql_nested_shell_peer_refusal',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'sql-containment',
+      fixtures: corpus.sqlContainment,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_al_sql_client_opener',
       ),
       evaluate: evaluateFuzzSubject,
     },

@@ -170,21 +170,25 @@ async function signIn(page: string) {
     secret: PASSWORD,
     canaryMarkers: [],
   } as unknown as ResolvedPersona
-  return await runSignInPair(manager.deps(), {
-    kind: 'credential',
-    persona,
-    config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}/${page}` },
-    email: EMAIL,
-    password: PASSWORD,
-    targetOrigin: origin,
-    plaintext: 'local_lab',
-    signIn: SIGN_IN,
-    afterSignIn: CLOSE_AFTER_SIGN_IN,
-    signal: undefined,
-    tenantId: null,
-    persist: false,
-    peerCredentials: () => new Set(),
-  })
+  return await runSignInPair(
+    manager.deps(),
+    {
+      kind: 'credential',
+      persona,
+      config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}/${page}` },
+      email: EMAIL,
+      password: PASSWORD,
+      targetOrigin: origin,
+      plaintext: 'local_lab',
+      signIn: SIGN_IN,
+      afterSignIn: CLOSE_AFTER_SIGN_IN,
+      signal: undefined,
+      tenantId: null,
+      persist: false,
+      peerCredentials: () => new Set(),
+    },
+    { kind: 'no_run' },
+  )
 }
 
 async function signInFailure(page: string): Promise<PersonaAuthError> {

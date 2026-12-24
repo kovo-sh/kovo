@@ -116,6 +116,8 @@ const factPlanes = (f: FactExchange): SealedRequestPlanes => ({
   pathAndQuery: f.pathAndQuery,
   headers: { requestHeaders: f.requestHeaders, attestedAuthHeaders: f.attestedAuthHeaders },
   body: null,
+  // Arm-identity W1 R3 Part B: the sealed fact's broker egress identity (`null` = unrecorded, never binds).
+  armIdentity: f.armIdentity,
 })
 const TARGET_READBACK = Object.freeze({
   kind: 'any_operation',

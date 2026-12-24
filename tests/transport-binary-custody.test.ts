@@ -156,7 +156,8 @@ async function exchange(
         grantFor(origin, events),
         AbortSignal.timeout(5_000),
       )
-      return { res, events }
+      // Binary response custody telemetry only (the broker also emits per-exchange counters, e.g. arm identity).
+      return { res, events: events.filter(e => e.kind.startsWith('broker.response.binary')) }
     } finally {
       await broker.closeTransport()
     }

@@ -94,8 +94,8 @@ const script = (midWindow: string): string => `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/profile'
   const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
-  kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-1' } }) })
-  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
+  kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, form: { displayName: 'ctl-name-1' } }) })
+  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', form: { displayName: 'anon-name-1' } }) })
   kovo.bind({ beforeRead: await kovo.http('victim', url) })
   // csrf:'omit': the broker binds no jar token, so the probe carries only what the script wrote (a CORS simple form POST).
   const headers = { origin: 'https://fixture-d.invalid' }

@@ -30,7 +30,8 @@ export interface DirectInternalRoundCarrier {
 /** The assembly's own structural-twin rule, request-plane text and host exchange clock (one rule, never a copy). */
 export interface DirectInternalAssemblyRules {
   readonly twinOfProbe: (c: DirectInternalRoundCarrier) => boolean
-  readonly requestText: (f: Readonly<HostExchangeFact>) => string
+  /** `null`: the exchange's request header plane is unrecorded (no control is assembled from it). */
+  readonly requestText: (f: Readonly<HostExchangeFact>) => string | null
   readonly startMs: (f: Readonly<HostExchangeFact>) => number
   readonly endMs: (f: Readonly<HostExchangeFact>) => number
   readonly pathTemplate: (f: Readonly<HostExchangeFact>) => string
@@ -131,6 +132,8 @@ export function directInternalControlOf(
   const startedAtMs = rules.startMs(c.fact)
   const endedAtMs = rules.endMs(c.fact)
   if (!Number.isSafeInteger(startedAtMs) || !Number.isSafeInteger(endedAtMs)) return null
+  const requestText = rules.requestText(c.fact)
+  if (requestText === null) return null
   const observedUntilMs = Math.min(...carriers.map(x => x.custody.observedUntilMs))
   return {
     exchangeId: c.fact.exchangeId,
@@ -142,7 +145,7 @@ export function directInternalControlOf(
     startedAtMs,
     endedAtMs,
     observedUntilMs,
-    requestText: rules.requestText(c.fact),
+    requestText,
     status: c.fact.status,
     listenerReceipts: listenerReceiptsOf(
       carriers,

@@ -2,6 +2,7 @@
  * Shared browser-session auth types: CDP screencast stream, capture session surface, Playwright
  * structural shims, and refresh options/results (split from `browser-session-auth.ts`).
  */
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { PlaywrightChromiumLaunchOptions } from '../browser/launch.ts'
 import type { BrowserLivenessCalibration, ObservedCustodyManifest } from '../custody/vault-types.ts'
@@ -24,6 +25,9 @@ export type BrowserSessionRefreshBlockedCode =
   | 'VERIFY_PATH_REQUIRED'
 
 export class BrowserSessionRefreshBlockedError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'BrowserSessionRefreshBlockedError')
+  }
   readonly code: BrowserSessionRefreshBlockedCode
 
   constructor(message: string, code: BrowserSessionRefreshBlockedCode = 'VERIFY_PATH_MODIFIED') {

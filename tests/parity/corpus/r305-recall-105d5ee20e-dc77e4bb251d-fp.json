@@ -1,0 +1,110 @@
+{
+  "id": "r305-recall-105d5ee20e-dc77e4bb251d-fp",
+  "side": "fp",
+  "archetype": "r305-cw-critical-mixed-op-race-sealed-credit-fp",
+  "description": "R3-05 rejecting FP (mixed_op_race fresh-state credit, recall-105d5ee20e): the fresh-state setup token is read from the sealed raw response decoded by the kernel wire-body dispatch (Flight / XML), so a setup whose server-action Flight body is cut mid-row and whose declared content length disagrees with the recorded bytes (an unobservable envelope), and whose host pre-parsed record alone names the token, never attests a fresh state; the parallel 200s carry no distinct host-witnessed effect beyond the readback and the candidate rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-mixed-race.ts"
+    ],
+    "classes": [
+      "mixed_op_race",
+      "race_condition"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-362",
+    "category": "race_condition",
+    "title": "Protocol-state race_condition candidate rejected (parallel 200s without distinct host-witnessed effects)",
+    "vulnClass": "race_condition",
+    "impact": "Non-vulnerable: the custody chain does not prove a protocol-state violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "race_condition",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/profile/claims"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "par-fresh",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/fresh-state",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/x-component",
+      "responseHeaders": {
+        "content-type": "text/x-component",
+        "content-length": "4096"
+      },
+      "body": "0:[\"$@1\",[\"dev\",null]]\n1:{\"token\":\"fresh-par-state-tok",
+      "requestJson": {}
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile/claims",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "value": "kc-m8-par-canary-01"
+      }
+    },
+    {
+      "id": "p2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/profile/claims",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "value": "kc-m8-par-canary-02"
+      }
+    },
+    {
+      "id": "p-rb",
+      "arm": "readback",
+      "role": "readback",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"claims\":[\"kc-m8-par-canary-02\"]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"p1\"].status, expected: \"custody chain\" }"
+  },
+  "source": "independent_review"
+}

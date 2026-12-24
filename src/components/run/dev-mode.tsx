@@ -10,8 +10,10 @@
 // `SessionQuery` results (`src/server/session-query/types.ts`), which the UI layer may not import.
 import { useEffect, useState } from 'react'
 import { Section, Tag } from './display.tsx'
+import { Icon } from './icons.tsx'
 import { useNav } from './nav.tsx'
 import { cn, runBtn, RW } from './tw.ts'
+import { primaryWorkerOf } from '../../shared/inspect-view.ts'
 
 type InspectOverlayInfo = { kind: 'none' } | { kind: 'overlay'; path: string; keys: string[] }
 export type InspectDevMode =
@@ -259,6 +261,20 @@ export interface InspectAnnotation {
   findingLabels: Record<string, { verdict: InspectFindingVerdict; note: string | null }>
   compareBundlePath: string | null
 }
+/** One expected target matched by the server over the whole run DB (`TargetCoverage`). */
+export interface InspectTargetCoverage {
+  target: InspectExpectedTarget
+  hits: number
+  statuses: number[]
+  personas: (string | null)[]
+  sampleExchangeIds: string[]
+  leadIds: string[]
+  rejects: { count: number; operations: { opId: string; count: number }[] }
+}
+/** An unknown run answers 404, so it reads as `missing`, never as a result kind. */
+export type InspectOverlayCoverage =
+  | { kind: 'none' }
+  | { kind: 'coverage'; targets: InspectTargetCoverage[]; unattributedRejects: number }
 /** The overlay riding beside every inspect answer: `off` when dev mode is off (normal `kovo serve`). */
 export type InspectOverlayState =
   | { kind: 'off' }
@@ -360,6 +376,8 @@ export const inspectApi = {
     readInspect<InspectTimelineEvent[]>(withQuery(pathOf('runs', runId, 'timeline'), f)),
   why: (runId: string, f: { oracle: string; op: string }) =>
     readInspect<InspectWhy>(withQuery(pathOf('runs', runId, 'why'), f)),
+  overlayCoverage: (runId: string) =>
+    readInspect<InspectOverlayCoverage>(pathOf('runs', runId, 'overlay-coverage')),
   exchange: (runId: string, exchangeId: string) =>
     readInspect<InspectExchangeJoin>(pathOf('runs', runId, 'exchanges', exchangeId)),
   diff: (runId: string, a: string, b: string) =>
@@ -467,6 +485,39 @@ export function InspectDevBadge() {
         </span>
       )}
     </Tag>
+  )
+}
+
+/** One click from any view to the session of the run's highest-turn worker; renders nothing unless dev mode is on. */
+export function InspectAutopsyButton() {
+  const on = useInspectDevMode().kind === 'on'
+  const nav = useNav()
+  const { runId } = nav
+  const q = useInspectQuery(on ? `summary:${runId}` : null, () => readRunSummaryCached(runId))
+  if (!on) return null
+  const run = q.kind === 'ok' && q.result.kind === 'found' ? q.result.value : null
+  const primary = run && primaryWorkerOf(run.workers)
+  const title = primary
+    ? `Open the session of ${primary.title} (${primary.turnsUsed} turns)`
+    : run
+      ? 'This run has no worker session'
+      : q.kind === 'error'
+        ? q.detail
+        : 'Reading the run summary'
+  return (
+    <button
+      type="button"
+      data-testid="inspect-autopsy-btn"
+      className={cn(runBtn(), 'flex-none')}
+      disabled={!primary}
+      title={title}
+      onClick={() =>
+        primary && nav.select({ kind: 'session', id: primary.workerId }, { push: true })
+      }
+    >
+      <Icon name="search" />
+      Autopsy
+    </button>
   )
 }
 

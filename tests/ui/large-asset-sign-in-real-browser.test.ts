@@ -126,21 +126,25 @@ async function signIn(path: string, timeoutMs: number) {
     secret: PASSWORD,
     canaryMarkers: [],
   } as unknown as ResolvedPersona
-  return await runSignInPair(manager.deps(), {
-    kind: 'credential',
-    persona,
-    config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}${path}` },
-    email: EMAIL,
-    password: PASSWORD,
-    targetOrigin: origin,
-    plaintext: 'local_lab',
-    signIn: NO_VENDOR,
-    afterSignIn: CLOSE_AFTER_SIGN_IN,
-    signal: undefined,
-    tenantId: null,
-    persist: false,
-    peerCredentials: () => new Set(),
-  })
+  return await runSignInPair(
+    manager.deps(),
+    {
+      kind: 'credential',
+      persona,
+      config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}${path}` },
+      email: EMAIL,
+      password: PASSWORD,
+      targetOrigin: origin,
+      plaintext: 'local_lab',
+      signIn: NO_VENDOR,
+      afterSignIn: CLOSE_AFTER_SIGN_IN,
+      signal: undefined,
+      tenantId: null,
+      persist: false,
+      peerCredentials: () => new Set(),
+    },
+    { kind: 'no_run' },
+  )
 }
 
 test('the sign-in browser signs in on a page whose script is larger than what Kovo records', async () => {

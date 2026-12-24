@@ -91,6 +91,7 @@ const entry = (
     pathAndQuery: OBJ,
     body,
     actor: { handle: 'mallory', role: 'member', tenant: 'org_a' },
+    requestHeaders: {},
     ...s,
   },
 })

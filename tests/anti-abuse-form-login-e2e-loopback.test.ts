@@ -320,7 +320,7 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
 
     // Raw `Cookie` custody: exactly the host readback brackets' fact planes (pre- and post-burst) carry a session cookie.
     const factCookies = factLog.orderedExchanges().flatMap(f =>
-      Object.entries(f.requestHeaders)
+      Object.entries(f.requestHeaders!)
         .filter(([k]) => k.toLowerCase() === 'cookie')
         .map(([, v]) => ({ path: f.pathAndQuery, v })),
     )

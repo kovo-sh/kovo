@@ -37,6 +37,7 @@ const ex = (over: Partial<Ex> & Pick<Ex, 'exchangeId' | 'seq' | 'method' | 'path
   status: 200,
   actorPersona: null,
   actorTenant: null,
+  requestHeaders: {}, // an observed (empty) header plane: an unrecorded one never binds a readback
   ...over,
 })
 const owner = (

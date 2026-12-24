@@ -1,0 +1,4 @@
+{
+  "id": "r305-arm-id-w1-r2-same-read-repeat-accept-fp",
+  "signature": "tenancy_canary/same_tenant_not_cross_tenant"
+}

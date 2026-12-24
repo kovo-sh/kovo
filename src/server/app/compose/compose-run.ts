@@ -7,6 +7,7 @@
  * (owned by the run's `WireTemplateCatalog`), a child `RunScope` of the run's native scope, and a fresh `SeamTrace`. Both `agentic` and `--no-llm` sessions (`orchestration/run-session.ts`) run over it; every
  * default (`?? new X()`) is resolved HERE, once, never at a call site.
  */
+import { disposeRunFactorSteps } from '../../boundary/auth/factor-custody.ts'
 import type { PersonaAuthManager } from '../../boundary/auth/persona-auth.ts'
 import type { ScopedBrowser } from '../../boundary/browser/scoped-browser.ts'
 import type { RequestBroker } from '../../boundary/transport/broker.ts'
@@ -44,6 +45,7 @@ import { createFindingSink, type FindingSink } from '../../verify/finding-sink.t
 
 // A run's vault disposable pool slots outlive each prove host core (retests) and clear only with the run scope.
 registerRunDisposer('coding-prove:vault-disposable-pool', disposeRunVaultPoolSlots)
+registerRunDisposer('factor-custody:spent-steps', disposeRunFactorSteps)
 
 const LAB_RUNNER_FORKS: RunForkSource = Object.freeze({ kind: 'lab_runner' })
 

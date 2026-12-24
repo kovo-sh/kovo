@@ -71,7 +71,7 @@ function signedEntry(
         auth: persona ? 'bearer' : 'unknown',
         sameSite: null,
       },
-      ...(opts.requestHeaders ? { requestHeaders: opts.requestHeaders } : {}),
+      requestHeaders: opts.requestHeaders ?? {},
       json,
       body: JSON.stringify(json),
     },

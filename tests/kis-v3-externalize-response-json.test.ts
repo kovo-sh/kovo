@@ -11,6 +11,7 @@ import type { KisExchangeBlob } from '../src/server/store.ts'
 import {
   inlineKernelInputSnapshot,
   type KernelInputSnapshotV1,
+  KIS_ARM_IDENTITY_SCHEMA_VERSION,
   KIS_RECORD_CODEC,
   type KisStoreLike,
   readKernelInputSnapshot,
@@ -46,6 +47,8 @@ function responseJson(grant: number, rows: number): unknown {
 function priorRunGrantsCapsule(grants: number, rows: number): KernelInputSnapshotV1 {
   return {
     schemaVersion: 1,
+    // A post-W1 capture: every fact records its arm identity (none minted here: `fact_log_unbound`).
+    armIdentitySchemaVersion: KIS_ARM_IDENTITY_SCHEMA_VERSION,
     oracle: 'flow_canary',
     opId: 'op-0',
     outcome: 'rejected',
@@ -60,6 +63,7 @@ function priorRunGrantsCapsule(grants: number, rows: number): KernelInputSnapsho
       status: 200,
       responseJson: responseJson(i, rows),
       headers: new Map([['content-type', 'application/json']]),
+      armIdentity: { kind: 'unattested', reason: 'fact_log_unbound' },
     })),
     personas: [],
     claims: { probe: 'ex-0' },

@@ -52,6 +52,7 @@ import {
 import type { KisExchangeResolver } from '../../../src/server/verify/replay/kis-v3-store-codec.ts'
 import { liveKisSink } from '../../../src/server/verify/replay/live-kis-sink.ts'
 import { provePersonasOfGrant } from '../../../src/server/verify/replay/replay-prove-retest.ts'
+import { carriesInterimArm } from '../kis-interim-arm-identity.ts'
 import { proveHostTestPorts } from '../prove-host-test-ports.ts'
 import { isStructuralRejection } from '../quirk-kit/clean-stressors.ts'
 import { SCRIPT_FAILURE_CODES, scriptedProveEngine } from '../quirk-kit/matrix-runner.ts'
@@ -110,6 +111,14 @@ export function assertKisRoundTrip(
     const replay = evaluateSnapshot(sanitizeKernelInputSnapshot(kis))
     if (replay === null) throw new Error(`KIS ${row.oracle}: no offline replay`)
     const live = row.outcome === 'confirmed'
+    // Part A interim: an identity-less live arm replays `fact_log_unbound`, so a live confirmation may replay rejected,
+    // and a clean-twin live rejection may shift its code to `readback_operation_mismatch` (both still rejected).
+    if (
+      !replay.confirmed &&
+      carriesInterimArm(kis) &&
+      (live || replay.rejectedBy !== row.reasonCode)
+    )
+      continue
     if (replay.confirmed !== live || (!live && replay.rejectedBy !== row.reasonCode))
       throw new Error(
         `KIS ${row.oracle}: replay ${replay.confirmed ? 'confirmed' : replay.rejectedBy} != live ` +

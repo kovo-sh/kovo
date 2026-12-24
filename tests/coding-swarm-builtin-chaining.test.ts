@@ -13,6 +13,7 @@ import {
   runKovoBoardCommand,
 } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
+import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import {
@@ -226,19 +227,29 @@ describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
     const description = CODING_SWARM_TOOLS.find(t => t.function.name === 'bash')!.function
       .description
     assert.equal(description.split('\n').filter(line => line === `  ${KOVO_BOARD_USAGE}`).length, 1)
-    const r = runKovoBoardCommand(new SwarmBoard(() => undefined), 'w1', ['list'], undefined)
+    const r = runKovoBoardCommand(
+      new SwarmBoard(() => undefined),
+      'w1',
+      ['list'],
+      undefined,
+      new SourceRouteSink(),
+    )
     assert.deepEqual(r, { exitCode: 2, text: `usage: ${KOVO_BOARD_USAGE}` })
   })
 
   it('names exactly the verbs the board command accepts, note included', () => {
     const verbs = [...KOVO_BOARD_USAGE.matchAll(/kovo-board (\w+)/g)].map(m => m[1])
-    assert.deepEqual(verbs, ['note', 'fact', 'lead'])
+    assert.deepEqual(verbs, ['note', 'fact', 'lead', 'route'])
     const { board } = factBoundBoard()
     for (const argv of [
       ['note', 'a'],
       ['fact', 'b'],
       ['lead', 'orders', 'c'],
     ])
-      assert.equal(runKovoBoardCommand(board, 'w1', argv, undefined).exitCode, 0, argv.join(' '))
+      assert.equal(
+        runKovoBoardCommand(board, 'w1', argv, undefined, new SourceRouteSink()).exitCode,
+        0,
+        argv.join(' '),
+      )
   })
 })

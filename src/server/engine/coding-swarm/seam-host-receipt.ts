@@ -300,6 +300,8 @@ function provesCredentialFree(fact: Readonly<HostExchangeFact>): boolean {
     fact.actorTenant === null &&
     fact.ambientAuth === 'unknown' &&
     fact.requestPlaneVaultScrubbed !== true &&
+    // systemic-7f3a7c1298: an unrecorded request header plane never proves a credential-free hop.
+    fact.requestHeaders !== null &&
     !Object.keys(fact.requestHeaders).some(name => CREDENTIAL_HEADERS.has(name.toLowerCase()))
   )
 }

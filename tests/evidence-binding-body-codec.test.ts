@@ -27,6 +27,8 @@ import {
   settleOobCustodyCausal,
   type OobCausalHostRound,
 } from '../src/server/verify/coding-prove/prove-causal-oob-producer.ts'
+import { brokerArmIdentityOf } from './helpers/broker-arm-identity.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ONE = { kind: 'one_value' } as const
 const NONE = { kind: 'none' } as const
@@ -49,6 +51,7 @@ const planes = (contentType: string, body: string): SealedRequestPlanes => ({
     attestedAuthHeaders: [],
   },
   body,
+  armIdentity: PRE_W1_ARM_IDENTITY,
 })
 
 describe('sameTargetExceptValue: the body plane reads through its declared codec (@kernel)', () => {
@@ -177,6 +180,7 @@ function oobRound(
       rawResponseBody: r.id === DIRECT_ID ? '{"error":"forbidden"}' : '{"ok":true}',
       startedAt: r.at,
       durationMs: 10,
+      armIdentity: brokerArmIdentityOf('m'),
     })
   const facts = log.orderedExchanges()
   return {

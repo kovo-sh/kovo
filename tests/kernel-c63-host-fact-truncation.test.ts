@@ -330,9 +330,14 @@ test('C63-W0F R3-05 FP: an unsigned duplicate entry never strips x-kovo-truncate
       ...e,
       hostSignature: signHostRecord(e, REVIEW_KEY),
     }))
-    // Unsigned duplicate with the same core fields (so assertSameExchangeContent passes) but clean headers prepended.
+    // Unsigned duplicate with the same core fields but clean headers prepended: the rebuild refuses the id outright.
     const unsignedCleanFin = econChain({ 'content-type': 'application/json' }).at(-1)!
-    const log = HostFactLog.fromTranscript({ entries: [unsignedCleanFin, ...signedEntries] })
+    assert.throws(
+      () => HostFactLog.fromTranscript({ entries: [unsignedCleanFin, ...signedEntries] }),
+      /duplicate exchange id q_fin/,
+      label,
+    )
+    const log = HostFactLog.fromTranscript({ entries: signedEntries }, { signingKey: REVIEW_KEY })
     const sealed = sealHostFactEvidence(log, REVIEW_KEY)
     const ref = refOf(sealed.view, 'q_fin')
     assert.deepEqual(sealed.view.envelope(ref), { kind: 'truncated', cause: expectedCause }, label)

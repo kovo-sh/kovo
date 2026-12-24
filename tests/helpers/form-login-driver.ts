@@ -41,19 +41,23 @@ export async function signInAt(
     ...{ resolveHost: async () => ['127.0.0.1'], timeoutMs },
     ...(launchBrowser ? { launchBrowser } : {}),
   })
-  return await runSignInPair(manager.deps(), {
-    ...{ kind: 'credential', persona, email: ACCOUNT.email, password: ACCOUNT.password },
-    config: {
-      ...{ adapter: 'browser_session', email: ACCOUNT.email, loginUrl: `${origin}/login` },
-      ...(verifyPath ? { verifyPath } : {}),
+  return await runSignInPair(
+    manager.deps(),
+    {
+      ...{ kind: 'credential', persona, email: ACCOUNT.email, password: ACCOUNT.password },
+      config: {
+        ...{ adapter: 'browser_session', email: ACCOUNT.email, loginUrl: `${origin}/login` },
+        ...(verifyPath ? { verifyPath } : {}),
+      },
+      ...{ targetOrigin: origin, plaintext: 'local_lab', afterSignIn: CLOSE_AFTER_SIGN_IN },
+      signIn: {
+        ...{ idpOrigins: [], assetOrigins: [], vendorRoutes },
+        emailCode: { kind: 'vendor_test_code', code: '424242' },
+      },
+      ...{ tenantId: null, persist: false, peerCredentials: () => new Set<string>() },
     },
-    ...{ targetOrigin: origin, plaintext: 'local_lab', afterSignIn: CLOSE_AFTER_SIGN_IN },
-    signIn: {
-      ...{ idpOrigins: [], assetOrigins: [], vendorRoutes },
-      emailCode: { kind: 'vendor_test_code', code: '424242' },
-    },
-    ...{ tenantId: null, persist: false, peerCredentials: () => new Set<string>() },
-  }).then(
+    { kind: 'no_run' },
+  ).then(
     result => result.session ?? new Error('no session'),
     (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
   )

@@ -26,6 +26,7 @@ import type { RuntimeSourceLead } from '../src/server/core/ports/kovo-scan-runti
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
+import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type {
   MinimalSwarmRuntime,
@@ -257,6 +258,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       workerId: 'w1',
       area: 'src/views',
       role: { kind: 'child', brief: 'read templates' },
+      ledger: { sourceRoutes: new SourceRouteSink() },
     })
     const leadText =
       'settings view renders <form action="/settings"> with no CSRF field & <a href="/x">'
@@ -363,6 +365,7 @@ describe('source-lead inert encoding keeps heuristic credential redaction custod
       workerId: 'w1',
       area: 'src/views',
       role: { kind: 'child', brief: 'read config' },
+      ledger: { sourceRoutes: new SourceRouteSink() },
     })
     const json = 'fixturejsonvalueQ1'
     const dq = 'fixturedqvalueQ2'

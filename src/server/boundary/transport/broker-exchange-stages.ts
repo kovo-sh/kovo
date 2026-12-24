@@ -7,7 +7,6 @@
  */
 import { randomUUID } from 'node:crypto'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
-import { headerCI } from '../../core/http/header-read.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
 import {
   attestVaultCookieSameSite,
@@ -15,6 +14,7 @@ import {
 } from './broker-vault-cookie-samesite.ts'
 import { buildPersonaHeader } from '../custody/vault.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
+import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { classifyTargetClass } from '../../target-load-policy.ts'
 import { classifyBrokerSession } from './broker-session-liveness.ts'
 import {
@@ -49,8 +49,7 @@ import {
   responseBodyCaptureProjection,
 } from './broker-response-custody.ts'
 import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
-import { projectWireAuthCustody, vaultCredentialValuesOf } from './wire-auth-atoms.ts'
-import { isRoundEphemeralJarSessionKey } from './broker-jar-csrf-preflight.ts'
+import { type HopWireAuthInput, projectHopWireAuth } from './broker-arm-identity.ts'
 import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
 import { rawRequestCookieCustodyOf } from './broker-exact-wire-view.ts'
 import { projectBrokerSseCapture } from './broker-sse-projection.ts'
@@ -535,6 +534,22 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     s.rawBody = capturedBodyText(readCompleteBrokerBody(s.response))
   }
 
+  /** COUNCIL-ARM-IDENTITY W1 (E1): the current hop's wire-auth / arm identity input (its own sent bytes). */
+  protected hopWireAuthInput(
+    s: ExchangeHopState,
+    req: BrokerHttpRequest,
+    grant: Grant,
+    secrets: readonly NamedSecret[],
+  ): HopWireAuthInput {
+    const personaHandle = s.personaHandle
+    return {
+      ...{ s, req, secrets, rawResponseHeaders: s.response.headers },
+      nowMs: this.now(),
+      tenant: personaHandle ? (grant.personas?.get(personaHandle)?.tenantRef ?? null) : null,
+      headerProfile: this.transportConfig.headerProfile,
+    }
+  }
+
   /**
    * Project the redacted `BrokerExchangeResult`. Structural evidence must be captured from the
    * pre-redaction bytes: redaction is correct for logs/LLMs but erases what a disclosure verifier
@@ -552,6 +567,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       csrfCarriers: CsrfWireCarriers
       /** ABN R6: the final hop's CSRF wire binding, stamped before `scrubOutboundRequestPlane` redacts it. */
       csrfWireBinding: WireCsrfBinding | null
+      /** COUNCIL-ARM-IDENTITY W1: each earlier followed hop's own arm identity (`mintRedirectHopArmIdentity`). */
+      redirectHopArmIdentities: readonly Readonly<HostArmIdentity>[]
     },
   ): BrokerExchangeResult {
     const { response, rawBody, url, personaHandle, outboundHeaders, obs } = s
@@ -629,27 +646,14 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       rawResponseHeaders: response.headers,
       rawBody,
     })
-    const wireAuth = projectWireAuthCustody(this.wireAuthCustody, store, runKey, {
-      outboundHeaders,
-      attestedHeaderNames: s.wireCredentialProvenance.vaultHeaderNames,
-      url,
-      secrets: effectiveSecrets,
-      rawResponseHeaders: response.headers,
-      nowMs: this.now(),
-      vault: vaultCredentialValuesOf({
-        ...{ includePersona: s.includePersona, personaHandle },
-        personaHeaderValue: name => headerCI(s.personaHeaders, name),
-        ...{ vaultCookies: s.vaultCookies, provenance: s.wireCredentialProvenance },
-      }),
-      // DJ-7 S2: a host-minted round control / closure jar stamps guest cookies by provenance (never by name).
-      jar:
-        req.session !== undefined && isRoundEphemeralJarSessionKey(req.session)
-          ? { kind: 'round_ephemeral', session: req.session }
-          : { kind: 'other' },
-      callerAuthHeaderNames: s.wireCredentialProvenance.callerAuthHeaderNames,
-      authMutated: s.wireCredentialProvenance.authMutated,
-      hostCookieSlotSwapped: req.hostCookieSlotSwap !== undefined,
-    })
+    // COUNCIL-ARM-IDENTITY W1 (E1): the pre-redaction wire-auth atoms + the arm identity minted from them.
+    const { wireAuth, armIdentity } = projectHopWireAuth(
+      this.wireAuthCustody,
+      store,
+      runKey,
+      this.hopWireAuthInput(s, req, grant, effectiveSecrets),
+      hops.redirectHopArmIdentities,
+    )
     // C100 M2 (E1): every projected exchange lands on the run's ONE HMAC-sealed wire-event axis (secret-free payload).
     const principalCredentialFingerprint = computeCredentialFingerprint(
       outboundHeaders,
@@ -727,6 +731,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       ...projectBrokerSseCapture(store, runKey, response.sseCapture, effectiveSecrets, sseOpen),
       ...wire,
       wireAuth,
+      armIdentity,
     }
     // DJ-RCP S2: a persona exchange the broker could not attest names its gap on the run log (truncation telemetry).
     const lineage = result.jarLineage

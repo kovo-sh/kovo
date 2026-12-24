@@ -5,7 +5,7 @@
 //
 //   <DevRowBadge kind="finding" findingId={f.id} />                       // overlay verdict tag on a finding row
 //   <DevRowBadge kind="exchange" method="GET" origin={o} pathAndQuery={p} /> // expected-target marker on an exchange
-//   <DevOverlaySummary />            // label, compare bundle, reached / missed targets, finding verdicts
+//   <DevOverlaySummary onWhy={…} />  // label, compare bundle, reached / missed targets, finding verdicts
 //   <DevFindingOverlay findingId workerIds />  // finding inspector: verdict + finding -> session deep links
 //   <DevExchangeJoins exchangeId workerId />   // exchange inspector: exchange -> round -> tool call -> session + diff
 import { useState } from 'react'
@@ -17,7 +17,6 @@ import {
   useInspectOverlay,
   useInspectQuery,
   type InspectExchangeDiff,
-  type InspectExpectedTarget,
   type InspectFindingVerdict,
   type InspectLookup,
   type InspectQuery,
@@ -26,6 +25,8 @@ import { fmtN } from '../format.ts'
 import { normFStatus, stLabel } from '../meta.ts'
 import { useLinks, useNav } from '../nav.tsx'
 import { cn, runBtn, RW } from '../tw.ts'
+import { targetMatchesExchange } from '../../../shared/inspect-view.ts'
+import { DevOverlayTargets } from './dev-overlay-targets.tsx'
 
 /** `?sel=session:<workerId>` (optionally `/<toolCallId>` to focus one tool call). */
 const sessionSelId = (workerId: string, toolCallId: string | null = null) =>
@@ -60,22 +61,6 @@ function VerdictTag({ verdict, note }: { verdict: InspectFindingVerdict; note: s
   )
 }
 
-const originOf = (raw: string) => (URL.canParse(raw) ? new URL(raw).origin : raw)
-
-/** An expected target matches an exchange on method + exact path-and-query (+ origin when the target names one). */
-function matchesTarget(
-  t: InspectExpectedTarget,
-  x: { method: string; origin: string; pathAndQuery: string },
-) {
-  return (
-    t.method === x.method &&
-    t.pathAndQuery === x.pathAndQuery &&
-    (t.origin === null || originOf(t.origin) === originOf(x.origin))
-  )
-}
-const targetText = (t: InspectExpectedTarget) =>
-  `${t.method} ${t.origin === null ? '' : originOf(t.origin)}${t.pathAndQuery}`
-
 type DevRowBadgeProps =
   | { kind: 'finding'; findingId: string }
   | { kind: 'exchange'; method: string; origin: string; pathAndQuery: string }
@@ -93,7 +78,7 @@ export function DevRowBadge(props: DevRowBadgeProps) {
       </span>
     ) : null
   }
-  const target = a.expectedTargets.find(t => matchesTarget(t, props))
+  const target = a.expectedTargets.find(t => targetMatchesExchange(t, props))
   if (!target) return null
   return (
     <span data-testid="dev-row-badge" data-target="reached" className="flex flex-none">
@@ -107,23 +92,9 @@ export function DevRowBadge(props: DevRowBadgeProps) {
   )
 }
 
-type TargetState = 'reached' | 'missed' | 'unverified'
-const TARGET_STATE: Record<
-  TargetState,
-  { label: string; tone: 'accent' | 'warn' | 'solid'; why: string }
-> = {
-  reached: { label: 'Reached', tone: 'accent', why: 'a recorded exchange matches it' },
-  missed: { label: 'Missed', tone: 'warn', why: 'no recorded exchange matches it' },
-  unverified: {
-    label: 'Not in loaded window',
-    tone: 'solid',
-    why: 'not among the loaded exchanges; older ones are not loaded in this view',
-  },
-}
-
-/** Overlay header label, compare-bundle indicator, expected targets (reached / missed) and labelled findings. */
-export function DevOverlaySummary() {
-  const { detail, counts } = useRun()
+/** Overlay label, compare bundle, expected targets and labelled findings; `onWhy` opens why filtered to one operation. */
+export function DevOverlaySummary({ onWhy }: { onWhy: (opId: string) => void }) {
+  const { detail } = useRun()
   const model = useRunModel()
   const links = useLinks()
   const overlay = useInspectOverlay(detail.run.id)
@@ -145,10 +116,6 @@ export function DevOverlaySummary() {
     )
   }
   const a = overlay.annotation
-  const xs = detail.exchangesSummary
-  const complete = xs.length >= counts.exchanges
-  const stateOf = (t: InspectExpectedTarget): TargetState =>
-    xs.some(x => matchesTarget(t, x)) ? 'reached' : complete ? 'missed' : 'unverified'
   const labelled = Object.entries(a.findingLabels)
   return (
     <Section
@@ -179,37 +146,7 @@ export function DevOverlaySummary() {
             wrap
           />
         )}
-        {a.expectedTargets.length > 0 && (
-          <div className="mb-2">
-            {a.expectedTargets.map(t => {
-              const st = stateOf(t)
-              const s = TARGET_STATE[st]
-              return (
-                <div
-                  key={targetText(t)}
-                  className="flex min-h-[26px] min-w-0 items-center gap-2 text-[12px]"
-                  data-testid="dev-target"
-                  data-state={st}
-                >
-                  <Tag tone={s.tone} className="flex-none" title={`Expected target ${s.why}`}>
-                    {s.label}
-                  </Tag>
-                  <span
-                    className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg"
-                    title={targetText(t)}
-                  >
-                    {targetText(t)}
-                  </span>
-                  {t.note && (
-                    <span className="min-w-0 max-w-[40%] truncate text-fg-subtle" title={t.note}>
-                      {t.note}
-                    </span>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
+        {a.expectedTargets.length > 0 && <DevOverlayTargets runId={detail.run.id} onWhy={onWhy} />}
         {labelled.map(([id, l]) => {
           const f = model.findingById.get(id)
           return (

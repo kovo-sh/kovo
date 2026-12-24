@@ -100,17 +100,18 @@ function assertNeverCustody(c: never): never {
 const isHostClockStamp = (stamp: number | undefined): boolean =>
   typeof stamp === 'number' && Number.isFinite(stamp) && stamp > 0
 
-const EMPTY_HEADERS: WireHeaderLines = Object.freeze([])
+const OMITTED_RESPONSE_PLANE: Readonly<Record<string, string>> = Object.freeze({})
 
 /**
  * One wire line per recorded header entry, in recorded order: names keep their recorded spelling, so two case-variant
- * entries stay two lines and are never folded last-wins. A non-string value leaves the whole plane unrecorded (`null`).
+ * entries stay two lines and are never folded last-wins. An omitted (`null` / `undefined`) plane or a non-string value
+ * leaves the whole plane unrecorded (`null`, matching the kernel seal's `headerLines`); only a recorded `{}` is an
+ * observed empty plane (`[]`), so two arms with no recorded headers never bind on an absent header.
  */
 const wireHeaderLines = (
   headers: Readonly<Record<string, unknown>> | null | undefined,
 ): WireHeaderLines | null => {
-  if (headers === null || headers === undefined) return EMPTY_HEADERS
-  if (typeof headers !== 'object') return null
+  if (headers === null || headers === undefined || typeof headers !== 'object') return null
   const lines: (readonly [string, string])[] = []
   for (const [name, value] of Object.entries(headers)) {
     const values: readonly unknown[] = Array.isArray(value) ? value : [value]
@@ -177,8 +178,12 @@ export function sealHostFactEvidence(
     const requestHeaders = wireHeaderLines(
       source !== null ? source.step.requestHeaders : fact.requestHeaders,
     )
+    // systemic-26b15aeae5 is scoped to the request plane: an omitted response plane still seals as the producer's
+    // pre-fix projection of an observed empty map (a cut entry always carries the broker cut mark), so body credit and
+    // framing are unchanged. Sealing it unrecorded too is a follow-up that migrates json-only transcript fixtures.
     const responseHeaders = wireHeaderLines(
-      source !== null ? source.step.responseHeaders : fact.responseHeaders,
+      (source !== null ? source.step.responseHeaders : fact.responseHeaders) ??
+        OMITTED_RESPONSE_PLANE,
     )
     const target =
       source !== null ? (source.step.pathAndQuery ?? source.step.route ?? '/') : fact.pathAndQuery

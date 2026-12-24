@@ -56,7 +56,7 @@ import { writeRouteCoverage } from './root-finish-telemetry.ts'
 import { RoundProjections } from './round-projections.ts'
 import { RunRoundLedger, type LedgeredSwarmRuntime } from './run-round-ledger.ts'
 import { SwarmRouteLedger } from './swarm-route-ledger.ts'
-import { mountSpecProbePortOf } from './served-openapi-ops.ts'
+import { mountSpecProbePortOf, phase0ServedSpecOn } from './served-openapi-ops.ts'
 import { bootMountEvidenceOf } from './boot-mount-evidence.ts'
 import { postWireFactLead } from './source-leads.ts'
 import {
@@ -407,12 +407,16 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     wireIndexFile = sharedWireIndexFile(scratch.shared)
     ctx.factMirror.bindPlane(scratch.shared)
     ctx.receiptCapsules.bindPlane(scratch.shared)
+    const repoRoot = srt.repo?.rootDir ?? null
+    ctx.ledger.sourceRoutes.bind({ repoRoot, plane: scratch.shared, routeLedger })
     orchestrator.bindSharedPlane(scratch.shared) // `finish_scan` spills `/kovo-shared/finish-facts.json`
     spillFinalCoverage = () => orchestrator.spillRouteCoverage()
     if (ctx.seedRun !== null) {
       seed = launchDepthZeroSeed(ctx.seedRun, rounds.runtimeFor(FLOOR_ID), scratch)
     }
-    routeLedger.seedDeclaredRoutes(planeOpenapiRoutesOf(scratch.shared.hostDir)) // raw coverage only
+    const seededSpecRows = planeOpenapiRoutesOf(scratch.shared.hostDir)
+    routeLedger.seedDeclaredRoutes(seededSpecRows) // raw coverage only
+    if (!phase0ServedSpecOn(seededSpecRows, cfg.target)) routeLedger.openRootSpecProbe()
     // Turn 0 sees context-mounted served specs: probe the floor's + Phase-0 vault's live mount prefixes and the target
     // pathname before the brief renders (the run's stop signal cancels the walk; `route-coverage.json` then carries
     // `untouchedDirs` and served-spec ops from turn 0).
@@ -566,7 +570,8 @@ async function runCodingSwarmCoordinator(
   const ledger = createSwarmRunLedger()
   // C98 M1a + Flash W1: every hop and explore round of the run lands in ONE route ledger / anomaly index; each bound,
   // unretired anomaly is posted once as a host `wire_fact` lead the Root reads on its board.
-  const wireLeads = { rt: srt, board, workerId: HOST_ID, area: ROOT_AREA }
+  const sources = ledger.sourceRoutes
+  const wireLeads = { rt: srt, board, workerId: HOST_ID, area: ROOT_AREA, sources }
   const routeLedger = new SwarmRouteLedger({
     target: cfg.target,
     counter,
@@ -709,6 +714,7 @@ async function runCodingSwarmCoordinator(
       collapse.dispose()
       factMirror.dispose()
       receiptCapsules.dispose()
+      sources.dispose()
       board.dispose()
     }
   }

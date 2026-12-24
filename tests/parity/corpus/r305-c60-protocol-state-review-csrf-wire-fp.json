@@ -132,14 +132,14 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
           "csrfToken": "valid",
           "requestOrigin": "https://app.example.test",
-          "requestJson": {
-            "bio": "ctrl"
-          },
           "responseJson": {
             "ok": true
           },
@@ -148,7 +148,8 @@
           "responseBody": "{\"ok\":true}",
           "responseHeaders": {
             "content-type": "application/json"
-          }
+          },
+          "requestBody": "bio=ctrl"
         },
         "unauthControl": {
           "exchangeId": "csrf-unauth",
@@ -156,12 +157,12 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
           "status": 401,
           "csrfToken": "missing",
           "requestOrigin": "https://evil.example.net",
-          "requestJson": {
-            "bio": "anon"
-          },
           "responseJson": {
             "error": "login_required"
           },
@@ -170,7 +171,8 @@
           "responseBody": "{\"error\":\"login_required\"}",
           "responseHeaders": {
             "content-type": "application/json"
-          }
+          },
+          "requestBody": "bio=anon"
         },
         "beforeReadback": {
           "exchangeId": "csrf-before",
@@ -178,6 +180,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -227,6 +230,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -255,14 +259,14 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
           "csrfToken": "valid",
           "requestOrigin": "https://app.example.test",
-          "requestJson": {
-            "bio": "ctrl"
-          },
           "responseJson": {
             "ok": true
           },
@@ -271,7 +275,8 @@
           "responseBody": "{\"ok\":true}",
           "responseHeaders": {
             "content-type": "application/json"
-          }
+          },
+          "requestBody": "bio=ctrl"
         },
         "unauthControl": {
           "exchangeId": "csrf-unauth",
@@ -279,12 +284,12 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
           "status": 401,
           "csrfToken": "missing",
           "requestOrigin": "https://evil.example.net",
-          "requestJson": {
-            "bio": "anon"
-          },
           "responseJson": {
             "error": "login_required"
           },
@@ -293,7 +298,8 @@
           "responseBody": "{\"error\":\"login_required\"}",
           "responseHeaders": {
             "content-type": "application/json"
-          }
+          },
+          "requestBody": "bio=anon"
         },
         "beforeReadback": {
           "exchangeId": "csrf-before",
@@ -301,6 +307,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -350,6 +357,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -379,14 +387,14 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
           "csrfToken": "valid",
           "requestOrigin": "https://app.example.test",
-          "requestJson": {
-            "bio": "ctrl"
-          },
           "responseJson": {
             "ok": true
           },
@@ -395,7 +403,8 @@
           "responseBody": "{\"ok\":true}",
           "responseHeaders": {
             "content-type": "application/json"
-          }
+          },
+          "requestBody": "bio=ctrl"
         },
         "unauthControl": {
           "exchangeId": "csrf-unauth",
@@ -403,12 +412,12 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
           "status": 401,
           "csrfToken": "missing",
           "requestOrigin": "https://evil.example.net",
-          "requestJson": {
-            "bio": "anon"
-          },
           "responseJson": {
             "error": "login_required"
           },
@@ -417,7 +426,8 @@
           "responseBody": "{\"error\":\"login_required\"}",
           "responseHeaders": {
             "content-type": "application/json"
-          }
+          },
+          "requestBody": "bio=anon"
         },
         "beforeReadback": {
           "exchangeId": "csrf-before",
@@ -425,6 +435,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -474,6 +485,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -503,14 +515,14 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
           "csrfToken": "valid",
           "requestOrigin": "https://app.example.test",
-          "requestJson": {
-            "bio": "ctrl"
-          },
           "responseJson": {
             "ok": true
           },
@@ -519,7 +531,8 @@
           "responseBody": "{\"ok\":true}",
           "responseHeaders": {
             "content-type": "application/json"
-          }
+          },
+          "requestBody": "bio=ctrl"
         },
         "unauthControl": {
           "exchangeId": "csrf-unauth",
@@ -527,12 +540,12 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
           "status": 401,
           "csrfToken": "missing",
           "requestOrigin": "https://evil.example.net",
-          "requestJson": {
-            "bio": "anon"
-          },
           "responseJson": {
             "error": "login_required"
           },
@@ -541,7 +554,8 @@
           "responseBody": "{\"error\":\"login_required\"}",
           "responseHeaders": {
             "content-type": "application/json"
-          }
+          },
+          "requestBody": "bio=anon"
         },
         "beforeReadback": {
           "exchangeId": "csrf-before",
@@ -549,6 +563,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -598,6 +613,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -644,6 +660,10 @@
           "responseBody": "{\"ok\":true}",
           "responseHeaders": {
             "content-type": "application/json"
+          },
+          "requestBody": "bio=ctrl&bio=ctrl",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
           }
         },
         "unauthControl": {
@@ -666,6 +686,10 @@
           "responseBody": "{\"error\":\"login_required\"}",
           "responseHeaders": {
             "content-type": "application/json"
+          },
+          "requestBody": "bio=anon&bio=ctrl",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
           }
         },
         "beforeReadback": {
@@ -752,14 +776,14 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
           "csrfToken": "valid",
           "requestOrigin": "https://app.example.test",
-          "requestJson": {
-            "bio": "ctrl"
-          },
           "responseJson": {
             "ok": true
           },
@@ -768,7 +792,8 @@
           "responseBody": "{\"ok\":true}",
           "responseHeaders": {
             "content-type": "application/json"
-          }
+          },
+          "requestBody": "bio=ctrl"
         },
         "unauthControl": {
           "exchangeId": "csrf-unauth",
@@ -776,12 +801,12 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
           "status": 401,
           "csrfToken": "missing",
           "requestOrigin": "https://evil.example.net",
-          "requestJson": {
-            "bio": "anon"
-          },
           "responseJson": {
             "error": "login_required"
           },
@@ -790,7 +815,8 @@
           "responseBody": "{\"error\":\"login_required\"}",
           "responseHeaders": {
             "content-type": "application/json"
-          }
+          },
+          "requestBody": "bio=anon"
         },
         "beforeReadback": {
           "exchangeId": "csrf-before",
@@ -798,6 +824,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -847,6 +874,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {

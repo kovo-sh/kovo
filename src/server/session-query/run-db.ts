@@ -1,6 +1,6 @@
 /**
  * Read-only reader of a run's `kovo.sqlite` (runs / assignments / events / findings / broker_exchanges /
- * kernel_input_snapshots) plus the worker scratch sidecar files the joins cite.
+ * kernel_input_snapshots / verification_leads) plus the worker scratch sidecar files the joins cite.
  *
  * Zero migrations and zero writes: the DB is opened through {@link openReadOnlySqlite}. A table a legacy DB predates
  * reads as empty (counted from `sqlite_master`, never guessed); an absent sidecar file reads as `absent`, never throws.
@@ -8,7 +8,10 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { originOf, routeTemplateCovers, targetMatchesExchange } from '../../shared/inspect-view.ts'
 import { safeJsonParse } from '../core/ports/store-primitives.ts'
+import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
+import { normalizeRouteTemplate } from '../core/url/route-template.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -17,8 +20,10 @@ import { sqliteKisExchangeResolvers } from '../verify/replay/kis-v3-store-codec.
 import { openReadOnlySqlite } from '../storage/sqlite-read-only.ts'
 import type {
   ExchangeRecord,
+  ExpectedTarget,
   JsonColumn,
   Lookup,
+  OverlayCoverage,
   RunListing,
   RunSummary,
   RunWorker,
@@ -203,6 +208,100 @@ export function readExchange(
       durationMs: int(r.duration_ms),
       createdAt: int(r.created_at),
     },
+  }
+}
+
+/**
+ * Whether a recorded operation key (`METHOD path`, concrete or templated, optionally `#<protocol op>`) is on `target`'s
+ * method + path. Either side may be the template: a lead stores `/notes/:id`, a snapshot often `/notes/n1`.
+ */
+function operationOnTarget(target: ExpectedTarget, operationKey: string): boolean {
+  const { method, path } = splitLeadOperationKey(operationKey)
+  if (method !== target.method) return false
+  const shape = (p: string): string => normalizeRouteTemplate(p, { collapseConcreteIds: false })
+  const [t, o] = [shape(target.pathAndQuery), shape(path)]
+  return routeTemplateCovers(t, o) || routeTemplateCovers(o, t)
+}
+
+/** Match every overlay target against ALL exchanges, leads and rejected snapshots of the run. */
+export function readOverlayCoverage(
+  db: DatabaseSync,
+  runId: string,
+  targets: readonly ExpectedTarget[],
+): OverlayCoverage {
+  if (db.prepare('SELECT 1 FROM runs WHERE id = ?').get(runId) === undefined)
+    return { kind: 'not_found', id: runId }
+  const found = targets.map(target => ({
+    target,
+    hits: 0,
+    statuses: new Set<number>(),
+    personas: new Set<string | null>(),
+    samples: new Map<string, string>(),
+    leadIds: [] as string[],
+    operations: [] as { opId: string; count: number }[],
+  }))
+  const exchanges = db
+    .prepare(`SELECT id, method, origin, path_and_query, persona_handle, status FROM broker_exchanges
+    WHERE run_id = ? ORDER BY created_at, id`)
+    .iterate(runId) as Iterable<Row>
+  for (const r of exchanges) {
+    const exchange = {
+      method: text(r.method),
+      origin: text(r.origin),
+      pathAndQuery: text(r.path_and_query),
+    }
+    for (const f of found) {
+      if (!targetMatchesExchange(f.target, exchange)) continue
+      const [status, persona] = [int(r.status), nullableText(r.persona_handle)]
+      const variant = JSON.stringify([status, persona])
+      f.hits++
+      f.statuses.add(status)
+      f.personas.add(persona)
+      if (!f.samples.has(variant)) f.samples.set(variant, text(r.id))
+    }
+  }
+  if (hasTable(db, 'verification_leads')) {
+    const leads = db
+      .prepare(
+        'SELECT id, origin, operation_key FROM verification_leads WHERE run_id = ? ORDER BY created_at, id',
+      )
+      .all(runId) as Row[]
+    for (const l of leads)
+      for (const f of found) {
+        const { origin } = f.target
+        if (origin !== null && originOf(origin) !== originOf(text(l.origin))) continue
+        if (operationOnTarget(f.target, text(l.operation_key))) f.leadIds.push(text(l.id))
+      }
+  }
+  let unattributedRejects = 0
+  if (hasTable(db, 'kernel_input_snapshots')) {
+    const rejected = db
+      .prepare(`SELECT op_id, COUNT(*) AS n FROM kernel_input_snapshots
+      WHERE run_id = ? AND outcome = 'rejected' GROUP BY op_id ORDER BY n DESC, op_id`)
+      .all(runId) as Row[]
+    for (const r of rejected) {
+      const [opId, count] = [text(r.op_id), int(r.n)]
+      if (splitLeadOperationKey(opId).method === '') unattributedRejects += count
+      else
+        for (const f of found)
+          if (operationOnTarget(f.target, opId)) f.operations.push({ opId, count })
+    }
+  }
+  return {
+    kind: 'coverage',
+    targets: found.map(f => ({
+      target: f.target,
+      hits: f.hits,
+      statuses: [...f.statuses].sort((a, b) => a - b),
+      personas: [...f.personas],
+      sampleExchangeIds: [...f.samples.values()],
+      leadIds: f.leadIds,
+      rejects: {
+        count: f.operations.reduce((n, op) => n + op.count, 0),
+        operations: f.operations,
+      },
+    })),
+    unattributedRejects,
   }
 }
 

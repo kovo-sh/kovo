@@ -172,14 +172,18 @@ describe('identity_rebind arm (@kernel)', () => {
     const can = q.afterStateReadback.responseJson.account.email as string
     q.factorlessProbe.requestJson = {}
     q.factorlessProbe.pathAndQuery = `${q.factorlessProbe.pathAndQuery}?email=${encodeURIComponent(can)}`
-    for (const c of [q.wrongFactorControl, q.unauthControl])
+    // c60-8c7ee98750: denied controls carry the probe's body verbatim (the wrong-factor control adds only its factor).
+    for (const c of [q.wrongFactorControl, q.unauthControl]) {
       c.pathAndQuery = q.factorlessProbe.pathAndQuery
+      delete c.requestJson.email
+    }
     assert.equal(rejected(q), null)
   })
 
   it('rejects a numeric value, an unchanged value and a value already in the before readback', () => {
     const num = twinOf('identity_rebind')
     num.factorlessProbe.requestJson = { email: 42 }
+    for (const c of [num.wrongFactorControl, num.unauthControl]) c.requestJson.email = 42
     num.afterStateReadback.responseJson = { account: { email: 42, id: 'u-7' } }
     assert.equal(rejected(num), 'step_up_bypass_state_not_persisted')
     const same = twinOf('identity_rebind')

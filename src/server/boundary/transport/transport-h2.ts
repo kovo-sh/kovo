@@ -241,9 +241,10 @@ declare const profiledRequestHeadersBrand: unique symbol
 
 /**
  * An outbound Layer-1 request header section: the caller's headers after header-profile gap fill plus the transport
- * defaults (`user-agent`, `accept`, `accept-encoding`). Minted only by {@link withTransportDefaultHeaders}, so a raw
- * caller bag cannot reach an HTTP/2 or proxied HTTP/1.1 dial as a profiled section. The route may still set fields it
- * computes itself (`host`, `content-length`).
+ * defaults (`user-agent`, `accept-encoding`; never `accept`: the broker records the caller's negotiation plane, so an
+ * absent `Accept` stays absent on the wire, COUNCIL-ARM-IDENTITY W0-NEG c60-54db0bb06b). Minted only by
+ * {@link withTransportDefaultHeaders}, so a raw caller bag cannot reach an HTTP/2 or proxied HTTP/1.1 dial as a profiled
+ * section. The route may still set fields it computes itself (`host`, `content-length`).
  */
 export type ProfiledRequestHeaders = Record<string, string> & {
   readonly [profiledRequestHeadersBrand]: true
@@ -253,7 +254,6 @@ export type ProfiledRequestHeaders = Record<string, string> & {
 export function withTransportDefaultHeaders(profiled: HeaderBag): ProfiledRequestHeaders {
   const headers: Record<string, string> = { ...(profiled ?? {}) }
   if (headers['user-agent'] === undefined) headers['user-agent'] = defaultUserAgent
-  if (headers.accept === undefined) headers.accept = 'text/html, application/json;q=0.9, */*;q=0.1'
   if (headers['accept-encoding'] === undefined) headers['accept-encoding'] = 'gzip, deflate, br'
   return headers as ProfiledRequestHeaders
 }

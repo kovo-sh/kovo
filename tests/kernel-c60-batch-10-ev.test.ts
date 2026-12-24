@@ -100,6 +100,7 @@ const x = (id: string, seq: number | undefined, o: Partial<TenancyCanaryExchange
     status: 200,
     actorPersona: 'principal_a',
     actorTenant: 'org-a',
+    requestHeaders: {}, // an observed (empty) header plane: an unrecorded one never binds a readback
     ...o,
   }) as TenancyCanaryExchange
 const graphOf = (es: readonly TenancyCanaryExchange[]) => {

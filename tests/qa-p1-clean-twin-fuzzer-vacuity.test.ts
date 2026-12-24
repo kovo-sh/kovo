@@ -296,11 +296,21 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
     const skipped = [{ seed: 'tb-seed', evaluator: 'snapshot', rejectedBy: 'r1' }]
     const r = settle({
       ...clean,
-      report: { ...clean.report, skippedBaselines: [{ fixture: 'fz-seed', rejectedBy: 'r2' }] },
+      report: {
+        ...clean.report,
+        skippedBaselines: [
+          { fixture: 'fz-seed', rejectedBy: 'r2', armIdentityInterim: false },
+          { fixture: 'fz-interim', rejectedBy: 'r3', armIdentityInterim: true },
+        ],
+      },
       tierB: { ...tierB, skippedBaselines: skipped },
     })
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.stderr, /tier-b seed tb-seed does not confirm on snapshot \(r1\)/)
-    assert.match(r.stderr, /baseline fz-seed does not confirm \(r2\)/)
+    assert.match(r.stderr, /baseline fz-seed does not confirm \(r2\); skipped\n/)
+    assert.match(
+      r.stderr,
+      /baseline fz-interim does not confirm \(r3\); skipped \(arm-identity interim\)/,
+    )
   })
 })

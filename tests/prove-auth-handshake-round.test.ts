@@ -380,6 +380,7 @@ describe('persona_login generation isolation on one run-scoped host', () => {
           const headers = { cookie: `sid=isolation-session-value-${n}` }
           return { kind: 'mint_unconfirmed', headers, exchange: { kind: 'no_liveness_read' } }
         },
+        stepUpFactorCode: () => null,
         personaLoginOrigins: () => new Set(),
         vaultSecret: () => null,
       },

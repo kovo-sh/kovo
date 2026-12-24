@@ -171,12 +171,15 @@ function requestSlots(fact: Readonly<HostExchangeFact>): [string, string][] {
     for (const [k, v] of new URLSearchParams(fact.pathAndQuery.slice(q + 1)))
       out.push([`query:${k}`, v])
   out.push(['path', pathOnly(fact.pathAndQuery)])
-  for (const [k, v] of Object.entries(fact.requestHeaders))
-    out.push([`header:${k.toLowerCase()}`, v])
+  // systemic-7f3a7c1298: an unrecorded header plane yields no header slots and no declared form body (fewer carriers:
+  // a carrier is evidence, so the round fails closed rather than reading an absent plane as empty).
+  const headers = fact.requestHeaders
+  if (headers !== null)
+    for (const [k, v] of Object.entries(headers)) out.push([`header:${k.toLowerCase()}`, v])
   const body = fact.rawRequestBody ?? ''
   if (!body) return out
   const json = tryParseJson(body)
-  const form = (fact.requestHeaders['content-type'] ?? '').includes('x-www-form-urlencoded')
+  const form = (headers?.['content-type'] ?? '').includes('x-www-form-urlencoded')
   if (json !== null && typeof json === 'object')
     for (const [path, v] of scalarLeaves(json)) out.push([`json:${path.join('.')}`, String(v)])
   else if (form) for (const [k, v] of new URLSearchParams(body)) out.push([`form:${k}`, v])
@@ -359,13 +362,15 @@ function uncarriedProbe(fact: Readonly<HostExchangeFact> | undefined): OobCarrie
   }
 }
 
-/** Every host-recorded request plane of an exchange (line, headers, body) as one text. */
-export const requestText = (f: Readonly<HostExchangeFact>): string =>
-  [
-    `${f.method} ${f.pathAndQuery}`,
-    ...Object.entries(f.requestHeaders).map(([k, v]) => `${k}: ${v}`),
-    f.rawRequestBody ?? '',
-  ].join('\n')
+/** Every host-recorded request plane of an exchange (line, headers, body) as one text; `null`: headers unrecorded. */
+export const requestText = (f: Readonly<HostExchangeFact>): string | null =>
+  f.requestHeaders === null
+    ? null
+    : [
+        `${f.method} ${f.pathAndQuery}`,
+        ...Object.entries(f.requestHeaders).map(([k, v]) => `${k}: ${v}`),
+        f.rawRequestBody ?? '',
+      ].join('\n')
 
 const HEX_SECRET_CHARS = 32
 const isHex = (c: string): boolean => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
@@ -505,13 +510,17 @@ function boundaryOf(
     c.receipts.filter(r => receiptFeeds(r.kind, 'internal')).map(r => receipt(c.token, r)),
   )
   if (!readback && imdsReceipts.length === 0) return undefined
+  // systemic-7f3a7c1298: an arm whose request header plane is unrecorded has no request text to judge (fail closed).
+  const probeRequestText = requestText(live.fact)
+  const controlRequestText = control ? requestText(control.fact) : ''
+  if (probeRequestText === null || controlRequestText === null) return undefined
   return {
     readback,
     imdsReceipts,
     addressClass: collector.addressClass(),
-    probeRequestText: requestText(live.fact),
+    probeRequestText,
     probeResponseBody: probeBody,
-    controlRequestText: control ? requestText(control.fact) : '',
+    controlRequestText,
     controlResponseBody: controlBody,
     probeReadback,
   }
@@ -665,10 +674,13 @@ function brokerCarriers(value: string): string[] {
   return out
 }
 
-const carries = (f: Readonly<HostExchangeFact>, token: string): boolean =>
-  [f.pathAndQuery, ...Object.values(f.requestHeaders), f.rawRequestBody ?? ''].some(v =>
-    v.toLowerCase().includes(token),
-  )
+/** Whether `f`'s request carried `token`; `null` when its header plane is unrecorded (unknowable). */
+const carries = (f: Readonly<HostExchangeFact>, token: string): boolean | null =>
+  f.requestHeaders === null
+    ? null
+    : [f.pathAndQuery, ...Object.values(f.requestHeaders), f.rawRequestBody ?? ''].some(v =>
+        v.toLowerCase().includes(token),
+      )
 
 /**
  * Live host OOB collector custody over the run's canary broker: carriers are broker-minted tokens the broker
@@ -693,8 +705,11 @@ export function hostOobCollectorFromBroker(
       const role = broker.carrierRoleOf(token, runId)
       const check = broker.checkCanary(token, { runId })
       if (role === null || !check.found) return null
-      const sent = sessionExchanges()
-        .filter(f => carries(f, token))
+      const session = sessionExchanges()
+      // An unrecorded request plane may have sent the token at any time: its send window is unattested.
+      if (session.some(f => carries(f, token) === null)) return null
+      const sent = session
+        .filter(f => carries(f, token) === true)
         .map(factStartMs)
         .filter(Number.isSafeInteger)
       if (sent.length === 0) return null
@@ -738,6 +753,7 @@ export function egressArmToken(
   f: Readonly<HostExchangeFact> | undefined,
   tokens: readonly string[],
 ) {
-  const carried = f ? tokens.filter(t => carries(f, t)) : []
+  if (!f || f.requestHeaders === null) return null
+  const carried = tokens.filter(t => carries(f, t) === true)
   return carried.length === 1 ? carried[0]! : null
 }

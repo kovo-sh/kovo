@@ -47,6 +47,7 @@ const entry = (
       json,
       body: JSON.stringify(json),
       actor,
+      requestHeaders: {},
     } as HydratableEntry['step'],
   } as HydratableEntry
 }
@@ -160,6 +161,7 @@ function signedEntry(
       },
       json,
       body: JSON.stringify(json),
+      requestHeaders: {},
     },
   }
   return { ...base, hostSignature: signHostRecord(base, SIGNING_KEY) }

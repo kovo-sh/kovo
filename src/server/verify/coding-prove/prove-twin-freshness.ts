@@ -60,6 +60,8 @@ function namesToken(text: string, token: string): boolean {
 /** A write method, or a safe method whose verb a method-override carrier (or an unscannable body) makes unknowable. */
 export const mayWrite = (f: TwinRunLogExchange): boolean =>
   !isReplaySafeReadMethod(f.method) ||
+  // systemic-7f3a7c1298: an unrecorded header plane may carry a method-override carrier.
+  f.requestHeaders === null ||
   detectMethodOverride({
     method: f.method,
     pathAndQuery: f.pathAndQuery,
@@ -68,7 +70,8 @@ export const mayWrite = (f: TwinRunLogExchange): boolean =>
   }).hasOverrideRisk
 
 /** The request planes a foreign write could name the twin on: path + query, body, non-credential headers. */
-function requestText(f: TwinRunLogExchange): string {
+function requestText(f: TwinRunLogExchange): string | null {
+  if (f.requestHeaders === null) return null
   const headers = Object.entries(f.requestHeaders).filter(
     ([k]) => !CREDENTIAL_HEADERS.has(k.trim().toLowerCase()),
   )
@@ -97,7 +100,9 @@ export function attestTwinFreshness(f: TwinFreshnessFacts): TwinFreshnessAttesta
     const byTwin = norm(x.actor) === persona
     if (seq === undefined && byTwin) return unfresh('prior_run_activity', x.exchangeId)
     if (byTwin || !mayWrite(x)) continue
-    if (tokens.some(t => namesToken(requestText(x), t)))
+    const text = requestText(x)
+    // An unrecorded header plane may name the twin (fail closed: unfresh).
+    if (text === null || tokens.some(t => namesToken(text, t)))
       return unfresh(
         seq === undefined ? 'prior_foreign_write_names_twin' : 'in_round_foreign_write_names_twin',
         x.exchangeId,

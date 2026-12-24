@@ -99,7 +99,7 @@ test('OperationStamp: stamped once per exchange, equal to the Operation IR decod
       origin: fact.origin,
       method: fact.method,
       path: fact.pathAndQuery,
-      headers: fact.requestHeaders,
+      headers: fact.requestHeaders ?? undefined,
       ...(fact.rawRequestBody !== null ? { body: fact.rawRequestBody } : {}),
     })
     assert.deepEqual(

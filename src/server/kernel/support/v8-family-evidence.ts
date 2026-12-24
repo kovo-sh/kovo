@@ -38,7 +38,7 @@ import {
 } from '../../core/http/credential-headers.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import { KERNEL_JSON_WALK_MAX_DEPTH, KERNEL_JSON_WALK_MAX_NODES } from './bounded-json-walk.ts'
-import { canonicalJson, readBodyJson, type StepJsonSource } from './json-leaves.ts'
+import { asJson, canonicalJson, readBodyJson, type StepJsonSource } from './json-leaves.ts'
 import { parserReadings } from './observed-operation.ts'
 import { exchangeAuthHeaderPredicate, isVolatileTransportHeader } from './request-credentials.ts'
 
@@ -959,17 +959,27 @@ const legsRead = (req: unknown, before: object, after: object): boolean =>
  * Every account an internal transfer names, in its recorded wire body (`stepRequestBody`: raw text first, the folded
  * record only with no lossless text, C60) and decoded form, is a key of both snapshots: an unread leg is missing
  * evidence, never a read delta. A transfer body that repeats a JSON key names its legs per the server's parser: no read.
+ * recall-05c0e27b6f: an unread wire body vetoes only a request that may name a transfer. A repeated key changes values,
+ * never the lexical key set (`scanRawJson`), so that set decides; a malformed body may name any legs unless the server
+ * refused it (4xx) and its decoded form names no transfer.
  */
 export function transferAccountsRead(
-  e: Parameters<typeof stepRequestBody>[0],
+  e: Parameters<typeof stepRequestBody>[0] & { readonly step: { readonly status?: unknown } },
   decoded: unknown,
   before: object,
   after: object,
 ): boolean {
   const raw = stepRequestBody(e) // null: no lossless wire text, so the folded record still vetoes
   const wire = raw === null ? null : readBodyJson({ body: raw })
-  // c60-2ad13e4832: an unread wire body (a repeated key, malformed) names no legs of its own: no read (fail closed).
-  if (wire?.kind === 'unread') return false
+  if (raw !== null && wire?.kind === 'unread') {
+    const scan = scanRawJson(raw),
+      s = e.step.status,
+      top = [...(scan?.paths ?? [])].map(p => asJson(p) as JsonPath).filter(p => p.length === 1)
+    const names = scan
+      ? isInternalTransferRequest(Object.fromEntries(top.map(p => [p[0], null])))
+      : !(typeof s === 'number' && s >= 400 && s <= 499)
+    if (names || isInternalTransferRequest(decoded)) return false
+  }
   const forms = [
     wire === null ? (e.step.requestBody ?? e.step.requestJson) : recordedJsonPayload({ body: raw }),
     decoded,

@@ -153,7 +153,11 @@ const LEGACY_RBAC_SNAPSHOT: KernelInputSnapshotV1 = {
 
 test('KernelCallRecorder: legacy (uncodec-stamped) snapshot rows parse and hydrate unchanged', () => {
   const parsed = parseKernelInputSnapshot(JSON.stringify(LEGACY_RBAC_SNAPSHOT))
-  assert.deepEqual(parsed, LEGACY_RBAC_SNAPSHOT)
+  // An unstamped (pre-W1) capsule decodes each identity-less fact as the version-gated `legacy_pre_w1` marker.
+  assert.deepEqual(parsed, {
+    ...LEGACY_RBAC_SNAPSHOT,
+    facts: LEGACY_RBAC_SNAPSHOT.facts.map(f => ({ ...f, armIdentity: { kind: 'legacy_pre_w1' } })),
+  })
   const input = hydrateIntraTenantRbacInput(parsed!)
   assert.equal(input.probeExchange.exchangeId, 'ex_probe')
   assert.deepEqual(
@@ -227,7 +231,10 @@ test('KernelCallRecorder: persisted capsules keep Map / Set request values, sani
   assert.ok(body instanceof Map)
   assert.match(String(body.get('password')), /^kis-fp:/)
   assert.deepEqual(body.get('labels'), new Set(['l1', 'l2']))
-  assert.deepEqual(parsed.facts[1], LEGACY_RBAC_SNAPSHOT.facts[1])
+  assert.deepEqual(parsed.facts[1], {
+    ...LEGACY_RBAC_SNAPSHOT.facts[1],
+    armIdentity: { kind: 'legacy_pre_w1' },
+  })
 
   const sink = liveKisSink(store, 'run_c')!
   sink.onResult?.({ saved: true, oracle: 'access_control', snapshotId: 'kis_1' })

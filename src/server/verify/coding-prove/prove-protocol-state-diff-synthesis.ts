@@ -134,6 +134,7 @@ export async function armOrderedControlAfter(
       body: src.rawRequestBody,
       ...replayProveWireBody(src),
     },
+    anchor: src,
     disableAutoReauth: true,
   })
 }
@@ -201,6 +202,7 @@ export async function armRedemptionControls(
         body: ownProbe.rawRequestBody,
         ...replayProveWireBody(ownProbe),
       },
+      anchor: ownProbe,
       disableAutoReauth: false,
     })
   }
@@ -223,6 +225,7 @@ export async function armRedemptionControls(
       body: redeem.rawRequestBody === undefined ? undefined : swap(redeem.rawRequestBody),
       ...replayProveWireBody(redeem, swap),
     },
+    anchor: redeem,
     disableAutoReauth: false,
   })
 }

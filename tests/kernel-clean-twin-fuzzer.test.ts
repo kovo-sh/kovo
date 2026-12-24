@@ -309,8 +309,28 @@ describe('clean-twin mutators (meta-test against mock kernels)', () => {
       confirmed: false,
       rejectedBy: 'already_red',
     }))
-    assert.deepEqual(report.skippedBaselines, [{ fixture: 'red', rejectedBy: 'already_red' }])
+    assert.deepEqual(report.skippedBaselines, [
+      { fixture: 'red', rejectedBy: 'already_red', armIdentityInterim: false },
+    ])
     assert.equal(report.appliedCount, 0)
+    // A baseline arm carrying the stamped `fact_log_unbound` identity names the Part A interim gap, nothing else does.
+    const unboundArm: FuzzSubject = {
+      kind: 'oracle_input',
+      oracle: 'synthetic',
+      input: {
+        probeExchange: {
+          ...probe,
+          armIdentity: { kind: 'unattested', reason: 'fact_log_unbound' },
+        },
+      },
+    }
+    const named = fuzzCleanTwins([{ fixture: 'unbound', subject: unboundArm }], () => ({
+      confirmed: false,
+      rejectedBy: 'readback_operation_mismatch',
+    }))
+    assert.deepEqual(named.skippedBaselines, [
+      { fixture: 'unbound', rejectedBy: 'readback_operation_mismatch', armIdentityInterim: true },
+    ])
   })
 })
 
@@ -641,7 +661,7 @@ describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () 
       fixtures: number
       appliedCount: number
       counterexamples: unknown[]
-      skippedBaselines: unknown[]
+      skippedBaselines: { fixture: string; armIdentityInterim: boolean }[]
       elapsedMs: number
       applied: { fixture: string; mutator: MutatorName }[]
       tierB: { checked: number; counterexamples: unknown[]; unrealizedAxioms: string[] }
@@ -649,7 +669,13 @@ describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () 
     }
     assert.ok(report.appliedCount > 0, 'vacuous fuzz run')
     assert.deepEqual(report.counterexamples, [])
-    assert.deepEqual(report.skippedBaselines, [], 'an active TP scenario stopped confirming')
+    // Arm-Identity W1 R3 Part A interim: a KIS baseline whose identity-less live arm replays `fact_log_unbound` is
+    // skipped by name (`armIdentityInterim`); every other skipped baseline is a real TP loss.
+    assert.deepEqual(
+      report.skippedBaselines.filter(b => !b.armIdentityInterim),
+      [],
+      'an active TP scenario stopped confirming',
+    )
     checkPerfBudget({
       file: import.meta.filename,
       name: 'clean-twin-fuzz-cli',

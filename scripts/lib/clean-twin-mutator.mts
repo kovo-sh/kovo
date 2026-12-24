@@ -91,6 +91,8 @@ export interface FuzzReport {
   readonly skippedBaselines: readonly {
     readonly fixture: string
     readonly rejectedBy: string | null
+    /** Arm-Identity W1 R3 Part A interim: the baseline carries a decoded `fact_log_unbound` / `legacy_pre_w1` arm. */
+    readonly armIdentityInterim: boolean
   }[]
   readonly appliedCount: number
   readonly applied: readonly {
@@ -324,20 +326,49 @@ export function mutatorCategoryOf(name: MutatorName): MutatorCategory {
   return category as MutatorCategory
 }
 
+const INTERIM_ARMS = new Set([
+  JSON.stringify({ kind: 'unattested', reason: 'fact_log_unbound' }),
+  JSON.stringify({ kind: 'legacy_pre_w1' }),
+])
+
+/**
+ * Arm-Identity W1 R3 Part A interim: a KIS capsule reads an arm its live producer left identity-less as
+ * `fact_log_unbound` (stamped) or `legacy_pre_w1` (unstamped), both read fail-closed by the unchanged kernel (live read
+ * the absent field as legacy). A skipped baseline names whether that is why, so the vacuity check can tell it from a
+ * real TP loss.
+ */
+function carriesInterimArm(subject: unknown): boolean {
+  const seen = new Set<object>()
+  const walk = (v: unknown): boolean => {
+    if (v === null || typeof v !== 'object' || seen.has(v)) return false
+    seen.add(v)
+    if (Array.isArray(v)) return v.some(walk)
+    if (v instanceof Map) return [...v.values()].some(walk)
+    const rec = v as Record<string, unknown>
+    if ('armIdentity' in rec && INTERIM_ARMS.has(JSON.stringify(rec.armIdentity))) return true
+    return Object.values(rec).some(walk)
+  }
+  return walk(subject)
+}
+
 /** Run every mutator over every confirming fixture; a confirming mutant is an FP counterexample. */
 export function fuzzCleanTwins(
   fixtures: readonly FuzzFixture[],
   evaluate: FuzzEvaluator,
   mutators: readonly CleanTwinMutator[] = CLEAN_TWIN_MUTATORS,
 ): FuzzReport {
-  const skippedBaselines: { fixture: string; rejectedBy: string | null }[] = []
+  const skippedBaselines: FuzzReport['skippedBaselines'][number][] = []
   const applied: FuzzReport['applied'][number][] = []
   const skipped: FuzzReport['skipped'][number][] = []
   const counterexamples: FuzzCounterexample[] = []
   for (const f of fixtures) {
     const base = evaluate(f.subject)
     if (!base.confirmed) {
-      skippedBaselines.push({ fixture: f.fixture, rejectedBy: base.rejectedBy })
+      skippedBaselines.push({
+        fixture: f.fixture,
+        rejectedBy: base.rejectedBy,
+        armIdentityInterim: carriesInterimArm(f.subject),
+      })
       continue
     }
     for (const m of mutators) {

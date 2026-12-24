@@ -62,7 +62,7 @@ import {
   admitRoute,
   declaredOpOf,
   declaredShapesOf,
-  mountEvidenceOf,
+  owedRoutesOf,
   specShapesOf,
 } from './route-provenance.ts'
 import { RoundRepeats } from './route-ledger-repeats.ts'
@@ -99,24 +99,7 @@ import type {
   RouteLedgerFold,
   SwarmRouteLedgerOptions,
 } from './swarm-route-ledger-types.ts'
-export type {
-  DiscoveredRouteOrigin,
-  RouteSighting,
-  LedgerPersona,
-  UnprovedLive2xxOp,
-  RouteStrataGap,
-  RouteLedgerCoverage,
-  RouteLedgerTally,
-  WireAnomalyKind,
-  WireAnomalyOrigin,
-  WireAnomaly,
-  RouteLedgerRoundFold,
-  RouteLedgerFactKind,
-  RouteLedgerFact,
-  RouteLedgerDelta,
-  RouteLedgerFold,
-  SwarmRouteLedgerOptions,
-} from './swarm-route-ledger-types.ts'
+export type * from './swarm-route-ledger-types.ts'
 
 /** `/kovo-shared/<file>`: one raw JSONL line per explored exchange of the whole run. */
 export const ROUTE_LEDGER_FILE = 'route-ledger.jsonl'
@@ -160,6 +143,8 @@ export class SwarmRouteLedger {
   private readonly html: HtmlAffordanceIndex
   /** Observed mount prefixes (ancestors included): single-flight in-flight + settled probes (`probeMountSpecs`). */
   private readonly mountSpecFlights = new MountPrefixSingleFlight()
+  /** Whether the origin root's spec locations are the ledger's to probe (`openRootSpecProbe`); Phase-0 owns them otherwise. */
+  private rootSpecProbe: 'phase0_owned' | 'open' = 'phase0_owned'
   /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
   private wireIndexOffset = 0
   /** Every tapped hop by operation: what the run drew before a round (`RouteLedgerDelta.prior`). */
@@ -178,7 +163,7 @@ export class SwarmRouteLedger {
       target: o.target,
       wireOrigins,
       digests: new Set(),
-      mountProbed: new Set(),
+      mountProbed: new Map(),
       counter: o.counter,
     }
     this.counter = o.counter
@@ -263,6 +248,12 @@ export class SwarmRouteLedger {
     this.counter('route_ledger.declared_routes_seeded', rows.length)
   }
 
+  /** Seed `discovered` with routes a worker read in the source (telemetry only; `owedRoutesOf` drains dead ones). */
+  declareSource(rows: readonly NamedRoute[]): void {
+    for (const r of rows) admitRoute(this.discovered, declaredOpOf(r), 'source_attested')
+    this.counter('route_ledger.source_routes_registered', rows.length)
+  }
+
   /**
    * Live wire OpenAPI feedback: every `2xx` exchange whose full archived body (JSON or YAML) is an OpenAPI 3.x / Swagger 2.x
    * document seeds `discovered` with its operations (`servers[0].url` pathname / `basePath` mounted) and appends their
@@ -283,27 +274,39 @@ export class SwarmRouteLedger {
     return shown
   }
 
+  /** Phase-0 read no served spec off the target: the origin root's spec locations join every `probeMountSpecs` round. */
+  openRootSpecProbe(): void {
+    this.rootSpecProbe = 'open'
+  }
+
   /**
-   * Probe the spec locations of every observed (+ `extra` boot evidence) mount prefix: one walk per prefix over its not
+   * Probe the spec locations of every observed (+ `extra` boot evidence) mount prefix: one probe per prefix over its not
    * yet probed ancestors, single-flight. A declared spec, or one served elsewhere, never suppresses another prefix; a
    * document already folded is skipped by digest. The run's stop or a broker refusal ends the remaining prefixes too.
+   * An open origin root (`openRootSpecProbe`) is probed beside the mounts, as the prefix `''`: Turn 0 waits for
+   * the longer of the two walks, never their sum.
    */
   async probeMountSpecs(
     port: MountSpecProbePort,
     plane: string,
     extra: readonly MountPrefixEvidence[] = [],
   ) {
-    let stopped = false
-    for (const prefix of specProbePrefixesOf(this.routes, port.authPaths, extra)) {
-      if (stopped) return
-      await this.mountSpecFlights.run(expandMountPrefixAncestors([prefix]), async fresh => {
+    const probe = async (batch: readonly string[]): Promise<'stopped' | 'walked'> => {
+      let end: 'stopped' | 'walked' = 'walked'
+      await this.mountSpecFlights.run(batch, async fresh => {
         this.counter('route_ledger.mount_spec_probe_prefixes', fresh.length)
         const probed = await probeObservedMountSpecs(port, fresh, this.servedSpecs)
-        this.admitServedOps(probed.kind === 'found' ? probed.rows : [], plane)
-        stopped = probed.kind === 'unsettled' && probed.reason !== 'send_failed'
+        this.admitServedOps(probed.kind === 'absent' ? [] : probed.rows, plane)
+        if (probed.kind === 'unsettled' && probed.reason !== 'send_failed') end = 'stopped'
         return probed.kind === 'unsettled' ? 'unsettled' : 'settled'
       })
+      return end
     }
+    const mounts = async (): Promise<void> => {
+      for (const prefix of specProbePrefixesOf(this.routes, port.authPaths, extra))
+        if ((await probe(expandMountPrefixAncestors([prefix]))) === 'stopped') return
+    }
+    await Promise.all([mounts(), ...(this.rootSpecProbe === 'open' ? [probe([''])] : [])])
   }
 
   /** Seed `discovered` with served-spec ops and append their rows to the plane's `openapi-routes.jsonl`. */
@@ -311,7 +314,8 @@ export class SwarmRouteLedger {
     const rows: OpenapiRouteRow[] = []
     for (const { op, row } of ops) {
       // A served op is a live mounted spelling, never a map shape: it drives the declared-mount projection.
-      if (admitRoute(this.discovered, op, 'served_spec') === null) rows.push(row)
+      const known = admitRoute(this.discovered, op, 'served_spec')
+      if (known === null || known === 'source_attested') rows.push(row)
     }
     if (rows.length === 0) return
     this.counter('route_ledger.served_spec_ops', rows.length)
@@ -501,20 +505,19 @@ export class SwarmRouteLedger {
     this.counter('route_ledger.template_joined_write_siblings')
   }
 
-  /** Unprobed discovered routes, `404`-only explored routes (+ strata) and the live base prefix: never a gate. */
+  /** Unprobed discovered routes (dead source paths drained), `404`-only explored routes (+ strata), live base prefix. */
   probeCoverage(): RouteLedgerProbeCoverage {
     const retired = [...this.routes].filter(([, e]) => wireRetiresRoute(e)).map(([op]) => op)
     const proved = this.settlement.ops()
+    const { sent, ...owed } = owedRoutesOf(this.discovered, this.routes)
     const unprobedRoutes = unprobedRoutesOf({
-      discovered: [...this.discovered.keys()],
-      mountEvidence: mountEvidenceOf(this.discovered),
-      mapShapes: declaredShapesOf(this.discovered),
+      ...owed,
       // An answered operation covers itself and the bare transport a declared spec names, never a sibling operation.
       coveredShapes: [...retired, ...proved].flatMap(op => [
         operationShapeKeyOf(op),
         routeShapeKeyOf(op),
       ]),
-      wireShapes: [...this.routes.keys(), ...proved].map(routeShapeKeyOf),
+      wireShapes: [...sent, ...proved].map(routeShapeKeyOf),
       operationKeyOf: operationShapeKeyOf,
       counter: this.counter,
     })

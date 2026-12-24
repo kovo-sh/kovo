@@ -3,6 +3,7 @@ import type {
   WireCredentialProvenance,
   WireCsrfBinding,
 } from '../../core/ports/kernel-host-ports.ts'
+import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 
 type TranscriptPrivilege = 'viewer' | 'member' | 'admin' | 'owner'
 
@@ -37,6 +38,8 @@ export interface HydratableEntry {
   wireCredentialProvenance?: Readonly<WireCredentialProvenance> | null
   /** C104a W0-A2: broker wire-auth custody (run-scoped HMAC atoms, never values). */
   wireAuthCustody?: Readonly<HostWireAuthCustody>
+  /** COUNCIL-ARM-IDENTITY W0: the broker's sealed per-arm identity (absent = a legacy snapshot, never attested). */
+  armIdentity?: Readonly<HostArmIdentity>
   /** ABN R6: the broker CSRF binder's pre-redaction, names-only wire binding. */
   csrfWireBinding?: Readonly<WireCsrfBinding>
   step: {

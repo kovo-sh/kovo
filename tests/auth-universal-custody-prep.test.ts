@@ -841,26 +841,34 @@ test('browser login on a single-page identifier+password form sends exactly one 
   } as unknown as ResolvedPersona
 
   const started = performance.now()
-  const result = await runSignInPair(deps, {
-    kind: 'credential',
-    persona,
-    config: { adapter: 'browser_session', email: 'alice@corp.local', loginUrl: `${origin}/login` },
-    email: 'alice@corp.local',
-    password: 'correct-horse-canary',
-    targetOrigin: origin,
-    plaintext: 'https_only',
-    signIn: {
-      idpOrigins: [],
-      assetOrigins: [],
-      emailCode: { kind: 'none' },
-      vendorRoutes: { kind: 'none' },
+  const result = await runSignInPair(
+    deps,
+    {
+      kind: 'credential',
+      persona,
+      config: {
+        adapter: 'browser_session',
+        email: 'alice@corp.local',
+        loginUrl: `${origin}/login`,
+      },
+      email: 'alice@corp.local',
+      password: 'correct-horse-canary',
+      targetOrigin: origin,
+      plaintext: 'https_only',
+      signIn: {
+        idpOrigins: [],
+        assetOrigins: [],
+        emailCode: { kind: 'none' },
+        vendorRoutes: { kind: 'none' },
+      },
+      afterSignIn: CLOSE_AFTER_SIGN_IN,
+      signal: undefined,
+      tenantId: null,
+      persist: false,
+      peerCredentials: () => new Set(),
     },
-    afterSignIn: CLOSE_AFTER_SIGN_IN,
-    signal: undefined,
-    tenantId: null,
-    persist: false,
-    peerCredentials: () => new Set(),
-  })
+    { kind: 'no_run' },
+  )
   checkPerfBudget({
     file: import.meta.filename,
     name: 'browser-login',

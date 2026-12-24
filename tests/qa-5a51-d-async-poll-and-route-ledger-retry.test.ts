@@ -275,14 +275,14 @@ describe('mount-spec probe retry hygiene (unsettled walks stay open)', () => {
       target: h.target,
       wireOrigins: new Set([new URL(h.target).origin]),
       digests: new Set<string>(),
-      mountProbed: new Set<string>(),
+      mountProbed: new Map<string, string>(),
       counter: () => {},
     })
     const found = await probeObservedMountSpecs(h.port, ['/app-ctx'], scan() as never)
     assert.equal(found.kind, 'found')
     h.setMode(path => (path === SPEC_PATH ? 'fail' : 'serve'))
     const failed = await probeObservedMountSpecs(h.port, ['/app-ctx'], scan() as never)
-    assert.deepEqual(failed, { kind: 'unsettled', reason: 'send_failed' })
+    assert.deepEqual(failed, { kind: 'unsettled', reason: 'send_failed', rows: [] })
     h.setMode(() => 'serve')
     const absent = await probeObservedMountSpecs(h.port, ['/other-ctx'], scan() as never)
     assert.deepEqual(absent, { kind: 'absent' })

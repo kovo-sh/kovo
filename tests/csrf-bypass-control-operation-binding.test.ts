@@ -13,8 +13,10 @@ import {
   evaluateCsrfBypass,
   type CsrfBypassInput,
   type ProtocolExchange,
+  type ProtocolReadArm,
 } from '../src/server/kernel/oracles/protocol-state.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.example.test'
 const CROSS = 'https://evil.example.net'
@@ -33,7 +35,17 @@ const ex = (
   pathAndQuery: string,
   status: number,
   extra: Partial<ProtocolExchange>,
-): ProtocolExchange => ({ exchangeId, seq, origin: ORIGIN, method, pathAndQuery, status, ...extra })
+): ProtocolReadArm => ({
+  exchangeId,
+  seq,
+  origin: ORIGIN,
+  method,
+  pathAndQuery,
+  status,
+  requestHeaders: {},
+  armIdentity: PRE_W1_ARM_IDENTITY,
+  ...extra,
+})
 
 const victim = { principalId: 'victim', credentialFingerprint: 'fp-victim' }
 

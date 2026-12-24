@@ -1,7 +1,8 @@
 /**
  * C3 W1 (Rung 1, hermetic, `$0`, < 5s), over the REAL `SwarmRouteLedger` and hop tap: each discovered route carries one
- * origin, only the declared spec is the spec side of mount inference, and every origin has a live production producer
- * (pmr-32273f09af78: a hollow `source_attested` origin fed only by a test-only `declareSource`).
+ * origin, only the declared spec is the spec side of mount inference, a source-read route never attests a mount and drains
+ * once the wire only answers it `404`, and every origin has a live production producer (pmr-32273f09af78; the producer of
+ * `source_attested` is `kovo-board route`).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -75,6 +76,7 @@ const ORDER: readonly DiscoveredRouteOrigin[] = [
   'served_spec',
   'wire_index',
   'html_form',
+  'source_attested',
 ]
 const ORIGINS: ReadonlySet<DiscoveredRouteOrigin> = new Set(ORDER)
 
@@ -123,6 +125,42 @@ describe('mount inference', () => {
     browser.browse(MOUNTED)
     assert.deepEqual(browser.unprobed(), [...MOUNTED, 'DELETE /ctx/api/items/{id}'])
   })
+
+  test('the same spellings read out of source attest no mount, unsent or answered 404', () => {
+    const source = ledgerOf(API)
+    source.ledger.declareSource(rowsOf(MOUNTED))
+    assert.deepEqual(source.unprobed(), [...API, ...MOUNTED])
+    for (const op of MOUNTED) source.send('GET', op.slice('GET '.length), 404)
+    assert.deepEqual(source.unprobed(), API)
+  })
+})
+
+describe('source-read routes on the wire', () => {
+  test('a route answered only 404 drains from the owed list and stays a 404-only row', () => {
+    const { ledger, counters, send, unprobed, notFound } = ledgerOf([])
+    ledger.declareSource(rowsOf(['POST /old/items', 'GET /items']))
+    assert.equal(counters.get('route_ledger.source_routes_registered'), 2)
+    assert.deepEqual(unprobed(), ['POST /old/items', 'GET /items'])
+    send('POST', '/old/items', 404)
+    assert.deepEqual(unprobed(), ['GET /items'])
+    assert.deepEqual(notFound(), ['POST /old/items'])
+  })
+
+  test('a sibling method that answered live keeps the 404 route owed', () => {
+    const { ledger, send, unprobed } = ledgerOf([])
+    ledger.declareSource(rowsOf(['POST /items']))
+    send('POST', '/items', 404)
+    assert.deepEqual(unprobed(), [])
+    send('GET', '/items', 200)
+    assert.deepEqual(unprobed(), ['POST /items'])
+  })
+
+  test('a declared route answered only 404 is never drained as a dead source path', () => {
+    const { ledger, send, unprobed } = ledgerOf(['POST /items'])
+    ledger.declareSource(rowsOf(['POST /items']))
+    send('POST', '/items', 404)
+    assert.deepEqual(unprobed(), ['POST /items'])
+  })
 })
 
 describe('every discovered-route origin has a live production producer', () => {
@@ -155,8 +193,9 @@ describe('every discovered-route origin has a live production producer', () => {
     return ownerOf(`this.${name}(`).some(caller => reached(caller, seen))
   }
 
-  test('the ledger has no test-only route-seeding entry point', () => {
-    assert.equal('declareSource' in SwarmRouteLedger.prototype, false)
+  test('declareSource is reached from production code outside the ledger', () => {
+    assert.equal(members.get('declareSource')?.isPrivate, false)
+    assert.ok(reached('declareSource'))
   })
 
   test('each origin is admitted only inside members production code reaches', () => {

@@ -18,6 +18,7 @@ import {
   type CredentialRotationInput,
   type RotationLoginArm,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.example.test'
 const CANARY = 'kc-m10a-pw-canary-7f3e2a91'
@@ -28,11 +29,13 @@ type Arm = { -readonly [K in keyof RotationLoginArm]: RotationLoginArm[K] }
 
 const arm = (id: string, seq: number, method: string, path: string, status: number): Arm => ({
   exchangeId: id,
+  armIdentity: PRE_W1_ARM_IDENTITY,
   seq,
   origin: ORIGIN,
   method,
   pathAndQuery: path,
   status,
+  requestHeaders: {},
   principalId: null,
   credentialFingerprint: null,
 })
@@ -105,10 +108,14 @@ describe('credential_rotation (@kernel)', () => {
     assert.equal(v.oracleId, 'step_up_bypass')
     assert.equal(v.evidence.newCredentialLogin, 'login-new')
     assert.equal(evaluateStepUpFactorBypass(chain()).confirmed, true)
-    const omitted = withArm(chain(), 'rotationProbe', {
-      requestJson: { newPassword: CANARY },
-      stepUpFactor: 'omitted',
-    })
+    const omitted = withArm(
+      withArm(chain(), 'rotationProbe', {
+        requestJson: { newPassword: CANARY },
+        stepUpFactor: 'omitted',
+      }),
+      'unauthControl',
+      { requestJson: { newPassword: CANARY } },
+    )
     assert.equal(evaluateCredentialRotation(omitted).confirmed, true)
   })
 
@@ -198,8 +205,12 @@ describe('credential_rotation (@kernel)', () => {
       requestJson: { email: 'alice@example.test', password: 'another-old' },
     })
     rejects(replay, 'login_twin_mismatch')
+    // The anonymous control re-sends the probe's own body shape (c60-8c7ee98750: one caller-bound leaf at most).
+    const noCanary = { newPassword: 'x', currentPassword: 'wrong-current-factor' }
     rejects(
-      withArm(chain(), 'rotationProbe', { requestJson: { newPassword: 'x' } }),
+      withArm(withArm(chain(), 'rotationProbe', { requestJson: noCanary }), 'unauthControl', {
+        requestJson: noCanary,
+      }),
       'probe_missing_canary',
     )
     rejects({ ...chain(), passwordCanary: 'short' }, 'weak_canary')

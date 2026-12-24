@@ -129,7 +129,7 @@ const c = kovo.mint('mutationCanary')
 const url = kovo.args.base + '/profile'
 const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
 await kovo.diff({
-  control: () => kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-1' } }),
+  control: () => kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, form: { displayName: 'ctl-name-1' } }),
   observe: () => kovo.http('victim', url),
   probe: () => kovo.http('victim', url, { method: 'POST', headers: { origin: 'https://fixture-d.invalid' }, form: { displayName: c }, csrf: 'omit' }),
 })`

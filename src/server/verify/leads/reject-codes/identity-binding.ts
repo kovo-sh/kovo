@@ -23,6 +23,15 @@ export const IDENTITY_BINDING_REJECT_CODES: OracleRejectCodes = {
     idp_audience_unbound: 'inconclusive',
     idp_subject_victim: 'inconclusive',
     idp_claim_not_victim: 'inconclusive',
+    // COUNCIL-ARM-IDENTITY (`core/ports/arm-identity-port.ts`): relating two arms' host identities. A host that
+    // projected no identity, or atoms minted under two HMAC domains, is a host gap; differing atoms / principals or an
+    // unattested tenant leave scope unproven; a caller-supplied credential reader is fixable by using a host persona.
+    arm_identity_unattested: 'integrity',
+    arm_identity_domain_differs: 'integrity',
+    arm_identity_atoms_differ: 'inconclusive',
+    arm_identity_principal_differs: 'inconclusive',
+    arm_identity_tenant_unattested: 'inconclusive',
+    arm_identity_caller_principal_reader: 'flash_suppliable',
   },
   // C55-K2 settlement gaps (`prove-identity-binding-settlement.ts`): the round lacked the F / R arms, or the kernel's
   // reject token was not machine-shaped, so no refutation was judged. `inconclusive`, never `refuted`.

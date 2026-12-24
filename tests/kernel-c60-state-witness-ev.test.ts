@@ -25,6 +25,7 @@ const entry = (
   const step: Step = {
     arm: 'control',
     status: 200,
+    requestHeaders: {},
     actor: { handle: 'mallory', role: 'member', tenant: 'org_a' },
     ...s,
   }

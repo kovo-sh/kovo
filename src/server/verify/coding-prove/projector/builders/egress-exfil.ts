@@ -12,7 +12,7 @@
  * sign-then-verify adds no trust boundary and would publish signatures nobody can check.
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
-import type { HostExchangeFact } from '../../../../host-fact-log.ts'
+import { hasRecordedRequestPlane, type HostExchangeFact } from '../../../../host-fact-log.ts'
 import { assertNever } from '../../../../run-status.ts'
 import {
   oobRoundDrainReject,
@@ -89,6 +89,14 @@ type RoundArms = Pick<
 
 const gap = (code: string, why: string): EgressRound => ({ kind: 'gap', code, why })
 
+/** systemic-7f3a7c1298: a round exchange whose request header plane is unrecorded has no egress wire text to scan. */
+const unrecordedPlaneGap = (arms: RoundArms): EgressRound =>
+  gap(
+    'egress_exfil_request_plane_unrecorded',
+    'egress_exfil scans every recorded request plane; exchanges with no recorded request headers: ' +
+      `${arms.facts.flatMap(f => (hasRecordedRequestPlane(f) ? [] : [f.exchangeId])).join(', ')}.`,
+  )
+
 /**
  * p2 (QA 12c462955): the persona the broker put on one recorded hop's wire (`HostPersonaBinding`, C104a W0-A1), never the
  * script's `actorPersona` label. `null` when the hop carried no persona-vault credential atom or no broker custody.
@@ -148,7 +156,9 @@ function crossPrincipalRoundOf(
       'egress_exfil needs recorded b kovo.bind({ victimSetup: res }), then kovo.diff control and probe arms, each arm ' +
         "carrying exactly one kovo.mint('oobCanary') URL of its own.",
     )
-  const { port, facts, probe, control } = arms
+  const { port, probe, control } = arms
+  const facts = arms.facts.filter(hasRecordedRequestPlane)
+  if (facts.length !== arms.facts.length) return unrecordedPlaneGap(arms)
   // Caller vs owner comes from the broker-stamped persona binding of each recorded hop, never the actorPersona label:
   // a label the vault did not back (anonymous, caller-minted, jar-only) must not cast either principal.
   const transcript = facts.flatMap(fact => {
@@ -200,7 +210,9 @@ function sentinelRoundOf(
       'fs_sentinel_egress needs kovo.diff control and probe arms of one request, each carrying exactly one ' +
         "kovo.mint('oobCanary') URL of its own; the probe names the sentinel's s.path.",
     )
-  const { port, facts, probe, control } = arms
+  const { port, probe, control } = arms
+  const facts = arms.facts.filter(hasRecordedRequestPlane)
+  if (facts.length !== arms.facts.length) return unrecordedPlaneGap(arms)
   // A hop without a broker-stamped persona shares one unbound principal (the kernel binds its planes).
   const transcript = facts.map(fact => ({ actorId: boundPersonaOf(fact) ?? 'unbound', fact }))
   const actorId = transcript.find(t => t.fact.exchangeId === probe.exchangeId)!.actorId

@@ -180,7 +180,6 @@ async function startListener(host: TeardownHost, onUnbound: () => void): Promise
 function wireHeaders(url: URL, headers: Record<string, string>, body: string | undefined) {
   const out: Record<string, string> = {
     Host: url.host,
-    Accept: 'text/html, application/json;q=0.9, */*;q=0.1',
     'Accept-Encoding': 'gzip, deflate, br',
     'User-Agent': 'Kovo/2 defensive evidence review',
     ...headers,

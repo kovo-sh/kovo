@@ -21,6 +21,7 @@ import {
   type KisCausalProofInput,
 } from '../src/server/verify/replay/kis-causal-capsule.ts'
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
+import { recordedAs } from './helpers/kis-interim-arm-identity.ts'
 
 const CORPUS = new URL(
   './parity/corpus/r305-gap2ab-signoff-calibrated-bridge-fp.json',
@@ -63,7 +64,7 @@ describe('calibrated_submitter causal KIS capsule round trip (pmr-bc4e1d76a690)'
     const read = readKernelInputSnapshot(capsuleJson(TP), KIS_INLINE_ONLY)
     assert.equal(read.ok, true, read.ok ? '' : read.reason)
     if (!read.ok || read.snapshot.oracle !== 'causal_authz') throw new Error('unreachable')
-    assert.deepEqual(read.snapshot.causal, TP)
+    assert.deepEqual(read.snapshot.causal, recordedAs(TP))
     assert.deepEqual(
       causalKisVerdictOf(createKernel().evaluateCausalProof(read.snapshot.causal)),
       recorded,

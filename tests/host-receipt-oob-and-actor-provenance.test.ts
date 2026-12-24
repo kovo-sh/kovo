@@ -49,7 +49,12 @@ const CREDENTIAL_FREE_WIRE: WireCredentialProvenance = {
   authMutated: false,
 }
 
-type ActorFixture = 'authenticated' | 'anonymous' | 'unattested' | 'cookie_without_actor'
+type ActorFixture =
+  | 'authenticated'
+  | 'anonymous'
+  | 'unattested'
+  | 'cookie_without_actor'
+  | 'unrecorded_plane'
 
 function oobLog(actor: ActorFixture): HostFactLog {
   const log = new HostFactLog({ runId: 'run-1' })
@@ -65,7 +70,11 @@ function oobLog(actor: ActorFixture): HostFactLog {
       status: 200,
       timestampMs: 1_700_000_000_000,
       ...(actor === 'authenticated' ? { actor: 'alice', actorPrivilege: 'member' as const } : {}),
-      ...(actor === 'anonymous' ? { wireCredentialProvenance: CREDENTIAL_FREE_WIRE } : {}),
+      // The broker records the request header plane; an unrecorded plane never proves credential-free.
+      ...(actor === 'anonymous'
+        ? { wireCredentialProvenance: CREDENTIAL_FREE_WIRE, requestHeaders: {} }
+        : {}),
+      ...(actor === 'unrecorded_plane' ? { wireCredentialProvenance: CREDENTIAL_FREE_WIRE } : {}),
       ...(actor === 'cookie_without_actor'
         ? { wireCredentialProvenance: CREDENTIAL_FREE_WIRE, requestHeaders: { Cookie: 'sid=1' } }
         : {}),
@@ -162,7 +171,7 @@ describe('host receipt -> kernel custody receipt keeps OOB + actor provenance', 
   })
 
   it('unattested twins: no wire attestation, or a credential header, is ambiguity, never anonymity (PR:L)', () => {
-    for (const actor of ['unattested', 'cookie_without_actor'] as const) {
+    for (const actor of ['unattested', 'cookie_without_actor', 'unrecorded_plane'] as const) {
       const confirms: ConfirmedOutcome[] = []
       const persist = bindHostReceiptPersistence({
         sink: sinkOf(confirms),

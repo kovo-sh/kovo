@@ -238,6 +238,7 @@ describe('loopback: persona probe fact feeds the anonymous control', () => {
 
     const fact = factLog.getExchange(probe.exchangeId!)
     assert.ok(fact, 'probe host fact recorded')
+    assert.ok(fact.requestHeaders, 'probe request header plane recorded')
     assert.equal(fact.requestHeaders[routing], 'default')
     assertNoCredentialHeaders(fact.requestHeaders, 'probe fact')
     assert.ok(!JSON.stringify(fact.requestHeaders).includes(persona.secret!))

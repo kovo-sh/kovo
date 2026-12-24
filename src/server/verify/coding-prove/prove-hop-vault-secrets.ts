@@ -1,8 +1,9 @@
 /**
  * Host-custodied `user.secret(slot)` substitution on a `kovo.jar()` hop (`layer: verify`).
  *
- * A raw `kovo.http` hop never substitutes a vault placeholder (`refuse_placeholders`: zero hops). A `kovo.jar()` hop
- * (`substitute_vault`) replays a login that needs the persona's vault value: every placeholder in its header / string
+ * A raw `kovo.http` hop substitutes `kovo.mint('stepUpFactor')` handles only (`factors_only`): any credential
+ * placeholder refuses it with zero hops. A `kovo.jar()` hop (`substitute_vault`) replays a login that
+ * needs the persona's vault value: every placeholder in its header / string
  * body carriers resolves (through `substituteVaultPlaceholders`) at the hop's resolved origin into the WIRE form only,
  * while the round records the LABELED form (`[redacted:kovo.secret:<persona>:<slot>]`), so no plaintext reaches the
  * round ledger, the script, snapshots or HARs. A placeholder in the URL (it would ride the recorded path / query) or in
@@ -13,17 +14,28 @@
  */
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
+import { OWNER_SENDER, type FactorSender } from '../../boundary/auth/factor-custody.ts'
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
+  factorPersonasIn,
   holdsSecretPlaceholder,
+  requestFactors,
   substituteVaultPlaceholders,
+  type RequestFactors,
   type SecretPlaceholderCustody,
+  type SecretPlaneKind,
 } from './prove-secret-placeholders.ts'
 
 /** How a prepared hop treats round secret placeholders (chosen by the host API that sends it, never the script). */
 export type HopSecretPlane =
-  | { readonly kind: 'refuse_placeholders' }
+  | {
+      readonly kind: 'factors_only'
+      /** The registries of the dispatching round. */
+      readonly custody: readonly SecretPlaceholderCustody[]
+      /** Whose request spends the time step of a factor code the hop carries. */
+      readonly sender: FactorSender
+    }
   | {
       readonly kind: 'substitute_vault'
       /** The registries of the round that OWNS the jar (an `afterEach` sub-round shares its owner's placeholders). */
@@ -51,10 +63,33 @@ export const JAR_VAULT_SECRET_SUBSTITUTED_COUNTER = 'coding_prove.auth_jar.vault
 const JAR_SECRET_USAGE =
   "jar.fetch('/login', { method: 'POST', json: { email: owner.secret('email'), password: owner.secret('password') } })"
 
-const jarSecretMisuse = (problem: string): ProveSandboxApiMisuseError =>
+const FACTOR_USAGE =
+  "user.fetch(url, { method: 'POST', json: { otp: kovo.mint('stepUpFactor', { persona: user.id }) } })"
+
+/**
+ * A `stepUpFactor` handle asked for a second code in a time step whose code the run already sent: nothing was sent, and
+ * a new code exists `retryAfterMs` from now.
+ */
+export class FactorStepSpentError extends ProveSandboxApiMisuseError {
+  readonly retryAfterMs: number
+  constructor(surface: string, retryAfterMs: number) {
+    super(
+      `${surface}: factor_step_spent: this run already sent the persona's one-time code of the current time step; ` +
+        `the next code is valid in ${retryAfterMs} ms and nothing was sent`,
+      FACTOR_USAGE,
+      'secret_placeholder_unsubstituted',
+    )
+    this.retryAfterMs = retryAfterMs
+  }
+}
+
+const surfaceOf = (plane: SecretPlaneKind): string =>
+  plane === 'factors_only' ? 'kovo.http' : 'kovo.jar'
+
+const hopSecretMisuse = (plane: SecretPlaneKind, problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(
-    `kovo.jar: ${problem}`,
-    JAR_SECRET_USAGE,
+    `${surfaceOf(plane)}: ${problem}`,
+    plane === 'factors_only' ? FACTOR_USAGE : JAR_SECRET_USAGE,
     'secret_placeholder_unsubstituted',
   )
 
@@ -68,38 +103,86 @@ export interface HopSecretCarriers {
   readonly wireBodyCarrier: string | undefined
 }
 
-/**
- * Substitute a `kovo.jar()` hop's vault placeholders (module doc). Returns the wire headers / body (unchanged when the
- * hop carries none) and the labeled record form; throws a catchable `sandbox_api_misuse` on any refusal.
- */
-export function substituteHopVaultSecrets(
-  custody: readonly SecretPlaceholderCustody[],
-  hop: HopSecretCarriers,
-): {
+/** One send's wire headers / body and the labeled record form of what the host substituted in them. */
+export interface HopWireForm {
   readonly headers: NonNullable<HeaderBag>
   readonly body: string | undefined
   readonly secrets: HopVaultSecrets
-} {
+}
+
+/** A prepared hop's placeholders, still unsubstituted: `none`, or the draw each send of the hop makes. */
+export type HopSecretDraw =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'carried'
+      /** The hop's wire form right now (a factor code drawn anew once its time step is over); throws as `prepare` does. */
+      readonly draw: () => HopWireForm
+      /** Personas whose valid factor code the hop carries. */
+      readonly factorPersonas: readonly string[]
+      /** Whether the hop carries any `stepUpFactor` handle. */
+      readonly carriesFactor: boolean
+    }
+
+export const NO_HOP_SECRETS: HopSecretDraw = Object.freeze({ kind: 'none' })
+
+const planeSender = (plane: HopSecretPlane): FactorSender =>
+  plane.kind === 'factors_only' ? plane.sender : OWNER_SENDER
+
+/**
+ * Check every placeholder of a hop as a send right now would (origin, slot, carrier, unspent factor step), spending and
+ * sending nothing, and return the draw its sends make. Throws a catchable `sandbox_api_misuse` on any refusal.
+ */
+export function prepareHopSecrets(plane: HopSecretPlane, hop: HopSecretCarriers): HopSecretDraw {
+  const sender = planeSender(plane)
+  const checked = substituteHopVaultSecrets(plane, hop, requestFactors('peek', sender))
+  if (checked.secrets.kind === 'none') return NO_HOP_SECRETS
+  const factors = requestFactors('draw', sender)
+  const texts = [...Object.values(hop.resolvedHeaders).map(String), hop.resolvedBody ?? '']
+  const personas = factorPersonasIn(plane.custody, texts)
+  return Object.freeze({
+    kind: 'carried',
+    draw: () => substituteHopVaultSecrets(plane, hop, factors),
+    factorPersonas: personas.derived,
+    carriesFactor: personas.derived.length + personas.decoy.length > 0,
+  })
+}
+
+/**
+ * Substitute a hop's host-custodied placeholders (module doc). Returns the wire headers / body (unchanged when the
+ * hop carries none) and the labeled record form; throws a catchable `sandbox_api_misuse` on any refusal.
+ */
+export function substituteHopVaultSecrets(
+  { kind, custody }: HopSecretPlane,
+  hop: HopSecretCarriers,
+  factors: RequestFactors,
+): HopWireForm {
   const holds = (text: string): boolean => custody.some(c => holdsSecretPlaceholder(c, text))
   if (holds(hop.resolvedHref)) {
-    throw jarSecretMisuse(
-      'fetch refuses a user.secret() placeholder in the URL; send it in a header or the body',
+    throw hopSecretMisuse(
+      kind,
+      'fetch refuses a user.secret() / stepUpFactor value in the URL; send it in a header or the body',
     )
   }
   if (hop.wireBodyCarrier !== undefined && holds(hop.wireBodyCarrier)) {
-    throw jarSecretMisuse(
-      'fetch substitutes user.secret() only in headers and string / JSON bodies',
+    throw hopSecretMisuse(
+      kind,
+      'fetch substitutes user.secret() / stepUpFactor values only in headers and string / JSON bodies',
     )
   }
   let slots = 0
   const masks: NamedSecret[] = []
   const substitute = (text: string): { readonly wire: string; readonly labeled: string } => {
-    const out = substituteVaultPlaceholders(custody, text, hop.origin)
+    const out = substituteVaultPlaceholders(kind, custody, text, hop.origin, factors)
     if (out.kind === 'refused') {
-      throw jarSecretMisuse(
+      if (out.reason === 'factor_step_spent')
+        throw new FactorStepSpentError(surfaceOf(kind), out.retryAfterMs)
+      throw hopSecretMisuse(
+        kind,
         out.reason === 'secret_not_vault'
           ? 'fetch refuses kovo.users.disposable() placeholders; they resolve in loginAs steps only'
-          : `fetch refused a user.secret() placeholder (${out.reason}) at ${hop.origin}`,
+          : out.reason === 'secret_not_factor'
+            ? 'fetch never substitutes a user.secret() / kovo.users.disposable() placeholder'
+            : `fetch refused a user.secret() / stepUpFactor value (${out.reason}) at ${hop.origin}`,
       )
     }
     slots += out.slots

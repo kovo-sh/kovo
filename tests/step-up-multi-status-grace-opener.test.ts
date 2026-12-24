@@ -20,6 +20,7 @@ import {
   evaluateStepUpFactorBypass,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.example.test'
 type Tag = StepUpArm['stepUpFactor']
@@ -55,6 +56,7 @@ const arm = (
   stepUpFactor?: Tag,
 ): StepUpArm => ({
   exchangeId,
+  armIdentity: PRE_W1_ARM_IDENTITY,
   seq,
   origin: ORIGIN,
   method,
@@ -70,17 +72,21 @@ const arm = (
 })
 
 function stepUpInput(prior: readonly StepUpArm[]): InSessionStepUp {
-  const wrong = arm(
-    'wrong',
-    2,
-    'POST',
-    '/2fa/remove',
-    403,
-    'fay',
-    '{"code":"000000"}',
-    '{"error":"bad_code"}',
-    'invalid',
-  )
+  // The host-attested wrong factor (`stepUpFactorTwinOf` field twin): the one body field the control adds.
+  const wrong: StepUpArm = {
+    ...arm(
+      'wrong',
+      2,
+      'POST',
+      '/2fa/remove',
+      403,
+      'fay',
+      '{"code":"000000"}',
+      '{"error":"bad_code"}',
+      'invalid',
+    ),
+    attestedFactorFields: ['/code'],
+  }
   const unauth = arm('unauth', 3, 'POST', '/2fa/remove', 401, null, '{}', '{"error":"login"}')
   const before = arm('before', 4, 'GET', '/me', 200, 'fay', null, '{"user":{"mfa":true}}')
   const probe = arm('probe', 5, 'POST', '/2fa/remove', 200, 'fay', '{}', '{"ok":true}', 'omitted')

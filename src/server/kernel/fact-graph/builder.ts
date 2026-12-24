@@ -78,6 +78,7 @@ import {
 } from '../support/evidence-binding-types.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
+import { armIdentityOfRecord } from '../support/arm-identity-relation.ts'
 import { readBodyJson } from '../support/json-leaves.ts'
 
 export { errorObjMatchesTypedCode }
@@ -548,6 +549,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     isAnonymous: canonicalActor === null && !hasAuthHeaders,
     cleanSession: raw.cleanSession !== false,
     wireAuthCustody,
+    armIdentity: armIdentityOfRecord(raw.armIdentity),
     semanticOutcome,
     semanticOutcomeBasis,
     status,

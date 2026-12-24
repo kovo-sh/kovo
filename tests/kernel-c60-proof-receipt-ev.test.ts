@@ -52,6 +52,7 @@ const step = (
   actor: { ...member },
   json,
   body: JSON.stringify(json),
+  requestHeaders: {},
   ...more,
 })
 

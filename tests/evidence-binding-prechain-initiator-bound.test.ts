@@ -18,6 +18,7 @@ import {
   sameTargetExceptValue,
   type SealedRequestPlanes,
 } from '../src/server/kernel/support/evidence-binding.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://api.mbpi.example.test'
 const CROSS_SITE = 'https://elsewhere.mbpi.example.test'
@@ -52,7 +53,8 @@ const { 'x-csrf-token': _dropped, ...TOKEN_DROPPED_CONTROL } = PROBE_HEADERS
 type S = Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' | 'method' | 'status'>
 const ex = (s: S, seq: number, extra: Partial<HostTranscriptEntry> = {}): HostTranscriptEntry => ({
   exchangeId: s.id,
-  step: { actor: MEMBER, ...s } as ImpactStep,
+  // systemic-26b15aeae5: the host records an observed (possibly empty) request header plane on every step.
+  step: { actor: MEMBER, requestHeaders: {}, ...s } as ImpactStep,
   actorPersona: MEMBER.handle,
   cleanSession: true,
   timestampMs: 1000 + seq * 100,
@@ -217,6 +219,7 @@ const planes = (
   pathAndQuery: ROLES,
   headers: { requestHeaders: { ...headers }, attestedAuthHeaders: [] },
   body: method === 'GET' ? '' : BODY,
+  armIdentity: PRE_W1_ARM_IDENTITY,
 })
 
 test('@kernel same_method pre-chain pairing binds initiator context and the token carrier; readbacks stay free', () => {

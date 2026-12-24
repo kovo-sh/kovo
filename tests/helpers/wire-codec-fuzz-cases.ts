@@ -144,6 +144,7 @@ const form = (path: string, body: string): CodecRequest => ({
 })
 const header = (f: HostExchangeFact, side: 'request' | 'response', name: string): string | null => {
   const h = side === 'request' ? f.requestHeaders : f.responseHeaders
+  assert.ok(h, `${side} header plane recorded`)
   const hits = Object.entries(h).filter(([k]) => k.toLowerCase() === name)
   assert.ok(hits.length <= 1, `${name} recorded once per ${side}: ${JSON.stringify(hits)}`)
   return hits[0]?.[1] ?? null

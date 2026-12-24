@@ -22,7 +22,7 @@ import {
   refreshPersonaSession,
 } from './vault-credential-files.ts'
 import { issuedHeaderValues } from './vault-header-custody.ts'
-import { personaVaultSlotValue } from './vault-persona-slots.ts'
+import { personaTotpSeed, personaVaultSlotValue } from './vault-persona-slots.ts'
 import { personaExtraHeaderSecrets, registerLoginHeaderNeedles } from './vault-login-headers.ts'
 
 /** Minimum length for exact-scrub heuristic/derived persona secret needles (R3-H-10; raised from 4 to 8). */
@@ -528,6 +528,9 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
       const value = personaVaultSlotValue(persona, slot)
       if (value !== null) addRaw(placeholder, value, 'primary_credential')
     }
+    // The enrolled TOTP seed never rides a request, but an enrollment page may render it.
+    const totpSeed = personaTotpSeed(persona)
+    if (totpSeed !== null) addRaw(placeholder, totpSeed, 'primary_credential')
 
     // 2. Active minted session value.
     if (persona.session?.value) {

@@ -8,6 +8,7 @@
  * `EgressSanitizer` without ever mutating the host fact plane.
  */
 import * as Ports from './core/ports/kernel-host-ports.ts'
+import { freezeHostArmIdentity, type HostArmIdentity } from './core/ports/arm-identity-port.ts'
 import type { WireCredentialProvenance } from './core/ports/kernel-host-ports.ts'
 import { mintExchangeId, parseExchangeId } from './core/ids/custody-ids.ts'
 import type { ExchangeId } from '../shared/brands.ts'
@@ -103,6 +104,89 @@ const freezeStringList = (values: readonly string[] | undefined): readonly strin
   values ? Object.freeze([...values]) : undefined
 const freezeArr = <T>(values: readonly T[] | undefined): T[] =>
   Object.freeze([...(values ?? [])]) as T[]
+// ------------------------------------------------------------------------------------------------
+// Arm-identity W1 R3 (systemic-7f3a7c1298 / c60-cd586bcd7f): request header plane + rebuilt arm identity sealing.
+// An unrecorded request header plane is `null` (never an observed `{}`); a rebuilt identity is admitted only from a
+// source entry whose host signature VERIFIES under the rebuild's own key (a keyless rebuild never admits one).
+// ------------------------------------------------------------------------------------------------
+
+type RequestHeaderPlane = Readonly<Record<string, string>>
+
+/** A fact (or fact view) whose request header plane was recorded. */
+export type WithRecordedRequestPlane<
+  T extends { readonly requestHeaders: RequestHeaderPlane | null },
+> = T & { readonly requestHeaders: RequestHeaderPlane }
+
+/** Whether `f`'s request header plane was recorded: an unrecorded one is `null`, never read as an empty `{}`. */
+export const hasRecordedRequestPlane = <
+  T extends { readonly requestHeaders: RequestHeaderPlane | null },
+>(
+  f: T,
+): f is WithRecordedRequestPlane<T> => f.requestHeaders !== null
+
+/**
+ * A recorded request header plane, frozen, or `null` when it is unrecorded: an omitted (`null` / `undefined`) or
+ * non-map plane, or any entry whose value is not one string (a list, a number), leaves the WHOLE plane unrecorded.
+ */
+export function freezeRequestHeaderPlane(headers: unknown): RequestHeaderPlane | null {
+  if (headers === null || headers === undefined || typeof headers !== 'object') return null
+  if (Array.isArray(headers)) return null
+  const entries: [string, string][] = []
+  for (const [k, v] of Object.entries(headers)) {
+    if (typeof v !== 'string') return null
+    if (!RESERVED_PROTO_KEYS.has(k)) entries.push([k, v])
+  }
+  return Object.freeze(Object.fromEntries(entries))
+}
+
+/**
+ * The response header plane keeps its observed-empty seal for an omitted plane (systemic-26b15aeae5 scoped the
+ * unrecorded seal to the request plane: body framing and credit of json-only rebuilt fixtures are unchanged).
+ */
+export function freezeResponseHeaderPlane(
+  headers: Readonly<Record<string, string>> | null | undefined,
+): RequestHeaderPlane {
+  const entries: [string, string][] = []
+  if (headers && typeof headers === 'object') {
+    for (const [k, v] of Object.entries(headers)) {
+      if (typeof v === 'string' && !RESERVED_PROTO_KEYS.has(k)) entries.push([k, v])
+    }
+  }
+  return Object.freeze(Object.fromEntries(entries))
+}
+
+/**
+ * COUNCIL-ARM-IDENTITY W1 (systemic-800c810898): a recorded arm identity re-decoded by the port's fail-closed codec into
+ * a fresh deep-frozen copy (the fact never aliases the caller's object; a malformed record seals `unattested`).
+ */
+export const sealArmIdentity = (
+  identity: Readonly<HostArmIdentity> | undefined,
+): Readonly<HostArmIdentity> | undefined =>
+  identity === undefined ? undefined : freezeHostArmIdentity(identity)
+
+/** Whether two sealed identities are the same record (both absent, or the same codec-canonical value). */
+export const sameSealedArmIdentity = (
+  a: Readonly<HostArmIdentity> | undefined,
+  b: Readonly<HostArmIdentity> | undefined,
+): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+
+/**
+ * A rebuilt transcript entry's arm identity: admitted only when the rebuild HOLDS a signing key and the entry's host
+ * signature verifies under it (`verifyHostRecordSignature`), then re-decoded by the port codec. A keyless rebuild, an
+ * unsigned entry, or a signature that does not verify replays a recorded identity `unattested` (`fact_log_unbound`),
+ * never as an attestation; an absent one stays absent (the fact log's unprojected reading).
+ */
+export function rebuiltArmIdentity(
+  entry: Parameters<typeof verifyHostRecordSignature>[0],
+  signingKey: string | undefined,
+): Readonly<HostArmIdentity> | undefined {
+  const raw: unknown = (entry as { readonly armIdentity?: unknown }).armIdentity
+  if (raw === undefined) return undefined
+  const verified =
+    signingKey !== undefined && signingKey !== '' && verifyHostRecordSignature(entry, signingKey)
+  return freezeHostArmIdentity(verified ? raw : { kind: 'unattested', reason: 'fact_log_unbound' })
+}
+
 const cloneList = (values: readonly string[] | undefined): string[] | undefined =>
   values ? [...values] : undefined
 const cloneValues = <T extends object>(items: Iterable<T>): T[] => [...items].map(v => ({ ...v }))
@@ -257,6 +341,8 @@ interface HostExchangeCommonFields {
   wireAuthCustody?: Readonly<Ports.HostWireAuthCustody>
   /** ABN R6: the broker CSRF binder's pre-redaction wire binding (names only); absent when it bound nothing. */
   csrfWireBinding?: Readonly<Ports.WireCsrfBinding>
+  /** COUNCIL-ARM-IDENTITY W1 (E1): the broker's egress arm identity (codec-sealed at mint); absent = unprojected. */
+  armIdentity?: Readonly<HostArmIdentity>
   /** DJ-RCP S0: the hop's session-jar lineage, sealed by `Ports.freezeJarLineage` on record; absent = none stamped. */
   jarLineage?: Readonly<Ports.JarLineage>
   /** DJ-RCP S0 (CE-21): the broker cut a raw response `Set-Cookie` line; only `true` is recorded. */
@@ -271,7 +357,11 @@ export interface HostExchangeFact extends Readonly<HostExchangeCommonFields> {
   readonly origin: string
   readonly pathAndQuery: string
   readonly status: number | null
-  readonly requestHeaders: Readonly<Record<string, string>>
+  /**
+   * systemic-7f3a7c1298: the recorded request header plane; `null` = unrecorded (an omitted plane, or a value that was not
+   * one string), never an observed empty `{}` plane.
+   */
+  readonly requestHeaders: Readonly<Record<string, string>> | null
   readonly rawRequestBody: string | null
   readonly responseHeaders: Readonly<Record<string, string>>
   readonly rawResponseBody: string | null
@@ -442,7 +532,7 @@ const COMMON_EXCHANGE_KEYS = [
 ] as const
 
 /** ABN R6: broker wire custody projected onto every entry (the fact copies are frozen in `recordExchange`). */
-const HOST_WIRE_BINDING_KEYS = ['wireAuthCustody', 'csrfWireBinding'] as const
+const HOST_WIRE_BINDING_KEYS = ['wireAuthCustody', 'csrfWireBinding', 'armIdentity'] as const
 type HostWireBindingKey = (typeof HOST_WIRE_BINDING_KEYS)[number]
 
 const FACT_SCALAR_KEYS = [
@@ -541,18 +631,6 @@ function headerValues(
     }
   }
   return out
-}
-
-function freezeHeaderMap(
-  headers: Readonly<Record<string, string>> | null | undefined,
-): Readonly<Record<string, string>> {
-  const entries: [string, string][] = []
-  if (headers && typeof headers === 'object') {
-    for (const [k, v] of Object.entries(headers)) {
-      if (typeof v === 'string' && !RESERVED_PROTO_KEYS.has(k)) entries.push([k, v])
-    }
-  }
-  return Object.freeze(Object.fromEntries(entries))
 }
 
 function freezeHostEntry(entry: HostTranscriptEntry): HostTranscriptEntry {
@@ -934,7 +1012,8 @@ function sealedResponseJson(fact: HostExchangeFact): SealedResponseReading {
         method: fact.method.toUpperCase(),
         status: fact.status,
         target: fact.pathAndQuery,
-        requestHeaders: Object.entries(fact.requestHeaders),
+        // An unrecorded request plane frames as unrecorded (`null`), never as an observed empty one.
+        requestHeaders: fact.requestHeaders === null ? null : Object.entries(fact.requestHeaders),
         responseHeaders: Object.entries(fact.responseHeaders),
       },
       false,
@@ -952,12 +1031,10 @@ function sealedResponseJson(fact: HostExchangeFact): SealedResponseReading {
 function projectedResponseHeaders(
   fact: HostExchangeFact,
   reading: SealedResponseReading,
-): Record<string, string> | undefined {
-  const headers =
-    reading.kind === 'cut' && !carriesBrokerCutMark(fact.responseHeaders)
-      ? { ...fact.responseHeaders, [BROKER_CUT_MARK_HEADER]: '1' }
-      : { ...fact.responseHeaders }
-  return Object.keys(headers).length > 0 ? headers : undefined
+): Record<string, string> {
+  return reading.kind === 'cut' && !carriesBrokerCutMark(fact.responseHeaders)
+    ? { ...fact.responseHeaders, [BROKER_CUT_MARK_HEADER]: '1' }
+    : { ...fact.responseHeaders }
 }
 
 function safeJsonParse(raw: string | null | undefined): unknown {
@@ -1043,11 +1120,12 @@ function buildUrlString(origin: string, pathAndQuery: string, explicitUrl?: stri
 function buildCarrierText(
   method: string,
   pathAndQuery: string,
-  requestHeaders: Readonly<Record<string, string>>,
+  requestHeaders: Readonly<Record<string, string>> | null,
   rawRequestBody: string | null,
 ): string {
   const parts = [`${method.toUpperCase()} ${pathAndQuery}`]
-  if (Object.keys(requestHeaders).length > 0) parts.push(JSON.stringify(requestHeaders))
+  if (requestHeaders !== null && Object.keys(requestHeaders).length > 0)
+    parts.push(JSON.stringify(requestHeaders))
   if (rawRequestBody) parts.push(rawRequestBody)
   return parts.join('\n')
 }
@@ -1172,6 +1250,11 @@ function assertSameExchangeContent(
     rawRequestBody: [text(existing.rawRequestBody), text(input.rawRequestBody)],
     rawResponseBody: [text(existing.rawResponseBody), text(input.rawResponseBody)],
     actor: [existing.actor ?? null, input.actor ?? null],
+    // c60-cd586bcd7f: one exchange id carries ONE sealed arm identity (a re-record never swaps it silently).
+    armIdentity: [
+      sameSealedArmIdentity(existing.armIdentity, sealArmIdentity(input.armIdentity)),
+      true,
+    ],
   }).filter(([, [was, now]]) => !Object.is(was, now))
   if (differs.length === 0) return existing
   const fields = differs.map(([k]) => k).join(',')
@@ -1295,8 +1378,8 @@ export class HostFactLog {
         ? ((this.nextSeq = Math.max(this.nextSeq, input.seq)), input.seq)
         : ++this.nextSeq
 
-    const requestHeaders = freezeHeaderMap(input.requestHeaders)
-    const responseHeaders = freezeHeaderMap(input.responseHeaders)
+    const requestHeaders = freezeRequestHeaderPlane(input.requestHeaders)
+    const responseHeaders = freezeResponseHeaderPlane(input.responseHeaders)
     const rawRequestBody = input.rawRequestBody != null ? String(input.rawRequestBody) : null
     const rawResponseBody = input.rawResponseBody != null ? String(input.rawResponseBody) : null
 
@@ -1435,6 +1518,7 @@ export class HostFactLog {
       artifact: input.artifact ? Object.freeze({ ...input.artifact }) : input.artifact,
       wireAuthCustody: Ports.freezeHostWireAuthCustody(input.wireAuthCustody),
       csrfWireBinding: Ports.freezeWireCsrfBinding(input.csrfWireBinding),
+      armIdentity: sealArmIdentity(input.armIdentity),
       jarLineage:
         input.jarLineage === undefined ? undefined : Ports.freezeJarLineage(input.jarLineage),
       responseSetCookieHeaderTruncated:
@@ -1644,9 +1728,11 @@ export class HostFactLog {
       origin: fact.origin,
       pathAndQuery: sanitizer.redactText(fact.pathAndQuery, channel),
       status: fact.status,
-      requestHeaders: Object.freeze(
-        sanitizer.sanitizeHttpHeaders({ ...fact.requestHeaders }, channel),
-      ),
+      // systemic-7f3a7c1298: an unrecorded request header plane stays unrecorded in the worker view.
+      requestHeaders:
+        fact.requestHeaders === null
+          ? null
+          : Object.freeze(sanitizer.sanitizeHttpHeaders({ ...fact.requestHeaders }, channel)),
       requestBody:
         fact.rawRequestBody !== null ? sanitizer.redactText(fact.rawRequestBody, channel) : null,
       responseHeaders: Object.freeze(
@@ -1696,8 +1782,9 @@ export class HostFactLog {
         fact.rawRequestBody !== null && requestJsonReading(fact.rawRequestBody).kind === 'ambiguous'
           ? fact.rawRequestBody
           : undefined,
-      requestHeaders:
-        Object.keys(fact.requestHeaders).length > 0 ? { ...fact.requestHeaders } : undefined,
+      // systemic-26b15aeae5 / systemic-7f3a7c1298: an observed empty header plane stays `{}` (omitting it would rebuild
+      // as unrecorded); an unrecorded plane is omitted, never signed as an observed `{}`.
+      requestHeaders: fact.requestHeaders === null ? undefined : { ...fact.requestHeaders },
       responseHeaders: projectedResponseHeaders(fact, reading),
       secretMatches:
         fact.secretMatches && fact.secretMatches.length > 0 ? [...fact.secretMatches] : undefined,
@@ -1843,8 +1930,19 @@ export class HostFactLog {
     const runId = options?.runId ?? transcript.runId
     const log = new HostFactLog(omitUndefined({ ...options, runId: runId || undefined }))
     log.rebuiltSourceSigned = new Map()
+    const seen = new Set<string>()
     ;(transcript.entries ?? []).forEach((rawEntry, index) => {
       const entry = rawEntry as HostTranscriptEntry
+      // c60-cd586bcd7f: one exchange id names ONE source entry, so an earlier (forged) entry never shadows a later
+      // verified one (the fact keeps the first record; the source map the last).
+      if (seen.has(entry.exchangeId))
+        throw new Error(`HostFactLog.fromTranscript: duplicate exchange id ${entry.exchangeId}`)
+      seen.add(entry.exchangeId)
+      // A keyed rebuild verifies the SOURCE entry's signature itself (a forged one throws, never re-signed); the log then
+      // signs its own projection, so a verified source never fails against a re-projection of the rebuilt fact.
+      const key = options?.signingKey
+      if (key && entry.hostSignature && !verifyHostRecordSignature(entry, key))
+        throw new Error(`HostFactLog.fromTranscript: forged hostSignature on ${entry.exchangeId}`)
       const step = entry.step
       const rawResp = typeof step.body === 'string' ? step.body : stringifyJsonOrRaw(step.json)
       // QA-A66FA24EF n4: the raw wire body (unfolded repeated keys) wins over `requestJson`.
@@ -1882,6 +1980,8 @@ export class HostFactLog {
           sessionId: resolveEntrySessionId(entry.sessionId, entry.wireCredentialProvenance),
           secretMatches: step.secretMatches,
           responseSetCookieHeaderTruncated: entry.responseSetCookieHeaderTruncated,
+          armIdentity: rebuiltArmIdentity(entry, key),
+          ...(key ? { hostSignature: undefined } : {}),
         }),
       )
       log.rememberSignedEntry(entry)
@@ -1909,6 +2009,7 @@ export class HostFactLog {
       startedAt?: number
       wireAuthCustody?: Ports.HostWireAuthCustody
       csrfWireBinding?: Ports.WireCsrfBinding
+      armIdentity?: HostArmIdentity
     },
   ): Readonly<HostExchangeFact> {
     return this.recordExchange(

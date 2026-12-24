@@ -187,6 +187,8 @@ const headerValue = (headers: Readonly<Record<string, string>>, name: string): s
 function bodyFieldNames(fact: HostExchangeFact): readonly string[] | null {
   const body = fact.rawRequestBody
   if (body === null || body.length === 0) return []
+  // systemic-7f3a7c1298: a body under an unrecorded header plane has no declared media type to parse by.
+  if (fact.requestHeaders === null) return null
   const type = headerValue(fact.requestHeaders, 'content-type').toLowerCase()
   if (type.includes('x-www-form-urlencoded')) return [...new URLSearchParams(body).keys()]
   if (!type.includes('json')) return []

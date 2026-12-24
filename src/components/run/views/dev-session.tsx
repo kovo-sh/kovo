@@ -492,16 +492,21 @@ function WhyReport({ w }: { w: InspectWhy }) {
   )
 }
 
-function WhySection({ runId }: { runId: string }) {
+/** `presetOp` (an overlay target's rejected operation) runs the query on mount and scrolls to it. */
+function WhySection({ runId, presetOp }: { runId: string; presetOp: string | null }) {
+  const ref = useRef<HTMLDivElement>(null)
   const [oracle, setOracle] = useState('')
-  const [op, setOp] = useState('')
-  const [key, setKey] = useState<string | null>(null)
+  const [op, setOp] = useState(presetOp ?? '')
+  const [key, setKey] = useState<string | null>(presetOp === null ? null : `${runId}||${presetOp}`)
+  useEffect(() => {
+    if (presetOp !== null) ref.current?.scrollIntoView({ block: 'start' })
+  }, [presetOp])
   const q = useInspectQuery(key, () =>
     inspectApi.why(runId, { oracle: oracle.trim(), op: op.trim() }),
   )
   return (
     <Section title="Counterfactual why">
-      <div data-testid="dev-why">
+      <div ref={ref} data-testid="dev-why">
         <form
           className="mb-1.5 flex flex-wrap items-center gap-1.5"
           onSubmit={e => {
@@ -547,6 +552,8 @@ function SessionInspectorBody({ workerId, focus }: { workerId: string; focus: st
   const model = useRunModel()
   const links = useLinks()
   const runId = model.detail.run.id
+  // Each overlay click remounts the why section with its operation, even when the same one is clicked twice.
+  const [why, setWhy] = useState<{ op: string; n: number } | null>(null)
   const summary = useInspectQuery(`summary:${runId}`, () => readRunSummaryCached(runId))
   const run = summary.kind === 'ok' && summary.result.kind === 'found' ? summary.result.value : null
   const worker = run?.workers.find(w => w.workerId === workerId)
@@ -612,7 +619,7 @@ function SessionInspectorBody({ workerId, focus }: { workerId: string; focus: st
               ]}
             />
           )}
-          <DevOverlaySummary />
+          <DevOverlaySummary onWhy={op => setWhy(w => ({ op, n: (w?.n ?? 0) + 1 }))} />
           {found.length + leads.length > 0 && (
             <Section title="Findings & leads" right={found.length + leads.length}>
               {found.map(f => (
@@ -670,7 +677,7 @@ function SessionInspectorBody({ workerId, focus }: { workerId: string; focus: st
             </Section>
           )}
           <TimelineSection runId={runId} workerId={workerId} />
-          <WhySection runId={runId} />
+          <WhySection key={why?.n ?? 0} runId={runId} presetOp={why?.op ?? null} />
         </div>
       </PaneBody>
     </>

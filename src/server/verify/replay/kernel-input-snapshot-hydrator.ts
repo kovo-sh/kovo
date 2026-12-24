@@ -18,6 +18,7 @@ import type { WithRunGrantCustody } from '../../kernel/causal/run-grant-custody-
 import { freezeJarLineage } from '../../core/ports/kernel-host-ports.ts'
 import type { RunGrantIsolationCustody } from '../coding-prove/prove-prior-run-custody.ts'
 import { decodeCustodyPlane } from './kernel-input-custody-codec.ts'
+import { kisHydratedArmIdentityOf } from './kis-arm-identity.ts'
 import type {
   KernelInputSnapshotV1,
   KisCanary,
@@ -121,6 +122,9 @@ export function toOracleExchange(f: KisFact): TenancyCanaryExchange & IntraTenan
       ? { credentialFingerprint: f.credentialFingerprint }
       : {}),
     ...(f.wireAuthCustody !== undefined ? { wireAuthCustody: f.wireAuthCustody } : {}),
+    // systemic-7f3a7c1298: read and capture make every identity explicit; an in-memory fact with none is post-W1, and
+    // a fact a KIS read armed with the minted pre-W1 marker keeps it (a recorded marker still reads malformed).
+    ...kisHydratedArmIdentityOf(f),
     ...(f.isShareOrGrantMutation !== undefined
       ? { isShareOrGrantMutation: f.isShareOrGrantMutation }
       : {}),

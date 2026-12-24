@@ -43,7 +43,6 @@
     "src/server/verify/coding-prove/prove-secondary-fk-settlement.ts": 2,
     "src/server/verify/coding-prove/prove-sent-keys.ts": 3,
     "src/server/verify/coding-prove/prove-wire-diff.ts": 5,
-    "src/server/verify/coding-prove/prove-ws-dispatch.ts": 2,
-    "src/server/verify/coding-prove/support/oob-custody-assembly.ts": 1
+    "src/server/verify/coding-prove/prove-ws-dispatch.ts": 2
   }
 }

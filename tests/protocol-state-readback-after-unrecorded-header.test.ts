@@ -56,8 +56,8 @@ describe('protocol-state readback: after-arm with no header record (ab14a5c1ba, 
     const arms = readbacks(pin('fp').input)
     const targets = arms.map(a => H.targetOf(a)!)
     const origin = arms[0]!.origin
-    assert.equal(readGroupBinding(arms, targets, origin)?.bound, false)
-    assert.equal(readGroup(arms, targets, origin), null)
+    assert.equal(readGroupBinding(arms, targets, origin, 'one_principal')?.bound, false)
+    assert.equal(readGroup(arms, targets, origin, 'one_principal'), null)
   })
 
   it('clean twin: the same selector on every readback still binds and confirms', () => {
@@ -68,6 +68,7 @@ describe('protocol-state readback: after-arm with no header record (ab14a5c1ba, 
         arms,
         arms.map(a => H.targetOf(a)!),
         arms[0]!.origin,
+        'one_principal',
       ),
     )
     const v = evaluateProtocolStateOracle({ oracle: 'authority_twin_mass_assign', input })
