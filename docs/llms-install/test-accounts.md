@@ -137,10 +137,14 @@ to the app, or more than one word that could be the code: a part of the link tha
 (`kovo lab mail --to ada@app-a.test --latest` shows them):
 
 ```json
-{ "signIn": { "mail": [
-  { "email": "ada@app-a.test", "via": "mail-link", "hint": "/api/auth/callback" },
-  { "email": "bob@app-a.test", "via": "mail-code", "hint": "Your code is" }
-] } }
+{
+  "signIn": {
+    "mail": [
+      { "email": "ada@app-a.test", "via": "mail-link", "hint": "/api/auth/callback" },
+      { "email": "bob@app-a.test", "via": "mail-code", "hint": "Your code is" }
+    ]
+  }
+}
 ```
 
 `kovo persona add` saves the hint with the account: after changing it, remove the persona and add it again. The link must sign
