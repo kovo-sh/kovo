@@ -236,7 +236,14 @@ describe('Family M DB-create clean-twin mutators (real kernel)', () => {
       new Set(
         report.applied.filter(a => at(a.fixture)).map(a => `${a.mutator}(${String(a.variant)})`),
       )
-    assert.deepEqual([...on(f => f === SEED_ID)].sort(), Object.keys(EXPECTED).sort())
+    // The same seed also feeds the `tenancy-related-issuer` lane (Family AO: a related issuer carrying its read's value).
+    const relatedIssuer = ['identity_header', 'request_body'].map(
+      v => `relatedIssuerCarriesDisplayedValue(${v})`,
+    )
+    assert.deepEqual(
+      [...on(f => f === SEED_ID)].sort(),
+      [...Object.keys(EXPECTED), ...relatedIssuer].sort(),
+    )
     const revocation = new Set(corpus.lifecycle.map(f => f.fixture))
     assert.deepEqual([...on(f => revocation.has(f))], ['revokeEffect401To403(null)'])
     for (const mode of ['read', 'write']) {
