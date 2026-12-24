@@ -66,10 +66,11 @@ const seeds = [
 
 describe('clean-twin Family AD: state_transition_binding fromHop as an untyped GraphQL GET read', () => {
   it('pins the P0 corpus case and its decoded-mutation twin', () => {
-    assert.deepEqual(
-      points.map(p => p.variant).sort(),
-      ['ambiguous_multi_op', 'apq_id_only', 'apq_short_hash'],
-    )
+    assert.deepEqual(points.map(p => p.variant).sort(), [
+      'ambiguous_multi_op',
+      'apq_id_only',
+      'apq_short_hash',
+    ])
     assert.deepEqual(replayCase(pin), { confirmed: false, reason: 'edge_binding/-' })
     assert.equal(replayCase(pinTwin).confirmed, true, 'decoded GET mutation fromHop confirms')
     assert.ok(seeds.length >= 2, 'a corpus state_transition_binding TP seeds the family')
@@ -85,7 +86,11 @@ describe('clean-twin Family AD: state_transition_binding fromHop as an untyped G
       for (const [seed, mutated] of mutants) {
         assert.equal(mutated.kind, 'oracle_input')
         const v = replayCase((mutated as { input: CorpusCase }).input)
-        assert.deepEqual(v, { confirmed: false, reason: 'edge_binding/-' }, `${p.variant} on ${seed.id}`)
+        assert.deepEqual(
+          v,
+          { confirmed: false, reason: 'edge_binding/-' },
+          `${p.variant} on ${seed.id}`,
+        )
       }
     })
   }

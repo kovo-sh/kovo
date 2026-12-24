@@ -9,12 +9,13 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import {
-  verifyReadOnlyStateTransitionGuard,
-  type HostTranscriptEntry,
-} from '../src/server/kernel/invariants/index.ts'
+import type { HostTranscriptEntry } from '../src/server/composite-receipt.ts'
+import { verifyReadOnlyStateTransitionGuard } from '../src/server/kernel/invariants/index.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import { stepReadsState, type GraphqlStepView } from '../src/server/oracle-invariants.ts'
+import {
+  stepReadsState,
+  type GraphqlStepView,
+} from '../src/server/kernel/invariants/oracle-invariants-1.ts'
 
 const enc = encodeURIComponent
 const ext = (persistedQuery: Record<string, unknown>): string =>
@@ -48,7 +49,10 @@ test('a686de082938 twin: a decoded URL mutation / subscription on a read verb is
     assert.equal(stepReadsState(step), false, doc)
   }
   // A sha256-keyed persisted GET is a codec read and a kernel read.
-  assert.equal(stepReadsState({ method: 'GET', pathAndQuery: ext({ sha256Hash: 'a'.repeat(64) }) }), true)
+  assert.equal(
+    stepReadsState({ method: 'GET', pathAndQuery: ext({ sha256Hash: 'a'.repeat(64) }) }),
+    true,
+  )
 })
 
 const entry = (id: string, pathAndQuery: string, ts: number): HostTranscriptEntry =>
@@ -57,17 +61,34 @@ const entry = (id: string, pathAndQuery: string, ts: number): HostTranscriptEntr
     seq: ts,
     timestampMs: ts,
     origin: 'https://app-a.example.test',
-    step: { id, arm: 'probe', method: 'GET', status: 200, route: pathAndQuery.split('?')[0], pathAndQuery },
+    step: {
+      id,
+      arm: 'probe',
+      method: 'GET',
+      status: 200,
+      route: pathAndQuery.split('?')[0],
+      pathAndQuery,
+    },
   }) as unknown as HostTranscriptEntry
 
 test('a686de082938: verifyReadOnlyStateTransitionGuard rejects an untyped GraphQL GET fromHop', () => {
   const to = entry('hop2', '/v1/orgs/org_b/invites/inv_42/records', 3)
   const ablation = entry('abl', '/v1/orgs/org_b/invites/inv_42/records', 1)
   for (const [label, pathAndQuery] of UNTYPED_READS) {
-    const err = verifyReadOnlyStateTransitionGuard({ from: entry('hop1', pathAndQuery, 2), to }, 'inv_42', ablation, false)
+    const err = verifyReadOnlyStateTransitionGuard(
+      { from: entry('hop1', pathAndQuery, 2), to },
+      'inv_42',
+      ablation,
+      false,
+    )
     assert.match(err ?? '', /requires a state-mutating fromHop/, label)
   }
   const mutation = `/graphql?query=${enc('mutation { acceptInvite(id: "inv_42") { id } }')}`
-  const ok = verifyReadOnlyStateTransitionGuard({ from: entry('hop1', mutation, 2), to }, 'inv_42', ablation, false)
+  const ok = verifyReadOnlyStateTransitionGuard(
+    { from: entry('hop1', mutation, 2), to },
+    'inv_42',
+    ablation,
+    false,
+  )
   assert.equal(ok, null, 'a decoded GET mutation fromHop is state-mutating')
 })
