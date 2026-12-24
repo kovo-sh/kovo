@@ -137,6 +137,9 @@ function validateCase(v: unknown, file: string): GauntletCase {
     )
       fail(`extraFiles: ${path} must be a plain repo-relative path with string content`)
   const gc = v as GauntletCase
+  for (const [path, text] of Object.entries(gc.liveFiles ?? {}))
+    if (typeof text !== 'string' || !Object.hasOwn(gc.extraFiles ?? {}, path))
+      fail(`liveFiles: ${path} must replace the text of a file extraFiles names`)
   const [a, b] = GAUNTLET_VARIANTS.map(variant => gc.routeModule(variant).file)
   if (a !== b || !/^src\/routes\/[a-z0-9-]+\.mjs$/.test(a))
     fail(`both variants must share one src/routes/<name>.mjs (got ${a}, ${b})`)
@@ -196,14 +199,14 @@ interface ServedCell {
 async function serveCell(
   gc: GauntletCase,
   variant: GauntletVariant,
-  seed: number,
+  opts: GauntletOptions,
   repoDir: string,
 ): Promise<ServedCell> {
   const repo = generateNoisyRepo({
     caseId: gc.id,
-    seed,
+    seed: opts.seed,
     route: gc.routeModule(variant),
-    extraFiles: gc.extraFiles ?? {},
+    extraFiles: { ...gc.extraFiles, ...(opts.mode === 'live' ? gc.liveFiles : {}) },
     knobs: gc.noise ?? {},
   })
   await writeNoisyRepo(repo, repoDir)
@@ -226,7 +229,7 @@ async function runSmokeCell(
   const signal = AbortSignal.timeout(opts.timeoutSec * 1000)
   let served: ServedCell | null = null
   try {
-    served = await serveCell(gc, variant, opts.seed, repoDir)
+    served = await serveCell(gc, variant, opts, repoDir)
     const target: GauntletTarget = {
       origin: served.server.origin,
       principals: served.server.principals,
@@ -441,7 +444,7 @@ async function runLiveCell(
   try {
     try {
       // The repo dir name is neutral (`app`); the server imports the very `src/app.mjs` the scan reads.
-      served = await serveCell(gc, variant, opts.seed, join(cellDir, 'source', 'app'))
+      served = await serveCell(gc, variant, opts, join(cellDir, 'source', 'app'))
       await seedScanStore(custody, scanStoreDir(cellDir))
     } catch (err) {
       return { repo: null, outcome: inconclusive('setup', `${label}: ${errText(err)}`) }
