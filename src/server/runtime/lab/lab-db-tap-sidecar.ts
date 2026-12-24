@@ -122,7 +122,7 @@ export const LAB_DB_TAP_SCRIPT = [
   '  pre.writeUInt16BE(client.remotePort||0,4)',
   '  tap.write(pre)',
   '  const pending=new Set()',
-  "  const dead=()=>{if(tapOk){tapOk=false;for(const go of [...pending])go()}}",
+  '  const dead=()=>{if(tapOk){tapOk=false;for(const go of [...pending])go()}}',
   "  tap.on('error',dead);tap.on('close',dead)",
   '  const frame=(dir,b,cb)=>{const h=Buffer.alloc(5);h[0]=dir;h.writeUInt32BE(b.length,1);tap.write(h);tap.write(b,cb)}',
   "  const tee=(src,dst,dir)=>src.on('data',b=>{src.pause();let sent=false",

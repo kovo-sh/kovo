@@ -66,7 +66,9 @@ interface OpenBracket {
 }
 
 /** Whether every tap stream feeding a log was decoded up to the fence (`undrained`: the bracket fails closed). */
-export type TapDrain = { readonly kind: 'drained' } | { readonly kind: 'undrained'; readonly cause: string }
+export type TapDrain =
+  | { readonly kind: 'drained' }
+  | { readonly kind: 'undrained'; readonly cause: string }
 
 /** Resolves once every statement the log's taps had handed the host before the call is observed. */
 export type TapDrainFence = (signal: AbortSignal) => Promise<TapDrain>
