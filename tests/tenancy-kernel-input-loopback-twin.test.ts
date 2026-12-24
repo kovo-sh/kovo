@@ -22,12 +22,12 @@ import {
   createCodingProveHost,
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/prove-host.ts'
+import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { ProveKernelSnapshotPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
   attestedPersonas,
   bearerArmIdentityStamp,
-  bindRecordedEvidence,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
 
