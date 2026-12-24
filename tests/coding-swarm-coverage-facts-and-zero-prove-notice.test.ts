@@ -75,6 +75,7 @@ function harness(o: { active: number; families: readonly string[] }) {
     sourceModulesProgress: () => ({ inspected: 3, total: 9, dirsTouched: 2, dirsTotal: 5 }),
     unprobedRouteFamilies: () => o.families,
     routeCoverage: () => ({
+      redirected_writes: [],
       unprovedLive2xxOps: [],
       routeStrataGaps: [],
       untouchedDirs: [],

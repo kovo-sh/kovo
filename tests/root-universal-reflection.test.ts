@@ -61,6 +61,7 @@ function orchestrator(f: Facts) {
     sourceModulesProgress: () => ({ inspected: 4, total: 4, dirsTouched: 0, dirsTotal: 0 }),
     unprobedRouteFamilies: () => [],
     routeCoverage: () => ({
+      redirected_writes: [],
       unprovedLive2xxOps: [],
       routeStrataGaps: [],
       untouchedDirs: [],

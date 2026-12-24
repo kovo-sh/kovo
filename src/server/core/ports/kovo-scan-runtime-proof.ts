@@ -428,6 +428,8 @@ export interface ExploreScriptExchange {
   readonly requestBody?: { readonly bytes: number; readonly sha256: string }
   /** Raw host fact: the `3xx` `Location` resolved to this round's minted `redirectCanary` origin (exact equality). */
   readonly redirectCanaryOrigin?: string
+  /** Scrubbed route a `3xx` answer's `Location` names (`redirectLocationTemplateOf`); absent = no `3xx` / `Location`. */
+  readonly redirectLocationTemplate?: string
   /** `sha256:<hex>` of the FULL exact-scrubbed response body (not the clipped preview). */
   readonly bodyDigest: string
   /** Raw host facts: another principal's owned canary in the full response body (`[]` = none). */
@@ -484,6 +486,15 @@ export interface ExplorePriorRow {
   readonly sightings: readonly ExplorePriorSighting[]
 }
 
+/** What a round's received HTML pages offer (distinct in the round): counts, and the run file that lists them. */
+export interface ExploreHtmlAffordances {
+  readonly forms: number
+  readonly links: number
+  /** HTML pages whose captured body was clipped: never read. */
+  readonly clippedPages: number
+  readonly path: string
+}
+
 export interface ExploreScriptOutcome {
   readonly ok: boolean
   readonly exitCode: 0 | 1
@@ -504,6 +515,8 @@ export interface ExploreScriptOutcome {
   readonly roundHar?: RoundHarArtifact
   /** What the run had already drawn on the round's operations before it (absent: nothing, or no route ledger). */
   readonly prior?: readonly ExplorePriorRow[]
+  /** The forms and links of the round's received HTML (absent: no HTML, or no route ledger). */
+  readonly htmlAffordances?: ExploreHtmlAffordances
   /** The round's `afterEach` cleanup failures (absent: none). */
   readonly cleanupWarnings?: readonly ProofCleanupWarning[]
 }

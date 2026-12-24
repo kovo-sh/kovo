@@ -28,7 +28,10 @@
 import { join } from 'node:path'
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
 import { exploreAutoMatrixProofsOf } from '../../core/ports/explore-auto-matrix.ts'
-import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  ExploreHtmlAffordances,
+  ExploreScriptExchange,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { foldHostMarkers } from '../../core/url/host-marker-path.ts'
@@ -60,6 +63,8 @@ import { hopFactsOf, type RouteHop, RoutePriorIndex } from './swarm-hop-tap.ts'
 import { isLiveWriteFoothold, wireRetiresRoute } from './route-write-siblings.ts'
 import { methodFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-siblings.ts'
 import { unsentWriteSiblingsOf } from './route-write-siblings.ts'
+import { redirectDestinationSplitOf, redirectedWritesOf } from './route-write-siblings.ts'
+import { HtmlAffordanceIndex, type HtmlAffordanceFold } from './html-affordance-indexer.ts'
 import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
 import { servedSpecOpsOf, type ServedSpecFold, type ServedSpecScan } from './served-openapi-ops.ts'
@@ -120,7 +125,7 @@ function stratumOf(persona: LedgerPersona | undefined, id: string): string {
 interface RouteEntry {
   readonly method: string
   readonly pathTemplate: string
-  /** First sighting per `persona status`, insertion-ordered. */
+  /** First sighting per `persona status redirect-target`, insertion-ordered. */
   readonly sightings: Map<string, RouteSighting>
 }
 
@@ -131,12 +136,14 @@ export class SwarmRouteLedger {
   private readonly surfaced = new Map<string, string>()
   /** What settled proves closed: operations, route families and the handed-off anomalies in their scope. */
   private readonly settlement: RouteLedgerSettlement
-  /** Every declared-spec, served-spec and browser wire-index `METHOD /template`, first-seen order (`unprobedRoutes`). */
+  /** Every declared-spec, served-spec, browser wire-index and HTML write-form `METHOD /template`, first-seen order. */
   private readonly discovered = new Set<string>()
   /** Shape keys (`routeShapeKeyOf`) of the seeded repo declared-spec routes: the only possibly mount-stripped ones. */
   private readonly declaredShapes = new Set<string>()
   /** Served OpenAPI / Swagger scan state: folded document digests + in-scope wire origins (`servedSpecOpsOf`). */
   private readonly servedSpecs: ServedSpecScan
+  /** The forms and links of every received HTML page (`/kovo-shared/html-affordances.jsonl`). */
+  private readonly html: HtmlAffordanceIndex
   /** Observed mount prefixes (ancestors included): single-flight in-flight + settled probes (`probeMountSpecs`). */
   private readonly mountSpecFlights = new MountPrefixSingleFlight()
   /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
@@ -162,6 +169,11 @@ export class SwarmRouteLedger {
     }
     this.counter = o.counter
     this.settlement = new RouteLedgerSettlement(o.counter)
+    this.html = new HtmlAffordanceIndex({
+      target: o.target,
+      counter: o.counter,
+      routeKeyOf: (method, url) => this.routeKeyOf(method, url),
+    })
     this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
     this.roster = new Map(o.personas.map(p => [p.id, p]))
     this.onAnomaly = o.onAnomaly
@@ -250,6 +262,16 @@ export class SwarmRouteLedger {
    */
   foldServedSpecs(f: ServedSpecFold): void {
     this.admitServedOps(servedSpecOpsOf(f, this.servedSpecs), f.plane)
+  }
+
+  /**
+   * Index one round's received HTML and seed `discovered` with its state-changing form operations (raw `unprobedRoutes`
+   * / `no_write_sibling` telemetry). A link or a `GET` form only reaches the file; nothing here opens an anomaly.
+   */
+  foldHtmlAffordances(f: HtmlAffordanceFold): ExploreHtmlAffordances | null {
+    const { writeOps, shown } = this.html.fold(f)
+    for (const op of writeOps) this.discovered.add(op)
+    return shown
   }
 
   /**
@@ -490,6 +512,7 @@ export class SwarmRouteLedger {
       unprovedLive2xxOps: this.unprovedLive2xxOps(),
       routeStrataGaps: this.strataGapsOver(probe.unprobedRoutes),
       ...probe,
+      redirected_writes: redirectedWritesOf(this.routes, op => this.settlement.has(op)),
     }
   }
 
@@ -521,6 +544,8 @@ export class SwarmRouteLedger {
       const pathTemplate = hopTemplateOf(route, hop)
       const { workerId, roundId } = fold
       const { persona, status, bodyDigest, bytes, exchangeId } = ex
+      const locationTemplate =
+        hop === undefined ? (ex.redirectLocationTemplate ?? null) : hop.redirectLocationTemplate
       lines.push(
         JSON.stringify({
           workerId,
@@ -531,11 +556,12 @@ export class SwarmRouteLedger {
           status,
           bytes,
           bodyDigest,
+          redirectLocationTemplate: locationTemplate,
           ...hopFactsOf(hop),
         }),
       )
       this.openExchangeAnomalies(ex, method, pathTemplate, fold)
-      const sighting = { persona, status, workerId, roundId, exchangeId }
+      const sighting = { persona, status, locationTemplate, workerId, roundId, exchangeId }
       const first = this.sight(method, pathTemplate, sighting)
       if (first === null) touched.add(`${method} ${pathTemplate}`)
       else repeats.note(`${method} ${pathTemplate}`, first)
@@ -586,11 +612,13 @@ export class SwarmRouteLedger {
     if (r === null) this.counter('route_ledger.unparsable_exchange_path')
     else {
       const template = hopTemplateOf(r.pathTemplate, hop)
-      this.sight(r.method, template, { persona, status, workerId, roundId, exchangeId })
+      const locationTemplate = hop.redirectLocationTemplate
+      const by = { persona, status, locationTemplate, workerId, roundId, exchangeId }
+      this.sight(r.method, template, by)
     }
   }
 
-  /** Record one `(persona, status)` sighting of `METHOD template`: `null` when new, else its first sighting. */
+  /** Record one `(persona, status, redirect target)` sighting of `METHOD template`: `null` when new, else its first sighting. */
   private sight(
     method: string,
     template: string,
@@ -599,7 +627,7 @@ export class SwarmRouteLedger {
     const key = `${method} ${template}`
     const entry = this.routes.get(key) ?? { method, pathTemplate: template, sightings: new Map() }
     this.routes.set(key, entry)
-    const at = `${s.persona} ${s.status}`
+    const at = `${s.persona} ${s.status} ${s.locationTemplate ?? ''}`
     const first = entry.sightings.get(at)
     if (first !== undefined) return first
     entry.sightings.set(at, { ...s, authenticated: this.authenticated.has(s.persona) })
@@ -646,7 +674,9 @@ export class SwarmRouteLedger {
   private factsOf(key: string, entry: RouteEntry, personaCount: number): RouteLedgerFact[] {
     const all = [...entry.sightings.values()]
     const out: RouteLedgerFact[] = []
-    const split = this.statusSplitOf(entry)
+    // Personas a write redirected to different targets (`302` beside `302`) are a raw delta fact, never a lead.
+    const byStatus = this.statusSplitOf(entry)
+    const split = byStatus.length >= 2 ? byStatus : redirectDestinationSplitOf(entry.method, all)
     if (split.length >= 2) out.push(this.fact('status_split', entry, split))
     const writes = all.filter(s => statusBucketOf(s.status) === '2xx')
     if (
@@ -703,7 +733,8 @@ export class SwarmRouteLedger {
 /** `persona:auth|unauth status worker:round ex=<id>`: one sighting with its attested auth tag. */
 function renderSighting(s: RouteSighting): string {
   const auth = s.authenticated ? 'auth' : 'unauth'
-  return `${s.persona}:${auth} ${s.status} ${s.workerId}:${s.roundId} ex=${s.exchangeId || 'unbound'}`
+  const to = s.locationTemplate === null ? '' : ` -> ${s.locationTemplate}`
+  return `${s.persona}:${auth} ${s.status}${to} ${s.workerId}:${s.roundId} ex=${s.exchangeId || 'unbound'}`
 }
 
 /**

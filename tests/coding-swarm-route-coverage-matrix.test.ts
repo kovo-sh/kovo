@@ -337,6 +337,7 @@ function rootOf(routes: RouteCoverageFacts) {
 }
 
 const FACTS: RouteCoverageFacts = {
+  redirected_writes: [],
   unprovedLive2xxOps: [
     {
       op: 'GET /api/docs/:id',
@@ -392,6 +393,7 @@ describe('Root route-coverage spill and footer', () => {
 
   it('elides every route-coverage segment at zero', () => {
     const { root } = rootOf({
+      redirected_writes: [],
       unprovedLive2xxOps: [],
       routeStrataGaps: [],
       untouchedDirs: ['lib'],
@@ -431,6 +433,7 @@ describe('Root route-coverage spill and footer', () => {
   it('GET-only collections render their own raw no_write_sibling count and never hold finish_scan', async () => {
     const { root } = rootOf({
       ...FACTS,
+      redirected_writes: [],
       unprovedLive2xxOps: [],
       routeStrataGaps: FACTS.routeStrataGaps.filter(g => g.kind === 'no_write_sibling'),
     })

@@ -184,6 +184,7 @@ describe('write-once app prelude and the 2-message KV head', () => {
 describe('idle wakes carry the unprobed write routes as a delta', () => {
   const FILE = '/kovo-shared/route-coverage.json'
   const routes = (unprobedRoutes: readonly string[]): RouteCoverageFacts => ({
+    redirected_writes: [],
     unprovedLive2xxOps: [],
     routeStrataGaps: [],
     untouchedDirs: [],

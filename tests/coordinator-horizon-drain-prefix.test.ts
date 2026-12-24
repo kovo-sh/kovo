@@ -106,6 +106,7 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
     sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
     unprobedRouteFamilies: () => [],
     routeCoverage: () => ({
+      redirected_writes: [],
       unprovedLive2xxOps: [],
       routeStrataGaps: [],
       untouchedDirs: [],

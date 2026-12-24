@@ -206,6 +206,7 @@ function rootOf(routes: RouteCoverageFacts) {
 }
 
 const OPEN: RouteCoverageFacts = {
+  redirected_writes: [],
   unprovedLive2xxOps: [],
   routeStrataGaps: [],
   untouchedDirs: [],
