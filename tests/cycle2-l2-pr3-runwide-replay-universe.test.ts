@@ -187,7 +187,7 @@ describe('run-wide <worker>:r<N> replay', () => {
 
   it('a wire lead cites the qualified id', () => {
     const lead = renderWireAnomaly({
-      ...{ kind: 'status_split', method: 'GET', pathTemplate: '/api/a', detail: 'd' },
+      ...{ kind: 'principal_split', method: 'GET', pathTemplate: '/api/a', detail: 'd' },
       exchangeIds: ['x1'],
       origin: { kind: 'round', workerId: 'w1', roundId: 'r3' },
     })

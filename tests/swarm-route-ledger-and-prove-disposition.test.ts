@@ -161,7 +161,7 @@ describe('(a) SwarmRouteLedger', () => {
     })
     assert.equal(
       renderRouteLedgerDiff(split),
-      'GET /api/b: status split (member 403 w1:r1, admin 200 w2:r1)',
+      'GET /api/b: authentication status split (member 403 w1:r1, admin 200 w2:r1)',
     )
   })
 

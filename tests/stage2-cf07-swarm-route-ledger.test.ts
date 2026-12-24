@@ -140,13 +140,13 @@ describe('(a) not_applicable never retires a raw differential', () => {
       ['alice', 'GET', '/api/docs/5', 200],
       ['bob', 'GET', '/api/docs/5', 404],
     ])
-    assert.deepEqual(postedOps(), ['status_split GET /api/docs/:id'])
+    assert.deepEqual(postedOps(), ['principal_split GET /api/docs/:id'])
     settle('open_redirect', 'GET /api/docs/5', 'not_applicable')
-    assert.equal(counters['wire_lead.retired.status_split'], undefined)
+    assert.equal(counters['wire_lead.retired.principal_split'], undefined)
     settle('open_redirect', 'GET /api/docs/5', null)
-    assert.equal(counters['wire_lead.retired.status_split'], 1)
+    assert.equal(counters['wire_lead.retired.principal_split'], 1)
     settle('open_redirect', 'GET /api/docs/5', 'not_applicable')
-    assert.equal(counters['wire_lead.retired.status_split'], 1)
+    assert.equal(counters['wire_lead.retired.principal_split'], 1)
   })
 
   test('a differential seen after a not_applicable still posts; after a confirmation it does not', () => {
@@ -159,7 +159,7 @@ describe('(a) not_applicable never retires a raw differential', () => {
       ['alice', 'GET', '/api/b/1', 200],
       ['bob', 'GET', '/api/b/1', 404],
     ])
-    assert.deepEqual(postedOps(), ['status_split GET /api/a/:id'])
+    assert.deepEqual(postedOps(), ['principal_split GET /api/a/:id'])
     assert.equal(counters['wire_lead.settled_before_post'], 1)
   })
 })
