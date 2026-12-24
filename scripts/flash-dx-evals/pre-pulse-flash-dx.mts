@@ -169,7 +169,7 @@ function rootOpeningTurn(target: string, files: readonly string[]): string {
   const plane = mkdtempSync(join(tmpdir(), 'kovo-pre-pulse-plane-'))
   planeDirs.push(plane)
   writeFileSync(join(plane, REPO_FILES_DOC), `${files.join('\n')}\n`)
-  const tree = renderRepoTree(files, { files: files.length, truncated: 0 })
+  const tree = renderRepoTree(files, { files: files.length, truncated: 0 }, [])
   writeFileSync(join(plane, REPO_TREE_DOC), tree)
   // Synthetic fill of the live code-graph summary: the tree stays on disk, so this line names the source areas.
   const perDir = new Map<string, number>()
