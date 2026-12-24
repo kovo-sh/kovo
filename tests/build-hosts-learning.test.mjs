@@ -149,7 +149,10 @@ const FAILED = { code: 1, stdout: '', stderr: 'npm ERR! network request failed\n
 const reachedLine = host =>
   `${JSON.stringify({ kovoEgress: 'reached', phase: 'build', host, via: 'proxy' })}\n`
 
-/** A repo whose `web` is built, and `boot()` on a fake engine: the result and both gates' configs. */
+/**
+ * A repo whose `web` is built, and `boot()` on a fake engine: the result and both gates' configs. `midBuild`: what
+ * `.kovo/lab.json` is changed to while the image builds.
+ */
 function appLab(t, manifest) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-build-hosts-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -162,14 +165,17 @@ function appLab(t, manifest) {
   const web = { build: { context: repo }, expose: ['3000'], networks: { default: null } }
   const networks = { default: { name: `${project}_default` } }
   const model = { name: project, services: { web }, networks }
-  const boot = async ({ buildLog = '', build = ok(), learnBuildHosts = false } = {}) => {
+  const boot = async ({ buildLog = '', build = ok(), learnBuildHosts = false, midBuild } = {}) => {
     const calls = []
     let override = ''
     const engine = {
       kovoProject: 'kovo',
       compose: async (args, options) => {
         if (args.includes('config')) return ok(JSON.stringify(model))
-        if (args.includes('build')) return build
+        if (args.includes('build')) {
+          if (midBuild !== undefined) writeFileSync(file, JSON.stringify(midBuild))
+          return build
+        }
         if (args.includes('up')) override = options.input.toString()
         const state = { Service: 'web', State: 'running', Health: '' }
         return ok(args.includes('ps') ? JSON.stringify(state) : '')
@@ -284,6 +290,24 @@ test('a learning build that fails still records its hosts once; learning again o
   assert.equal(again.buildGate.beyond.kind, 'learn')
   assert.deepEqual(again.result.buildHosts.learned, ['cdn.example'])
   assert.deepEqual(app.manifest(), { buildHosts: ['cdn.example', 'files.example'] })
+})
+
+test('a learning build adds to buildHosts as the file is when it ends, so an edit made meanwhile stays', async t => {
+  const cases = [
+    { edited: ['a', 'b'], settled: ['a', 'b', 'c'] },
+    { edited: [], settled: ['c'] },
+  ]
+  for (const { edited, settled } of cases) {
+    const app = appLab(t, { buildHosts: ['a'] })
+    const { result } = await app.boot({
+      buildLog: reachedLine('a') + reachedLine('c'),
+      learnBuildHosts: true,
+      midBuild: { buildHosts: edited },
+    })
+    assert.deepEqual(result.buildHosts.learned, ['c'])
+    assert.deepEqual(result.buildHosts.hosts, settled)
+    assert.deepEqual(app.manifest(), { buildHosts: settled })
+  }
 })
 
 test('kovo lab boot --learn-build-hosts reaches the boot, and the message tells the user what was learned', async t => {
