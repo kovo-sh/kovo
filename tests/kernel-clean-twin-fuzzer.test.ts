@@ -866,7 +866,10 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
         lines.join('\n'),
       /fixtures tp=[1-9]\d* fp=[1-9]\d* .*single_survival=[1-9]\d*\/[1-9]\d* .*decoys=[1-9]\d* mirrorDecoyFp=0 regressions=0 /,
     )
-    assert.doesNotMatch(tpInvariance.stderr, /^(?:MIRROR_DECOY_FP|FP_IDENTITY_MISS|TP_INVARIANCE_REGRESSION) /m)
+    assert.doesNotMatch(
+      tpInvariance.stderr,
+      /^(?:MIRROR_DECOY_FP|FP_IDENTITY_MISS|TP_INVARIANCE_REGRESSION) /m,
+    )
   })
   test('a TP cell the baseline records as surviving that drops rejects (real TP-invariance fuzzer)', () => {
     // Every recorded FN re-recorded as surviving: to the real fuzzer each one is a TP this kernel now drops.
@@ -895,7 +898,9 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
     assert.ok(lines.some(l => l.includes('KERNEL_TP_INVARIANCE_FUZZ_EXCERPT_TRUNCATED ')))
   })
   // The real CLI over the real corpus with an evaluator that confirms the clean twins `confirms` selects.
-  const confirmingFuzzer = (confirms: string): string => `import { registerHooks } from 'node:module'
+  const confirmingFuzzer = (
+    confirms: string,
+  ): string => `import { registerHooks } from 'node:module'
 const call = 'runFuzz(source.fixtures, source.evaluate,'
 const broken = \`runFuzz(source.fixtures, c =>
   c.side === 'fp' && ${confirms}
