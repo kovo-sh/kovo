@@ -10,15 +10,18 @@
  * A kernel evaluation that exits before its own grant scan names no code, so `statePollutionOf` also scans the sealed
  * exchanges themselves (`grantWindowPollutionOf`), whatever stage rejected the capsule.
  *
- * An `explore_unproved` capsule has no kernel verdict of its own, so it inherits the run's: `authorityPollutionOf`.
+ * An `explore_unproved` capsule has no kernel verdict of its own, so it inherits the run's, scoped to what can have
+ * reached its cited reads: `sealedAuthorityTaintOf` (once per sealed attempt), then `authorityTaintReaches` (per lead).
  */
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { bareKernelRejectCode } from '../leads/reject-lattice.ts'
+import { mutationMayHaveCommitted } from '../../kernel/fact-graph/builder.ts'
 import { buildOracleFactGraph, isEffectiveGrant } from '../../kernel/oracles/tenancy-visibility.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
-import { claimReferencedIds, probeReachOf } from './wire-facts.ts'
+import { claimReferencedIds, probeReachOf, responseLeavesOf } from './wire-facts.ts'
 
 /**
  * `principal_authority`: a grant, share, membership or role changed what a principal may do (it outlives the round, so
@@ -69,10 +72,14 @@ type PollutionVerdict = Pick<KernelInputSnapshotV1, 'reasonCode' | 'failedStage'
   readonly verdict: Pick<KernelInputSnapshotV1['verdict'], 'reasonCode' | 'rejectedBy' | 'reason'>
 }
 
+/** The kernel verdict text token by token (reject codes and cited exchange ids). */
+const reasonTokensOf = (reason: string): string[] =>
+  reason.replaceAll('(', ' ').replaceAll(')', ' ').replaceAll(':', ' ').split(' ')
+
 /** Every pollution code a verdict carries, protocol-state `<oracleId>_` prefixes stripped. */
 function pollutionCodesOf({ reasonCode, failedStage, verdict }: PollutionVerdict): string[] {
-  const words = verdict.reason.replaceAll('(', ' ').replaceAll(')', ' ').replaceAll(':', ' ')
-  return [reasonCode, failedStage, verdict.reasonCode, verdict.rejectedBy, ...words.split(' ')]
+  const words = reasonTokensOf(verdict.reason)
+  return [reasonCode, failedStage, verdict.reasonCode, verdict.rejectedBy, ...words]
     .flatMap(code => (code ? [bareKernelRejectCode(code)] : []))
     .filter(code => Object.hasOwn(POLLUTION_CODES, code))
 }
@@ -84,16 +91,21 @@ function surelyBefore(a: KisFact, b: KisFact, sameRound: boolean): boolean {
   return sameRound && a.seq !== null && b.seq !== null && a.seq < b.seq
 }
 
+const sealedFactOf = (f: KisFact) => {
+  const exchange = toOracleExchange(f)
+  return buildOracleFactGraph([exchange]).exchangesById.get(oracleFactId(exchange))
+}
+
 /**
- * `SEALED_GRANT_BEFORE_PROBE` when a sealed exchange is an effective grant (the kernel's own `isEffectiveGrant`) that is
+ * The sealed exchanges behind `SEALED_GRANT_BEFORE_PROBE`: each is an effective grant (the kernel's own `isEffectiveGrant`) that is
  * not provably sent after the probe and either names the probe actor, names the probed object, or landed inside the
  * round's window (not provably before its anchor). The claim's own arms are no grant to the actor, and a control replays
  * the probed operation, so it counts only when it names the actor. A run-wide sibling has no window: it must touch.
  */
-function grantWindowPollutionOf(snapshot: KernelInputSnapshotV1): string | null {
+function windowGrantsOf(snapshot: KernelInputSnapshotV1): KisFact[] {
   const { claims, facts } = snapshot
   const probe = facts.find(f => f.exchangeId === claims.probe)
-  if (probe === undefined) return null
+  if (probe === undefined) return []
   const arms = new Set([claims.probe, claims.anchor, claims.before, claims.after])
   const controls = new Set([claims.privilegedControl, ...claims.controls])
   const openId = claims.anchor ?? claims.before ?? claims.privilegedControl
@@ -105,15 +117,17 @@ function grantWindowPollutionOf(snapshot: KernelInputSnapshotV1): string | null 
     if (arms.has(f.exchangeId)) return false
     const inRound = !runWide.has(f.exchangeId)
     if (surelyBefore(probe, f, inRound)) return false
-    const exchange = toOracleExchange(f)
-    const sealed = buildOracleFactGraph([exchange]).exchangesById.get(oracleFactId(exchange))
+    const sealed = sealedFactOf(f)
     if (sealed === undefined || !isEffectiveGrant(sealed, f.isShareOrGrantMutation)) return false
     if (reach.actor(f)) return true
     if (controls.has(f.exchangeId)) return false
     return reach.object(f) || (inRound && (open === undefined || !surelyBefore(f, open, true)))
   }
-  return facts.some(pollutes) ? SEALED_GRANT_BEFORE_PROBE : null
+  return facts.filter(pollutes)
 }
+
+const grantWindowPollutionOf = (snapshot: KernelInputSnapshotV1): string | null =>
+  windowGrantsOf(snapshot).length > 0 ? SEALED_GRANT_BEFORE_PROBE : null
 
 /** The pollution code of a sealed capsule: the one its verdict carries, else its own grant-window scan's; or `null`. */
 export const statePollutionOf = (snapshot: KernelInputSnapshotV1): string | null =>
@@ -177,9 +191,98 @@ export const flipsReach = (flips: AuthorityFlips, facts: readonly KisFact[]): bo
   )
 
 /**
- * The `principal_authority` pollution of a sealed attempt, or `null`. One such attempt taints every unproved explore
- * read of the run: the kernel cites the exchange, not every principal it reached.
+ * The `principal_authority` pollution one sealed attempt carries into the run's unproved explore reads.
+ * `run_wide`: the attempt names no exchange to scope it by, so it reaches every read. `exchanges`: only these can have
+ * changed what a read was allowed, unless the host stamps place each one after the read.
  */
-export const authorityPollutionOf = (snapshot: KernelInputSnapshotV1): string | null =>
-  pollutionCodesOf(snapshot).find(c => POLLUTION_CODES[c] === 'principal_authority') ??
-  grantWindowPollutionOf(snapshot)
+export type SealedAuthorityTaint =
+  | { readonly kind: 'run_wide'; readonly code: string }
+  | {
+      readonly kind: 'exchanges'
+      readonly code: string
+      /** Grants, exchanges the kernel cites as one, and every state change that may have landed: they reach any read. */
+      readonly writes: readonly KisFact[]
+      /** Plain reads that issued a handle this attempt's own probe carried: they reach only a read they overlap. */
+      readonly handleIssuers: readonly KisFact[]
+      /** Host completion stamps of the attempt's exchanges, on the axis of `writes[].sentOrder`. */
+      readonly doneOrderOf: ReadonlyMap<string, number>
+    }
+
+/** The kernel's own words for a token overlap (never a grant); any other text keeps the cited exchange a grant. */
+const HANDLE_OVERLAP_TEXT = 'victim-issued handle'
+
+const doneOrdersOf = (facts: readonly KisFact[]): ReadonlyMap<string, number> =>
+  new Map(
+    facts.flatMap(f => (typeof f.doneOrder === 'number' ? [[f.exchangeId, f.doneOrder]] : [])),
+  )
+
+/** The authority taint of a sealed attempt, or `null`. A veto that cites no sealed exchange is `run_wide` (fail closed). */
+export function sealedAuthorityTaintOf(
+  snapshot: KernelInputSnapshotV1,
+): SealedAuthorityTaint | null {
+  const { facts, verdict } = snapshot
+  const codes = pollutionCodesOf(snapshot).filter(c => POLLUTION_CODES[c] === 'principal_authority')
+  const code = codes[0]
+  if (code === undefined) {
+    const writes = windowGrantsOf(snapshot)
+    if (writes.length === 0) return null
+    const doneOrderOf = doneOrdersOf(facts)
+    return {
+      kind: 'exchanges',
+      code: SEALED_GRANT_BEFORE_PROBE,
+      writes,
+      handleIssuers: [],
+      doneOrderOf,
+    }
+  }
+  const tokens = new Set(reasonTokensOf(verdict.reason))
+  // The kernel cites an exchange by its raw id or by its fact-graph id (`<id>#<seq>`).
+  const cited = new Set(
+    facts.filter(f => tokens.has(f.exchangeId) || tokens.has(oracleFactId(toOracleExchange(f)))),
+  )
+  if (cited.size === 0) return { kind: 'run_wide', code }
+  const isOverlap =
+    codes.every(c => c === 'intervening_share_or_grant') &&
+    verdict.reason.includes(HANDLE_OVERLAP_TEXT)
+  // The kernel stops at its first hit, so every other grant or landed write of the attempt counts beside the cited one.
+  const isWrite = (f: KisFact): boolean => {
+    const sealed = sealedFactOf(f)
+    if (sealed === undefined || isEffectiveGrant(sealed, f.isShareOrGrantMutation)) return true
+    return !sealed.isReadOperation && mutationMayHaveCommitted(sealed)
+  }
+  const writes = facts.filter(f => (cited.has(f) && !isOverlap) || isWrite(f))
+  const handleIssuers = [...cited].filter(f => !writes.includes(f))
+  return { kind: 'exchanges', code, writes, handleIssuers, doneOrderOf: doneOrdersOf(facts) }
+}
+
+/**
+ * Whether a sealed attempt's taint may have reached the cited reads of an `explore_unproved` capsule. An exchange is out
+ * of reach only when the host sent it after EVERY cited read completed (the served probe and each peer denial: a role
+ * change between the two would fake the restriction), by stamps the attempt itself sealed for all of them; completion
+ * order alone never proves it. The origin or a lab fork never does either: the host attests one shared state plane
+ * (`core/ids/state-plane.ts`) and seals no fork on an exchange.
+ */
+export function authorityTaintReaches(
+  taint: SealedAuthorityTaint,
+  explore: KernelInputSnapshotV1,
+): boolean {
+  if (taint.kind === 'run_wide') return true
+  const sentAfterReads = ({ sentOrder }: KisFact): boolean =>
+    typeof sentOrder === 'number' &&
+    explore.facts.every(read => {
+      const done = taint.doneOrderOf.get(read.exchangeId)
+      return done !== undefined && done < sentOrder
+    })
+  if (!taint.writes.every(sentAfterReads)) return true
+  const overlaps = (issuer: KisFact): boolean => {
+    const { kind } = responseLeavesOf(issuer)
+    // A response `probeReachOf` cannot read whole may have issued anything.
+    if (carriesBrokerCutMark(issuer.responseHeaders) || (kind !== 'json' && kind !== 'markup'))
+      return true
+    return explore.facts.some(read => {
+      const reach = probeReachOf(explore, read)
+      return reach.actor(issuer) || reach.object(issuer)
+    })
+  }
+  return taint.handleIssuers.some(f => !sentAfterReads(f) && overlaps(f))
+}
