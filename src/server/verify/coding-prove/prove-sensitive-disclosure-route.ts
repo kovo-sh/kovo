@@ -174,14 +174,14 @@ export async function prepareSensitiveDisclosure({
   state,
   input,
 }: ProjectorSettlementContext): Promise<PreparedDisclosure> {
-  const rejected = (result: RoundExecutionResult): PreparedDisclosure => ({
-    kind: 'rejected',
+  const settled = (result: RoundExecutionResult): PreparedDisclosure => ({
+    kind: 'settled',
     result,
   })
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const mode = input.mode ?? SECRET_MINT
   if (mode !== SECRET_MINT && mode !== PROJECTION)
-    return rejected(
+    return settled(
       rejectedSettlement(
         pathTemplate,
         'missing_disclosure_claim',
@@ -190,7 +190,7 @@ export async function prepareSensitiveDisclosure({
     )
   const claim = claimOf(core, state, mode)
   if (claim.kind === 'gap')
-    return rejected(
+    return settled(
       withRejectFacts(
         rejectedSettlement(pathTemplate, claim.reasonCode, claim.hint),
         claim.reasonCode === 'missing_witness_role'

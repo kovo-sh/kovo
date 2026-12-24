@@ -3,7 +3,7 @@
  * arms -> the `auth_state_machine` projector -> the untouched kernel. The registry's `identity_binding` mode (route
  * aliases `identity_binding` / `password_recovery`) settles first, explicitly, through its own projector. A legacy
  * single-hop `control` + `probe` round never reaches this builder: the host routes it to the terminal settlement first
- * ({@link isMultiStepAuthRound}, `prepared-arm-settlement.ts`). Arms are read by role tag with the registry's role
+ * ({@link isMultiStepAuthRound}, `preparations/auth-state-machine.ts`). Arms are read by role tag with the registry's role
  * synonyms (`roleAliases`, canonical tag first); settlement params are the round's effective args (`--args` overlaid
  * with `kovo.bind({ params })`).
  */

@@ -4,7 +4,7 @@
  * assembles sealed facts: the round's recorded exchanges (raw custody from the fact log, host event order, each
  * persona's attested tenant / role), the ONE host-ledger `victimCanary` mint and the anonymous replay of the contract
  * violation (the kernel's public-data veto), which the host records before this builder runs
- * ({@link fieldScopeAnonProbeOf}, `prepared-arm-settlement.ts`). The script names the `baseline` (privileged canonical
+ * ({@link fieldScopeAnonProbeOf}, `preparations/field-scope-rls.ts`). The script names the `baseline` (privileged canonical
  * read) and `probe` arms and the claim's `objectId` / `fieldPath` (`--args`); the kernel itself derives every `p_low`
  * canonical-read mask from the transcript and binds `objectId` through the privileged read's own `c` at
  * `(objectId, fieldPath)`. Never decides a verdict; relays the kernel's verdict verbatim.

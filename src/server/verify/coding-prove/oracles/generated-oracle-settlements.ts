@@ -2,13 +2,18 @@
 // Regenerate: node scripts/gen-oracle-module-index.mts --write
 /**
  * Every settlement module, keyed by its snake_case settlement arm (sorted): the pure projector builders
- * `projector/builders/<name>.ts` and the flat route settlements `oracles/<name>.settle.ts`.
+ * `projector/builders/<name>.ts` (with the host preparations `preparations/<name>.ts`) and the flat route settlements
+ * `oracles/<name>.settle.ts`.
  */
 import type {
+  ArmPreparationIndex,
   ArmSettlementTable,
   ProjectorSettlementIndex,
   RouteSettlementIndex,
 } from '../oracle-module-contract.ts'
+import { prepare as auth_state_machine_prepare } from '../preparations/auth-state-machine.ts'
+import { prepare as field_scope_rls_prepare } from '../preparations/field-scope-rls.ts'
+import { prepare as timing_dose_prepare } from '../preparations/timing-dose.ts'
 import { settle as auth_state_machine_settle } from '../projector/builders/auth-state-machine.ts'
 import { settle as field_scope_rls_settle } from '../projector/builders/field-scope-rls.ts'
 import { settle as file_boundary_settle } from '../projector/builders/file-boundary.ts'
@@ -53,6 +58,15 @@ const PROJECTOR_SETTLEMENTS = {
 
 /** The arms settled synchronously through their pure oracle projector. */
 export const GENERATED_PROJECTOR_SETTLEMENTS = Object.freeze(PROJECTOR_SETTLEMENTS)
+
+const ARM_PREPARATIONS = {
+  auth_state_machine: auth_state_machine_prepare,
+  field_scope_rls: field_scope_rls_prepare,
+  timing_dose: timing_dose_prepare,
+} satisfies ArmPreparationIndex
+
+/** What the host sends before an arm's builder settles (an absent arm settles the round as recorded). */
+export const GENERATED_ARM_PREPARATIONS: ArmPreparationIndex = Object.freeze(ARM_PREPARATIONS)
 
 /** Every arm's one settlement, the table `prove-host-settlement.ts` dispatches (an unclaimed arm is a tsc error). */
 export const GENERATED_ARM_SETTLEMENTS: ArmSettlementTable = Object.freeze({

@@ -49,6 +49,7 @@ export const ZERO_CONTENTION_KINDS: readonly ZeroContentionKind[] = Object.freez
     inputs: Object.freeze([
       ORACLE_MODULES_ROOT,
       `${CODING_PROVE}/projector/builders`,
+      `${CODING_PROVE}/preparations`,
       `${CODING_PROVE}/sdk-minimal-surface.ts`,
       `${CODING_PROVE}/projector/universal-control-synthesizer.ts`,
     ]),

@@ -32,9 +32,9 @@ import { liveInputOf } from './live-slot-facts.ts'
 /** The route's canonical name (it rides the `field_scope_rls` settlement kind, dispatched by name). */
 export const SENSITIVE_DISCLOSURE_ORACLE = 'sensitive_disclosure'
 
-/** A `sensitive_disclosure` round after host preparation: a claim gap already rejected, or its citation's host binding. */
+/** A `sensitive_disclosure` round after host preparation: a claim gap already settled, or its citation's host binding. */
 export type PreparedDisclosure =
-  | { readonly kind: 'rejected'; readonly result: RoundExecutionResult }
+  | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
   | {
       readonly kind: 'claimed'
       readonly mode: SensitiveDisclosureCausalSpec['mode']
@@ -48,7 +48,7 @@ export function settlePreparedDisclosure(
   { core, state }: ProjectorSettlementContext,
   prepared: PreparedDisclosure,
 ): RoundExecutionResult {
-  if (prepared.kind === 'rejected') return prepared.result
+  if (prepared.kind === 'settled') return prepared.result
   const probePath = normalizePathTemplate(prepared.exposurePath)
   const settled = evaluateBoundDisclosure(core, state, prepared.bound)
   if (settled.kind === 'unarmed')

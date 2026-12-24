@@ -1,7 +1,7 @@
 /**
  * Clean Proving Layer W2B batch 2 (<5s, `$0`, unmocked): `auth_state_machine` (and its `identity_binding` mode),
  * `field_scope_rls` (and the `sensitive_disclosure` route of its kind) and `timing_dose` settle through their pure
- * projector: host preparation (`prepared-arm-settlement.ts`) -> custody builder -> projector -> untouched kernel. Every
+ * projector: host preparation (`preparations/<name>.ts`) -> custody builder -> projector -> untouched kernel. Every
  * send happens before the builder, which is synchronous.
  *   - live (prove host -> broker -> 127.0.0.1 target): the vulnerable target confirms in both rounds, its clean twin
  *     rejects with a kernel code;

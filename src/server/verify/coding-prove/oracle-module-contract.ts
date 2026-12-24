@@ -61,7 +61,7 @@ export type RouteSettlementIndex = Readonly<Partial<Record<SettlementArm, RouteS
 export type ProjectorSettlementContext = Pick<RouteSettlementContext, 'core' | 'state' | 'input'>
 
 /**
- * What the host's preparation step (`prepared-arm-settlement.ts`) did for an arm before its settlement ran:
+ * What the host's preparation step (`preparations/<name>.ts`) did for an arm before its settlement ran:
  *   - `transcript`: any control it sent is an ordinary recorded exchange of the round;
  *   - `disclosure` / `timing_dose`: the facts its sends produced that no recorded exchange carries (the bound citation of a
  *     `sensitive_disclosure` round, the host-timed dose trials).
@@ -70,6 +70,18 @@ export type PreparedRound =
   | { readonly kind: 'transcript' }
   | { readonly kind: 'disclosure'; readonly disclosure: PreparedDisclosure }
   | { readonly kind: 'timing_dose'; readonly collection: TimingDoseCollection }
+
+/** A round its arm settles, or one the arm's oracle does not judge: the terminal settlement's. */
+export type Preparation = PreparedRound | { readonly kind: 'terminal' }
+
+/**
+ * A migrated arm's host preparation (`preparations/<name>.ts`, `export const prepare: ArmPrepare`): every request its
+ * builder's kernel input still needs goes on the wire here, before the builder runs.
+ */
+export type ArmPrepare = (ctx: RouteSettlementContext) => Promise<Preparation>
+
+/** The generated preparation index: an absent arm settles the round as it was recorded. */
+export type ArmPreparationIndex = Readonly<Partial<Record<SettlementArm, ArmPrepare>>>
 
 /** The finished round plus what the host prepared for it. */
 export interface PreparedSettlementContext extends ProjectorSettlementContext {
