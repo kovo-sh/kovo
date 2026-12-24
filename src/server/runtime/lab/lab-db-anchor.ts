@@ -7,7 +7,8 @@
  *     project container's env names by one of its DNS aliases on a network both are attached to. An env value names a
  *     container only through the host of its DSN wire syntax (`readDsn`): a URL authority's host(s), or a value that is
  *     wholly `host[:port]`, so `HOST=db`, `postgres://u:p@db:5432/x` and `jdbc:postgresql://db/x` anchor `db`, while the
- *     scheme, user, password, database path and query of a DSN anchor nothing. An alias some project container also answers
+ *     scheme, user, password, database path and query of a DSN anchor nothing, nor does a value whose query names
+ *     another host or socket. An alias some project container also answers
  *     anchors nothing new (the project already owns it); one answered by two or more outside containers is the typed
  *     `alias_ambiguous` gap (fail closed: the engine DNS may answer either, so no candidate is guessed). Only a sidecar the host
  *     attests by its exact engine id (`excludeContainerIds`) is no DB of the lab: it never anchors nor counts as an
@@ -145,7 +146,7 @@ function engineDnsName(host: string): string {
 
 /**
  * What an env value dials, by wire syntax only. `read`: the whole value was understood, and these hosts and absolute
- * paths (one of them may be a socket dir) are all it names. `unread`: it may name a host beyond `hosts`.
+ * paths (one of them may be a socket dir) are all it names. `unread`: what it dials is not known.
  */
 export type DsnReading =
   | {
@@ -153,7 +154,13 @@ export type DsnReading =
       readonly hosts: ReadonlySet<string>
       readonly paths: readonly string[]
     }
-  | { readonly kind: 'unread'; readonly hosts: ReadonlySet<string> }
+  | { readonly kind: 'unread' }
+
+/**
+ * Query parameters that say where a client connects instead of the authority: libpq's host, address and service name,
+ * and the socket path of the MySQL clients.
+ */
+const DIAL_PARAMS = ['host', 'hostaddr', 'service', 'socket', 'unix_socket'] as const
 
 const isSpace = (ch: string): boolean => ch.trim() === ''
 
@@ -161,8 +168,8 @@ const isSpace = (ch: string): boolean => ch.trim() === ''
  * Read an env value by DSN wire syntax: a URL form (`scheme://[userinfo@]host[:port][,host2…][/path][?query]`, incl.
  * `jdbc:postgresql://`) names only its authority's hosts, never its scheme, user, password, database path or query; a
  * value that is wholly `host[:port]` (`DB_HOST=db`, `db:5432`) names that host; a `:`-joined list of absolute paths
- * names no host. Any other value (a libpq `host=pg port=5432`, a URL without a host or with one in its query, several
- * URLs) is `unread`.
+ * names no host. Any other value (a libpq `host=pg port=5432`, a URL without a host or with a host, service or socket in
+ * its query, several URLs) is `unread`.
  */
 export function readDsn(value: string): DsnReading {
   const v = value.trim()
@@ -175,7 +182,7 @@ export function readDsn(value: string): DsnReading {
     const paths = v.split(':')
     const isPath = (p: string): boolean =>
       p.startsWith('/') && [...p].every(ch => ch === '/' || isHostnameChar(ch))
-    return paths.every(isPath) ? { kind: 'read', hosts, paths } : { kind: 'unread', hosts }
+    return paths.every(isPath) ? { kind: 'read', hosts, paths } : { kind: 'unread' }
   }
   const scheme = v.slice(0, sep)
   const rest = v.slice(sep + 3)
@@ -191,15 +198,13 @@ export function readDsn(value: string): DsnReading {
     [...scheme].every(ch => ch === '+' || ch === ':' || isHostnameChar(ch)) &&
     !tail.includes('://') &&
     ![...tail].some(isSpace) &&
-    // libpq: a `host` / `hostaddr` parameter replaces the authority's host.
-    !query.has('host') &&
-    !query.has('hostaddr')
+    !DIAL_PARAMS.some(name => query.has(name))
   for (const part of authority.slice(authority.lastIndexOf('@') + 1).split(',')) {
     const host = hostOfHostPort(part)
     if (host === null) whole = false
     else hosts.add(engineDnsName(host))
   }
-  return whole ? { kind: 'read', hosts, paths: [] } : { kind: 'unread', hosts }
+  return whole ? { kind: 'read', hosts, paths: [] } : { kind: 'unread' }
 }
 
 /**
@@ -267,7 +272,9 @@ export async function dsnAliasAnchors(
   const gaps: LabDbGap[] = []
   for (const meta of project)
     for (const [key, value] of [...meta.env].sort(([a], [b]) => a.localeCompare(b))) {
-      for (const token of readDsn(value).hosts) {
+      const reading = readDsn(value)
+      if (reading.kind === 'unread') continue // the authority it shows may not be what it dials
+      for (const token of reading.hosts) {
         const holders = holdersOf(meta, token)
         // A project container answering the alias already anchors it through the compose labels.
         if (holders.length === 0 || holders.some(h => projectIds.has(h))) continue

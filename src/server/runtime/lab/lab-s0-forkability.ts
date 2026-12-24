@@ -390,6 +390,9 @@ export async function attestS0Forkability(input: {
   }
 }
 
+/** `origin` as every reading is keyed by: a trailing slash, a default port or letter case names no other target. */
+export const canonicalOrigin = (origin: string): string => new URL(origin).origin
+
 /** Which target a reading is about: a run, and the origin it was attested of. */
 export interface S0Target {
   readonly runId: string
@@ -406,7 +409,7 @@ export class S0Ledger {
   readonly #cleanupKey = `lab-s0-forkability:${randomUUID()}`
 
   get({ runId, origin }: S0Target): AttestedS0 | undefined {
-    return this.#frozen.get(runId)?.get(new URL(origin).origin)
+    return this.#frozen.get(runId)?.get(canonicalOrigin(origin))
   }
 
   /** `reading`, frozen for the target, or the one another router froze first. */
@@ -420,7 +423,7 @@ export class S0Ledger {
       this.#frozen.set(runId, ofRun)
       deferRunCleanup(runId, this.#cleanupKey, () => void this.#frozen.delete(runId))
     }
-    ofRun.set(new URL(origin).origin, reading)
+    ofRun.set(canonicalOrigin(origin), reading)
     return reading
   }
 }

@@ -42,6 +42,11 @@ export interface ShimContainer {
   readonly state: 'running' | 'created' | 'exited' | 'restarting'
   readonly lifecycle: ShimLifecycle
   readonly env: readonly string[]
+  /** Its command line (none configured when omitted). */
+  readonly entrypoint?: readonly string[]
+  readonly cmd?: readonly string[]
+  /** Its `--add-host` entries (`name:address`). */
+  readonly extraHosts?: readonly string[]
   readonly mounts: readonly ShimMount[]
   /** `hostIp`: the host address it is published on (`127.0.0.1` when omitted). */
   readonly ports: readonly {
@@ -131,11 +136,15 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
       ...{ Status: c.state, Running: running || restarting, Restarting: restarting },
       ...{ ExitCode: 0, Pid: 0, StartedAt: c.startedAt ?? '2026-01-01T00:00:00Z' },
     },
-    Config: { Image: c.image, Env: c.env, Labels: labelsOf(c), User: '1000:1000' },
+    Config: {
+      ...{ Image: c.image, Env: c.env, Labels: labelsOf(c), User: '1000:1000' },
+      ...{ Entrypoint: c.entrypoint ?? null, Cmd: c.cmd ?? null, WorkingDir: '/app' },
+    },
     HostConfig: {
       NetworkMode: network,
       AutoRemove: c.lifecycle.kind === 'one_off',
       PortBindings: bindings,
+      ExtraHosts: c.extraHosts ?? null,
     },
     Mounts: c.mounts.map(m =>
       m.kind === 'volume'
