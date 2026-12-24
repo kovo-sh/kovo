@@ -1,5 +1,6 @@
 import { isHttpAuthDenied, isHttpDeniedOrNotFound } from '../fact-graph/predicates.ts'
 import * as HO from '../support/host-order.ts'
+import { isAnonLoginWall } from './proof-receipt-3.ts'
 import { stepReadsState } from '../../oracle-invariants.ts'
 import {
   entryRequestPlanes,
@@ -572,6 +573,8 @@ export function selectTerminalControl(
       ctrl &&
       (semDenial ||
         isHttpDeniedOrNotFound(ctrl.step.status) ||
+        // S1-RK2: an anon login wall (auth_bypass parity) denies an unauthenticated terminal only, never an authd one.
+        (!st.termAuthd && c.termEx !== undefined && isAnonLoginWall(ctrl, c.termEx)) ||
         (st.termAblationIds.has(ctrl.exchangeId) &&
           outcomeIsAblationDenial(foldStatus(ctrl.step.status))))
     const cFor404 =

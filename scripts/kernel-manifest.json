@@ -4357,7 +4357,9 @@
         "verifyAuthBypassReceipt"
       ],
       "reachableFrom": [
-        "src/server/proof-receipt.ts::verifyReceipt"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -7416,6 +7418,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -7427,6 +7430,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -7483,6 +7487,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
