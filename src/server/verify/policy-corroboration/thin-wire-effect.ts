@@ -9,8 +9,9 @@
  *   - `own_object_disclosed`: the only host mint in the served body is the actor's own;
  *   - `wire_read_lacks_counterparty_data`: an `explore_unproved` read (raw crawl rows, no prove round) with no
  *     equal-or-higher-rank same-tenant peer refused the same object: without this floor every crawl `200` is a lead; or
- *     any read whose body carries no counterparty mint and that no recorded fact attests as another principal's data
- *     (`counterparty-witness.ts`): the route may have ignored the foreign selector and served the actor's own rows;
+ *     any access-control / tenancy read (`anonVetoScopeOf`) whose body carries no counterparty mint and that no recorded
+ *     fact attests as another principal's data (`counterparty-witness.ts`): the route may have ignored the foreign
+ *     selector and served the actor's own rows. A non-authz claim never rests on another principal's data;
  *   - `probe_unrecorded` / `probe_not_served`: nothing was obtained;
  *   - `intervening_state_pollution`: an effect was obtained, but the run changed a grant, role or the state under test
  *     (`state-pollution.ts`). Reported only when no other refusal holds but a missing counterparty witness, so the intake
@@ -43,6 +44,7 @@ import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snap
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { statePollutionOf, surelyBefore } from './state-pollution.ts'
 import {
+  anonVetoScopeOf,
   claimReferencedIds,
   decodedRequestOf,
   isAnonymousKisFact,
@@ -272,12 +274,16 @@ export function thinWireEffectOf(
     : settled
 }
 
-/** A disclosure with no counterparty mint that no recorded fact ties to another principal. */
+/**
+ * An access-control / tenancy disclosure with no counterparty mint that no recorded fact ties to another principal.
+ * A non-authz claim (`anonVetoScopeOf`) never rests on another principal's data, so the floor does not apply to it.
+ */
 function isUnwitnessedRead(
   snapshot: KernelInputSnapshotV1,
   settled: Exclude<ThinWireSettlement, { readonly kind: 'refused' }>,
 ): boolean {
   if (settled.kind !== 'live_effect' || settled.effect.kind !== 'disclosure') return false
+  if (anonVetoScopeOf(snapshot) === 'non_authz') return false
   const probe = probeOf(snapshot)
   return (
     settled.effect.mint === 'none' &&
