@@ -3,6 +3,7 @@ import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { selectorValues as factSelectorValues } from '../fact-graph/builder.ts'
 import { hasMediaType } from '../../core/http/header-read.ts'
 import { servedRecord, servedWithoutRefusal } from '../fact-graph/predicates.ts'
+import { isUnservedGraphqlRead } from '../fact-graph/unserved-graphql-read.ts'
 import { buildOracleFactGraph } from './tenancy-visibility.ts'
 import { isAnonExchange, normStr, PUBLIC_TENANTS } from '../support/tenant-identity.ts'
 import {
@@ -1402,11 +1403,14 @@ export function victimIssuedHandle(
   // victim-issued data (opaque grant, not an exploratory leak). A blind response redeems. `isEmptyCollectionRead` / `isAnonRefusedRead`
   // hops redeem victim write-issued handles only (`replaySafe`: `empty` takes no token a query read issued, `credless` does).
   const okOrRedirect = (o: TypedOutcome) => outcomeIsOk(o) || outcomeIsRedirect(o)
+  // FL-GQL-NULL-READ (R3-05): a wire-attested GraphQL `query` whose every root resolved `null` served nothing, like a clean
+  // REST 404; a mutation, persisted / unknown op, non-null root, or cookie / credential / redirect header still succeeds.
   const ok = (f: FactExchange) =>
     f.method.toUpperCase() !== 'DELETE' &&
     (f.status == null || okOrRedirect(foldStatus(Math.trunc(f.status)))) &&
     !f.hasTypedDenialError &&
-    servedRecord(f)
+    servedRecord(f) &&
+    !isUnservedGraphqlRead(f)
   // FIX-C10V13-P0-2 / EP-W0 (R3-05): a clean wire refusal (`isCleanWireRefusal`: complete REST 401 / 403 / 404, no Location, never
   // RPC/framed) setting no cookie was not fulfilled (RFC 9110 §15.5); other statuses (400/409/5xx/none) stand.
   // FIX-C10V14-P0-1 (R3-05): cookie names `ex`'s persona jar held when `f` was sent: its non-empty request `Cookie` pairs plus every
