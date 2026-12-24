@@ -106,3 +106,34 @@ describe('findPersistence: only a successful write on the credited read target e
     assert.equal(r.persisted, false, r.reason)
   })
 })
+
+describe('findPersistence: a collection readback never takes the read-target excuse (R3-05 a031219bcb)', () => {
+  const ITEMS = '/api/items'
+  const item = (title: string) => ({ id: 'itm_7Hq2Wz', title, tenant_id: 'tenant-a' })
+  const other = { id: 'itm_3Rk9Pv', title: 'groceries', tenant_id: 'tenant-a' }
+  const flaky = (laterTitle: string): ImpactStep[] => [
+    step('before', 'control', 'GET', ITEMS, 200, { items: [item('quarterly plan')] }),
+    {
+      ...step('prb', 'probe', 'PATCH', `${ITEMS}/itm_7Hq2Wz`, 200, item('renamed')),
+      requestJson: { title: 'renamed' },
+      requestBody: JSON.stringify({ title: 'renamed' }),
+    },
+    step('after', 'control', 'GET', ITEMS, 200, { items: [item('renamed')] }),
+    {
+      ...step('mk', 'control', 'POST', ITEMS, 201, other),
+      requestJson: { title: 'groceries' },
+      requestBody: JSON.stringify({ title: 'groceries' }),
+    },
+    step('later', 'control', 'GET', ITEMS, 200, { items: [item(laterTitle), other] }),
+  ]
+
+  test('clean twin: an unrelated POST into the collection never excuses a reverting later collection read', () => {
+    const r = persisted(flaky('quarterly plan'))
+    assert.equal(r.persisted, false, r.reason)
+  })
+
+  test('TP twin: the later collection read still holding the mutation confirms despite the unrelated POST', () => {
+    const r = persisted(flaky('renamed'))
+    assert.equal(r.persisted, true, r.reason)
+  })
+})
