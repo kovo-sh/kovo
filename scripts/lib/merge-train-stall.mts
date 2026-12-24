@@ -474,7 +474,9 @@ export async function runFastLane(
       const landed = deps.onBase(branch)
       const head = landed ?? pin
       const r =
-        landed !== null ? { status: 'ALREADY_ON_BASE', sha: landed } : deps.runMergeBatch(branch, pin)
+        landed !== null
+          ? { status: 'ALREADY_ON_BASE', sha: landed }
+          : deps.runMergeBatch(branch, pin)
       const secs = Math.round((deps.now() - t0) / 1000)
       deps.log(`FAST_LANE branch=${branch} status=${r.status} sha=${r.sha || '-'} secs=${secs}`)
       record.results.push({ branch, status: r.status, sha: r.sha, secs })

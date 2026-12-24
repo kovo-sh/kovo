@@ -53,7 +53,10 @@ function deps(file: string, tip: () => string, over: Partial<FastLaneDeps> = {})
 
 test('the fast lane runs merge-batch pinned to the checked ticket sha', async t => {
   const f = fixture(t)
-  enqueueBranch({ branch: BRANCH, sha: CHECKED, docsOnly: true, gateLane: 'scoped' }, { file: f.file })
+  enqueueBranch(
+    { branch: BRANCH, sha: CHECKED, docsOnly: true, gateLane: 'scoped' },
+    { file: f.file },
+  )
   const lane = deps(f.file, () => CHECKED)
   assert.equal(await runFastLane([BRANCH], lane.d), 0)
   assert.deepEqual(lane.landed, [{ branch: BRANCH, pin: CHECKED }])
@@ -61,7 +64,10 @@ test('the fast lane runs merge-batch pinned to the checked ticket sha', async t 
 
 test('a tip that moved while the fast lane waited for the flock never lands', async t => {
   const f = fixture(t)
-  enqueueBranch({ branch: BRANCH, sha: CHECKED, docsOnly: true, gateLane: 'scoped' }, { file: f.file })
+  enqueueBranch(
+    { branch: BRANCH, sha: CHECKED, docsOnly: true, gateLane: 'scoped' },
+    { file: f.file },
+  )
   let tip = CHECKED
   let probes = 0
   const lane = deps(f.file, () => tip, {
@@ -72,7 +78,10 @@ test('a tip that moved while the fast lane waited for the flock never lands', as
   })
   assert.equal(await runFastLane([BRANCH], lane.d), 1)
   assert.deepEqual(lane.landed, [], lane.logs.join('\n'))
-  assert.ok(lane.logs.some(l => l.includes(`branch=${BRANCH} status=STALE_HEAD`)), lane.logs.join('\n'))
+  assert.ok(
+    lane.logs.some(l => l.includes(`branch=${BRANCH} status=STALE_HEAD`)),
+    lane.logs.join('\n'),
+  )
   assert.equal(readQueue(f.file).entries.find(e => e.branch === BRANCH)?.state, 'queued')
 })
 
@@ -119,15 +128,21 @@ test('real daemon --fast-lane skips a branch whose tip moved past its ticket sha
   git('switch', '-q', 'main')
   const mainBefore = git('rev-parse', 'main')
 
-  const r = spawnSync(process.execPath, [DAEMON, '--fast-lane', BRANCH, '--repo', repo, '--no-push'], {
-    cwd: repo,
-    env,
-    encoding: 'utf8',
-  })
+  const r = spawnSync(
+    process.execPath,
+    [DAEMON, '--fast-lane', BRANCH, '--repo', repo, '--no-push'],
+    {
+      cwd: repo,
+      env,
+      encoding: 'utf8',
+    },
+  )
   const out = `${r.stdout}\n${r.stderr}`
   assert.equal(r.status, 1, out)
   assert.match(out, new RegExp(`FAST_LANE branch=${BRANCH} status=STALE_HEAD sha=${checked}`))
   assert.equal(git('rev-parse', 'main'), mainBefore, 'nothing landed on main')
-  const ticket = readQueue(join(state, 'merge-train-queue.json')).entries.find(e => e.branch === BRANCH)
+  const ticket = readQueue(join(state, 'merge-train-queue.json')).entries.find(
+    e => e.branch === BRANCH,
+  )
   assert.equal(ticket?.state, 'queued', 'the ticket stays queued for the train')
 })
