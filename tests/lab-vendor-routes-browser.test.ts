@@ -485,6 +485,7 @@ test("the sign-in browser's route guard answers faked vendor pages through the g
         recordCustody: true,
         onNavigationOrigin: undefined,
       }),
+      hostFetch: async () => assert.fail('no request to the app'),
       vendor: { routes: lab.routes, session: new LabVendorSession(), secrets: [PERSONA_PASSWORD] },
       onRefusedWrite: () => assert.fail('no write is refused'),
     },

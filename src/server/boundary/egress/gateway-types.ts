@@ -142,6 +142,13 @@ export interface LoopbackProxyContextBinding {
   unregister(): void
 }
 
+/** Proxy credentials for ONE request the host itself sends: one `CONNECT`, to one `host:port`, once. */
+export interface LoopbackConnectTicket {
+  readonly proxyConfig: { server: string; username: string; password: string }
+  /** The request is over: a ticket it never redeemed opens nothing any more. */
+  revoke(): void
+}
+
 export interface EgressLoopbackProxy {
   readonly url: string
   readonly host: '127.0.0.1'
@@ -150,6 +157,11 @@ export interface EgressLoopbackProxy {
   readonly authorizationHeader: string
   readonly proxyConfig: { server: string; username: string; password: string }
   registerContextPolicy(policy: LoopbackProxyPolicy): LoopbackProxyContextBinding
+  /**
+   * A ticket to the host and port of `target`, judged by this proxy's own policy and DNS pins. Its tunnel is relayed
+   * unread, plaintext included: what it carries is the host's own request, which no page can write into.
+   */
+  mintConnectTicket(target: URL): LoopbackConnectTicket
   updatePolicy(patch: Partial<LoopbackProxyPolicy>): void
   close(): Promise<void>
 }

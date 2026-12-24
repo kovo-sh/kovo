@@ -5,54 +5,93 @@
  * the step already signed the page in. There is no count: a page may send telemetry ahead of its form submit.
  *
  * A step ends with the host's action, or before that when
- * - an answer to a write sets any cookie, or its JSON body holds a credential-shaped value, or it cannot be read whole;
- * - a write carries a credential-shaped value that an answer's header gave earlier in the step (that write is refused);
+ * - the page's own form submit is answered with a page, or with a redirect to an exact origin;
  * - the page itself goes to an exact origin by a `GET`, as it does to land. The first such `GET` right after the page was
- *   elsewhere is an identity provider sending it back: the app may still have to post what it was given.
- * Every answer the host saw before a write is read before that write is judged. A write of a frame or a popup by
- * navigation (Engine.IO's JSONP polling writes that way) is refused in every phase.
+ *   elsewhere is an identity provider sending it back: the app may still have to post what it was given;
+ * - an answer the host read for the page cannot be read whole;
+ * - a write would carry what an earlier answer of the step gave: a cookie that is new or changed since before the step's
+ *   first write, or a credential-shaped value anywhere in the request. That write is refused.
+ * Whatever is under way when a write comes up is waited for first. A write of a frame or a popup by navigation (Engine.IO's
+ * JSONP polling writes that way) is refused in every phase.
  *
- * The route guard sees the page's request and decides; the loopback proxy sees only method and URL, so it forwards a
- * plaintext write only against the single-use pass the guard left for it.
+ * The page's own navigations are sent by the browser. Every other write of a step is sent by the host, and so is every
+ * API read once the step wrote or the page left (`sign-in-host-fetch.ts`): the host knows what the answer gives before the
+ * page does. The loopback proxy sees only method and URL, so it forwards a plaintext write only against the single-use
+ * pass the guard left for it.
  *
  * What still passes:
  * 1. Other writes of the page during a step, before anything on the wire signs it in (telemetry, say).
  * 2. A 307 / 308 that repeats an admitted write never comes back to the guard. Sent over `http:`, the proxy refuses it for
  *    want of a pass; over `https:` it is inside a TLS tunnel nobody here reads.
- * 3. A write of a page signed in by a step no answer to a write shows: the app keeps the cookie it had set before the
- *    sign-in and the page does not navigate, or the first `GET` back from an identity provider is itself the signed-in
- *    page. It lasts until the host's action returns (`finally`), no longer.
+ * 3. A write of a page signed in by a step that leaves no trace in what the write carries: the app keeps the cookie it had
+ *    set before the sign-in, and the page does not navigate. It lasts until the host's action returns, no longer.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ResponseMints } from './sign-in-response-mints.ts'
+import { sentTexts, type SignInWriteSurface } from './sign-in-write-surface.ts'
 
 /** The Playwright `Request` surface a write is judged by; what a driver does not expose proves nothing. */
-export interface RoutedSignInRequest {
-  url(): string
+export interface RoutedSignInRequest extends SignInWriteSurface {
   method?(): string
+  resourceType?(): string
   isNavigationRequest?(): boolean
   frame?(): { parentFrame(): unknown; page?(): unknown }
-  allHeaders?(): Promise<Record<string, string>>
 }
 
-/** `lostSignIn`: why the refused write may have been the sign-in itself, or null when it was not. */
+/** The Playwright `Response` surface that tells where a navigation went; read synchronously, never its body. */
+export interface SignInResponse {
+  request(): RoutedSignInRequest
+  status(): number
+  headers(): Record<string, string>
+}
+
+/** What the host tells of an answer it reads for the page. A step that is over takes no more notice of it. */
+export interface HostSentAnswer {
+  /** Before the page is given the answer. */
+  gave(mints: ResponseMints): void
+  /** Once the page has it, or will never have one. */
+  done(): void
+}
+
 export type SignInWriteVerdict =
-  | { readonly kind: 'admit' }
+  /** The browser sends it. */
+  | { readonly kind: 'browser' }
+  /** The host sends it, and hands the page its answer. */
+  | { readonly kind: 'host'; readonly answer: HostSentAnswer }
+  /** `lostSignIn`: why the refused write may have been the sign-in itself, or null when it was not. */
   | { readonly kind: 'refuse'; readonly lostSignIn: string | null }
 
-const ADMIT: SignInWriteVerdict = { kind: 'admit' }
+const BROWSER: SignInWriteVerdict = { kind: 'browser' }
 const REFUSE: SignInWriteVerdict = { kind: 'refuse', lostSignIn: null }
+
+/** A cookie as Playwright's `context.cookies` tells it. */
+interface JarCookie {
+  readonly name: string
+  readonly value: string
+  readonly domain: string
+  readonly path?: string
+}
+type CookieValues = ReadonlyMap<string, string>
+type ReadJar = (url?: string) => Promise<readonly JarCookie[]>
+
+const valuesOf = (cookies: readonly JarCookie[]): CookieValues =>
+  new Map(cookies.map(c => [`${c.domain}\0${c.path ?? '/'}\0${c.name}`, c.value]))
 
 /** One step the host drives, from its action's start until the action returns or the wire ends the step. */
 interface HostStep {
   readonly kind: 'submitting'
-  /** Reads of the answers to writes, in host order; each ends the step itself when it has to. */
-  readonly answers: Promise<void>[]
-  /** Credential-shaped values those answers gave in a header. */
-  readonly headerMints: Set<string>
+  /** Writes and navigations whose answer the browser does not have yet. */
+  readonly inFlight: Set<Promise<void>>
+  /** Credential-shaped values the step's answers gave that no cookie held before. */
+  readonly mints: Set<string>
   readonly over: PromiseWithResolvers<void>
+  /** One write is judged at a time. */
+  judgeTail: Promise<unknown>
+  /** The jar right before the step's first write, or before the page left the exact origins; null when unreadable. */
+  baseline: CookieValues | null
   wrote: boolean
+  leftExactOrigin: boolean
 }
 
 type SignInPhase =
@@ -64,6 +103,13 @@ type SignInPhase =
   /** Signed in on a local lab, and the operator's own command drives the page (`persona-checkout.ts`). */
   | { readonly kind: 'operator_step' }
 
+/** A navigation of the page under way in `step`. */
+interface PendingNavigation {
+  readonly step: HostStep
+  readonly wrote: boolean
+  readonly settle: () => void
+}
+
 /** The page whose main frame `request` navigates; null for a frame's navigation or a popup that has no frame yet. */
 export function navigatedPage(request: RoutedSignInRequest): { readonly page: unknown } | null {
   if (request.isNavigationRequest?.() !== true) return null
@@ -72,6 +118,16 @@ export function navigatedPage(request: RoutedSignInRequest): { readonly page: un
     return frame?.parentFrame() === null ? { page: frame.page?.() } : null
   } catch {
     return null
+  }
+}
+
+/** Under way until the returned function is called. */
+function track(step: HostStep): () => void {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  step.inFlight.add(promise)
+  return () => {
+    step.inFlight.delete(promise)
+    resolve()
   }
 }
 
@@ -89,8 +145,13 @@ export class SignInWrites {
   #page: { readonly page: unknown } | null = null
   /** The page's last navigation left the exact origins. */
   #away = false
-  /** Plaintext writes the route guard let go and the proxy has not forwarded yet. */
-  readonly #passes: { readonly request: object; readonly pass: string }[] = []
+  /** Until a browser's jar is attached, no step has a baseline: no write passes. */
+  #readJar: ReadJar = async () => Promise.reject(new Error('no cookie jar is attached'))
+  readonly #navigations = new Map<object, PendingNavigation>()
+  /** Plaintext writes the browser may send and the proxy has not forwarded yet: how many of each. */
+  readonly #passes = new Map<string, number>()
+  /** The requests those passes were left for, until each is answered or given up. */
+  readonly #unanswered = new Map<object, string>()
 
   constructor(policy: {
     readonly allowLocalLab: boolean
@@ -99,15 +160,24 @@ export class SignInWrites {
     this.#policy = policy
   }
 
+  /** `readJar`: the browser's cookies, or only those it would send to `url`. */
+  attachJar(readJar: ReadJar): void {
+    this.#readJar = readJar
+  }
+
   /** Run `action`, one sign-in step of the host. `over` resolves once the step admits no more writes. */
   async withSubmit<T>(action: (step: { readonly over: Promise<void> }) => Promise<T>): Promise<T> {
     this.#assertSigningIn()
     const step: HostStep = {
-      ...{ kind: 'submitting', answers: [], headerMints: new Set(), wrote: false },
+      ...{ kind: 'submitting', inFlight: new Set(), mints: new Set() },
       over: Promise.withResolvers<void>(),
+      ...{ judgeTail: Promise.resolve(), baseline: null },
+      ...{ wrote: false, leftExactOrigin: this.#away },
     }
     this.#phase = step
     try {
+      step.judgeTail = this.#takeBaseline(step)
+      await step.judgeTail
       return await action({ over: step.over.promise })
     } finally {
       this.#end(step, step.wrote ? null : 'the sign-in step was already over')
@@ -118,7 +188,8 @@ export class SignInWrites {
   markSignedIn(): void {
     this.#assertSigningIn()
     this.#phase = { kind: 'signed_in' }
-    this.#passes.length = 0
+    this.#passes.clear()
+    this.#unanswered.clear()
   }
 
   /** Only a completed sign-in on a local lab is handed to the operator's command. */
@@ -136,9 +207,15 @@ export class SignInWrites {
       throw new Error(`The sign-in is over ("${kind}"): it submits nothing more.`)
   }
 
+  /** Ends `step` alone: a late answer to an earlier step's write leaves the current one as it is. */
   #end(step: HostStep, lostSignIn: string | null): void {
     if (this.#phase === step) this.#phase = { kind: 'idle', lostSignIn }
     step.over.resolve()
+  }
+
+  async #takeBaseline(step: HostStep): Promise<void> {
+    // A jar that cannot be read leaves no baseline, and then no write passes.
+    step.baseline = await this.#readJar().then(valuesOf, () => null)
   }
 
   /** Every request of the browser as it starts, redirect hops included: where the page itself goes. */
@@ -151,67 +228,128 @@ export class SignInWrites {
     const exact = this.#policy.isExactAllowlisted(url.origin)
     const returning = exact && this.#away
     this.#away = !exact
-    if (this.#phase.kind === 'idle') this.#phase = { kind: 'idle', lostSignIn: null }
-    else if (this.#phase.kind === 'submitting' && exact && !returning)
-      if (isReplaySafeReadMethod(request.method?.())) this.#end(this.#phase, null)
-  }
-
-  /** An exact origin answered a write; `read` tells what the answer gave the page, and never rejects. */
-  observeAnswer(read: () => Promise<ResponseMints>): void {
-    const step = this.#phase
+    const [step, reads] = [this.#phase, isReplaySafeReadMethod(request.method?.())]
+    // Another page is not the one that lost its sign-in; a refused form submit is, and leaves its page where it was.
+    if (step.kind === 'idle' && reads) this.#phase = { kind: 'idle', lostSignIn: null }
     if (step.kind !== 'submitting') return
-    step.answers.push(
-      read().then(mints => {
-        switch (mints.kind) {
-          case 'unreadable':
-            return this.#end(step, 'an answer to an earlier write could not be read whole')
-          case 'session':
-            return this.#end(step, 'an earlier write had already been given a cookie or a token')
-          case 'headers':
-            for (const value of mints.values) step.headerMints.add(value)
-            return
-          default:
-            return assertNever(mints)
-        }
-      }),
-    )
+    if (!exact) step.leftExactOrigin = true
+    else if (reads && returning) this.#awaitNavigation(step, request, false)
+    else if (reads) this.#end(step, null)
   }
 
-  /** Whether the page's request to an exact origin may leave right now. */
+  #awaitNavigation(step: HostStep, request: object, wrote: boolean): void {
+    this.#navigations.set(request, { step, wrote, settle: track(step) })
+  }
+
+  /** The browser got the head of an answer, redirect hops included. */
+  observeResponse(response: SignInResponse): void {
+    const request = response.request()
+    this.#unanswered.delete(request)
+    const navigation = this.#navigations.get(request)
+    if (navigation === undefined) return
+    this.#navigations.delete(request)
+    if (navigation.wrote && this.#lands(response)) this.#end(navigation.step, null)
+    navigation.settle()
+  }
+
+  /** Whether the answer to the page's own form submit leaves it on an exact origin, on a page or on its way to one. */
+  #lands(response: SignInResponse): boolean {
+    const status = response.status()
+    // It repeats the write itself: over `http:` that finds no pass.
+    if (status === 307 || status === 308) return false
+    if (status !== 301 && status !== 302 && status !== 303) return true
+    const { location = '' } = response.headers()
+    const to = URL.parse(location, response.request().url())
+    return to === null || this.#policy.isExactAllowlisted(to.origin)
+  }
+
+  /** Whether the page's request to an exact origin may leave right now, and who sends it. */
   async judge(request: RoutedSignInRequest): Promise<SignInWriteVerdict> {
     const method = request.method?.()
     if (!method) return REFUSE
-    if (isReplaySafeReadMethod(method)) return ADMIT
-    if (this.#isForeignNavigation(request)) return REFUSE
     const phase = this.#phase
+    if (isReplaySafeReadMethod(method)) {
+      const type = request.resourceType?.()
+      const scripted = (type === 'xhr' || type === 'fetch') && method !== 'OPTIONS'
+      if (phase.kind !== 'submitting' || !scripted) return BROWSER
+      // Not under way: a read held open (long polling) must not hold the sign-in up.
+      const mayMint = phase.wrote || phase.leftExactOrigin
+      return mayMint ? this.#sentByHost(phase, () => undefined) : BROWSER
+    }
+    if (this.#isForeignNavigation(request)) return REFUSE
     switch (phase.kind) {
       case 'idle':
         return { kind: 'refuse', lostSignIn: phase.lostSignIn }
-      case 'submitting':
-        return await this.#judgeInStep(phase, request)
+      case 'submitting': {
+        const verdict = phase.judgeTail.then(() => this.#judgeInStep(phase, request))
+        phase.judgeTail = verdict
+        return await verdict
+      }
       case 'signed_in':
         return REFUSE
       case 'operator_step':
-        return ADMIT
+        return BROWSER
       default:
         return assertNever(phase)
     }
   }
 
+  /** Never rejects. */
   async #judgeInStep(step: HostStep, request: RoutedSignInRequest): Promise<SignInWriteVerdict> {
-    await Promise.all(step.answers)
-    if (step.headerMints.size > 0) {
-      const headers = await request.allHeaders?.().catch(() => undefined)
-      const sent = headers === undefined ? null : Object.values(headers)
-      if (sent === null || [...step.headerMints].some(mint => sent.some(v => v.includes(mint))))
-        this.#end(step, 'it carried a token an earlier write had been given')
-    }
+    do {
+      while (this.#phase === step && step.inFlight.size > 0)
+        await Promise.race([Promise.all(step.inFlight), step.over.promise])
+      if (this.#phase !== step) break
+      const signedInBy = await this.#signedInBy(step, request).catch(
+        () => 'the sign-in browser did not tell its cookies or what the request carried',
+      )
+      if (signedInBy !== null) this.#end(step, signedInBy)
+    } while (this.#phase === step && step.inFlight.size > 0)
     // Read last, with no `await` after it: the step may have ended meanwhile.
     const now = this.#phase
     if (now !== step)
       return { kind: 'refuse', lostSignIn: now.kind === 'idle' ? now.lostSignIn : null }
     step.wrote = true
-    return ADMIT
+    if (request.isNavigationRequest?.() !== true) return this.#sentByHost(step, track(step))
+    this.#awaitNavigation(step, request, true)
+    return BROWSER
+  }
+
+  /** What the write would carry that an earlier answer of the step gave the page, or null. */
+  async #signedInBy(step: HostStep, request: RoutedSignInRequest): Promise<string | null> {
+    if (!step.wrote && !step.leftExactOrigin) {
+      await this.#takeBaseline(step)
+      if (step.baseline === null) throw new Error('the cookie jar is unreadable')
+      return null
+    }
+    const { baseline } = step
+    if (baseline === null) throw new Error('the step has no baseline')
+    for (const [cookie, value] of valuesOf(await this.#readJar(request.url())))
+      if (baseline.get(cookie) !== value)
+        return 'an earlier response had already minted or rotated a cookie'
+    if (step.mints.size === 0) return null
+    const sent = await sentTexts(request)
+    return [...step.mints].some(mint => sent.some(text => text.includes(mint)))
+      ? 'it carried a token an earlier response had given'
+      : null
+  }
+
+  #sentByHost(step: HostStep, done: () => void): SignInWriteVerdict {
+    const gave = (mints: ResponseMints): void => {
+      switch (mints.kind) {
+        case 'unreadable':
+          return this.#end(step, 'an earlier response could not be read whole')
+        case 'mints': {
+          // A value a cookie held before the step's first write is not the step's.
+          const before = new Set(step.baseline?.values())
+          for (const value of mints.values) if (!before.has(value)) step.mints.add(value)
+          return
+        }
+        default:
+          return assertNever(mints)
+      }
+    }
+    return { kind: 'host', answer: { gave, done } }
   }
 
   /** A navigation nothing attests to be the page's own: a frame's or a popup's. */
@@ -223,25 +361,38 @@ export class SignInWrites {
 
   /** Right before the browser sends an admitted request. The proxy never sees inside an `https:` tunnel. */
   release(request: object, method: string, url: URL): void {
-    if (url.protocol === 'http:' && !isReplaySafeReadMethod(method))
-      this.#passes.push({ request, pass: passOf(method, url) })
+    if (url.protocol !== 'http:' || isReplaySafeReadMethod(method)) return
+    const pass = passOf(method, url)
+    this.#passes.set(pass, (this.#passes.get(pass) ?? 0) + 1)
+    this.#unanswered.set(request, pass)
   }
 
   /** The browser gave `request` up: a pass the proxy has not redeemed must not wait for another write like it. */
   abandon(request: object): void {
-    this.#dropPass(this.#passes.findIndex(held => held.request === request))
+    const pass = this.#unanswered.get(request)
+    this.#unanswered.delete(request)
+    if (pass !== undefined) this.#spend(pass)
+    this.#navigations.get(request)?.settle()
+    this.#navigations.delete(request)
   }
 
-  /** Whether the proxy may forward this plaintext request; a write spends its pass, and nothing of it is left. */
+  /** Whether the proxy may forward this plaintext request; a write spends one pass. */
   redeem(method: string, url: URL): boolean {
-    if (isReplaySafeReadMethod(method)) return true
-    const pass = passOf(method, url)
-    return this.#dropPass(this.#passes.findIndex(held => held.pass === pass))
+    return isReplaySafeReadMethod(method) || this.#spend(passOf(method, url))
   }
 
-  #dropPass(at: number): boolean {
-    if (at === -1) return false
-    this.#passes.splice(at, 1)
-    return true
+  /**
+   * The proxy cannot tell which of several identical writes it forwards, so one of them that fails takes a pass with it,
+   * its own or not. Once no pass is left, every one of them was forwarded: none has a pass to give back.
+   */
+  #spend(pass: string): boolean {
+    const left = this.#passes.get(pass) ?? 0
+    if (left > 1) this.#passes.set(pass, left - 1)
+    else {
+      this.#passes.delete(pass)
+      for (const [request, held] of this.#unanswered)
+        if (held === pass) this.#unanswered.delete(request)
+    }
+    return left > 0
   }
 }

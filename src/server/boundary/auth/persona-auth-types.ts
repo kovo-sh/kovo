@@ -23,7 +23,7 @@ import type {
 import type { PersonaLoginAdapter } from '../../../domain.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { SignInObservation } from './sign-in-observation.ts'
-import type { SignInResponse } from './sign-in-response-mints.ts'
+import type { SignInResponse } from './form-login-write-guard.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 export type PersonaAuthErrorCode =
@@ -171,7 +171,7 @@ export type AfterSignIn =
 
 export const CLOSE_AFTER_SIGN_IN: AfterSignIn = Object.freeze({ kind: 'close' })
 
-interface PlaywrightFormRoute {
+export interface PlaywrightFormRoute {
   request(): {
     url(): string
     method?(): string
@@ -205,7 +205,7 @@ export interface PlaywrightFormContext {
     }) => Promise<void> | void,
   ): Promise<void>
   newPage(): Promise<PlaywrightFormPage>
-  /** Playwright context events: the sign-in write guard follows navigations, answers and failed requests through them. */
+  /** Playwright context events: the sign-in write guard follows navigations, their answers and failed requests through them. */
   on?: {
     (
       event: 'request' | 'requestfinished' | 'requestfailed',

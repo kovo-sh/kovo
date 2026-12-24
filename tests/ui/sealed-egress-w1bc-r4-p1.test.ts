@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { before, describe, test, type TestContext } from 'node:test'
+import { gzipSync } from 'node:zlib'
 import { chromium } from 'playwright-core'
 import type { LabVendorRoutes } from '../../src/domain.ts'
 import { browserLoginStrategy } from '../../src/server/boundary/auth/persona-auth-login.ts'
@@ -17,7 +18,13 @@ import {
   type SteppedLoginOptions,
 } from '../helpers/chatty-login-app.ts'
 import { loopbackLoginProject } from '../helpers/persona-loopback-login-lab.ts'
-import { formPostIdp, ON_LOAD_WRITE, signInFlowApp } from '../helpers/sign-in-flow-app.ts'
+import {
+  formPostIdp,
+  ON_LOAD_WRITE,
+  signInFlowApp,
+  type FlowAnswer,
+  type FlowRoute,
+} from '../helpers/sign-in-flow-app.ts'
 
 /** The sign-in form, posted by the page's own script instead of the browser. */
 const SCRIPTED = `<script>
@@ -233,6 +240,218 @@ describe('what a page may write while the host drives a sign-in step', () => {
   })
 })
 
+/** The sign-in page whose submit handler runs `run`, a login that lands on `/home`, and the routes of one case. */
+const flow = (run: string, routes: Readonly<Record<string, FlowRoute>> = {}) => ({
+  'GET /login': { body: FORM + ON_SUBMIT(run) },
+  'POST /login': LANDED,
+  'GET /home': { body: ON_LOAD_WRITE },
+  ...routes,
+})
+const UUID = '3b241101-e2bb-4255-8caf-4136c566a962'
+const SIGNED_IN = /sid=loopback_session_/
+
+describe('what an answer gives the page before its sign-in goes out', () => {
+  const json = { 'content-type': 'application/json' }
+  for (const [name, answer] of [
+    ['a JSON acknowledgement', { json: { ok: true } }],
+    ['plain text', { headers: { 'content-type': 'text/plain' }, body: Buffer.from('ok') }],
+    ['an event id', { json: { eventId: UUID } }],
+    [
+      'gzip-encoded JSON',
+      {
+        headers: { ...json, 'content-encoding': 'gzip' },
+        body: gzipSync(JSON.stringify({ eventId: UUID })),
+      },
+    ],
+  ] as const satisfies readonly (readonly [string, FlowAnswer])[])
+    test(`telemetry answered with ${name} takes nothing from the sign-in`, async t => {
+      const run = `const text = await (await write('/ingest', 'submit')).text()
+        await fetch('/seen?read=' + text.length); form.submit()`
+      const app = await signInFlowApp(t, flow(run, { 'POST /ingest': answer }))
+      assert.match(String(await drive(app.origin)), SIGNED_IN)
+      assert.deepEqual(app.writes, ['POST /ingest', 'POST /login'])
+      const { length } = 'json' in answer ? JSON.stringify(answer.json) : 'ok'
+      const read = name === 'gzip-encoded JSON' ? JSON.stringify({ eventId: UUID }).length : length
+      assert.deepEqual(app.seen, [`read=${read}`, 'landing=refused'])
+    })
+
+  /** Every answer sets the balancer's cookie; `at` names the backend it says. */
+  const balanced = (at: (path: string) => string, routes: Readonly<Record<string, FlowRoute>>) =>
+    Object.fromEntries(
+      Object.entries(routes).map(([path, route]): [string, FlowRoute] => [
+        path,
+        req => {
+          const answer = typeof route === 'function' ? route(req) : route
+          const cookies = [answer.headers?.['set-cookie'] ?? []].flat()
+          const lb = `lb=${at(path)}; Path=/`
+          return { ...answer, headers: { ...answer.headers, 'set-cookie': [...cookies, lb] } }
+        },
+      ]),
+    )
+
+  test('a cookie every answer sets again to the same value signs nobody in', async t => {
+    const run = `await write('/ingest', 'submit'); form.submit()`
+    const routes = balanced(() => 'backend-1', flow(run, { 'POST /ingest': { status: 204 } }))
+    const app = await signInFlowApp(t, routes)
+    assert.match(String(await drive(app.origin)), SIGNED_IN)
+    assert.deepEqual(app.writes, ['POST /ingest', 'POST /login'])
+  })
+
+  test('nor does one a read rotated before the first write', async t => {
+    const run = `await fetch('/csrf'); await write('/ingest', 'submit'); form.submit()`
+    const app = await signInFlowApp(
+      t,
+      flow(run, {
+        'GET /csrf': { headers: { 'set-cookie': `csrf=${TOKEN}; Path=/` } },
+        'POST /ingest': { status: 204 },
+      }),
+    )
+    assert.match(String(await drive(app.origin)), SIGNED_IN)
+    assert.deepEqual(app.writes, ['POST /ingest', 'POST /login'])
+  })
+
+  test('one the telemetry rotated stops the sign-in, and Kovo says that it did', async t => {
+    const run = `await write('/ingest', 'submit'); form.submit()`
+    const at = (path: string) => (path === 'POST /ingest' ? 'backend-2' : 'backend-1')
+    const app = await signInFlowApp(t, balanced(at, flow(run, { 'POST /ingest': { status: 204 } })))
+    const error = String(await drive(app.origin, { kind: 'none' }, 2_000))
+    assert.match(error, /Kovo blocked a request .*\/login: an earlier response had already minted/)
+    assert.deepEqual(app.writes, ['POST /ingest'])
+  })
+
+  const LATE = `await write('/ingest', 'submit')`
+  const cookie = { 'set-cookie': `sid=${TOKEN}; Path=/; HttpOnly` }
+  for (const [name, run, minting] of [
+    ['a cookie a read set', `${LATE}; await fetch('/session')`, { headers: cookie }],
+    [
+      'a cookie a frame set',
+      `${LATE}; const frame = document.createElement('iframe'); frame.src = '/session'
+        await new Promise(done => { frame.onload = done; document.body.append(frame) })`,
+      { headers: cookie },
+    ],
+    [
+      'a token a read answered with, in a header',
+      `${LATE}; const { token } = await (await fetch('/session')).json(); headers.authorization = token`,
+      { json: { token: TOKEN } },
+    ],
+    [
+      'one in the query',
+      `${LATE}; const { token } = await (await fetch('/session')).json(); path += '?access_token=' + token`,
+      { json: { token: TOKEN } },
+    ],
+    [
+      'one in a JSON body',
+      `${LATE}; const { token } = await (await fetch('/session')).json(); body = JSON.stringify({ token })`,
+      { json: { token: TOKEN } },
+    ],
+  ] as const satisfies readonly (readonly [string, string, FlowAnswer])[])
+    test(`no later write carries ${name}`, async t => {
+      const app = await signInFlowApp(
+        t,
+        flow(
+          `let [path, body, headers] = ['/graphql', '{}', {}]; ${run}
+            await say('graphql', write(path, body, headers))`,
+          { 'POST /ingest': { status: 204 }, 'GET /session': minting },
+        ),
+      )
+      await drive(app.origin, { kind: 'none' }, 2_000)
+      assert.deepEqual(app.writes, ['POST /ingest'])
+      assert.deepEqual(app.seen, ['graphql=refused'])
+    })
+
+  test('a form submit already waiting for the answer that sets a cookie is refused too', async t => {
+    const run = `write('/ingest', 'submit'); form.submit()`
+    const slow = { headers: { 'set-cookie': 'sid=1; Path=/; HttpOnly' }, afterMs: 200 }
+    const app = await signInFlowApp(t, flow(run, { 'POST /ingest': slow }))
+    await drive(app.origin, { kind: 'none' }, 2_000)
+    assert.deepEqual(app.writes, ['POST /ingest'])
+  })
+
+  test('a read held open after a write does not hold the sign-in up', async t => {
+    const run = `await write('/ingest', 'submit'); fetch('/poll').catch(() => {}); form.submit()`
+    const slow = { 'POST /ingest': { status: 204 }, 'GET /poll': { afterMs: 4_000 } }
+    const app = await signInFlowApp(t, flow(run, slow))
+    assert.match(String(await drive(app.origin)), SIGNED_IN)
+    assert.deepEqual(app.writes, ['POST /ingest', 'POST /login'])
+  })
+})
+
+describe('a write the host sends for the page', () => {
+  test('carries the cookies the page sent and no others, and its cookies reach the browser', async t => {
+    const cookies: Record<string, string | undefined> = {}
+    const seenAt: (answer: FlowAnswer) => FlowRoute = answer => req => {
+      cookies[req.url ?? ''] = req.headers.cookie
+      return answer
+    }
+    const run = `await write('/plain', 'a')
+      await fetch('/omit', { method: 'POST', credentials: 'omit' })
+      const answer = await write('/two', 'b')
+      await fetch('/seen?' + new URLSearchParams({ jar: document.cookie, own: answer.headers.get('x-own') }))`
+    const two = ['one=1; Path=/', 'two=2; Path=/; Expires=Wed, 21 Oct 2037 07:28:00 GMT']
+    const app = await signInFlowApp(
+      t,
+      flow(run, {
+        'GET /login': {
+          headers: { 'set-cookie': 'lab=1; Path=/' },
+          body: FORM + ON_SUBMIT(run),
+        },
+        ...{ 'POST /plain': seenAt({ status: 204 }), 'POST /omit': seenAt({ status: 204 }) },
+        'POST /two': seenAt({ headers: { 'set-cookie': two, 'x-own': 'kept' }, json: {} }),
+      }),
+    )
+    await drive(app.origin, { kind: 'none' }, 2_000)
+    assert.deepEqual(app.writes, ['POST /plain', 'POST /omit', 'POST /two'])
+    assert.deepEqual(cookies, { '/plain': 'lab=1', '/omit': undefined, '/two': 'lab=1' })
+    const [seen] = app.seen.map(query => Object.fromEntries(new URLSearchParams(query)))
+    assert.deepEqual(seen, { jar: 'lab=1; one=1; two=2', own: 'kept' })
+  })
+
+  test('is not repeated where a 307 sends it: the browser follows, and finds no pass', async t => {
+    const run = `await say('repeated', write('/r', 'a'))`
+    const moved = { status: 307, headers: { location: '/elsewhere' } }
+    const app = await signInFlowApp(t, flow(run, { 'POST /r': moved }))
+    await drive(app.origin, { kind: 'none' }, 2_000)
+    assert.deepEqual(app.writes, ['POST /r'])
+    assert.deepEqual(app.seen, ['repeated=refused'])
+  })
+
+  test('a redirect to a read is followed by the browser, which says so', async t => {
+    const run = `const answer = await write('/r', 'a')
+      await fetch('/seen?' + answer.redirected + new URL(answer.url).pathname)`
+    const moved = { status: 303, headers: { location: '/read' } }
+    const app = await signInFlowApp(t, flow(run, { 'POST /r': moved, 'GET /read': { json: {} } }))
+    await drive(app.origin, { kind: 'none' }, 2_000)
+    assert.deepEqual(app.seen, ['true/read'])
+  })
+
+  test('its answer is part of the sign-in record, the cookie it set included', async t => {
+    const app = await signInFlowApp(
+      t,
+      flow(`if ((await write('/login', fields)).ok) location.href = '/home'`, {
+        'POST /login': { headers: { 'set-cookie': `sid=${TOKEN}; Path=/` }, json: { ok: true } },
+      }),
+    )
+    const lines = t.mock.method(console, 'info', () => undefined)
+    await drive(app.origin)
+    const logged = lines.mock.calls.map(call => String(call.arguments[0]))
+    lines.mock.restore()
+    const derived = logged.find(line => line.includes('auth.sign_in_operation.derived')) ?? ''
+    assert.match(derived, /"target":.*\/login/)
+  })
+})
+
+describe('a form submit answered with the signed-in page itself', () => {
+  test('ends the step: that page writes nothing', async t => {
+    const app = await signInFlowApp(t, {
+      'GET /login': { body: FORM },
+      'POST /login': { headers: SESSION, body: ON_LOAD_WRITE },
+    })
+    assert.match(String(await drive(app.origin)), SIGNED_IN)
+    assert.deepEqual(app.writes, ['POST /login'])
+    assert.deepEqual(app.seen, ['landing=refused'])
+  })
+})
+
 describe('a sign-in through an identity provider that hands back by a write', () => {
   const START = `<form method="post" action="/start"><button type="submit">Weiter</button></form>`
   const EXCHANGE = `<script>
@@ -267,6 +486,43 @@ describe('a sign-in through an identity provider that hands back by a write', ()
       'GET /login': { body: START },
       'POST /start': { status: 303, headers: { location: idp.signInUrl } },
       'GET /callback': { body: EXCHANGE },
+      'POST /api/sessionLogin': { headers: SESSION, json: { ok: true } },
+      'GET /home': { body: ON_LOAD_WRITE },
+    })
+    idp.returnTo(app.origin)
+    assert.match(String(await drive(app.origin, idp.routes)), /sid=loopback_session_/)
+    assert.deepEqual(app.writes, ['POST /start', 'POST /api/sessionLogin'])
+    assert.deepEqual(app.seen, ['landing=refused'])
+  })
+
+  test('a callback that signs in by itself writes nothing more', async t => {
+    const idp = await formPostIdp(t, origin => ({
+      ...{ status: 302, headers: { location: `${origin}/callback?code=c-1` } },
+    }))
+    const app = await signInFlowApp(t, {
+      'GET /login': { body: START },
+      'POST /start': { status: 303, headers: { location: idp.signInUrl } },
+      'GET /callback': { headers: SESSION, body: ON_LOAD_WRITE },
+    })
+    idp.returnTo(app.origin)
+    assert.match(String(await drive(app.origin, idp.routes)), /sid=loopback_session_/)
+    assert.deepEqual(app.writes, ['POST /start'])
+    assert.deepEqual(app.seen, ['landing=refused'])
+  })
+
+  test('a callback page whose script is slow to load still exchanges the code', async t => {
+    const idp = await formPostIdp(t, origin => ({
+      ...{ status: 302, headers: { location: `${origin}/callback?code=c-1` } },
+    }))
+    const script = EXCHANGE.replaceAll(/<\/?script>/g, '')
+    const app = await signInFlowApp(t, {
+      'GET /login': { body: START },
+      'POST /start': { status: 303, headers: { location: idp.signInUrl } },
+      'GET /callback': { body: '<script src="/bundle.js"></script>' },
+      'GET /bundle.js': {
+        ...{ headers: { 'content-type': 'text/javascript' }, body: Buffer.from(script) },
+        afterMs: 1_200,
+      },
       'POST /api/sessionLogin': { headers: SESSION, json: { ok: true } },
       'GET /home': { body: ON_LOAD_WRITE },
     })

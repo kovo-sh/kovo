@@ -1,7 +1,7 @@
 /** Loopback apps for sign-in flows given as a route table, and an identity provider the lab gate routes to. */
 import { once } from 'node:events'
 import { createServer } from 'node:https'
-import type { ServerResponse } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { resolve } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -18,10 +18,15 @@ import { connectGate } from './lab-idp-lab.ts'
 /** One canned answer: an HTML `body`, or `json`. */
 export interface FlowAnswer {
   readonly status?: number
-  readonly headers?: Record<string, string>
-  readonly body?: string
+  readonly headers?: Record<string, string | string[]>
+  readonly body?: string | Buffer
   readonly json?: unknown
+  /** How long the app takes to answer. */
+  readonly afterMs?: number
 }
+
+/** The answer of one route, or what it says to each request (a cookie that rotates, a request to record). */
+export type FlowRoute = FlowAnswer | ((req: IncomingMessage) => FlowAnswer)
 
 /** A page that writes as soon as it loads, and then says what became of it. */
 export const ON_LOAD_WRITE = `<script>
@@ -29,22 +34,25 @@ export const ON_LOAD_WRITE = `<script>
     .then(how => fetch('/seen?landing=' + how))
 </script>`
 
-function send(
+async function send(
   res: ServerResponse,
-  { status = 200, headers, body = '<p>ok</p>', json }: FlowAnswer,
+  { status = 200, headers, body = '<p>ok</p>', json, afterMs = 0 }: FlowAnswer,
 ) {
+  if (afterMs > 0) await new Promise(done => setTimeout(done, afterMs))
   const type = json === undefined ? 'text/html; charset=utf-8' : 'application/json'
   res.writeHead(status, { 'content-type': type, ...headers })
+  if (typeof body !== 'string') return void res.end(body)
   res.end(json === undefined ? `<!doctype html>${body}` : JSON.stringify(json))
 }
 
 /** An app answering `METHOD /path` from `routes`; `writes` reached it, `seen` is what its pages reported. */
-export async function signInFlowApp(t: TestContext, routes: Readonly<Record<string, FlowAnswer>>) {
+export async function signInFlowApp(t: TestContext, routes: Readonly<Record<string, FlowRoute>>) {
   const seen: string[] = []
   const app = await serveWriteLedger(t, (req, res) => {
     const { pathname, search } = new URL(req.url ?? '/', 'http://app-a.test')
     if (pathname === '/seen') seen.push(search.slice(1))
-    send(res, routes[`${req.method} ${pathname}`] ?? {})
+    const route = routes[`${req.method} ${pathname}`] ?? {}
+    void send(res, typeof route === 'function' ? route(req) : route)
   })
   return { ...app, seen }
 }

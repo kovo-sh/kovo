@@ -11,6 +11,7 @@ import {
   relayTappedWebSocket,
   WS_POLICY_VIOLATION,
 } from './scoped-browser-ws-tap.ts'
+import type { APIRequest, APIRequestContext } from 'playwright-core'
 import { ROUTED_SOCKET_SEAL_SCRIPT } from './routed-socket-seal.ts'
 import type { BrowserWsRelay } from './scoped-browser-ws-tap.ts'
 
@@ -229,32 +230,52 @@ export function formatChromiumSandboxError(error: unknown): Error {
 }
 
 /**
- * Dynamically load Playwright's `chromium` launcher, preferring `playwright-core` and falling back
+ * Dynamically load one export of Playwright, preferring `playwright-core` and falling back
  * to `@playwright/test` ONLY when `playwright-core` itself cannot be resolved (`MODULE_NOT_FOUND` /
  * `ERR_MODULE_NOT_FOUND`). Real runtime/permission/syntax errors are always rethrown.
  */
-export async function loadPlaywrightChromium<TBrowser>(deps?: {
+async function loadPlaywrightExport<T>(name: 'chromium' | 'request', deps?: {
   importModule?: (specifier: string) => Promise<unknown>
-}): Promise<ChromiumPlaywrightLauncher<TBrowser>> {
+}): Promise<T | undefined> {
   const importMod = deps?.importModule ?? ((specifier: string) => import(/* @vite-ignore */ specifier))
   try {
-    const coreMod = await importMod('playwright-core') as {
-      chromium?: ChromiumPlaywrightLauncher<TBrowser>
-    }
-    if (coreMod?.chromium) return coreMod.chromium
+    const coreMod = await importMod('playwright-core') as Partial<Record<typeof name, T>> | undefined
+    if (coreMod?.[name]) return coreMod[name]
   } catch (err) {
     const code = (err as { code?: string } | null)?.code
     if (code !== 'ERR_MODULE_NOT_FOUND' && code !== 'MODULE_NOT_FOUND') {
       throw err
     }
   }
-  const pw = await importMod('@playwright/test') as {
-    chromium?: ChromiumPlaywrightLauncher<TBrowser>
-  }
-  if (!pw?.chromium) {
+  const pw = await importMod('@playwright/test') as Partial<Record<typeof name, T>> | undefined
+  return pw?.[name]
+}
+
+/** Playwright's `chromium` launcher ({@link loadPlaywrightExport}). */
+export async function loadPlaywrightChromium<TBrowser>(deps?: {
+  importModule?: (specifier: string) => Promise<unknown>
+}): Promise<ChromiumPlaywrightLauncher<TBrowser>> {
+  const chromium = await loadPlaywrightExport<ChromiumPlaywrightLauncher<TBrowser>>('chromium', deps)
+  if (!chromium) {
     throw new Error('Playwright chromium launcher is unavailable from both playwright-core and @playwright/test.')
   }
-  return pw.chromium
+  return chromium
+}
+
+/**
+ * A Playwright request context that holds no cookie and shares none with any browser: it sends the headers it is
+ * given and nothing of its own (`route.fetch()` would add the browser context's cookies, `credentials: 'omit'` or not).
+ */
+export async function openJarlessRequestContext(
+  proxy: { readonly server: string; readonly username: string; readonly password: string },
+): Promise<APIRequestContext> {
+  const request = await loadPlaywrightExport<APIRequest>('request')
+  if (!request) throw new Error('Playwright request contexts are unavailable from both playwright-core and @playwright/test.')
+  return await request.newContext({
+    proxy: { ...proxy },
+    ignoreHTTPSErrors: false,
+    storageState: { cookies: [], origins: [] },
+  })
 }
 
 /**

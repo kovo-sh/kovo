@@ -11,6 +11,7 @@ import type {
   PersonaAuthStrategyDeps,
   PlaywrightFormBrowserLike,
   PlaywrightFormContext,
+  PlaywrightFormRoute,
 } from './persona-auth-types.ts'
 import {
   BrowserRefreshAbortedError,
@@ -41,10 +42,15 @@ import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import { SessionLivenessError } from './session-liveness.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
-import { readResponseMints } from './sign-in-response-mints.ts'
+import type { SignInHostFetch } from './sign-in-host-fetch.ts'
+import { readApiResponseMints } from './sign-in-response-mints.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { authWsRelayOf } from './auth-loopback-proxy.ts'
-import type { RoutedSignInRequest, SignInWriteVerdict } from './form-login-write-guard.ts'
+import type {
+  HostSentAnswer,
+  RoutedSignInRequest,
+  SignInWriteVerdict,
+} from './form-login-write-guard.ts'
 import { isCredentialAddressAdmitted, isLabCredentialOrigin } from './auth-origin-policy.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
@@ -144,8 +150,44 @@ export interface FormLoginRouteGuard {
     readonly session: LabVendorSession
     readonly secrets: readonly string[]
   }
+  /** Sends a page's own request for it, so that the host reads the answer first. */
+  readonly hostFetch: SignInHostFetch
   /** A refused write that may have been the sign-in itself: its step had ended without the page going elsewhere. */
   readonly onRefusedWrite: SignInBlockRecorder['onDenied']
+}
+
+/** Send the page's request for it and hand it the answer, once `answer` knows what that gives; a failure fails it. */
+async function answerFromHost(
+  route: PlaywrightFormRoute,
+  answer: HostSentAnswer,
+  { hostFetch, observer }: Pick<FormLoginRouteGuard, 'hostFetch' | 'observer'>,
+  { method, url }: { readonly method: string; readonly url: URL },
+): Promise<void> {
+  const request = route.request()
+  try {
+    if (!route.fulfill || !request.allHeaders || !request.postDataBuffer)
+      throw new Error('The sign-in browser cannot be answered by the host.')
+    const sent = { headers: await request.allHeaders(), body: request.postDataBuffer() }
+    const { status, headers, body } = await hostFetch({ url, method, ...sent })
+    const resourceType = request.resourceType?.()
+    answer.gave(
+      readApiResponseMints({ method, url: url.href, status, resourceType, headers, body }),
+    )
+    observer.observeHostAnswer(request, headers)
+    await route.fulfill({ status, headers, body })
+  } catch {
+    // The error text of a request holds its headers, so only the request is named.
+    console.info(
+      JSON.stringify({
+        type: 'auth.sign_in_fetch.failed',
+        request: `${method} ${sanitizedOriginPath(url.href) ?? url.origin}`,
+      }),
+    )
+    // The page it was for may be gone, and its request with it.
+    await route.abort('failed').catch(() => undefined)
+  } finally {
+    answer.done()
+  }
 }
 
 /**
@@ -162,19 +204,19 @@ export async function installFormLoginRouteGuard(
   const refusedWrites = new Set<string>()
   // Without these events nothing tells when a step signed the page in: then no write passes.
   const observesWire = context.on !== undefined
+  writes?.attachJar(url => context.cookies(url))
   context.on?.('request', request => writes?.observeRequest(request))
-  context.on?.('response', response => {
-    const request = response.request()
-    const url = URL.parse(request.url())
-    if (url === null || !guard.policy.isExactAllowlisted(url.origin)) return
-    if (!isReplaySafeReadMethod(request.method?.()))
-      writes?.observeAnswer(() => readResponseMints(response))
-  })
+  context.on?.('response', response => writes?.observeResponse(response))
   context.on?.('requestfailed', request => writes?.abandon(request))
-  const judgeExact = async (request: RoutedSignInRequest): Promise<SignInWriteVerdict> =>
-    writes === null || (!observesWire && !isReplaySafeReadMethod(request.method?.()))
+  const judgeExact = async (
+    request: RoutedSignInRequest,
+    canAnswer: boolean,
+  ): Promise<SignInWriteVerdict> => {
+    const judged = observesWire && canAnswer
+    return writes === null || (!judged && !isReplaySafeReadMethod(request.method?.()))
       ? { kind: 'refuse', lostSignIn: null }
       : await writes.judge(request)
+  }
   await context.route('**/*', async route => {
     const reqUrl = route.request().url()
     guard.observer.observeRouted(route.request())
@@ -256,7 +298,9 @@ export async function installFormLoginRouteGuard(
         return
       }
       // Judged last: what ends a step while the checks above run ends it for this write too.
-      const judged = exact ? await judgeExact(route.request()) : null
+      const judged = exact
+        ? await judgeExact(route.request(), route.fulfill !== undefined)
+        : null
       if (judged?.kind === 'refuse') {
         // Said once per method and origin: a refused long-polling fallback retries for as long as the page is open.
         const refused = `${method} ${origin}`
@@ -277,6 +321,8 @@ export async function installFormLoginRouteGuard(
         await route.abort('aborted')
         return
       }
+      if (judged?.kind === 'host')
+        return await answerFromHost(route, judged.answer, guard, { method, url: parsed })
       writes?.release(route.request(), method, parsed)
       await route.continue()
       return

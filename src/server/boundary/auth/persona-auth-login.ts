@@ -67,6 +67,7 @@ import { signedInPageGets } from './signed-in-page-gets.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import { blockedSignInReason, createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
+import { createSignInHostFetch } from './sign-in-host-fetch.ts'
 import { SignInPageActivity } from './sign-in-page-activity.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 import { navigationStatus, observeSignInPage, type SignInStep } from './sign-in-observation.ts'
@@ -317,10 +318,14 @@ export async function browserLoginStrategy(
         session: vendorCustody.session,
         secrets: vendorSecrets,
       },
+      hostFetch: createSignInHostFetch({
+        ...{ policy, proxy: loopbackProxy, timeoutMs: deps.timeoutMs },
+      }),
       onRefusedWrite: blocks.onDenied,
     })
 
     page = await context.newPage()
+    activity.attachPage(page)
     observer.attach(page)
     blocks.attach(page)
     const navRes = await page.goto(validatedLoginUrl, {

@@ -22,7 +22,7 @@ import {
 import {
   relayConnectedTunnel,
   tunnelCargoOf,
-  type TunnelCargoKind,
+  type ConnectedCargoKind,
 } from './connect-tunnel-cargo.ts'
 import { bindEgressKillSwitchSignal, parseRawHeadersNullProto } from './gateway-headers.ts'
 import { announcePinnedDial, requestPinnedHttp1, resolveEgressDialFloors } from './gateway-http1.ts'
@@ -58,6 +58,11 @@ export function parseConnectAuthority(
   const port = Number(trimmed.slice(colonIdx + 1))
   if (!hostname || !Number.isInteger(port) || port < 1 || port > 65_535) return null
   return { hostname, port, hostHeader: `${hostname}:${port}` }
+}
+
+/** The authority a client names in its `CONNECT` for `target`, as `parseConnectAuthority` spells it. */
+export function connectAuthorityOf(target: URL): string {
+  return `${target.hostname}:${target.port || (target.protocol === 'https:' ? 443 : 80)}`
 }
 
 export function writeProxyErrorResponse(
@@ -108,6 +113,8 @@ export interface LoopbackProxyRuntime {
   readonly host: EgressGatewayHost
   readonly defaultState: LoopbackProxyPolicy
   authenticate(req: IncomingMessage): LoopbackProxyPolicy | null
+  /** Spends the single-use ticket a `CONNECT` carries, whatever becomes of the tunnel; null when it carries none. */
+  redeemConnectTicket(req: IncomingMessage): { readonly authority: string } | null
   /**
    * Track a live socket for proxy `close()`; when `binding` (the authenticated policy state) is
    * given, also for that binding's `severAll()` / `unregister()`.
@@ -528,7 +535,9 @@ export async function handleLoopbackConnect(
     /* handled via close cleanup */
   })
 
-  const state = runtime.authenticate(req)
+  // Spent before anything is awaited: a second CONNECT with the same ticket is unauthenticated.
+  const ticket = runtime.redeemConnectTicket(req)
+  const state = ticket === null ? runtime.authenticate(req) : runtime.defaultState
   if (!state) {
     runtime.defaultState.onDenied?.({
       url: req.url ?? '',
@@ -579,6 +588,16 @@ export async function handleLoopbackConnect(
   // Host-owned virtual upstreams: decided after auth + kill switch; the tunnel never carries `Proxy-Authorization`.
   const virtual = decideVirtualConnectUpstream(state.virtualUpstreams, parsed, req.headers.host)
   const tunnel: ConnectTunnelContext = { runtime, state, ks, tenantId, policy, clientSocket, head }
+  if (ticket !== null && ticket.authority !== parsed.hostHeader.toLowerCase()) {
+    policy.onDenied?.({
+      url: candidateOrigin,
+      origin: candidateOrigin,
+      code: 'proxy_connect_denied',
+      reason: `CONNECT ticket was not minted for "${parsed.hostHeader}".`,
+    })
+    writeConnectError(clientSocket, 403, 'Forbidden', 'proxy_connect_denied')
+    return
+  }
   if (virtual.kind !== 'not_virtual') return openVirtualConnectTunnel(tunnel, virtual, parsed)
 
   if (state.allowConnectPort) {
@@ -678,9 +697,10 @@ export async function handleLoopbackConnect(
   }
 
   // Where a plaintext origin is granted, the tunnel may carry a `ws://` socket the gate must read.
-  const kind = tunnelCargoOf(policy, new URL(candidateOrigin))
+  const kind = ticket ? 'host_request' : tunnelCargoOf(policy, new URL(candidateOrigin))
   const hop = { kind: 'tunnel', url: validated.url } as const
-  if (kind === 'opaque' && !(await forwardAdmitted(state, hop, validated, clientSocket))) return
+  const judgedNow = kind === 'opaque' || kind === 'host_request'
+  if (judgedNow && !(await forwardAdmitted(state, hop, validated, clientSocket))) return
   const tap = state.tapConnectTunnel?.(parsed.hostHeader) ?? null
   openLoopbackConnectTunnel(tunnel, validated, parsed.port, {
     kind,
@@ -701,7 +721,7 @@ interface ConnectTunnelContext {
 }
 
 interface TunnelCargo {
-  readonly kind: TunnelCargoKind
+  readonly kind: ConnectedCargoKind
   readonly authority: string
   readonly tap: ConnectTunnelTap | null
 }

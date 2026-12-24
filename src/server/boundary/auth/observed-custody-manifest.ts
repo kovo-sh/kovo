@@ -465,7 +465,8 @@ const SETTLE_CUTOFF: unique symbol = Symbol('custody-settle-cutoff')
  * capture reports `truncated` instead of holding capture completion open until the page closes.
  */
 export function createCustodyExchangeRecorder(): {
-  onResponse: (value: unknown) => void
+  /** `hostHeaders`: the answer's headers as the host read them, when it answered for the browser (`fulfill`). */
+  onResponse: (value: unknown, hostHeaders?: Readonly<Record<string, string>>) => void
   settle: () => Promise<{ exchanges: CapturedExchange[]; truncated: boolean }>
 } {
   const pending: Array<Promise<CapturedExchange | null>> = []
@@ -475,10 +476,14 @@ export function createCustodyExchangeRecorder(): {
     cutOff = () => resolve(SETTLE_CUTOFF)
   })
   const untilCutoff = <T>(value: T | Promise<T>) => Promise.race([Promise.resolve(value), cutoff])
-  const read = async (response: PlaywrightResponseShape): Promise<CapturedExchange | null> => {
+  const read = async (
+    response: PlaywrightResponseShape,
+    hostHeaders: Readonly<Record<string, string>> | undefined,
+  ): Promise<CapturedExchange | null> => {
     const request = response.request()
     const requestHeaders = await untilCutoff(request.allHeaders?.())
-    const responseHeaders = await untilCutoff(response.allHeaders?.())
+    // The browser never reports the `Set-Cookie` of an answer it was handed.
+    const responseHeaders = hostHeaders ?? (await untilCutoff(response.allHeaders?.()))
     if (requestHeaders === SETTLE_CUTOFF || responseHeaders === SETTLE_CUTOFF) {
       truncated = true
       return null
@@ -517,7 +522,7 @@ export function createCustodyExchangeRecorder(): {
     }
   }
   return {
-    onResponse(value) {
+    onResponse(value, hostHeaders) {
       if (!isResponseShape(value)) return
       if (pending.length >= CREDENTIAL_PROVENANCE_BUDGET.maxExchanges) {
         truncated = true
@@ -525,7 +530,7 @@ export function createCustodyExchangeRecorder(): {
       }
       // A page torn down mid-read yields no exchange: the manifest reports it as `truncated`.
       pending.push(
-        read(value).catch(() => {
+        read(value, hostHeaders).catch(() => {
           truncated = true
           return null
         }),

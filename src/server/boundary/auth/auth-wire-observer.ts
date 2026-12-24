@@ -50,6 +50,8 @@ export interface AuthWireObservation {
 export interface AuthWireObserver {
   attach(page: PlaywrightPageLike): void
   observeRouted(req: AuthPwRequest): void
+  /** The host is about to answer `request` itself, with these headers (`sign-in-host-fetch.ts`). */
+  observeHostAnswer(request: object, headers: Readonly<Record<string, string>>): void
   snapshot(): AuthWireObservation
   settleCustody(): Promise<{ readonly exchanges: CapturedExchange[]; readonly truncated: boolean }>
 }
@@ -91,6 +93,7 @@ export function createAuthWireObserver(p: {
   const flatHeaders: HeaderMap = {}
   const wireBearers = new Map<string, HeaderMap>()
   const interceptedBearers = new Set<string>()
+  const hostAnswers = new WeakMap<object, Readonly<Record<string, string>>>()
   const custody = p.recordCustody ? createCustodyExchangeRecorder() : null
   let latestDocument: BrowserDocumentResponse | undefined
   let navigationEpoch = 0
@@ -128,7 +131,8 @@ export function createAuthWireObserver(p: {
         if (req) observe(req)
       })
       page.on?.('response', value => {
-        custody?.onResponse(value)
+        const request = (value as { request?: () => object } | null)?.request?.()
+        custody?.onResponse(value, request && hostAnswers.get(request))
         const document = mainFrameNavigationResponse(page, value)
         if (document) latestDocument = document
       })
@@ -137,6 +141,7 @@ export function createAuthWireObserver(p: {
       })
     },
     observeRouted: observe,
+    observeHostAnswer: (request, headers) => void hostAnswers.set(request, headers),
     snapshot: () => ({
       requestOrigins,
       headersByOrigin,

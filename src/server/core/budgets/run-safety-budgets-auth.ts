@@ -12,6 +12,12 @@ export const PERSONA_SESSION_KEEPER_LIMITS = Object.freeze({
 })
 
 /**
+ * One step of a scripted sign-in. `quietSettleMs`: a page with no request under way for this long has nothing more to
+ * send (Playwright's own `networkidle` interval).
+ */
+export const SIGN_IN_STEP_BUDGET = Object.freeze({ quietSettleMs: 500 })
+
+/**
  * Generic login-response credential discovery. The JSON walk and replay ladder are bounded so a hostile
  * login body cannot amplify into unbounded traversal or credential-bearing probes; exceeding either bound
  * reports `truncated` and fails closed unless a replay already confirmed a candidate.
