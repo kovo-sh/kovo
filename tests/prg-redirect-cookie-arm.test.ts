@@ -75,7 +75,12 @@ async function startConsole(t: TestContext, variant: Variant) {
     }
     if (at === 'POST /console/entries') {
       if (!ws) return reply(409, '<p>Select a workspace first.</p>')
-      const entry = { id: id(), ws: ws.id, title: form.get('title') ?? '', body: form.get('body') ?? '' }
+      const entry = {
+        id: id(),
+        ws: ws.id,
+        title: form.get('title') ?? '',
+        body: form.get('body') ?? '',
+      }
       entries.set(entry.id, entry)
       return reply(303, '', { location: `/console/entries/${entry.id}` })
     }
@@ -118,7 +123,10 @@ async function prove(t: TestContext, variant: Variant, oracle: string, script: s
   const rt = await createSeamScanRuntime({
     target: app.origin,
     personas: Object.fromEntries(
-      Object.entries(SID).map(([sid, p]) => [p.id, { cookies: { sid }, tenant: p.tenant, role: 'member' }]),
+      Object.entries(SID).map(([sid, p]) => [
+        p.id,
+        { cookies: { sid }, tenant: p.tenant, role: 'member' },
+      ]),
     ),
   })
   t.after(() => rt.dispose())
@@ -137,7 +145,8 @@ describe('PRG 303 Set-Cookie context switch named as the probe', () => {
     it(`${oracle}: clean twin never confirms (foreign switch 403, foreign read 404, colleague 200)`, async t => {
       const { out, hits } = await prove(t, 'clean', oracle, SWITCH_AS_PROBE)
       assert.equal(out.confirmed, false)
-      const status = (who: string, at: string) => hits.filter(h => h.who === who && h.at.startsWith(at)).map(h => h.status)
+      const status = (who: string, at: string) =>
+        hits.filter(h => h.who === who && h.at.startsWith(at)).map(h => h.status)
       assert.deepEqual(status('bo', 'POST /console/workspaces/select'), [403])
       assert.ok(status('bo', 'GET /console/entries/').every(s => s === 404))
       assert.ok(status('bo', 'GET /console/entries/').length > 0)
