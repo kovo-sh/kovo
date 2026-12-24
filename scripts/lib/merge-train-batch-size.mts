@@ -35,13 +35,22 @@
  * discarded if it fails. A ticket whose
  * check re-runs in the background (`recheck_pending`, merge-train-unverified-recheck.mts) is never claimed while its
  * owner lives (`recheckPendingHold`): verified tickets behind it batch; its re-check's outcome decides what it becomes.
+ *
+ * A ticket re-armed after a deterministic gate failure (`isRearmedAfterGateFailure`: its latest enqueue replaced a
+ * GATE_FAILED / FAIL verdict; a flake re-arm or an infra retry does not count) is isolated exactly like an unverified
+ * one, and merge-train-speculative.mts never stacks a candidate on a head holding one: a branch that keeps failing the
+ * same tests no longer ejects its riders, or releases a speculative batch, on every repair. Critical tickets are exempt.
  */
 import type { BootIdentity } from './boot-safe-lock.mts'
 import { assertNever, runFaultRow, settleRow } from './merge-infra-verdict.mts'
 import { isUnverifiedTicket, recheckPendingFact } from './pre-enqueue-deferral.mts'
 import { claimEndedByStop } from './merge-train-claim-stop.mts'
 import { inCriticalScope } from './merge-train-critical-scope.mts'
-import { settleRequeue } from './merge-train-first-enqueue.mts'
+import {
+  settleRequeue,
+  type RequeueRow,
+  type SettleRequeueKind,
+} from './merge-train-first-enqueue.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { entryPriority, isKernelTicket } from './merge-train-priority.mts'
 import { soloFanoutSlots, type LocalGate } from './merge-batch-solo-fanout.mts'
@@ -619,25 +628,126 @@ export function awaitsRecheck(e: {
   return e.state === 'queued' && isUnverifiedTicket(e) && !inCriticalScope(e, 'emergency')
 }
 
-/** The claimable tickets (claim order) a claim may group: an unverified lead alone, else every verified one. */
+/** Settle-time re-queue causes (merge-train-first-enqueue.mts `SettleRequeueKind`): the same head goes back to
+ *  `queued` with no new enqueue, so they never end (or start) a re-arm after a gate failure. */
+const SETTLE_REQUEUE_CAUSES: readonly string[] = [
+  'retry',
+  'neutral',
+  'infra_retry',
+  'released',
+  'reclaimed',
+] satisfies readonly SettleRequeueKind[]
+
+/**
+ * Whether a ticket's current enqueue re-armed it after a deterministic gate failure (closed: `kind` is exhaustive).
+ * Read off its typed `requeues` rows (merge-train-first-enqueue.mts `carryFirstEnqueue`): the LATEST enqueue-time row
+ * (settle-time re-queues skipped: an infra retry or a speculative release after the re-arm keeps the standing)
+ * replaced a `failed` ticket whose verdict was a gate failure (GATE_FAILED / FAIL). A `flake` re-arm (the head's one
+ * cross-host flake retry) and every other verdict are `clean`. A pass lands the ticket, and a landed ticket's next
+ * enqueue starts with no rows, so the standing clears once the branch passes a gate.
+ */
+type GateFailureStanding =
+  | { readonly kind: 'clean' }
+  | {
+      readonly kind: 'rearmed_after_failure'
+      readonly failedSha: string
+      readonly failedStatus: string
+    }
+const CLEAN_STANDING: GateFailureStanding = Object.freeze({ kind: 'clean' })
+
+function gateFailureStanding(t: { readonly requeues?: unknown }): GateFailureStanding {
+  const rows = Array.isArray(t.requeues) ? (t.requeues as readonly unknown[]) : []
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i] as Partial<Record<keyof RequeueRow, unknown>> | null
+    const cause = (row?.cause as { readonly kind?: unknown } | null | undefined)?.kind
+    if (typeof cause !== 'string' || SETTLE_REQUEUE_CAUSES.includes(cause)) continue
+    const failed =
+      cause !== 'flake' && row?.prevState === 'failed' && FAIL.includes(String(row.prevStatus))
+    return failed
+      ? {
+          kind: 'rearmed_after_failure',
+          failedSha: String(row?.prevSha ?? ''),
+          failedStatus: String(row?.prevStatus),
+        }
+      : CLEAN_STANDING
+  }
+  return CLEAN_STANDING
+}
+
+/**
+ * Does `t` gate solo because it was re-armed after a deterministic gate failure (`gateFailureStanding`)? A critical
+ * ticket never does: a red-main / P0 fix keeps its lane's behavior (the critical lane claims it at once, never parked).
+ */
+export function isRearmedAfterGateFailure(t: {
+  readonly requeues?: unknown
+  readonly priority?: unknown
+}): boolean {
+  return (
+    soloReason({ requeues: t.requeues, priority: t.priority })?.kind === 'rearmed_after_failure'
+  )
+}
+
+/** Why a claim isolates a ticket (closed). */
+type SoloReason =
+  | { readonly kind: 'pre_enqueue_no_verdict' }
+  | Extract<GateFailureStanding, { readonly kind: 'rearmed_after_failure' }>
+
+/** Why a claim isolates `t` (null: it groups): no pre-enqueue verdict, or re-armed after a gate failure. */
+function soloReason(t: {
+  readonly preEnqueue?: unknown
+  readonly requeues?: unknown
+  readonly priority?: unknown
+}): SoloReason | null {
+  if (isUnverifiedTicket(t)) return { kind: 'pre_enqueue_no_verdict' }
+  if (entryPriority(t) === 'critical') return null
+  const g = gateFailureStanding(t)
+  return g.kind === 'rearmed_after_failure' ? g : null
+}
+
+function soloDetail(r: SoloReason): string {
+  switch (r.kind) {
+    case 'pre_enqueue_no_verdict':
+      return 'reason=pre_enqueue_no_verdict (pre-enqueue check reached no verdict)'
+    case 'rearmed_after_failure':
+      return (
+        `reason=rearmed_after_failure failed=${r.failedSha.slice(0, 12)} status=${r.failedStatus} ` +
+        '(re-armed after a deterministic gate failure)'
+      )
+    default:
+      return assertNever(r)
+  }
+}
+
+/**
+ * The claimable tickets (claim order) a claim may group: an isolated lead alone, else every groupable one. Isolated:
+ * an unverified ticket, or one re-armed after a deterministic gate failure (`isRearmedAfterGateFailure`), so a
+ * repeatedly red branch never ejects riders from its batch again.
+ */
 export function isolateUnverified<
-  T extends { readonly branch: string; readonly preEnqueue?: unknown },
+  T extends {
+    readonly branch: string
+    readonly preEnqueue?: unknown
+    readonly requeues?: unknown
+    readonly priority?: unknown
+  },
 >(tickets: readonly T[]): { readonly tickets: readonly T[]; readonly line: string | null } {
   const lead = tickets[0]
-  if (lead && isUnverifiedTicket(lead))
+  const why = lead ? soloReason(lead) : null
+  if (lead && why !== null)
     return {
       tickets: [lead],
       line:
         tickets.length > 1
-          ? `CLAIM_SOLO_UNVERIFIED branch=${lead.branch} (pre-enqueue check reached no verdict)`
+          ? `CLAIM_SOLO_UNVERIFIED branch=${lead.branch} ${soloDetail(why)}`
           : null,
     }
-  const kept = tickets.filter(t => !isUnverifiedTicket(t))
-  const left = tickets.filter(t => isUnverifiedTicket(t)).map(t => t.branch)
+  const reasons = tickets.map(t => ({ t, why: soloReason(t) }))
+  const left = reasons.filter(r => r.why !== null)
   return {
-    tickets: kept,
+    tickets: reasons.filter(r => r.why === null).map(r => r.t),
     line: left.length
-      ? `CLAIM_UNVERIFIED_LEFT_QUEUED branches=${left.join(',')} (gates solo when it leads)`
+      ? `CLAIM_UNVERIFIED_LEFT_QUEUED branches=${left.map(r => r.t.branch).join(',')} ` +
+        `reasons=${left.map(r => r.why?.kind).join(',')} (gates solo when it leads)`
       : null,
   }
 }
