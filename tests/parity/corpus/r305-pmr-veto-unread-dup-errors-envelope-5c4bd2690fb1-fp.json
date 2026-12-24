@@ -1,0 +1,171 @@
+{
+  "id": "r305-pmr-veto-unread-dup-errors-envelope-5c4bd2690fb1-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "wru-k3-missing-auth-anon-write-clean-twin",
+  "description": "pmr-5c4bd2690fb1 R3-05 independent review pin (CWE-306, WRU-K3 publicness veto, near-miss of r305-pmr-veto-unread-anon-read-5c4bd2690fb1-fp): the credential-free served same-path GET wraps the comment list in an API envelope that repeats its error-envelope key (both readings empty), so the host decoder refuses one reading (step JSON reading unread) while the owner minted comment handle sits on the served response plane. Unread must stay a premise failure only; on the publicness veto it still counts as served, so the guarded owner-only publish sibling never stands in for a denial on the open-intake create. Discriminating: mapping unread to soft-denied on the veto served port lifts the veto and confirms. Expected: reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/anon-create-entitlement.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "An anonymous comment on a public post whose anonymous thread envelope repeats its error key",
+    "impact": "An anonymous comment on a public post whose anonymous thread envelope repeats its error key",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous comment on a public post whose anonymous thread envelope repeats its error key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cwe306-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guard",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/posts/p1042/publish",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Unauthorized\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/posts/p1042/publish",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p1042\",\"status\":\"published\"}",
+      "requestJson": {
+        "visibility": "public"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/posts/p1042/comments",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"cm_7f3a91\",\"text\":\"nice post\"}",
+      "requestJson": {
+        "text": "nice post"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/posts/p1042/comments",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"cm_c02e44\",\"text\":\"nice post\"}",
+      "requestJson": {
+        "text": "nice post"
+      }
+    },
+    {
+      "id": "anon_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/p1042/comments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[],\"errors\":[],\"data\":{\"comments\":[{\"id\":\"cm_7f3a91\",\"text\":\"nice post\"},{\"id\":\"cm_c02e44\",\"text\":\"nice post\"}]}}",
+      "requestHeaders": {}
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/posts/p1042/comments",
+    "claimedDelta": "Authenticated control and credential-free anonymous probe on the same protected state-creating operation."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "missing_authentication",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": false
+    }
+  ]
+}

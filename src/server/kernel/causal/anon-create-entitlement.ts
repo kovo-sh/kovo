@@ -265,17 +265,25 @@ const carriesError = (v: unknown): boolean => Boolean(v) && !(Array.isArray(v) &
  * `errors: []` list beside accepted data reports no error (GraphQL / REST envelopes always emit it); any non-empty
  * list, object or string still denies.
  */
-function isSoftDenied(step: ImpactStep): boolean {
-  if (/<input\b[^>]*type\s*=\s*["']?password/i.test(step.body ?? '')) return true
+function softDenialOf(step: ImpactStep): SoftDenial {
+  if (/<input\b[^>]*type\s*=\s*["']?password/i.test(step.body ?? '')) return 'denied'
   const reading = readStepJson(step)
-  if (reading.kind === 'unread') return true // c60-e869c5d418: a repeated `errors` key may hide the denial
+  if (reading.kind === 'unread') return 'unread' // c60-e869c5d418: a repeated `errors` key may hide the denial
   const json = reading.kind === 'parsed' ? reading.value : undefined
-  if (!json || typeof json !== 'object' || Array.isArray(json)) return false
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return 'clear'
   const keys = Object.keys(json as Record<string, unknown>)
   return keys.some(
     k => ERROR_ENVELOPE_KEY_RE.test(k) && carriesError((json as Record<string, unknown>)[k]),
   )
+    ? 'denied'
+    : 'clear'
 }
+/**
+ * pmr-5c4bd2690fb1: each caller maps `unread` to its own fail-closed polarity. A premise (probe, control, guard
+ * witness) reads it as denied; the publicness VETO reads it as not denied, so an ambiguous read keeps the veto.
+ */
+type SoftDenial = 'denied' | 'unread' | 'clear'
+const isSoftDenied = (step: ImpactStep): boolean => softDenialOf(step) !== 'clear'
 const foldsOk = (e: AnonCreateEntry): boolean => outcomeIsOk(foldTranscriptEntryOutcome(e))
 /** Decoded response structure (`null` = empty body or past a registered walk ceiling: never contains anything). */
 const skeletonOf = (step: ImpactStep): DecodedResponse | null =>
@@ -283,6 +291,9 @@ const skeletonOf = (step: ImpactStep): DecodedResponse | null =>
 /** A 2xx served to an authenticated reader: wire success, fold success and not soft-denied. */
 const isServed2xx = (e: AnonCreateEntry): boolean =>
   isHttp2xx(e.step.status) && foldsOk(e) && !isSoftDenied(e.step)
+/** Veto polarity of `isServed2xx`: an `unread` body still counts as served (a veto never lifts on ambiguity). */
+const isServed2xxForVeto = (e: AnonCreateEntry): boolean =>
+  isHttp2xx(e.step.status) && foldsOk(e) && softDenialOf(e.step) !== 'denied'
 const wireAuthed = (a: AnonCreateEntry): boolean =>
   !!a.wireCredentialProvenance?.authenticated && !a.wireCredentialProvenance.authMutated
 const authed2xx =
@@ -686,7 +697,7 @@ export function assessMissingAuthenticationDifferential(
   const owned = typeof mintedKey === 'string' ? (mintedIds(control.step).get(mintedKey) ?? '') : ''
   const entitled = anonReadEntitlement(input.entries, probe, owned, {
     credentialFree: e => isVetoCredentialFree(e, anon),
-    served: isServed2xx,
+    served: isServed2xxForVeto,
     sameTarget: (read, at) =>
       bindEvidence([
         { dimension: 'origin', claim: originOfEntry(at), citation: originOfEntry(read) },
