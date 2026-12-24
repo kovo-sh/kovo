@@ -5,7 +5,7 @@ import { OWNER_TENANT_KEYS, ownerTenantFp, soleOwnerTenant } from './tenant-noun
 // Single tenant-nouns import home for the hydrate group (kernel-tenant-nouns test).
 export { ownerTenantFp, soleOwnerTenant }
 import { reqJsonOf, reqPlane, responseDigestText } from './transcript-host-view.ts'
-import { parseJsonPayload } from './v8-family-evidence.ts'
+import { recordedJsonPayload } from './v8-family-evidence.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
 import type { HostClockedEntry } from './host-order.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
@@ -222,7 +222,7 @@ export const pickEnum = (
 export const pickFiniteNonNeg = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
 export const parseRecJson = (rec: HRec | undefined): unknown =>
-  rec ? parseJsonPayload(rec.json, rec.body) : undefined
+  rec ? recordedJsonPayload(rec) : undefined
 export function findBfsField<T>(
   root: unknown,
   keys: readonly string[],
@@ -459,12 +459,12 @@ export function extractRequestSigDigest(
 }
 export function extractIssuedSigDigest(entry: HEntry | undefined): string | undefined {
   if (!entry) return undefined
-  const issuedUrl = extractIssuedSignedUrl(entry.step.json, entry.step.body)
+  const issuedUrl = extractIssuedSignedUrl(entry.step)
   if (issuedUrl && !issuedUrl.includes('[redacted')) {
     const m = /[?&](?:sig|signature|hmac|mac|token|x-amz-signature)=([^&#]+)/i.exec(issuedUrl)
     if (m?.[1]) return sha256Hex(tryDec(m[1]))
   }
-  const parsed = parseJsonPayload(entry.step.json, entry.step.body)
+  const parsed = recordedJsonPayload(entry.step)
   const sigVal =
     parsed && typeof parsed === 'object'
       ? findStringField(parsed, ['signature', 'sig', 'hmac', 'mac'])

@@ -51,6 +51,8 @@ export interface LifecyclePorts {
    * cut, a guarded body) is never `undefined`: an unread response may hold an unseen minted credential (fail closed).
    */
   readonly responseJson: (step: ImpactStep) => StepJsonReading
+  /** recall-ae3e5c1feb: every literal scalar spelling of a whole raw response body (`literalWireValues`), else null. */
+  readonly literalValues: (step: ImpactStep) => readonly string[] | null
   /** Request body custody: decoded fields (`stepBodyFields`), raw text (`stepBodyText`), no single reading. */
   readonly bodyFields: (step: ImpactStep) => unknown
   readonly bodyText: (step: ImpactStep) => string | null
@@ -62,6 +64,9 @@ export interface LifecyclePorts {
   /** A public / share-link route (`PUBLIC_ROUTE_RE`). */
   readonly publicRoute: (route: string) => boolean
 }
+
+const UNSEEN_CREDENTIAL =
+  'a possible credential value (a transcript response is unread or past the JSON walk ceiling: unseen)'
 
 /** The rule 2 / rule 3 predicates over the injected `ports`. */
 export function missingAuthLifecycle(ports: LifecyclePorts) {
@@ -82,6 +87,18 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
   /** An unseen response: no single host reading (`unread`), or a reading past the JSON walk ceiling. */
   const unseenResponse = (step: ImpactStep): boolean =>
     responseJson(step).kind === 'unread' || jsonLeaves(parsedJson(step)) === null
+  /**
+   * recall-ae3e5c1feb: the credential candidates of another exchange's response JSON: the minted-credential leaves of
+   * its reading, else (unseen) every literal scalar spelling of its whole raw text (`literalWireValues`), else `null`:
+   * a cut or escaped unseen body may hide a credential (fail closed). A literal unseen body no probe value echoes (an
+   * unrelated script or stream) no longer vetoes the whole anonymous attempt.
+   */
+  const responseSecrets = (step: ImpactStep): readonly string[] | null =>
+    unseenResponse(step)
+      ? ports.literalValues(step)
+      : (jsonLeaves(parsedJson(step)) ?? []).flatMap(([, k, v]) =>
+          MINTED_CREDENTIAL_KEY_RE.test(k) ? [v] : [],
+        )
   /** C60: the request body's custody text (raw wire first; `''` = none or lost: gated by `bodyUnread`). */
   const requestBodyText = (step: ImpactStep): string => ports.bodyText(step) ?? ''
 
@@ -126,9 +143,9 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
     if (bodyUnread(step) || body.kind === 'unobserved')
       return 'an unobservable request body (a lossy record or a repeated JSON key)'
     // QA-4C9322568 n10 / c60-62375a63a5: an unread response, or one past the walk ceiling, may hold an unseen minted
-    // credential (fail closed).
-    if (entries.some(e => e !== probe && unseenResponse(e.step)))
-      return 'a possible credential value (a transcript response is unread or past the JSON walk ceiling: unseen)'
+    // credential: fail closed unless its whole literal text is scanned below (recall-ae3e5c1feb).
+    const others = entries.filter(e => e !== probe)
+    if (others.some(e => responseSecrets(e.step) === null)) return UNSEEN_CREDENTIAL
     // The mirrored header's value is the copied cookie's, which the `Cookie` header still contributes here. c60-a1: the
     // body reads as its observed text leaves (JSON fields decoded from them), a hashed file part through the attestation.
     const sent: CarrierBody = {
@@ -140,27 +157,24 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
         JSON.stringify(stepBodyFields({ ...step, requestBody: body.text }) ?? ''),
       ].join('\n'),
     }
-    const secrets = entries
-      .filter(e => e !== probe)
-      .flatMap(e => [
-        ...(isCredentialFree(e, anon) ? [] : Object.entries(e.step.requestHeaders ?? {}))
-          .filter(
-            ([k]) =>
-              !transportHeaderName(k.trim().toLowerCase()) ||
-              k.trim().toLowerCase() === 'tracestate',
-          )
-          .flatMap(([, v]) => credentialParts(String(v))),
-        ...(jsonLeaves(parsedJson(e.step)) ?? []).flatMap(([, k, v]) =>
-          MINTED_CREDENTIAL_KEY_RE.test(k) ? [v] : [],
-        ),
-        ...Object.entries(anon.isIssuer(e) ? {} : (e.step.responseHeaders ?? {}))
-          .filter(([k]) => k.trim().toLowerCase() === 'set-cookie')
-          .flatMap(([, v]) => credentialParts(String(v).split(';', 1)[0]!)),
-      ])
-      .filter(v => v.trim().length >= 8)
-    return secrets.some(v => carrierBodyMayCarry(sent, probe.binaryUploadCanariesCarried, v.trim()))
-      ? 'a principal credential value'
-      : null
+    const carried = (v: string): boolean =>
+      v.trim().length >= 8 && carrierBodyMayCarry(sent, probe.binaryUploadCanariesCarried, v.trim())
+    // The literal spellings of an unseen response the probe carries: still an unseen credential value.
+    if (others.some(e => unseenResponse(e.step) && (responseSecrets(e.step) ?? []).some(carried)))
+      return UNSEEN_CREDENTIAL
+    const secrets = others.flatMap(e => [
+      ...(isCredentialFree(e, anon) ? [] : Object.entries(e.step.requestHeaders ?? {}))
+        .filter(
+          ([k]) =>
+            !transportHeaderName(k.trim().toLowerCase()) || k.trim().toLowerCase() === 'tracestate',
+        )
+        .flatMap(([, v]) => credentialParts(String(v))),
+      ...(unseenResponse(e.step) ? [] : (responseSecrets(e.step) ?? [])),
+      ...Object.entries(anon.isIssuer(e) ? {} : (e.step.responseHeaders ?? {}))
+        .filter(([k]) => k.trim().toLowerCase() === 'set-cookie')
+        .flatMap(([, v]) => credentialParts(String(v).split(';', 1)[0]!)),
+    ])
+    return secrets.some(carried) ? 'a principal credential value' : null
   }
 
   /** Rule 3 on the request plane and minted response JSON; `exempt` body keys are proven form synchronizers. */

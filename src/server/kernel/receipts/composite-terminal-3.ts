@@ -593,7 +593,7 @@ const observedReadKey = (view: TranscriptView, e: Entry, recId: string): string 
       ])
     : null
 }
-const stateFpOf = (e: Entry): string | null => readbackStateFingerprint(e.step.json, e.step.body)
+const stateFpOf = (e: Entry): string | null => readbackStateFingerprint(e.step)
 /**
  * BH74: substantive (volatile-key-stripped) state differs; an unfingerprintable read never witnesses a delta.
  * R3-05: also require raw-text inequality so a json-vs-text fingerprint kind split over identical bytes never mints one.

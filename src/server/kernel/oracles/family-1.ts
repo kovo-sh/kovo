@@ -21,7 +21,7 @@ import {
   tryDecodeSeg,
   uwords,
 } from '../support/hydrated-entry-primitives.ts'
-import { readBodyJson } from '../support/json-leaves.ts'
+import { readBodyJson, type StepJsonSource } from '../support/json-leaves.ts'
 
 export {
   hasOwnSafe,
@@ -427,8 +427,8 @@ export function canonicalSignedResource(rawPathOrUrl: string | null | undefined)
     .sort(([a, av], [b, bv]) => cmpStr(a, b) || cmpStr(av, bv))
   return ps.length > 0 ? `${clean}?${ps.map(([k, v]) => `${k}=${v}`).join('&')}` : clean
 }
-export function extractIssuedSignedUrl(json: unknown, body?: string): string {
-  const reading = readBodyJson({ json, body }), // an `unread` body issues no signed URL (fail closed)
+export function extractIssuedSignedUrl(rec: StepJsonSource): string {
+  const reading = readBodyJson(rec), // an `unread` (a cut too) body issues no signed URL (fail closed)
     root = reading.kind === 'parsed' ? reading.value : undefined
   let fb = ''
   const hit = findInJson<string>(root, 4, 32, (obj, es, step) => {
@@ -458,7 +458,9 @@ export interface HostAuthzDimension {
   requestSignedResource: string
 }
 export function deriveRecordAuthzDimension(
-  rec: Pick<HRec, 'route' | 'pathAndQuery' | 'json' | 'body' | 'tenantId'> | undefined,
+  rec:
+    | Pick<HRec, 'route' | 'pathAndQuery' | 'json' | 'body' | 'responseHeaders' | 'tenantId'>
+    | undefined,
   opts?: {
     personaTenant?: string | null
     preferredTenant?: string | null
@@ -496,13 +498,13 @@ export function deriveRecordAuthzDimension(
     tenant,
     responseTenants,
     personaTenant,
-    responseScope: extractResponseScope(rec.json, rec.body),
-    issuedSignedResource: canonicalSignedResource(extractIssuedSignedUrl(rec.json, rec.body)),
+    responseScope: extractResponseScope(rec),
+    issuedSignedResource: canonicalSignedResource(extractIssuedSignedUrl(rec)),
     requestSignedResource: canonicalSignedResource(rawPq),
   }
 }
-export function extractResponseScope(json: unknown, body?: string): string {
-  const reading = readBodyJson({ json, body }), // an `unread` body grants no scope (fail closed)
+export function extractResponseScope(rec: StepJsonSource): string {
+  const reading = readBodyJson(rec), // an `unread` (a cut too) body grants no scope (fail closed)
     root = reading.kind === 'parsed' ? reading.value : undefined
   return (
     findInJson<string>(root, 4, 32, (_o, es, step) => {
