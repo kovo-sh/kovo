@@ -154,6 +154,48 @@ export interface TimelineEvent {
   readonly createdAt: number
 }
 
+/** One HTTP target an operator overlay expects the run to reach; its path may hold `:param` segments. */
+export interface ExpectedTarget {
+  readonly method: string
+  readonly pathAndQuery: string
+  /** `null` = any origin. */
+  readonly origin: string | null
+  readonly note: string | null
+}
+
+/** What the whole run DB records about one expected target. */
+export interface TargetCoverage {
+  readonly target: ExpectedTarget
+  /** Matching `broker_exchanges` rows. */
+  readonly hits: number
+  /** Distinct observed status codes, ascending. */
+  readonly statuses: readonly number[]
+  /** Distinct personas in first-seen order; `null` = an exchange sent without one. */
+  readonly personas: readonly (string | null)[]
+  /** The first matching exchange of every distinct (status, persona) pair, oldest first. */
+  readonly sampleExchangeIds: readonly string[]
+  readonly leadIds: readonly string[]
+  /**
+   * Rejected kernel-input snapshots whose `op_id` is this method + path. A snapshot row records no origin, so an
+   * origin-bound target counts them on method + path alone.
+   */
+  readonly rejects: {
+    readonly count: number
+    readonly operations: readonly { readonly opId: string; readonly count: number }[]
+  }
+}
+
+/** Overlay targets matched over every row of a run, in overlay order (`none` = no overlay is loaded). */
+export type OverlayCoverage =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'not_found'; readonly id: string }
+  | {
+      readonly kind: 'coverage'
+      readonly targets: readonly TargetCoverage[]
+      /** Rejected snapshots whose `op_id` is absent or not `METHOD path`: no target can count them. */
+      readonly unattributedRejects: number
+    }
+
 /** One `broker_exchanges` row, verbatim. */
 export interface ExchangeRecord {
   readonly exchangeId: string

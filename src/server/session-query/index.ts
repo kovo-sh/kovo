@@ -13,12 +13,21 @@ import {
   readScratchJoins,
   whyForRun,
 } from './joins.ts'
-import { readExchange, readRuns, readRunSummary, readTimeline, withRunDb } from './run-db.ts'
+import {
+  readExchange,
+  readOverlayCoverage,
+  readRuns,
+  readRunSummary,
+  readTimeline,
+  withRunDb,
+} from './run-db.ts'
 import { readSessionDb } from './session-db.ts'
 import type {
   ExchangeDiff,
   ExchangeJoin,
+  ExpectedTarget,
   Lookup,
+  OverlayCoverage,
   RunListing,
   RunSummary,
   ScratchScope,
@@ -58,6 +67,8 @@ export interface SessionQuery {
    * `filter` selects BEFORE any counterfactual evaluation runs.
    */
   why(runId: string, filter: WhyFilter): WhyResult
+  /** Overlay targets matched over every exchange, lead and rejected snapshot of the run (no row window). */
+  overlayCoverage(runId: string, targets: readonly ExpectedTarget[]): OverlayCoverage
 }
 
 export function createSessionQuery(dataDir: string): SessionQuery {
@@ -91,5 +102,7 @@ export function createSessionQuery(dataDir: string): SessionQuery {
           : { kind: 'found', value: diffExchanges(ra.value, rb.value) }
       }),
     why: (runId, filter) => withRunDb(dataDir, db => whyForRun(db, runId, filter)),
+    overlayCoverage: (runId, targets) =>
+      withRunDb(dataDir, db => readOverlayCoverage(db, runId, targets)),
   }
 }
