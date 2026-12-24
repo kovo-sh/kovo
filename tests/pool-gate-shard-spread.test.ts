@@ -380,7 +380,11 @@ describe('MAIN_RED base check re-run takes a merge-gate slot on a worker-saturat
     const scheduler = (args: readonly string[]) => {
       calls.push(String(args[0]))
       if (args[0] === 'remote-exec') {
-        const json = JSON.stringify({ ok: true, exitCode: 0, host: args[args.indexOf('--host') + 1] })
+        const json = JSON.stringify({
+          ok: true,
+          exitCode: 0,
+          host: args[args.indexOf('--host') + 1],
+        })
         return { status: 0, stdout: `${json}\n`, stderr: baseOut(baseCode) }
       }
       if (args[0] === 'release') return { status: 0, stdout: '{"released":true}\n', stderr: '' }
@@ -418,7 +422,10 @@ describe('MAIN_RED base check re-run takes a merge-gate slot on a worker-saturat
     assert.deepEqual(r.calls, ['remote-exec', 'release'])
     assert.equal(r.leases.length, 1, 'one merge-gate lease taken for the re-run')
     assert.equal(r.leases[0]?.jobKind, 'merge-gate')
-    assert.ok(r.lines.some(l => /POST_JOB_OFFLOAD host=kovo-worker-[01] /.test(l)), r.lines.join('\n'))
+    assert.ok(
+      r.lines.some(l => /POST_JOB_OFFLOAD host=kovo-worker-[01] /.test(l)),
+      r.lines.join('\n'),
+    )
   })
 
   it('a green base on a saturated pool is a branch failure', async () => {
@@ -428,7 +435,7 @@ describe('MAIN_RED base check re-run takes a merge-gate slot on a worker-saturat
   })
 
   it('a pool with no free gate RAM waits for a slot and runs once one frees', async () => {
-    const rows = busyFleet().map(n => ({ ...n, memAvailKb: 2 * GB }))
+    const rows: Row[] = busyFleet().map(n => ({ ...n, memAvailKb: 2 * GB }))
     const r = await classify(rows, 1, async () => {
       rows.splice(0, rows.length, ...busyFleet())
     })

@@ -42,7 +42,11 @@ import {
   spawnGit,
 } from './merge-batch-base-rerun-io.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
-import { type BaseRerunGate, gatePlacement, loadBaseRerunGate } from './merge-batch-base-rerun-place.mts'
+import {
+  type BaseRerunGate,
+  gatePlacement,
+  loadBaseRerunGate,
+} from './merge-batch-base-rerun-place.mts'
 import { stampRedLock } from './main-red-lock-ownership.mts'
 import { type InfraVerdict, assertNever, conclusive, inconclusive } from './merge-infra-verdict.mts'
 import { gateFailFile, redLockFields } from './merge-train-red-lock.mts'

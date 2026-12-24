@@ -219,7 +219,13 @@ async function runOnPoolNode(
     const label = 'base-check-rerun'
     const place = gatePlacement(gate, { label, budgetMs: timeoutMs, say: io.say })
     const run = { label, cwd: repo, baseRef: baseSha, argv: ['bash', '-c', cmd], writes: [] }
-    const via = { jobKind: 'merge-gate', timeoutMs, env: ensureKovoTmpEnv(), scheduler, say: io.say }
+    const via = {
+      jobKind: 'merge-gate',
+      timeoutMs,
+      env: ensureKovoTmpEnv(),
+      scheduler,
+      say: io.say,
+    }
     const out = await runOnPlacedPoolNodeAtRef({ ...run, ...via }, place)
     switch (out.where) {
       case 'unplaced':
