@@ -322,7 +322,8 @@ interface RawWirePlanes extends Partial<
 }
 
 /**
- * One raw fact-log exchange (causal ledger / refused-then-done transcript / query-differential arm): credential headers -> fingerprints (the
+ * One raw fact-log exchange (causal ledger / refused-then-done transcript / query-differential arm):
+ * credential headers -> fingerprints (the
  * kernel's own per-exchange principal-credential predicate), bodies / paths through canary-shielded `redact()` with the
  * declared `Content-Length` re-derived from the sanitized body.
  */

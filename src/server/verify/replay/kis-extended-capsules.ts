@@ -1,7 +1,8 @@
 /**
  * C103-W0-D: Kernel-Input Snapshot capsules for the scenario oracle families whose kernel input is neither exchange
  * facts nor a `CausalProofRequest`: `same_tenant_refused_then_done` (tracked Residual Heuristic Debt until it migrates
- * to `CausalProofRequest`), `economic_conservation` and `query_differential` (`kis-query-differential-capsule.ts`). One `scenario` capsule (a tagged union per family) carries the
+ * to `CausalProofRequest`), `economic_conservation` and `query_differential` (`kis-query-differential-capsule.ts`).
+ * One `scenario` capsule (a tagged union per family) carries the
  * exact evaluated kernel input, so `evaluateSnapshot(sanitizeKernelInputSnapshot(kis))` re-derives the live verdict
  * offline instead of returning `null`.
  *
