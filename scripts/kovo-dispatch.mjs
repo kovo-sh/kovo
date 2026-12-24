@@ -439,8 +439,8 @@ ${PREFLIGHT_REVIEW_USAGE.trimEnd()}
   --target-branch <ref>  Integration branch (e.g. agents/c25-int; created from main when absent). Before launch and
                          before --promote-main, origin/main / main are merged into <ref> (TARGET_SYNC: fast-forward or a
                          --no-edit merge in a temporary worktree). A launch-time sync conflict always runs ONE opus
-                         resolver job onto <ref> (conflicted files in its brief, --allow-kernel when <ref>'s diff has
-                         kernel files; landing gated by the preflight typecheck), then TARGET_SYNC must come back
+                         resolver job onto <ref> (conflicted files in its brief, --allow-kernel --kernel-review when
+                         <ref>'s diff has kernel files; landing gated by the preflight typecheck), then TARGET_SYNC must come back
                          clean, else TARGET_SYNC_FAILED plus a target_sync_failed row in <state>/dispatch-rejections.jsonl
                          (an external --repo always holds: its conflict is ledgered without a resolver).
                          ${NO_TARGET_SYNC_FLAG}: held experiments launch on <ref> as-is (never with --promote-main).

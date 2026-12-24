@@ -383,6 +383,31 @@ export function resolverBrief(req: Omit<ResolverRequest, 'argv' | 'stream'>): st
   ].join('\n')
 }
 
+/**
+ * The resolver's kernel lane: `none` (no kernel-lane file in the merge) or `review` (kernel-lane files present).
+ * `review` always emits `--allow-kernel` AND `--kernel-review` together, so a resolver that may touch kernel files
+ * takes the R3-05 independent review lane and never stops on KERNEL_REVIEW_REQUIRED.
+ */
+export type ResolverKernelLane =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'review'; readonly files: readonly string[] }
+
+const resolverKernelLane = (files: readonly string[]): ResolverKernelLane =>
+  files.length ? { kind: 'review', files } : { kind: 'none' }
+
+function resolverKernelFlags(lane: ResolverKernelLane): string[] {
+  switch (lane.kind) {
+    case 'none':
+      return []
+    case 'review':
+      return ['--allow-kernel', '--kernel-review']
+    default: {
+      const never: never = lane
+      throw new Error(`unknown resolver kernel lane: ${JSON.stringify(never)}`)
+    }
+  }
+}
+
 /** The parent's `--pool` choice, inherited by the resolver child (scripts/kovo-dispatch.mjs POOL_CHOICES). */
 export type ResolverPool = 'auto' | 'local' | 'remote'
 
@@ -397,7 +422,7 @@ export function resolverArgv(o: {
   ref: string
   stream: string
   briefPath: string
-  allowKernel: boolean
+  kernelLane: ResolverKernelLane
   pool: ResolverPool
   upstreamSha: string
 }): string[] {
@@ -418,7 +443,7 @@ export function resolverArgv(o: {
     ],
     ...['--target-branch', o.ref, NO_TARGET_SYNC_FLAG, '--auto-repair', '0', '--no-auto-escalate'],
     ...['--pool', o.pool, '--extra-ref', o.upstreamSha],
-    ...(o.allowKernel ? ['--allow-kernel'] : []),
+    ...resolverKernelFlags(o.kernelLane),
   ]
 }
 
@@ -476,20 +501,20 @@ export async function resolveTargetSyncConflict(input: {
   const briefPath = join(dir, 'brief.md')
   const base = { ref, upstream: c.upstream, files: c.files, kernelFiles }
   writeGeneratedBrief(briefPath, resolverBrief(base))
-  const allowKernel = kernelFiles.length > 0
+  const kernelLane = resolverKernelLane(kernelFiles)
   const argv = resolverArgv({
     script: input.script,
     repo: input.repo,
     ref,
     stream,
     briefPath,
-    allowKernel,
+    kernelLane,
     pool: input.pool,
     upstreamSha: c.upstream.sha,
   })
   say(
     `[kovo-dispatch] TARGET_SYNC_RESOLVE target=${ref} upstream=${c.upstream.ref}@${c.upstream.sha.slice(0, 8)} ` +
-      `stream=${stream} pool=${input.pool} attempt=1/1 allow_kernel=${allowKernel ? 1 : 0} files=${c.files.join(',')}`,
+      `stream=${stream} pool=${input.pool} attempt=1/1 kernel_lane=${kernelLane.kind} files=${c.files.join(',')}`,
   )
   let exit: number
   try {
