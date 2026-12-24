@@ -211,3 +211,10 @@ test('a plain-text part lists the URLs written in it, once across parts', () => 
   const mixed = `Subject: Reset\nContent-Type: multipart/mixed; boundary="b1"\n\n${parts}--b1--`
   assert.deepEqual(linksOf(mixed), [RESET])
 })
+
+test('a bracket around a plain-text URL is dropped, a balanced one inside it stays', () => {
+  const balanced = ['http://[::1]', 'http://[::1]:3000/verify', 'https://app-a.test/x?a[0]=1&b[]']
+  assert.deepEqual(linksOf(`Subject: Links\n\n${balanced.join('\n')}`), balanced)
+  const wrapped = balanced.map(url => `[${url}].`).join('\n')
+  assert.deepEqual(linksOf(`Subject: Links\n\n${wrapped}`), balanced)
+})
