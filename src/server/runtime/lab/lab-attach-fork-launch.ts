@@ -260,6 +260,8 @@ export function buildAttachForkRunArgs(input: {
   readonly volume: AttachForkVolumeMount
   /** The fork's own replacement of every other mount (`cloneForkAppMounts`, its sentinel binds). */
   readonly ownMounts: readonly ForkOwnMount[]
+  /** Fork-owned `--mount` values with no live counterpart (a fork-owned FS sentinel pair). */
+  readonly addedMounts: readonly string[]
   readonly owner: Record<string, string>
   /** Operator env holding the `KOVO_LAB_MAX_*` ceilings the fork's limits clamp to. */
   readonly env: NodeJS.ProcessEnv
@@ -308,6 +310,7 @@ export function buildAttachForkRunArgs(input: {
     default:
       return assertNever(volume)
   }
+  for (const value of input.addedMounts) mountArgs.push('--mount', value)
   argv.push(...mountArgs)
   const { staged } = input
   const taken = new Set(t.mounts.map(m => posix.normalize(m.target)))

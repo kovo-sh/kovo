@@ -119,8 +119,8 @@ export interface LabForkRunEngine<S extends LabForkStarted, K extends LabForkSta
   ): Promise<S0Finding>
   /** The run's current launch template key, or `undefined` while it has no target. */
   keyOf(runId: string): K | undefined
-  /** Estimated memory of one fork's whole container set on `key`'s template: bounds the idle standbys. */
-  forkMemoryBytes(started: S, key: K): number
+  /** Memory of one fork's whole container set on `key`'s template (measured, else limit-estimated): bounds standbys. */
+  forkMemoryBytes(runId: string, started: S, key: K): number
   /** Launch one fork on `key`'s template; a thrown launch has already torn down what it started. */
   launch(runId: string, started: S, key: K, signal: AbortSignal): Promise<LabForkLaunchOutcome>
   /** Drop what the run's start left behind (`started` is `null` when the start never became ready). */
@@ -783,7 +783,7 @@ export class LabForkRunState<S extends LabForkStarted, K extends LabForkStandbyK
     const depth = resolveLabForkStandbyDepth({
       observedBootMs: run.observedBootMs,
       demand: run.forks.size + run.waiting,
-      forkMemoryBytes: this.#engine.forkMemoryBytes(started, key),
+      forkMemoryBytes: this.#engine.forkMemoryBytes(runId, started, key),
     })
     while (run.standbys.size < depth) this.#launchStandby(runId, run, started, key)
   }

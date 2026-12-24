@@ -73,7 +73,7 @@ import { startForkPgIsolation, stopForkPgIsolation } from './lab-fork-pg-server.
 import type { ForkPgLedger, LabForkRelayImage } from './lab-fork-pg-server.ts'
 import { relayImageOf, startForkIngressRelay } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
-import { labForkMemoryBytes } from './lab-fork-memory.ts'
+import { LabForkRssLedger, measureForkSetRss } from './lab-fork-memory.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
 import type { LabForkCheckoutRefusal, LabForkLaunchOutcome } from './lab-fork-run-state.ts'
 import {
@@ -357,6 +357,8 @@ export class LabForkRouter {
   readonly #deps: LabForkRouterDeps
   /** Run lifetime, single-flight start, standby and teardown order (`lab-fork-run-state.ts`). */
   readonly #state: LabForkRunState<ReadyStart, TemplateKey>
+  /** Measured fork-set memory per run: sizes the standby depth (`lab-fork-memory.ts`). */
+  readonly #rss = new LabForkRssLedger()
 
   constructor(deps: LabForkRouterDeps) {
     this.#deps = deps
@@ -373,8 +375,8 @@ export class LabForkRouter {
         const template = this.#deps.templateFor(runId)
         return template === undefined ? undefined : templateKeyOf(template)
       },
-      forkMemoryBytes: ({ pg }, { template }) =>
-        labForkMemoryBytes(template.runArgs.memoryLimit, pg),
+      forkMemoryBytes: (runId, { pg }, { template }) =>
+        this.#rss.forkMemoryBytes(runId, template.runArgs.memoryLimit, pg),
       launch: (runId, started, key, signal) => this.#launchFork(runId, started, key, signal),
       dropStarted: (runId, started) => this.#dropStarted(runId, started),
     })
@@ -404,6 +406,7 @@ export class LabForkRouter {
   async #dropStarted(runId: string, started: ReadyStart | null): Promise<void> {
     const failures: unknown[] = []
     await this.#deps.universe.disposeRun(runId).catch((e: unknown) => void failures.push(e))
+    await this.#rss.drop(runId)
     if (started !== null)
       await dropClonedForkServers(this.#io, runId, started.pg).catch((e: unknown) =>
         failures.push(e),
@@ -718,7 +721,8 @@ export class LabForkRouter {
       }
       const own = await cloneForkAppMounts(this.#io, app, clones, signal)
       if (sentinelDir !== null) own.push(...sentinelDir.own)
-      const mounts = bootedForkMountArgs(template.runArgs.mountArgs, { clone, own })
+      const added = sentinelDir?.added ?? []
+      const mounts = bootedForkMountArgs(template.runArgs.mountArgs, { clone, own, added })
       const argv = buildLabForkRunArgs(template, containerName, { ...rewrite, mounts, network })
       const readmission = await db.readmit(signal)
       if (readmission.kind === 'unavailable') {
@@ -756,6 +760,8 @@ export class LabForkRouter {
         { origin, healthPath, timeoutMs, containerName },
         signal,
       )
+      const set = [containerName, targetHost, ...isolation.clones.map(c => c.container)]
+      this.#rss.sample(runId, () => measureForkSetRss(docker, set, signal))
       const fork: LabForkUniverse = {
         forkId,
         backend: db.kind === 'pool' ? db.handle.backend : 'cloned_server',

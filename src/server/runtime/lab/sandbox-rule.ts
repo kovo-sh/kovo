@@ -45,6 +45,7 @@ export type SandboxRuleVerb =
   | 'container'
   | 'version'
   | 'info'
+  | 'stats'
 
 /**
  * `lab`: any lab-run container. `relay`: a lab container that forwards traffic and must never log it. `worker`: a
@@ -600,6 +601,21 @@ const IMAGE_RM = grammar(
 )
 
 /** Read-only engine diagnostics (`version` / `info`): an output template only, no positionals. */
+/** One non-streaming memory/CPU read of named lab containers (`lab-fork-memory.ts`): `--no-stream` is required. */
+const STATS = grammar(
+  [
+    ['--no-stream', BOOL],
+    ['--no-trunc', BOOL],
+    ['--format', ANY],
+  ],
+  true,
+  (parsed, _role, fail) => {
+    if (last(parsed, '--no-stream') !== 'true')
+      fail('missing_required', 'stats require --no-stream')
+    requirePositionals(parsed, fail, 1, Number.POSITIVE_INFINITY, 'a container')
+  },
+)
+
 const DIAGNOSTIC = grammar([['--format', ANY, 'f']], true, positionals(0, 0, 'no positionals'))
 
 const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
@@ -616,6 +632,7 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
   pull: { kind: 'leaf', grammar: PULL },
   version: { kind: 'leaf', grammar: DIAGNOSTIC },
   info: { kind: 'leaf', grammar: DIAGNOSTIC },
+  stats: { kind: 'leaf', grammar: STATS },
   volume: {
     kind: 'group',
     sub: new Map([
