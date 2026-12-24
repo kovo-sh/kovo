@@ -82,7 +82,10 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
     writeRepoTopologyDocs(buildRepoTopologyDigest(repo), shared) // a topology reseed overwrites in place
     // The captured and role-denial ObservedSurfaceLine arms (wire template, projected template, role denial) in one publish.
     const observedAt = publishObservedSurface(plane, [
-      { protocol: 'rest', record: { source: 'wire', method: 'GET', pathTemplate: '/canary', provenance: 'captured' } },
+      {
+        protocol: 'rest',
+        record: { source: 'wire', method: 'GET', pathTemplate: '/canary', provenance: 'captured' },
+      },
       {
         protocol: 'graphql',
         record: {

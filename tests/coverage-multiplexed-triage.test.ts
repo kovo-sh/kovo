@@ -39,9 +39,24 @@ after(() => {
 
 const TEMPLATES: readonly RuntimeWireTemplate[] = [
   { method: 'GET', pathTemplate: '/api/v1/a', provenance: 'captured' },
-  { method: 'POST', pathTemplate: TEAMS, opId: `POST ${TEAMS}#next-action:${ACTION_ID}`, provenance: 'captured' },
-  { method: 'POST', pathTemplate: '/graphql', opId: 'gql:mutation:deleteItem', provenance: 'captured' },
-  { method: 'POST', pathTemplate: '/api/trpc/team.delete', opId: 'trpc:team.delete', provenance: 'captured' },
+  {
+    method: 'POST',
+    pathTemplate: TEAMS,
+    opId: `POST ${TEAMS}#next-action:${ACTION_ID}`,
+    provenance: 'captured',
+  },
+  {
+    method: 'POST',
+    pathTemplate: '/graphql',
+    opId: 'gql:mutation:deleteItem',
+    provenance: 'captured',
+  },
+  {
+    method: 'POST',
+    pathTemplate: '/api/trpc/team.delete',
+    opId: 'trpc:team.delete',
+    provenance: 'captured',
+  },
 ]
 
 function seededBinding() {
@@ -91,7 +106,11 @@ describe('multiplexed wire templates seed the host coverage ledger', () => {
     assert.equal(detectOperationProtocol('/api#graphql:query:items'), 'graphql')
     assert.equal(detectOperationProtocol('/page#section'), 'rest')
     assert.equal(
-      ledgerTemplatePath({ method: 'GET', pathTemplate: `/api/v1/a/${CUID}`, provenance: 'captured' }),
+      ledgerTemplatePath({
+        method: 'GET',
+        pathTemplate: `/api/v1/a/${CUID}`,
+        provenance: 'captured',
+      }),
       '/api/v1/a/:id',
     )
     assert.equal(

@@ -200,7 +200,14 @@ async function runEngine(cfg: Partial<KovoEngineConfig>): Promise<SwarmLlmReques
       }),
     },
     vault: {
-      listTemplates: () => [{ method: 'GET', pathTemplate: '/api/records', opId: 'listRecords', provenance: 'captured' }],
+      listTemplates: () => [
+        {
+          method: 'GET',
+          pathTemplate: '/api/records',
+          opId: 'listRecords',
+          provenance: 'captured',
+        },
+      ],
       listConcreteGets: () => [],
       roleDenialCount: () => 0,
     },

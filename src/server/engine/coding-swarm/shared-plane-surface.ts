@@ -125,7 +125,9 @@ export function observedSurfaceLines(
   const snapshot = rt.surface.read()
   return [
     ...rt.vault.listTemplates().flatMap(templateLinesOf),
-    ...(snapshot?.templates ?? []).filter(isCaptured).map(t => observedLine({ source: 'surface', ...t })),
+    ...(snapshot?.templates ?? [])
+      .filter(isCaptured)
+      .map(t => observedLine({ source: 'surface', ...t })),
     ...(snapshot?.roleDenials ?? []).map(d => observedLine({ source: 'role_denial', ...d })),
   ]
 }

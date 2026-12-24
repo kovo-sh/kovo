@@ -170,11 +170,9 @@ export interface SeamRuntimeBridge {
 const positive = (v: number | undefined): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined
 
-const PROVENANCE_STRENGTH: Readonly<Record<RuntimeTemplateProvenance, number>> = {
-  captured: 2,
-  declared: 1,
-  placeholder: 0,
-}
+/** `captured` outranks everything, `placeholder` nothing. */
+const outranks = (a: RuntimeTemplateProvenance, b: RuntimeTemplateProvenance): boolean =>
+  a !== b && (a === 'captured' || b === 'placeholder')
 
 /** One row per key in first-seen order; a later row replaces it only with a stronger provenance (`captured` wins). */
 function strongestByKey<T extends RuntimeWireTemplate>(
@@ -185,11 +183,7 @@ function strongestByKey<T extends RuntimeWireTemplate>(
   for (const t of rows) {
     const key = keyOf(t)
     const held = out.get(key)
-    if (
-      held === undefined ||
-      PROVENANCE_STRENGTH[t.provenance] > PROVENANCE_STRENGTH[held.provenance]
-    )
-      out.set(key, t)
+    if (held === undefined || outranks(t.provenance, held.provenance)) out.set(key, t)
   }
   return [...out.values()]
 }

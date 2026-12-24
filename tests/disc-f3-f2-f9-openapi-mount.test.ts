@@ -38,9 +38,7 @@ import {
   buildRootOrientationCard,
   observedSurfaceLines,
 } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
-import {
-  runSwarmDeterministicFloor,
-} from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { runSwarmDeterministicFloor } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { Store } from '../src/server/store.ts'
@@ -145,7 +143,11 @@ describe('F3: template provenance', () => {
     assert.ok(!text.includes('/api/v1'), text)
 
     const templates = rt.vault.listTemplates()
-    for (const p of DECLARED) assert.ok(templates.some(x => x.pathTemplate === p), p)
+    for (const p of DECLARED)
+      assert.ok(
+        templates.some(x => x.pathTemplate === p),
+        p,
+      )
     await runSwarmDeterministicFloor({
       rt,
       personas: [{ id: 'alice', authenticated: true, tenant: 't1', role: 'member' }],

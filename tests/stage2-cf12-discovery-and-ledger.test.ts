@@ -174,8 +174,18 @@ describe('captured REST operations settle against observed attempts', () => {
   test('a multiplexed operation, whose body always carries fields, is retired the same way', () => {
     const h = harness()
     h.seed(
-      { method: 'POST', pathTemplate: '/graphql', opId: 'gql:mutation:deleteItem', provenance: 'captured' },
-      { method: 'POST', pathTemplate: '/graphql', opId: 'gql:mutation:renameItem', provenance: 'captured' },
+      {
+        method: 'POST',
+        pathTemplate: '/graphql',
+        opId: 'gql:mutation:deleteItem',
+        provenance: 'captured',
+      },
+      {
+        method: 'POST',
+        pathTemplate: '/graphql',
+        opId: 'gql:mutation:renameItem',
+        provenance: 'captured',
+      },
     )
     const query = 'mutation { deleteItem(id: 1) { id } }'
     h.attempt('POST', '/graphql', JSON.stringify({ query }), WRITE_REFUTED)
