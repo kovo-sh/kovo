@@ -108,6 +108,7 @@ export {
 } from './merge-train-coalesce.mts'
 import { preEnqueueCheckCli } from './pre-enqueue-check.mts'
 import * as docsLane from './merge-batch-docs-lane.mts'
+import { rowHeadMismatch } from './merge-batch-pin.mts'
 import {
   FLAKE_RETRY_REARM,
   MAIN_MOVED_REARM,
@@ -834,6 +835,14 @@ function failureRecord(claim, patch, bucket, mainSha, baseRedTests) {
   }
 }
 
+const HEAD_MISMATCH_PATCH = Object.freeze({
+  state: 'failed',
+  status: MERGE_STATUS.MISSING,
+  logPath: null,
+  mainRed: null,
+  infraFaults: 0,
+})
+
 /**
  * Settle every claimed ticket from a merge-batch summary `results` array in ONE locked write.
  * MERGED/NOOP -> landed; RETRY_STATUSES (conflict / base moved / ff race / ...) -> re-queued (until MAX_ATTEMPTS);
@@ -852,11 +861,11 @@ export function applyBatchResults(claimed, results, { file = queuePath(), mainSh
         : { status: MERGE_STATUS.UNRESOLVED, note: 'no valid merge-batch verdict' }
       const cur = q.entries.find(x => x.branch === c.branch)
       const attempts = cur ? cur.attempts || 0 : 0
-      const [patch, bucket, requeue = null] = verdictPatch(
-        r,
-        attempts,
-        cur ? cur.infraFaults || 0 : 0,
-      )
+      // A row naming another head than the claim (merge-batch-pin.mts) never settles it landed: failed, typed.
+      const moved = rowHeadMismatch(c.sha, r)
+      const [patch, bucket, requeue = null] = moved
+        ? [{ ...HEAD_MISMATCH_PATCH, reason: moved }, 'failed']
+        : verdictPatch(r, attempts, cur ? cur.infraFaults || 0 : 0)
       patch.failedMainSha = bucket === 'failed' ? mainSha : null // fix-on-sight: re-gate once main moves
       const failure =
         bucket === 'landed'
