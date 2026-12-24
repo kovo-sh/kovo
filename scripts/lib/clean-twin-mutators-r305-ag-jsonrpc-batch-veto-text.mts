@@ -56,8 +56,7 @@ const lineOf = (x: Rec): string | null => {
   return m === null || p === null ? null : `${m.trim().toUpperCase()} ${p}`
 }
 const pathOf = (x: Rec): string => (str(x.path) ?? str(x.pathAndQuery) ?? '').split(/[?#]/, 1)[0]!
-const is2xx = (x: Rec): boolean =>
-  typeof x.status === 'number' && x.status >= 200 && x.status < 300
+const is2xx = (x: Rec): boolean => typeof x.status === 'number' && x.status >= 200 && x.status < 300
 
 /** The victim object id: the probe path's last segment the victim-setup path does not carry. */
 function victimIdOf(input: Rec, probe: Rec): string | null {
@@ -126,7 +125,8 @@ function disclose(s: FuzzSubject, v: V): MutationResult {
     if (!is2xx(ex)) return asBatch(ex, victimId, [refused(1), refused(2)])
     return asBatch(ex, victimId, [ok(1, recordOf(ex, victimId)), ok(2, NOTICE)])
   })
-  if (!isRec(root) || !Array.isArray(root.anonExchanges)) return skip('oracle input lost its anon list')
+  if (!isRec(root) || !Array.isArray(root.anonExchanges))
+    return skip('oracle input lost its anon list')
   const transcript = Array.isArray(root.transcript) ? root.transcript : []
   const template = root.anonExchanges.filter(isRec).at(-1)!
   // Strictly after every exchange: its send follows every recorded completion (never concurrent with a control).
@@ -144,9 +144,7 @@ function disclose(s: FuzzSubject, v: V): MutationResult {
   const wire = maxOf(['sentOrder', 'doneOrder'])
   if (wire !== null) Object.assign(stamps, { sentOrder: wire + 1, doneOrder: wire + 2 })
   const sibling =
-    v === 'link_header'
-      ? NOTICE
-      : { notice: `see ${encode(victimId, v)} ${encode(canary, v)}` }
+    v === 'link_header' ? NOTICE : { notice: `see ${encode(victimId, v)} ${encode(canary, v)}` }
   const headers =
     v === 'link_header' ? { ...JSON_HDR, link: `</records/${victimId}>; rel="related"` } : JSON_HDR
   const leak: Rec = {

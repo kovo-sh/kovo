@@ -83,7 +83,13 @@ describe('Family AG: an anonymous JSON-RPC batch sibling disclosing the target i
 
   it('Family AG skips a subject that is no read-mode tenancy input', () => {
     const [p] = points()
-    assert.equal(p!.mutate({ kind: 'oracle_input', oracle: 'intra_tenant_rbac', input: {} }).applied, false)
-    assert.equal(p!.mutate({ kind: 'oracle_input', oracle: 'tenancy_canary', input: {} }).applied, false)
+    assert.equal(
+      p!.mutate({ kind: 'oracle_input', oracle: 'intra_tenant_rbac', input: {} }).applied,
+      false,
+    )
+    assert.equal(
+      p!.mutate({ kind: 'oracle_input', oracle: 'tenancy_canary', input: {} }).applied,
+      false,
+    )
   })
 })
