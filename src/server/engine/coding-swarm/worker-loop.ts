@@ -34,6 +34,7 @@ import {
 } from './host-confirmation-boarding.ts'
 import { RoundProjections } from './round-projections.ts'
 import { leadRouteOf, renderSwarmBoardEvent } from './swarm-board.ts'
+import type { SwarmHostFacts } from './swarm-host-facts.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import * as role from './root-session.ts'
 import { PREFIX_CACHE_HIT_TURNS_COUNTER } from './types.ts'
@@ -100,7 +101,7 @@ export type {
 export type SwarmPersonaSummary = SwarmFloorPersona
 
 /** Structural extension of `KovoScanRuntime` satisfied by the hosted runtime without importing `app/`. */
-export interface MinimalSwarmRuntime extends KovoScanRuntime {
+export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
   readonly runId?: string
   readonly llm?: SwarmLlmPort | null
   readonly personas?: readonly SwarmPersonaSummary[]

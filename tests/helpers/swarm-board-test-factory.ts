@@ -27,7 +27,7 @@ export function factBoundBoard(
   const mirrored: SwarmSharedFact[] = []
   const counters = new Map<string, number>()
   board.bindFactPlane({
-    scrubber: buildBoardVaultScrubber(opts.secrets ?? []),
+    scrubber: buildBoardVaultScrubber(() => opts.secrets ?? []),
     count: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     mirror: fact => void mirrored.push(fact),
   })

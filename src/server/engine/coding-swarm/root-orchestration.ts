@@ -19,7 +19,8 @@
  *     the run signal are untouched, and the child's report reaches the Root through `wait_for_workers` once it settles.
  *   - `finish_scan({ disposition, summary })` (C87 M2): accepted on the first valid call. The holds are structural
  *     (`FCJ-DISPATCH-3`): while runway remains, sub-workers still running (the live `active_children=N`) or settled
- *     reports `wait_for_workers` has not delivered (`uncollected_reports`) return one raw `[host facts]` line, and so
+ *     reports not delivered yet (`uncollected_reports`) return one raw `[host facts]` line plus the next
+ *     `wait_for_workers` delivery (the held call joins the workers, so re-issuing it never busy-polls), and so
  *     does a `finish_scan` paired with a `wait_for_workers` that delivered new reports / open leads, or with any
  *     non-control tool result (`noteToolResult`), earlier in the SAME Root turn (the model has not read them yet; `acknowledgeDeliveries` clears it once a turn was served with them
  *     in context, so a checkpoint reset in between keeps the hold); a spent budget or window
@@ -31,12 +32,11 @@
  *     (never a prefix rewrite).
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
  */
-import { totalmem } from 'node:os'
-
 import {
   resolveBurnBoundMaxSubWorkers,
   resolveMaxSubWorkers,
   resolveSwarmAgentHostCeiling,
+  type HostMemoryHeadroom,
   type LiveMaxSubWorkers,
   type ResolvedMaxSubWorkers,
 } from '../../core/budgets/run-safety-budgets-workload.ts'
@@ -49,6 +49,7 @@ import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../../run-safety-budgets.ts'
+import type { LeadPacketReader } from './anchor-packet-attach.ts'
 import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
 import { seededSessionLiveness, type PersonaSendTally } from './persona-auth-401-rate.ts'
 import {
@@ -232,6 +233,10 @@ export interface RootOrchestratorOptions {
   readonly host: RootOrchestrationHost
   /** Board id the Root posts under. */
   readonly rootId: string
+  /** Memory the swarm may still take at boot: sizes the host agent ceiling. */
+  readonly hostMemory: HostMemoryHeadroom
+  /** The cached source lines of an anchored board lead, attached to the worker spawned on it. */
+  readonly leadPacket: LeadPacketReader
   readonly now: () => number
 }
 
@@ -296,7 +301,7 @@ export class RootOrchestrator {
     this.topologyResolved = resolveMaxSubWorkers(
       cfg.concurrencyTopology,
       cfg.budgetUsd,
-      resolveSwarmAgentHostCeiling(totalmem()),
+      resolveSwarmAgentHostCeiling(o.hostMemory),
       {
         RUN_WORKER_CONCURRENCY_DEFAULTS,
         RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
@@ -466,7 +471,7 @@ export class RootOrchestrator {
     const area = canonicalLeaseArea(rawArea)
     if (area === null)
       return `spawn_worker: area '${rawArea}' is not a repo-relative path prefix or label (empty or '..')`
-    const focus = parseSpawnFocus(args, board)
+    const focus = parseSpawnFocus(args, board, this.o.leadPacket)
     if (typeof focus === 'string') return focus
     const active = host.activeChildren()
     const live = this.liveMaxChildren()
@@ -496,6 +501,7 @@ export class RootOrchestrator {
         : ` attempt_fork_room=${forkBranchFactor(focus.attempt.k, live, active)}`
     if (focus.attempt !== null) host.counter('root.spawn.attempt')
     if (focus.lead !== null) host.counter('root.spawn.lead_followup')
+    if (focus.packet !== null) host.counter('root.spawn.anchor_packet_attached')
     return (
       `spawned ${workerId} area='${area}'${spawnFocusFacts(focus, lease)}; ` +
       `active_children=${active + 1} max_children=${live.maxChildren}${forkRoom}`
@@ -578,7 +584,7 @@ export class RootOrchestrator {
    * Accepted unless runway remains and sub-worker results are undelivered or delivered but still unread;
    * every valid call but an unread-delivery hold (its facts spill on the next call) spills its facts.
    */
-  private finishScan(args: ToolArgs): RootToolOutcome {
+  private async finishScan(args: ToolArgs): Promise<RootToolOutcome> {
     const summary = nonEmpty(args.summary)
     if (!isDisposition(args.disposition) || summary === null)
       return output(
@@ -587,7 +593,7 @@ export class RootOrchestrator {
     const { disposition } = args
     const { host } = this.o
     const spent = !this.budgetLeft(host.spendUsd()) || this.secondsLeft() === 0
-    const held = spent ? null : this.childrenInFlight()
+    const held = spent ? null : await this.joinChildrenInFlight()
     const unread = spent || held !== null ? null : this.unreadDelivery()
     if (unread !== null) return output(unread)
     const spill = this.spillFinishFacts(
@@ -704,16 +710,23 @@ export class RootOrchestrator {
     )
   }
 
-  /** Sub-workers still running (the live `active_children`) or settled reports not yet delivered to the Root. */
-  private childrenInFlight(): string | null {
+  /**
+   * Sub-workers still running (the live `active_children`) or settled reports not yet delivered to the Root. The held
+   * call waits like `wait_for_workers` and returns what it delivered: an earlier wait may have woken on a board post, and
+   * a Root that only re-issues `finish_scan` would otherwise spend a turn per poll and never collect the report.
+   */
+  private async joinChildrenInFlight(): Promise<string | null> {
     const { host } = this.o
     const active = host.activeChildren()
     const uncollected = host.uncollectedReports()
     if (active === 0 && uncollected === 0) return null
     host.counter('root.finish.refused_children_in_flight')
+    const delivered = await this.wait({})
     return (
       `[host facts] finish_scan not applied: sub-worker results not delivered yet (active_children=${active} ` +
-      `uncollected_reports=${uncollected}; ${WAIT_FOR_WORKERS_PI_TOOL.name} delivers them): ${this.hostFacts()}`
+      `uncollected_reports=${uncollected}; ${WAIT_FOR_WORKERS_PI_TOOL.name} delivers them): ${this.hostFacts()}\n` +
+      `[host facts] ${WAIT_FOR_WORKERS_PI_TOOL.name} delivery (a finish_scan in a later turn applies once no sub-worker ` +
+      `result is outstanding): ${delivered}`
     )
   }
 }

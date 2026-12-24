@@ -64,6 +64,7 @@ import {
   declaredShapesOf,
   owedRoutesOf,
   specShapesOf,
+  stratumOf,
 } from './route-provenance.ts'
 import { RoundRepeats } from './route-ledger-repeats.ts'
 import { hopFactsOf, type RouteHop, RoutePriorIndex } from './swarm-hop-tap.ts'
@@ -103,17 +104,6 @@ export type * from './swarm-route-ledger-types.ts'
 
 /** `/kovo-shared/<file>`: one raw JSONL line per explored exchange of the whole run. */
 export const ROUTE_LEDGER_FILE = 'route-ledger.jsonl'
-
-/**
- * A persona's boundary stratum: `tenant=<t>,role=<r>` from the attested roster, `anonymous` for an unauthenticated
- * persona, else `persona=<id>` (an unresolved principal is its own stratum, never guessed).
- */
-function stratumOf(persona: LedgerPersona | undefined, id: string): string {
-  if (persona !== undefined && !persona.authenticated) return 'anonymous'
-  if (persona === undefined || (persona.tenant === null && persona.role === null))
-    return `persona=${id}`
-  return `tenant=${persona.tenant ?? '-'},role=${persona.role ?? '-'}`
-}
 
 interface RouteEntry {
   readonly method: string

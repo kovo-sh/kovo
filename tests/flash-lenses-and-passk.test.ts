@@ -80,6 +80,8 @@ function harness() {
     board,
     host,
     rootId: 'root',
+    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    leadPacket: () => null,
     now: () => NOW,
   })
   const spawn = async (args: Record<string, unknown>): Promise<string> => {

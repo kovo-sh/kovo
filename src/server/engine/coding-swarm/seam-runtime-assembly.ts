@@ -590,7 +590,9 @@ export type SeamWorkspaceBinding =
 
 /** Bind the workspace port once per run (counted `seam.workspace.*`); an `unavailable` port allocates nothing. */
 export function bindSeamWorkspace(
-  st: SeamBridgeState,
+  st: Pick<SeamBridgeState, 'bump'> & {
+    readonly seam: Pick<V9Option7ExecutionSeam, 'signal' | 'v9RepoDir'>
+  },
   port: RunWorkspacePort,
   seedSharedPlane: SeamSandboxDeps['seedSharedPlane'],
 ): SeamWorkspaceBinding {

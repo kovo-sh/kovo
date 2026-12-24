@@ -77,6 +77,8 @@ function harness(init: Partial<State> = {}) {
     board,
     host,
     rootId: 'root',
+    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    leadPacket: () => null,
     now: () => NOW,
   })
   const call = (name: string, args: Record<string, unknown>) =>

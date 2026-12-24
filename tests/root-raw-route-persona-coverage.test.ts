@@ -194,6 +194,8 @@ function rootOf(routes: RouteCoverageFacts) {
     board: new SwarmBoard(() => {}),
     host,
     rootId: 'root',
+    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    leadPacket: () => null,
     now: () => NOW,
   })
   const call = (name: string, args: object) =>

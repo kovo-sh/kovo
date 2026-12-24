@@ -7,7 +7,8 @@
  *   (c) `hint:` / `notes:` precede the evidence, so a spilled result's head keeps them;
  *   (d) repeated reject codes reach the Root's `wait_for_workers` facts; a solo Root reads the full surface, no new hold;
  *   (e) an infra relabel keeps the round's own hint; a lead naming no oracle never cancels its pass@k sibling;
- *   (f) the depth-0 seed's rounds land in the run's ledgers in both modes.
+ *   (f) the depth-0 seed's rounds land in the run's ledgers in both modes;
+ *   (g) a held `finish_scan` joins the running child: a Root that only re-issues it ends the scan without polling.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
@@ -210,6 +211,34 @@ describe('(b) Root empty-response resets', () => {
     }, 1)
     assert.ok(!r.requests.some(q => q.id === 'w1.r1'))
     assert.equal(r.counters.get('coding_swarm_minimal.checkpoint_reset'), undefined)
+  })
+})
+
+describe('(g) a board post that used up the Root wait never strands finish_scan', () => {
+  test('a held finish_scan joins the running child and delivers its report', async () => {
+    const held: string[] = []
+    let waited = ''
+    const r = await run((id, turn, req) => {
+      if (id === 'w1') {
+        const lead = { command: "kovo-board lead items 'GET /items answers every persona'" }
+        return turn === 0 ? reply('', 'bash', lead) : reply('items covered')
+      }
+      if (turn === 0) return reply('', 'spawn_worker', { area: 'items', brief: 'probe items' })
+      if (turn === 1) return reply('', 'wait_for_workers')
+      const tool = req.messages.findLast(m => m.role === 'tool')?.content ?? ''
+      if (turn === 2) waited = tool
+      else held.push(tool)
+      return finish()
+    }, 1)
+    assert.match(waited, /"board_post"/, 'the only wait woke on the lead')
+    assert.match(waited, /"reports": \[\]/, 'before the child settled')
+    assert.equal(held.length, 1, 'one held finish_scan, never one per poll')
+    assert.match(held[0]!, /finish_scan not applied: .*wait_for_workers delivers them/)
+    assert.match(held[0]!, /"worker_exit"[^]*items covered/)
+    assert.equal(r.counters.get('coding_swarm.root.tool.wait_for_workers'), 1)
+    assert.equal(r.counters.get('coding_swarm.root.tool.finish_scan'), 2)
+    assert.equal(r.counters.get('coding_swarm.root.finish.inconclusive'), 1)
+    assertAppendOnly(r.requests)
   })
 })
 
