@@ -85,6 +85,8 @@ export interface PlantedMatrixRowSpec {
   readonly owner: string
   readonly method: string
   readonly url: string
+  /** The credential-free request framing every persona's hop re-sends (`auto-matrix-rows.ts` `replayFramingOf`). */
+  readonly headers: Readonly<Record<string, string>>
   readonly probes: readonly string[]
 }
 
@@ -256,8 +258,9 @@ export async function runPlantedReadRow(
   const personas = roundPersonasOf(core, state)
   const ownerMarkers = ownerPlantedMarkers(personas, row.owner)
   if (ownerMarkers.length === 0) return { kind: 'unadmitted', reason: 'no_owner_markers' }
+  const { method, url, headers } = row
   const send = (persona: string, role: 'victimSetup' | 'probe') =>
-    dispatchExchange(core, state, persona, { method: row.method, url: row.url, role }, false)
+    dispatchExchange(core, state, persona, { method, url, headers, role }, false)
   const owner = await send(row.owner, 'victimSetup')
   if (!isHttp2xx(owner.status)) return { kind: 'unadmitted', reason: 'owner_non_2xx' }
   const admission = ownerReadbackAdmission(ownerMarkers, owner)

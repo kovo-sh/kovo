@@ -524,7 +524,7 @@ const settle = (ledger: SwarmRouteLedger, oracle: string, opId: string, confirme
   )
 const matrixRow = (verdict: ExploreAutoMatrixRow['verdict']): ExploreAutoMatrixRow => ({
   owner: 'principal_a',
-  replay: { trigger: 'canary_bytes' },
+  replay: { trigger: 'canary_bytes', headers: {} },
   url: `${ORIGIN}/api/docs/5`,
   endpoint: `GET ${ORIGIN}/api/docs/:id`,
   verdict,
