@@ -17,9 +17,10 @@ import type {
   WireTapRoute,
   WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 /** Placeholder ports for the pure classifier cases (nothing dials them); WireTap cases use an ephemeral listener. */
 const TARGET = 'http://127.0.0.1:13101'
@@ -56,7 +57,7 @@ async function loopbackTarget(t: TestContext) {
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end('<html></html>')
   })
-  const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  const broker = new SealedRunBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   t.after(() => broker.closeTransport())
   return { origin: listener.origin, sent, broker }
 }

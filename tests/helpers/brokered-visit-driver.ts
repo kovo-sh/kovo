@@ -40,7 +40,13 @@ function visitDriver(send: CodingProveHostOptions['send']): BrowserHandle {
     const url = `${req.origin}${req.pathAndQuery}`
     const page = await send(
       req.persona ?? 'anonymous',
-      { hopCustody: 'isolated_prove', url, method: 'GET', headers: { accept: 'text/html' } },
+      {
+        hopCustody: 'isolated_prove',
+        url,
+        method: 'GET',
+        headers: { accept: 'text/html' },
+        round: { kind: 'no_round', reason: 'test' },
+      },
       signal,
     )
     const html = typeof page.body === 'string' ? page.body : ''

@@ -147,7 +147,11 @@ describe('runCell over createInProcessExecutionSeam', () => {
         enginePersonas.push(...seamRt.personas.map(p => p.id))
         let ok = 0
         for (const p of PERSONAS) {
-          const res = await rt.broker.send(p.id, { method: 'GET', url: `${origin}/api/me` })
+          const res = await rt.broker.send(p.id, {
+            method: 'GET',
+            url: `${origin}/api/me`,
+            round: { kind: 'no_round', reason: 'test' },
+          })
           if (res.status === 200) ok += 1
         }
         return {

@@ -364,3 +364,16 @@ export function landingTurns(): <T>(turn: () => Promise<T>) => Promise<T> {
   const root = queue()
   return turn => (enclosing.getStore() ?? root)(turn)
 }
+
+/**
+ * merge-batch.mjs's one landing path: every landing of a batch (the batch itself, rolling solo groups, split halves,
+ * and a piggyback eject's lead beside its ejected riders) takes one FIFO `landingTurns()` turn. Gates stay
+ * concurrent; only the landings (base check -> post-gate checks -> fast-forward CAS) serialize, each on the base it
+ * saw, so a lead and its riders whose gates finish together never race one CAS against the other's moved base.
+ */
+export function serialLanding<A extends readonly unknown[]>(
+  landNow: (...args: A) => Promise<void>,
+): (...args: A) => Promise<void> {
+  const turn = landingTurns()
+  return (...args) => turn(() => landNow(...args))
+}

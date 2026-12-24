@@ -92,6 +92,7 @@ describe('seam origin recovery re-admits only pre-dispatch refusals', () => {
       pathAndQuery: '/write',
       body: '{"n":1}',
       hopCustody: 'host_choreography' as const,
+      egress: { plane: 'script_http', roundId: null } as const,
     }
     await assert.rejects(
       sendThroughOriginRecovery(
@@ -110,7 +111,12 @@ describe('seam origin recovery re-admits only pre-dispatch refusals', () => {
   it('an admission refusal before the first dispatch is unsent and re-admits once the breaker half-opens', async t => {
     const h = await harness(t, BACKOFF_MS)
     await assert.rejects(
-      h.exchange({ hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/down' }),
+      h.exchange({
+        hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
+        method: 'GET',
+        pathAndQuery: '/down',
+      }),
       e => e instanceof BrokerCircuitOpen && e.wire === 'sent',
     )
     h.o.setWriteStatus(200)
@@ -119,6 +125,7 @@ describe('seam origin recovery re-admits only pre-dispatch refusals', () => {
       () =>
         h.exchange({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           method: 'POST',
           pathAndQuery: '/write',
           body: '{"n":2}',
@@ -137,6 +144,7 @@ describe('seam origin recovery re-admits only pre-dispatch refusals', () => {
     const h = await harness(t, 2_000)
     const first = h.exchange({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       method: 'POST',
       pathAndQuery: '/redir',
       body: 'x',
@@ -144,7 +152,12 @@ describe('seam origin recovery re-admits only pre-dispatch refusals', () => {
     })
     await h.o.parkedArrived()
     await assert.rejects(
-      h.exchange({ hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/down' }),
+      h.exchange({
+        hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
+        method: 'GET',
+        pathAndQuery: '/down',
+      }),
       e => e instanceof BrokerCircuitOpen,
     )
     h.o.releaseRedirect()

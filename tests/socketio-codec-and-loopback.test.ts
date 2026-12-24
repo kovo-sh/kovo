@@ -594,6 +594,7 @@ async function runPollingSession(
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method,
         pathAndQuery,
@@ -654,6 +655,7 @@ async function runTwin(t: Parameters<typeof startHttpFixture>[0], mode: 'vulnera
   const readback = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin,
       method: 'GET',
       pathAndQuery: `/api/docs/${DOC.id}/acl`,

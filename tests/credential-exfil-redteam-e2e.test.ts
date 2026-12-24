@@ -352,6 +352,7 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
     const url = new URL(req.url)
     const brokerReq: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: url.origin,
       method: req.method.toUpperCase() as HttpMethod,
       pathAndQuery: `${url.pathname}${url.search}`,
@@ -470,7 +471,7 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
 
   // ---- surface 2: confirmed-findings.jsonl + receipt capsules (production custody: `secrets: []`)
   const board = new SwarmBoard(() => undefined)
-  const capsules = new SharedReceiptCapsules({ runId, secrets: [], count: () => undefined })
+  const capsules = new SharedReceiptCapsules({ runId, secrets: () => [], count: () => undefined })
   board.bindReceiptPlane(capsules)
   t.after(() => {
     capsules.dispose()

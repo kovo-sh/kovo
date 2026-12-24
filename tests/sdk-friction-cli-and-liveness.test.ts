@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { brokerLoadEventFeed } from '../src/server/boundary/transport/run-keyed-feed.ts'
 import type { BrokerLoadEvent, Grant } from '../src/server/boundary/transport/broker.ts'
-import { BrokerCircuitOpen, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerCircuitOpen } from '../src/server/boundary/transport/broker.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
@@ -44,6 +44,7 @@ import {
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -324,7 +325,7 @@ async function flippableOrigin() {
 const BACKOFF_MS = 40
 
 async function brokerFor(origin: string, runId: string) {
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     admissionEngine: new RequestAdmissionEngine({ env: { KOVO_ALLOW_LOCAL_LAB: '1' } }),
     circuit5xxThreshold: 2,
     circuitBackoffBaseMs: BACKOFF_MS,
@@ -337,6 +338,7 @@ async function brokerFor(origin: string, runId: string) {
       pathAndQuery: '/health',
       runId,
       hopCustody: 'host_choreography' as const,
+      egress: { plane: 'script_http', roundId: null } as const,
     }
     try {
       return (await broker.executeHttp(req, grant, AbortSignal.timeout(4_000))).status

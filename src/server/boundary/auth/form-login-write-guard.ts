@@ -1,0 +1,550 @@
+/**
+ * What a `form_login` browser may write over HTTP on the app's own origins (`layer: boundary`). A run signs in again with
+ * this browser mid-run, so a signed-in page's own writes would reach the sealed live target unjudged. Chromium sends
+ * everything itself; `sign-in-cdp-gate.ts` asks here before each request leaves and before each answer reaches the page.
+ *
+ * The gate never asks what a cookie or a token looks like. It follows cause and effect:
+ * - The browser starts empty, so nothing the page writes before a typed secret or an identity provider's answer leaves can
+ *   be the persona's: telemetry, rotating cookies and CSRF reads pass (`anonymous`).
+ * - A write that COMMITS the sign-in carries what the host typed in this step, is the navigation the host's own press
+ *   started, or is the one hand-off of what an identity provider gave. Chromium reads the cookie jar when a request gets
+ *   its connection, not when it is let go, so a commit first waits until every write let go before it has been answered,
+ *   and while it is under way every other write to the app is held. Its answer ends the step before the page gets it, unless it is an error or leads to an identity provider.
+ * - Any other write may be a sign-in the gate cannot recognise, so a step lets ONE of them leave. It is refused as well
+ *   when an earlier step's answer gave a value it carries, in a header, a cookie, its URL or its body. A commit is never
+ *   refused for such a value in its URL or body, nor for the write before it: a nonce fetched first is part of a login.
+ * - A header made for a credential signs a write on sight. The app's own (`loginConfig.headers`) and the typed account as
+ *   RFC 7617 `Basic` are the exceptions.
+ *
+ * What still passes:
+ * 1. After a login the gate cannot recognise (SRP, a client-side hash) in one step, which upgrades a cookie the browser
+ *    already had and says so in no answer: one write of the next step.
+ * 2. After an identity provider that gave nothing the gate saw, the first write to the app is taken for the hand-off,
+ *    whatever it is: one write per visit to the provider.
+ */
+import { isReplaySafeReadMethod, canonicalMethod } from '../../core/http/method-semantics.ts'
+import { credentialRemainder, parseAuthCredentials } from '../../core/http/auth-credentials.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { carriedForms } from './issued-session-headers.ts'
+import {
+  cookieValues,
+  credentialHeaderLines,
+  fragmentValues,
+  headerCarriedValues,
+  type SignInDestination,
+  type SignInRequest,
+} from './sign-in-write-surface.ts'
+
+/** What the host is about to do in one step, and the value it typed for it. */
+export type SignInStepIntent =
+  /** Go to an identity provider, or answer it: nothing typed goes to the app. */
+  | { readonly kind: 'handoff' }
+  | { readonly kind: 'identifier'; readonly typed: string }
+  | { readonly kind: 'secret'; readonly typed: string; readonly account: string }
+  | { readonly kind: 'mfa'; readonly typed: string }
+
+/** What an answer gave the page; the gate is told only what {@link SignInCustodyGate.inspects} asked for. */
+export type SignInDelivery =
+  | { readonly kind: 'not_inspected' }
+  | { readonly kind: 'unreadable' }
+  /** `setsCookie`: also when the browser did not tell. */
+  | { readonly kind: 'read'; readonly setsCookie: boolean; readonly values: readonly string[] }
+
+export type SignInAnswer =
+  /** The request ended without an answer; the app may have acted on it all the same. */
+  | { readonly kind: 'lost' }
+  | {
+      readonly kind: 'answered'
+      readonly status: number
+      /** Where a redirect leads; null for any other answer. */
+      readonly redirect: { readonly url: URL; readonly destination: SignInDestination } | null
+      readonly delivery: SignInDelivery
+    }
+
+/**
+ * `lostSignIn`: why the refused write may have been the sign-in itself, or null when it was not. `evidence`: the page sent
+ * it after a secret left, so its headers may hold the session.
+ */
+interface SignInRefusal {
+  readonly kind: 'refuse'
+  readonly lostSignIn: string | null
+  readonly evidence: boolean
+}
+export type SignInRequestRuling = { readonly kind: 'continue' } | SignInRefusal
+export type SignInAnswerRuling =
+  | { readonly kind: 'continue' }
+  /** Following it would repeat the write elsewhere. */
+  | { readonly kind: 'veto'; readonly reason: string }
+
+const CONTINUE = { kind: 'continue' } as const
+const STILL_WAITING = 'an earlier write was still under way when the step ended'
+
+/** Whose authority the browser may hold; it only ever grows. */
+type AuthCausalEpoch = 'anonymous' | 'idp_active' | 'secret_committed'
+const EPOCHS: readonly AuthCausalEpoch[] = ['anonymous', 'idp_active', 'secret_committed']
+
+/** What an identity provider gave and the app has not had yet. `signedIn`: the app answered the way back with a cookie. */
+type IdpHandoff =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'open'; readonly signedIn: boolean }
+  | { readonly kind: 'used' }
+
+/** What an answer to a write that committed nothing leaves for the ones after it in the step. */
+type Latch =
+  | { readonly kind: 'open' }
+  | { readonly kind: 'refuse_with_cookies' }
+  | { readonly kind: 'refuse_all'; readonly reason: string }
+
+/** Why a request commits the sign-in. */
+type CommitBy = 'typed_value' | 'host_navigation' | 'idp_handoff'
+type RequestRole =
+  | { readonly kind: 'commit'; readonly by: CommitBy }
+  | { readonly kind: 'uncommitted' }
+  | { readonly kind: 'identity_provider'; readonly spends: boolean }
+
+interface Dispatched {
+  readonly step: HostStep | null
+  readonly role: RequestRole
+  readonly opaque: boolean
+  /** Its answer has begun, so it left with the cookies of its own time; what the answer says may still be read. */
+  answered: boolean
+}
+
+/**
+ * One step the host drives, from its action's start until its answers are in or the wire ends the step. The object is the
+ * fence: an answer counts only while the step its request left in is still the phase.
+ */
+interface HostStep {
+  readonly kind: 'submitting'
+  readonly intent: SignInStepIntent
+  readonly over: AbortController
+  latch: Latch
+  /** The host has pressed; the first navigation by a write after that is its own. */
+  press: 'awaited' | 'pressed' | 'navigated'
+  wroteSincePress: boolean
+  wrote: boolean
+  /** The one write that commits nothing has left. */
+  wroteUncommitted: boolean
+  /** The typed value signed something already: it is no longer proof of a sign-in under way. */
+  spent: boolean
+  /** The host's action has returned: nothing new leaves, and what is under way is waited for. */
+  closing: boolean
+}
+
+type SignInPhase =
+  /** No step is under way: reads only. `lostSignIn`: what ended the last one, if that may have cost this page its sign-in. */
+  | { readonly kind: 'idle'; readonly lostSignIn: string | null }
+  | HostStep
+  /** The sign-in is over while its page is still open: reads only, for good. */
+  | { readonly kind: 'signed_in' }
+  /** Signed in on a local lab, and the operator's own command drives the page (`persona-checkout.ts`). */
+  | { readonly kind: 'operator_step' }
+
+/** What a step tells the host that drives it, and what the host tells the step. */
+export interface SignInStepHandle {
+  /** Aborted once the step admits no more writes. */
+  readonly over: AbortSignal
+  /** Called right before the host presses the control that submits the step. */
+  press(): void
+}
+
+/** Whether a redirect of `method` by `status` repeats the method (Fetch §4.4, step 12). */
+function repeatsWrite(method: string, status: number): boolean {
+  if (status === 307 || status === 308) return true
+  return (status === 301 || status === 302) && canonicalMethod(method) !== 'POST'
+}
+
+const toApp = ({ role }: Dispatched): boolean => role.kind !== 'identity_provider'
+
+/** RFC 7617: the typed account, exactly. */
+function isTypedBasic(value: string, intent: SignInStepIntent): boolean {
+  if (intent.kind !== 'secret' || parseAuthCredentials(value)?.scheme !== 'basic') return false
+  const pair = Buffer.from(credentialRemainder(value) ?? '', 'base64').toString('utf8')
+  return pair === `${intent.account}:${intent.typed}`
+}
+
+/** The writes of ONE scripted sign-in: its driver says what it does, the CDP gate and the proxy ask. */
+export class SignInCustodyGate {
+  readonly #policy: { readonly allowLocalLab: boolean }
+  #phase: SignInPhase = { kind: 'idle', lostSignIn: null }
+  #epoch: AuthCausalEpoch = 'anonymous'
+  #handoff: IdpHandoff = { kind: 'none' }
+  /** The sign-in's page is on an origin that is not the app's. */
+  #away = false
+  /** Values the browser had sent before anything gave them: no answer issued those. */
+  readonly #sent = new Set<string>()
+  /** Values an identity provider or a URL fragment gave the page. */
+  readonly #fromIdp = new Set<string>()
+  /** Values the app's answers to writes that committed nothing gave it. Reads are left out: a CSRF token is no session. */
+  readonly #fromApp = new Set<string>()
+  readonly #dispatched = new Map<string, Dispatched>()
+  /** Resolved, and replaced, whenever what a held request waits for may have changed. */
+  #changed = Promise.withResolvers<void>()
+
+  constructor(policy: { readonly allowLocalLab: boolean }) {
+    this.#policy = policy
+  }
+
+  /**
+   * Run `action`, one sign-in step of the host, and then wait up to `drainMs` for the answers still due, so that none of
+   * them reaches the next step's page. An answer later than that belongs to no step.
+   */
+  async withSubmit<T>(
+    intent: SignInStepIntent,
+    drainMs: number,
+    action: (step: SignInStepHandle) => Promise<T>,
+  ): Promise<T> {
+    this.#assertSigningIn()
+    const step: HostStep = {
+      ...{ kind: 'submitting', intent, over: new AbortController() },
+      ...{ latch: { kind: 'open' }, press: 'awaited', wroteSincePress: false },
+      ...{ wrote: false, wroteUncommitted: false, spent: false, closing: false },
+    }
+    this.#phase = step
+    const press = (): void => {
+      if (step.press === 'awaited') step.press = 'pressed'
+    }
+    try {
+      const result = await action({ over: step.over.signal, press })
+      await this.#drain(step, drainMs)
+      return result
+    } finally {
+      this.#end(step, step.wrote ? null : 'the sign-in step was already over')
+    }
+  }
+
+  async #drain(step: HostStep, drainMs: number): Promise<void> {
+    step.closing = true
+    this.#wake()
+    const deadline = AbortSignal.timeout(drainMs)
+    const late = new Promise<void>(resolve =>
+      deadline.addEventListener('abort', () => resolve(), { once: true }),
+    )
+    const due = () => [...this.#dispatched.values()].some(sent => sent.step === step && toApp(sent))
+    while (this.#phase === step && due() && !deadline.aborted)
+      await Promise.race([this.#changed.promise, late])
+  }
+
+  /** What is on its way to the app, whichever step it left in: it may still be waiting for a connection. */
+  #underWay(): RequestRole['kind'][] {
+    return [...this.#dispatched.values()]
+      .filter(sent => toApp(sent) && !sent.answered)
+      .map(({ role }) => role.kind)
+  }
+
+  /** The sign-in completed: from here on the page writes nothing, a write still held included. */
+  markSignedIn(): void {
+    this.#assertSigningIn()
+    const ended = this.#phase
+    this.#phase = { kind: 'signed_in' }
+    if (ended.kind === 'submitting') this.#release(ended)
+  }
+
+  /** Only a completed sign-in on a local lab is handed to the operator's command. */
+  beginOperatorStep(): void {
+    if (!this.#policy.allowLocalLab)
+      throw new Error('Only a local-lab persona may use its signed-in page for an operator step.')
+    if (this.#phase.kind !== 'signed_in')
+      throw new Error(`An operator step follows a completed sign-in, not "${this.#phase.kind}".`)
+    this.#phase = { kind: 'operator_step' }
+  }
+
+  /** The proxy sees a plaintext write's method and URL only: it forwards one while some write may leave at all. */
+  allowsPlaintextWriteNow(): boolean {
+    return this.#phase.kind === 'submitting' || this.#phase.kind === 'operator_step'
+  }
+
+  /** The page's URL, read as it navigates: an implicit grant puts the token behind the `#`. */
+  observeFragment(fragment: string): void {
+    this.#index(this.#fromIdp, fragmentValues(fragment))
+  }
+
+  #assertSigningIn(): void {
+    const { kind } = this.#phase
+    if (kind === 'signed_in' || kind === 'operator_step')
+      throw new Error(`The sign-in is over ("${kind}"): it submits nothing more.`)
+  }
+
+  /** Ends `step` alone: a late answer to an earlier step's write leaves the current one as it is. */
+  #end(step: HostStep, lostSignIn: string | null): void {
+    if (this.#phase === step) this.#phase = { kind: 'idle', lostSignIn }
+    this.#release(step)
+  }
+
+  #release(step: HostStep): void {
+    step.over.abort()
+    this.#wake()
+  }
+
+  #wake(): void {
+    const { resolve } = this.#changed
+    this.#changed = Promise.withResolvers<void>()
+    resolve()
+  }
+
+  #reach(epoch: AuthCausalEpoch): void {
+    if (EPOCHS.indexOf(epoch) > EPOCHS.indexOf(this.#epoch)) this.#epoch = epoch
+  }
+
+  #index(into: Set<string>, values: readonly string[]): void {
+    for (const value of values) if (!this.#sent.has(value)) into.add(value)
+  }
+
+  #dispatch(request: SignInRequest, step: HostStep | null, role: RequestRole): SignInRequestRuling {
+    const opaque = request.body === 'opaque_stream'
+    this.#dispatched.set(request.id, { step, role, opaque, answered: false })
+    for (const value of [...headerCarriedValues(request), ...request.carried]) this.#sent.add(value)
+    return CONTINUE
+  }
+
+  /** Whether `request` may leave now; a held one is answered once it may, or never may. */
+  async onBeforeRequest(request: SignInRequest): Promise<SignInRequestRuling> {
+    const read = isReplaySafeReadMethod(request.method)
+    if (request.target === 'page_navigation') this.#observeNavigation(request, read)
+    // A fragment arrives with the navigation, before any script of the page it opens.
+    if (request.target !== 'subresource') this.observeFragment(request.url.hash)
+    switch (request.destination) {
+      case 'idp':
+        return this.#toIdentityProvider(request, read)
+      case 'other':
+        return CONTINUE
+      case 'exact':
+        return read ? await this.#read(request) : await this.#write(request)
+      default:
+        return assertNever(request.destination)
+    }
+  }
+
+  /** Where the sign-in's own page goes, redirect hops included. */
+  #observeNavigation(request: SignInRequest, read: boolean): void {
+    const returning = this.#away
+    this.#away = request.destination !== 'exact'
+    if (this.#away || !read) return
+    const step = this.#phase
+    // Another page is not the one that lost its sign-in; a refused form submit is, and leaves its page where it was.
+    if (step.kind === 'idle') this.#phase = { kind: 'idle', lostSignIn: null }
+    // What the page wrote since the press is behind it. Back from an identity provider, it may still have to post.
+    if (step.kind === 'submitting' && step.wroteSincePress && !returning) this.#end(step, null)
+  }
+
+  /** A page that only loads a provider's script is nobody yet: what counts is a write, or going there. */
+  #toIdentityProvider(request: SignInRequest, read: boolean): SignInRequestRuling {
+    const step = this.#phase.kind === 'submitting' ? this.#phase : null
+    if (!read || request.target === 'page_navigation') {
+      this.#reach('idp_active')
+      this.#handoff = { kind: 'open', signedIn: false }
+    }
+    const spends = !read && step !== null && this.#carriesTyped(request, step)
+    return this.#dispatch(request, step, { kind: 'identity_provider', spends })
+  }
+
+  /** A read passes in every phase. One that carries the typed secret signs in like a write; an account name does not. */
+  async #read(request: SignInRequest): Promise<SignInRequestRuling> {
+    for (let held = false; ; held = true) {
+      const step = this.#phase
+      if (held && (step.kind !== 'submitting' || step.closing)) return this.#refuse(STILL_WAITING)
+      if (step.kind !== 'submitting' || step.intent.kind === 'identifier')
+        return this.#pass(request)
+      if (!this.#carriesTyped(request, step)) return this.#pass(request)
+      if (this.#underWay().length === 0)
+        return this.#dispatch(request, step, { kind: 'commit', by: 'typed_value' })
+      await this.#changed.promise
+    }
+  }
+
+  #pass(request: SignInRequest): SignInRequestRuling {
+    for (const value of [...headerCarriedValues(request), ...request.carried]) this.#sent.add(value)
+    return CONTINUE
+  }
+
+  #carriesTyped(request: SignInRequest, step: HostStep): boolean {
+    const { intent } = step
+    if (intent.kind === 'handoff' || step.spent) return false
+    return (
+      request.carried.has(intent.typed) ||
+      request.headers.some(
+        ([name, value]) => name === 'authorization' && isTypedBasic(value, intent),
+      )
+    )
+  }
+
+  async #write(request: SignInRequest): Promise<SignInRequestRuling> {
+    /** Why this one is lost if its step ends now: it is the sign-in, held only for a write that is not. */
+    let waiting: string | null = null
+    for (;;) {
+      const phase = this.#phase
+      // Nothing attests a frame's or a popup's navigation to be the page's own.
+      if (request.method === '' || request.target === 'foreign_navigation')
+        return this.#refuse(null)
+      switch (phase.kind) {
+        case 'idle':
+          return this.#refuse(waiting ?? phase.lostSignIn)
+        case 'signed_in':
+          return this.#refuse(null)
+        case 'operator_step':
+          return CONTINUE
+        case 'submitting':
+          break
+        default:
+          return assertNever(phase)
+      }
+      if (phase.closing)
+        return this.#refuse(waiting ?? (phase.wrote ? null : 'the sign-in step was already over'))
+      const ruled = this.#judge(request, phase)
+      if (ruled.kind === 'refuse') return ruled
+      const before = this.#underWay()
+      if (before.length > 0) {
+        waiting = ruled.kind === 'commit' && !before.includes('commit') ? STILL_WAITING : null
+        await this.#changed.promise
+        continue
+      }
+      phase.wrote = true
+      if (ruled.kind === 'uncommitted') phase.wroteUncommitted = true
+      if (phase.press !== 'awaited') phase.wroteSincePress = true
+      if (ruled.kind === 'commit' && ruled.by === 'host_navigation') phase.press = 'navigated'
+      if (ruled.kind === 'commit' && ruled.by === 'idp_handoff') this.#handoff = { kind: 'used' }
+      return this.#dispatch(request, phase, ruled)
+    }
+  }
+
+  #refuse(lostSignIn: string | null): SignInRefusal {
+    const evidence = this.#epoch !== 'anonymous' || this.#fromApp.size > 0
+    return { kind: 'refuse', lostSignIn, evidence }
+  }
+
+  /** What `request` is to the step as things stand, or why it may not leave. */
+  #judge(
+    request: SignInRequest,
+    step: HostStep,
+  ): Extract<RequestRole, { kind: 'commit' | 'uncommitted' }> | SignInRefusal {
+    const typed = this.#carriesTyped(request, step)
+    const signed = credentialHeaderLines(request).find(
+      ([, value]) => !(typed && isTypedBasic(value, step.intent)),
+    )
+    if (signed) return this.#refuse(`it was signed with a credential header ("${signed[0]}")`)
+    // The secret itself says more than any other value beside it.
+    if (typed) return { kind: 'commit', by: 'typed_value' }
+    const inHeaders = headerCarriedValues(request).flatMap(carriedForms)
+    if (inHeaders.some(value => this.#fromIdp.has(value)))
+      return this.#refuse('its headers carried a value an identity provider had given')
+    if (inHeaders.some(value => this.#fromApp.has(value)))
+      return this.#refuse('its headers carried a value an earlier answer had given')
+    if (step.press === 'pressed' && request.target === 'page_navigation')
+      return { kind: 'commit', by: 'host_navigation' }
+    const withCookies = cookieValues(request).length > 0
+    if (this.#handoff.kind === 'open') {
+      const given = [...request.carried].some(value => this.#fromIdp.has(value))
+      if (given || request.target === 'page_navigation')
+        return { kind: 'commit', by: 'idp_handoff' }
+      if (this.#handoff.signedIn && withCookies)
+        return this.#refuse('the way back from the identity provider had already set a cookie')
+      // Nobody saw what the provider gave, so this may be it.
+      if (this.#fromIdp.size === 0) return { kind: 'commit', by: 'idp_handoff' }
+    }
+    if (step.intent.kind === 'mfa' || this.#epoch === 'secret_committed')
+      return this.#refuse('a secret had already been accepted, and it did not carry the next one')
+    if ([...request.carried].flatMap(carriedForms).some(value => this.#fromApp.has(value)))
+      return this.#refuse('its URL or body carried a value an earlier answer had given')
+    if (step.latch.kind === 'refuse_all') return this.#refuse(step.latch.reason)
+    if (step.latch.kind === 'refuse_with_cookies' && withCookies)
+      return this.#refuse('an earlier answer had set a cookie, and it did not carry what was typed')
+    if (step.wroteUncommitted)
+      return this.#refuse(
+        'another write had already left in this step, and neither carried what was typed',
+      )
+    return { kind: 'uncommitted' }
+  }
+
+  /** Whether the answer to `request` must be read before the page has it. */
+  inspects(request: SignInRequest): 'nothing' | 'cookies' | 'everything' {
+    const sent = this.#dispatched.get(request.id)
+    if (this.#phase.kind === 'signed_in' || this.#phase.kind === 'operator_step') return 'nothing'
+    if (sent?.role.kind === 'identity_provider') return 'everything'
+    if (sent?.role.kind === 'uncommitted' && this.#phase === sent.step) return 'everything'
+    const back = request.destination === 'exact' && this.#handoff.kind === 'open'
+    return sent === undefined && back ? 'cookies' : 'nothing'
+  }
+
+  /** The answer to `request` has begun: it no longer waits for a connection, however long its body takes to read. */
+  onAnswerHead(request: SignInRequest): void {
+    const sent = this.#dispatched.get(request.id)
+    // The answer to a commit is ruled on at once, and what it holds goes by that ruling.
+    if (sent === undefined || sent.role.kind === 'commit') return
+    sent.answered = true
+    this.#wake()
+  }
+
+  /** The answer to `request` is here and the page does not have it: what it changes, and whether the page may. */
+  onBeforeResponse(request: SignInRequest, answer: SignInAnswer): SignInAnswerRuling {
+    const sent = this.#dispatched.get(request.id)
+    this.#dispatched.delete(request.id)
+    const step = sent !== undefined && this.#phase === sent.step ? sent.step : null
+    if (answer.kind === 'lost') {
+      if (step !== null && sent?.role.kind === 'commit')
+        step.latch = { kind: 'refuse_all', reason: 'the answer to the sign-in never came' }
+      this.#wake()
+      return CONTINUE
+    }
+    const { status, redirect, delivery } = answer
+    const repeats =
+      !isReplaySafeReadMethod(request.method) &&
+      redirect !== null &&
+      repeatsWrite(request.method, status)
+    if (sent === undefined) {
+      const signsIn =
+        delivery.kind === 'unreadable' || (delivery.kind === 'read' && delivery.setsCookie)
+      if (signsIn && this.#handoff.kind === 'open') this.#handoff = { kind: 'open', signedIn: true }
+    } else this.#learn(sent, step, answer)
+    this.#wake()
+    if (!repeats) return CONTINUE
+    const { origin, pathname } = redirect.url
+    return {
+      kind: 'veto',
+      reason: `a ${status} would have repeated the write at ${origin}${pathname}`,
+    }
+  }
+
+  #learn(
+    { role, opaque }: Dispatched,
+    step: HostStep | null,
+    { status, redirect, delivery }: Extract<SignInAnswer, { kind: 'answered' }>,
+  ): void {
+    switch (role.kind) {
+      case 'identity_provider':
+        if (delivery.kind === 'read') this.#index(this.#fromIdp, delivery.values)
+        if (delivery.kind === 'unreadable' && step !== null)
+          step.latch = {
+            ...{ kind: 'refuse_all', reason: "an identity provider's answer could not be read" },
+          }
+        if (role.spends && step !== null && status < 400) step.spent = true
+        return
+      case 'uncommitted':
+        // A step that is over takes no more notice, and an error signs nobody in.
+        if (step === null || status >= 400) return
+        if (opaque || delivery.kind !== 'read')
+          step.latch = { kind: 'refuse_all', reason: 'an earlier exchange could not be read whole' }
+        else {
+          this.#index(this.#fromApp, delivery.values)
+          if (delivery.setsCookie && step.latch.kind === 'open')
+            step.latch = { kind: 'refuse_with_cookies' }
+        }
+        return
+      case 'commit':
+        if (status >= 400) {
+          if (role.by === 'idp_handoff') this.#handoff = { kind: 'open', signedIn: false }
+          return
+        }
+        if (redirect?.destination === 'idp') return
+        if (step === null) return
+        if (
+          step.intent.kind !== 'identifier' &&
+          !(step.intent.kind === 'handoff' && role.by === 'host_navigation')
+        )
+          this.#reach('secret_committed')
+        this.#end(step, 'the sign-in had already been answered')
+        return
+      default:
+        assertNever(role)
+    }
+  }
+}

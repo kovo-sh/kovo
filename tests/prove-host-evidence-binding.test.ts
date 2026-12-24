@@ -16,7 +16,6 @@ import {
   bindRecordedEvidence,
   FACT_LOG_UNBOUND,
   NO_ROLE_DENIAL_WITNESSES,
-  NO_SESSION_JARS,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   settleTerminalOracle,
@@ -24,7 +23,11 @@ import {
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
 import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  NO_SESSION_JARS,
+  attestedPersonas,
+  proveHostTestPorts,
+} from './helpers/prove-host-test-ports.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -261,7 +264,12 @@ describe('Gate-6 retest wiring binds a recording fact log', () => {
     assert.ok(deps.evidence.kind === 'recorded')
     const res = await deps.send(
       'alice',
-      { method: 'GET', url: `${ORIGIN}/api/me`, hopCustody: 'isolated_prove' },
+      {
+        method: 'GET',
+        url: `${ORIGIN}/api/me`,
+        hopCustody: 'isolated_prove',
+        round: { kind: 'no_round', reason: 'test' },
+      },
       new AbortController().signal,
     )
     const id = res.headers['x-kovo-exchange-id']

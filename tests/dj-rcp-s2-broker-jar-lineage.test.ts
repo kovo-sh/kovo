@@ -15,12 +15,11 @@ import {
   browserWsPrincipalOf,
   BrowserWsVisitLedger,
 } from '../src/server/boundary/browser/scoped-browser-ws-tap.ts'
-import {
-  type BrokerExchangeResult,
-  type Grant,
-  type PublicAddress,
-  type RawHttpResponse,
-  RequestBroker,
+import type {
+  BrokerExchangeResult,
+  Grant,
+  PublicAddress,
+  RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
 import { principalLineage } from '../src/server/boundary/transport/broker-jar-types.ts'
 import { workerCsrfHandle } from '../src/server/boundary/transport/broker-jar-csrf.ts'
@@ -40,6 +39,7 @@ import {
   type JarLineage,
   type WireBindingHmac,
 } from '../src/server/core/ports/kernel-host-ports.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const origin = 'https://app.lineage.example'
 const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -75,7 +75,7 @@ function harness(respond: (url: URL, n: number) => RawHttpResponse | Promise<Raw
   const runId = `run-dj-rcp-s2-${(runSeq += 1)}`
   let n = 0
   const sent: Record<string, string>[] = []
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [publicAddr],
     transport: async (url, _address, _signal, options) => {
       sent.push({ ...(options?.headers ?? {}) })
@@ -94,6 +94,7 @@ function harness(respond: (url: URL, n: number) => RawHttpResponse | Promise<Raw
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method: 'GET',
         pathAndQuery,

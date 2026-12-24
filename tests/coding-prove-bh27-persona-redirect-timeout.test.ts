@@ -42,7 +42,12 @@ describe('BH27 phantom-persona identity laundering', () => {
     disposers.push(() => rt.dispose())
 
     await assert.rejects(
-      () => rt.broker.send('tenant-b-admin', { method: 'GET', url: '/api/x' }),
+      () =>
+        rt.broker.send('tenant-b-admin', {
+          method: 'GET',
+          url: '/api/x',
+          round: { kind: 'no_round', reason: 'test' },
+        }),
       (err: Error) =>
         readBrokerRefusalCode(err) === 'UNKNOWN_PERSONA' &&
         /valid personas: alice, anonymous/.test(err.message),
@@ -52,9 +57,27 @@ describe('BH27 phantom-persona identity laundering', () => {
     assert.equal(rt.counters()['broker.refused.UNKNOWN_PERSONA'], 1)
 
     // Configured persona and explicit unauthenticated aliases still work.
-    assert.equal((await rt.broker.send('alice', { method: 'GET', url: '/a' })).status, 200)
+    assert.equal(
+      (
+        await rt.broker.send('alice', {
+          method: 'GET',
+          url: '/a',
+          round: { kind: 'no_round', reason: 'test' },
+        })
+      ).status,
+      200,
+    )
     for (const alias of ['anon', 'anonymous', 'unauthenticated']) {
-      assert.equal((await rt.broker.send(alias, { method: 'GET', url: '/a' })).status, 200)
+      assert.equal(
+        (
+          await rt.broker.send(alias, {
+            method: 'GET',
+            url: '/a',
+            round: { kind: 'no_round', reason: 'test' },
+          })
+        ).status,
+        200,
+      )
     }
     assert.equal(app.hits.length, 4)
   })
@@ -116,7 +139,11 @@ describe('BH27 redirect-hop exchange conflation', () => {
     )
     // The hosted broker port keeps following redirects (each hop recorded separately in the fact log). A shared explore
     // send is recon (a high-risk admin write is refused there), so the redirect-follow check uses a read.
-    const followed = await rt.broker.send('anonymous', { method: 'GET', url: '/api/admin/x' })
+    const followed = await rt.broker.send('anonymous', {
+      method: 'GET',
+      url: '/api/admin/x',
+      round: { kind: 'no_round', reason: 'test' },
+    })
     assert.equal(followed.status, 200)
     assert.ok(app.hits.includes('GET /dashboard'))
   })

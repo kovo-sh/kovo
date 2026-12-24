@@ -24,7 +24,7 @@ import { after, before, describe, it } from 'node:test'
 
 import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { scrubOutboundRequestPlane } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 import { buildWireCredentialProvenance } from '../src/server/boundary/transport/broker-types.ts'
 import {
@@ -41,6 +41,7 @@ import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('header-planes-and-credential-fingerprint', after)
 
@@ -253,7 +254,7 @@ describe('loopback: live-egress carries the pre-redaction fingerprint', () => {
       host: {
         runtime: liveHostRuntime,
         signal: new AbortController().signal,
-        broker: new RequestBroker({
+        broker: new SealedRunBroker({
           rejectUnauthorized: false,
           storage: brokerStore,
         }),
@@ -278,6 +279,7 @@ describe('loopback: live-egress carries the pre-redaction fingerprint', () => {
     const send = async (secret: string) => {
       persona.secret = secret
       const res = await transport({
+        round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
         origin,
         method: 'GET',

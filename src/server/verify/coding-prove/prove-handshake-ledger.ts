@@ -9,7 +9,10 @@
  * request and response before the exchange lands on the round. The broker's attested credential fingerprint is copied
  * verbatim (never derived, never remembered as the persona's latest: a generation's credential is not the persona's).
  */
-import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  RoundlessHttpRequest,
+  RuntimeHttpResponse,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { setCookieValuesOf } from './prove-host-persona-sessions.ts'
 import { nextHostTick, recordHostOrder } from './prove-host-order.ts'
@@ -34,7 +37,7 @@ const LEDGER_SECRET_MIN_CHARS = 8
 /** One answered handshake hop: who sent it, the request as sent, the response, and its host order stamps. */
 export interface HandshakeHop {
   readonly persona: string
-  readonly req: RuntimeHttpRequest
+  readonly req: RoundlessHttpRequest
   readonly res: RuntimeHttpResponse
   readonly sentOrder: number
   readonly doneOrder: number

@@ -74,18 +74,20 @@ async function subjectReadsFirst(h: ReturnType<typeof harness>): Promise<void> {
 test('a revoker host control rides state.personaSessionOf, not the divergent round session', async () => {
   const h = harness('temporal_revocation')
   await subjectReadsFirst(h)
-  assert.equal(h.state.session, 'upstream-login:r1:1')
-  assert.equal(h.state.personaSessionOf('owner'), 'r1:1')
+  const jar = `r1:1@${h.core.roundNamespace}`
+  assert.equal(h.state.session, `upstream-login:${jar}`)
+  assert.equal(h.state.personaSessionOf('owner'), jar)
   await hostControlFirstDispatch(h.core, h.state, ROUND_DIAL).round(arm('owner'))
-  assert.deepEqual(h.sessions.at(-1), { persona: 'owner', session: 'r1:1' })
+  assert.deepEqual(h.sessions.at(-1), { persona: 'owner', session: jar })
 })
 
 test('clean twin: a session-preserving round control keeps the one round jar', async () => {
   const h = harness(undefined)
   await subjectReadsFirst(h)
   await hostControlFirstDispatch(h.core, h.state, ROUND_DIAL).round(arm('owner'))
-  assert.equal(h.state.session, 'r1:1')
-  assert.deepEqual(h.sessions.at(-1), { persona: 'owner', session: 'r1:1' })
+  const jar = `r1:1@${h.core.roundNamespace}`
+  assert.equal(h.state.session, jar)
+  assert.deepEqual(h.sessions.at(-1), { persona: 'owner', session: jar })
 })
 
 test('clean twin: an anonymous control stays on its isolated ephemeral control jar', async () => {

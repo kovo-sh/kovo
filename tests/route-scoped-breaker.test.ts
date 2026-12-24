@@ -10,11 +10,11 @@ import {
   type BrokerLoadEvent,
   BrokerThrottled,
   type Grant,
-  RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import * as transportBreaker from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import { OriginBudgetBreaker } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import { resolveThrottleScope } from '../src/server/target-load-policy.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://throttle.example.test'
 
@@ -32,7 +32,7 @@ function grantFor(origin: string): Grant {
 function makeBroker(limited: Record<string, string | null>, threshold429 = 8) {
   const events: BrokerLoadEvent[] = []
   const hits: string[] = []
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async url => {
       hits.push(url.pathname)
@@ -53,6 +53,7 @@ function makeBroker(limited: Record<string, string | null>, threshold429 = 8) {
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: path,

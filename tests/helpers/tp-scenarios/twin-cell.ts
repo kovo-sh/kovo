@@ -335,6 +335,7 @@ export async function executeTwinCell(
     const credentialed = personas.has(actor)
     const brokerReq: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: url.origin,
       method: req.method.toUpperCase() as WireMethod,
       pathAndQuery: `${url.pathname}${url.search}`,

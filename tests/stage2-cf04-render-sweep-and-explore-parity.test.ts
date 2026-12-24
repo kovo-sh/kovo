@@ -32,7 +32,7 @@ import {
 } from '../src/server/boundary/browser/wire-tap.ts'
 import { secureCookieRidesTo } from '../src/server/boundary/custody/lab-cookie-origin.ts'
 import { createProjectPersona, type ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import {
   capturePrewriteTwins,
@@ -51,6 +51,7 @@ import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const RUN_ID = 'run-stage2-cf04'
 const HANDLE = '__KOVO_MINT_cf04__'
@@ -266,7 +267,7 @@ const sweepAfterWrite = async (
 
 describe('(a) an isolated render sweep renders on through Set-Cookie', () => {
   it('pairs a cookie-refreshing page with its pre-write twin and never rotates the live jar', async () => {
-    const broker = new RequestBroker()
+    const broker = new SealedRunBroker()
     const exchanges = [exchange('bob', 'GET', '/feed')]
     const { host, activations } = sweepHost(broker, exchanges)
     const candidates = await sweepAfterWrite(
@@ -283,7 +284,7 @@ describe('(a) an isolated render sweep renders on through Set-Cookie', () => {
 
   it('clean twin: a page that also mutates still aborts before the wire', async () => {
     seen.length = 0
-    const broker = new RequestBroker()
+    const broker = new SealedRunBroker()
     const exchanges = [exchange('bob', 'GET', '/inbox')]
     const { host, counters } = sweepHost(broker, exchanges)
     const candidates = await sweepAfterWrite({ ...host, exchanges }, null)
@@ -346,7 +347,9 @@ describe('(b) one Secure-cookie rule for sign-in custody and the broker jar on a
     using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
     seen.length = 0
     const at = `http://app:${port}`
-    const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+    const broker = new SealedRunBroker({
+      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    })
     const grant = grantAt(at, { allowLocalLab: true })
     const hop = (method: 'GET' | 'POST', pathAndQuery: string) =>
       broker.executeHttp(
@@ -358,6 +361,7 @@ describe('(b) one Secure-cookie rule for sign-in custody and the broker jar on a
           runId: RUN_ID,
           session: 'cf04',
           hopCustody: 'isolated_prove',
+          egress: { plane: 'script_http', roundId: null },
         },
         grant,
         AbortSignal.timeout(3_000),
@@ -383,7 +387,7 @@ describe('(b) one Secure-cookie rule for sign-in custody and the broker jar on a
 describe('(c) pre-write twins are keyed by (viewer, url)', () => {
   it('captures each distinct viewer its own twin of the same URL', async () => {
     const reads = ['alice', 'bob', 'carol'].map(p => exchange(p, 'GET', '/feed'))
-    const { host } = sweepHost(new RequestBroker(), reads)
+    const { host } = sweepHost(new SealedRunBroker(), reads)
     const twins = await capturePrewriteTwins(host, 'alice')
     for (const viewer of ['bob', 'carol'])
       assert.equal(twins?.of(viewer).get(`${origin}/feed`)?.persona, viewer)
@@ -391,7 +395,7 @@ describe('(c) pre-write twins are keyed by (viewer, url)', () => {
   })
 
   it('clean twin: a viewer that never read the page has no twin, whatever another viewer read', async () => {
-    const { host } = sweepHost(new RequestBroker(), [exchange('carol', 'GET', '/feed')])
+    const { host } = sweepHost(new SealedRunBroker(), [exchange('carol', 'GET', '/feed')])
     const twins = await capturePrewriteTwins(host, 'alice')
     assert.equal(twins?.of('carol').size, 1)
     assert.equal(twins?.of('bob').size, 0)

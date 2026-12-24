@@ -27,6 +27,12 @@ import {
   resolveRunPersonas,
 } from '../../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../../src/server/boundary/transport/broker.ts'
+import { sealRunEgress } from '../../src/server/orchestration/run-egress-seal.ts'
+import {
+  labForkDbSnapshots,
+  runForkUniverseBinding,
+} from '../../src/server/orchestration/run-fork-prewarm.ts'
+import { labRunAttachScope } from '../../src/server/runtime/lab/lab-attach-fork.ts'
 import type { WorkerBackend } from '../../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../../src/server/store.ts'
 import {
@@ -194,9 +200,22 @@ async function retestInScratchStore(
         if (outcome === 'denied') console.error(`[kovo] retest: broker denied ${o}`)
       },
     }
+    const broker = new RequestBroker()
+    // One retest is all this process sends: no other round shares its personas, and no lab here could fork the target.
+    sealRunEgress(broker, runId, {
+      authority: 'grant',
+      ...{ approvedOrigins: [opts.origin], personas: new Map() },
+      forkUniverse: () =>
+        runForkUniverseBinding(
+          null,
+          runId,
+          labRunAttachScope(false, opts.origin),
+          labForkDbSnapshots,
+        ),
+    })
     const retest = await retestReplaySpec({
       spec: null,
-      broker: new RequestBroker(),
+      broker,
       backend: NO_EXEC_BACKEND,
       grant,
       signal,

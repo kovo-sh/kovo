@@ -27,7 +27,7 @@ import {
 import { BrowserWirePlaceholderVault } from '../src/server/boundary/browser/scoped-browser-wire-vault.ts'
 import { hydrateContextSession } from '../src/server/boundary/browser/scoped-browser-context-capture.ts'
 import type { PlaywrightContext } from '../src/server/boundary/browser/scoped-browser-types.ts'
-import { RequestBroker, resolveJarKey } from '../src/server/boundary/transport/broker.ts'
+import { resolveJarKey } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerExchangeResult,
   Grant,
@@ -36,6 +36,7 @@ import type {
   RequestBroker as RequestBrokerType,
 } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP = 'https://app.harvest.example'
 const deps: WireTapDeps = {
@@ -408,7 +409,7 @@ describe('run-scoped baseline persona SessionJar', () => {
         bodyBytes: 11,
       }
     }
-    const broker = new RequestBroker({ resolve: async () => [publicAddr], transport })
+    const broker = new SealedRunBroker({ resolve: async () => [publicAddr], transport })
     const grant: Grant = {
       origin: JAR_ORIGIN,
       tier: 2,
@@ -426,6 +427,7 @@ describe('run-scoped baseline persona SessionJar', () => {
       runId: 'run-jar',
       assignmentId: 'threat_model',
       hopCustody: 'host_choreography' as const,
+      egress: { plane: 'script_http', roundId: null } as const,
     }
     await broker.executeHttp(harvestReq, grant, signal)
 
@@ -441,6 +443,7 @@ describe('run-scoped baseline persona SessionJar', () => {
     await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: JAR_ORIGIN,
         method: 'GET',
         pathAndQuery: '/api/me',
@@ -475,6 +478,7 @@ describe('run-scoped baseline persona SessionJar', () => {
         persona: 'owner',
         runId: 'run-jar',
         assignmentId: 'clone',
+        egress: { plane: 'script_http', roundId: null },
         jarIsolation: 'isolated',
       } as never,
       grant,

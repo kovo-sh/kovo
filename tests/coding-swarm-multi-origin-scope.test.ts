@@ -112,7 +112,11 @@ describe('coding swarm multi-origin persona scope', () => {
     const { seam, wire } = scopedSeam()
     const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-scope' })
     const scoped = await refusalOf(
-      bridge.runtime.broker.send('alice', { method: 'GET', url: `${API}/v1/items` }),
+      bridge.runtime.broker.send('alice', {
+        method: 'GET',
+        url: `${API}/v1/items`,
+        round: { kind: 'no_round', reason: 'test' },
+      }),
     )
     assert.equal(readBrokerRefusalCode(scoped), 'PRINCIPAL_SCOPE_DENIED')
     assert.equal((scoped as { reasonCode: unknown }).reasonCode, 'origin_not_in_persona_allowlist')
@@ -122,6 +126,7 @@ describe('coding swarm multi-origin persona scope', () => {
     )
     const header = await refusalOf(
       bridge.runtime.broker.send('bob', {
+        round: { kind: 'no_round', reason: 'test' },
         method: 'GET',
         url: `${API}/v1/items`,
         headers: { Cookie: 'a=b' },
@@ -192,7 +197,11 @@ describe('coding swarm multi-origin persona scope', () => {
             const { seam } = scopedSeam()
             const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-scope' })
             try {
-              return await bridge.runtime.broker.send('alice', { method: 'GET', url: req.url })
+              return await bridge.runtime.broker.send('alice', {
+                method: 'GET',
+                url: req.url,
+                round: { kind: 'no_round', reason: 'test' },
+              })
             } finally {
               await bridge.close()
             }

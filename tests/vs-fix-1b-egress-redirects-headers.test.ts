@@ -153,7 +153,13 @@ describe('granted loopback egress (exact origin, fail-closed siblings)', () => {
   test('broker admits a granted plaintext loopback origin without local-lab; a sibling port is denied', async () => {
     const broker = new RequestBroker({ transportConfig: { http2: false } })
     const ok = await broker.executeHttp(
-      { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/plain' },
+      {
+        hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
+        origin,
+        method: 'GET',
+        pathAndQuery: '/plain',
+      },
       grantFor(false, 1),
       signal(),
     )
@@ -162,6 +168,7 @@ describe('granted loopback egress (exact origin, fail-closed siblings)', () => {
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: `http://127.0.0.1:${port + 1}`,
           method: 'GET',
           pathAndQuery: '/plain',
@@ -184,7 +191,13 @@ describe('granted loopback egress (exact origin, fail-closed siblings)', () => {
     })
     await assert.rejects(
       broker.executeHttp(
-        { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/plain' },
+        {
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
+          origin,
+          method: 'GET',
+          pathAndQuery: '/plain',
+        },
         grantFor(false, 1),
         signal(),
       ),
@@ -248,6 +261,7 @@ describe('redirect follow: fragment + entity headers', () => {
       const ex = await broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin,
           method,
           pathAndQuery: '/move?s=303',
@@ -276,6 +290,7 @@ describe('content-type defaults + canary readback', () => {
     await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method: 'POST',
         pathAndQuery: '/raw',
@@ -287,6 +302,7 @@ describe('content-type defaults + canary readback', () => {
     await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method: 'POST',
         pathAndQuery: '/json',
@@ -389,6 +405,7 @@ test('session-refresh retry reuses the admitted request: consuming admission run
   const res = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: appOrigin,
       method: 'GET',
       pathAndQuery: '/data',

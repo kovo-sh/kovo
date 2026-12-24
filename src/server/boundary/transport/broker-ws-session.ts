@@ -37,8 +37,15 @@ interface WsMutationHold {
 export interface WsMutationGate {
   /** Release the upgrade's own mutating hop (idempotent): called once the HTTP upgrade response settled. */
   releaseUpgrade(): void
-  /** Enter one mutating hop for a client frame; resolves once the barrier admits it, rejects on refusal. */
-  enterFrame(signal: AbortSignal): Promise<WsMutationHold>
+  /**
+   * Judge one client frame of a socket whose handshake selected `negotiatedSubprotocol`, then enter its mutating hop;
+   * resolves once the barrier admits it, rejects on refusal.
+   */
+  enterFrame(
+    signal: AbortSignal,
+    frame: WsOutboundFrame,
+    negotiatedSubprotocol: string | null,
+  ): Promise<WsMutationHold>
 }
 
 /** Host handshake facts of an upgrade (the {@link WebSocketSession} handshake view). */
@@ -90,7 +97,10 @@ type WsRecvOutcome =
   | { readonly kind: 'idle' }
 
 interface BrokerWsSessionOptions {
-  readonly session: WsSessionOptions & { readonly signal: AbortSignal }
+  readonly session: WsSessionOptions & {
+    readonly signal: AbortSignal
+    readonly logicalHost: string | null
+  }
   /** Frame log ceiling (sent + received frames); the byte ceiling is `session.maxBufferedBytes`. */
   readonly maxLoggedFrames: number
   readonly live: WsLiveHooks
@@ -169,7 +179,7 @@ export class BrokerWsSession {
       throw new Error('WebSocket correlation nonce is not carried by the frame it correlates.')
     }
     if (!this.isOpen) throw new Error('WebSocket session is closed')
-    const hold = await this.#live.gate.enterFrame(this.#signal)
+    const hold = await this.#live.gate.enterFrame(this.#signal, frame, this.handshake.subprotocol)
     if (!this.isOpen) {
       hold.release()
       throw new Error('WebSocket session is closed')

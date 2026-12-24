@@ -26,11 +26,12 @@ import type {
   BrowserVisitResult,
   PlaywrightBrowserLike,
 } from '../../src/server/boundary/browser/scoped-browser-types.ts'
-import { RequestBroker, type Grant } from '../../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../../src/server/boundary/transport/broker.ts'
 import { listenDisposable, type DisposableListener } from '../helpers/disposable.ts'
 import { withEnv } from '../helpers/with-env.ts'
 import { assertLayoutGates } from './_gates.ts'
 import { UNGUARDED_REQUESTS } from '../../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
 
 /** Renders `data-x` as markup (vulnerable) — the planted attestation call executes when the widget runs. */
 const VULN_WIDGET = `document.getElementById('w').innerHTML = document.getElementById('w').dataset.x;`
@@ -180,7 +181,7 @@ const attested = (r: BrowserVisitResult) => r.attestation?.verified === true
 describe('document-referenced passive subresources', () => {
   test('second-origin widget: probe attests, control and escaped twin do not; credential-free and pinned', async () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-      const browser = new ScopedBrowser(new RequestBroker({ rejectUnauthorized: false }), {
+      const browser = new ScopedBrowser(new SealedRunBroker({ rejectUnauthorized: false }), {
         launchBrowser: async () => sharedChromium(),
       })
       try {
@@ -228,7 +229,7 @@ describe('document-referenced passive subresources', () => {
 
   test('unreferenced origins and URLs stay refused and are reported in subresources.denied', async () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-      const browser = new ScopedBrowser(new RequestBroker({ rejectUnauthorized: false }), {
+      const browser = new ScopedBrowser(new SealedRunBroker({ rejectUnauthorized: false }), {
         launchBrowser: async () => sharedChromium(),
       })
       try {
@@ -272,7 +273,7 @@ describe('document-referenced passive subresources', () => {
 
   test('SRI integrity mismatch is refused fail-closed; a matching digest loads', async () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-      const browser = new ScopedBrowser(new RequestBroker({ rejectUnauthorized: false }), {
+      const browser = new ScopedBrowser(new SealedRunBroker({ rejectUnauthorized: false }), {
         launchBrowser: async () => sharedChromium(),
       })
       try {

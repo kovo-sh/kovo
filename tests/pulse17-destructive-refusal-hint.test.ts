@@ -133,6 +133,7 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
           method: 'DELETE',
           pathAndQuery: '/api/entries/7',
           hopCustody: 'shared_explore',
+          egress: { plane: 'script_http', roundId: null },
         },
         grant,
         AbortSignal.timeout(4_000),

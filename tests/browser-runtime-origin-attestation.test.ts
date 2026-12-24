@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import { installBrowserContextEgressGuards } from '../src/server/boundary/browser/launch.ts'
+import { UNRECORDED_WS_TAP } from '../src/server/boundary/browser/scoped-browser-ws-tap.ts'
 import {
   createHostExecutionAttestor,
   KOVO_EXECUTION_ATTESTATION_BINDING,
@@ -256,7 +257,11 @@ describe('WebSocket egress scope runs on the WHATWG http(s)-equivalent URL', () 
       {
         blockedReason: 'blocked',
         allowPlaintextWebSocket: () => allowPlaintext,
-        wsFrames: { kind: 'auto_forward', reason: 'test: socket admission only' },
+        wsRelay: {
+          tap: UNRECORDED_WS_TAP,
+          admitClientMessage: async () => undefined,
+          dial: { kind: 'open', reason: 'test: socket admission only' },
+        },
         allowWebSocket: httpEquivalent => {
           seen.push(httpEquivalent.href)
           return true
@@ -264,6 +269,12 @@ describe('WebSocket egress scope runs on the WHATWG http(s)-equivalent URL', () 
       },
     )
     assert.ok(routed.handler)
+    const side = {
+      protocols: () => [],
+      send: () => undefined,
+      onMessage: () => undefined,
+      onClose: () => undefined,
+    }
     await routed.handler({
       url: () => url,
       close: () => {
@@ -271,7 +282,9 @@ describe('WebSocket egress scope runs on the WHATWG http(s)-equivalent URL', () 
       },
       connectToServer: () => {
         events.push('connect')
+        return { ...side, close: () => undefined }
       },
+      ...side,
     })
     return { seen, events }
   }

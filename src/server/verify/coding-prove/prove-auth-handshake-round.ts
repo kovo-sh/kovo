@@ -12,7 +12,10 @@
  */
 import { upstreamLoginSessionKey } from '../../broker-session-isolation.ts'
 import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
-import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  RoundlessHttpRequest,
+  RuntimeHttpResponse,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import {
   type AuthHandshakePort,
   type AuthHandshakeResult,
@@ -226,7 +229,7 @@ export function openRoundAuthHandshake(
   const ledgerSend = async (
     actor: string,
     sendAs: string,
-    req: RuntimeHttpRequest,
+    req: RoundlessHttpRequest,
     extraSecrets: readonly string[],
   ): Promise<{ readonly res: RuntimeHttpResponse; readonly ref: HandshakeLedgerRef }> => {
     // A handshake hop never rides a fork dial: one still in flight when the round entered its fork scope would sign in
@@ -243,7 +246,8 @@ export function openRoundAuthHandshake(
     const lease = quiesce.kind === 'round_lease' ? { leaseToken: quiesce.leaseToken } : {}
     // The hop rides its round's custody: an explore round's handshake is shared recon (never silently `isolated_prove`).
     const hopCustody = hopCustodyOf(core, state.explore, { kind: 'canonical' })
-    const hop = { ...req, caller: state.caller, ...lease, hopCustody }
+    const round = { kind: 'round', session: state.session } as const
+    const hop = { ...req, round, caller: state.caller, ...lease, hopCustody }
     const sentOrder = handshakeHopTick(state)
     const res = await core.sendFn(sendAs, hop, state.signal)
     const secrets = new Set([...handshakeSecrets(), ...extraSecrets])
@@ -260,7 +264,7 @@ export function openRoundAuthHandshake(
     allowedOrigins: core.allowedOrigins,
     // Host sign-ins (any live round) are never operator-declared tenants.
     declaredPersonas: () => [...registry.values()].filter(p => !core.hostPersonaSessions.has(p.id)),
-    send: async (jarKey: string, req: RuntimeHttpRequest): Promise<RuntimeHttpResponse> => {
+    send: async (jarKey: string, req: RoundlessHttpRequest): Promise<RuntimeHttpResponse> => {
       // A sign-in into this round's own fresh jar: no per-persona mutex, no exclusive origin hold (C100 M3).
       const actor = handshakeActorOf(jarKey)
       const sent = await ledgerSend(actor, ANONYMOUS_PERSONA, { ...req, session: jarKey }, [])

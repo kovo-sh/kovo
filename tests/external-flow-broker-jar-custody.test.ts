@@ -12,7 +12,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { describe, it } from 'node:test'
 import type { WireBindingHmac } from '../src/server/boundary/transport/wire-auth-atoms.ts'
 import type {
-  RuntimeHttpRequest,
+  RoundlessHttpRequest,
   RuntimeHttpResponse,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
@@ -33,7 +33,7 @@ const TARGET = 'http://app.lab.test'
 const IDP = 'http://idp.lab.test'
 const PASSWORD = 'vault-pw-5e1d0c3b9a'
 
-type Route = (req: RuntimeHttpRequest, url: URL) => RuntimeHttpResponse
+type Route = (req: RoundlessHttpRequest, url: URL) => RuntimeHttpResponse
 
 const res = (
   status: number,
@@ -52,8 +52,8 @@ const idToken = (claims: object): string =>
 /** Flow port over a broker-jar wire: `sent` = what the flow handed the broker, `wire` = what the broker sent. */
 function flowHarness(routes: Record<string, Route>) {
   const jar = brokerSessionJarWire()
-  const sent: RuntimeHttpRequest[] = []
-  const wire: RuntimeHttpRequest[] = []
+  const sent: RoundlessHttpRequest[] = []
+  const wire: RoundlessHttpRequest[] = []
   const key = Buffer.from('run-key')
   const port: AuthHandshakePort = {
     targetOrigin: TARGET,
@@ -296,7 +296,12 @@ describe('HostPersonaSlot: synchronous same-label reservation', () => {
       await assert.rejects(
         h.core.sendFn(
           ID,
-          { method: 'GET', url: `${TARGET}/x`, hopCustody: 'isolated_prove' as const },
+          {
+            method: 'GET',
+            url: `${TARGET}/x`,
+            hopCustody: 'isolated_prove' as const,
+            round: { kind: 'no_round', reason: 'test' },
+          },
           r1.state.signal,
         ),
         /still signing in/,

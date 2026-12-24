@@ -66,6 +66,7 @@ const broker = {
       durationMs: 1,
     }
   },
+  releaseRoundSessionJar: () => 0,
 }
 
 const grant = {

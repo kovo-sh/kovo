@@ -134,6 +134,7 @@ describe('the brokered retest hop tail records broker wire-auth custody', () => 
     }
     const brokerRequest: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin,
       method: 'GET',
       pathAndQuery: '/api/me',
@@ -148,7 +149,12 @@ describe('the brokered retest hop tail records broker wire-auth custody', () => 
     await sendBrokerProveHop({
       factLog,
       exchangeIdOf: () => 'retest:rt:c1',
-      scriptRequest: { method: 'GET', url: `${origin}/api/me`, headers: brokerRequest.headers! },
+      scriptRequest: {
+        method: 'GET',
+        url: `${origin}/api/me`,
+        headers: brokerRequest.headers!,
+        round: { kind: 'no_round', reason: 'test' },
+      },
       brokerRequest,
       execute: async () => response,
       grant,
@@ -178,7 +184,12 @@ describe('the brokered retest hop tail records broker wire-auth custody', () => 
     await sendBrokerProveHop({
       factLog,
       exchangeIdOf: () => 'retest:rt:c2',
-      scriptRequest: { method: 'GET', url: `${origin}/api/me`, headers: {} },
+      scriptRequest: {
+        method: 'GET',
+        url: `${origin}/api/me`,
+        headers: {},
+        round: { kind: 'no_round', reason: 'test' },
+      },
       brokerRequest,
       execute: async () => ({ ...response, wireAuth: undefined }),
       grant,

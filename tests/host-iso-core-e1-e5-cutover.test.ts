@@ -319,7 +319,12 @@ describe('M3: worker identity across Rounds 0-2 on the real seam send', () => {
     )
     const { send } = createSeamSend(st, personaIds, () => {}, transport)
     const hop = (persona: string, caller: RuntimeHttpRequest['caller']) =>
-      send(persona, { method: 'GET', url: `${A}/rows`, caller })
+      send(persona, {
+        method: 'GET',
+        url: `${A}/rows`,
+        caller,
+        round: { kind: 'no_round', reason: 'test' },
+      })
     const rt = {
       broker: { send },
       kernel: {
@@ -345,7 +350,11 @@ describe('M3: worker identity across Rounds 0-2 on the real seam send', () => {
     )
     await worker.kernel.runExploreScript!({} as KernelExploreInput)
     await worker.kernel.runProofScript({} as ProofScriptInput)
-    await worker.broker.send('a-user', { method: 'GET', url: `${B}/rows` })
+    await worker.broker.send('a-user', {
+      method: 'GET',
+      url: `${B}/rows`,
+      round: { kind: 'no_round', reason: 'test' },
+    })
     const stamped = wired.filter(
       w => w.caller?.kind === 'swarm_worker' && w.caller.workerId === 'w1',
     )

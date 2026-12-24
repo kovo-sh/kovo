@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { extractCandidateEphemeralTokens } from '../src/server/boundary/transport/broker-ephemeral-tokens.ts'
-import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import {
   resolveSyntheticApiKeyHeaderName,
@@ -32,6 +32,7 @@ import {
 } from '../src/server/broker-session-isolation.ts'
 import { sessionScopeOf } from '../src/server/core/auth/principal-binding.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
 const b64u = (v: unknown): string => Buffer.from(JSON.stringify(v), 'utf8').toString('base64url')
@@ -398,7 +399,7 @@ describe('broker integration', () => {
   function harness() {
     const events: Ev[] = []
     const seen: Array<Record<string, string>> = []
-    const broker = new RequestBroker({
+    const broker = new SealedRunBroker({
       resolve: async () => [PUBLIC_ADDR],
       transport: async (_url, _addr, _signal, req) => {
         seen.push({ ...(req?.headers ?? {}) })
@@ -438,6 +439,7 @@ describe('broker integration', () => {
     const res = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/me',
@@ -467,6 +469,7 @@ describe('broker integration', () => {
     await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/me',
@@ -486,6 +489,7 @@ describe('broker integration', () => {
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: ORIGIN,
           method: 'GET',
           pathAndQuery: '/me',
@@ -509,6 +513,7 @@ describe('broker integration', () => {
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: ORIGIN,
           method: 'GET',
           pathAndQuery: '/me',

@@ -15,7 +15,6 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import { responseCredentialAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
@@ -23,6 +22,7 @@ import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-ker
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { toBrokerRequest, type V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 /** Direct kernel explore calls with no engine stop gate (auto-matrix proofs always admitted). */
 const UNGATED_AUTO_MATRIX = { kind: 'ungated', reason: 'no_engine_stop_gate' } as const
@@ -119,7 +119,7 @@ function harness(runId: string, opts: { readonly vault: boolean; readonly mintDe
     personas: vault,
   }
   // The composition root's mint (`compose-app.ts` -> `PersonaAuthManager.mintIsolatedPersonaSession`): a real login.
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     mintIsolatedSession: async input => {
       mints.push(input.sessionKey)

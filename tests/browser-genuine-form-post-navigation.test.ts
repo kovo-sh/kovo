@@ -37,7 +37,7 @@ import {
   documentLoadOf,
   tappedNavigationOf,
 } from '../src/server/boundary/browser/wire-tap-document-load.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import type {
   BrokerExchangeResult,
@@ -45,6 +45,7 @@ import type {
   PublicAddress,
   RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const PORT = 13_917
 /** Two loopback hosts on one port are distinct sites: `localhost` → `127.0.0.1` is a cross-site form POST. */
@@ -85,7 +86,7 @@ function wireBroker(calls: BrokerCall[]): RequestBroker {
       bodyBytes: Buffer.byteLength(body),
     }
   }
-  return new RequestBroker({
+  return new SealedRunBroker({
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     transport,
   })

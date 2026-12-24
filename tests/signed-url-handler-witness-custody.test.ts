@@ -178,6 +178,7 @@ describe('signed_url_upload_policy: Gate-6 zero-LLM retest attests over the lab 
         bodyTruncated: false,
         durationMs: 1,
       }),
+      releaseRoundSessionJar: () => 0,
     }
     const grant = {
       personas: new Map([['alice', { handle: 'alice', tenantRef: 't-a', privilege: 'member' }]]),

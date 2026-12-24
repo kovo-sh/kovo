@@ -58,9 +58,9 @@ import type { ScopeEvaluator } from '../../core/scope/spi.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { defaultAuthAdapterRegistry } from './registry.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
+import { createAuthLoopbackProxy } from './auth-loopback-proxy.ts'
 import { keepLabSecureCookiesOf } from './lab-secure-cookie.ts'
 import {
-  createAuthLoopbackProxy,
   isCredentialAddressAdmitted,
   isLabCredentialOrigin,
   resolveAuthOriginPolicy,

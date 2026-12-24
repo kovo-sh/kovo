@@ -197,17 +197,16 @@ export interface SwarmSharedFact {
 
 /** Exact-value scrubber over Kovo-held values (vault, persona credentials, operator keys, minted values). */
 export interface BoardVaultScrubber {
-  /** Distinct exact values the scrubber matches (reported as `board.vault_scrubber_exact_values`). */
+  /** Distinct exact values held when the scrubber was built (reported as `board.vault_scrubber_exact_values`). */
   readonly exactValues: number
   readonly scrub: (text: string) => string
 }
 
-/** `redactExactValues` over the given Kovo-held values: exact matches only, never a secret-name regex. */
-export function buildBoardVaultScrubber(secrets: readonly NamedSecret[]): BoardVaultScrubber {
-  const values = [...secrets]
+/** `redactExactValues` over the given Kovo-held values: exact matches only, never a secret-name regex. Values are read per scrub. */
+export function buildBoardVaultScrubber(secrets: () => readonly NamedSecret[]): BoardVaultScrubber {
   return {
-    exactValues: new Set(values.map(s => s.value)).size,
-    scrub: text => redactExactValues(text, values),
+    exactValues: new Set(secrets().map(s => s.value)).size,
+    scrub: text => redactExactValues(text, secrets()),
   }
 }
 

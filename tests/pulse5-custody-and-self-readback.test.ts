@@ -25,13 +25,13 @@ import {
   resolveRunPersonas,
   updateProjectPersona,
 } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import { PersonaSelfPrincipalLedger } from '../src/server/boundary/transport/persona-self-principal.ts'
 import { Store } from '../src/server/store.ts'
 import { exploreReconPersonasOf } from '../src/server/verify/coding-prove/support/boot-persona-custody.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.pulse5-custody.example'
 
@@ -294,7 +294,7 @@ test('broker loopback: the lazy GET /api/users/3 admits unrelated rows 3 and kee
   }
   const wire: string[] = []
   const public4: PublicAddress = { address: '93.184.216.34', family: 4 }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     storage: {
       insertSecondOrderCanary: () => assert.fail('no canary'),
       event: () => {},
@@ -320,6 +320,7 @@ test('broker loopback: the lazy GET /api/users/3 admits unrelated rows 3 and kee
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: ORIGIN,
         persona: p,
         runId,

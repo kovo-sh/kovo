@@ -1,0 +1,137 @@
+/** Which auth policy holds its browser's writes to a sign-in, and what a sign-in page is still doing (`sign-in-page-activity.ts`). */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import {
+  resolveAuthOriginPolicy,
+  type AuthEgressProfile,
+} from '../src/server/boundary/auth/auth-origin-policy.ts'
+import {
+  SignInPageActivity,
+  type RoutedSignInRequest,
+  type SignInResponse,
+} from '../src/server/boundary/auth/sign-in-page-activity.ts'
+import type {
+  PlaywrightFormContext,
+  PlaywrightFormPage,
+} from '../src/server/boundary/auth/persona-auth-types.ts'
+
+const APP = 'https://app-a.example'
+
+function writesOf(profile: AuthEgressProfile) {
+  return resolveAuthOriginPolicy({
+    ...{ profile, targetUrl: new URL('/login', APP), allowlist: [APP], allowLocalLab: false },
+    ...{ idpOrigins: undefined, assetOrigins: undefined, scopePolicy: undefined },
+    custodyManifest: undefined,
+  }).signInWrites
+}
+
+test('only a form login is held to the writes of its sign-in', () => {
+  assert.equal(writesOf('interactive_capture'), null)
+  assert.equal(writesOf('headless_refresh'), null)
+  assert.equal(writesOf('credential_fetch'), null)
+  assert.equal(writesOf('form_login')?.allowsPlaintextWriteNow(), false)
+})
+
+const read = (resourceType: string): RoutedSignInRequest => ({
+  ...{ url: () => `${APP}/api/any`, resourceType: () => resourceType },
+  isNavigationRequest: () => false,
+})
+
+describe('what the sign-in page is still doing', () => {
+  /** The activity of one page; the test is the browser that reports events, and mocked timers are the clock. */
+  function observed() {
+    const listeners = new Map<string, (value: never) => void>()
+    const onPage = new Map<string, () => void>()
+    const page = {
+      on: (event: string, listener: () => void) => void onPage.set(event, listener),
+    } as unknown as PlaywrightFormPage
+    const activity = new SignInPageActivity()
+    activity.attach({
+      on: (event: string, listener: (value: never) => void) => void listeners.set(event, listener),
+    } as unknown as PlaywrightFormContext)
+    activity.attachPage(page)
+    activity.begin(null)
+    return {
+      ...{ activity, page, onPage: (event: string) => onPage.get(event)?.() },
+      tell: (event: string, request: RoutedSignInRequest) =>
+        listeners.get(event)?.(request as never),
+      answer: (response: SignInResponse) => listeners.get('response')?.(response as never),
+    }
+  }
+  const to = (page: object): RoutedSignInRequest => ({
+    ...{ url: () => `${APP}/login`, isNavigationRequest: () => true },
+    frame: () => ({ parentFrame: () => null, page: () => page }),
+  })
+
+  test('a popup that navigates submits nothing for it', () => {
+    const { activity, page, tell } = observed()
+    tell('request', to({ name: 'a popup' }))
+    assert.equal(activity.submitted(), false)
+    tell('request', to(page))
+    assert.equal(activity.submitted(), true)
+  })
+
+  test('an open event stream is silence; a document still loading is not', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { activity, page, onPage, tell } = observed()
+    tell('request', read('eventsource'))
+    const quiet = (state: { done: boolean }) =>
+      activity.quiet(new AbortController().signal, 60_000).then(() => void (state.done = true))
+    const first = { done: false }
+    const silent = quiet(first)
+    t.mock.timers.tick(500)
+    await silent
+    const document = to(page)
+    tell('request', document)
+    tell('requestfinished', document)
+    const second = { done: false }
+    const settled = quiet(second)
+    t.mock.timers.tick(5_000)
+    await Promise.resolve()
+    assert.equal(second.done, false, 'its scripts may not have run')
+    onPage('load')
+    t.mock.timers.tick(500)
+    await settled
+  })
+
+  test('a navigation that opens no document leaves the page as loaded as it was', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const answered = (request: RoutedSignInRequest, status: number, disposition = '') => ({
+      ...{ request: () => request, status: () => status },
+      headers: (): Record<string, string> => ({ 'Content-Disposition': disposition }),
+    })
+    for (const [name, status, disposition] of [
+      ['204', 204, ''],
+      ['205', 205, ''],
+      ['an attachment', 200, 'Attachment; filename="a.pdf"'],
+      ['a download', 200, 'inline'],
+    ] as const) {
+      const { activity, page, onPage, tell, answer } = observed()
+      const first = to(page)
+      tell('request', first)
+      tell('requestfinished', first)
+      let done = false
+      const settled = activity
+        .quiet(new AbortController().signal, 60_000)
+        .then(() => void (done = true))
+      t.mock.timers.tick(1_000)
+      await Promise.resolve()
+      assert.equal(done, false, name)
+      // The answer may be to a later hop of the same navigation.
+      answer(answered({ ...to(page), redirectedFrom: () => first }, status, disposition))
+      if (name === 'a download') onPage('download')
+      t.mock.timers.tick(500)
+      await settled
+    }
+  })
+
+  test('is not waited for once the step is over', async () => {
+    const { activity, page, tell } = observed()
+    tell('request', to(page))
+    const over = new AbortController()
+    const settled = activity.quiet(over.signal, 60_000)
+    over.abort()
+    await settled
+    await activity.quiet(over.signal, 60_000)
+  })
+})

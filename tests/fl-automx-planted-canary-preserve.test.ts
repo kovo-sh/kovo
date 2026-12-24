@@ -107,6 +107,7 @@ async function rig(t: TestContext, twin: Twin) {
       url: `${origin}${ITEM}`,
       headers: { 'x-partial-render': '1' },
       hopCustody: 'shared_explore' as const,
+      round: { kind: 'no_round', reason: 'test' } as const,
     }
     const res = await recording.send(actor, req, AbortSignal.timeout(5_000))
     const fact = factLog.getExchange(String(res.headers['x-kovo-exchange-id']))

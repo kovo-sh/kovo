@@ -27,10 +27,10 @@ import {
 import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   NO_ROLE_DENIAL_WITNESSES,
-  NO_SESSION_JARS,
   type ProveEvidenceBinding,
   type ProveRoleWitnessPort,
   type ProveRoleWitnesses,
+  type ProveSessionEnd,
   type ProveSessionEndingRoundPort,
   type SameOriginTranscript,
 } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -39,6 +39,9 @@ import type {
   HostOrderFields,
   WitnessDispatchOrder,
 } from '../../src/server/verify/coding-prove/prove-host-order.ts'
+
+/** Round-end jar disposal of a test host whose transport keeps no round jars. */
+export const NO_SESSION_JARS: ProveSessionEnd = () => undefined
 
 /**
  * The run broker's session-ending port over a real `PersonaAuthCustody` of run `runKey`, exactly as the broker binds it

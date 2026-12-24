@@ -15,11 +15,7 @@ import {
   upstreamLoginSessionKey,
 } from '../src/server/broker-session-isolation.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import {
-  RequestBroker,
-  type Grant,
-  type PublicAddress,
-} from '../src/server/boundary/transport/broker.ts'
+import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -33,6 +29,7 @@ import {
   provePersonasOfGrant,
   retestPersistedProveArtifact,
 } from '../src/server/verify/replay/replay-prove-retest.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.retest-round-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -70,7 +67,7 @@ function harness() {
           body: '{"error":"unauthorized"}',
         }
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     mintIsolatedSession: async input => {
       mints.push(input.sessionKey)
@@ -207,7 +204,13 @@ describe('retest transports share the live seam round session handle', () => {
     for (const session of ['r1:1', 'r2:2']) {
       const res = await deps.send(
         PERSONA,
-        { method: 'GET', url: `${ORIGIN}/api/items`, session, hopCustody: 'isolated_prove' },
+        {
+          method: 'GET',
+          url: `${ORIGIN}/api/items`,
+          session,
+          hopCustody: 'isolated_prove',
+          round: { kind: 'no_round', reason: 'test' },
+        },
         signal,
       )
       assert.equal(res.status, 200)
@@ -220,7 +223,11 @@ describe('retest transports share the live seam round session handle', () => {
     assert.deepEqual(h.mints, [], 'jar-only rounds never mint an upstream login')
     const upstream = upstreamLoginSessionKey('r1:3')
     const logout = { method: 'POST', url: `${ORIGIN}/logout`, session: upstream }
-    await deps.send(PERSONA, { ...logout, hopCustody: 'isolated_prove' }, signal)
+    await deps.send(
+      PERSONA,
+      { ...logout, hopCustody: 'isolated_prove', round: { kind: 'no_round', reason: 'test' } },
+      signal,
+    )
     assert.equal(h.sessions.at(-1), roundSessionBrokerHandle(upstream))
     assert.equal(h.mints.length, 1, 'an upstream-login round mints exactly its own login')
     assert.ok(h.live.has(SHARED_TOKEN), 'the shared persona session survives')

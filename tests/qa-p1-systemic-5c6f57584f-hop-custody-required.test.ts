@@ -181,8 +181,16 @@ describe('createSeamSend: a prove hop forwards its own custody, never a default'
     const signal = AbortSignal.timeout(2_000)
     const url = `${TARGET}/api/items/1`
     for (const hopCustody of ['shared_explore', 'isolated_prove', 'isolated_fork_explore'] as const)
-      await sends.proveSend('anonymous', { method: 'DELETE', url, hopCustody }, signal)
-    await sends.send('anonymous', { method: 'DELETE', url })
+      await sends.proveSend(
+        'anonymous',
+        { method: 'DELETE', url, hopCustody, round: { kind: 'no_round', reason: 'test' } },
+        signal,
+      )
+    await sends.send('anonymous', {
+      method: 'DELETE',
+      url,
+      round: { kind: 'no_round', reason: 'test' },
+    })
     assert.deepEqual(
       wires.map(w => w.hopCustody),
       ['shared_explore', 'isolated_prove', 'isolated_fork_explore', 'shared_explore'],

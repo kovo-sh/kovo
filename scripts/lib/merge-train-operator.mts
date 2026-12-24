@@ -64,6 +64,37 @@ export function activeHold(q: HoldView, branch: string): OperatorHold | null {
   return targetLandedSince(q.entries, h) ? null : h
 }
 
+/** A queue ticket as the admission check reads it (the raw queue document or its typed surface). */
+export interface AdmissionTicket extends HoldViewTicket {
+  readonly sha: string
+  readonly status?: string | null
+}
+/**
+ * Whether a landing path may start `branch` (the claim pass and the operator fast lane share this one check):
+ * `held` an active operator hold; `dropped` its newest ticket was dropped / superseded and none is open;
+ * `open` an open (queued / in-flight) ticket at `sha`; `no_ticket` the queue names no live verdict on it.
+ */
+export type BranchAdmission =
+  | { readonly kind: 'held'; readonly hold: OperatorHold }
+  | { readonly kind: 'dropped'; readonly status: string }
+  | { readonly kind: 'open'; readonly sha: string }
+  | { readonly kind: 'no_ticket' }
+
+/** The queue's admission verdict for `branch` (see BranchAdmission). */
+export function branchAdmission(
+  q: { readonly entries: ReadonlyArray<AdmissionTicket>; readonly holds?: readonly OperatorHold[] },
+  branch: string,
+): BranchAdmission {
+  const hold = activeHold(q, branch)
+  if (hold) return { kind: 'held', hold }
+  const mine = q.entries.filter(e => e.branch === branch)
+  const open = mine.find(e => e.state === 'queued' || e.state === 'in_flight')
+  if (open) return { kind: 'open', sha: open.sha }
+  const last = mine.at(-1)
+  if (last?.state === 'superseded') return { kind: 'dropped', status: last.status ?? 'SUPERSEDED' }
+  return { kind: 'no_ticket' }
+}
+
 /** Add / replace (`untilLanded` set) or drop (`untilLanded` null) the hold on `branch`; returns the new hold. */
 export function applyHold(
   q: OperatorQueue,

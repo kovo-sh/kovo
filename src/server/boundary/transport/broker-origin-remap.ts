@@ -11,7 +11,7 @@
  * Both ends must be literal loopback HTTP origins (`127.0.0.1` / `[::1]`) with an explicit port; anything else fails
  * closed at construction. The physical origin is dial-only: a hop addressing it directly is denied.
  *
- * KOVO-NEXT-P5C per-hop fork dial (`BrokerHttpRequest.forkDial`, {@link exchangeOriginRemapOf}): the same wire swap onto
+ * KOVO-NEXT-P5C per-hop fork dial (`forkDial` of an HTTP or WebSocket hop, {@link exchangeOriginRemapOf}): the same swap onto
  * a lab fork universe's host loopback forwarder, in `preserve_logical` header mode: the hop keeps its canonical `Host`
  * (pinned explicitly, since the transport would default it to the dialed authority), `Origin`, `Referer` and cookies,
  * so the fork serves the request exactly as the live target would (CSRF / CORS origin checks, host-bound cookies).
@@ -23,7 +23,8 @@ import {
   type PublicAddress,
   type RawHttpResponse,
 } from './broker-types.ts'
-import type { ExchangeCtx, ExchangeHooks, WireRequest } from './spi.ts'
+import { wsRoundCustodyOf } from './broker-ws-prewire.ts'
+import type { ExchangeCtx, ExchangeHooks, ExchangeRequest, WireRequest } from './spi.ts'
 
 /** Literal loopback hosts (no DNS names: `localhost` resolution is not attested) mapped to their dial address. */
 const LOOPBACK_DIAL_ADDRESSES: Readonly<Record<string, PublicAddress>> = Object.freeze({
@@ -116,6 +117,10 @@ export class GrantLoopbackOriginRemap {
     return this.#physical.origin
   }
 
+  get physicalAddress(): PublicAddress {
+    return this.#physical.address
+  }
+
   /**
    * Physical wire request for a staged hop: `null` when the hop does not target the logical origin (left untouched).
    * A hop addressing the physical origin directly is denied (the dial origin never becomes logically addressable).
@@ -142,7 +147,12 @@ export class GrantLoopbackOriginRemap {
           ...wire,
           url,
           address,
-          options: { ...wire.options, headers: this.#requestHeaders(wire.options.headers) },
+          options: {
+            ...wire.options,
+            headers: this.#requestHeaders(wire.options.headers),
+            // The dialer owns the handshake's `Host` and drops a staged one, so the logical authority rides beside it.
+            logicalHost: this.#headers === 'preserve_logical' ? this.#logical.host : null,
+          },
         }
     }
   }
@@ -207,29 +217,40 @@ export function createGrantLoopbackOriginRemap(input: {
 
 /**
  * The origin remap one exchange rides: its grant's (`Grant.originRemap`), or for a host-stamped fork dial hop
- * (`BrokerHttpRequest.forkDial`) a `preserve_logical` remap of the hop's canonical origin onto the fork's loopback
+ * (`forkDial`) a `preserve_logical` remap of the hop's canonical origin onto the fork's loopback
  * forwarder. Both at once is refused (a retest grant never checks out a fork), as is a non-loopback endpoint or a hop
  * whose origin is not the dial's `canonicalOrigin`.
  */
 export function exchangeOriginRemapOf(
   grantRemap: GrantLoopbackOriginRemap | undefined,
-  http: Pick<BrokerHttpRequest, 'origin' | 'forkDial'>,
+  hop: Pick<BrokerHttpRequest, 'origin' | 'forkDial'>,
 ): GrantLoopbackOriginRemap | undefined {
-  const dial = http.forkDial
+  const { origin, forkDial: dial } = hop
   if (dial === undefined) return grantRemap
   if (grantRemap !== undefined)
     throw new BrokerDenied('Fork dial refused: the grant already remaps its origin.')
   // The fork forwarder serves only the canonical target: another allowed origin's hop would be answered by the fork of
   // the primary target yet recorded as that origin's exchange (misattributed wire evidence), so it fails closed.
-  if (http.origin !== dial.canonicalOrigin)
+  if (origin !== dial.canonicalOrigin)
     throw new BrokerDenied(
       "Fork dial refused: the hop is not on the fork's canonical target origin.",
     )
   return GrantLoopbackOriginRemap.create({
-    logicalOrigin: http.origin,
+    logicalOrigin: origin,
     physicalOrigin: dial.loopbackOrigin,
     headers: 'preserve_logical',
   })
+}
+
+/** {@link exchangeOriginRemapOf} for either protocol: a WebSocket's fork dial rides its host-stamped custody. */
+export function requestOriginRemapOf(
+  request: ExchangeRequest,
+): GrantLoopbackOriginRemap | undefined {
+  const { originRemap } = request.grant
+  if (request.protocol !== 'ws') return exchangeOriginRemapOf(originRemap, request.http)
+  const { origin, custody } = request.websocket
+  const { forkDial } = wsRoundCustodyOf(custody)
+  return exchangeOriginRemapOf(originRemap, { origin, ...(forkDial ? { forkDial } : {}) })
 }
 
 /**

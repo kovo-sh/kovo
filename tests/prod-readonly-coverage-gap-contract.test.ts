@@ -158,6 +158,7 @@ describe('prod_readonly refusal → broker.denied reasonCode → coverage gap (r
         broker.executeHttp(
           {
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin: APP_ORIGIN,
             method: 'POST',
             pathAndQuery: '/api/items',
@@ -187,6 +188,7 @@ describe('prod_readonly refusal → broker.denied reasonCode → coverage gap (r
         broker.executeHttp(
           {
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin: 'https://elsewhere.example.test',
             method: 'GET',
             pathAndQuery: '/',

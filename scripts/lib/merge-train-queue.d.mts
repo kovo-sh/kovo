@@ -94,7 +94,21 @@ export declare const QUEUE_LOCK_BUSY: string
 export declare function enqueueBranch(
   ticket: { readonly branch: string; readonly sha: string } & Readonly<Record<string, unknown>>,
   opts?: { readonly file?: string; readonly env?: Record<string, string | undefined> },
-): MergeTrainTicket & { readonly refused?: string; readonly sameSha?: SameShaHolder }
+): MergeTrainTicket & {
+  /** Did this call admit (or re-arm) the ticket? */
+  readonly enqueued: boolean
+  readonly refused?: string
+  readonly sameSha?: SameShaHolder
+}
+/** Operator hold (merge-train-operator.mts `applyHold`) under the queue flock; returns the new hold. */
+export declare function setHold(
+  branch: string,
+  untilLanded: string | null,
+  reason: string,
+  file?: string,
+): OperatorHold | null
+/** Operator drop (merge-train-operator.mts `applyDrop`) under the queue flock; returns the dropped ticket count. */
+export declare function dropBranch(branch: string, reason: string, file?: string): number
 /** Queued tickets plus in-flight tickets whose claimant pid is dead. */
 export declare function claimableCount(file?: string): number
 /** Is a `critical` ticket of `scope` (merge-train-critical-scope.mts) claimable now? */

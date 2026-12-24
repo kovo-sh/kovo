@@ -240,6 +240,7 @@ test('projectExchangeResult threads wire custody onto BrokerExchangeResult (real
       return await broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin,
           method: 'GET',
           pathAndQuery: '/session',

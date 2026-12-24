@@ -52,7 +52,9 @@ function jsonLeafSlots(value: unknown, pointer: string, out: Array<[RequestSlot,
 }
 
 /** The request body's string value slots: urlencoded form fields, or the string leaves of a JSON document. */
-export function requestBodySlots(exchange: CapturedExchange): Array<[RequestSlot, string]> {
+export function requestBodySlots(
+  exchange: Pick<CapturedExchange, 'requestBody' | 'requestHeaders'>,
+): Array<[RequestSlot, string]> {
   const body = exchange.requestBody
   if (!body) return []
   if (hasMediaType(exchange.requestHeaders, 'application/x-www-form-urlencoded')) {

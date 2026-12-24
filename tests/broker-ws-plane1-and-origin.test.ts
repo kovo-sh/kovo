@@ -19,7 +19,6 @@ import type { Socket } from 'node:net'
 import { test, type TestContext } from 'node:test'
 
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import {
   type BrokerWebsocketResult,
   type BrokerWsRawCapture,
@@ -40,6 +39,7 @@ import {
 import { sendRecordedWsConversation } from '../src/server/verify/coding-prove/prove-ws-fact.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { recordingWsLiveHooks } from './helpers/ws-live-hooks.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const LOOPBACK = { address: '127.0.0.1', family: 4 } as const
@@ -125,7 +125,7 @@ function brokerWith(
       error: null,
     }
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     killSwitch: new GlobalKillSwitch(),
     wsTransport,
@@ -141,6 +141,7 @@ test(
       socket.on('data', () => socket.write(serverText(Buffer.from('ack'))))
     })
     const cut = await defaultWsTransport(url, LOOPBACK, AbortSignal.timeout(3_000), {
+      logicalHost: null,
       ...wireOptions(['first', 'second', 'third'], 1),
     })
     assert.equal(cut.connected, true)
@@ -155,6 +156,7 @@ test(
     assert.equal(cut.upgradeHeaders['x-trace'], 'one, two')
 
     const whole = await defaultWsTransport(url, LOOPBACK, AbortSignal.timeout(3_000), {
+      logicalHost: null,
       ...wireOptions(['only'], 1),
     })
     assert.equal(whole.captureTruncated, false)
@@ -171,6 +173,7 @@ test(
       socket.write(serverText(Buffer.alloc(2048, 0x61)))
     })
     const out = await defaultWsTransport(url, LOOPBACK, AbortSignal.timeout(3_000), {
+      logicalHost: null,
       ...wireOptions([], 2, 1024),
     })
     assert.match(out.error ?? '', /byte budget exhausted/)
@@ -195,6 +198,7 @@ test(
     try {
       const res = await broker.probeWebsocket(
         {
+          custody: { kind: 'grant' },
           origin: ORIGIN,
           pathAndQuery: '/socket',
           sendMessages: ['hello'],
@@ -337,6 +341,7 @@ test('the broker verifies the attested Origin and echoes the attestation', TEST_
     const attested = { kind: 'host_minted_cross_site' as const, canaryOrigin: CANARY_ORIGIN }
     const res = await broker.probeWebsocket(
       {
+        custody: { kind: 'grant' },
         origin: ORIGIN,
         pathAndQuery: '/socket',
         originHeader: CANARY_ORIGIN,
@@ -355,7 +360,13 @@ test('the broker verifies the attested Origin and echoes the attestation', TEST_
     ] as const) {
       await assert.rejects(
         broker.probeWebsocket(
-          { origin: ORIGIN, pathAndQuery: '/socket', originHeader, originAttestation },
+          {
+            custody: { kind: 'grant' },
+            origin: ORIGIN,
+            pathAndQuery: '/socket',
+            originHeader,
+            originAttestation,
+          },
           grant(),
           AbortSignal.timeout(3_000),
         ),
@@ -387,6 +398,7 @@ test(
       try {
         return await broker.probeWebsocket(
           {
+            custody: { kind: 'grant' },
             origin: ORIGIN,
             pathAndQuery: '/socket',
             sendMessages: [frames[0]!.rawBytes.toString('utf8')],
@@ -456,7 +468,7 @@ test(
         error: null,
       }
     }
-    const broker = new RequestBroker({
+    const broker = new SealedRunBroker({
       resolve: async () => [PUBLIC_ADDR],
       killSwitch: new GlobalKillSwitch(),
       wsTransport,
@@ -469,6 +481,7 @@ test(
     try {
       const res = await broker.probeWebsocket(
         {
+          custody: { kind: 'grant' },
           origin: ORIGIN,
           pathAndQuery: `/socket?sid=${JAR}`,
           headers: { 'x-client': JAR },

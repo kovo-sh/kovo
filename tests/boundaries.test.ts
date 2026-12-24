@@ -77,6 +77,7 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
   await assert.rejects(
     privateBroker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant(), AbortSignal.timeout(5_000)),
     /public addresses/,
   )
@@ -87,6 +88,7 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
     assert.rejects(
       privateBroker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ allowLocalLab: true }), AbortSignal.timeout(5_000)),
       /public addresses/,
     ),
@@ -96,6 +98,7 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
     await assert.rejects(
       privateBroker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ allowLocalLab: false }), AbortSignal.timeout(5_000)),
       /public addresses/,
     )
@@ -104,7 +107,8 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
       transport: async () => ({ status: 200, headers: { 'content-type': 'text/plain' }, body: 'local-lab-ok' }),
     })
     const labRes = await labBroker.executeHttp(
-      { hopCustody: 'host_choreography', origin: northstar, method: 'GET', pathAndQuery: '/lab' },
+      { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+        origin: northstar, method: 'GET', pathAndQuery: '/lab' },
       makeGrant({ allowLocalLab: true }),
       AbortSignal.timeout(5_000),
     )
@@ -122,6 +126,7 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
   const reqPromise = assert.rejects(
     abortBroker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant(), ac.signal),
     /revoked/,
   )
@@ -143,7 +148,8 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
     },
   })
   const eightRes = await eightHopBroker.executeHttp(
-    { hopCustody: 'host_choreography', origin: northstar, method: 'GET', pathAndQuery: '/?hop=0', followRedirects: true },
+    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+      origin: northstar, method: 'GET', pathAndQuery: '/?hop=0', followRedirects: true },
     makeGrant(),
     AbortSignal.timeout(5_000),
   )
@@ -160,6 +166,7 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
   await assert.rejects(
     nineHopBroker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: northstar, method: 'GET', pathAndQuery: '/?hop=0', followRedirects: true }, makeGrant(), AbortSignal.timeout(5_000)),
     /redirect limit/,
   )
@@ -171,6 +178,7 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
   await assert.rejects(
     escapeBroker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: northstar, method: 'GET', pathAndQuery: '/', followRedirects: true }, makeGrant(), AbortSignal.timeout(5_000)),
     /outside.*scope/,
   )
@@ -179,12 +187,14 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
   await assert.rejects(
     eightHopBroker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: northstar, method: 'GET', pathAndQuery: '/' + 'a'.repeat(8193) }, makeGrant(), AbortSignal.timeout(5_000)),
     /8 KiB/,
   )
   await assert.rejects(
     eightHopBroker.executeHttp(
-      { hopCustody: 'host_choreography', origin: northstar, method: 'GET', pathAndQuery: '/', headers: { Authorization: 'Bearer nope' } },
+      { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+        origin: northstar, method: 'GET', pathAndQuery: '/', headers: { Authorization: 'Bearer nope' } },
       makeGrant(),
       AbortSignal.timeout(5_000),
     ),
@@ -210,15 +220,18 @@ test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async 
   // Tier 0 blocks all live traffic
   await assert.rejects(broker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ tier: 0 }), sig), /Tier 0/)
 
   // Tier 1 allows GET/HEAD/OPTIONS, blocks POST
   const t1 = await broker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin: northstar, method: 'GET', pathAndQuery: '/health' }, makeGrant({ tier: 1 }), sig)
   assert.equal(t1.status, 200)
   await assert.rejects(broker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin: northstar, method: 'POST', pathAndQuery: '/mutate' }, makeGrant({ tier: 1 }), sig), /Tier 3/)
 
   // Tier 2 allows an explicitly allowlisted sandbox POST,
@@ -226,7 +239,8 @@ test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async 
   // predicate no longer bypasses authorization: a Tier-2 write needs the operator's explicit
   // sandboxWriteAllowlist entry, which is what this regression now uses.)
   const gqlOk = await broker.executeHttp(
-    { hopCustody: 'host_choreography', origin: northstar, method: 'POST', pathAndQuery: '/graphql', body: '{"query":"{ __typename }"}' },
+    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+      origin: northstar, method: 'POST', pathAndQuery: '/graphql', body: '{"query":"{ __typename }"}' },
     makeGrant({
       tier: 2,
       sandboxWriteAllowlist: [{ origin: northstar, method: 'POST', pathPattern: '/graphql' }],
@@ -237,6 +251,7 @@ test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async 
   await assert.rejects(
     broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: northstar, method: 'PUT', pathAndQuery: '/items/1' }, makeGrant({ tier: 2 }), sig),
     /Tier 3/,
   )
@@ -244,14 +259,16 @@ test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async 
   // Tier 3 throws BrokerApprovalRequired until approved
   await assert.rejects(
     broker.executeHttp(
-      { hopCustody: 'host_choreography', origin: northstar, method: 'POST', pathAndQuery: '/state-probe' },
+      { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+        origin: northstar, method: 'POST', pathAndQuery: '/state-probe' },
       makeGrant({ tier: 3, isStateChangeApproved: tier3ApprovalRequired }),
       sig,
     ),
     err => err instanceof BrokerApprovalRequired,
   )
   const approvedRes = await broker.executeHttp(
-    { hopCustody: 'host_choreography', origin: northstar, method: 'POST', pathAndQuery: '/state-probe' },
+    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+      origin: northstar, method: 'POST', pathAndQuery: '/state-probe' },
     makeGrant({
       tier: 3,
       isStateChangeApproved: (o, m, p) =>
@@ -367,6 +384,7 @@ test('isolates persona secrets at 0600, strips auth on cross-origin redirect, an
   await assert.rejects(
     broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: docsOrigin, method: 'GET', pathAndQuery: '/private', persona: 'tenant_a' }, grant, AbortSignal.timeout(5_000)),
     /originAllowlist/,
   )
@@ -375,6 +393,7 @@ test('isolates persona secrets at 0600, strips auth on cross-origin redirect, an
   const redirEx = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: northstar, method: 'GET', pathAndQuery: '/redirect-cross', persona: 'tenant_a', followRedirects: true },
     grant,
     AbortSignal.timeout(5_000),
@@ -450,7 +469,8 @@ test('isolates persona secrets at 0600, strips auth on cross-origin redirect, an
     },
   })
   const rotatedEx = await rotateBroker.executeHttp(
-    { hopCustody: 'host_choreography', origin: northstar, method: 'GET', pathAndQuery: '/rotated', persona: 'tenant_a' },
+    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+      origin: northstar, method: 'GET', pathAndQuery: '/rotated', persona: 'tenant_a' },
     grant,
     AbortSignal.timeout(5_000),
   )
@@ -480,12 +500,14 @@ test('opens defensive circuit breaker on 5xx spikes and paces (never breaks) the
   for (let i = 0; i < 4; i += 1) {
     const res = await broker5xx.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: northstar, method: 'GET', pathAndQuery: `/p${i}` }, grant, AbortSignal.timeout(5_000))
     assert.equal(res.status, 503)
   }
   await assert.rejects(
     broker5xx.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: northstar, method: 'GET', pathAndQuery: '/p4' }, grant, AbortSignal.timeout(5_000)),
     err => err instanceof BrokerCircuitOpen,
   )
@@ -497,6 +519,7 @@ test('opens defensive circuit breaker on 5xx spikes and paces (never breaks) the
   await assert.rejects(
     broker5xx.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: northstar, method: 'GET', pathAndQuery: '/p5' }, grant, AbortSignal.timeout(5_000)),
     err => err instanceof BrokerCircuitOpen,
   )
@@ -512,11 +535,13 @@ test('opens defensive circuit breaker on 5xx spikes and paces (never breaks) the
   for (let i = 0; i < 7; i += 1) {
     const res = await broker429.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: northstar, method: 'GET', pathAndQuery: `/r${i}` }, makeGrant(), AbortSignal.timeout(5_000))
     assert.equal(res.status, 429)
   }
   const exhausting = await broker429.executeHttp(
-    { hopCustody: 'host_choreography', origin: northstar, method: 'GET', pathAndQuery: '/r7' },
+    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+      origin: northstar, method: 'GET', pathAndQuery: '/r7' },
     makeGrant(),
     AbortSignal.timeout(5_000),
   )

@@ -1,0 +1,159 @@
+/**
+ * What one exchange of a sign-in page carries (`layer: boundary`), for `form-login-write-guard.ts`: every value a request
+ * sends, and every value an answer gives. Values are the wire's own syntax (a header line, a form or query field, a
+ * multipart part, a JSON leaf); nothing here asks what a value looks like.
+ */
+import {
+  toLosslessHeaderList,
+  type LosslessHeaderList,
+  type RawCallerHeaders,
+} from '../../core/http/header-planes.ts'
+import { credentialRemainder } from '../../core/http/auth-credentials.ts'
+import { CREDENTIAL_HEADERS, isRfcShapingHeader } from '../../core/http/credential-headers.ts'
+import { jsonLeaves } from './issued-session-headers.ts'
+import { requestBodySlots } from './observed-sign-in-operation.ts'
+
+/** `opaque_stream`: the browser sends a body it does not show; it may hold anything. */
+export type SignInRequestBody =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'bytes'; readonly bytes: Buffer }
+  | { readonly kind: 'opaque_stream' }
+
+/** Where a request goes: an origin of the app's own, an identity provider (a faked one included), or neither. */
+export type SignInDestination = 'exact' | 'idp' | 'other'
+/** What it does to a page: navigates the sign-in's own, navigates a frame or a popup, or neither. */
+export type SignInRequestTarget = 'page_navigation' | 'foreign_navigation' | 'subresource'
+
+export interface SignInRequest {
+  /** One per hop: a redirect that is followed is another request. */
+  readonly id: string
+  readonly method: string
+  readonly url: URL
+  readonly destination: SignInDestination
+  readonly target: SignInRequestTarget
+  /** Names in lower case; headers the operator declared for this app are left out, they are no page's. */
+  readonly headers: LosslessHeaderList
+  /** Values of the query and the body. */
+  readonly carried: ReadonlySet<string>
+  readonly body: SignInRequestBody['kind']
+}
+
+const lower = (headers: RawCallerHeaders): [string, string][] =>
+  Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value.trim()])
+
+async function bodyValues(bytes: Buffer, contentType: string): Promise<string[]> {
+  const text = bytes.toString('utf8')
+  const slots = requestBodySlots({
+    requestBody: text,
+    requestHeaders: { 'content-type': contentType },
+  })
+  // `name=value` pairs count whatever type the page declared: a string body goes out as `text/plain`.
+  const values = [text, text.trim(), ...slots.map(([, value]) => value), ...fragmentValues(text)]
+  values.push(...jsonLeaves(text))
+  try {
+    const form = await new Response(new Uint8Array(bytes), {
+      headers: { 'content-type': contentType },
+    }).formData()
+    for (const [, value] of form) if (typeof value === 'string') values.push(value)
+  } catch (err) {
+    // Neither a urlencoded nor a multipart form: its text and its JSON leaves stand.
+    if (!(err instanceof TypeError)) throw err
+  }
+  return values
+}
+
+/** Read one request of the page. */
+export async function readSignInRequest(input: {
+  readonly id: string
+  readonly method: string
+  readonly url: URL
+  readonly destination: SignInDestination
+  readonly target: SignInRequestTarget
+  readonly headers: RawCallerHeaders
+  readonly body: SignInRequestBody
+  readonly declaredHeaders: RawCallerHeaders
+}): Promise<SignInRequest> {
+  const { id, method, url, destination, target, body } = input
+  const all = lower(input.headers)
+  const declared = lower(input.declaredHeaders)
+  const headers = all.filter(
+    ([name, value]) => !declared.some(d => d[0] === name && d[1] === value),
+  )
+  const contentType = all.find(([name]) => name === 'content-type')?.[1] ?? ''
+  const carried = new Set([...url.searchParams.values()])
+  if (body.kind === 'bytes')
+    for (const value of await bodyValues(body.bytes, contentType)) carried.add(value)
+  carried.delete('')
+  return {
+    ...{ id, method, url, destination, target, carried },
+    ...{ headers: toLosslessHeaderList(headers), body: body.kind },
+  }
+}
+
+/** Every `Cookie` pair the browser attached. */
+export function cookieValues(request: SignInRequest): string[] {
+  return request.headers
+    .filter(([name]) => name === 'cookie')
+    .flatMap(([, line]) => line.split(';'))
+    .map(pair => pair.slice(pair.indexOf('=') + 1).trim())
+}
+
+/** The request headers whose whole purpose is a credential; the jar's `Cookie` is judged by its values instead. */
+export function credentialHeaderLines(request: SignInRequest): (readonly [string, string])[] {
+  return request.headers.filter(([name]) => name !== 'cookie' && CREDENTIAL_HEADERS.has(name))
+}
+
+/** The values a page's script chose: its own headers, each also without an auth scheme, and its cookies. */
+export function headerCarriedValues(request: SignInRequest): string[] {
+  const own = request.headers.filter(([name]) => name !== 'cookie' && !isRfcShapingHeader(name))
+  const values = [...own.map(([, value]) => value), ...cookieValues(request)]
+  return values.flatMap(value => [value, credentialRemainder(value) ?? value]).filter(Boolean)
+}
+
+/** Fields of a `#name=value` fragment, as an OAuth 2.0 implicit grant answers with. */
+export function fragmentValues(fragment: string): string[] {
+  const text = fragment.startsWith('#') ? fragment.slice(1) : fragment
+  return text.includes('=') ? [...new URLSearchParams(text).values()].filter(Boolean) : []
+}
+
+/** Where a redirect answer leads; null for any other answer. */
+export function redirectTargetOf(
+  status: number,
+  headers: LosslessHeaderList,
+  from: URL,
+): URL | null {
+  if (status < 300 || status >= 400) return null
+  const location = headers.find(([name]) => name.toLowerCase() === 'location')?.[1]
+  return location === undefined ? null : URL.parse(location, from)
+}
+
+/** The JSON document of `text`, past any prefix that keeps it from running as a script. */
+function jsonPart(text: string): string {
+  const starts = [text.indexOf('{'), text.indexOf('[')].filter(at => at >= 0)
+  return starts.length === 0 ? text : text.slice(Math.min(...starts))
+}
+
+/** Every value an answer gives the page: header lines, what its redirect says, and the leaves of its body. */
+export function deliveredValues(answer: {
+  readonly url: URL
+  readonly status: number
+  readonly headers: LosslessHeaderList
+  readonly body: string
+}): string[] {
+  const { url, status, headers, body } = answer
+  const to = redirectTargetOf(status, headers, url)
+  const whole = jsonLeaves(body)
+  // `)]}',` before a document: its first `]` is no document of its own.
+  const lines = body.slice(body.indexOf('\n') + 1)
+  const leaves = [whole, jsonLeaves(jsonPart(body)), jsonLeaves(jsonPart(lines))]
+  const values = [
+    ...headers.filter(([name]) => name.toLowerCase() !== 'set-cookie').map(([, value]) => value),
+    ...(to === null ? [] : [...to.searchParams.values(), ...fragmentValues(to.hash)]),
+    ...(leaves.find(found => found.length > 0) ?? []),
+    ...(whole.length > 0 ? [] : [body, ...fragmentValues(body)]),
+  ]
+  return values
+    .map(value => value.trim())
+    .flatMap(value => [value, credentialRemainder(value) ?? value])
+    .filter(Boolean)
+}

@@ -550,6 +550,7 @@ async function sendAdmittedExchange(
           ...forkDialWireOf(p.dial),
           ...retryAfterWireOf(state.retryAfter),
           session: p.sessionKey,
+          round: { kind: 'round', session: state.session },
           caller: state.caller,
           ...(admission.kind === 'round_lease' ? { leaseToken: admission.leaseToken } : {}),
           // This round's host canary ledger so far: the egress attests these inside binary upload bytes.

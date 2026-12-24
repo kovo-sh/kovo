@@ -125,6 +125,7 @@ describe('createSeamSend: a worker round cancel aborts an origin-recovery wait',
     }
     await assert.rejects(
       sends.send('anonymous', {
+        round: { kind: 'no_round', reason: 'test' },
         method: 'GET',
         url: `${ORIGIN}/x`,
         caller: { kind: 'post_worker_adjudicator', leadId: 'lead-1', signal: caller.signal },

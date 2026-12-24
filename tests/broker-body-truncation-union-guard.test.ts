@@ -138,6 +138,7 @@ async function replayProbe(
     {
       req: {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: 'http://127.0.0.1:9',
         method: 'POST',
         pathAndQuery: '/session',

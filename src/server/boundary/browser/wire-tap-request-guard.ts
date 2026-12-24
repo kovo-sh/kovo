@@ -8,13 +8,20 @@
  * rotates nothing.
  *
  * An `admitted` visit awaits its caller's host admission before every request, and keeps the persona's broker jar: its
- * responses are the page's own. The same guard judges every other way out of the page: the visit's proxy
- * ({@link admitProxiedHop}, since Chromium follows a redirect past the WireTap), a WebSocket upgrade
- * ({@link tunnelGuardRefuses}) and a 307 / 308 the broker follows for a fetch / XHR ({@link redirectAdmissionOf}).
+ * responses are the page's own.
+ *
+ * {@link admitVisitHop} is the same guard for every other way out of the page: the visit's proxy (Chromium follows a
+ * redirect past the WireTap), a WebSocket's upgrade and each message its client sends, whoever opened it, and a 307 / 308
+ * the broker follows for a fetch / XHR. A tunnel nobody can read passes only with the permit of a relayed socket
+ * (`ws-connect-permits.ts`) or by the `admitted` guard's own word.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { LoopbackForwardHop } from '../egress/gateway-types.ts'
-import type { BrokerHttpRequest } from '../transport/broker-types.ts'
+import {
+  isProvenReadOnlyClientMessage,
+  type WsSocketMessage,
+} from '../../protocol/ws-client-message-proof.ts'
+import type { WsConnectPermits } from './ws-connect-permits.ts'
 
 /** One request a guarded visit issued, before it is sent. */
 export interface BrowserWireGuardEvent {
@@ -26,8 +33,8 @@ export type BrowserWireGuardDecision = 'proceed' | 'abort'
 
 /**
  * `unguarded`: every policy-admitted request proceeds; `guarded`: `consult` decides each request first; `admitted`: a
- * request proceeds only once `admit` resolves, and a flow whose requests the host cannot read (a WebSocket, a CONNECT
- * tunnel) only once `admitTunnel` resolves for its host and port (a rejection refuses it).
+ * request (a WebSocket upgrade is a `GET`) proceeds only once `admit` resolves, a CONNECT tunnel the host cannot read only
+ * once `admitTunnel` resolves for its host and port, and a page's WebSocket message only once `admitClientMessage` does.
  */
 export type BrowserRequestGuard =
   | { readonly kind: 'unguarded' }
@@ -39,7 +46,14 @@ export type BrowserRequestGuard =
       readonly kind: 'admitted'
       readonly admit: (hop: BrowserWireGuardEvent) => Promise<void>
       readonly admitTunnel: (url: URL) => Promise<void>
+      readonly admitClientMessage: (message: PageClientMessage) => Promise<void>
     }
+
+/** One whole message a page sent, with the socket it sent it on. */
+export type PageClientMessage = WsSocketMessage
+
+/** The method a `guarded` visit's `consult` sees for a WebSocket message: no read, so its caller records a refusal. */
+const WS_MESSAGE_METHOD = 'WS'
 
 /** The guard of a visit no caller fenced (every non-sweep visit). */
 export const UNGUARDED_REQUESTS: BrowserRequestGuard = Object.freeze({ kind: 'unguarded' })
@@ -69,39 +83,70 @@ export async function wireGuardRefuses(
   }
 }
 
-/**
- * `true` when the guard refuses a flow to `url`'s host and port that the host cannot read. A `guarded` visit's `consult`
- * judges readable requests alone, so it never decides one.
- */
-export async function tunnelGuardRefuses(guard: BrowserRequestGuard, url: URL): Promise<boolean> {
+const refuse = (what: string): never => {
+  throw new Error(`request_guard_refused: the visit guard refused ${what}`)
+}
+
+/** Resolves once `guard` admits a tunnel no permit covers. */
+async function admitUnreadTunnel(guard: BrowserRequestGuard, url: URL): Promise<void> {
   switch (guard.kind) {
     case 'unguarded':
+      return
     case 'guarded':
-      return false
+      return refuse('an unreadable tunnel')
     case 'admitted':
-      return guard.admitTunnel(url).then(
-        () => false,
-        () => true, // the admission's owner keeps the reason
-      )
+      return guard.admitTunnel(url)
     default:
       return assertNever(guard, 'BrowserRequestGuard')
   }
 }
 
-/**
- * The broker hook of an `admitted` visit's fetch / XHR: the broker follows its redirects itself, so each 307 / 308 that
- * would repeat the write is judged at its target before a byte is sent there.
- */
-export function redirectAdmissionOf(
+/** Resolves once `guard` admits one client message; a `guarded` visit is read-only, so its message must be proven so. */
+async function admitClientMessage(
   guard: BrowserRequestGuard,
-): Pick<BrokerHttpRequest, 'admitRepeatedWrite'> {
-  if (guard.kind !== 'admitted') return {}
-  return { admitRepeatedWrite: hop => guard.admit(hop) }
+  message: PageClientMessage,
+): Promise<void> {
+  switch (guard.kind) {
+    case 'unguarded':
+      return
+    case 'guarded':
+      if (isProvenReadOnlyClientMessage(message)) return
+      // Told to the caller, whose answer cannot admit it.
+      await wireGuardRefuses(guard, { method: WS_MESSAGE_METHOD, url: message.upgradeUrl.href })
+      return refuse('a WebSocket message it cannot prove read-only')
+    case 'admitted':
+      return guard.admitClientMessage(message)
+    default:
+      return assertNever(guard, 'BrowserRequestGuard')
+  }
+}
+
+/** Resolves once the visit's guard admits `hop`; rejects, with nothing sent, when it refuses. */
+export async function admitVisitHop(
+  guard: BrowserRequestGuard,
+  permits: WsConnectPermits,
+  hop: LoopbackForwardHop,
+): Promise<void> {
+  switch (hop.kind) {
+    case 'request':
+    case 'ws_upgrade': {
+      const method = hop.kind === 'request' ? hop.method : 'GET'
+      if (await wireGuardRefuses(guard, { method, url: hop.url.href })) refuse('a request')
+      return
+    }
+    case 'tunnel':
+      if (permits.redeem(hop.url) === null) await admitUnreadTunnel(guard, hop.url)
+      return
+    case 'ws_c2s_frame':
+      return admitClientMessage(guard, hop)
+    default:
+      return assertNever(hop, 'LoopbackForwardHop')
+  }
 }
 
 /**
- * Whether an `admitted` visit's guard refuses the redirect Chromium is about to follow. A 307 / 308 repeats the write at
- * its target, and on an https target that hop leaves inside a tunnel no proxy can read, so it is judged here by name.
+ * Whether the visit's guard refuses the redirect Chromium is about to follow. A 307 / 308 repeats the write at its
+ * target, and on an https target that hop leaves inside a tunnel no proxy can read, so it is judged here by name.
  */
 export async function redirectedWriteRefused(
   guard: BrowserRequestGuard,
@@ -109,28 +154,6 @@ export async function redirectedWriteRefused(
   status: number,
   target: URL | null | undefined,
 ): Promise<boolean> {
-  if (guard.kind !== 'admitted' || !target || (status !== 307 && status !== 308)) return false
+  if (!target || (status !== 307 && status !== 308)) return false
   return wireGuardRefuses(guard, { method, url: target.href })
-}
-
-/**
- * The visit proxy's `admitForward`: every hop passes the visit's own guard. A CONNECT tunnel carries what the WireTap
- * cannot route (a WebSocket upgrade, an https redirect hop) and the proxy cannot read, so it is judged as a whole.
- */
-export async function admitProxiedHop(
-  guard: BrowserRequestGuard,
-  hop: LoopbackForwardHop,
-): Promise<void> {
-  switch (hop.kind) {
-    case 'request':
-      if (await wireGuardRefuses(guard, { method: hop.method, url: hop.url.href }))
-        throw new Error('request_guard_refused: the visit guard refused a proxied request')
-      return
-    case 'tunnel':
-      if (await tunnelGuardRefuses(guard, hop.url))
-        throw new Error('request_guard_refused: the visit guard refused an unreadable tunnel')
-      return
-    default:
-      return assertNever(hop, 'LoopbackForwardHop')
-  }
 }

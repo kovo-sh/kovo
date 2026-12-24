@@ -120,6 +120,7 @@ test(
 
     const req: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: APP_ORIGIN,
       method: 'GET',
       pathAndQuery: '/api/me',
@@ -177,6 +178,7 @@ test(
     const res = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: APP_ORIGIN,
         method: 'GET',
         pathAndQuery: '/api/me',

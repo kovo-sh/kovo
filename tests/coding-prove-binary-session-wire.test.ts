@@ -23,7 +23,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker, Grant } from '../src/server/boundary/transport/broker.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import type { EngineHttpRequest } from '../src/server/engine/engine-contracts.ts'
@@ -39,6 +39,7 @@ import {
 } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('coding-prove-binary-session-wire', after)
 
@@ -175,7 +176,7 @@ function seamRuntime(): RuntimeUnderTest {
     host: {
       runtime: liveHostRuntime,
       signal: new AbortController().signal,
-      broker: new RequestBroker({
+      broker: new SealedRunBroker({
         rejectUnauthorized: false,
         storage: brokerStore,
       }),
@@ -357,7 +358,7 @@ for (const [name, make] of [['live seam (RequestBroker)', seamRuntime]] as const
             1,
             'one jar key per round',
           )
-          assert.match(rut.sent.at(-1)!.session ?? '', /^explore:\d+$/)
+          assert.match(rut.sent.at(-1)!.session ?? '', /^explore:\d+@[0-9a-f]{12}$/)
         }
         // Recorded transcripts carry a digest, never the raw upload bytes.
         const recorded = out.exchanges.find(e => e.path === '/upload/raw')
@@ -408,11 +409,12 @@ for (const [name, make] of [['live seam (RequestBroker)', seamRuntime]] as const
         }
         if (rut.sent) {
           const keys = new Set(rut.sent.slice(-10).map(r => r.session))
-          assert.ok([...keys].some(k => /^r1:\d+$/.test(k ?? '')))
-          assert.ok([...keys].some(k => /^r2:\d+$/.test(k ?? '')))
+          assert.ok([...keys].some(k => /^r1:\d+@[0-9a-f]{12}$/.test(k ?? '')))
+          assert.ok([...keys].some(k => /^r2:\d+@[0-9a-f]{12}$/.test(k ?? '')))
         }
 
         const runJar = await rut.runtime.broker.send('victim', {
+          round: { kind: 'no_round', reason: 'test' },
           method: 'GET',
           url: `${origin}/whoami`,
         })

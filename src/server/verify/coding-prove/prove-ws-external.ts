@@ -36,6 +36,8 @@ export type CodingProveWsSend = (
   quiesce: ProveHopQuiesce,
   /** The round's host-minted exchange id: the transport records the conversation's one run fact under it. */
   exchangeId: string,
+  /** The round's session key (`RoundState.session`): its messages share the round's one egress judge. */
+  round: string,
 ) => Promise<BrokerWebsocketResult>
 
 /** Script / RPC facing WebSocket request (`kovo.ws(...)`, RPC `ws`). */

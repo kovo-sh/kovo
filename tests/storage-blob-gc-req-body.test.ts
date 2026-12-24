@@ -219,6 +219,7 @@ const sendLab = (
   broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: labOrigin,
       method,
       pathAndQuery,

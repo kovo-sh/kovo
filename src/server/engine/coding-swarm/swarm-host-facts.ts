@@ -1,0 +1,56 @@
+/**
+ * C3 W2: the two host-held facts the swarm engine cannot derive from its scan ports, bound once per run by the seam
+ * bridge: the exact secret values the shared planes must scrub, and the memory the swarm may still take.
+ */
+import { buildPersonaSecretNeedles } from '../../boundary/custody/vault.ts'
+import type { HostMemoryHeadroom } from '../../core/budgets/run-safety-budgets-workload.ts'
+import type { NamedSecret } from '../../redact.ts'
+import {
+  LAB_FORK_STANDBY_BUDGET,
+  LAB_PRIMARY_DEFAULT_MEMORY_BYTES,
+} from '../../run-safety-budgets.ts'
+import { isAttachableOrigin } from '../../runtime/lab/target-log-reader.ts'
+import { readHostAvailMemBytes } from '../../runtime/sandbox/worker-backend-docker.ts'
+import type { V9Option7ExecutionSeam } from '../index.ts'
+
+export interface SwarmHostFacts {
+  /**
+   * The run's exact secret values (persona credentials, sessions, custody), read live so a session refreshed mid-run is
+   * covered. For host-side scrubbing only: never rendered into a prompt, a board entry or a plane file.
+   */
+  vaultSecrets(): readonly NamedSecret[]
+  /** The host's `MemAvailable` right now and what the run's warm lab standbys are about to take of it. */
+  hostMemory(): HostMemoryHeadroom
+}
+
+/** The seam members the host facts read. */
+type HostFactsSeam = Pick<V9Option7ExecutionSeam, 'transcript' | 'v9ForkUniverse'> & {
+  readonly swarmRuntime?: Pick<NonNullable<V9Option7ExecutionSeam['swarmRuntime']>, 'personas'>
+}
+
+/**
+ * Memory the run's fork prewarm is about to take: `defaultDepth` standbys (the depth before any demand) at the default
+ * limit of a lab's primary container. `0` when nothing prewarms: no fork universe is bound, or the target is remote (its
+ * bound port refuses every prewarm). A standby already warm is counted twice, which only narrows the swarm.
+ */
+export function labStandbyReserveBytes(
+  universe: V9Option7ExecutionSeam['v9ForkUniverse'] | undefined,
+  target: string,
+): number {
+  if (universe?.kind !== 'bound' || !isAttachableOrigin(target)) return 0
+  return LAB_FORK_STANDBY_BUDGET.defaultDepth * LAB_PRIMARY_DEFAULT_MEMORY_BYTES
+}
+
+export function seamHostFactsOf(seam: HostFactsSeam, target: string): SwarmHostFacts {
+  const standbyReserveBytes = labStandbyReserveBytes(seam.v9ForkUniverse, target)
+  return {
+    // The session's keyring (custody included) plus the persona records as they are now; no disk read per scrub.
+    vaultSecrets: () => [
+      ...(seam.transcript?.secrets ?? []),
+      ...buildPersonaSecretNeedles(seam.swarmRuntime?.personas ?? new Map(), {
+        refreshFromDisk: false,
+      }),
+    ],
+    hostMemory: () => ({ memAvailableBytes: readHostAvailMemBytes(), standbyReserveBytes }),
+  }
+}

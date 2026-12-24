@@ -213,17 +213,19 @@ test('v3 WebSocket: probeWebsocket origin/scope/bounds/redaction & ws_chain repl
 
     // Scope & tier denials
     await assert.rejects(
-      broker.probeWebsocket({ origin, pathAndQuery: '/ws/cswsh' }, makeLabGrant(origin, { tier: 0 }), sig),
+      broker.probeWebsocket({ custody: { kind: 'grant' }, origin, pathAndQuery: '/ws/cswsh' }, makeLabGrant(origin, { tier: 0 }), sig),
       BrokerDenied,
       'Tier 0 must block live WebSocket probing',
     )
     await assert.rejects(
-      broker.probeWebsocket({ origin: 'http://127.0.0.1:9', pathAndQuery: '/ws/cswsh' }, makeLabGrant(origin, { tier: 2 }), sig),
+      broker.probeWebsocket({ custody: { kind: 'grant' },
+        origin: 'http://127.0.0.1:9', pathAndQuery: '/ws/cswsh' }, makeLabGrant(origin, { tier: 2 }), sig),
       BrokerDenied,
       'Unapproved origin must be denied',
     )
     await assert.rejects(
-      broker.probeWebsocket({ origin, pathAndQuery: '/ws/cswsh', persona: 'alice' }, makeLabGrant(origin, { tier: 1, personas }), sig),
+      broker.probeWebsocket({ custody: { kind: 'grant' },
+        origin, pathAndQuery: '/ws/cswsh', persona: 'alice' }, makeLabGrant(origin, { tier: 1, personas }), sig),
       BrokerDenied,
       'Persona-authenticated WS probe must be denied below Tier 2',
     )
@@ -235,7 +237,8 @@ test('v3 WebSocket: probeWebsocket origin/scope/bounds/redaction & ws_chain repl
       ['Cookie', 'sid=caller-smuggled', 'alice'],
     ] as const) {
       await assert.rejects(
-        broker.probeWebsocket({ origin, pathAndQuery: '/ws/strict', headers: { [name]: value }, ...(persona ? { persona } : {}) },
+        broker.probeWebsocket({ custody: { kind: 'grant' },
+          origin, pathAndQuery: '/ws/strict', headers: { [name]: value }, ...(persona ? { persona } : {}) },
           makeLabGrant(origin, { tier: 2, personas }), sig),
         BrokerDenied,
         `caller-supplied ${name} must stay forbidden on WS probes (persona=${persona ?? 'none'})`,
@@ -244,6 +247,7 @@ test('v3 WebSocket: probeWebsocket origin/scope/bounds/redaction & ws_chain repl
 
     // Same-origin vs untrusted-origin on strict endpoint
     const strictSame = await broker.probeWebsocket({
+      custody: { kind: 'grant' },
       origin,
       pathAndQuery: '/ws/strict',
       originHeader: origin,
@@ -256,6 +260,7 @@ test('v3 WebSocket: probeWebsocket origin/scope/bounds/redaction & ws_chain repl
     assert.ok(!JSON.stringify(strictSame).includes(personaSecret), 'persona secret must be redacted from WS frames')
 
     const strictEvil = await broker.probeWebsocket({
+      custody: { kind: 'grant' },
       origin,
       pathAndQuery: '/ws/strict',
       originHeader: 'https://evil.invalid',
@@ -267,6 +272,7 @@ test('v3 WebSocket: probeWebsocket origin/scope/bounds/redaction & ws_chain repl
 
     // Frame and byte bounds enforced cleanly
     const boundedFrames = await broker.probeWebsocket({
+      custody: { kind: 'grant' },
       origin,
       pathAndQuery: '/ws/flood',
       maxFrames: 2,
@@ -279,6 +285,7 @@ test('v3 WebSocket: probeWebsocket origin/scope/bounds/redaction & ws_chain repl
     assert.ok(boundedFrames.truncatedFrames >= 1, 'the frame past maxFrames is counted uncaptured, never logged')
 
     const boundedBytes = await broker.probeWebsocket({
+      custody: { kind: 'grant' },
       origin,
       pathAndQuery: '/ws/flood',
       maxFrames: 20,
@@ -434,6 +441,7 @@ test('v3 upload: Tier 3 gating, webshell & 256 KiB rejection, and upload_probe i
       await assert.rejects(
         broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin, method: 'POST', pathAndQuery: '/api/upload/inline', multipartParts: benignPart }, makeLabGrant(origin, { tier }), sig),
         BrokerDenied,
         `multipart upload must be denied at Tier ${tier}`,
@@ -443,7 +451,8 @@ test('v3 upload: Tier 3 gating, webshell & 256 KiB rejection, and upload_probe i
     // Tier 3 without HITL approval raises BrokerApprovalRequired
     await assert.rejects(
       broker.executeHttp(
-        { hopCustody: 'host_choreography', origin, method: 'POST', pathAndQuery: '/api/upload/inline', multipartParts: benignPart },
+        { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+          origin, method: 'POST', pathAndQuery: '/api/upload/inline', multipartParts: benignPart },
         makeLabGrant(origin, { tier: 3, isStateChangeApproved: tier3ApprovalRequired }),
         sig,
       ),
@@ -460,6 +469,7 @@ test('v3 upload: Tier 3 gating, webshell & 256 KiB rejection, and upload_probe i
         broker.executeHttp(
           {
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin,
             method: 'POST',
             pathAndQuery: '/api/upload/inline',
@@ -478,6 +488,7 @@ test('v3 upload: Tier 3 gating, webshell & 256 KiB rejection, and upload_probe i
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin,
           method: 'POST',
           pathAndQuery: '/api/upload/inline',

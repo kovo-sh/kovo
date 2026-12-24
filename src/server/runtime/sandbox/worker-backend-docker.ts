@@ -24,7 +24,8 @@ import type { DockerRunner, DoodScratchConfig, WorkerHost } from './worker-backe
 export const DOCKER_VERIFY_RAM_GB_PER_SLOT = 1.0
 export const DOCKER_VERIFY_MAX_CEILING = 8
 
-function readHostAvailMemBytes(): number {
+/** The kernel's `MemAvailable` in bytes (`os.freemem()` where `/proc/meminfo` does not exist). */
+export function readHostAvailMemBytes(): number {
   try {
     const m = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(readFileSync('/proc/meminfo', 'utf8'))
     if (m) {

@@ -217,6 +217,7 @@ describe('soft-200 RPC session expiry', () => {
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin,
           method: 'GET',
           pathAndQuery: path,

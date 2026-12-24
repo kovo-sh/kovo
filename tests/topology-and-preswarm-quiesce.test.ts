@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { setImmediate as tick } from 'node:timers/promises'
 import { after, test } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
@@ -32,6 +32,7 @@ import type { RunSession } from '../src/server/orchestration/run-session.ts'
 import type { Run } from '../src/server/store.ts'
 import type { ProveExchangeStamper } from '../src/server/verify/coding-prove/prove-exchange-custody.ts'
 import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.topology-quiesce.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -56,7 +57,7 @@ const grant: Grant = {
 
 /** A broker whose wire answers every hop with a session cookie, logging `METHOD path`. */
 function wireBroker(wire: string[]): RequestBroker {
-  return new RequestBroker({
+  return new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: async (url, _address, _signal, options) => {
       wire.push(`${options?.method} ${url.pathname}`)
@@ -71,6 +72,7 @@ function wireBroker(wire: string[]): RequestBroker {
 
 const foreignPatch = (assignmentId: string): BrokerHttpRequest => ({
   hopCustody: 'host_choreography',
+  egress: { plane: 'script_http', roundId: null },
   origin: ORIGIN,
   method: 'PATCH',
   pathAndQuery: '/api/items/1',
@@ -169,11 +171,17 @@ test('prove rounds hold + re-enter an exclusive lease; release closes it, endSes
     hopCustody: 'isolated_prove' as const,
   }
 
-  await rounds.send('anonymous', { ...post, leaseToken }, signal, custody)
+  await rounds.send(
+    'anonymous',
+    { ...post, leaseToken, round: { kind: 'no_round', reason: 'test' } },
+    signal,
+    custody,
+  )
   // A non-custody hop of the same round (settlement / `afterEach`) re-enters the SAME hold.
   await rounds.send(
     'anonymous',
     {
+      round: { kind: 'no_round', reason: 'test' },
       method: 'DELETE',
       url: `${ORIGIN}/api/items/1`,
       session: 'r1:1',
@@ -204,7 +212,11 @@ test('prove rounds hold + re-enter an exclusive lease; release closes it, endSes
   assert.equal(brokerRunStateCounts(broker, RUN).sessionJars, 0, 'round jar disposed at round end')
 
   // Explore hops carry no custody: no hold, no lease token.
-  await rounds.send('anonymous', { ...post, session: 'explore:2' }, signal)
+  await rounds.send(
+    'anonymous',
+    { ...post, session: 'explore:2', round: { kind: 'no_round', reason: 'test' } },
+    signal,
+  )
   assert.equal(sentReqs.at(-1)?.leaseToken, undefined)
   rounds.endSession('explore:2')
   assert.equal(brokerRunStateCounts(broker, RUN).sessionJars, 0)

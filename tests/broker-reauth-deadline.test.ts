@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerHttpRequest,
@@ -22,6 +22,7 @@ import type { Store } from '../src/server/store.ts'
 import { composeExecutionServices } from '../src/server/app/compose/compose-app.ts'
 import type { ReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP_ORIGIN = 'https://app.reauth-deadline.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -67,7 +68,7 @@ function makeBroker(reauth: BrokerReauthHandler): {
   wireCalls: () => number
 } {
   let wire = 0
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     reauth,
     transport: async url => {
@@ -90,6 +91,7 @@ function makeBroker(reauth: BrokerReauthHandler): {
 
 const restRequest: BrokerHttpRequest = {
   hopCustody: 'host_choreography',
+  egress: { plane: 'script_http', roundId: null },
   origin: APP_ORIGIN,
   method: 'GET',
   pathAndQuery: '/api/me',
@@ -97,6 +99,7 @@ const restRequest: BrokerHttpRequest = {
 }
 const graphqlRequest: BrokerHttpRequest = {
   hopCustody: 'host_choreography',
+  egress: { plane: 'script_http', roundId: null },
   origin: APP_ORIGIN,
   method: 'GET',
   pathAndQuery: `/graphql?query=${encodeURIComponent('query Me { me { id } }')}`,
@@ -191,7 +194,7 @@ test('disableAutoReauth makes zero re-auth calls on 401 and 200 GraphQL UNAUTHEN
 })
 
 /** The real broker, exposing the handler `composeExecutionServices` wired so the composed outcome is observable. */
-class ComposedReauthBroker extends RequestBroker {
+class ComposedReauthBroker extends SealedRunBroker {
   composedReauth(): BrokerReauthHandler | undefined {
     return this.reauthHandler
   }

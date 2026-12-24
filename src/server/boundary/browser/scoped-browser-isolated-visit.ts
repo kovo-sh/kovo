@@ -36,6 +36,7 @@ import {
   postMessageInstrumentationScript,
 } from './scoped-browser-launch-guards.ts'
 import { browserWsPrincipalOf, BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
+import { WsConnectPermits } from './ws-connect-permits.ts'
 import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.ts'
 import { RunScopedGrantCache } from './browser-run-scoped-grant-cache.ts'
 import type { HardenedBrowserContextOptions } from './launch.ts'
@@ -115,6 +116,8 @@ export interface VisitLoopbackProxyParams {
   labVendor: LabVendorCustody
   /** The visit's own request guard: the proxy asks it about every request it forwards (redirect hops). */
   requestGuard: BrowserRequestGuard
+  /** The visit's own `wss:` permits: its frame relay takes them and its proxy redeems them. */
+  wsPermits: WsConnectPermits
 }
 
 /** {@link HostExecutionAttestor} plus the collision-checked short alias binding. */
@@ -182,6 +185,7 @@ export async function installIsolatedContextGuards(
     requestGuard: BrowserRequestGuard
     /** Host tap every admitted page socket is relayed through (`browser_observed` frames). */
     wsTap: BrowserWsVisitLedger
+    wsPermits: WsConnectPermits
   },
 ): Promise<void> {
   const { grant, allowLocalLab, requestGuard } = opts
@@ -189,7 +193,7 @@ export async function installIsolatedContextGuards(
   await installScopedBrowserEgressGuards(
     context,
     () => ({ grant, allowLocalLab, assetScope: opts.assetScope(), requestGuard }),
-    { kind: 'relay_tap', tap: opts.wsTap },
+    { tap: opts.wsTap, permits: opts.wsPermits },
   )
 }
 
@@ -486,6 +490,7 @@ export async function runIsolatedVisit(
   const blockedOrigins = new Set<string>()
   const consoleMessages: Array<{ type: 'error' | 'warning'; text: string }> = []
   const xhrWaiters: Array<(rec: BrowserXhrRecord) => void> = []
+  const wsPermits = new WsConnectPermits()
   // Host WS tap: one secret-free `browser_observed` observation (frame digests, close) per page socket on the run log.
   const wsTap = new BrowserWsVisitLedger(
     observation =>
@@ -569,6 +574,7 @@ export async function runIsolatedVisit(
           getBlockedOrigins: () => blockedOrigins,
           labVendor,
           requestGuard: req.requestGuard,
+          wsPermits,
         }),
       adopt: proxy => {
         ownedProxy = proxy
@@ -592,6 +598,7 @@ export async function runIsolatedVisit(
       assetScope: () => host.assetScopeFor(req),
       requestGuard: req.requestGuard,
       wsTap,
+      wsPermits,
     })
     const storageSeed = seedStorageInitScript(bundle, initialOrigin)
     if (storageSeed) await context.addInitScript(storageSeed)

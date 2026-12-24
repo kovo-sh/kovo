@@ -495,22 +495,22 @@ export function appendSharedFact(
 export class SharedFactMirror {
   private plane: RunSharedPlane | null = null
   private readonly held: SwarmSharedFact[] = []
-  private readonly secrets: readonly NamedSecret[]
+  private readonly secrets: () => readonly NamedSecret[]
 
-  constructor(secrets: readonly NamedSecret[]) {
-    this.secrets = [...secrets]
+  constructor(secrets: () => readonly NamedSecret[]) {
+    this.secrets = secrets
   }
 
   /** Mirror one posted fact (held until the plane is bound). */
   append(fact: SwarmSharedFact): void {
     if (this.plane === null) this.held.push(fact)
-    else appendSharedFact(this.plane, fact, this.secrets)
+    else appendSharedFact(this.plane, fact, this.secrets())
   }
 
   /** Bind the run's plane and flush every held fact in post order. */
   bindPlane(plane: RunSharedPlane): void {
     this.plane = plane
-    for (const fact of this.held.splice(0)) appendSharedFact(plane, fact, this.secrets)
+    for (const fact of this.held.splice(0)) appendSharedFact(plane, fact, this.secrets())
   }
 
   dispose(): void {

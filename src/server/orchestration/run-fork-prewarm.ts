@@ -8,11 +8,14 @@
  * (an unsettled reading as `lab.fork.s0_forkability_unsettled`: the next checkout asks again). Session teardown disposes attach + booted forks.
  */
 import { assertNever } from '../../shared/run-status.ts'
+import { runtimeConfigEnv } from '../core/config/index.ts'
 import type { RunScopeDrainReport } from '../core/ports/run-graph.ts'
 import type { RunForkSource } from '../engine/live-bootstrap.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import type { LabRunAttachScope } from '../runtime/lab/lab-attach-fork.ts'
 import type { DbConnection } from '../runtime/lab/db-plant.ts'
+import { createLabDbExecutor } from '../runtime/lab/db-plant-read-session.ts'
+import { bindLabDbSnapshotPort } from '../runtime/lab/lab-db-snapshot-binding.ts'
 import type {
   LabForkOutcome,
   LabForkPort,
@@ -35,6 +38,16 @@ export type ForkDbSnapshotBinder = (
   connections: readonly DbConnection[],
   lifetime: AbortSignal,
 ) => ProveDbSnapshotPort
+
+/**
+ * CF-01: each checked-out fork's snapshot port reads that fork's OWN clones (index-aligned with the live DBs they
+ * redirect), never the live lab's; its read sessions end with the fork's lifetime.
+ */
+export const labForkDbSnapshots: ForkDbSnapshotBinder = (conns, lifetime) =>
+  bindLabDbSnapshotPort({
+    exec: createLabDbExecutor(runtimeConfigEnv(), lifetime),
+    connections: async () => conns,
+  })
 
 /** A lab fork as the prove host checks it out: the lab's universe plus the snapshot port over its own databases. */
 type DbBoundFork = LabForkUniverse & { readonly dbSnapshots: ProveDbSnapshotPort }

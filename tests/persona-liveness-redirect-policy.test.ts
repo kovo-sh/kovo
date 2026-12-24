@@ -14,10 +14,10 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP_ORIGIN = 'https://app.liveness-redirect.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -54,7 +54,7 @@ function harness() {
     personas: new Map([['owner', owner]]),
   }
   const wire: string[] = []
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
     reauth: async () => ({ kind: 'skipped', reason: 'no_handler' }),
@@ -85,7 +85,14 @@ function harness() {
     )
   const warm = async () => {
     assert.equal(
-      (await send({ hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/app' })).status,
+      (
+        await send({
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
+          method: 'GET',
+          pathAndQuery: '/app',
+        })
+      ).status,
       200,
     )
 
@@ -102,6 +109,7 @@ test('dead session on a login-redirecting gated template is detected on the firs
   h.state.dead = true
   const res = await h.send({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     method: 'GET',
     pathAndQuery: '/api/feed',
   })
@@ -123,6 +131,7 @@ test('clean twin: a live session refused on a restricted route probes alive on t
   await h.warm()
   const res = await h.send({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     method: 'GET',
     pathAndQuery: '/api/admin',
   })
@@ -136,7 +145,12 @@ test('moved twin: a live template redirecting away from the control target is ne
   t.after(h.dispose)
   await h.warm()
   h.state.appMovedTo = '/app/onboarding'
-  await h.send({ hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/api/admin' })
+  await h.send({
+    hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
+    method: 'GET',
+    pathAndQuery: '/api/admin',
+  })
   assert.ok(h.wire.includes(`GET /app ${TOKEN}`), 'the persona probe ran on the template')
   assert.ok(
     !h.wire.some(w => w.startsWith('GET /app/onboarding')),

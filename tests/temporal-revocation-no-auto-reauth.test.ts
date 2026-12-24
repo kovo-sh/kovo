@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { responseCredentialAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { describe, test } from 'node:test'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
@@ -24,6 +24,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.temporal-revocation.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -206,7 +207,7 @@ async function runTwin(revokedStillAccepted: boolean, path: 'seam' | 'gate6') {
     audit: () => {},
     personas: new Map([[PERSONA, persona]]),
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     // Both re-login paths log the persona back in, exactly what masks an enforced revocation.
     reauth: async () => {
@@ -309,7 +310,7 @@ describe('temporal_revocation post-revocation hops bypass broker auto re-auth', 
       audit: () => {},
       personas: new Map([[PERSONA, persona]]),
     }
-    const broker = new RequestBroker({
+    const broker = new SealedRunBroker({
       resolve: async () => [PUBLIC_ADDR],
       reauth: async () => {
         reauths += 1
@@ -322,7 +323,12 @@ describe('temporal_revocation post-revocation hops bypass broker auto re-auth', 
       const { send } = seamProveSend('tr-pre-revocation', broker, grant)
       const res = await send(
         PERSONA,
-        { method: 'GET', url: `${ORIGIN}/api/me`, hopCustody: 'isolated_prove' },
+        {
+          method: 'GET',
+          url: `${ORIGIN}/api/me`,
+          hopCustody: 'isolated_prove',
+          round: { kind: 'no_round', reason: 'test' },
+        },
         AbortSignal.timeout(5_000),
       )
       assert.equal(res.status, 200, 'the stale session re-authenticated and the hop retried')

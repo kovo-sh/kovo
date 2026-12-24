@@ -34,7 +34,7 @@ import {
 } from '../src/server/boundary/auth/session-liveness.ts'
 import { createProjectPersona, type ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { personaSessionKeeperKey } from '../src/server/broker-session-isolation.ts'
-import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { recoveredWith } from '../src/server/boundary/transport/broker-reauth-recovery.ts'
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import {
@@ -49,6 +49,7 @@ import { Store } from '../src/server/store.ts'
 import { loopbackLoginProject } from './helpers/persona-loopback-login-lab.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -145,7 +146,7 @@ function harness(t: TestContext, runId: string, persona: ResolvedPersona) {
     isStateChangeApproved: () => ({ kind: 'approved' as const }),
     personas: new Map([[persona.handle, persona]]),
   }
-  const broker = new RequestBroker({ transportConfig: { http2: false }, storage })
+  const broker = new SealedRunBroker({ transportConfig: { http2: false }, storage })
   t.after(() => {
     broker.disposeRun(runId)
     broker.closeTransport()
@@ -153,7 +154,13 @@ function harness(t: TestContext, runId: string, persona: ResolvedPersona) {
   const send = (method: 'GET' | 'POST', pathAndQuery: string) =>
     broker.executeHttp(
       {
-        ...{ hopCustody: 'host_choreography', origin, method, pathAndQuery },
+        ...{
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null } as const,
+          origin,
+          method,
+          pathAndQuery,
+        },
         ...{ personaHandle: persona.handle, runId },
         ...(method === 'POST'
           ? { body: '{}', headers: { 'content-type': 'application/json' } }

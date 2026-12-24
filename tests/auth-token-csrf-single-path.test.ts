@@ -133,6 +133,7 @@ describe('Server Action 500s use the single status-only breaker exemption', () =
       const res = await broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin,
           method: 'POST',
           pathAndQuery: '/dashboard',

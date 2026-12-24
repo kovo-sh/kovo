@@ -21,9 +21,9 @@ import {
 import type { WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
 import { resolveAndValidateHost } from '../src/server/boundary/egress/gateway-address.ts'
 import { EgressDeniedError } from '../src/server/boundary/egress/gateway-types.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const GRANTED = 'http://127.0.0.1:13501'
 
@@ -232,7 +232,9 @@ describe('browser egress: explicitly granted plaintext loopback origin', () => {
     }
 
     // Real broker dialing the real loopback target: the document hop rides the broker wire, not a fake exchange.
-    const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+    const broker = new SealedRunBroker({
+      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    })
     const scoped = new ScopedBrowser(broker, { launchBrowser: async () => fakeBrowser })
     t.after(() => scoped.close())
     const grant: Grant = {

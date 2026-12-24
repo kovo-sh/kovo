@@ -45,7 +45,8 @@ import type {
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
-import type { NamedSecret } from '../../redact.ts'
+import { leadPacketReader } from './anchor-packet-attach.ts'
+import type { SwarmHostFacts } from './swarm-host-facts.ts'
 import { renderRootBrief } from './coordinator-prompts.ts'
 import { launchDepthZeroSeed, runFloorOnlySeed, type DepthZeroSeedRun } from './depth-zero-seed.ts'
 import { openEngineScratch } from './engine-scratch.ts'
@@ -363,6 +364,8 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       cfg,
       board: ctx.board,
       rootId: ROOT_ID,
+      hostMemory: srt.hostMemory(),
+      leadPacket: leadPacketReader(ctx.ledger.sourceRoutes, toolOutputMaxBytes, counter),
       now: ctx.now,
       host: {
         launch: spec => p.launch(spec),
@@ -526,22 +529,29 @@ function terminalFacts(
 }
 
 /**
- * Bind the board's REQUIRED fact plane: the exact-value vault scrubber (in memory) + the redacting durable mirror. The
- * engine runtime is handed no Kovo vault / persona / operator values (the seam keeps custody and exact-scrubs injected
- * persona secrets out of every response first), so both bind over the values it exposes — counted as
- * `board.vault_scrubber_exact_values` — and the disk mirror additionally applies full `redact()`.
+ * Bind the board's REQUIRED fact plane: the exact-value vault scrubber (in memory) + the redacting durable mirror, both
+ * over the run's live vault values (`SwarmHostFacts.vaultSecrets`; `board.vault_scrubber_exact_values` counts them at
+ * bind). The disk mirror additionally applies full `redact()`.
  */
-function bindBoardFactPlane(board: SwarmBoard, counter: Counter): SharedFactMirror {
-  const runtimeVaultValues: readonly NamedSecret[] = []
-  const mirror = new SharedFactMirror(runtimeVaultValues)
-  const scrubber = buildBoardVaultScrubber(runtimeVaultValues)
+function bindBoardFactPlane(
+  board: SwarmBoard,
+  secrets: SwarmHostFacts['vaultSecrets'],
+  counter: Counter,
+): SharedFactMirror {
+  const mirror = new SharedFactMirror(secrets)
+  const scrubber = buildBoardVaultScrubber(secrets)
   board.bindFactPlane({ scrubber, count: counter, mirror: fact => mirror.append(fact) })
   return mirror
 }
 
-/** Bind the board's receipt plane over the same runtime values (the seam publishes host proofs by run id). */
-function bindBoardReceiptPlane(board: SwarmBoard, runId: string | undefined, counter: Counter) {
-  const capsules = new SharedReceiptCapsules({ runId: runId ?? null, secrets: [], count: counter })
+/** Bind the board's receipt plane over the same vault values (the seam publishes host proofs by run id). */
+function bindBoardReceiptPlane(
+  board: SwarmBoard,
+  runId: string | undefined,
+  secrets: SwarmHostFacts['vaultSecrets'],
+  counter: Counter,
+) {
+  const capsules = new SharedReceiptCapsules({ runId: runId ?? null, secrets, count: counter })
   board.bindReceiptPlane(capsules)
   return capsules
 }
@@ -559,8 +569,9 @@ async function runCodingSwarmCoordinator(
   const counter: Counter = (name, delta = 1) =>
     hostRt.telemetry.recordCounter(`coding_swarm.${name}`, delta)
   const board = new SwarmBoard(bytes => counter('board.text_truncated_bytes', bytes))
-  const factMirror = bindBoardFactPlane(board, counter)
-  const receiptCapsules = bindBoardReceiptPlane(board, observed.runId, counter)
+  const vaultSecrets = () => observed.vaultSecrets()
+  const factMirror = bindBoardFactPlane(board, vaultSecrets, counter)
+  const receiptCapsules = bindBoardReceiptPlane(board, observed.runId, vaultSecrets, counter)
   // Every floor send and explore round feeds the `target_surface_collapsed` raw fact (Root footer + board fact).
   const collapse = bindTargetCollapseWatchdog(cfg.target, board, HOST_ID, counter)
   const gate = new RunStopGate(hostRt, cfg)

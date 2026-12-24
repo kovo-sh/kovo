@@ -383,6 +383,7 @@ async function probeOrigin(
           pathAndQuery: path,
           followRedirects: true,
           hopCustody: 'shared_explore',
+          egress: { plane: 'script_http', roundId: null },
           disableAutoReauth: true,
           runId: params.runId,
           assignmentId: params.assignmentId,

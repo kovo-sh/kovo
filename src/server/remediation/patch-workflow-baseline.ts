@@ -107,6 +107,7 @@ export function buildSafeBaselineCandidate(input: {
     method: method as BrokerHttpRequest['method'],
     pathAndQuery: input.pathAndQuery,
     hopCustody: 'host_choreography',
+    egress: { plane: 'retest_replay', roundId: null },
     ...(persona ? { persona } : {}),
     ...(headers ? { headers } : {}),
   }

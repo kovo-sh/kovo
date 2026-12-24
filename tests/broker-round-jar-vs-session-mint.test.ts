@@ -18,12 +18,13 @@ import { describe, test } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   brokerSessionHandle,
+  isUpstreamLoginSessionKey,
   resolveIsolatedSessionKey,
   roundSessionBrokerHandle,
   upstreamLoginSessionKey,
 } from '../src/server/broker-session-isolation.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import { responseCredentialAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
@@ -33,6 +34,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.round-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -189,7 +191,7 @@ function harness(
     audit: () => {},
     personas: new Map(handles.map(handle => [handle, personaOf(handle)])),
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     mintIsolatedSession: async input => {
       mints.push({ persona: input.personaHandle, sessionKey: input.sessionKey })
@@ -323,9 +325,15 @@ describe('per-round jar isolation never mints an upstream login', () => {
       'the shared persona session survives the revocation round',
     )
     assert.ok(h.released.length >= 1)
-    // The persona's and the anonymous control's round jars are both released under the upstream-login handle.
-    for (const r of h.released)
+    // The persona's and the anonymous control's round jars are both released under the upstream-login handle. The plain
+    // round key, which nobody rode here, ends with them (no jar), so no late hop opens its egress judge.
+    const [upstream, plain] = [true, false].map(login =>
+      h.released.filter(r => isUpstreamLoginSessionKey(r.session) === login),
+    )
+    assert.ok(upstream!.length >= 1)
+    for (const r of upstream!)
       assert.ok(r.jars >= 1, `${r.session}: the round jars are released at round end`)
+    assert.equal(plain!.length, upstream!.length)
   })
 })
 

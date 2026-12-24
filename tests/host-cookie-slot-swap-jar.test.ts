@@ -16,7 +16,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerHttpRequest,
   Grant,
@@ -42,6 +41,7 @@ import {
   projectAntiAbuseWireParityFacts,
   type ProjectAntiAbuseWireParityInput,
 } from '../src/server/verify/coding-prove/prove-anti-abuse-wire-custody.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app-a.cookie-swap.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -80,7 +80,7 @@ function harness(personas?: Grant['personas']) {
     audit: () => {},
     ...(personas ? { personas } : {}),
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: transport as never,
   })
@@ -88,6 +88,7 @@ function harness(personas?: Grant['personas']) {
   const send = async (path: string, extra: Partial<BrokerHttpRequest>): Promise<string> => {
     const req: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null } as const,
       origin: ORIGIN,
       method: 'GET',
       pathAndQuery: path,
@@ -104,6 +105,7 @@ function harness(personas?: Grant['personas']) {
     const res = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null } as const,
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: path,

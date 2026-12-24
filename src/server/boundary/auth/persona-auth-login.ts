@@ -17,6 +17,7 @@ import type {
 } from './persona-auth-types.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
+import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { decodeJwtPayload } from './auth-credential-codec.ts'
 import {
   browserLoginSession,
@@ -45,6 +46,7 @@ import {
   installFormContextEgressGuards,
   installFormLoginRouteGuard,
   resolveValidatedFormHosts,
+  type InstalledFormLoginGuard,
 } from './persona-auth-browser.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
 import { newHardenedBrowserContext } from '../browser/launch.ts'
@@ -70,12 +72,15 @@ import {
   OTP_INPUT,
   SSO_HANDOFF_LINK,
   type LoginFieldSelector,
+  type StepWait,
 } from './sign-in-fields.ts'
 import type { CredentialAuthRequest } from './spi.ts'
 import { signedInPageGets } from './signed-in-page-gets.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import { blockedSignInReason, createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
+import type { SignInStepHandle, SignInStepIntent } from './form-login-write-guard.ts'
+import { SignInPageActivity } from './sign-in-page-activity.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 import { navigationStatus, observeSignInPage, type SignInStep } from './sign-in-observation.ts'
 import { signInFactorCode, type SignInFactorRun } from './factor-custody.ts'
@@ -150,6 +155,9 @@ export async function browserLoginStrategy(
     scopePolicy: undefined,
     custodyManifest: undefined,
   })
+  const writes = policy.signInWrites
+  if (writes === null)
+    throw new Error('A form_login policy always guards the writes of its sign-in.')
   const totpSeed = typeof ext.totpSeed === 'string' ? ext.totpSeed : ''
   if (totpSeed && !parseTotpSeed(totpSeed)) {
     throw new PersonaAuthError(
@@ -181,6 +189,7 @@ export async function browserLoginStrategy(
   let page: PlaywrightFormPage | undefined
   let loopbackProxy: EgressLoopbackProxy | undefined
   let vendorRelay: LabVendorRelay | undefined
+  let guard: InstalledFormLoginGuard | undefined
   const observer = createAuthWireObserver({
     policy,
     exactOriginHeadersOnly: false,
@@ -188,6 +197,7 @@ export async function browserLoginStrategy(
     onNavigationOrigin: undefined,
   })
   const blocks = createSignInBlockRecorder()
+  const activity = new SignInPageActivity()
 
   const otpVisible = async (p: PlaywrightFormPage): Promise<boolean> =>
     (await p.locator(OTP_INPUT).first().count()) > 0
@@ -214,25 +224,47 @@ export async function browserLoginStrategy(
   let navStatus: number | null = null
   // Every value typed into the page, so the observation can name the app's or IdP's error answer to it.
   const typed: string[] = []
-  const type = async (field: PlaywrightFormLocator, value: string): Promise<void> => {
+  const fill = async (field: PlaywrightFormLocator, value: string): Promise<void> => {
     typed.push(value)
     await field.fill(value, { timeout: 5_000 })
   }
-  // Click the one actionable submit control; with none (or several) press Enter in the field just filled.
-  const submit = async (p: PlaywrightFormPage, filled: PlaywrightFormLocator): Promise<void> => {
+  // The one actionable submit control to click; with none (or several) Enter in the field just filled.
+  const submitOf = async (p: PlaywrightFormPage, filled: PlaywrightFormLocator) => {
     const choice = await chooseSubmitControl(p, LOGIN_AFFORDANCES.submitControls)
-    console.info(
-      JSON.stringify({
-        type: 'auth.sign_in_submit',
-        persona: persona.handle,
-        step,
-        ...(choice.kind === 'click'
-          ? { via: 'click', selector: choice.selector }
-          : { via: 'enter', reason: choice.reason }),
-      }),
-    )
-    if (choice.kind === 'click') await choice.control.click({ timeout: 5_000 })
-    else await filled.press('Enter', { timeout: 5_000 })
+    return async (submitting: SignInStepHandle): Promise<void> => {
+      console.info(
+        JSON.stringify({
+          type: 'auth.sign_in_submit',
+          persona: persona.handle,
+          step,
+          ...(choice.kind === 'click'
+            ? { via: 'click', selector: choice.selector }
+            : { via: 'enter', reason: choice.reason }),
+        }),
+      )
+      // Until the control takes a click, whatever the page submits is its own doing and not the press.
+      if (choice.kind === 'click') await choice.control.hover?.({ timeout: 5_000 })
+      submitting.press()
+      await (choice.kind === 'click'
+        ? choice.control.click({ timeout: 5_000 })
+        : filled.press('Enter', { timeout: 5_000 }))
+    }
+  }
+  // Submit a step and wait for what the page shows next. A form that only went away may not have posted yet (it reads
+  // first, or an identity provider sends the browser back to post), so such a step lasts until the page falls silent.
+  // Either way it then waits for the answers still due (`withSubmit`): none may reach the page of the next step.
+  const submitStep = async (
+    p: PlaywrightFormPage,
+    intent: SignInStepIntent,
+    act: (submitting: SignInStepHandle) => Promise<void>,
+    next: readonly StepWait[],
+  ): Promise<void> => {
+    activity.begin(intent.kind === 'mfa' ? intent.typed : null)
+    await writes.withSubmit(intent, deps.timeoutMs, async submitting => {
+      await act(submitting)
+      const reached = await firstReached(p, next, deps.timeoutMs)
+      if (reached?.state === 'hidden') await activity.quiet(submitting.over, deps.timeoutMs)
+    })
   }
   const responderOf = (origin: string): SignInResponder | null => {
     const normalized = normalizeScopeOrigin(origin)
@@ -288,8 +320,9 @@ export async function browserLoginStrategy(
       serviceWorkers: 'block',
       proxy: loopbackProxy.proxyConfig,
     })
+    activity.attach(context)
     await installFormContextEgressGuards(deps, context, policy)
-    await installFormLoginRouteGuard(deps, context, {
+    guard = await installFormLoginRouteGuard(deps, context, {
       policy,
       pinnedHosts,
       observer,
@@ -298,9 +331,13 @@ export async function browserLoginStrategy(
         session: vendorCustody.session,
         secrets: vendorSecrets,
       },
+      declaredHeaders: asRawCallerHeaders(ext.headers ?? {}),
+      onRefusedWrite: blocks.onDenied,
     })
 
     page = await context.newPage()
+    await guard.attachPage(page)
+    activity.attachPage(page)
     observer.attach(page)
     blocks.attach(page)
     const navRes = await page.goto(validatedLoginUrl, {
@@ -366,8 +403,11 @@ export async function browserLoginStrategy(
         const ssoLink = page.locator(SSO_HANDOFF_LINK).first()
         const handOff = (await ssoLink.count()) > 0 ? ssoLink : await continueButton()
         if (handOff !== null) {
-          await handOff.click({ timeout: 5_000 })
-          await firstReached(page, signInInputs, deps.timeoutMs)
+          const go = async ({ press }: SignInStepHandle): Promise<void> => {
+            press()
+            await handOff.click({ timeout: 5_000 })
+          }
+          await submitStep(page, { kind: 'handoff' }, go, signInInputs)
         }
       }
     }
@@ -375,7 +415,10 @@ export async function browserLoginStrategy(
     if (labRequest !== null) {
       step = 'identifier'
       const account = { email, password }
-      await answerLabIdp(page, vendorRoutes, labRequest, account, deps.timeoutMs)
+      const idpPage = page
+      const answer = () => answerLabIdp(idpPage, vendorRoutes, labRequest, account, deps.timeoutMs)
+      const gone = { selector: LAB_IDP_FORM, state: 'hidden' } as const
+      await submitStep(idpPage, { kind: 'handoff' }, answer, [gone])
     } else {
       await assertDeclaredFieldRendered(emailField, 'emailField')
       if (!(await hasCredentialInput())) {
@@ -388,7 +431,7 @@ export async function browserLoginStrategy(
       const emailInput = page.locator(emailSelector).first()
       if ((await emailInput.count()) > 0) {
         step = 'identifier'
-        await type(emailInput, email)
+        await fill(emailInput, email)
         // Identifier-first IdPs reveal the password step only after submitting the identifier; a single-page
         // form already renders it, so both fields are filled and submitted once (never an empty password).
         if (!(await isRenderedInput(page.locator(passwordSelector).first()))) {
@@ -400,9 +443,10 @@ export async function browserLoginStrategy(
           ) {
             await assertDeclaredFieldRendered(passwordField, 'passwordField')
           }
-          await submit(page, emailInput)
           // The next step is the password page, or an email-code page for a passwordless identifier.
-          await firstReached(page, [renders(passwordSelector), renders(OTP_INPUT)], deps.timeoutMs)
+          const next = [renders(passwordSelector), renders(OTP_INPUT)]
+          const intent = { kind: 'identifier', typed: email } as const
+          await submitStep(page, intent, await submitOf(page, emailInput), next)
         }
       }
 
@@ -410,14 +454,13 @@ export async function browserLoginStrategy(
       const passwordInput = page.locator(passwordSelector).first()
       if ((await passwordInput.count()) > 0) {
         step = 'password'
-        await type(passwordInput, password)
-        await submit(page, passwordInput)
+        await fill(passwordInput, password)
         // The password page goes away (signed in, or on to a code step) or the code step renders on it.
-        await firstReached(
-          page,
-          [renders(OTP_INPUT), { selector: passwordSelector, state: 'hidden' }],
-          deps.timeoutMs,
-        )
+        const intent = { kind: 'secret', typed: password, account: email } as const
+        await submitStep(page, intent, await submitOf(page, passwordInput), [
+          renders(OTP_INPUT),
+          { selector: passwordSelector, state: 'hidden' },
+        ])
       }
     }
 
@@ -437,9 +480,25 @@ export async function browserLoginStrategy(
         throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
       }
       const codeInput = page.locator(OTP_INPUT).first()
-      await type(codeInput, code)
-      await submit(page, codeInput)
-      await firstReached(page, [{ selector: OTP_INPUT, state: 'hidden' }], deps.timeoutMs)
+      const codePage = page
+      // A code field may submit itself on its last digit, so typing the code is part of this submit.
+      const enterCode = async (submitting: SignInStepHandle): Promise<void> => {
+        await fill(codeInput, code)
+        // It may read, or wait a moment, before it posts the code: press nothing until it is silent.
+        const left = new AbortController()
+        const gone = codeInput.waitFor({ state: 'hidden', timeout: deps.timeoutMs })
+        gone.then(
+          () => left.abort(),
+          () => undefined, // It stayed: the page falling silent, or the step's end, says when to go on.
+        )
+        await activity.quiet(AbortSignal.any([submitting.over, left.signal]), deps.timeoutMs)
+        if (activity.submitted() || !(await isRenderedInput(codeInput))) return
+        const submit = await submitOf(codePage, codeInput)
+        // Asked again right before the press: a click now would send the code twice, or hit a button of the next page.
+        if (!activity.submitted()) await submit(submitting)
+      }
+      const intent = { kind: 'mfa', typed: code } as const
+      await submitStep(codePage, intent, enterCode, [{ selector: OTP_INPUT, state: 'hidden' }])
       await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => undefined)
     }
     await page.waitForTimeout(500)
@@ -448,6 +507,8 @@ export async function browserLoginStrategy(
       throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
     }
     step = 'completion'
+    // The page stays open while its session is read and proven: from here on it writes nothing.
+    writes.markSignedIn()
     // A throttled sign-in request signs nobody in, whatever anonymous cookies (such as a CSRF one) the app set.
     const seen = await observer.settleCustody()
     const limited = signInRateLimit({ exchanges: seen.exchanges, typed, responderOf })
@@ -565,6 +626,7 @@ export async function browserLoginStrategy(
     deps.finishSession(persona.sessionPath, session, persist)
     if (afterSignIn.kind === 'use_page') {
       deps.killSwitch.assertAllowed(tenantId)
+      writes.beginOperatorStep()
       await afterSignIn.run(page)
     }
     return { kind: 'signed_in', result }
@@ -640,6 +702,7 @@ export async function browserLoginStrategy(
   } finally {
     await page?.close().catch(() => undefined)
     await context?.close().catch(() => undefined)
+    await guard?.dispose()
     await browser?.close().catch(() => undefined)
     await loopbackProxy?.close().catch(() => undefined)
     await vendorRelay?.close()

@@ -33,7 +33,8 @@ import {
   formatInteractiveNavigationError,
 } from './browser-session-auth-interactive.ts'
 import { resolveAuthOriginPolicy } from './auth-origin-policy.ts'
-import type { AuthOriginPolicy, AuthPolicyCell } from './auth-origin-policy.ts'
+import type { AuthPolicyCell } from './auth-loopback-proxy.ts'
+import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import { buildObservedHeaderMaps, createAuthWireObserver } from './auth-wire-observer.ts'
 import type { AuthWireObservation, AuthWireObserver } from './auth-wire-observer.ts'
 import type {
