@@ -53,7 +53,7 @@ import {
   UNREAD_BODY,
 } from '../invariants/impact-step-custody.ts'
 import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
-import { readBodyJson, readStepJson } from '../support/json-leaves.ts'
+import { literalWireValues, readBodyJson, readStepJson } from '../support/json-leaves.ts'
 import { isCredentialIssuanceSegments } from '../support/conversion-guards.ts'
 import {
   carriesSession,
@@ -180,6 +180,7 @@ const {
   credentialless: e => isCredentiallessEntry(e as CredentiallessEntry) && !sendsCustodyCookie(e),
   transportHeaderName: name => TRANSPORT_HEADERS.has(name),
   responseJson: readBodyJson, // c60-62375a63a5: a json-less body decodes once; a refused one stays unread
+  literalValues: literalWireValues,
   bodyFields: stepBodyFields,
   bodyText: stepBodyText,
   bodyUnread: step => stepBodyJson(step) === UNREAD_BODY,
@@ -229,11 +230,12 @@ function mintedIds(step: ImpactStep): Map<string, string> {
 
 /**
  * c60-62375a63a5: a prior response's text planes (raw, the decoded reading: a `\/`-escaped id reads unescaped), or
- * `null` when the body has no single reading (a repeated key, a cut, a guarded body: it may list any id).
+ * `null` when the body has no single reading and its raw text is not whole literal text (a cut, an escape: it may list
+ * any id). recall-ae3e5c1feb: an `unread` literal body (`literalWireValues`) spells every id verbatim in its raw text.
  */
 function stepText(step: ImpactStep): string | null {
   const reading = readBodyJson(step)
-  if (reading.kind === 'unread') return null
+  if (reading.kind === 'unread' && literalWireValues(step) === null) return null
   const json = reading.kind === 'parsed' ? reading.value : undefined
   return [
     step.body ?? '',

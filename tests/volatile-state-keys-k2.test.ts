@@ -13,10 +13,8 @@ import {
   classifyTerminalEffect,
   isCapabilityMintReadback,
 } from '../src/server/kernel/oracles/effect-typing.ts'
-import {
-  evaluateStateDeltaAndConservation,
-  readbackStateFingerprint,
-} from '../src/server/kernel/oracles/family-3.ts'
+import { evaluateStateDeltaAndConservation } from '../src/server/kernel/oracles/family-3.ts'
+import { readbackStateFingerprint } from '../src/server/kernel/support/json-leaves.ts'
 import { jsonStatesDiffer } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 import { type IntraTenantRbacInput } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
@@ -170,12 +168,16 @@ test('R3-05 review pin: family-3 fingerprint and effect-typing mint readback str
     request_id: 'req-1',
   }
   assert.equal(
-    readbackStateFingerprint(base),
-    readbackStateFingerprint({ ...base, updated_at: '2026-01-02T00:00:00Z', request_id: 'req-2' }),
+    readbackStateFingerprint({ json: base }),
+    readbackStateFingerprint({
+      json: { ...base, updated_at: '2026-01-02T00:00:00Z', request_id: 'req-2' },
+    }),
   )
   assert.notEqual(
-    readbackStateFingerprint(base),
-    readbackStateFingerprint({ ...base, owner_id: '22222222-2222-4222-8222-222222222222' }),
+    readbackStateFingerprint({ json: base }),
+    readbackStateFingerprint({
+      json: { ...base, owner_id: '22222222-2222-4222-8222-222222222222' },
+    }),
   )
   const mint = {
     method: 'POST',

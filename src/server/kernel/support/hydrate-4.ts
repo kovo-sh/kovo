@@ -18,7 +18,7 @@ import {
   isInternalTransferRequest,
   ledgerRowsRetained,
   transferAccountsRead,
-  parseJsonPayload,
+  recordedJsonPayload,
 } from './v8-family-evidence.ts'
 import {
   ROLE_RANK,
@@ -120,7 +120,7 @@ export function hydrateDualTenant(h: HCtx): void {
     // BH92: one owner reader for both reads; the baseline's owner fields must name the readback owner.
     const rbE = entryOf(h, 'postTransferReadback'),
       eid = typeof out.entityId === 'string' ? out.entityId : '',
-      ownerFp = (e: HEntry) => ownerTenantFp(ownerNode(parseJsonPayload(e.step.json, e.step.body))),
+      ownerFp = (e: HEntry) => ownerTenantFp(ownerNode(recordedJsonPayload(e.step))),
       { keys: rbKeys, owner } = soleOwnerTenant(rbE && ownerFp(rbE), null)
     if (src) out.sourceTenantId = src
     if (owner) {

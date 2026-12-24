@@ -40,7 +40,6 @@ import {
   originsAgree,
   readbackStateFingerprint,
 } from '../../v8-oracle-families.ts'
-import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
@@ -488,10 +487,7 @@ function canonicalReadbackRouteKey(e: HydratableEntry): string {
  * repeated-key body (`readbackStateFingerprint`) is null, so its baseline is unobserved and never credits a delta.
  */
 type ReadbackStateFp = (e: HydratableEntry) => string | null
-const wholeStateFp: ReadbackStateFp = e =>
-  carriesBrokerCutMark(e.step.responseHeaders)
-    ? null
-    : readbackStateFingerprint(e.step.json, e.step.body)
+const wholeStateFp: ReadbackStateFp = e => readbackStateFingerprint(e.step)
 const idOf = (x: unknown): string | null =>
   typeof x === 'string' || typeof x === 'number' ? String(x).trim().toLowerCase() : null
 /** Hits of `ids` among scalar values and object keys: whole tree, iterative, uncapped, cycle-safe. */
@@ -643,13 +639,13 @@ export function batchRecordSliceFp(
       addressesBatchRecord(e, batch, f) &&
       !idHits(r, ids) &&
       idHits(root, one) === 1
-      ? readbackStateFingerprint(
-          Object.fromEntries(
+      ? readbackStateFingerprint({
+          json: Object.fromEntries(
             Object.entries(r).filter(
               ([k, v]) => idOf(v) !== null && written.has(`${k}\0${idOf(v)}`),
             ),
           ),
-        )
+        })
       : null
   }
 }

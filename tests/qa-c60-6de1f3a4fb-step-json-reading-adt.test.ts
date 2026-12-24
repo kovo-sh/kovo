@@ -1055,18 +1055,27 @@ describe('baseline-disclosure isReadOnlyDirectoryOrMetadataImpact: an unread ter
     assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(cut.pathAndQuery, cut.body)), false)
   })
 
-  test('JSONP, spaced and quote-less guards and a BOM lead are unread and veto', () => {
+  test('JSONP wrappers, a BOM lead and a repeated key behind an XSSI guard are unread and veto', () => {
     for (const body of [
       'cb({"id":"org_a","name":"Org A"})',
-      'while (1);{"id":"org_a","name":"Org A"}',
-      ')]}\n{"id":"org_a","name":"Org A"}',
+      'while (1);{"id":"org_a","name":"Org A","name":"Org B"}',
+      ')]}\n{"id":"org_a","name":"Org A","name":"Org B"}',
       '\ufeff{"id":"org_a","name":"Org A"}',
     ])
       assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, body)), true, body)
   })
 
-  test('malformed, cut and XSSI-guarded bodies are unread and veto on a non-directory path', () => {
-    for (const body of ['{"id":"org_a","name":', '[{"id":1}', ')]}\'\n{"id":"org_a"}'])
+  test('recall-ae3e5c1feb: a valid XSSI-guarded document reads as its unguarded twin (the twin lifts the veto)', () => {
+    for (const body of [
+      'while (1);{"id":"org_a","name":"Org A"}',
+      ')]}\n{"id":"org_a","name":"Org A"}',
+      ')]}\'\n{"id":"org_a","name":"Org A"}',
+    ])
+      assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, body)), false, body)
+  })
+
+  test('malformed, cut and malformed XSSI-guarded bodies are unread and veto on a non-directory path', () => {
+    for (const body of ['{"id":"org_a","name":', '[{"id":1}', ')]}\'\n{"id":"org_a"'])
       assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, body)), true, body)
   })
 
@@ -1540,8 +1549,8 @@ describe('R3 part B (c60-f7910c6032 / c60-9115017b76): parseJsonOrBody is delete
       [...f1.extractTenantMarkers(undefined, 'tenant=tenant-b', false, new Set(['tenant-b']))],
       ['tenant-b'],
     )
-    assert.equal(f1.extractResponseScope(undefined, '{"scope":"admin","scope":"read"}'), '')
-    assert.equal(f1.extractResponseScope(undefined, '{"scope":"read"}'), 'read')
+    assert.equal(f1.extractResponseScope({ body: '{"scope":"admin","scope":"read"}' }), '')
+    assert.equal(f1.extractResponseScope({ body: '{"scope":"read"}' }), 'read')
   })
 
   test('family-2: an unread body is never substantive and holds the masked veto', async () => {
@@ -1661,11 +1670,16 @@ describe('R3 part B (c60-f7910c6032 / c60-9115017b76): parseJsonOrBody is delete
 
   test('family-3 state delta: an unread baseline fingerprints null and never credits a structural delta', async () => {
     const f3 = await import('../src/server/kernel/oracles/family-3.ts')
-    assert.equal(f3.readbackStateFingerprint(undefined, DUP_BASELINE), null)
-    assert.notEqual(f3.readbackStateFingerprint(undefined, '{"id":"42","role":"member"}'), null)
+    const rsf = await import('../src/server/kernel/support/json-leaves.ts')
+    assert.equal(rsf.readbackStateFingerprint({ body: DUP_BASELINE }), null)
+    assert.notEqual(rsf.readbackStateFingerprint({ body: '{"id":"42","role":"member"}' }), null)
     // A multi-frame (JSON-shaped, repeat-free) wire text is `unread` yet lossless: it keeps its raw-text fingerprint.
     const frames = '{"type":"data","payload":{"id":"42"}}\n{"type":"ack"}'
-    assert.equal(f3.readbackStateFingerprint(undefined, frames), `text:${frames}`)
+    assert.equal(rsf.readbackStateFingerprint({ body: frames }), `text:${frames}`)
+    // c60-7ffe3e1256: a cut last frame or a broker cut mark has no one state (null).
+    assert.equal(rsf.readbackStateFingerprint({ body: '{"type":"data"}\n{"type":"ac' }), null)
+    const cut = { 'x-kovo-truncated': 'budget' }
+    assert.equal(rsf.readbackStateFingerprint({ body: frames, responseHeaders: cut }), null)
     const rec = (id: string, ts: number, o: Record<string, unknown> = {}) => ({
       id,
       hostSignature: SIG,

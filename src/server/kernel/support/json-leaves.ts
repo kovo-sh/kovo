@@ -32,6 +32,7 @@ export function collectLeaves(node: unknown, out: Set<string>, depth = 0): LeafW
 import { repeatsJsonKey } from '../wire-body-dispatch.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
+import { isVolatileStateKey } from './volatile-state-keys.ts'
 
 /** C-BIND-1 raw-text repeated-key scan: lives below the k1 body codec (`wire-body-dispatch.ts`), re-exported here. */
 export { repeatsJsonKey }
@@ -141,14 +142,16 @@ const isIdentStart = (c: string | undefined): boolean =>
 const isIdentPart = (c: string | undefined): boolean =>
   isIdentStart(c) || (c !== undefined && c >= '0' && c <= '9')
 
+/** Past `from`, lead whitespace and `/* *\/` or `//` comments (recall-ae3e5c1feb: a `//` line comment too). */
 function skipLead(body: string, from: number): number {
   let i = from
   for (;;) {
     while (i < body.length && isLeadSpace(body[i]!)) i += 1
-    if (!body.startsWith('/*', i)) return i
-    const end = body.indexOf('*/', i + 2)
+    const line = body.startsWith('//', i)
+    if (!line && !body.startsWith('/*', i)) return i
+    const end = body.indexOf(line ? '\n' : '*/', i + 2)
     if (end < 0) return body.length // an unterminated comment: nothing past it is read
-    i = end + 2
+    i = end + (line ? 1 : 2)
   }
 }
 
@@ -174,12 +177,8 @@ function endsProgram(body: string, from: number): boolean {
   for (;;) {
     i = skipLead(body, i)
     if (i >= body.length) return true
-    if (body[i] === ';') i += 1
-    else if (body.startsWith('//', i)) {
-      const nl = body.indexOf('\n', i + 2)
-      if (nl < 0) return true
-      i = nl + 1
-    } else return false
+    if (body[i] !== ';') return false
+    i += 1
   }
 }
 
@@ -208,24 +207,55 @@ function callEndsProgram(body: string, open: number): boolean {
   return true
 }
 
+/** Past a string literal opening at `i` (`"` or `'`): the index after its closing quote, `-1` when it is cut. */
+function stringEnd(body: string, i: number): number {
+  const q = body[i]
+  for (let j = i + 1; j < body.length; j += body[j] === '\\' ? 2 : 1)
+    if (body[j] === q) return j + 1
+  return -1
+}
+
 /**
- * A JSONP call at `i`: a dotted identifier path, then `(` and a JSON value (spaces and comments allowed between), as
- * the whole program: a chained method call on the result (a UJS `$("#r").html(...)` response) is script, not JSONP.
+ * The JS callee path at `i`: an identifier, then `.name` or `["name"]` / `['name']` members, with lead space and
+ * comments allowed around a `.` and before the call (`spaced`); `end === i` when none starts there.
  */
-function opensJsonpCall(body: string, i: number): boolean {
-  let j = identEnd(body, i)
-  if (j === i) return false
+function calleePath(body: string, i: number): { readonly end: number; readonly spaced: boolean } {
+  let j = identEnd(body, i),
+    spaced = false
+  if (j === i) return { end: i, spaced }
   for (;;) {
     const k = skipLead(body, j)
-    if (body[k] !== '.') {
-      j = k
-      break
-    }
-    const next = identEnd(body, skipLead(body, k + 1))
-    if (next === skipLead(body, k + 1)) return false
-    j = next
+    if (body[k] === '.' && identEnd(body, skipLead(body, k + 1)) > skipLead(body, k + 1)) {
+      spaced ||= k > j || skipLead(body, k + 1) > k + 1
+      j = identEnd(body, skipLead(body, k + 1))
+    } else if (body[j] === '[' && (body[j + 1] === '"' || body[j + 1] === "'")) {
+      const close = stringEnd(body, j + 1)
+      if (close < 0 || body[close] !== ']') return { end: j, spaced }
+      j = close + 1
+    } else return { end: k, spaced: spaced || k > j }
   }
-  return body[j] === '(' && opensJsonValue(body, skipLead(body, j + 1)) && callEndsProgram(body, j)
+}
+
+/** A JSON container or string opener: the arguments a spaced JSONP call may take. */
+const opensJsonDocument = (c: string | undefined): boolean => c === '{' || c === '[' || c === '"'
+
+/**
+ * A JSONP call at `i`: a callee path (`cb`, `jQuery_1.cb`, `window["cb"]`) applied to a JSON value, as the whole
+ * program (`whole`): a chained method call on the result (a UJS `$("#r").html(...)` response) is script, not JSONP.
+ * `cb&&cb(...)` names the callback it guards; a `try{cb(...)}catch{}` wrapper is not `whole`. c60-3f241c4e0b: a call
+ * spaced off its callee (`app_1 . cb ({...})`) must apply a JSON container or string: prose such as `Forbidden (403)`
+ * or `OK (1 row)` puts a word before a parenthesized scalar, which is no JSONP wrapper.
+ */
+function opensJsonpCall(body: string, i: number, whole: boolean): boolean {
+  const { end: j, spaced } = calleePath(body, i)
+  if (j === i) return false
+  if (body.startsWith('&&', j)) return opensJsonpCall(body, skipLead(body, j + 2), whole)
+  const arg = skipLead(body, j + 1)
+  return (
+    body[j] === '(' &&
+    (spaced ? opensJsonDocument(body[arg]) : opensJsonValue(body, arg)) &&
+    (!whole || callEndsProgram(body, j))
+  )
 }
 
 /** The keyword at `i` as a whole word (not the prefix of a longer identifier). */
@@ -244,7 +274,54 @@ function isJsonShapedText(body: string): boolean {
     const at = skipLead(body, i + 'typeof'.length)
     return identEnd(body, at) > at
   }
-  return opensJsonpCall(body, i)
+  if (keywordAt(body, i, 'try')) {
+    const at = skipLead(body, i + 'try'.length)
+    return body[at] === '{' && opensJsonpCall(body, skipLead(body, at + 1), false)
+  }
+  return opensJsonpCall(body, i, true)
+}
+
+/** `body` at `i` opens with `tokens` in order, whitespace and comments allowed between them; the end index, else -1. */
+function tokensAt(body: string, i: number, tokens: readonly string[]): number {
+  let j = i
+  for (const t of tokens) {
+    j = skipLead(body, j)
+    if (!body.startsWith(t, j)) return -1
+    j += t.length
+  }
+  return j
+}
+// @syntactic-regex: wire-grammar XSSI anti-hijacking guards (`while(1);`, `for(;;);`) as token sequences
+const XSSI_LOOP_GUARDS: readonly (readonly string[])[] = [
+  ['while', '(', '1', ')', ';'],
+  ['for', '(', ';', ';', ')', ';'],
+]
+
+/**
+ * recall-ae3e5c1feb: the JSON document behind a standard XSSI guard prefix (`)]}'` with or without its `'` and a
+ * trailing `,`, `while(1);`, `for(;;);`), else `null`. Only the guard is stripped: the document after it still goes
+ * through the sealed wire codec, so a repeated key or a malformed document behind the guard stays `unread`.
+ */
+function xssiGuardedDocument(body: string): string | null {
+  const i = skipLead(body, 0)
+  if (body.startsWith(')]}', i)) {
+    let j = i + 3
+    if (body[j] === "'") j += 1
+    if (body[j] === ',') j += 1
+    return body.slice(j)
+  }
+  for (const guard of XSSI_LOOP_GUARDS) {
+    const j = keywordAt(body, i, guard[0]!) ? tokensAt(body, i, guard) : -1
+    if (j >= 0) return body.slice(j)
+  }
+  return null
+}
+
+/** The response plane a step JSON reading reads: the recorded `json`, the raw body and the response headers. */
+export interface StepJsonSource {
+  readonly json?: unknown
+  readonly body?: unknown
+  readonly responseHeaders?: Readonly<Record<string, unknown>> | null
 }
 
 /**
@@ -252,11 +329,7 @@ function isJsonShapedText(body: string): boolean {
  * c60-967d3f645a: a response carrying the broker cut mark (a framing-only declared-length cut, a null status, a budget
  * truncation) is `unread` too, even when its prefix (or a recorded `json`) reads as a complete JSON document.
  */
-export function readStepJson(step: {
-  readonly json?: unknown
-  readonly body?: unknown
-  readonly responseHeaders?: Readonly<Record<string, unknown>> | null
-}): StepJsonReading {
+export function readStepJson(step: StepJsonSource): StepJsonReading {
   if (carriesBrokerCutMark(step.responseHeaders)) return UNREAD_READING
   const text = typeof step.body === 'string' ? step.body : null
   if (text !== null && repeatsJsonKey(text)) return UNREAD_READING
@@ -266,14 +339,78 @@ export function readStepJson(step: {
 
 /**
  * `readStepJson` for a step that may hold no recorded `json`: the sealed wire codec (`parseWireJsonText`, the host
- * decoder: RFC 8259 whitespace, the body ceiling, repeated keys) decodes the body once; a body it refuses stays
- * `unread` when JSON-shaped. Never a last-wins `JSON.parse` re-read.
+ * decoder: RFC 8259 whitespace, the body ceiling, repeated keys) decodes the body once, past a standard XSSI guard
+ * prefix; a body it refuses stays `unread` when JSON-shaped. Never a last-wins `JSON.parse` re-read.
  */
-export function readBodyJson(step: {
-  readonly json?: unknown
-  readonly body?: unknown
-  readonly responseHeaders?: Readonly<Record<string, unknown>> | null
-}): StepJsonReading {
+export function readBodyJson(step: StepJsonSource): StepJsonReading {
   if (step.json !== undefined || typeof step.body !== 'string') return readStepJson(step)
-  return readStepJson({ ...step, json: creditReading(parseWireJsonText(step.body))?.value })
+  const doc = xssiGuardedDocument(step.body) ?? step.body
+  return readStepJson({ ...step, json: creditReading(parseWireJsonText(doc))?.value })
+}
+
+/**
+ * c60-7ffe3e1256: an `unread` body that is still whole, lossless wire text: no broker cut mark and a sequence of two or
+ * more newline-delimited JSON frames (NDJSON, multi-frame WS / SSE `data` payload texts) that each decode as one
+ * complete, repeat-free document through the sealed codec. A cut last frame, a repeated key or a malformed frame fails.
+ */
+export function isWholeJsonFrameSequence(step: StepJsonSource): boolean {
+  if (carriesBrokerCutMark(step.responseHeaders) || typeof step.body !== 'string') return false
+  const frames = step.body.split('\n').filter(f => trimJsonWs(f) !== '')
+  return frames.length > 1 && frames.every(f => parseWireJsonText(f).kind === 'unique')
+}
+
+// @syntactic-regex: wire-grammar RFC 8259 / ECMA-262 structural characters and whitespace around bare scalars
+const BARE_SCALAR_SEPARATORS = /[\s{}[\]:,();=&|!+*<>?]+/
+
+/**
+ * recall-ae3e5c1feb: every scalar spelling of an `unread` response whose raw body is whole literal text, else `null`.
+ * Literal means no broker cut mark, a string body and no escape (`\\`) or non-JSON quote (`'`, a backtick): each string
+ * value then sits verbatim between a `"` pair and each bare scalar between structural characters, so a scan of these
+ * spellings sees every value a decoder could read. Any other unread body (a cut, an escape) may hide one: `null`.
+ */
+export function literalWireValues(step: StepJsonSource): readonly string[] | null {
+  const body = step.body
+  if (carriesBrokerCutMark(step.responseHeaders) || typeof body !== 'string') return null
+  if (body.includes('\\') || body.includes("'") || body.includes('`')) return null
+  const out: string[] = []
+  body.split('"').forEach((seg, i) => {
+    if (i % 2 === 1) out.push(seg)
+    else for (const bare of seg.split(BARE_SCALAR_SEPARATORS)) if (bare) out.push(bare)
+  })
+  return out
+}
+
+// @syntactic-regex: wire-grammar ECMA-262 prototype-reserved own keys a state fingerprint never reads as data keys
+const PROTO_STATE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
+
+/** Volatile keys dropped, object keys sorted (code-unit order); nodes past the depth ceiling are named, never dropped. */
+function canonicalReadbackState(node: unknown, d = 0): unknown {
+  if (node === null || typeof node !== 'object') return node
+  if (d >= 32) return '[max_depth]'
+  if (Array.isArray(node)) return node.map(x => canonicalReadbackState(x, d + 1))
+  const es = Object.entries(node)
+    .filter(([k]) => !PROTO_STATE_KEYS.has(k) && !isVolatileStateKey(k))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return Object.fromEntries(es.map(([k, v]) => [k, canonicalReadbackState(v, d + 1)]))
+}
+
+/**
+ * QA c60-7ffe3e1256: the persisted-state fingerprint of a readback (family-3 structural deltas, state-witness,
+ * crypto-forgery, victim-setup-idor, composite receipts) over the sealed reading of its whole response plane (`json`,
+ * `body` and `responseHeaders`, so the broker cut mark is seen). `json:` for a decoded document, `text:` for a non-JSON
+ * body or a whole repeat-free JSON frame sequence, `null` when empty or `unread` (a cut, a repeated key, a refused
+ * JSON-shaped body: no one state, never its last-wins fold or its cut text, so it never credits a persisted change).
+ */
+export function readbackStateFingerprint(step: StepJsonSource): string | null {
+  const reading = readBodyJson(step)
+  if (reading.kind === 'unread' && !isWholeJsonFrameSequence(step)) return null
+  if (reading.kind === 'parsed') {
+    try {
+      return `json:${JSON.stringify(canonicalReadbackState(reading.value))}`
+    } catch {
+      return null
+    }
+  }
+  const text = typeof step.body === 'string' ? step.body.trim() : ''
+  return text ? `text:${text}` : null
 }

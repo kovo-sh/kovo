@@ -576,7 +576,7 @@ export function verifyTerminalImpactGate(
         .split('&')
         .filter(q => !q.startsWith('_rsc='))
         .join(),
-      readbackStateFingerprint(e.step.json, e.step.body),
+      readbackStateFingerprint(e.step),
     ])
   const bac = contract === 'access_control'
   if (
