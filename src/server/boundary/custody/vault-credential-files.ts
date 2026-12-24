@@ -1,5 +1,10 @@
 import { accessSync, constants, readFileSync, statSync } from 'node:fs'
-import { CUSTODY_MANIFEST, ISSUED_HEADERS } from './custody-manifest-schema.ts'
+import {
+  CUSTODY_MANIFEST,
+  ISSUED_HEADERS,
+  SIGN_IN_HEADER_CUSTODY,
+} from './custody-manifest-schema.ts'
+import { undecidedIssuedValues } from './vault-header-custody.ts'
 import { staticPersonaFrame } from './persona-extra-headers.ts'
 import { loginPersonaFrame } from './vault-login-headers.ts'
 import { withPersonaRoutingHeaders } from './persona-routing-headers.ts'
@@ -56,6 +61,30 @@ function issuedHeadersOf(
   return issued.data
 }
 
+function headerCustodyOf(
+  parsed: Partial<MintedPersonaSession>,
+): MintedPersonaSession['headerCustody'] {
+  if (parsed.headerCustody === undefined) return undefined
+  const custody = SIGN_IN_HEADER_CUSTODY.safeParse(parsed.headerCustody)
+  if (!custody.success) throw new Error('Invalid persona session header custody.')
+  return custody.data
+}
+
+/**
+ * Recorded issued values that may be credentials, also from a file that holds no session. Always `heuristic_derived`:
+ * a tenant selector may be among them.
+ */
+export function readLegacyIssuedHeaderNeedles(path: string): string[] {
+  const payload = readSessionPayload(path)
+  if (payload === null) return []
+  const issuedHeaders = issuedHeadersOf(payload.parsed)
+  const headerCustody = headerCustodyOf(payload.parsed)
+  return undecidedIssuedValues({
+    ...(issuedHeaders ? { issuedHeaders } : {}),
+    ...(headerCustody ? { headerCustody } : {}),
+  })
+}
+
 /** The headers the persona's last browser sign-in was issued, whether or not that sign-in left a session. */
 export function readRecordedIssuedHeaders(
   path: string,
@@ -87,6 +116,7 @@ export function readVerifiedSessionFile(
       : CUSTODY_MANIFEST.safeParse(parsed.custodyManifest)
   if (custody && !custody.success) throw new Error('Invalid persona session custody manifest.')
   const issued = issuedHeadersOf(parsed)
+  const headerCustody = headerCustodyOf(parsed)
   const session: MintedPersonaSession = {
     headerType: parsed.headerType,
     ...(typeof parsed.headerName === 'string' && parsed.headerName
@@ -105,6 +135,7 @@ export function readVerifiedSessionFile(
     ...(bundle ? { bundle } : {}),
     ...(custody?.data ? { custodyManifest: custody.data } : {}),
     ...(issued ? { issuedHeaders: issued } : {}),
+    ...(headerCustody ? { headerCustody } : {}),
     ...(typeof parsed.updatedAt === 'number' ? { updatedAt: parsed.updatedAt } : {}),
   }
   return { session, mtimeMs, ino }

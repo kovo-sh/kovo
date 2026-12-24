@@ -14,6 +14,18 @@ const CUSTODY_TUPLE = z.strictObject({
 })
 /** `MintedPersonaSession.issuedHeaders`: origin -> header name -> value. */
 export const ISSUED_HEADERS = z.record(CUSTODY_ORIGIN, z.record(z.string(), z.string()))
+/** `MintedPersonaSession.headerCustody`: which session headers a browser sign-in qualified as credentials. */
+export const SIGN_IN_HEADER_CUSTODY = z.strictObject({
+  /** Qualified header names per origin; their values live in the bundle's attachments. */
+  minted: z.record(CUSTODY_ORIGIN, z.array(z.string().min(1)).readonly()).readonly(),
+  /** Required headers per origin that are no credential (a tenant selector): never vault-owned, never needles. */
+  companions: z
+    .record(CUSTODY_ORIGIN, z.record(z.string(), z.string()).readonly())
+    .readonly(),
+  /** Earlier values of qualified headers: always primary redaction needles. */
+  retired: z.array(z.string().min(1)).readonly(),
+})
+export type SignInHeaderCustody = z.output<typeof SIGN_IN_HEADER_CUSTODY>
 export const CUSTODY_MANIFEST = z.strictObject({
   v: z.literal(1),
   capturedAt: z.number().int().nonnegative(),

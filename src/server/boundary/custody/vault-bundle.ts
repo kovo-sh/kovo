@@ -1,6 +1,7 @@
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
+import type { SignInHeaderCustody } from './custody-manifest-schema.ts'
 import type { ObservedCustodyManifest } from './vault-types.ts'
 
 /**
@@ -107,6 +108,8 @@ export interface MintedPersonaSession {
    * compares its own with (`auth/issued-header-peers.ts`). Never sent as such, and only in this 0600 host file.
    */
   issuedHeaders?: Readonly<Record<string, Readonly<Record<string, string>>>>
+  /** The headers of `bundle` a browser sign-in qualified as credentials, and their retired values. Host file only. */
+  headerCustody?: SignInHeaderCustody
   updatedAt?: number
   /** Live pool generation last served to a cloned worker session (runtime-only, not persisted). */
   generation?: number
