@@ -5,7 +5,8 @@
  * document load (the fixture's last `documentLoad` hop `exchangeId`; a hop without one stays unsealed), each actor's
  * broker wire-auth custody bound to its credential identity (`credentialOf`; `null` = a credential-free anonymous hop),
  * in host order (a navigation sits after the `priorExchangeCount` exchanges that completed before it started).
- * `causal.evaluate` is a fresh `createKernel().evaluateCausalProof` (no KIS store).
+ * `evaluate` is a fresh `createKernel().evaluateCausalProof` (no KIS store). `settleBrowserExecRound` and its render-sweep
+ * sibling settle what the production host seals, exactly as the `browser_exec` builder does with no stored-sink re-arm.
  */
 import type {
   HostWireAuthCustody,
@@ -15,12 +16,30 @@ import type {
 import { bindRecordedExchangeId } from '../../src/server/boundary/browser/wire-tap-document-load.ts'
 import type { BrokerExchangeResult } from '../../src/server/boundary/transport/broker.ts'
 import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/types.ts'
-import { createKernel } from '../../src/server/kernel/index.ts'
-import type { BrowserExecHost } from '../../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
-import { sealedDocumentLoadOf } from '../../src/server/verify/coding-prove/prove-causal-browser-exec-producer.ts'
+import {
+  createKernel,
+  type BrowserExecCausalRequest,
+  type CausalProofFacadeResult,
+} from '../../src/server/kernel/index.ts'
+import type { ProofScriptInput } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import {
+  sealBrowserExecRound,
+  sealBrowserExecRoundWithRenderSweep,
+  type BrowserExecHost,
+  type BrowserExecRenderSweep,
+  type StoredWriterPrivilegeOf,
+} from '../../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
+import {
+  sealedDocumentLoadOf,
+  settleSealedBrowserExec,
+} from '../../src/server/verify/coding-prove/prove-causal-browser-exec-producer.ts'
 import type { CodingProveHostOptions } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
-import type { BrowserAttestationRecord } from '../../src/server/verify/coding-prove/prove-round-state.ts'
+import type {
+  BrowserAttestationRecord,
+  RoundExecutionResult,
+  RoundState,
+} from '../../src/server/verify/coding-prove/prove-round-state.ts'
 import { createHostFactLog } from '../../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
   brokerCustodyOf,
@@ -52,9 +71,38 @@ function loadRow(rec: BrowserAttestationRecord, id: string, credential: string |
   }
 }
 
+export interface BrowserExecTestHost extends BrowserExecHost {
+  readonly evaluate: (request: BrowserExecCausalRequest) => CausalProofFacadeResult
+}
+
+export function settleBrowserExecRound(
+  state: RoundState,
+  input: ProofScriptInput,
+  host: BrowserExecTestHost,
+  writerPrivilegeOf?: StoredWriterPrivilegeOf,
+): RoundExecutionResult {
+  return settleSealedBrowserExec(
+    sealBrowserExecRound(state, input, host, writerPrivilegeOf),
+    host.evaluate,
+  )
+}
+
+export async function settleBrowserExecRoundWithRenderSweep(
+  state: RoundState,
+  input: ProofScriptInput,
+  host: BrowserExecTestHost,
+  sweep: BrowserExecRenderSweep,
+  writerPrivilegeOf: StoredWriterPrivilegeOf,
+): Promise<RoundExecutionResult> {
+  return settleSealedBrowserExec(
+    await sealBrowserExecRoundWithRenderSweep(state, input, host, sweep, writerPrivilegeOf),
+    host.evaluate,
+  )
+}
+
 export function browserExecTestHost(
   credentialOf: (persona: string) => string | null,
-): BrowserExecHost {
+): BrowserExecTestHost {
   const kernel = createKernel()
   return {
     credentialOf,
@@ -94,8 +142,8 @@ export function browserExecTestHost(
           .sort((a, b) => a.key - b.key || a.i - b.i)
           .map(({ row }, i) => ({ ...row, seq: i + 1, sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }))
       },
-      evaluate: request => kernel.evaluateCausalProof(request),
     },
+    evaluate: request => kernel.evaluateCausalProof(request),
   }
 }
 

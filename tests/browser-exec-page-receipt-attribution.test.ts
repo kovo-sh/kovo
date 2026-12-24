@@ -22,7 +22,6 @@ import {
 import {
   mintBrowserExecNonce,
   recordBrowserAttestation,
-  settleBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
@@ -44,7 +43,7 @@ import { createHostFactLog } from '../src/server/verify/coding-prove/support/hos
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { browserExecTestHost } from './helpers/browser-exec-causal-host.ts'
+import { browserExecTestHost, settleBrowserExecRound } from './helpers/browser-exec-causal-host.ts'
 
 const RUN_ID = 'run-page-attribution'
 const ORIGIN = 'http://127.0.0.1:4100'

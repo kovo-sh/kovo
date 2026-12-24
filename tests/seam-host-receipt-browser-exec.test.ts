@@ -17,7 +17,6 @@ import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
   mintBrowserExecNonce,
   recordBrowserAttestation,
-  settleBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
@@ -28,7 +27,11 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
-import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
+import {
+  browserExecTestHost,
+  sealedLoad,
+  settleBrowserExecRound,
+} from './helpers/browser-exec-causal-host.ts'
 
 const RUN_ID = 'run-reflected-exec'
 const ORIGIN = 'http://127.0.0.1:4200'

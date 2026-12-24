@@ -12,17 +12,20 @@ import type {
   RouteSettlementIndex,
 } from '../oracle-module-contract.ts'
 import { prepare as auth_state_machine_prepare } from '../preparations/auth-state-machine.ts'
+import { prepare as blind_exec_sentinel_prepare } from '../preparations/blind-exec-sentinel.ts'
+import { prepare as browser_exec_prepare } from '../preparations/browser-exec.ts'
+import { prepare as egress_exfil_prepare } from '../preparations/egress-exfil.ts'
 import { prepare as field_scope_rls_prepare } from '../preparations/field-scope-rls.ts'
 import { prepare as timing_dose_prepare } from '../preparations/timing-dose.ts'
 import { settle as auth_state_machine_settle } from '../projector/builders/auth-state-machine.ts'
+import { settle as blind_exec_sentinel_settle } from '../projector/builders/blind-exec-sentinel.ts'
+import { settle as browser_exec_settle } from '../projector/builders/browser-exec.ts'
+import { settle as egress_exfil_settle } from '../projector/builders/egress-exfil.ts'
 import { settle as field_scope_rls_settle } from '../projector/builders/field-scope-rls.ts'
 import { settle as file_boundary_settle } from '../projector/builders/file-boundary.ts'
 import { settle as signed_url_upload_policy_settle } from '../projector/builders/signed-url-upload-policy.ts'
 import { settle as timing_dose_settle } from '../projector/builders/timing-dose.ts'
-import { settle as blind_exec_sentinel_settle } from './blind-exec-sentinel.settle.ts'
-import { settle as browser_exec_settle } from './browser-exec.settle.ts'
 import { settle as compute_expr_settle } from './compute-expr.settle.ts'
-import { settle as egress_exfil_settle } from './egress-exfil.settle.ts'
 import { settle as header_contract_settle } from './header-contract.settle.ts'
 import { settle as intra_tenant_rbac_settle } from './intra-tenant-rbac.settle.ts'
 import { settle as missing_authentication_settle } from './missing-authentication.settle.ts'
@@ -32,10 +35,7 @@ import { settle as tenancy_settle } from './tenancy.settle.ts'
 import { settle as terminal_settle } from './terminal.settle.ts'
 
 const ROUTE_SETTLEMENTS = {
-  blind_exec_sentinel: blind_exec_sentinel_settle,
-  browser_exec: browser_exec_settle,
   compute_expr: compute_expr_settle,
-  egress_exfil: egress_exfil_settle,
   header_contract: header_contract_settle,
   intra_tenant_rbac: intra_tenant_rbac_settle,
   missing_authentication: missing_authentication_settle,
@@ -50,6 +50,9 @@ export const GENERATED_ROUTE_SETTLEMENTS = Object.freeze(ROUTE_SETTLEMENTS)
 
 const PROJECTOR_SETTLEMENTS = {
   auth_state_machine: auth_state_machine_settle,
+  blind_exec_sentinel: blind_exec_sentinel_settle,
+  browser_exec: browser_exec_settle,
+  egress_exfil: egress_exfil_settle,
   field_scope_rls: field_scope_rls_settle,
   file_boundary: file_boundary_settle,
   signed_url_upload_policy: signed_url_upload_policy_settle,
@@ -61,6 +64,9 @@ export const GENERATED_PROJECTOR_SETTLEMENTS = Object.freeze(PROJECTOR_SETTLEMEN
 
 const ARM_PREPARATIONS = {
   auth_state_machine: auth_state_machine_prepare,
+  blind_exec_sentinel: blind_exec_sentinel_prepare,
+  browser_exec: browser_exec_prepare,
+  egress_exfil: egress_exfil_prepare,
   field_scope_rls: field_scope_rls_prepare,
   timing_dose: timing_dose_prepare,
 } satisfies ArmPreparationIndex

@@ -21,10 +21,9 @@ import {
   mintBrowserExecNonce,
   recordBrowserAttestation,
   roundBrowserCustody,
-  settleBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { openTestWriteSeal, unboundBrowserTraces } from './helpers/prove-browser-custody.ts'
-import { browserExecTestHost } from './helpers/browser-exec-causal-host.ts'
+import { browserExecTestHost, settleBrowserExecRound } from './helpers/browser-exec-causal-host.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import {
   applyProveBindCall,
