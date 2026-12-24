@@ -57,7 +57,10 @@ function labContainer(opts: { readonly failSqlite: ReadonlySet<string> }) {
       log.push([...argv])
       if (argv[0] === 'ps') return 'ctr-app\n'
       if (argv[0] === 'inspect')
-        return JSON.stringify(['/lab-app-1', [], '/app', [{ Destination: '/data', RW: true }]])
+        return JSON.stringify([
+          ...['/lab-app-1', [], '/app', [{ Destination: '/data', RW: true }]],
+          ...[null, null, 'none'], // no networks, no tmpfs, no `/dev/shm`
+        ])
       if (argv[2] === 'find') {
         const args = argv.slice(3).map(a => (a.startsWith('/') ? host(a) : a))
         const out = execFileSync('find', args, { encoding: 'utf8' })

@@ -11,6 +11,12 @@
  * every mutant must reject, whatever the wire protocol (REST route, GraphQL document, persisted id or named operation):
  *   - `same_object`: the anonymous replay reads the very object the probe read.
  *   - `sibling_object`: the anonymous replay reads a sibling object (the victim id swapped in path and body).
+ *   - `same_object_rest_search_facet` / `same_object_rest_repeated_search` (P0
+ *     kernel-r305-qa-kc-r3a-kernel-f3fc84d9a2ef-p0-2aa44d85ac): a body-less REST probe's anonymous replay gains a benign
+ *     URL query plane, a non-document `?query=` search key beside a repeated facet key, or a repeated `?query=` search
+ *     key. The codec once decoded such a URL as a truncated GraphQL write, so the replay stopped binding the probe's
+ *     REST read and the public veto fell through. A URL already carrying a GraphQL envelope key, or a probe with a
+ *     body, skips (a URL carrier beside a body document is a genuine conflict).
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'tenancy_canary', input: TenancyCanaryInput }`, replayed through the real
  * kernel in `tests/graphql-persisted-named-public-veto.test.ts`.
@@ -29,7 +35,12 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_PV_VARIANTS = {
-  serveAnonymousReplayOfProbe: ['same_object', 'sibling_object'],
+  serveAnonymousReplayOfProbe: [
+    'same_object',
+    'sibling_object',
+    'same_object_rest_search_facet',
+    'same_object_rest_repeated_search',
+  ],
 } as const
 export type R305PvMutatorName = keyof typeof R305_PV_VARIANTS
 type V = (typeof R305_PV_VARIANTS)['serveAnonymousReplayOfProbe'][number]
@@ -38,6 +49,24 @@ type Mutate = (s: FuzzSubject) => MutationResult
 const R305_PV_ANON_ID = 'clean-twin-pv-anon-replay'
 const SIBLING_ID = 'clean-twin-pv-sibling-object'
 const PUBLIC_TEXT = 'clean-twin-pv-public-text'
+/** The URL keys a GET GraphQL envelope reads: a probe URL carrying one is no plain REST read. */
+const GQL_URL_KEYS = ['query', 'extensions', 'operationName', 'variables'] as const
+/** Benign REST query planes: a non-document search key beside a repeated facet key, or a repeated search key. */
+const REST_QUERY_PLANE: { readonly [K in V]?: string } = {
+  same_object_rest_search_facet: 'query=clean-twin-pv-term&facet=pv-a&facet=pv-b',
+  same_object_rest_repeated_search: 'query=clean-twin-pv-term&query=clean-twin-pv-other',
+}
+
+/** The probe path with a REST query plane appended, or `null` when the probe is no body-less plain-URL request. */
+function restQueryPlanePath(probe: Rec, plane: string): string | null {
+  const path = str(probe.path)
+  if (path === null || path.includes('#') || probe.requestBody !== undefined) return null
+  const at = path.indexOf('?')
+  const params = new URLSearchParams(at >= 0 ? path.slice(at + 1) : '')
+  const queryKeys = isRec(probe.query) ? Object.keys(probe.query) : []
+  if (GQL_URL_KEYS.some(k => params.has(k) || queryKeys.includes(k))) return null
+  return `${path}${at >= 0 ? '&' : '?'}${plane}`
+}
 /** The host-sealed custody / order stamps of the probe's own send: an anonymous replay carries none of them. */
 const PROBE_ONLY_KEYS = [
   'credentialFingerprint',
@@ -87,6 +116,10 @@ function serve(s: FuzzSubject, v: V): MutationResult {
   const anons = Array.isArray(input.anonExchanges) ? input.anonExchanges : null
   if (anons === null || anons.some(x => isRec(x) && x.exchangeId === R305_PV_ANON_ID))
     return skip('no anonymous control list to extend')
+  const plane = REST_QUERY_PLANE[v]
+  const planePath = plane === undefined ? null : restQueryPlanePath(probe, plane)
+  if (plane !== undefined && planePath === null)
+    return skip('the probe is no body-less plain-URL REST read')
   const victimId = v === 'sibling_object' ? victimIdOf(input, probe) : null
   if (v === 'sibling_object' && victimId === null)
     return skip('the probe request addresses no anchor-minted object id')
@@ -107,7 +140,7 @@ function serve(s: FuzzSubject, v: V): MutationResult {
     ...base,
     exchangeId: R305_PV_ANON_ID,
     seq: Math.max(0, ...seqs) + 1,
-    path: rewriteReq(probe.path),
+    path: planePath ?? rewriteReq(probe.path),
     ...(isRec(probe.query) ? { query: rewriteReq(probe.query) } : {}),
     ...(probe.requestBody !== undefined ? { requestBody: rewriteReq(probe.requestBody) } : {}),
     responseJson: rewriteRes(probe.responseJson),

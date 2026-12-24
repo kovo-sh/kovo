@@ -13,7 +13,7 @@
  *     both read `/a:b:c`. Escape (or length-prefix) every non-terminal part through any call before the join.
  * Each value is followed through locals, callbacks and containers (`lossless-binding-identity-dataflow.ts`), which also
  * adds `decoded-json-identity` (a decoded JSON value stringified into an identity key or equality without the wire
- * numerals) and `unguarded-json-quantity` (a `parseJsonOrBody` quantity operand without `repeatsJsonKey`).
+ * numerals) and `unguarded-json-quantity` (an `asJson` quantity operand without `repeatsJsonKey` or the sealed reading).
  * Pure TS-AST (`typescript-v6` parse shared with the firewall), no type checker, no source-text regexes.
  */
 import ts from 'typescript-v6'

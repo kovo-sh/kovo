@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { TerminalOraclePointerRef } from '../src/server/terminal-oracle-registry.ts'
+import { ORIGIN_QUIESCE_HOLD_MAX_MS } from '../src/server/run-safety-budgets.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { KOVO_CORE_MEMBERS } from '../src/server/verify/coding-prove/sdk-prove-spec.ts'
@@ -8,6 +9,7 @@ import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-
 import { createKernel } from '../src/server/kernel/index.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
 
@@ -18,14 +20,18 @@ const PERSONAS = [
 describe('BH28 round timeout: cleanup signal isolation and microtask starvation', () => {
   it('timed-out script continuations park; only afterEach cleanups reach the wire', async () => {
     const sent: string[] = []
+    const runtime = virtualHostRuntime()
+    const inFlight = Promise.withResolvers<void>()
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
+      runtime,
       runId: 'bh28-timeout',
       targetOrigin: 'http://127.0.0.1:9',
       personas: attestedPersonas([...PERSONAS]),
       send: async (_persona, req, signal) => {
         sent.push(`${req.method} ${new URL(req.url).pathname}`)
         if (new URL(req.url).pathname === '/api/slow') {
+          inFlight.resolve()
           await new Promise<void>((_resolve, reject) => {
             signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
           })
@@ -34,7 +40,7 @@ describe('BH28 round timeout: cleanup signal isolation and microtask starvation'
       },
     })
     const started = Date.now()
-    const out = await host.runProofScript({
+    const round = host.runProofScript({
       oracle: 'tenancy_canary',
       timeoutMs: 80,
       script: `
@@ -43,6 +49,9 @@ describe('BH28 round timeout: cleanup signal isolation and microtask starvation'
         for (;;) { try { await kovo.http('alice', { method: 'POST', url: '/api/write' }) } catch {} }
       `,
     })
+    await inFlight.promise
+    await runtime.advance(80 + ORIGIN_QUIESCE_HOLD_MAX_MS)
+    const out = await round
     assert.equal(out.reasonCode, 'sandbox_timeout')
     checkPerfBudget({
       file: import.meta.filename,

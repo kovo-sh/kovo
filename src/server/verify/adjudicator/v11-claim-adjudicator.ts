@@ -11,12 +11,12 @@ import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import { readFlightRows } from '../../core/http/flight-framing.ts'
 import { decodeNextFlightPayload, isFlightMediaType } from '../../core/http/next-flight.ts'
 import type {
-  CausalProofFacadeResult, CausalProofRequest, HeaderContractInput, HeaderContractVerdict, IntraTenantRbacInput,
+  CausalProofFacadeResult, CausalProofRequest, IntraTenantRbacInput,
   IntraTenantRbacVerdict, TenancyCanaryInput,
   TenancyCanaryVerdict,
 } from '../../kernel/index.ts'
 import {
-  captureCausalProofSnapshot, captureHeaderContractSnapshot, captureIntraTenantRbacSnapshot,
+  captureCausalProofSnapshot, captureIntraTenantRbacSnapshot,
   captureTenancyCanarySnapshot, saveKernelInputSnapshot,
   type KernelInputSnapshotV1, type KisCaptureMeta, type KisPersona, type KisStoreLike,
 } from '../replay/kernel-input-snapshot.ts'
@@ -104,9 +104,15 @@ export interface LiveKernelKisTaps {
   readonly onTenancyCanaryEvaluated: (
     i: TenancyCanaryInput, v: TenancyCanaryVerdict, b: SealedHostBindingLedger, c: RunGrantIsolationCustody,
   ) => void
-  readonly onHeaderContractEvaluated: (i: HeaderContractInput, v: HeaderContractVerdict) => void
+  readonly onProjectorSettled: (s: KernelInputSnapshotV1) => void
   readonly onCausalProofEvaluated: (r: CausalProofRequest, v: CausalProofFacadeResult) => void
   readonly onScenarioOracleEvaluated: (e: KisScenarioEvaluation) => void
+}
+
+/** A projector-captured capsule under the run's opId and persona roster (a rostered handle wins over a wire-derived one). */
+function withRunContext(s: KernelInputSnapshotV1, opId: string | null, roster: readonly KisPersona[]): KernelInputSnapshotV1 {
+  const known = new Set(roster.map(p => p.handle))
+  return { ...s, opId: opId ?? s.opId, personas: [...roster, ...s.personas.filter(p => !known.has(p.handle))] }
 }
 
 /**
@@ -126,8 +132,7 @@ export function liveKernelKisTaps(
     onRbacKernel: (i, v) => tap('intra_tenant_rbac_bfla', (opId, ps) => captureIntraTenantRbacSnapshot(i, v, { opId, personas: ps })),
     onTenancyCanaryEvaluated: (i, v, bindingLedger, runGrantCustody) =>
       tap('tenancy_canary', (opId, ps) => captureTenancyCanarySnapshot(i, v, { opId, personas: ps, bindingLedger, runGrantCustody })),
-    onHeaderContractEvaluated: (i, v) =>
-      tap('header_contract', (opId, ps) => captureHeaderContractSnapshot(i, v, { opId, personas: ps })),
+    onProjectorSettled: s => tap(s.oracle, (opId, ps) => withRunContext(s, opId, ps)),
     onCausalProofEvaluated: (r, v) => tap('causal_authz', (opId, ps) => captureCausalProofSnapshot(r, v, { opId, personas: ps })),
     onScenarioOracleEvaluated: e => tap(e.family, (opId, ps) => captureScenarioSnapshot(e, { opId, personas: ps })),
   }

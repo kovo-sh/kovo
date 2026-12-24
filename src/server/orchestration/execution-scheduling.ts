@@ -245,7 +245,19 @@ function claimAndDispatchWorker(
     try {
       await work(job)
     } catch (error) {
-      if (skipIfUnauthorized && (!authorize(ctx, job) || job.controller.signal.aborted)) return
+      if (job.controller.signal.aborted) {
+        // An abort (revoke, run disposal, shutdown) is a cancellation, never a retest verdict. `settle` leaves a row
+        // the revoke already canceled untouched. An aborted verification is requeued by `claim.release()` below.
+        if (eventPrefix === 'retest')
+          claim.settle({
+            status: 'canceled',
+            outcome: 'Verify Fix retest aborted before a verdict.',
+            eventKind: 'worker.canceled',
+            eventMessage: 'Verify Fix retest canceled after its run was aborted.',
+          })
+        return
+      }
+      if (skipIfUnauthorized && !authorize(ctx, job)) return
       const msg = redact(error instanceof Error ? error.message : String(error)).slice(0, 400)
       recordVerificationOrRetestFailure(ctx.storage, run, claimed, eventPrefix, failureLabel, msg)
     } finally {

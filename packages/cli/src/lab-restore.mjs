@@ -51,7 +51,7 @@ import { settleLabVendors } from './lab-vendors.mjs'
 
 /** What a restart reports about images: it builds none (`--no-build`), so nothing was blocked, pulled, checked or learned. */
 const NOTHING_BUILT = Object.freeze({
-  blockedHosts: [], baseImageRegistries: [], credentialChecks: [], buildHosts: { kind: 'not_built' },
+  fixes: [], blockedHosts: [], baseImageRegistries: [], credentialChecks: [], buildHosts: { kind: 'not_built' },
 })
 const REBOOT = 'Run `kovo lab boot --json` to boot the lab again'
 

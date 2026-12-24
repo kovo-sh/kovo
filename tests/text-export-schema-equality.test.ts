@@ -421,7 +421,13 @@ test('@kernel FP: corroboration citations must be disjoint, unique, present, cle
     cleanSession = true,
   ): TextExportEntryLike => ({
     cleanSession,
-    step: { arm: 'setup', method: 'GET', status: 200, ...step },
+    step: {
+      arm: 'setup',
+      method: 'GET',
+      status: 200,
+      pathAndQuery: '/exports/report.csv',
+      ...step,
+    },
   })
   const byId = new Map<string, TextExportEntryLike>([
     ['owner', entry({})],

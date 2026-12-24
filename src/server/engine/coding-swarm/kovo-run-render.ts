@@ -439,7 +439,9 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
   }
   out.exchanges.forEach((ex, i) => {
     const snippet = oneLine(ex.preview)
-    const row = `${ex.persona} ${ex.method} ${ex.path} -> ${ex.status} (${ex.bytes} B)`
+    const to = ex.redirectLocationTemplate
+    const location = to === undefined ? '' : ` Location: ${oneLine(to)}`
+    const row = `${ex.persona} ${ex.method} ${ex.path} -> ${ex.status} (${ex.bytes} B)${location}`
     lines.push(...indentedLines(`#${i + 1} `, `${row}${snippet ? ` ${snippet}` : ''}`, '   '))
     const canary = ex.redirectCanaryOrigin
     if (canary)
@@ -448,6 +450,12 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
     const archived = archiveLineOf(ex)
     if (archived) lines.push(...indentedLines('   ', archived, '     '))
   })
+  const html = out.htmlAffordances
+  if (html !== undefined) {
+    const clipped =
+      html.clippedPages > 0 ? ` (${html.clippedPages} clipped page(s) not indexed)` : ''
+    lines.push(`html: ${html.forms} form(s), ${html.links} link(s) -> ${html.path}${clipped}`)
+  }
   // Host exchange ids keyed by row number (`ids: #1=<exchangeId> ...`), so a later step can cite an exact exchange.
   const ids = out.exchanges.flatMap((ex, i) =>
     ex.exchangeId ? [`#${i + 1}=${ex.exchangeId}`] : [],

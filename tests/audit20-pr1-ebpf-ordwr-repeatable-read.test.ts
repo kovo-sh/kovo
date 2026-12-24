@@ -1,21 +1,17 @@
 /**
- * AUDIT20 PR 1: two state-diff blind spots. (1) An `O_RDWR` open of a watched path is journaled as a `write`
- * (`O_RDONLY` stays `open_read`), over a real AF_UNIX daemon socket. (2) Every read of one DB snapshot rides ONE
+ * AUDIT20 PR 1: two state-diff blind spots. (1) An `O_RDWR` kernel open of a sentinel inode is journaled as a
+ * `write` (`O_RDONLY` stays `open_read`), over a real AF_UNIX daemon socket. (2) Every read of one DB snapshot rides ONE
  * `REPEATABLE READ READ ONLY` transaction on one persistent client, so a write committed between two of its
  * statements is seen by all of them or by none. The container engine is the only stand-in: its `exec -i` argv runs a
  * host process that speaks the CLI frame protocol over a real SQLite file (or answers `[]` for the server engines).
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import type { Socket } from 'node:net'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
-import {
-  listenDisposableStream,
-  spawnDisposable,
-} from '../src/server/runtime/disposable-handles.ts'
+import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import {
   createDbPlant,
   type DbConnection,
@@ -33,52 +29,47 @@ import {
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { loopbackSensorDaemon, sensorFrame } from './helpers/kovo-sensor-bpf-loopback.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-audit20-pr1-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 const live = (): AbortSignal => new AbortController().signal
 
-describe('eBPF openat access mode', () => {
+describe('eBPF file_open access mode', () => {
   it('O_WRONLY and O_RDWR are writes, O_RDONLY stays open_read, whatever the other flags', async t => {
     const budget = 64 * 1024
     const journal = new LabPhysicalSensorJournal(budget, () => 1, processHostOrderClock())
-    const secret = `kovo-canary-${'d'.repeat(48)}`
-    journal.watchSecret(secret)
+    const sentinelRoot = mkdtempSync(join(dir, 'sentinel-'))
+    const sentinelPath = join(sentinelRoot, 'read')
+    writeFileSync(sentinelPath, 'kovo-sentinel\n', { mode: 0o444 })
+    const { dev, ino } = statSync(sentinelPath, { bigint: true })
     const O_CREAT_TRUNC_CLOEXEC = 0o2001100
     const flags = [0o0, 0o1, 0o2, O_CREAT_TRUNC_CLOEXEC, 0o2 | O_CREAT_TRUNC_CLOEXEC]
-    const onConnection = (socket: Socket): void => {
-      socket.once('data', chunk => {
-        const { cgroupIds } = JSON.parse(chunk.toString('utf8')) as { cgroupIds: string[] }
-        const path = Buffer.from(`/srv/${secret}`).toString('base64')
-        const frames = [
-          { type: 'subscribed', cgroupIds },
-          ...flags.map(f => ({
-            type: 'openat',
-            cgroupId: cgroupIds[0],
-            path,
-            flags: f,
-            ret: 5,
-            truncated: false,
-          })),
-        ]
-        socket.write(frames.map(f => `${JSON.stringify({ v: 1, ...f })}\n`).join(''))
-      })
-    }
-    const socketPath = join(dir, 'sensor.sock')
-    await listenDisposableStream({ defer: fn => t.after(fn) }, onConnection, { socketPath })
+    const daemon = await loopbackSensorDaemon(t)
     const attachment = await attachLabEbpfSensors(journal, {
       containers: ['app-a'],
       docker: async () => `${process.pid}\n`,
-      socketPath,
+      socketPath: daemon.socketPath,
+      fsSentinelRoots: [sentinelRoot],
       frameBudgetBytes: budget,
       signal: AbortSignal.timeout(60_000),
     })
     assert.ok(attachment.kind === 'attached', JSON.stringify(attachment))
     t.after(() => attachment.collector.close())
-    while (journal.envelope().records.length < flags.length)
+    const { socket, watchAdd } = await daemon.client
+    const [cgroupId] = watchAdd.cgroupIds
+    const opens = flags.map(f => ({
+      type: 'file_open',
+      cgroupId,
+      dev: `${dev}`,
+      ino: `${ino}`,
+      flags: f,
+    }))
+    socket.write(opens.map(sensorFrame).join(''))
+    while (journal.envelopeFor('vfs_access').records.length < flags.length)
       await new Promise(resolve => setTimeout(resolve, 2))
     assert.deepEqual(
-      journal.envelope().records.map(r => (r.kind === 'vfs_access' ? r.entry.kind : r.kind)),
+      journal.envelopeFor('vfs_access').records.map(r => r.entry.kind),
       ['open_read', 'write', 'write', 'open_read', 'write'],
     )
   })

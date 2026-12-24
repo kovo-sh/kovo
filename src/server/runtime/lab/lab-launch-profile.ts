@@ -47,7 +47,10 @@ export function newLabLaunchProfile(
 
 const tmpfsTarget = (spec: string): string => spec.split(':', 1)[0] ?? spec
 
-/** Record container `container`, launched with `runArgs`, as its service's current one. */
+/**
+ * Record container `container`, launched with `runArgs`, as its service's current one. A patch swap records its container
+ * only once that is healthy: until then, and after a failed swap, the profile is still the previous container's.
+ */
 export function recordLabServiceLaunch(
   profile: LabLaunchProfile,
   runArgs: LabContainerRunArgsInput,

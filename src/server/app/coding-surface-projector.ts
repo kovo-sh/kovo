@@ -222,7 +222,7 @@ export async function projectCodingSurface(
     method: t.method.toUpperCase(),
     pathTemplate: t.pathTemplate,
     ...projectedOpId(t, secrets),
-    sources: ['captured'],
+    sources: t.provenance === 'captured' ? ['captured'] : [],
   }))
   const denials = input.readRoleDenials()
   write('role-denials.json', {

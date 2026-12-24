@@ -57,6 +57,17 @@ The URL may redirect to the provider or be a page with a control that leads ther
 account `signIn.accounts` lists, Kovo follows that control, whatever its label, and never fills in the form. Kovo proves
 the password to the fake provider without sending it there.
 
+When the sign-in page offers more than one provider, Kovo takes the first control that leads to any of them. To choose,
+give the account a `provider`, one of those `signIn` turns on (`google`, `microsoft` or `oidc`):
+
+```json
+{ "email": "ada@app-a.test", "password": "lab-ada", "roles": ["admin"], "provider": "oidc" }
+```
+
+`kovo persona add` saves the choice with the account: after changing it, boot the lab again, then remove the persona and add
+it again. Google sends no roles or groups: `kovo lab boot` warns (`google_sends_no_roles`) about an account that lists some
+but can only sign in through Google. Set those in the app's own data instead.
+
 A lab that runs Clerk in test mode (see
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md) creates its accounts in
 Clerk with no secret from anyone: add `--create-in-clerk` instead of a secret source, and Kovo creates the user (or gives

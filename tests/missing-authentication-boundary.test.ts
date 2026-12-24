@@ -15,8 +15,14 @@ import {
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import { asJson, repeatsJsonKey } from '../src/server/kernel/support/json-leaves.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+/** Mirrors the host projection: a JSON response body decodes to `json` unless a key repeats (no single reading). */
+const hostJson = (body: string): { json?: unknown } => {
+  const json = repeatsJsonKey(body) ? undefined : asJson(body)
+  return json === undefined ? {} : { json }
+}
 const ORIGIN = 'https://app.example.invalid'
 const UPLOAD = '/api/files/upload-pdf'
 const SIBLING = '/api/files/presigned-post-url'
@@ -418,6 +424,7 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
         pathAndQuery: UPLOAD,
         status,
         body,
+        ...hostJson(body),
         actor: actor(null, 'unknown'),
         requestHeaders: { 'content-type': 'application/json' },
         ...extra,

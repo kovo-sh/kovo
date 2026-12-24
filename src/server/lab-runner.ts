@@ -210,7 +210,9 @@ export class LabRunner extends LabRunnerBase {
         throw err
       })
     const attachDbWireJournal = this.wireSensors.attachDbWireJournal.bind(this.wireSensors, labRunId)
-    return this.extServices.bind(runId, binding, { containers, docker: this.docker, attachDbWireJournal })
+    const sentinel = this.fsSentinelMountFor(runId)
+    const fsSentinelRoots = sentinel === undefined ? [] : [sentinel.hostDir]
+    return this.extServices.bind(runId, binding, { containers, docker: this.docker, fsSentinelRoots, attachDbWireJournal })
   }
   /** Close the run's bound external services before the run's own stop (a no-op when none are bound). */
   releaseExternalServices(runId: string): Promise<void> {
@@ -405,6 +407,7 @@ export class LabRunner extends LabRunnerBase {
 
       const extraInternalEnv: Record<string, string> = {}
       let overlay: LabWritableOverlay | null = null
+      let primaryData = profile.primaryData
       // A patch swap of the primary mounts the volume rebuildWithPatch re-pointed it at (a fresh baseline clone).
       const carried = isPrimary && profile.primaryData.kind === 'volume' ? profile.primaryData : undefined
       if (dbKind) {
@@ -420,7 +423,7 @@ export class LabRunner extends LabRunnerBase {
         mountArgs.push(...overlay.mountArgs)
         Object.assign(extraInternalEnv, overlay.env)
         if (isPrimary) {
-          profile.primaryData = overlay.volumeName
+          primaryData = overlay.volumeName
             ? {
               kind: 'volume',
               volumeName: overlay.volumeName,
@@ -503,8 +506,11 @@ export class LabRunner extends LabRunnerBase {
         port: internalPort, upstreamContainer: containerName, ownerLabels: this.supervisor.ownerExtraLabels(), signal,
         onContainerNamed: name => { writeAheadLabContainer(this.supervisor, runId, name); sensorContainers.push(name) },
       })
-      recordLabServiceLaunch(profile, runInput, { name: containerName, id: containerId }, isPrimary)
-      return { containerName, containerId, containerIp: rawIp, imageName, builtImage, volumes, dbKind }
+      const recordLaunch = (): void => {
+        if (isPrimary) profile.primaryData = primaryData
+        recordLabServiceLaunch(profile, runInput, { name: containerName, id: containerId }, isPrimary)
+      }
+      return { containerName, containerId, containerIp: rawIp, imageName, builtImage, volumes, dbKind, recordLaunch }
     } catch (err) {
       // A boot failure after `docker run` folds the container State in BEFORE the container is reaped.
       const failure = named && !signal?.aborted ? await withLabContainerExitDiagnostics(this.docker, containerName, err) : err
@@ -618,6 +624,7 @@ export class LabRunner extends LabRunnerBase {
           storage: params.storage,
           signal: params.signal,
         })
+        launched.recordLaunch()
         containerNames.push(launched.containerName)
         containerIds.push(launched.containerId)
         volumes.push(...launched.volumes)
@@ -647,6 +654,7 @@ export class LabRunner extends LabRunnerBase {
         storage: params.storage,
         signal: params.signal,
       })
+      primaryLaunched.recordLaunch()
       containerNames.push(primaryLaunched.containerName)
       containerIds.push(primaryLaunched.containerId)
       volumes.push(...primaryLaunched.volumes)

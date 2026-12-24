@@ -19,6 +19,7 @@ import {
   isReadMethod,
   isSuccess,
   sameRoute,
+  stepMayReadState,
   stepReadsState,
   actorsShareTenant,
   actorsAreCrossTenant,
@@ -296,9 +297,10 @@ export function assessReadDisclosure(args: {
     }
   }
   if (!allowSameTenantOrgFields) {
+    // c60-dcb4c49ebf: veto polarity (a same-tenant serve of an `unknown`-effect control still vetoes).
     const sameTenantControlRead = controls.some(
       control =>
-        stepReadsState(control) &&
+        stepMayReadState(control) &&
         isSuccess(control.status) &&
         relatedRoute(control, probe) &&
         actorsShareTenant(control.actor, probe.actor),

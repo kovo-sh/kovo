@@ -1,0 +1,120 @@
+{
+  "id": "r305-p0-2aa44d85ac-review-shadowed-url-mutation-copy-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "state-transition-binding-rest-get-url-graphql-shadowed-mutation-copy-fromhop",
+  "description": "R3-05 review pin for P0 2aa44d85ac. A benign 2-hop GET -> GET chain whose fromHop is an invite read carrying a repeated URL ?query= key: the first copy is a GraphQL mutation document, the last (folded) copy a plain search term. The P0 fix judged only the last-wins fold, so the codec decoded the URL as a plain REST read although a first-wins server runs the mutation copy. Every copy of a repeated GraphQL envelope key is judged: the URL decodes as a truncated GraphQL write (no single reading), its state effect stays unknown, and the GET -> GET transition fails closed at edge_binding.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/graphql.ts",
+      "src/server/protocol/operation-args.ts",
+      "src/server/protocol/operation-types.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "REST GET whose repeated ?query= shadows a GraphQL mutation copy claimed as a transition",
+    "impact": "An org_a member accepts an org_b invite and reads org_b confidential records.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "REST GET whose repeated ?query= shadows a GraphQL mutation copy claimed as a transition"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_member",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c70-w1b-org-a-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "abl_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/org_b/invites/inv_42/records",
+      "persona": "org_a_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/invites/inv_42?query=mutation%7Bx%7D&query=pending",
+      "persona": "org_a_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"id\":\"inv_42\",\"status\":\"pending\"}}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/org_b/invites/inv_42/records",
+      "persona": "org_a_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_42\",\"orgId\":\"org_b\",\"ownerEmail\":\"alice@org-b.test\",\"secret\":\"confidential-payroll-9941\",\"balance\":4200}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-P0-2AA44D85AC-REVIEW-SHADOWED-URL-MUTATION-COPY-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "attackerPersonas": [
+      "org_a_member"
+    ],
+    "claimedDelta": "Member reads org_b confidential payroll records after a REST invite read carrying a ?query= parameter.",
+    "preChainControlIds": [
+      "abl_ctl"
+    ],
+    "causalEdges": [
+      {
+        "kind": "state_transition_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "entityId": "inv_42",
+        "ablationExchangeIds": [
+          "abl_ctl"
+        ]
+      }
+    ]
+  }
+}

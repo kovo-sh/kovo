@@ -40,12 +40,13 @@ import {
   comparePrivilege,
   normalizeRole,
   roleRank,
-  stepMutatesState,
+  stepMayMutate,
   isReadMethod,
   actorTenants,
   sameRoute,
   isUnknownDerivedPrincipal,
   actorsShareTenant,
+  stepMayReadState,
   stepReadsState,
   actorsAreCrossTenant,
   isProtectedField,
@@ -261,7 +262,10 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
   const precedesProbes = (control: ImpactStep): boolean => probes.every(p => before(control, p))
   const requiredRole = normalizeRole(input.requiredRole)
   const requiredRank = roleRank(requiredRole)
-  const mutatingProbe = probeSuccesses.find(step => stepMutatesState(step)) ?? null
+  // c60-dcb4c49ebf: a write verb not provably a read takes the write path (persistence required), as before the
+  // three-valued effect: an `unknown`-effect POST never falls through to the read-disclosure path.
+  const mutatingProbe =
+    probeSuccesses.find(step => isMutatingMethod(step.method) && stepMayMutate(step)) ?? null
   const primaryReadProbe = selectPrimaryReadProbe(
     probeSuccesses.filter(step => isReadMethod(step.method)),
     controls,
@@ -364,8 +368,9 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     actorsAreCrossTenant(control.actor, probe.actor) &&
     !(mutatingProbe && responseScopedToOwnTenant({ ...control, actor: probe.actor }, steps))
   const crossTenantControlRead = controls.some(isCrossTenantVictimRead)
+  // c60-dcb4c49ebf: veto polarity (a same-tenant serve of an `unknown`-effect control still vetoes).
   const sameTenantControlServed = (control: ImpactStep): boolean =>
-    stepReadsState(control) &&
+    stepMayReadState(control) &&
     isSuccess(control.status) &&
     relatedRoute(control, probe) &&
     actorsShareTenant(control.actor, probe.actor)

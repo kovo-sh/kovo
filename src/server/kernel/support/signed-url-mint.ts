@@ -211,6 +211,14 @@ export function assessSignedUrlMintDifferential(input: {
   )
 }
 
+/**
+ * c60-7b04425a97: once the arms are a request-plane twin, a denial whose response asks the client to retry the same
+ * request (`Retry-After`, RFC 9110 §10.2.3; any case-variant field, even an empty one) is a transient refusal, never
+ * the authentication decision a 2xx twin bypassed.
+ */
+const asksForRetry = (exchange: SignedUrlMintExchange): boolean =>
+  Object.keys(exchange.responseHeaders ?? {}).some(k => k.trim().toLowerCase() === 'retry-after')
+
 /** Variant B (`unauth_write_mint`) evaluator over an already gate-checked control/probe context. */
 function assessUnauthWriteMintVariant(ctx: SignedUrlMintContext): SignedUrlMintAssessment {
   const {
@@ -261,6 +269,13 @@ function assessUnauthWriteMintVariant(ctx: SignedUrlMintContext): SignedUrlMintA
       'signed_url_control_request_plane_mismatch',
       ['same_query_and_headers_negative_control'],
       `Signed-URL unauth_write_mint rejected: the probe's raw ${headerGap} header differs from the anonymous 401/403 control, so the control may have reached another virtual host, handler or gate than the 2xx probe.`,
+    )
+  }
+  if (asksForRetry(control)) {
+    return fail(
+      'signed_url_control_transient_denial',
+      ['non_transient_auth_denied_control'],
+      `Signed-URL unauth_write_mint rejected: the anonymous ${ctlStatus} control carries Retry-After, so the same request was turned away for a retry (a throttle or edge gate), not by an authentication decision the 2xx twin bypassed.`,
     )
   }
   const ctlExtracted = extractSignedCloudUrls(control)

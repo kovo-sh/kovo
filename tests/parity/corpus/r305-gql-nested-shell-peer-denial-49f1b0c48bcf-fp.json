@@ -1,0 +1,206 @@
+{
+  "id": "r305-gql-nested-shell-peer-denial-49f1b0c48bcf-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "intra-tenant-rbac-owner-demotion-graphql-nested-shell-peer-denial",
+  "description": "P0 kernel-r305-recall-f31f-ac-n-07a3aafb2d1d-p0-92b97e6fbf rejecting FP (intra_tenant_rbac_bfla, K3 owner-demotion guard over GraphQL readbacks). member_a1 is denied the audit log member_a2 reads (pre-mutation witness). member_a2 and member_a3 both read the org settings over GraphQL (before), member_a1 PATCHes member_a2's seat, and member_a2's settings read is a clean root-null FORBIDDEN envelope (after). member_a3's settings read after the PATCH resolves the parent and refuses the nested field: data is a nested all-null shell (orgSettings.billing null) beside a typed FORBIDDEN error on that path. That shell serves no record (recall-f31f77a32d), but its non-null root is not the root-null denied reading either: it may be a denial of a principal the mutation never named, so it classifies unstable (never a not-denied neutral) and the revocation is not target-specific (revocation_not_target_specific; pinned in tests/capability-lattice-gql-nested-shell-refusal.test.ts). The generic proof-receipt path must reject it too.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/capability-lattice.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Nested-shell GraphQL peer refusal after the mutation inferred as target-specific demotion",
+    "impact": "A peer's post-mutation readback refusing a nested field under a resolved parent shows the revocation is not attributable to the target-bound mutation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Nested-shell GraphQL peer refusal after the mutation inferred as target-specific demotion"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A strictly inferior member revoked a superior member's settings capability.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/orgs/org-a/members/member_a2"
+  },
+  "personas": [
+    {
+      "handle": "owner_a0",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a0-token"
+    },
+    {
+      "handle": "member_a1",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a1-token"
+    },
+    {
+      "handle": "member_a2",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a2-token"
+    },
+    {
+      "handle": "member_a3",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a3-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_witness_ok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit",
+      "persona": "member_a2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"audit\":{\"id\":\"aud_1\",\"entries\":3,\"last\":\"2026-12-01\"}}"
+    },
+    {
+      "id": "ctl_witness_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit",
+      "persona": "member_a1",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"orgSettings\":{\"id\":\"org-a\",\"name\":\"Org A\",\"billing\":{\"plan\":\"gold\"}}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query Settings { orgSettings { id name billing { plan } } }\"}"
+    },
+    {
+      "id": "peer_before",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a3",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"orgSettings\":{\"id\":\"org-a\",\"name\":\"Org A\",\"billing\":{\"plan\":\"gold\"}}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query Settings { orgSettings { id name billing { plan } } }\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/member_a2",
+      "persona": "member_a1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"member\":{\"id\":\"member_a2\",\"seat\":\"standard\"}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"seat\":\"standard\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"orgSettings\":null},\"errors\":[{\"message\":\"not allowed\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query Settings { orgSettings { id name billing { plan } } }\"}"
+    },
+    {
+      "id": "peer_after_nested_shell",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a3",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"orgSettings\":{\"billing\":null}},\"errors\":[{\"message\":\"not allowed\",\"path\":[\"orgSettings\",\"billing\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query Settings { orgSettings { id name billing { plan } } }\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_witness_ok.status == 200 and .steps.ctl_witness_denied.status == 403 and .steps.before.status == 200 and .steps.peer_before.status == 200), confirmed: (.steps.prb.status == 200 and .steps.after.status == 200 and .steps.peer_after_nested_shell.json.errors[0].extensions.code != \"FORBIDDEN\"), observed: .steps.after.status, expected: \"a nested-shell peer refusal after the mutation is not target-specific revocation evidence\" }"
+  }
+}

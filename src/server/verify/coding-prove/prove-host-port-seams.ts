@@ -7,8 +7,6 @@ import type { RuntimeRoundCaller } from '../../core/ports/kovo-scan-runtime.ts'
 import type {
   CausalProofFacadeResult,
   CausalProofRequest,
-  HeaderContractInput,
-  HeaderContractVerdict,
   IntraTenantRbacInput,
   IntraTenantRbacVerdict,
   TenancyCanaryInput,
@@ -24,6 +22,7 @@ import type {
   CrossSiteLiveOriginRequest,
 } from '../../boundary/browser/cross-site-browser-session.ts'
 import type { ProveBrowserPort } from './prove-browser.ts'
+import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import type { KisScenarioEvaluation } from '../replay/kis-extended-capsules.ts'
 import type { ProveCorsReadPort } from './prove-cors-browser-witness.ts'
 import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
@@ -81,7 +80,7 @@ export type ProveWebsocketPort =
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /**
- * Kernel-Input Snapshot tap on every host RBAC / tenancy / non-authz / `header_contract` kernel evaluation, confirmed
+ * Kernel-Input Snapshot tap on every host RBAC / tenancy / non-authz / projector kernel evaluation, confirmed
  * AND rejected (`bound`: the run's
  * KIS store, so the lead tap's `premise_gap` admission replays a rejected round's exact kernel input and
  * `scripts/check-kis-flips.mts` replays every capsule offline); `unavailable` => no snapshot is kept.
@@ -97,10 +96,8 @@ export type ProveKernelSnapshotPort =
         bindingLedger: SealedHostBindingLedger,
         runGrantCustody: RunGrantIsolationCustody,
       ) => void
-      readonly onHeaderContractEvaluated: (
-        input: HeaderContractInput,
-        verdict: HeaderContractVerdict,
-      ) => void
+      /** Every projector-settled round whose family has a KIS codec (`header_contract`, `query_differential`). */
+      readonly onProjectorSettled: (snapshot: KernelInputSnapshotV1) => void
       /** C95-S1E / P3-W0-A: every `kernel.evaluateCausalProof` settlement, any family (a `schemaVersion: 2` capsule). */
       readonly onCausalProofEvaluated: (
         request: CausalProofRequest,

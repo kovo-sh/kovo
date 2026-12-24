@@ -21,7 +21,13 @@ import type { ObjectBindingLegsCase, PriorRunExchange } from './object-binding-l
 import type { PrgClaim } from './object-binding-prg-legs.ts'
 import { sealedResponseHeaderValues } from './object-binding-types.ts'
 import type { BindingExchange, EffectClaim } from './object-binding-types.ts'
-import type { TenancyCanaryExchange, TenancyCanaryInput } from './tenancy-types.ts'
+import { admitsSeedCanary } from './formatted-canary-custody.ts'
+import type {
+  HostCanaryMintRecord,
+  TenancyCanaryExchange,
+  TenancyCanaryInput,
+} from './tenancy-types.ts'
+import { normStr } from './tenant-identity.ts'
 import { isStaleGenerationEvidence } from './tenancy-window-soundness.ts'
 
 /** The canary's sealed-transcript primitives (`tenancy-location-id.ts`; every member required). */
@@ -40,6 +46,7 @@ export type PrgRunInput = Pick<
   | 'mode'
   | 'victimCanary'
   | 'mutationCanary'
+  | 'hostMintLedger'
   | 'victimSetupExchange'
   | 'attackerBaselineExchange'
   | 'beforeReadExchange'
@@ -192,23 +199,49 @@ export function factIdsByHostId(
   return out
 }
 
+/**
+ * P38: the PRG leg's second-create witness tokens (`PrgWitnessCustody`): every host-minted `victim_seed` canary other
+ * than the victim canary that the victim canary's own owner persona and tenant minted and that clears the seed entropy
+ * bar ({@link admitsSeedCanary}). A value the ledger also records under another purpose, owner or tenant is ambiguous
+ * custody and never a witness; no victim seed record (a baseline-id read) admits none. Pre-birth custody is the PRG
+ * leg's: on the sealed ledger, only the owner's one witness create sends the token before every other sighting of it.
+ */
+function prgWitnessCanaries(input: PrgRunInput): readonly string[] {
+  const ledger = input.hostMintLedger
+  const own = ledger.find(m => m.canary === input.victimCanary && m.purpose === 'victim_seed')
+  if (own === undefined) return []
+  const persona = normStr(own.ownerPersona),
+    tenant = normStr(own.ownerTenant)
+  const owned = (m: HostCanaryMintRecord): boolean =>
+    m.purpose === 'victim_seed' &&
+    normStr(m.ownerPersona) === persona &&
+    normStr(m.ownerTenant) === tenant
+  const witness = (m: HostCanaryMintRecord): boolean =>
+    m.canary !== input.victimCanary &&
+    admitsSeedCanary(m.canary, m) &&
+    ledger.every(o => o.canary !== m.canary || owned(o))
+  return [...new Set(ledger.filter(m => owned(m) && witness(m)).map(m => m.canary))]
+}
+
 /** The PRG claim of the probe over sealed ledger rows (`ref`: the row of one canary exchange, `null` = absent). */
 export function prgClaimOf(
   input: PrgRunInput,
   row: (x: TenancyCanaryExchange | undefined) => BindingExchange | null,
 ): PrgClaim {
+  const witnessCanaries = prgWitnessCanaries(input)
   switch (input.mode) {
     case 'read':
-      return { kind: 'read', baseline: row(input.attackerBaselineExchange) }
+      return { kind: 'read', baseline: row(input.attackerBaselineExchange), witnessCanaries }
     case 'write':
       return {
         kind: 'write',
         ownerBefore: row(input.beforeReadExchange),
         ownerAfter: row(input.afterReadExchange),
         mutationCanary: input.mutationCanary ?? null,
+        witnessCanaries,
       }
     default:
-      return { kind: 'delete', ownerBefore: row(input.beforeReadExchange) }
+      return { kind: 'delete', ownerBefore: row(input.beforeReadExchange), witnessCanaries }
   }
 }
 

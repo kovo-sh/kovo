@@ -6,7 +6,7 @@
  * every later generation hop consumes it); no `sessionBridge` tag. On a REAL `CodingProveHost` over a 127.0.0.1 target:
  *
  *   1. vulnerable twin (the self write binds `role`) -> confirmed through `attested_rotation` custody, zero tags;
- *   2. clean twin (the write ignores `role`) -> rejected `granted_after_not_substantive` (0 FP);
+ *   2. clean twin (the write ignores `role`) -> rejected `probe_not_ok_or_empty_data` (0 FP);
  *   3. foreign vault: another persona's login minted the SAME credential -> rejected `rotation_credential_unbound`;
  *   4. a login generation minted BEFORE the write never bridges `M` -> rejected (0 FP);
  *   5. unit: the bridge reads the round's own vault-login custody only (a foreign or unregistered session, or a
@@ -274,7 +274,8 @@ describe('ASJ-R4 self_role_grant login-generation sessionBridge on a real loopba
   test('self_grant_bridge_clean_twin: the write never binds role -> rejected (0 FP)', async t => {
     const r = await proveBridge(t, false, BRIDGE_SCRIPT)
     assert.equal(r.out.confirmed, false, r.brief)
-    assert.equal(r.out.failedStage, 'granted_after_not_substantive', r.brief)
+    assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data', r.brief)
+    assert.equal(r.out.failedStage, 'self_role_grant.grantedAfter_not_2xx', r.brief)
   })
 
   test('self_grant_bridge_foreign_vault: another persona holds the minted credential -> rejected', async t => {

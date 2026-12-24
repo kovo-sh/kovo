@@ -77,6 +77,7 @@ import {
 import { formattedMintTokenOf, reservedDomainMintsIn } from '../support/formatted-canary-custody.ts'
 import { isHighEntropyTenancyCanary } from '../support/value-provenance.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
+import { asJson, readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 
 /** The transcript entry fields this judge reads (structurally a `ReceiptTranscriptEntry`). */
 export interface AnonReadEntry {
@@ -225,6 +226,29 @@ function requestPlane(s: ImpactStep): { readonly text: string; readonly body: st
   return { text: text.join('\n'), body }
 }
 
+/**
+ * c60-6de1f3a4fb: a request body is `unread` when it is JSON-shaped yet the canonical codec (`asJson`) yields no single
+ * reading (a repeated key, malformed or guarded text): a last-wins re-parse would resurrect one reading.
+ */
+const isUnreadBody = (body: string): boolean =>
+  readStepJson({ json: asJson(body), body }).kind === 'unread'
+
+/**
+ * The parsed spelling of any single-reading JSON text `body`, scalars included (kernel-r305 cec260e51808: a number
+ * body `4829137560281936.99999999999` decodes to `4829137560281937`, a value no raw, form or literal spelling holds).
+ * An object / array body is read through `readStepJson` (`unread`: a repeated key, malformed or guarded text adds no
+ * spelling; a plant scan fails closed on a repeated key and the PRG credit on any unread body first). A non-document
+ * body is a scalar JSON text exactly when the canonical codec reads `[body]` as a one-element array (a scalar has no
+ * key to repeat); anything else is no JSON text and the raw, form and literal spellings cover it.
+ */
+function parsedBodySpelling(body: string): string {
+  const reading = readStepJson({ json: asJson(body), body })
+  if (reading.kind === 'parsed') return JSON.stringify(reading.value)
+  if (reading.kind === 'unread') return ''
+  const wrapped = asJson(`[${body}]`)
+  return Array.isArray(wrapped) && wrapped.length === 1 ? (JSON.stringify(wrapped[0]) ?? '') : ''
+}
+
 /** One JSON string literal (linear: the two alternatives start on disjoint characters). */
 const JSON_STRING_LITERAL_RE = /"(?:[^"\\]|\\.)*"/g
 
@@ -243,12 +267,7 @@ export function decodedPlaneSpellings(raw: string, body: string): string {
       String.fromCharCode(parseInt(h, 16)),
     )
   }
-  let json = ''
-  try {
-    json = JSON.stringify(JSON.parse(body))
-  } catch {
-    json = '' // not a JSON body: the raw and form spellings cover it
-  }
+  const json = parsedBodySpelling(body)
   const literals = raw.replace(JSON_STRING_LITERAL_RE, lit => {
     try {
       return String(JSON.parse(lit))
@@ -339,7 +358,13 @@ function uploadedRoundMints(
 function plantsCanary(e: AnonReadbackEntry, canary: HostCanary): boolean {
   const body = canary.body.toLowerCase()
   const sent = requestPlane(e.step)
-  if (sent === null || binaryUploadPlants(e.binaryUploadCanariesCarried, body, sent.text))
+  // c60-6de1f3a4fb: a repeated-key body has no single reading to spell (a last-wins fold drops one): it may have
+  // planted (fail closed). Malformed or lenient text keeps its raw, form and literal spellings below.
+  if (
+    sent === null ||
+    repeatsJsonKey(sent.body) ||
+    binaryUploadPlants(e.binaryUploadCanariesCarried, body, sent.text)
+  )
     return true
   const plane = decodedPlaneSpellings(sent.text, sent.body)
   for (let i = 0; i + CANARY_WINDOW_CHARS <= body.length; i++)
@@ -376,6 +401,13 @@ export function prgPersistenceWitness<E extends AnonReadbackEntry>(
       kind: 'not_persisted',
       reason:
         'the anonymous PRG request body has no readable wire text to take a host canary from.',
+    }
+  if (isUnreadBody(sent.body))
+    return {
+      kind: 'not_persisted',
+      reason:
+        'the anonymous PRG request body is JSON-shaped with no single reading (a repeated key, malformed or ' +
+        'guarded text), so no host canary it carries is attested.',
     }
   const plane = decodedPlaneSpellings(sent.text, sent.body)
   const uploaded = binaryUploadCanaries(probe.binaryUploadCanariesCarried)

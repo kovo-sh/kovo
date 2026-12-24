@@ -343,16 +343,20 @@ async function labClerk(ctx, home, project) {
 
 /**
  * Whether a login account signs in through the lab's sign-in provider: as `--sign-in-via` says, else when
- * `signIn.accounts` of the lab file lists its email (what that provider signs in).
+ * `signIn.accounts` of the lab file lists its email (what that provider signs in). `signInVia` is what the server stores:
+ * the account's own `provider` there, else `sso` for whichever the sign-in page leads to.
  * @param {Parameters<typeof personaLab>[0]} ctx @param {Record<string, any>} flags @param {string} home
- * @param {PersonaProject} project @returns {Promise<'asked' | 'listed' | 'no'>}
+ * @param {PersonaProject} project @returns {Promise<{ kind: 'no' }
+ *   | { kind: 'asked' | 'listed', signInVia: 'sso' | import('./lab-idp.mjs').SignInKind }>}
  */
 async function viaSignInProvider(ctx, flags, home, project) {
-  if (flags['sign-in-via'] !== undefined) return flags['sign-in-via'] === 'sso' ? 'asked' : 'no'
-  if (flags.email === undefined || flags.adapter === 'json') return 'no'
+  const asked = flags['sign-in-via']
+  if (asked === 'form' || flags.adapter === 'json') return { kind: 'no' }
   const lab = await personaLab(ctx, home, project)
   const signIn = lab === null ? null : readLabSignIn(lab.repo)
-  return signIn?.kind === 'on' && signIn.accounts.some(a => a.email === flags.email) ? 'listed' : 'no'
+  const account = signIn?.kind === 'on' ? signIn.accounts.find(a => a.email === flags.email) : undefined
+  if (asked === undefined && account === undefined) return { kind: 'no' }
+  return { kind: asked === undefined ? 'listed' : 'asked', signInVia: account?.provider ?? 'sso' }
 }
 
 /** A Playwright `storageState.json` export, sent as-is; its contents never reach an error message. */
@@ -451,7 +455,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     let created
     /** @type {string | null} */
     let sentKey = null
-    const viaProvider = kind === 'login' ? await viaSignInProvider(ctx, flags, resolveHome(ctx, flags.dir), project) : 'no'
+    const viaProvider = kind === 'login' ? await viaSignInProvider(ctx, flags, resolveHome(ctx, flags.dir), project) : { kind: /** @type {const} */ ('no') }
     if (kind === 'storage_state') {
       const storageState = readStorageState(ctx, flags['storage-state'])
       created = await rpcCall(ctx, conn, 'registerBrowserSessionPersona', { ...base, storageState, ...verifyPath })
@@ -470,7 +474,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       }
       const loginConfig = {
         adapter: flags.adapter ?? 'browser_session', ...signInName,
-        ...(viaProvider === 'no' ? {} : { signInVia: 'sso' }),
+        ...(viaProvider.kind === 'no' ? {} : { signInVia: viaProvider.signInVia }),
         ...(flags['login-url'] === undefined ? {} : { loginUrl: flags['login-url'] }), ...verifyPath,
       }
       const input = {
@@ -503,8 +507,9 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const test = `kovo persona test ${persona.handle} --project ${project.projectId}`
     const clerkUser = clerk.kind === 'clerk' && flags['create-in-clerk'] ? clerkUserNote(clerk, email) : ''
     const noRole = roleLabel.trim() === '' ? ' It has no role label: --privilege or --role sets one.' : ''
-    const provider = viaProvider === 'listed'
-      ? " Kovo signs it in through the lab's sign-in provider, because `signIn.accounts` in .kovo/lab.json lists it." : ''
+    const provider = viaProvider.kind === 'listed'
+      ? ` Kovo signs it in through the lab's ${viaProvider.signInVia === 'sso' ? '' : `${viaProvider.signInVia} `}sign-in provider, `
+        + 'because `signIn.accounts` in .kovo/lab.json lists it.' : ''
     const message = `Added persona ${describe(persona)} to project ${project.projectId}.${duplicateSentence(persona.handle, duplicate)}`
       + `${noRole}${clerkUser}${provider} Check that it signs in: ${test}`
     return emit('ok', message, data,
@@ -539,21 +544,27 @@ const TOKEN_ACCOUNTS = '"Token accounts for an API that ignores cookies" in '
   + 'https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md'
 
 /**
- * Whether Kovo's browser signed in and only the checked page answered 401: the server opens that page (and so reports its
- * status) only after the sign-in step succeeded, and a sign-in that failed on a step carries what the browser saw there.
- * @param {SignInCheck} check @param {PersonaView} persona
+ * What the checked page refused after Kovo signed in: the `session` (401: it may not read the browser's), or this
+ * `account` (403: it knows who asks and says no). `none`: the sign-in itself failed, or nothing proves it worked. The
+ * server opens that page (and so reports its status) only after the sign-in step succeeded, and a sign-in that failed on a
+ * step carries what the browser saw there. A stored credential (cookie, header, imported session) never signed in here.
+ * @param {SignInCheck} check @param {PersonaView} persona @returns {'none' | 'session' | 'account'}
  */
-function signedInButPageRefused(check, persona) {
-  if (persona.authKind !== 'login' || persona.adapter !== 'browser_session' || persona.accountKey === null) return false
-  if (check.httpStatus !== 401 || (check.outcome !== 'expired' && check.outcome !== 'rejected')) return false
+function refusedAfterSignIn(check, persona) {
+  if (persona.authKind !== 'login' || persona.accountKey === null) return 'none'
   const seen = check.signIn
-  return seen === null || (seen.step === 'completion' && seen.errorResponses.length === 0
+  const signedIn = seen === null || (seen.step === 'completion' && seen.errorResponses.length === 0
     && seen.httpStatus !== null && seen.httpStatus >= 200 && seen.httpStatus < 300)
+  if (!signedIn) return 'none'
+  if (check.httpStatus === 403 && check.outcome === 'rejected')
+    return persona.adapter === 'browser_session' || persona.adapter === 'json' ? 'account' : 'none'
+  const unread = check.httpStatus === 401 && (check.outcome === 'expired' || check.outcome === 'rejected')
+  return unread && persona.adapter === 'browser_session' ? 'session' : 'none'
 }
 
 /**
  * The next step for a failed sign-in, from the server's outcome alone: only an explicit refusal of the credentials
- * (`rejected`: HTTP 401/403 or a signed-out status) points at the secret; the rest name what else to check first.
+ * (`rejected`, unless {@link refusedAfterSignIn}) points at the secret; the rest name what else to check first.
  * @param {string} outcome @param {PersonaView} persona
  */
 function signInNextStep(outcome, persona) {
@@ -603,7 +614,7 @@ function signInRemediation(outcome, persona, handles, projectId, retry) {
  * @typedef {{ outcome: string, origin: string | null, path: string | null, httpStatus: number | null,
  *   retryAfterSec: number | null, signIn: import('./persona-sign-in-observed.mjs').SignInObservation | null }} SignInCheck
  *   `path` and `httpStatus`: the check page and its own status, null when it was never opened (a sign-in that failed first
- *   has its page and status in `signIn`); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none
+ *   has its page and status in `signIn`); `outcome` is the server's, or `page_refused` ({@link refusedAfterSignIn} `account`); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none
  * @typedef {import('./persona-test-output.mjs').Said & { facts: string | null }} SignInWords
  *   `facts`: what a repeated account's message says before its duplicate advice, when the message's own advice is about the
  *   secret, else null; never the words of an error the server threw, whose advice contradicts the duplicate's
@@ -720,7 +731,19 @@ async function checkSignIn(ctx, conn, flags, project, persona, words) {
       fixes: signInObservationFix(signIn, handles, project.projectId) ?? [], facts: null,
     }) }
   }
-  if (signedInButPageRefused(check, persona)) {
+  const refused = refusedAfterSignIn(check, persona)
+  if (refused === 'account') {
+    // The server's hint for a 403 blames the credentials, which the finished sign-in proved right.
+    return { status: 'error', check: { ...check, outcome: 'page_refused' }, say: handles => ({
+      message: `${subject(handles)} signed in; ${where} refused ${handles.length === 1 ? 'this persona' : 'these personas'} `
+        + '(likely the role), so the sign-in page and the secret are not the problem.',
+      fixes: [{
+        text: `Test a page this role may open: ${testAgain(handles)} --verify-path /<path>`, command: null,
+      }],
+      facts: null,
+    }) }
+  }
+  if (refused === 'session') {
     return { status: 'error', check, say: handles => ({
       message: `${subject(handles)} signed in, but ${where} refused the session (${check.outcome}).${observed}${saw} `
         + 'The API may not read the browser session and take only a token in a header, so the sign-in page and the secret are '

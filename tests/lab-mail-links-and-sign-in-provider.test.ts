@@ -1,0 +1,255 @@
+/**
+ * Four things a lab app with HTML-only mail and two sign-in providers needs (in-process: no Docker, no network):
+ *   - a mailed link is the one a browser would open, however the template escaped it, and its token is redacted in logs;
+ *   - an account goes to the provider its `provider` names when the sign-in page offers more than one;
+ *   - roles given to an account that can only use Google are reported, because Google never sends them;
+ *   - each boot check of Google's `tokeninfo` says which parameter it tried.
+ */
+import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
+import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import type { LabVendorRoutes } from '../src/domain.ts'
+import { signInThrough } from '../src/server/boundary/auth/lab-idp-sign-in.ts'
+import type {
+  PlaywrightFormLocator,
+  PlaywrightFormPage,
+} from '../src/server/boundary/auth/persona-auth-types.ts'
+import { reachSignInProvider } from '../src/server/boundary/auth/provider-control.ts'
+import { createSignInBlockRecorder } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
+import type { PersonaSignIn } from '../src/server/boundary/custody/lab-sign-in-providers.ts'
+import { MockSmtpInbox } from '../src/server/runtime/lab/ext-mock-smtp.ts'
+import { labIdpConfigSchema } from '../src/server/runtime/lab/lab-idp-config.ts'
+import {
+  LabPhysicalSensorJournal,
+  processHostOrderClock,
+} from '../src/server/runtime/lab/physical-sensor-envelope.ts'
+import { labIdpCli, labRepo } from './helpers/lab-idp-lab.ts'
+
+const cli = (rel: string): Promise<any> =>
+  import(pathToFileURL(resolve(import.meta.dirname, '..', 'packages', 'cli', 'src', rel)).href)
+const { boundedLogTail } = await cli('lab-network.mjs')
+const { redactText } = await cli('fix-prompt.mjs')
+
+const TOKEN = '9f3c1a7be0d2445f8a61'
+const RESET = `http://app-a-web:3000/auth/reset-password?token=${TOKEN}`
+
+function linksOf(html: string): string[] {
+  const nowMs = () => 1_800_000_000_000
+  const budget = 256 * 1024
+  const sensors = new LabPhysicalSensorJournal(budget, nowMs, processHostOrderClock())
+  const inbox = MockSmtpInbox.create(budget, nowMs, sensors)
+  const session = inbox.openSession('mock-smtp', { kind: 'loopback_tcp', peerIp: '127.0.0.1' })
+  const data = `Subject: Reset\r\nContent-Type: text/html; charset=utf-8\r\n\r\n${html}`
+  session.feed(
+    Buffer.from(
+      `EHLO app\r\nMAIL FROM:<app@app-a.test>\r\nRCPT TO:<ada@app-a.test>\r\nDATA\r\n${data}\r\n.\r\n`,
+    ),
+  )
+  const [mail] = inbox.list({ to: 'ada@app-a.test' })
+  assert.ok(mail !== undefined, 'the mail was captured')
+  return inbox.extractLinks(mail.seq)
+}
+
+test('a mailed link is decoded as a browser decodes it, then listed once', () => {
+  const link = (separator: string) =>
+    `<a href="${RESET.replace('=', separator)}">Reset password</a>`
+  assert.deepEqual(linksOf(link('&#x3D;')), [RESET])
+  assert.equal(new URL(linksOf(link('&#x3D;'))[0] ?? '').searchParams.get('token'), TOKEN)
+  assert.deepEqual(linksOf(['&#x3D;', '&#61;', '&equals;', '='].map(link).join('\n')), [RESET])
+  assert.deepEqual(
+    linksOf('<a href="https&colon;//app-a.test/x?a&equals;1&amp;b&#61;2&copy=3">x</a>'),
+    ['https://app-a.test/x?a=1&b=2&copy=3'],
+  )
+})
+
+test('a mailed token is redacted from log lines in every escaped form', () => {
+  for (const equals of ['=', '&#x3D;', '&#x3d;', '&#61;', '&equals;']) {
+    const line = `<a href="http://app-a-web:3000/reset?id=7&amp;token${equals}${TOKEN}">Reset</a>`
+    const wanted = `<a href="http://app-a-web:3000/reset?id=7&amp;token${equals}[redacted]">Reset</a>`
+    assert.equal(redactText(line), wanted)
+    assert.deepEqual(boundedLogTail(`mail sent\n${line}\n`), ['mail sent', wanted])
+    assert.equal(redactText(wanted), wanted, 'a second pass changes nothing')
+  }
+  // The first parameter of a link or path written as plain text.
+  for (const equals of ['=', '&#x3D;'])
+    for (const start of ['Open http://app-a-web:3000/reset', 'GET /reset', '/reset', ''])
+      assert.equal(
+        redactText(`${start}?token${equals}${TOKEN}`),
+        `${start}?token${equals}[redacted]`,
+      )
+  // The rest of a value after an escaped character is still the value; the next parameter is not.
+  assert.equal(
+    redactText('/reset?token&#x3D;ab&#x2F;cd&#43;ef&#x3D;&#x3D;&amp;page&#x3D;2'),
+    '/reset?token&#x3D;[redacted]&amp;page&#x3D;2',
+  )
+  assert.equal(
+    redactText('/x?page&#x3D;2&#38;token&#x3D;abc'),
+    '/x?page&#x3D;2&#38;token&#x3D;[redacted]',
+  )
+})
+
+const APP = 'http://app-a-web:3000'
+const GOOGLE = 'https://accounts.google.com'
+const OIDC = 'http://mock-idp:8080'
+
+function signInWith(kinds: string[]): PersonaSignIn {
+  const providers = kinds.map(kind => ({ kind, redirectUris: ['/cb'] }))
+  const on = { kind: 'on', providers, accounts: [] }
+  const hosts = [...labIdpCli.signInRoutes(on), ...labIdpCli.labIssuerHosts(on)]
+  const vendorRoutes: LabVendorRoutes = {
+    kind: 'gate',
+    proxy: { host: '127.0.0.1', port: 1 },
+    caPem: null,
+    hosts,
+  }
+  return { idpOrigins: [], assetOrigins: [], emailCode: { kind: 'none' }, vendorRoutes }
+}
+
+/** A sign-in page whose buttons each send the browser to one of `targets`, in that order. */
+function buttonPage(targets: readonly string[]) {
+  let at = `${APP}/login`
+  const listeners = new Map<string, (raw: unknown) => void>()
+  const frame = {}
+  const clicked: string[] = []
+  const locator = (selector: string): PlaywrightFormLocator => {
+    const isButtons = selector.startsWith('button:enabled')
+    const nth = Number(selector.split(' >> nth=')[1] ?? 0)
+    const self = {
+      first: () => self,
+      count: async () => (isButtons ? targets.length : 0),
+      waitFor: async () => undefined,
+      click: async () => {
+        const target = targets[nth] ?? assert.fail(selector)
+        clicked.push(target)
+        const request = { url: () => target, isNavigationRequest: () => true, frame: () => frame }
+        listeners.get('request')?.(request)
+        at = target
+        listeners.get('requestfinished')?.(request)
+      },
+    }
+    return self as unknown as PlaywrightFormLocator
+  }
+  const page = {
+    goto: async (url: string) => void (at = url),
+    waitForTimeout: (ms: number) => new Promise<void>(done => setTimeout(done, ms)),
+    waitForLoadState: async () => undefined,
+    url: () => at,
+    locator,
+    mainFrame: () => frame,
+    on: (event: string, listener: (raw: unknown) => void) => void listeners.set(event, listener),
+  } as unknown as PlaywrightFormPage
+  return { page, clicked, at: () => new URL(at).origin }
+}
+
+const reach = (page: PlaywrightFormPage, signIn: PersonaSignIn) =>
+  reachSignInProvider(
+    page,
+    {
+      loginUrl: `${APP}/login`,
+      signIn,
+      timeoutMs: 5_000,
+      blocks: createSignInBlockRecorder(),
+      assertLive: () => undefined,
+    },
+    [{ selector: 'form', state: 'visible' }],
+  )
+
+test('an account goes to its own provider when the page offers two, else to the first', async () => {
+  const both = signInWith(['google', 'oidc'])
+  const targets = [`${GOOGLE}/o/oauth2/v2/auth?x=1`, `${OIDC}/authorize?x=1`]
+  for (const [via, origin, clicks] of [
+    ['sso', GOOGLE, 1],
+    ['google', GOOGLE, 1],
+    ['oidc', OIDC, 2],
+  ] as const) {
+    const { page, clicked, at } = buttonPage(targets)
+    await reach(page, signInThrough(both, via))
+    assert.equal(at(), origin, via)
+    assert.equal(clicked.length, clicks, via)
+  }
+})
+
+test('an account whose provider is not on the page or not in the lab never goes to another one', async () => {
+  const { page } = buttonPage([`${GOOGLE}/o/oauth2/v2/auth`])
+  await assert.rejects(
+    reach(page, signInThrough(signInWith(['google', 'oidc']), 'oidc')),
+    /No control on .*\/login leads to the lab's sign-in provider \(OpenID Connect sign-in\)/,
+  )
+  const other = buttonPage([`${GOOGLE}/o/oauth2/v2/auth`])
+  await assert.rejects(
+    reach(other.page, signInThrough(signInWith(['google']), 'microsoft')),
+    /the project's lab does not run it/,
+  )
+  assert.deepEqual(other.clicked, [])
+})
+
+const ADA = { email: 'ada@app-a.test', password: 'lab-ada', roles: ['admin'] }
+const BOB = { email: 'bob@app-b.test', password: 'lab-bob' }
+const google = { redirectUris: ['/auth/google/callback'] }
+const oidc = { redirectUris: ['/auth/oidc/callback'] }
+
+test('an account provider must be one the lab turns on, and the fake never receives it', t => {
+  const read = (accounts: unknown[]) =>
+    labIdpCli.readLabSignIn(labRepo(t, { signIn: { google, oidc, accounts } }))
+  for (const provider of ['microsoft', 'okta', '', 7]) {
+    const refused = read([{ ...ADA, provider }])
+    assert.equal(refused.kind, 'invalid', String(provider))
+    assert.match(
+      refused.reason,
+      /accounts\[0\]\.provider must be one signIn turns on \(google, oidc\)/,
+    )
+  }
+  const repo = labRepo(t, {
+    signIn: { google, oidc, accounts: [{ ...ADA, provider: 'oidc' }, BOB] },
+  })
+  const signIn = labIdpCli.readLabSignIn(repo)
+  assert.deepEqual(
+    signIn.accounts.map((a: { provider: unknown }) => a.provider),
+    ['oidc', null],
+  )
+  labIdpCli.mintSignInClients(repo, signIn)
+  const plan = labIdpConfigSchema.parse(labIdpCli.planLabIdp(repo, signIn, [APP]))
+  assert.equal(plan.accounts.length, 2)
+})
+
+test('roles on an account that can only use Google are a warning naming the account', t => {
+  const warned = (signIn: unknown) =>
+    labIdpCli.signInWarnings(labIdpCli.readLabSignIn(labRepo(t, { signIn })))
+  for (const signIn of [
+    { google, accounts: [ADA, BOB] },
+    { google, oidc, accounts: [{ ...ADA, provider: 'google' }, BOB] },
+    { google, accounts: [{ ...ADA, roles: [], groups: ['eng'] }, BOB] },
+  ]) {
+    const [warning, ...more] = warned(signIn)
+    assert.equal(warning.code, 'google_sends_no_roles')
+    assert.match(warning.message, /ada@app-a\.test/)
+    assert.doesNotMatch(warning.message, /bob@|lab-ada/)
+    assert.deepEqual(more, [])
+  }
+  assert.deepEqual(warned({ google, accounts: [BOB] }), [])
+  assert.deepEqual(warned({ google, oidc, accounts: [ADA] }), [])
+  assert.deepEqual(warned({ google, oidc, accounts: [{ ...ADA, provider: 'oidc' }] }), [])
+  assert.deepEqual(labIdpCli.signInWarnings({ kind: 'off' }), [])
+})
+
+test('each tokeninfo check in the boot data names the parameter it tried', async () => {
+  const client = { clientId: 'app-a', clientSecret: 's3cret', redirectUris: [`${APP}/cb`] }
+  const engine = {
+    docker: async (_args: string[], { input }: { input: Buffer }) => {
+      const { checks } = JSON.parse(String(input)) as { checks: unknown[] }
+      return { code: 0, stdout: JSON.stringify(checks.map(() => 401)), stderr: '' }
+    },
+  }
+  const { checks } = await labIdpCli.probeLabIdp(engine, {
+    kovoId: 'kovo',
+    config: { providers: [{ kind: 'google', client }] },
+    gateAddress: '127.0.0.1',
+    caPem: null,
+    timeoutMs: 1_000,
+  })
+  const tried = checks.map((c: { tried: string }) => c.tried)
+  assert.equal(new Set(tried).size, tried.length, 'no two checks read the same')
+  for (const name of ['id_token', 'access_token'])
+    assert.ok(tried.includes(`a forged ${name}: GET https://oauth2.googleapis.com/tokeninfo`))
+})

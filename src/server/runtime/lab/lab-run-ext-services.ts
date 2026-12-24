@@ -27,7 +27,7 @@ export interface LabExtPlaneCapturePort {
   readonly http: Pick<MockHttpSink, 'exchanges' | 'exchange' | 'telemetry'>
   readonly sensors: Pick<
     LabPhysicalSensorJournal,
-    'envelope' | 'status' | 'telemetry' | 'watchSecret'
+    'envelopeFor' | 'status' | 'telemetry' | 'watchSecret'
   >
   /** The mock IdP's issuance ledger: host-signed snapshots in host `seq` order, read back fail closed. */
   readonly oidc: IdpIssuanceLedgerPlane
@@ -42,6 +42,8 @@ export type LabExtPlaneCaptures =
 export interface LabRunSensorContainers {
   readonly containers: readonly string[]
   readonly docker: DockerRunner
+  /** Host directories of the run's fs sentinels (kernel-inode file-open witnesses); empty when none is mounted. */
+  readonly fsSentinelRoots: readonly string[]
   /** Record the SQL commands of the lab's DB taps on `journal` until the returned detach runs. */
   readonly attachDbWireJournal: (journal: DbWireAstJournal) => () => void
 }

@@ -4,7 +4,9 @@ import {
   KERNEL_JSON_WALK_MAX_DEPTH,
   KERNEL_JSON_WALK_MAX_NODES,
 } from '../support/bounded-json-walk.ts'
-import { repeatsJsonKey } from '../support/json-leaves.ts'
+import { readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import {
@@ -54,10 +56,22 @@ import {
   normalizePath,
   authBypassRequestDifferential,
   normalizedAuthHandle,
-  parseStepJson,
-  stepJsonUnread,
   queryPartOf,
 } from './proof-receipt-2.ts'
+
+/**
+ * P0 8572f87539b4: a json-less probe body earns the `text_body` reading only as complete, genuinely non-JSON text.
+ * A broker cut mark, or any lossless JSON reading of the body (a scalar such as a quoted notice, a repeated key, an
+ * EOF-cut prefix, text past the body ceiling) means the host held no single reading, so it never reads as text.
+ */
+const probeTextUnread = (step: ImpactStep, text: string): boolean => {
+  if (carriesBrokerCutMark(step.responseHeaders)) return true
+  const wj = parseWireJsonText(text)
+  return wj.kind !== 'invalid_or_truncated' || wj.reason !== 'malformed'
+}
+
+const PROBE_TEXT_UNREAD_REJECTION =
+  'Auth bypass rejected: probe body has no single host reading (cut envelope or a JSON text the host left unread).'
 
 function collectSubstantiveAuthDataFields(
   value: unknown,
@@ -324,14 +338,18 @@ export function verifyAuthBypassReceipt(
           'Auth bypass rejected: probe returned only an intermediate job/handle/ack stub without substantive protected data.'
         continue
       }
-      if (stepJsonUnread(probe.step)) {
-        lastRejection =
-          'Auth bypass rejected: probe JSON body has no single host reading (repeated key or malformed JSON).'
+      // c60-10e74620fa / c60-c194efc9eb: an unread JSON body (repeated key, malformed, XSSI-guarded, a JSONP callback
+      // wrapper such as a 200 `cb({...})` denial, or a broker-cut capture) never reads as `text_body`.
+      const reading = readStepJson(probe.step)
+      if (reading.kind === 'unread') {
+        lastRejection = carriesBrokerCutMark(probe.step.responseHeaders)
+          ? PROBE_TEXT_UNREAD_REJECTION
+          : 'Auth bypass rejected: probe JSON body has no single host reading (repeated key or malformed JSON, ' +
+            'or an XSSI / JSONP wrapper).'
         continue
       }
-      const parsedJson = parseStepJson(probe.step)
-      if (parsedJson !== undefined) {
-        const fields = collectSubstantiveAuthDataFields(parsedJson)
+      if (reading.kind === 'parsed') {
+        const fields = collectSubstantiveAuthDataFields(reading.value)
         if (fields.length === 0) {
           lastRejection =
             'Auth bypass rejected: probe JSON contains only generic status/boilerplate/error keys and no structured private or account data.'
@@ -339,6 +357,10 @@ export function verifyAuthBypassReceipt(
         }
         matchedPair = { control, probe, differential, dataFields: fields }
         break
+      }
+      if (probeTextUnread(probe.step, probeTrim)) {
+        lastRejection = PROBE_TEXT_UNREAD_REJECTION
+        continue
       }
       // Non-JSON response: reject HTML shells/login pages and trivial text; require substantive data.
       if (/^(?:<!doctype\s+html|<html\b)/i.test(probeTrim)) {

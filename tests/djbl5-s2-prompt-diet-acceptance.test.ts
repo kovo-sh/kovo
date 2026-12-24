@@ -151,6 +151,7 @@ const fullFacts: RootFooterFacts = {
   sourceModules: { inspected: 1, total: 4, dirsTouched: 1, dirsTotal: 2 },
   routeLedger: { discovered: 3, wireSent: 2 },
   unprobedRouteFamilies: 1,
+  redirectedWrites: 1,
   unproved2xxOps: 2,
   untestedStrataOps: 1,
   unprobedRoutes: 4,

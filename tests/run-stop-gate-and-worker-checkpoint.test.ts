@@ -264,10 +264,14 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
     assert.ok(existsSync(join(scratchDir, 'checkpoints', 'r1.md')))
     assert.ok(existsSync(join(scratchDir, 'sessions', 'w1.jsonl')))
     const fresh = s.snapshot()
-    assert.equal(fresh.length, 2, 'system prompt + checkpoint opening, no prior history')
-    assert.match(fresh[1]!.content ?? '', /Resuming from checkpoint 1 — w1 @ src\/api/)
+    assert.equal(
+      fresh.length,
+      3,
+      'system prompt, shared head, checkpoint assignment; no prior history',
+    )
+    assert.match(fresh[2]!.content ?? '', /Resuming from checkpoint 1 — w1 @ src\/api/)
     assert.doesNotMatch(
-      fresh[1]!.content ?? '',
+      fresh[2]!.content ?? '',
       /Last reasoning:/,
       'pointer-only: no tail carry-over',
     )
@@ -277,7 +281,7 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
     const small = session(100_000)
     small.board.postSystemAlert('host', 'alert one')
     await small.s.open()
-    assert.match(small.s.snapshot()[1]!.content ?? '', /alert one/)
+    assert.match(small.s.snapshot()[2]!.content ?? '', /alert one/)
     assert.equal(small.counters.get('coding_swarm_minimal.brief.board_omitted'), undefined)
     // The pure layout the eval fixtures share renders the production opening byte for byte.
     const layout = {
@@ -290,8 +294,10 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
       brief: 'BRIEF',
     }
     const events = small.board.readDeltaSince(0).events.map(renderSwarmBoardEvent)
+    const [, head, assignment] = small.s.snapshot()
+    assert.equal(head!.content, layout.sharedPlaneFacts)
     assert.equal(
-      small.s.snapshot()[1]!.content,
+      `${head!.content}\n\n${assignment!.content}`,
       renderOpeningTurn(layout, [
         { title: boardSectionTitle(events.length), text: events.join('\n') },
       ]),
@@ -301,7 +307,11 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
     for (let i = 0; i < 40; i += 1)
       tiny.board.postSystemAlert('host', `alert ${i} ${'x'.repeat(40)}`)
     await tiny.s.open()
-    const opening = tiny.s.snapshot()[1]!.content ?? ''
+    const opening = tiny.s
+      .snapshot()
+      .slice(1)
+      .map(m => m.content)
+      .join('\n\n')
     const fixedOpening = opening.slice(0, opening.indexOf('Board (#1..'))
     const tail = opening.slice(opening.indexOf(SESSION_OPENING_TAIL.child_verify))
     const budget = resolveSwarmSessionBriefMaxBytes(3_000)
@@ -324,7 +334,7 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
     }
     s.noteResponse(usage(2_900))
     await s.checkpointIfOverflowing()
-    const opening = s.snapshot()[1]!.content ?? ''
+    const opening = s.snapshot()[2]!.content ?? ''
     assert.match(opening, /alert 29 /, 'newest sibling event kept')
     assert.doesNotMatch(opening, /own \d+ /, 'own posts are read from the ledger, not carried over')
     assert.match(

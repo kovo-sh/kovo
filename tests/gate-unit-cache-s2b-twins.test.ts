@@ -34,6 +34,7 @@ import {
   producerOf,
   unitIndexDigest,
 } from '../scripts/lib/gate-unit-cache-store.mts'
+import { readConsultLatch } from '../scripts/lib/gate-unit-cache-latch.mts'
 import {
   openGateUnitSession,
   runTracedUnit,
@@ -45,10 +46,27 @@ import {
   takeRemoteGateUnitLine,
 } from '../scripts/lib/remote-gate-memo.mts'
 import { entries, PATH, twin, writeUnitTracer } from './helpers/gate-unit-tracer-fixture.ts'
-import { commitCheckout, pulledBody } from './helpers/gate-unit-store-fixture.ts'
+import { commitCheckout, plantLatchedHome, pulledBody } from './helpers/gate-unit-store-fixture.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'gate-unit-s2b-twins-'))
-after(() => rmSync(scratch, { recursive: true, force: true }))
+// Every case below runs under a HOME whose default custody dir is latched: one that inherits it fails on any host.
+const latchedHome = plantLatchedHome(scratch)
+after(() => {
+  latchedHome.restore()
+  rmSync(scratch, { recursive: true, force: true })
+})
+
+test('isolation: a twin re-hits its own entry although HOME/.config/kovo holds a consult latch', () => {
+  // Negative control: an env naming no custody dir reads the planted latch.
+  assert.deepEqual(readConsultLatch({}), {
+    kind: 'latched',
+    reason: 'full_sweep_regression',
+    where: latchedHome.latch,
+  })
+  const t = twin(scratch, 'latched-home-twin', '')
+  assert.deepEqual(t.run(), { would: 'miss', reason: 'no_entry' })
+  assert.equal(t.run().would, 'hit')
+})
 
 test('process.execve: the taint is on disk before the image is replaced (no exit handshake ever comes)', () => {
   const t = twin(scratch, 'execve', `process.execve('/bin/sh', ['sh', '-c', 'exit 0'])\n`)
@@ -206,6 +224,7 @@ test('kernel latch twin: a latched consult never reuses a byte-identical kernel 
   const latched = {
     KOVO_GATE_UNIT_CACHE: 'shadow',
     KOVO_CACHE_DIR: t.cache,
+    KOVO_DATA_DIR: join(scratch, 'kernel-latch-data'),
     KOVO_GATE_UNIT_CONSULT: 'latched',
   }
   const s = openGateUnitSession({
@@ -414,6 +433,7 @@ function runNode(name: string, producer: string) {
     KOVO_GATE_UNIT_CACHE: 'shadow',
     KOVO_GATE_UNIT_PRODUCER: producer,
     KOVO_CACHE_DIR: cache,
+    KOVO_DATA_DIR: join(storeScratch, `${name}-data`),
     KOVO_TMPDIR: storeScratch,
   }
   const session = openGateUnitSession({

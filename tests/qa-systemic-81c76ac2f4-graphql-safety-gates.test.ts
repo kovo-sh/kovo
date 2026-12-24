@@ -1,8 +1,10 @@
 /**
  * QA systemic-81c76ac2f4 / infra-d5cbb28b7f: every non-kernel egress safety gate takes its "read-only GraphQL" verdict
  * from the ONE protocol codec over the whole request. A read-only body beside a conflicting URL `?query=` /
- * `?extensions=` / `?operationName=` carrier is a write at all five gates; the carrier-free twin stays a read. The
- * second half proves the static invariant rejects each body-only reader shape on its own.
+ * `?extensions=` / `?operationName=` carrier is a write at all five gates; the carrier-free twin stays a read.
+ * systemic-91b244a383: a read verb is no exemption, so a `GET` / `HEAD` whose URL may run a mutation or that carries a
+ * method override is refused at the same gates. The last suite proves the static invariant rejects each body-only reader
+ * shape on its own.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -14,8 +16,13 @@ import { invariant } from '../scripts/static-invariants/no-body-only-protocol-re
 import { evaluateLeaseCarrierEligibility } from '../src/server/approval-lease-carriers.ts'
 import { classifyBrowserHttpRequest } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import { isGraphqlReadOnlyQuery } from '../src/server/boundary/transport/approval-judge-request-shape.ts'
+import { evaluateTier3Approval } from '../src/server/boundary/transport/approval-judge.ts'
 import { classifyRequestMutation } from '../src/server/boundary/transport/request-admission-mutation.ts'
-import { evaluateScopeRequest, type ScopePolicy } from '../src/server/core/scope/policy.ts'
+import {
+  evaluateReadOnlyPrivilegedGuard,
+  evaluateScopeRequest,
+  type ScopePolicy,
+} from '../src/server/core/scope/policy.ts'
 
 const ORIGIN = 'https://app-a.example'
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -161,12 +168,135 @@ describe('one full-request GraphQL read verdict at every egress gate', () => {
   })
 })
 
+interface SentRead {
+  readonly path: string
+  readonly headers?: Record<string, string>
+}
+type ReadVerb = 'GET' | 'HEAD'
+
+const browserRead = (method: ReadVerb, r: SentRead, tier: number, scopePolicy?: ScopePolicy) =>
+  classifyBrowserHttpRequest({
+    method,
+    url: `${ORIGIN}${r.path}`,
+    headers: r.headers ?? {},
+    body: null,
+    tier,
+    canRead: o => o === ORIGIN,
+    allowLocalLab: false,
+    scopePolicy,
+  })
+
+/** Each gate's own answer to "does this bodiless read verb pass without an approval?". */
+const READ_VERB_GATES: Readonly<
+  Record<string, (method: ReadVerb, r: SentRead) => boolean | Promise<boolean>>
+> = {
+  'prod_readonly scope policy': (method, r) => {
+    const d = evaluateScopeRequest(POLICY, {
+      origin: ORIGIN,
+      method,
+      pathAndQuery: r.path,
+      headers: r.headers ?? {},
+    })
+    if (!d.allowed) assert.equal(d.code, 'readonly_environment')
+    return d.allowed
+  },
+  'request admission': (method, r) => {
+    const c = classifyRequestMutation({
+      origin: ORIGIN,
+      method,
+      pathAndQuery: r.path,
+      headers: r.headers ?? {},
+      confirmedGraphqlEndpoints,
+    })
+    assert.equal(c.isStateChanging, !c.isReadOnly)
+    return c.kind === 'read_only_http'
+  },
+  'approval lease carriers': (method, r) =>
+    evaluateLeaseCarrierEligibility({
+      scope: 'any',
+      origin: ORIGIN,
+      method,
+      pathAndQuery: r.path,
+      headers: r.headers ?? {},
+      body: null,
+      confirmedGraphqlEndpoints,
+    }).eligible,
+  'approval judge': async (method, r) => {
+    const e = await evaluateTier3Approval({
+      policy: 'auto_review',
+      origin: ORIGIN,
+      method,
+      pathAndQuery: r.path,
+      headers: r.headers ?? {},
+      confirmedGraphqlEndpoints,
+      offline: true,
+    })
+    if (e.decision !== 'approve') assert.equal(e.decision, 'escalate_human')
+    return e.decision === 'approve'
+  },
+  'v6 browser scope policy': (method, r) => browserRead(method, r, 1, POLICY).allowed,
+  'browser classifier without a scope policy': (method, r) => browserRead(method, r, 1).allowed,
+  'read-only privileged guard': (method, r) =>
+    evaluateReadOnlyPrivilegedGuard({
+      method,
+      origin: ORIGIN,
+      pathAndQuery: r.path,
+      sessionEndRoutes: [],
+      headers: r.headers ?? {},
+      readOperation: false,
+    }).allowed,
+}
+
+const READ_VERB_WRITES: Readonly<Record<string, SentRead>> = {
+  'URL ?query= mutation': { path: `/graphql?query=${MUTATION}` },
+  'unencoded URL ?query= mutation': { path: '/graphql?query=mutation{deleteAll{id}}' },
+  'URL ?extensions= persisted query': { path: `/graphql?extensions=${PERSISTED}` },
+  'repeated ?query= key, mutation first': { path: '/graphql?query=mutation{del}&query={viewer}' },
+  'repeated ?query= key, both reads': { path: '/graphql?query={me{id}}&query={viewer{id}}' },
+  'X-HTTP-Method-Override: POST': {
+    path: '/api/items',
+    headers: { 'X-HTTP-Method-Override': 'POST' },
+  },
+  'X-HTTP-Method-Override: DELETE': {
+    path: '/api/items/7',
+    headers: { 'X-HTTP-Method-Override': 'DELETE' },
+  },
+}
+const READ_VERB_READS: Readonly<Record<string, SentRead>> = {
+  'REST read': { path: '/api/items' },
+  'REST read with a search ?query=': { path: '/api/items?query=blue+shoes&page=2' },
+  'URL ?query= read': { path: '/graphql?query={viewer{id}}' },
+}
+
+describe('a read verb is judged on its whole request at every egress gate', () => {
+  for (const [gate, isRead] of Object.entries(READ_VERB_GATES))
+    for (const method of ['GET', 'HEAD'] as const) {
+      for (const [name, sent] of Object.entries(READ_VERB_WRITES))
+        test(`${gate}: ${method} ${name} is never a read`, async () =>
+          assert.equal(await isRead(method, sent), false))
+      for (const [name, sent] of Object.entries(READ_VERB_READS))
+        test(`${gate}: ${method} ${name} stays a read`, async () =>
+          assert.equal(await isRead(method, sent), true))
+    }
+
+  test('without a scope policy a GET takes the tier of the write it may run', () => {
+    const allowed = (name: string, tier: number) =>
+      browserRead('GET', READ_VERB_WRITES[name]!, tier).allowed
+    assert.equal(allowed('URL ?query= mutation', 2), true)
+    assert.equal(allowed('X-HTTP-Method-Override: POST', 2), true)
+    assert.equal(allowed('X-HTTP-Method-Override: DELETE', 2), false)
+    assert.equal(allowed('X-HTTP-Method-Override: DELETE', 3), true)
+  })
+})
+
 describe('no-body-only-protocol-readers rejects each body-only shape', () => {
   /** Violations of one extra source file in an otherwise clean fixture tree. */
-  function violations(rel: string, text: string): readonly string[] {
+  const violations = (rel: string, text: string): readonly string[] =>
+    violationsOf({ ...invariant.fixtures.clean, [rel]: text })
+  function violationsOf(files: Readonly<Record<string, string>>): readonly string[] {
     const root = mkdtempSync(join(tmpdir(), 'kovo-body-only-'))
     try {
-      for (const [file, source] of Object.entries({ ...invariant.fixtures.clean, [rel]: text })) {
+      for (const [file, source] of Object.entries(files)) {
         mkdirSync(dirname(join(root, file)), { recursive: true })
         writeFileSync(join(root, file), source)
       }
@@ -200,6 +330,60 @@ describe('no-body-only-protocol-readers rejects each body-only shape', () => {
       'body-query-parse',
       'parseGraphqlExecutableDocument(JSON.parse(body).query, null)',
     ],
+    ["split('?')[0]", 'query-dropped', "d({ path: s.p.split('?')[0], body })"],
+    [
+      "split('?', 1)[0]! ?? own",
+      'query-dropped',
+      "d({ path: s.p.split('?', 1)[0]! ?? s.p, body })",
+    ],
+    [
+      'destructured split head',
+      'query-dropped',
+      "{ const [path] = s.p.split('?'); return d({ path, body }) }",
+    ],
+    [
+      'destructuring default',
+      'url-plane-fallback',
+      "{ const { path = '/' } = s; return d({ path, body }) }",
+    ],
+    [
+      'renamed destructuring default',
+      'url-plane-fallback',
+      "{ const { target: path = '/' } = s; return d({ path, body }) }",
+    ],
+    ['parameter default', 'url-plane-fallback', "((path = '/') => d({ path, body }))(s.p)"],
+    [
+      'destructured parameter default',
+      'url-plane-fallback',
+      "(({ path = '/' }) => d({ path, body }))(s)",
+    ],
+    [
+      'env.query.trim()',
+      'body-query-parse',
+      'parseGraphqlExecutableDocument(s.query.trim(), null)',
+    ],
+    ["env.query ?? ''", 'body-query-parse', "parseGraphqlExecutableDocument(s.query ?? '', null)"],
+    [
+      "(env.query ?? '').trim()",
+      'body-query-parse',
+      "parseGraphqlExecutableDocument((s.query ?? '').trim(), null)",
+    ],
+    [
+      'destructured callee',
+      'constant-url-plane',
+      "{ const { decodeProtocolRequest: x } = s; return x({ path: '/', body }) }",
+    ],
+    ['computed callee', 'constant-url-plane', "s['decodeProtocolRequest']({ path: '/', body })"],
+    [
+      'computed callee alias',
+      'constant-url-plane',
+      "{ const x = s['decodeProtocolRequest']; return x({ path: '/', body }) }",
+    ],
+    [
+      'computed body-only classifier',
+      'body-only-classifier',
+      "s['isReadOnlyGraphqlPayload'](body)",
+    ],
   ]
   for (const [name, shape, call] of REJECTED)
     test(`rejects ${name}`, () => {
@@ -228,6 +412,34 @@ describe('no-body-only-protocol-readers rejects each body-only shape', () => {
   return d(req)
 }\n`
     assert.deepEqual(violations(FILE, src), [])
+  })
+
+  test('accepts the sound twins of the destructured, split and trimmed shapes', () => {
+    for (const call of [
+      '{ const { path } = s; return d({ path, body }) }',
+      "d({ path: s.p.split('#')[0], body })",
+      "d({ path: s.p.split('?')[0], query: s.q, body })",
+      "s['decodeProtocolRequest']({ path: s.p, body })",
+      'parseGraphqlExecutableDocument(s.text.trim(), null)',
+    ])
+      assert.deepEqual(
+        violations(FILE, `${IMPORT}export const f = (s, body) => ${call}\n`),
+        [],
+        call,
+      )
+  })
+
+  test('a deleted or renamed kept file fails instead of passing silently', () => {
+    const { clean } = invariant.fixtures
+    const keptFiles = Object.keys(clean).filter(f =>
+      /kernel\/|host-fact-log|carriers|mutation/.test(f),
+    )
+    assert.equal(keptFiles.length, 9)
+    for (const gone of keptFiles) {
+      const files = Object.fromEntries(Object.entries(clean).filter(([f]) => f !== gone))
+      const found = violationsOf({ ...files, [`${gone.slice(0, -3)}-renamed.ts`]: 'export {}\n' })
+      assert.deepEqual(found, [`${gone}: kept file vanished; move or delete its KEPT entries`])
+    }
   })
 
   test('the JSON-RPC keep covers one call site, never the rest of its file', () => {

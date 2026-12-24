@@ -99,7 +99,7 @@ import {
 import { saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
 import {
-  labIssuerHosts, mintSignInClients, planLabIdp, probeLabIdp, readLabSignIn, signInReports, signInRoutes,
+  labIssuerHosts, mintSignInClients, planLabIdp, probeLabIdp, readLabSignIn, signInReports, signInRoutes, signInWarnings,
 } from './lab-idp.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes, settleLabVendors } from './lab-vendors.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
@@ -172,17 +172,18 @@ export const LAB_UP_ARGS = Object.freeze(['up', '-d', '--no-build', '--wait', '-
  * @typedef {import('./lab-build-hosts.mjs').BuildHostsReport} BuildHostsReport
  * @typedef {import('./lab-emulate.mjs').CredentialCheck} CredentialCheck
  * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[], externalServices: ExternalService[],
- *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning)[], blockedHosts: BlockedHost[],
+ *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning | import('./lab-idp.mjs').SignInWarning)[], blockedHosts: BlockedHost[],
  *     baseImageRegistries: string[], credentialChecks: CredentialCheck[], vendors: import('./lab-vendors.mjs').VendorReport[],
  *     buildHosts: BuildHostsReport }
  *   | { kind: 'needs_human', reason: string, candidates: LabEntryCandidate[], buildHosts: BuildHostsReport }
  *   | { kind: 'vendor_choice', reason: string, questions: import('./lab-vendors.mjs').VendorQuestion[] }
  *   | { kind: 'lab_file_missing', path: string }
  *   | { kind: 'failed', stage: LabBootStage, fixBy: LabBootFixBy, services: FailedLabService[], hint: string,
- *     blockedHosts: BlockedHost[], baseImageRegistries: string[], credentialChecks: CredentialCheck[],
+ *     fixes: import('./lab-network.mjs').KovoFix[], blockedHosts: BlockedHost[], baseImageRegistries: string[], credentialChecks: CredentialCheck[],
  *     buildHosts: BuildHostsReport }
  * } LabBootResult `blockedHosts`: outside hosts the lab's egress gate refused (`lab-egress.mjs`); a block alone never
- *   fails a boot. `baseImageRegistries`: the registries the engine pulled the builds' base images from.
+ *   fails a boot. `fixes`: the commands to run before booting again, empty when only `fixBy` says what to do.
+ *   `baseImageRegistries`: the registries the engine pulled the builds' base images from.
  *   `credentialChecks`: every made-up credential Kovo sent the lab's fakes, and whether they refused it.
  *   `buildHosts`: the hosts the image builds are locked to, and those this boot's build learned.
  *   `lab_file_missing`: nobody wrote the lab compose file (`path`) yet, the normal state right after the app is chosen.
@@ -319,11 +320,11 @@ export function labProjectName(repo) {
 
 /**
  * @param {LabBootStage} stage @param {LabBootFixBy} fixBy @param {FailedLabService[]} services @param {string} hint
- * @returns {LabBootResult}
+ * @param {import('./lab-network.mjs').KovoFix[]} fixes @returns {LabBootResult}
  */
-function failed(stage, fixBy, services, hint) {
+function failed(stage, fixBy, services, hint, fixes = []) {
   return {
-    kind: 'failed', stage, fixBy, services, hint, blockedHosts: [], baseImageRegistries: [], credentialChecks: [],
+    kind: 'failed', stage, fixBy, services, hint, fixes, blockedHosts: [], baseImageRegistries: [], credentialChecks: [],
     buildHosts: { kind: 'not_built' },
   }
 }
@@ -709,7 +710,7 @@ async function bootLab(ctx, input, secrets, egress) {
   }
   stage('connecting Kovo to the lab')
   const kovo = await consentedKovoContainer(engine, input.enableLocalLab)
-  if (kovo.kind === 'failed') return failed('register', 'kovo', [], kovo.reason)
+  if (kovo.kind === 'failed') return failed('register', 'kovo', [], kovo.reason, kovo.fixes)
   // The entry networks, then any other network an Emulate sidecar answers on (probed after the app answers).
   const networks = new Map(targets.map(t => [t.network.name, t.alias]))
   for (const p of emulate.probes)
@@ -808,7 +809,7 @@ async function bootLab(ctx, input, secrets, egress) {
   if (copied.kind === 'failed') return failed('register', 'kovo', [], copied.reason)
 
   const services = readyServices(await serviceStates(lab))
-  const warnings = withoutOverriddenVendorKeys(prepared.warnings, model)
+  const warnings = [...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile)]
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
     baseImageRegistries: [], credentialChecks: [], vendors: [...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile)],

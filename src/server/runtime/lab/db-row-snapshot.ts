@@ -49,6 +49,7 @@ import {
   type HitStanding,
   type LiveOwnershipProof,
   type LiveOwnershipResolution,
+  type OwnerNarrowing,
   type RequestPick,
 } from './lab-db-row-ownership.ts'
 import { lookupMultiColumnKeyRows, markerColumns } from './lab-db-seed-adoption-keyed.ts'
@@ -107,6 +108,11 @@ export type CanaryLocation =
 export interface DbCanary {
   readonly owner: string
   readonly plaintext: string
+}
+
+/** The owner-create span's post-create canary: plus the create's host-attested response keys (`created_wire_key`). */
+export interface DbCreatePostCanary extends DbCanary {
+  readonly createdWireKeys: readonly string[]
 }
 
 /** Which lab database a keyed read rides: the ONE whose catalog holds its tables, or the one a locate resolved. */
@@ -178,7 +184,7 @@ export type DbSnapshotPort =
       ) => Promise<DbCreatePreRead>
       /** DB-BINDING S2: the owner-create span's post-create read of the lab databases (`captureCreatePostSnapshot`). */
       readonly captureCreatePost: (
-        canary: DbCanary,
+        canary: DbCreatePostCanary,
         ownership: DbSnapshotOwnershipContext,
         signal: AbortSignal,
       ) => Promise<DbCreatePostRead>
@@ -651,11 +657,18 @@ export type PlantedCanaryLocation =
   | (Extract<CanaryLocation, { readonly kind: 'row' }> & { readonly plantIndex: number })
   | Exclude<CanaryLocation, { readonly kind: 'row' }>
 
-/** {@link locateDbCanariesOnPlants} for a reader that needs no database: each location without its `plantIndex`. */
+/** {@link locateDbCanariesOnPlants} under FK dominance only (no database named): each location without `plantIndex`. */
 export async function locateDbCanaries(
-  ...args: Parameters<typeof locateDbCanariesOnPlants>
+  plants: readonly DbPlant[],
+  canaries: readonly DbCanary[],
+  ownershipContext: DbSnapshotOwnershipContext,
+  signal: AbortSignal,
+  cells: CanaryCellPolicy,
+  knownGraphs?: readonly (DbSchemaGraph | undefined)[],
 ): Promise<CanaryLocation[]> {
-  const located = await locateDbCanariesOnPlants(...args)
+  const narrowing = { kind: 'fk_dominance_only' } as const
+  const at = [ownershipContext, signal, cells, narrowing, knownGraphs] as const
+  const located = await locateDbCanariesOnPlants(plants, canaries, ...at)
   return located.map(l => (l.kind === 'row' ? { kind: 'row', table: l.table, pk: l.pk } : l))
 }
 
@@ -666,7 +679,8 @@ export async function locateDbCanaries(
  * `owned_plus_no_fk_copy`, CE-12). Rows in several databases are ambiguous (`multiple_databases`).
  * Every database is scanned once for ALL tokens
  * (`scanPlant`, in parallel), so every token is still searched across every text / JSON column of every table of every
- * reachable database. `cells` (`CanaryCellPolicy`) names how many of the one row's cells may hold it. `knownGraphs`
+ * reachable database. `cells` (`CanaryCellPolicy`) names how many of the one row's cells may hold it; `narrowing` how
+ * an all-owned set no FK dominance settles may still narrow (`OwnerNarrowing`). `knownGraphs`
  * (aligned with `plants`) are catalogs the caller already introspected on those plants.
  * Throws on a read failure (the port refuses).
  */
@@ -676,6 +690,7 @@ export async function locateDbCanariesOnPlants(
   ownershipContext: DbSnapshotOwnershipContext,
   signal: AbortSignal,
   cells: CanaryCellPolicy,
+  narrowing: OwnerNarrowing<CanaryHitVerdict>,
   knownGraphs?: readonly (DbSchemaGraph | undefined)[],
 ): Promise<PlantedCanaryLocation[]> {
   const tokenOf = canaries.map(c => canaryTokenOf(c.plaintext))
@@ -713,9 +728,7 @@ export async function locateDbCanariesOnPlants(
       out.push({ kind: 'refused', reason: 'row_absent' })
       continue
     }
-    const pick = await requestVerdict(db.hits, db.unkeyed, v => v.standing, {
-      kind: 'fk_dominance_only',
-    })
+    const pick = await requestVerdict(db.hits, db.unkeyed, v => v.standing, narrowing)
     const location = locationOf(pick, cells)
     out.push(location.kind === 'row' ? { ...location, plantIndex: db.plantIndex } : location)
   }

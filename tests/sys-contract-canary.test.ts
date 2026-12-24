@@ -275,6 +275,25 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
   assert.deepEqual((MESSAGE_WORKER_PI_TOOL.parameters as ToolSchema).required, ['workerId', 'message'])
 })
 
+test('the Root brief times initial spawns ahead of the first kovo-run, outside every static prompt head', () => {
+  const overlap =
+    /when you delegate, spawn your initial workers on Turn 0, ahead of or in the same turn as your first kovo-run/
+  const modes = [
+    { kind: 'blackbox', liveBaseUrl: promptOrigin },
+    { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: promptOrigin },
+  ] as const
+  for (const targetMode of modes) {
+    const brief = renderRootBrief({
+      ...{ target: promptOrigin, targetMode, orientationCard: 'card', maxChildren: 4 },
+      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+    })
+    assert.match(brief, overlap)
+    // Conditional timing only: the model still decides whether to delegate.
+    assert.doesNotMatch(brief, /\b(must|always|never probe|do not)\b[^.]*spawn_worker/i)
+  }
+  for (const kind of sessionKinds) assert.doesNotMatch(workerPrompt(kind), overlap)
+})
+
 test('rendered prompts, docs and tool schemas only reference mounted paths and valid CLI syntax', () => {
   const rootBrief = renderRootBrief({
     target: promptOrigin,
@@ -422,7 +441,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: 'c06252b07337282966edd2b5dedcdad72a2029fc9a186f93614a8de6c82e9a22',
+    root: 'b347d5e40e9c4a4968d5c2e5e2db14de2b2b37d92b2394c7ae40335c83c1124b',
     child_verify: '7d52bf04906ab2c9dc31fd682e8a6264663c92a381ff6f5fddaba510369a806f',
   }
   const split = (prompt: string) => {

@@ -81,7 +81,7 @@ const seamRuntime = () =>
     {
       target,
       personas: PERSONAS,
-      seedTemplates: [{ method: 'GET', pathTemplate: '/api/reports' }],
+      seedTemplates: [{ method: 'GET', pathTemplate: '/api/reports', provenance: 'captured' }],
     },
   )
 
@@ -121,6 +121,7 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
       ...{ origin: APP, fork: { kind: 'fork', forkId: 'f1' }, method: 'GET' },
       ...{ wireRoute: '/api/notes/:id', routeTemplate: '/api/notes/:id' },
       ...{ opId: 'GET /api/notes/:id', persona: 'alice', status: 200, exchangeId: 'x1' },
+      redirectLocationTemplate: null,
     })
   })
 

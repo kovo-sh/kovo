@@ -16,7 +16,8 @@ Never let the lab call a real third-party service when a fake can answer. Try th
    the app signs in with Google, Microsoft or OpenID Connect, turn on `signIn` in the lab file (see "Sign-in with Google,
    Microsoft or OpenID Connect" below); until then the provider refuses every sign-in.
    Nobody receives the lab's email. To open a sign-up, invite or password-reset link, run `kovo lab mail --json`: it
-   lists each message's sender, recipients, subject, time and links. Add `--to <address>` for one recipient, and
+   lists each message's sender, recipients, subject, time and links (the anchors of an HTML body and the URLs in a
+   plain-text one, not its images or stylesheets). Add `--to <address>` for one recipient, and
    `--latest` for only the newest message with its text (for a code).
 2. **Other vendor APIs: Emulate.** [Emulate](https://github.com/vercel-labs/emulate) fakes vendor APIs offline,
    inside the lab. Kovo allows only the Emulate services it can check for accepting bogus credentials: `github` (REST
@@ -74,8 +75,9 @@ reads: `GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}` in the lab file's `environme
 "Faked vendor hosts" below, also for the certificate a Java app needs), never to Google or Microsoft. A callback path is
 taken on the lab app's origin (`data.origin`), so the app must build its callback URL from that origin too.
 
-The fake covers the code flow: authorize, token, keys, userinfo or Graph `/v1.0/me`, and Google's `tokeninfo`. It does not
-cover Google One Tap, `response_mode=form_post`, or other Google and Graph APIs (those paths answer 404). The boot fails if the fake
+The fake covers the code flow: authorize, token, keys, userinfo or Graph `/v1.0/me`, and Google's `tokeninfo`. Google's
+userinfo takes the access token as a bearer header or as `?access_token=`, not both at once. It does not cover
+Google One Tap, `response_mode=form_post`, or other Google and Graph APIs (those paths answer 404). The boot fails if the fake
 accepts a forged token, code or client. Do not name a service `kovo-ext`, `mock-idp` or `mock-smtp`: those are
 Kovo's. To add the accounts to Kovo, see
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md.

@@ -127,6 +127,8 @@ interface ScopedLane {
  *   sealed prober fingerprint, a mutant no host records), so only the Family M DB-create arms apply;
  * - `field-mask`: the `write_field_mask` TP inputs, rewritten only by the Family X field-mask mutators (its two reads
  *   split by a write; a lossy rendering of `F` in the prober's reads); every other mutator here is untried on them;
+ * - `owner-demotion`: the capability-readback TP inputs of the K3 owner-demotion guard, rewritten only by the Family AF
+ *   peer nested-shell refusal mutator (a same-tenant peer refused beside the target);
  * - `db-frame`: the host DB row brackets, whose planted-row seal a JSON capsule cannot carry (`DB_FRAME_EVALUATORS`
  *   re-seals it).
  * A lane that replayed no mutant checked nothing and throws (the CLI exits 2).
@@ -139,7 +141,7 @@ const FIELD_MASK_CATEGORIES: ReadonlySet<string> = new Set([
 ])
 
 export function fuzzScopedSeeds(
-  corpus: Pick<CorpusSeeds, 'lifecycle' | 'dbCreate' | 'fieldMask'>,
+  corpus: Pick<CorpusSeeds, 'lifecycle' | 'dbCreate' | 'fieldMask' | 'ownerDemotion'>,
 ): FuzzReport {
   const lanes: readonly ScopedLane[] = [
     {
@@ -161,6 +163,14 @@ export function fuzzScopedSeeds(
       fixtures: corpus.fieldMask,
       mutators: CLEAN_TWIN_MUTATORS.filter(m =>
         FIELD_MASK_CATEGORIES.has(mutatorCategoryOf(m.name)),
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'owner-demotion',
+      fixtures: corpus.ownerDemotion,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_af_gql_nested_shell_peer_refusal',
       ),
       evaluate: evaluateFuzzSubject,
     },

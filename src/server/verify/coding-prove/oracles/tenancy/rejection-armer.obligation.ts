@@ -14,6 +14,10 @@
  *   identical non-credential headers and sealed body, host order) and `outsiderServedListing` still vetoes, so a third
  *   tenant served the listing never scopes it (0 FP). Counts `coding_prove.tenancy.third_tenant_control_brokered` once
  *   the replay is sent, then exactly one `coding_prove.tenancy.third_tenant_control.<outcome>` terminal counter.
+ * - `victim_object_binding_missing` (P38): a read whose owner create answered Post/Redirect/Get gets the two-create
+ *   injectivity witness once (`prove-prg-disjoint-witness.ts`) and, when it was fully recorded, ONE re-settlement with
+ *   `SUB_ROUND_POLICY`; only a confirmed one replaces the round's verdict. Exactly one
+ *   `coding_prove.tenancy.prg_witness.<outcome>` terminal counter.
  *
  * When no control re-settles it, the standing `collection_audience_unscoped` rejection carries the leaked child item's
  * exact identifier leaves as its next move (`child-id-chain.obligation.ts`): chain them into the single-item route.
@@ -25,6 +29,11 @@ import type {
   ForeignPeerControlOutcome,
 } from '../../tactics/third-tenant-control.tactic.ts'
 import type { FreshReanchorClaim, FreshReanchorPolicy } from '../../prove-fresh-object-reanchor.ts'
+import {
+  recordPrgDisjointWitness,
+  type PrgWitnessClaim,
+  type PrgWitnessOutcome,
+} from '../../prove-prg-disjoint-witness.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from '../../prove-round-state.ts'
@@ -43,6 +52,7 @@ import {
 } from '../../auto-armer/families/matrix-and-reanchor.ts'
 
 const BROKERED_COUNTER = 'coding_prove.tenancy.third_tenant_control_brokered'
+const PRG_WITNESS_COUNTER_PREFIX = 'coding_prove.tenancy.prg_witness'
 const AUDIENCE_COUNTER_PREFIX = 'coding_prove.tenancy.third_tenant_control'
 
 /** A rejected tenancy settlement's kernel code and the custody facts its armers read. */
@@ -63,7 +73,12 @@ export interface TenancyAutoArmPorts {
     input: ForeignPeerControlInput,
   ) => Promise<ForeignPeerControlOutcome>
   readonly reanchor: GrantVetoReanchor
-  /** Re-settles the SAME round (its brokered control included) with `SUB_ROUND_POLICY`. */
+  /** Records the P38 second owner create and its readbacks on the round. */
+  readonly recordPrgWitness: (
+    claim: PrgWitnessClaim,
+    policy: Extract<FreshReanchorPolicy, { kind: 'enabled' }>,
+  ) => Promise<PrgWitnessOutcome>
+  /** Re-settles the SAME round (its brokered control or witness included) with `SUB_ROUND_POLICY`. */
   readonly resettle: () => Promise<RoundExecutionResult>
 }
 
@@ -105,6 +120,7 @@ export function tenancyAutoArmPorts(
     recorded: () => [...state.exchanges],
     armOutsiderControl: input => armThirdTenantDenialControl(core, state, input),
     reanchor: grantVetoReanchorPort(core, state, settle),
+    recordPrgWitness: (claim, policy) => recordPrgDisjointWitness(core, state, claim, policy),
     resettle: () => settle(state, SUB_ROUND_POLICY),
   }
 }
@@ -133,6 +149,18 @@ export async function autoArmTenancyRejection(
         mintPlaintexts: claim.mintPlaintexts,
       })
       return { kind: 'kept', note }
+    }
+    case 'victim_object_binding_missing': {
+      const witness = await ports.recordPrgWitness(claim, policy)
+      if (witness.kind === 'ineligible') {
+        ports.onCounter(`${PRG_WITNESS_COUNTER_PREFIX}.ineligible.${witness.reason}`)
+        return KEPT
+      }
+      const result = await ports.resettle()
+      ports.onCounter(
+        `${PRG_WITNESS_COUNTER_PREFIX}.${result.confirmed ? 'recovered' : 'still_unbound'}`,
+      )
+      return result.confirmed ? { kind: 'settled', result } : KEPT
     }
     default:
       return KEPT

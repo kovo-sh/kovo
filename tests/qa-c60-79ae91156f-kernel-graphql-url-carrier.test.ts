@@ -16,8 +16,10 @@ import { test } from 'node:test'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import {
   isReadOnlyGraphqlRequest,
+  stepMayMutate,
   stepMutatesState,
   stepReadsState,
+  stepStateEffect,
 } from '../src/server/oracle-invariants.ts'
 
 type GraphqlStepView = Parameters<typeof isReadOnlyGraphqlRequest>[0]
@@ -42,10 +44,14 @@ const post = (
   ...extra,
 })
 
+// c60-dcb4c49ebf: a read-only GraphQL body the whole request does not keep a read is `unknown` (never a write): a
+// conflicting URL carrier makes the document ambiguous, so no polarity may treat it as proven either way.
 function assertRead(step: GraphqlStepView, read: boolean, label: string): void {
   assert.equal(isReadOnlyGraphqlRequest(step), read, `isReadOnlyGraphqlRequest: ${label}`)
   assert.equal(stepReadsState(step), read, `stepReadsState: ${label}`)
-  assert.equal(stepMutatesState(step), !read, `stepMutatesState: ${label}`)
+  assert.equal(stepStateEffect(step), read ? 'read' : 'unknown', `stepStateEffect: ${label}`)
+  assert.equal(stepMutatesState(step), false, `stepMutatesState: ${label}`)
+  assert.equal(stepMayMutate(step), !read, `stepMayMutate: ${label}`)
 }
 
 test('kernel read-only check fails closed when a URL ?query= mutation conflicts with a read-only JSON body', () => {
@@ -86,11 +92,10 @@ test('every conflicting URL GraphQL carrier beside a read-only body fails closed
   )
 })
 
-// c60-c0c7d377c8 (kept): a step with no recorded target stays classified by its body. `stepReadsState` has callers of
-// BOTH polarities (e.g. the export-readback veto, where a read is the strict reading), so `false` is no universal
-// fail-closed answer; `tests/hos-restore.test.ts` pins the same body-only reads.
-test('a step with no recorded request target is classified by its body alone', () => {
-  assertRead(post(undefined), true, 'no recorded request target')
+// c60-dcb4c49ebf: a step with no recorded target is `unknown` (its URL carriers are unseen): the three-valued effect lets
+// every caller pick its own polarity (`stepMayReadState` for the export-readback veto), so no `/` default is needed.
+test('a step with no recorded request target is unknown, never a read of `/`', () => {
+  assertRead(post(undefined), false, 'no recorded request target')
 })
 
 test('c60-c0c7d377c8: a read verb carrying a URL GraphQL mutation is no read', () => {
@@ -99,6 +104,8 @@ test('c60-c0c7d377c8: a read verb carrying a URL GraphQL mutation is no read', (
       const step: GraphqlStepView = { method, pathAndQuery: `/graphql?query=${enc(doc)}` }
       assert.equal(stepReadsState(step), false, `${method} ${doc}`)
       assert.equal(isReadOnlyGraphqlRequest(step), false, `${method} ${doc}`)
+      // c60-dcb4c49ebf: unknown, never a write (a REST route ignoring `?query=` serves a read).
+      assert.equal(stepStateEffect(step), 'unknown', `${method} ${doc}`)
     }
   }
   // Clean twins: a URL-carried read query, a plain REST GET, and an unrelated parameter stay reads.
@@ -108,7 +115,7 @@ test('c60-c0c7d377c8: a read verb carrying a URL GraphQL mutation is no read', (
   )
   assert.equal(stepReadsState({ method: 'GET', pathAndQuery: '/api/notes/note_1?locale=en' }), true)
   assert.equal(stepReadsState({ method: 'GET', pathAndQuery: '/graphql' }), true)
-  assert.equal(stepReadsState({ method: 'GET' }), true)
+  assert.equal(stepStateEffect({ method: 'GET' }), 'unknown') // c60-dcb4c49ebf: no recorded target
 })
 
 test('c60-c0c7d377c8: raw application/graphql body + URL ?extensions= / ?operationName= is a carrier conflict', () => {

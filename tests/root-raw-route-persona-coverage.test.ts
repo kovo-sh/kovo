@@ -206,6 +206,7 @@ function rootOf(routes: RouteCoverageFacts) {
 }
 
 const OPEN: RouteCoverageFacts = {
+  redirected_writes: [],
   unprovedLive2xxOps: [],
   routeStrataGaps: [],
   untouchedDirs: [],
@@ -237,7 +238,7 @@ describe('Root dynamic observation: raw probe coverage, remaining wall time, fre
       remainingWallSec: 480,
       tier0Open: [],
       unprovedLive2xxOps: [],
-      unprobedWriteRoutes: ['POST /api/gamma'],
+      unprobedWriteRoutes: { total: 1, added: ['POST /api/gamma'], file: null },
       noWriteSiblingOps: [],
       observedReadOnlyIdRoutes: [],
       unprobedRouteFamilies: [],

@@ -106,6 +106,7 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
     sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
     unprobedRouteFamilies: () => [],
     routeCoverage: () => ({
+      redirected_writes: [],
       unprovedLive2xxOps: [],
       routeStrataGaps: [],
       untouchedDirs: [],
@@ -394,7 +395,7 @@ describe('0-byte Turn-0 repo topology pointer + settlement wire-index frames', (
     const llm = scriptedLlm(async (id, turn, req) => {
       if (!isRoot(id)) return reply('noop')
       if (turn === 0) {
-        opening = req.messages[1]?.content ?? ''
+        opening = req.messages[2]?.content ?? ''
         // A live wire scout's round lands two browser frames in the run-shared wire index.
         const file = /Run-shared wire index: (\S+) \(/.exec(opening)?.[1]
         assert.ok(file, 'the opening points at the run-shared wire index')
@@ -407,7 +408,12 @@ describe('0-byte Turn-0 repo topology pointer + settlement wire-index frames', (
     const surface = {
       read: () => ({
         templates: [
-          { method: 'GET', pathTemplate: '/api/teams/:id', sources: ['captured' as const] },
+          {
+            method: 'GET',
+            pathTemplate: '/api/teams/:id',
+            sources: ['captured' as const],
+            provenance: 'captured' as const,
+          },
         ],
         roleDenials: [],
         priorityHints: { variantLeads: [] },

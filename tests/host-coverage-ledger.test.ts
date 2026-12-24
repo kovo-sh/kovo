@@ -382,6 +382,60 @@ describe('post-confirm expansion and progress-driven yield decisions', () => {
   })
 })
 
+describe('a retired shapeless seed is not a witness', () => {
+  const emptyShape = paramShapeHash([])
+  const queryShape = paramShapeHash([{ name: 'q', location: 'query' }])
+  const bare = sig('GET', '/items', 'member', emptyShape)
+
+  /** Seed `GET /items`, then settle `GET /items?q=x`, which retires the never-attempted seed. */
+  function retired(): HostCoverageLedger {
+    const ledger = newLedger([MEMBER])
+    discover(ledger, ['GET', '/items'])
+    assert.equal(ledger.frontier().pending[0]?.paramOrBodyShapeHash, emptyShape)
+    ledger.recordProveAttempt(sig('GET', '/items', 'member', queryShape), {
+      confirmed: false,
+      reasonCode: 'control_blocked_cleanly',
+    })
+    const seedRow = settledRow(ledger, bare)
+    assert.equal(seedRow?.outcome, 'not_applicable')
+    assert.equal(seedRow?.attempts, 0)
+    assert.equal(ledger.yieldDecision(), 'coverage_converged')
+    return ledger
+  }
+
+  test('a real parameterless blocked attempt re-owes the row and parks it', () => {
+    const ledger = retired()
+    const row = ledger.recordProveAttempt(bare, {
+      confirmed: false,
+      reasonCode: 'no_attacker_tenant',
+    })
+    assert.equal(row?.outcome, 'blocked_missing_prereq')
+    assert.equal(row?.attempts, 1)
+    assert.deepEqual(ledger.openWork(), [], 'parked at the current epoch, not re-dispatched')
+    assert.equal(ledger.yieldDecision(), 'blocked_fixed_point')
+    ledger.recordProveAttempt(sig('GET', '/items', 'member', queryShape), {
+      confirmed: false,
+      reasonCode: 'control_blocked_cleanly',
+    })
+    assert.equal(ledger.yieldDecision(), 'blocked_fixed_point', 'an attempted row never re-retires')
+  })
+
+  test('a real parameterless enforced control replaces the retirement and is then sticky', () => {
+    const ledger = retired()
+    const row = ledger.recordProveAttempt(bare, {
+      confirmed: false,
+      reasonCode: 'control_blocked_cleanly',
+    })
+    assert.equal(row?.outcome, 'enforced_control')
+    assert.equal(row?.attempts, 1)
+    assert.equal(ledger.yieldDecision(), 'coverage_converged')
+    assert.equal(
+      ledger.settle(row!.key, 'blocked_missing_prereq', 'no_attacker_tenant', null).outcome,
+      'enforced_control',
+    )
+  })
+})
+
 describe('--resume-run snapshot falsifier', () => {
   const shape = paramShapeHash([{ name: 'id', location: 'path' }])
 

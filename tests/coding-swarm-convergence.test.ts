@@ -279,7 +279,7 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine, Universal R
     const childCalls = calls.filter(c => c.id !== ROOT)
     assert.deepEqual([...new Set(childCalls.map(c => c.id))].sort(), ['w1', 'w2'])
     const rootSystem = calls.find(c => c.id === ROOT)!.messages[0]!
-    assert.equal(new Set(childCalls.map(c => sha256(c.messages.slice(0, 1)))).size, 1)
+    assert.equal(new Set(childCalls.map(c => sha256(c.messages.slice(0, 2)))).size, 1)
     assert.notEqual(sha256(rootSystem), sha256(childCalls[0]!.messages[0]))
     for (const id of ['w1', 'w2']) {
       const session = childCalls.filter(c => c.id === id)

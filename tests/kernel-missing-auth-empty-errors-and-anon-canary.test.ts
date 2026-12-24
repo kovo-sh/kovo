@@ -230,6 +230,8 @@ describe('C70-SIGNOFF c: authenticated readback of the anonymous canary (rule 4)
     rejected(run(span(450, 520)), 'no_persisted_resource')
   })
 
+  // c60-967d3f645a / c60-62375a63a5: a broker-cut baseline is `unread`, so it may hold an unseen minted credential and
+  // the probe-anonymity veto rejects before the absence check (still never confirms).
   test('a capture-truncated (unsealed) baseline proves no absence and rejects', () => {
     rejected(
       verdict([
@@ -239,7 +241,7 @@ describe('C70-SIGNOFF c: authenticated readback of the anonymous canary (rule 4)
         probe(),
         read('ex-after', AFTER),
       ]),
-      'no_persisted_resource',
+      'probe_not_anonymous',
     )
   })
 })

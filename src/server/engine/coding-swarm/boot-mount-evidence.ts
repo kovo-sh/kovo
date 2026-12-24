@@ -20,7 +20,8 @@ export interface BootMountEvidenceInput {
 }
 
 /**
- * `live_shape` evidence: the floor's `2xx` op paths, the vault's wire templates, and the vault-attested concrete `2xx`
+ * `live_shape` evidence: the floor's `2xx` op paths, the vault's `captured` templates (a declared or placeholder row is
+ * no wire fact: a mount-less spec would outvote the real mount), and the vault-attested concrete `2xx`
  * GETs on the target's origin (`pathAndQuery`); plus the target URL's own pathname (`target_path`) when it is not `/`,
  * and the recorded health pathname (`health_path`) when it is not `/`.
  */
@@ -28,7 +29,7 @@ export function bootMountEvidenceOf(i: BootMountEvidenceInput): MountPrefixEvide
   const target = new URL(i.target)
   const live = [
     ...opPathsOf(i.ok2xxOps),
-    ...i.vault.listTemplates().map(t => t.pathTemplate),
+    ...i.vault.listTemplates().flatMap(t => (t.provenance === 'captured' ? [t.pathTemplate] : [])),
     ...i.vault
       .listConcreteGets()
       .filter(g => g.origin === target.origin)

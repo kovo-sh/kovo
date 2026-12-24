@@ -15,7 +15,7 @@ import type { RouteLedgerDelta, RouteSighting, SwarmRouteLedger } from './swarm-
 import type { RouteLedgerRepeat } from './swarm-route-ledger-types.ts'
 
 const sightingOf = (s: RouteSighting): string =>
-  `${s.persona} ${s.status} ${s.workerId}:${s.roundId}`
+  `${s.persona} ${s.status}${s.locationTemplate === null ? '' : ` -> ${s.locationTemplate}`} ${s.workerId}:${s.roundId}`
 
 /** `PATCH /api/items/:id: multi-persona 2xx write (admin 200 w1:r1, member 200 w1:r2); ...` (`null`: no fact). */
 export function renderRouteLedgerDiff(delta: RouteLedgerDelta): string | null {

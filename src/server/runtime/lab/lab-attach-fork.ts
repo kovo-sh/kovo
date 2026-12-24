@@ -50,6 +50,7 @@ import { originBootFactsOf } from '../../boundary/transport/origin-recovery-prob
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
+  attachForkResourceLimits,
   attachPrimaryData,
   buildAttachForkRunArgs,
   cloneAttachForkVolume,
@@ -88,6 +89,7 @@ import {
 import type { ForkSentinelWriteDir } from './lab-fork-shared-mounts.ts'
 import { relayImageOf, startForkIngressRelay } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
+import { LabForkRssLedger, measureForkSetRss } from './lab-fork-memory.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
 import type { LabForkLaunchOutcome } from './lab-fork-run-state.ts'
 import {
@@ -273,6 +275,8 @@ export class LabAttachForkRouter {
   readonly #deps: LabAttachForkDeps
   /** Run lifetime, single-flight start, standby and teardown order (`lab-fork-run-state.ts`). */
   readonly #state: LabForkRunState<AttachReady, OriginKey>
+  /** Measured fork-set memory per run: sizes the standby depth (`lab-fork-memory.ts`). */
+  readonly #rss = new LabForkRssLedger()
   /** Each live run's attached origin (one per run); dropped with the run. */
   readonly #origins = new Map<string, string>()
   /** Each run's host-attested external bridge sidecar ids (`KOVO_LAB_SENSORS_FILE`); dropped with the run. */
@@ -285,6 +289,7 @@ export class LabAttachForkRouter {
       now: () => performance.now(),
       start: (runId, signal, meter) => this.#startRun(runId, signal, meter),
       originOf: runId => this.#origins.get(runId),
+      primaryIdOf: () => undefined, // Kovo launched no primary of an attached stack
       s0: deps.s0,
       exec: deps.exec,
       survey: (runId, started, exec, signal) => this.#survey(runId, started, exec, signal),
@@ -292,6 +297,8 @@ export class LabAttachForkRouter {
         const origin = this.#origins.get(runId)
         return origin === undefined ? undefined : { id: origin }
       },
+      forkMemoryBytes: (runId, { pg }) =>
+        this.#rss.forkMemoryBytes(runId, attachForkResourceLimits(deps.env).memoryLimit, pg),
       launch: (runId, started, _key, signal) => this.#forkIn(runId, started, signal),
       dropStarted: (runId, started) => this.#dropStarted(runId, started),
     })
@@ -348,6 +355,7 @@ export class LabAttachForkRouter {
   async #dropStarted(runId: string, started: AttachReady | null): Promise<void> {
     const failures: unknown[] = []
     await this.#deps.universe.disposeRun(runId).catch((e: unknown) => void failures.push(e))
+    await this.#rss.drop(runId)
     if (started !== null)
       await dropClonedForkServers(this.#io, runId, started.pg).catch((e: unknown) =>
         failures.push(e),
@@ -684,6 +692,7 @@ export class LabAttachForkRouter {
         staged,
         volume,
         ownMounts,
+        addedMounts: sentinelDir?.added ?? [],
         forkNetwork: { kind: 'isolated', name: isolation.network },
         owner: supervisor.ownerExtraLabels(),
         env: this.#deps.env,
@@ -719,6 +728,8 @@ export class LabAttachForkRouter {
       const { healthPath } = started
       const health = { origin, healthPath, timeoutMs: this.#deps.healthTimeoutMs, containerName }
       await waitForForkHealthOrExit(this.#docker, health, signal)
+      const set = [containerName, published, ...isolation.clones.map(c => c.container)]
+      this.#rss.sample(runId, () => measureForkSetRss(this.#docker, set, signal))
       const fork: LabForkUniverse = {
         forkId,
         backend: db.kind === 'pool' ? db.handle.backend : 'cloned_server',

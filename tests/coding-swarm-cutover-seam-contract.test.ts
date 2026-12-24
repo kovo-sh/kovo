@@ -169,7 +169,9 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
       }),
     },
     vault: {
-      listTemplates: () => [{ method: 'GET', pathTemplate: '/api/items/:id', opId: 'getItem' }],
+      listTemplates: () => [
+        { method: 'GET', pathTemplate: '/api/items/:id', opId: 'getItem', provenance: 'captured' },
+      ],
       listConcreteGets: () => [],
       roleDenialCount: () => 0,
     },
@@ -234,7 +236,7 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
     )
 
     const root = seen.find(s => s.id === ROOT_ID)!
-    const opening = text(root.req, 1)
+    const opening = `${text(root.req, 1)}\n\n${text(root.req, 2)}`
     assert.ok(!opening.includes(REPO_TREE.split('\n')[0]!), 'the repo-tree.md digest stays on disk')
     assert.match(opening, /Source topology on disk \(rg \/ sed it\): repo-tree\.md \(/)
     assert.doesNotMatch(opening, /not inlined|Live wire scout/)
@@ -268,7 +270,8 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
 
   it('black-box: the shared wire-index plane is cited too (BB + WB parity), no repo topology', async () => {
     const { counters, seen } = await liveRun(false)
-    const opening = text(seen.find(s => s.id === ROOT_ID)!.req, 1)
+    const { req } = seen.find(s => s.id === ROOT_ID)!
+    const opening = `${text(req, 1)}\n\n${text(req, 2)}`
     assert.match(opening, /Run-shared wire index: \S+wire-index\.jsonl \(/)
     assert.equal(opening.includes('Repository topology'), false)
     assert.equal(counters.get('coding_swarm.opening.repo_topology_bytes'), undefined)

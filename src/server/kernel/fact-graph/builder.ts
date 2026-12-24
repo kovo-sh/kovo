@@ -55,7 +55,7 @@ import { hostOrderOf } from '../support/host-window.ts'
 import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
 import { sseVetoLinkScan } from '../wire-event-leaves.ts'
 import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
-import { AUTH_DENIAL_CODE_KINDS } from '../../core/http/auth-denial-codes.ts'
+import { errorObjMatchesTypedCode } from './typed-error-code.ts'
 import {
   codecRequestBody,
   foldStatus,
@@ -80,6 +80,8 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import { armIdentityOfRecord } from '../support/arm-identity-relation.ts'
 
+export { errorObjMatchesTypedCode }
+
 /** 2B-Pre-4k4 (C60): raw stamp custody; any stamp `hostOrderOf` refuses (one-sided, non-integer, `sent >= done`). */
 function hostOrderStampOf(sent: unknown, done: unknown): HostOrderStamp {
   if (hostOrderOf(sent, done) !== null) return 'stamped'
@@ -103,11 +105,6 @@ const JOB_STUB_STATUSES: ReadonlySet<string> = new Set(
 )
 const MASKED_VAL_RE =
   /^(?:[*•xX#]{3,}|\[?(?:redacted|masked|hidden|censored)\]?|<redacted>|\*{2,}[^*]{0,4}|[^*]{0,4}\*{3,})$/i
-const TYPED_NOT_FOUND_CODES: ReadonlySet<string> = new Set(
-  'NOT_FOUND RESOURCE_NOT_FOUND NOTFOUND'.split(' '),
-)
-const TYPED_DENIAL_NUMS: ReadonlySet<number> = new Set([401, 403, -32001, -32003])
-const TYPED_NOT_FOUND_NUMS: ReadonlySet<number> = new Set([404, 410, -32004])
 
 const normKey = (k: string): string => k.trim().toLowerCase().replace(/[_-]+/g, '')
 const normLower = (v: string | null | undefined): string | null =>
@@ -154,35 +151,6 @@ function parseJsonSafe(raw: string | null | undefined): unknown {
   } catch {
     return undefined
   }
-}
-/** Pure typed structured-error classifier (GraphQL / tRPC / JSON-RPC auth-denial and not-found codes). */
-export function errorObjMatchesTypedCode(
-  err: unknown,
-  want: 'denied' | 'not_found' | 'any' = 'any',
-): boolean {
-  if (!isObj(err)) return false
-  if (isObj(err.json)) return errorObjMatchesTypedCode(err.json, want)
-  const ext = isObj(err.extensions) ? err.extensions : undefined,
-    data = isObj(err.data) ? err.data : undefined,
-    extHttp = isObj(ext?.http) ? ext.http : undefined
-  const matchNum = (n: number): boolean =>
-    (want !== 'not_found' && TYPED_DENIAL_NUMS.has(n)) ||
-    (want !== 'denied' && TYPED_NOT_FOUND_NUMS.has(n))
-  const matchStr = (s: string): boolean =>
-    (want !== 'not_found' && Object.hasOwn(AUTH_DENIAL_CODE_KINDS, s)) ||
-    (want !== 'denied' && TYPED_NOT_FOUND_CODES.has(s))
-  const vals = [
-    ...[ext?.code, data?.code, err.code, err.type, data?.httpStatus],
-    ...[ext?.status, extHttp?.status, err.status, err.statusCode],
-  ]
-  return vals.some(raw => {
-    if (typeof raw === 'number' && Number.isFinite(raw)) return matchNum(raw)
-    if (typeof raw !== 'string') return false
-    const t = raw.trim()
-    return /^\d{3}$/.test(t)
-      ? matchNum(Number(t))
-      : matchStr(t.toUpperCase().replace(/[\s-]+/g, '_'))
-  })
 }
 /** Return non-errored GraphQL root fields or null; polarity splits probe credit (substantive) from controls/vetoes (truncated). */
 export function gqlPartialSurvivingData(

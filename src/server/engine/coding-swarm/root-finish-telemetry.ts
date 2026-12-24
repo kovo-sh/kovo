@@ -183,6 +183,8 @@ export interface RootFooterFacts {
   readonly unprobedRoutes: number
   /** The `unprobedRoutes` rows whose method is not `GET` / `HEAD` / `OPTIONS` (`unprobed_write_routes`). */
   readonly unprobedWriteRoutes: number
+  /** `RouteCoverageFacts.redirected_writes` rows (`redirected_writes`). */
+  readonly redirectedWrites: number
   /** `RouteCoverageFacts.notFoundOnlyRoutes` rows (`notfound_only_routes`). */
   readonly notFoundOnlyRoutes: number
   /** Distinct `no_write_sibling` + `observed_read_only_id_route` `routeStrataGaps` ops (`no_write_sibling`). */
@@ -210,6 +212,7 @@ const routeCoverageOpen = (f: RootFooterFacts): boolean =>
   f.unproved2xxOps +
     f.untestedStrataOps +
     f.unprobedRoutes +
+    f.redirectedWrites +
     f.notFoundOnlyRoutes +
     f.noWriteSiblingOps >
     0 || f.topThrash !== null
@@ -268,7 +271,7 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
 /**
  * The footer's segments in render order. Elided segments (`uncollected_reports`, `transport_error_unresolved`, `reject_split`, `status_403`,
  * `board_leads`, `unprobed_route_families`, `unproved_2xx_ops`, `untested_strata_ops`,
- * `unprobed_routes`, `unprobed_write_routes`, `notfound_only_routes`, `no_write_sibling`, `prove_thrash_max`) are lossless `0`s / `none` (`route_coverage` is elided with all of
+ * `unprobed_routes`, `unprobed_write_routes`, `redirected_writes`, `notfound_only_routes`, `no_write_sibling`, `prove_thrash_max`) are lossless `0`s / `none` (`route_coverage` is elided with all of
  * them, or before the first spill); `dirs_touched` is elided with no tracked directory (`0/0`, a black-box run).
  */
 function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
@@ -316,6 +319,7 @@ function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...counted('untested_strata_ops', f.untestedStrataOps),
     ...counted('unprobed_routes', f.unprobedRoutes),
     ...counted('unprobed_write_routes', f.unprobedWriteRoutes),
+    ...counted('redirected_writes', f.redirectedWrites),
     ...counted('notfound_only_routes', f.notFoundOnlyRoutes),
     ...counted('no_write_sibling', f.noWriteSiblingOps),
     ...(f.topThrash === null

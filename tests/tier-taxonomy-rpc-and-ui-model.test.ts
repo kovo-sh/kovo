@@ -23,10 +23,8 @@ import { createActionContext } from '../src/server/app/action-context.ts'
 import { countReviewedLeads, leadsRpc } from '../src/server/app/rpc/leads.ts'
 import type { VerificationLeadInput } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
-import {
-  selectUnprovedExploreLeads,
-  selectWireLeads,
-} from '../src/server/verify/leads/lead-admission.ts'
+import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
+import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   settleTier2Assessment,
   type JudgedAssessment,

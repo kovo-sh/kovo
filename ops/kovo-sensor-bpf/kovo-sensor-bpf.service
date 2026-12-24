@@ -3,7 +3,7 @@
 #   groupadd --system kovo-sensor && usermod -aG kovo-sensor <operator>
 # Target containers keep --cap-drop=ALL / no-new-privileges; only this unit holds CAP_BPF + CAP_PERFMON.
 [Unit]
-Description=Kovo read-only eBPF lab sensor (execve / openat / metadata connect observer)
+Description=Kovo read-only eBPF lab sensor (exec / inode file-open / metadata connect / sqlite prepare observer)
 ConditionPathExists=/sys/kernel/btf/vmlinux
 ConditionControlGroupController=v2
 

@@ -178,7 +178,7 @@ describe('P34: one warm explore fork per worker across read-only rounds', () => 
 describe('P34: an errored round, a worker stop and a close leak no fork', () => {
   for (const [name, script, timeoutMs] of [
     ['a thrown script', `await kovo.http('alice', '/notes'); throw new Error('boom')`, 4_000],
-    ['a round timeout', `await kovo.http('alice', '/hang')`, 200],
+    ['a round timeout', `await kovo.http('alice', '/notes'); await new Promise(() => {})`, 200],
     [
       'an FS sentinel',
       `kovo.mint('fsSentinel', { webRoot: '/srv/app' }); await kovo.http('alice', '/notes')`,

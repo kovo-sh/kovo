@@ -1,17 +1,13 @@
 /**
- * `header_contract` / `open_redirect` pure round reading (`layer: verify`, synchronous, zero sends): the script-page arms,
- * the KIS tap and the submit-navigation cue the custody builder (`projector/builders/header-contract.ts`) uses.
+ * `header_contract` / `open_redirect` pure round reading (`layer: verify`, synchronous, zero sends): the script-page arms
+ * and the submit-navigation cue the custody builder (`projector/builders/header-contract.ts`) uses.
  *
  * Script pages (Gap 2B Track 5A): a round whose `open_redirect` arms are plain Playwright script pages instead of
  * role-tagged `kovo.http` exchanges is paired by `pairScriptPageArms` (`prove-live-nav-arms.ts`: the canary-carrying
  * entry first, a canary-free same-path entry after it) and judged once, with its minted `live_submit_nav` witness.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import type {
-  HeaderContractInput,
-  HeaderContractVerdict,
-  OpenRedirectInput,
-} from '../../kernel/oracles/header-contract.ts'
+import type { OpenRedirectInput } from '../../kernel/oracles/header-contract.ts'
 import type { WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
 import { rendersAsBrowserDocument } from './prove-explore-redirect-canary.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -19,20 +15,6 @@ import { pairScriptPageArms, type ScriptArmGap } from './prove-live-nav-arms.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { roundWireAuthCustodyOf } from './support/seal-round-exchange.ts'
-
-/**
- * Kernel-Input Snapshot tap of every `header_contract` kernel evaluation (confirmed AND rejected): the exact evaluated
- * input + verdict into the run's KIS port; an unavailable port is counted, the same way the tenancy tap counts it.
- */
-export function tapHeaderContract(
-  core: ProveHostCore,
-  input: HeaderContractInput,
-  verdict: HeaderContractVerdict,
-): void {
-  const snapshots = core.kernelSnapshots
-  if (snapshots.kind === 'bound') snapshots.onHeaderContractEvaluated(input, verdict)
-  else core.onCounter?.(`coding_prove.kis_unavailable.${snapshots.reason}`)
-}
 
 /**
  * The round's script-page `open_redirect` arms: `sealed` (the exact kernel input), `unpaired` (no entered script page

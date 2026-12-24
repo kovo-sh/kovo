@@ -6,7 +6,8 @@
  *     on-disk topology pointers + the code-graph summary; checkpoint resets re-deliver it verbatim), the resolved
  *     sub-worker topology (`max_children`, `spawn_worker` stays offered even at 0), the shared plane pointers and the
  *     run-shared wire index. The Root owns the full loop (read, explore, prove) and spawns only on its own judgment:
- *     no lens, lane or class cue and no Turn-0 fan-out imperative. On a `--focus-report` run 2 factual lines name the
+ *     no lens, lane or class cue and no Turn-0 fan-out imperative, only the timing fact that initial spawns made before
+ *     the first `kovo-run` overlap the host's fork prewarm. On a `--focus-report` run 2 factual lines name the
  *     staged report doc; on a dev-only
  *     `--focus-endpoint` run 1 line naming the operator endpoints to explore and verify first.
  *   - `renderRootWorkerBrief()` — the FULL, untruncated brief a Root-spawned sub-worker reads before its first turn
@@ -105,6 +106,9 @@ export function renderRootBrief(f: RootBriefFacts): string {
     `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children - active_children; ` +
       'the host facts of every turn carry the live max_children, re-sized from the realized $ per agent-second against ' +
       'the remaining budget and window; spawn_worker is refused with raw host facts when no slot is free).',
+    'Worker startup overlap: when you delegate, spawn your initial workers on Turn 0, ahead of or in the same turn ' +
+      'as your first kovo-run. Workers then start while any kovo.fork() universe the host prewarms is still ' +
+      'booting, instead of waiting behind your own probing.',
     planePointersLine(f.targetMode),
     `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
       'any time).',

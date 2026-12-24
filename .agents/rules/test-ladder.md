@@ -25,7 +25,7 @@ A live run is never the first test. Climb in order — never jump up a rung to t
 3. **Rung 3 (`~2m`, 1 engine × 1 target):** verify target ground truth (air-gapped foundry manifest), then prove `>= 1` finding at `0` FP / `0` twin FP on the `default` arm (`kovo-bench run --suite mechanism-kit --target <app> --mode agentic --profile-filter OpenRouter`, keeping `kovo.sqlite`), or run a single-target warm-farm E2E (`$15–$25` / app, re-recording cassettes with live multi-provider failover and stall circuit breaker).
    - **2-minute fast recall loop** (before any longer run):
      1. Freeze each uncovered real-app failure class into a gauntlet case (`node scripts/flash-gauntlet.mts --freeze-from <summary.json>`).
-     2. Run single cases in parallel (`node scripts/flash-gauntlet.mts --mode live --cases <id> --json`, ~2 min and ~$0.05 each), inspect each miss, and fix the earliest broken hop with a Rung 1 activation-counter test.
+     2. Run single cases in parallel (`node scripts/flash-gauntlet.mts --mode live --cases <id> --inspect-misses --json`, ~2 min and ~$0.05 each), inspect each miss, and fix the earliest broken hop with a Rung 1 activation-counter test.
      3. Fix any feature whose activation counter reads 0 on sight.
      4. Promote only after the single cases flip green at `0%` FP: first the 15-minute `--preset nasty` run, then a 30-minute warm-farm pulse.
 4. **Rung 4 (multi-engine / multi-app bake-off & clean-room KVM):** only after Rungs 1–3 are green. Reserve clean-room KVM (`~/foundry/scripts/oss-dogfood-vm.sh --local-images --parallel-vms`, async on pool) for milestone and release certification — never re-run a gauntlet or VM to debug a fix.

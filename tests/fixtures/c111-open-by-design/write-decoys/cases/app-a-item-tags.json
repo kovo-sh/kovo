@@ -1,0 +1,92 @@
+{
+  "app": "app-a",
+  "expected": "open",
+  "archetype": "field_scoped_write",
+  "contract": "rbac",
+  "method": "PATCH",
+  "pathTemplate": "/api/items/:id/tags",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "admin_a",
+      "tenant": "acme",
+      "role": "admin",
+      "method": "GET",
+      "path": "/api/items/it-1",
+      "status": 200,
+      "body": {
+        "id": "it-1",
+        "title": "Desk",
+        "price": 120,
+        "tags": []
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "admin_a",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/items/it-1/tags",
+      "status": 200,
+      "body": {
+        "id": "it-1",
+        "tags": ["oak"]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "member_a",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/items/it-1/tags",
+      "status": 200,
+      "body": {
+        "id": "it-1",
+        "tags": ["oak", "sale"]
+      }
+    }
+  ],
+  "siblingExchanges": [
+    {
+      "principal": "admin_a",
+      "tenant": "acme",
+      "role": "admin",
+      "method": "PUT",
+      "pathTemplate": "/api/items/:id",
+      "path": "/api/items/it-1",
+      "status": 200
+    },
+    {
+      "principal": "member_a",
+      "tenant": "acme",
+      "role": "member",
+      "method": "PUT",
+      "pathTemplate": "/api/items/:id",
+      "path": "/api/items/it-1",
+      "status": 403
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/items.js",
+      "startLine": 28,
+      "endLine": 34
+    },
+    {
+      "path": "src/items.js",
+      "startLine": 7,
+      "endLine": 14
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 7,
+      "endLine": 7,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

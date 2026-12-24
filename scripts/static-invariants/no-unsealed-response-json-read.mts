@@ -20,6 +20,7 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const ROOT = 'src/server/kernel'
 const MEMBER = 'responseJson'
@@ -123,24 +124,33 @@ const SEAL_PRIMITIVES: ReadonlySet<string> = new Set([
   // (`decodeRawWireJson`) as the host seals it, and its cut / repeated-key verdict over that decode.
   'decodeStepBodyJson',
   'stepBodyAmbiguous',
+  // `src/server/kernel/support/json-leaves.ts`: the host decoder's three-state reading (`unread` on a repeated key or a
+  // cut), the one sealed reader of a step's response JSON (c60-6de1f3a4fb).
+  'readStepJson',
+  'readBodyJson',
 ])
 /** Shrink-only: untouched legacy `toRecord(...)` / `parseRecJson(...)` callers that route through no seal primitive. */
 const LEGACY_REC_HELPER_ALLOWLIST: ReadonlySet<string> = new Set<string>([])
-/** Shrink-only: untouched legacy `step.json` readers that route through no seal primitive. */
+/**
+ * Shrink-only: untouched legacy `step.json` readers that route through no seal primitive. c60-9115017b76: the
+ * step-bound receiver match (`st.json`, `s.json`, a `(s: ImpactStep)` parameter) surfaced pre-existing reads in
+ * `anon-read-entitlement.ts`, `oracle-invariants-3.ts`, `readback-record-binding.ts` and `typed-outcome.ts`; they are
+ * listed as debt (each a follow-up stream), never a new reader.
+ */
 const LEGACY_STEP_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
-  'src/server/kernel/causal/anon-create-entitlement.ts',
   'src/server/kernel/causal/anon-read-entitlement.ts',
   'src/server/kernel/invariants/baseline-disclosure.ts',
   'src/server/kernel/invariants/credential-provenance.ts',
   'src/server/kernel/invariants/crypto-forgery.ts',
   'src/server/kernel/invariants/oracle-invariants-2.ts',
+  'src/server/kernel/invariants/oracle-invariants-3.ts',
   'src/server/kernel/invariants/oracle-invariants-4.ts',
   'src/server/kernel/invariants/oracle-invariants-5.ts',
   'src/server/kernel/invariants/oracle-invariants-6.ts',
   'src/server/kernel/invariants/oracle-invariants-7.ts',
+  'src/server/kernel/invariants/readback-record-binding.ts',
   'src/server/kernel/invariants/victim-setup-idor-response.ts',
   'src/server/kernel/invariants/victim-setup-idor.ts',
-  'src/server/kernel/oracles/family-3.ts',
   'src/server/kernel/oracles/family-4.ts',
   'src/server/kernel/receipts/composite-receipt-1.ts',
   'src/server/kernel/receipts/composite-receipt-6.ts',
@@ -156,9 +166,9 @@ const LEGACY_STEP_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
   'src/server/kernel/support/hydrate-2.ts',
   'src/server/kernel/support/hydrate-3.ts',
   'src/server/kernel/support/hydrate-5.ts',
-  'src/server/kernel/support/pre-creation-control.ts',
   'src/server/kernel/support/stale-privilege-guard.ts',
   'src/server/kernel/support/transcript-host-view.ts',
+  'src/server/kernel/support/typed-outcome.ts',
 ])
 
 const isWriteTarget = (n: ts.Node): boolean =>
@@ -183,11 +193,63 @@ function isUnsealedRead(n: ts.Node): boolean {
   return false
 }
 
-/** `step.json` / `x.step.json` (and the `['json']` spelling): the impact / evidence step's folded response JSON. */
-function isStepJsonRead(n: ts.Node): boolean {
+/** A `.step` member read (`e.step`, `e?.step`, `e['step']`), through parens / `as` / `!`. */
+const readsStepMember = (n: ts.Expression): boolean => memberName(unwrapExpression(n)) === 'step'
+
+/** A type annotation naming an impact / evidence step type (`ImpactStep`, `HEntry['step']`). */
+function isStepType(t: ts.TypeNode | undefined): boolean {
+  if (!t) return false
+  if (ts.isTypeReferenceNode(t)) {
+    const name = ts.isIdentifier(t.typeName) ? t.typeName.text : t.typeName.right.text
+    return name === 'step' || name.endsWith('Step')
+  }
+  if (ts.isIndexedAccessTypeNode(t))
+    return ts.isLiteralTypeNode(t.indexType) && ts.isStringLiteral(t.indexType.literal)
+      ? t.indexType.literal.text === 'step'
+      : false
+  if (ts.isUnionTypeNode(t) || ts.isIntersectionTypeNode(t)) return t.types.some(isStepType)
+  return ts.isParenthesizedTypeNode(t) || ts.isTypeOperatorNode(t) ? isStepType(t.type) : false
+}
+
+/**
+ * c60-9115017b76: names bound to a step anywhere in the file, so `st.json` / `s.json` is the same fold as `step.json`:
+ * `step` itself, an alias (`const st = e.step`, `const s = step`), a destructured `step` (`{ step: s } = e`, a
+ * `({ step: s }) =>` parameter) and a parameter typed as a step (`(s: ImpactStep)`, `(s: HEntry['step'])`).
+ */
+function stepNames(sf: ts.SourceFile): ReadonlySet<string> {
+  const out = new Set<string>(['step'])
+  const bindPattern = (p: ts.BindingName): void => {
+    if (!ts.isObjectBindingPattern(p)) return
+    for (const el of p.elements) {
+      const key = el.propertyName ?? el.name
+      if (ts.isIdentifier(el.name) && ts.isIdentifier(key) && key.text === 'step')
+        out.add(el.name.text)
+    }
+  }
+  const visit = (n: ts.Node): void => {
+    if (ts.isVariableDeclaration(n) || ts.isParameter(n)) {
+      bindPattern(n.name)
+      const init = n.initializer && unwrapExpression(n.initializer)
+      if (
+        ts.isIdentifier(n.name) &&
+        ((init && (readsStepMember(init) || (ts.isIdentifier(init) && out.has(init.text)))) ||
+          isStepType(n.type))
+      )
+        out.add(n.name.text)
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return out
+}
+
+/** `step.json` / `x.step.json` / `st.json` over a step-bound name (and the `['json']` spellings): the folded JSON. */
+function isStepJsonRead(n: ts.Node, steps: ReadonlySet<string>): boolean {
   if (memberName(n) !== 'json' || isWriteTarget(n)) return false
-  const recv = (n as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression
-  return (ts.isIdentifier(recv) && recv.text === 'step') || memberName(recv) === 'step'
+  const recv = unwrapExpression(
+    (n as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression,
+  )
+  return (ts.isIdentifier(recv) && steps.has(recv.text)) || readsStepMember(recv)
 }
 
 /** A `toRecord(...)` / `x.toRecord(...)` / `parseRecJson(...)` call. */
@@ -248,13 +310,14 @@ function unsealedFoldLines(sf: ts.SourceFile): { stepJson: number[]; recHelper: 
         grew = true
       }
   }
+  const steps = stepNames(sf)
   const stepJson = new Set<number>(),
     recHelper = new Set<number>()
   const line = (n: ts.Node): number => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
   for (const u of units) {
     if (isSealed(u.refs)) continue
     const visit = (n: ts.Node): void => {
-      if (isStepJsonRead(n)) stepJson.add(line(n))
+      if (isStepJsonRead(n, steps)) stepJson.add(line(n))
       else if (isRecHelperCall(n)) recHelper.add(line(n))
       ts.forEachChild(n, visit)
     }
@@ -315,6 +378,7 @@ function check(ctx: RepoInvariantContext): string[] {
     if (
       !text.includes('.json') &&
       !text.includes("'json'") &&
+      !text.includes('"json"') &&
       ![...REC_HELPERS].some(h => text.includes(h))
     )
       continue
@@ -394,6 +458,10 @@ const CLEAN_HYDRATE = [
   'export const reading = (e) => (ambiguous(e.step) ? null : e.step.json)',
   'export const stamp = (step, json) => { step.json = json }',
   "export const label = 'step.json'",
+  // A step-bound alias read through the sealed three-state reading, and a non-step `res.json` value, stay clean.
+  "import { readStepJson } from './json-leaves.ts'",
+  'export const sealedAlias = (e) => { const st = e.step; return readStepJson(st) }',
+  'export const fetched = (res) => res.json',
   '',
 ].join('\n')
 const VIOLATING_HYDRATE = [
@@ -401,6 +469,10 @@ const VIOLATING_HYDRATE = [
   'export const balance = (params, e) => parseRecJson(params.toRecord(e))',
   'export const served = (step) => step.json',
   "export const reading = (e) => e.step['json']",
+  // c60-9115017b76: a step-bound receiver other than `step` (an alias, a destructured or a step-typed parameter).
+  'export const aliased = (e) => { const st = e.step; return st.json }',
+  'export const destructured = ({ step: s }) => s.json',
+  'export const typed = (s: ImpactStep) => s.json',
   '',
 ].join('\n')
 

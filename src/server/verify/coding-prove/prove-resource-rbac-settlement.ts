@@ -96,6 +96,8 @@ export type ResourceRbacSettlement =
 
 /** Classified lattice code for a resource slot the round does not carry (a premise gap, never a refutation). */
 const PREMISE_GAP = 'missing_role_restriction_premise'
+/** The target refused the probe: an observed denial, never a premise gap. */
+const PROBE_DENIED = 'probe_not_ok_or_empty_data'
 /** The host slots `selectSlots` can miss; the premise-bearing ones settle as a typed role-premise gap. */
 type ResourceSlotGap =
   | 'resource_custody_unbound'
@@ -497,6 +499,11 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
     return slots === 'resource_custody_unbound' || slots === 'readback_unbound'
       ? premiseGap(slots)
       : reject(slots, slots)
+  // The kernel credits only a 2xx probe: a refused one settles as the denial it is, whatever premise the round carries.
+  // A non-2xx write whose marker the readback serves (a form `303`) took effect: never a denial.
+  const landed =
+    slots.durable.kind === 'write_marker' && responseShows(i.afterRead!, slots.durable.marker)
+  if (!isHttp2xx(probe.status) && !landed) return reject('probe_not_2xx', PROBE_DENIED)
   const premise = selectPremise(i, sup, slots, r2)
   if (!premise) return premiseGap('premise_unbound')
   i.onCounter(`${RESOURCE_RBAC_PREMISE_BOUND}.${premise.kind}`)

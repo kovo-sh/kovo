@@ -1,17 +1,15 @@
 /**
- * P6D: the host `kovo-sensor-bpf` collector over a REAL local AF_UNIX mock daemon speaking the JSON-lines wire.
+ * P6D: the host `kovo-sensor-bpf` collector over a REAL local AF_UNIX loopback daemon speaking the JSON-lines wire.
  * Pins cgroup-v2 isolation (foreign-cgroup frames are dropped), digest-only storage (no raw secret bytes in the
  * journal), one strictly monotonic `hostOrder` shared with the webhook sensor, fail-closed gaps (lost / malformed /
  * disconnect make the envelope `truncated`), and the clean `bpf_daemon_absent` / `cgroup_unmapped` outcomes.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
-import type { Socket } from 'node:net'
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { MockHttpSink } from '../src/server/runtime/lab/ext-mock-http.ts'
 import { resolveLabContainerCgroup } from '../src/server/runtime/lab/lab-cgroup-resolver.ts'
 import {
@@ -22,9 +20,11 @@ import {
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import {
+  LAB_PHYSICAL_SENSOR_KINDS,
   LabPhysicalSensorJournal,
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
+import { loopbackSensorDaemon, sensorFrame } from './helpers/kovo-sensor-bpf-loopback.ts'
 
 const BUDGET = 64 * 1024
 const b64 = (text: string): string => Buffer.from(text).toString('base64')
@@ -47,32 +47,9 @@ function scratch(t: TestContext): string {
   return dir
 }
 
-interface MockDaemon {
-  readonly socketPath: string
-  /** Resolves with the subscribed client once its `subscribe` frame arrived (acked unless `ack` overrides). */
-  readonly client: Promise<{ socket: Socket; subscribe: { cgroupIds: string[] } }>
-}
-
-async function mockDaemon(t: TestContext, ack?: (want: string[]) => string[]): Promise<MockDaemon> {
-  const socketPath = join(scratch(t), 'sensor.sock')
-  let deliver: (value: Awaited<MockDaemon['client']>) => void = () => undefined
-  const client = new Promise<Awaited<MockDaemon['client']>>(resolve => (deliver = resolve))
-  const onConnection = (socket: Socket): void => {
-    let buf = ''
-    socket.on('data', chunk => {
-      buf += chunk.toString('utf8')
-      const nl = buf.indexOf('\n')
-      if (nl < 0) return
-      const subscribe = JSON.parse(buf.slice(0, nl)) as { op: string; cgroupIds: string[] }
-      assert.equal(subscribe.op, 'subscribe')
-      const cgroupIds = ack?.(subscribe.cgroupIds) ?? subscribe.cgroupIds
-      socket.write(`${JSON.stringify({ v: 1, type: 'subscribed', cgroupIds })}\n`)
-      deliver({ socket, subscribe })
-    })
-  }
-  await listenDisposableStream({ defer: fn => t.after(fn) }, onConnection, { socketPath })
-  return { socketPath, client }
-}
+/** The loopback daemon; `ack` rewrites the ids of its first `watch_add` ack. */
+const mockDaemon = (t: TestContext, ack?: (want: string[]) => string[]) =>
+  loopbackSensorDaemon(t, ack === undefined ? {} : { firstAck: ack })
 
 async function until(cond: () => boolean): Promise<void> {
   while (!cond()) await new Promise(resolve => setTimeout(resolve, 2))
@@ -83,7 +60,7 @@ function attached(a: LabEbpfAttachment): LabEbpfSensorCollector {
   return (a as Extract<LabEbpfAttachment, { kind: 'attached' }>).collector
 }
 
-const frame = (value: Record<string, unknown>): string => `${JSON.stringify({ v: 1, ...value })}\n`
+const frame = sensorFrame
 
 test('the cgroup resolver maps a live pid through /proc + cgroupfs and refuses a stopped container', async () => {
   const resolved = await resolveLabContainerCgroup(docker, 'app-a', AbortSignal.timeout(60_000))
@@ -99,6 +76,11 @@ test('foreign cgroups are dropped, only digests are stored, and hostOrder interl
   const secretDigest = journal.watchSecret(secret)
   const sink = MockHttpSink.create(BUDGET, () => now, journal)
   const daemon = await mockDaemon(t)
+  const sentinelRoot = scratch(t)
+  const sentinelPath = join(sentinelRoot, 'read')
+  writeFileSync(sentinelPath, `${secret}\n`, { mode: 0o444 })
+  const sentinel = statSync(sentinelPath, { bigint: true })
+  const appFile = statSync(process.execPath, { bigint: true })
   const signal = AbortSignal.timeout(60_000)
   const resolved = await resolveLabContainerCgroup(docker, 'app-a', signal)
   assert.equal(resolved.kind, 'resolved')
@@ -116,12 +98,13 @@ test('foreign cgroups are dropped, only digests are stored, and hostOrder interl
       containers: ['app-a'],
       docker,
       socketPath: daemon.socketPath,
+      fsSentinelRoots: [sentinelRoot],
       frameBudgetBytes: BUDGET,
       signal,
     }),
   )
   t.after(() => collector.close())
-  const { socket, subscribe } = await daemon.client
+  const { socket, watchAdd: subscribe } = await daemon.client
   assert.deepEqual(subscribe.cgroupIds, [own])
 
   const canaryBin = `/tmp/${secret}`
@@ -145,7 +128,7 @@ test('foreign cgroups are dropped, only digests are stored, and hostOrder interl
         ret: -2,
         truncated: false,
       }),
-      // Unwatched exec and a failed open of the canary: dropped, not gaps.
+      // An unwatched exec, an open of a non-sentinel inode, and an O_PATH handle on the sentinel: dropped, not gaps.
       frame({
         type: 'execve',
         cgroupId: own,
@@ -155,20 +138,26 @@ test('foreign cgroups are dropped, only digests are stored, and hostOrder interl
         truncated: false,
       }),
       frame({
-        type: 'openat',
+        type: 'file_open',
         cgroupId: own,
-        path: b64(`/srv/${secret}`),
+        dev: appFile.dev.toString(),
+        ino: appFile.ino.toString(),
         flags: 0,
-        ret: -2,
-        truncated: false,
       }),
       frame({
-        type: 'openat',
+        type: 'file_open',
         cgroupId: own,
-        path: b64(`/srv/${secret}`),
+        dev: sentinel.dev.toString(),
+        ino: sentinel.ino.toString(),
+        flags: 0o10000000,
+      }),
+      // The kernel-resolved open of the host-minted sentinel inode (whatever path string the app used).
+      frame({
+        type: 'file_open',
+        cgroupId: own,
+        dev: sentinel.dev.toString(),
+        ino: sentinel.ino.toString(),
         flags: 0,
-        ret: 7,
-        truncated: false,
       }),
       frame({ type: 'connect4', cgroupId: own, proto: 'tcp', daddr: '10.0.0.5', dport: 80 }),
       frame({ type: 'connect4', cgroupId: own, proto: 'tcp', daddr: '169.254.169.254', dport: 80 }),
@@ -187,13 +176,18 @@ test('foreign cgroups are dropped, only digests are stored, and hostOrder interl
     recorded: 3,
     foreignCgroupDropped: 1,
     unwatchedDropped: 1,
-    failedOpenDropped: 1,
+    unwatchedInodeDropped: 1,
+    pathOnlyOpenDropped: 1,
     nonMetadataDropped: 1,
     malformedFrames: 0,
     gapObservations: 0,
+    sqlitePrepareObserved: 0,
   })
-  const envelope = journal.envelope()
-  assert.equal(envelope.status, 'complete')
+  const envelopes = LAB_PHYSICAL_SENSOR_KINDS.map(kind => journal.envelopeFor(kind))
+  assert.ok(envelopes.every(e => e.status === 'complete'))
+  const envelope = {
+    records: envelopes.flatMap(e => e.records).sort((a, b) => a.hostOrder - b.hostOrder),
+  }
   assert.deepEqual(
     envelope.records.map(r => r.kind),
     ['webhook_delivery', 'host_exec_observer', 'vfs_access', 'net_sinkhole', 'webhook_delivery'],
@@ -212,7 +206,7 @@ test('foreign cgroups are dropped, only digests are stored, and hostOrder interl
   assert.deepEqual(exec.watchedSecretDigests, [secretDigest])
   assert.deepEqual(exec.peer, { kind: 'host_observer' })
   assert.ok(open?.kind === 'vfs_access')
-  const pathDigest = createHash('sha256').update(`/srv/${secret}`).digest('hex')
+  const pathDigest = createHash('sha256').update(sentinelPath).digest('hex')
   assert.deepEqual(open.entry, {
     kind: 'open_read',
     path: `sha256:${pathDigest}`,
@@ -225,14 +219,16 @@ test('foreign cgroups are dropped, only digests are stored, and hostOrder interl
   )
   assert.equal(journal.silenceControl('host_exec_observer', secretDigest).kind, 'observed')
 
-  const sealed = JSON.stringify(journal.seal('k'.repeat(32)))
+  const sealed = JSON.stringify(
+    LAB_PHYSICAL_SENSOR_KINDS.map(kind => journal.seal(kind, 'k'.repeat(32))),
+  )
   assert.equal(sealed.includes(secret), false, 'raw secret bytes never enter the journal')
   assert.equal(sealed.includes(b64(canaryBin)), false)
 })
 
 test('a lost frame, a malformed frame, or a dropped stream truncates the envelope (never silent)', async t => {
   for (const poison of [
-    frame({ type: 'lost', count: 3 }),
+    'lost',
     'not json\n',
     frame({
       type: 'execve',
@@ -253,16 +249,19 @@ test('a lost frame, a malformed frame, or a dropped stream truncates the envelop
         containers: ['app-a'],
         docker,
         socketPath: daemon.socketPath,
+        fsSentinelRoots: [],
         frameBudgetBytes: BUDGET,
         signal: AbortSignal.timeout(60_000),
       }),
     )
     t.after(() => collector.close())
     assert.equal(journal.silenceControl('host_exec_observer', digest).kind, 'silent')
-    const { socket } = await daemon.client
+    const { socket, watchAdd } = await daemon.client
     if (poison === null) socket.destroy()
+    else if (poison === 'lost')
+      socket.write(frame({ type: 'lost', cgroupId: watchAdd.cgroupIds[0], count: 3 }))
     else socket.write(poison)
-    await until(() => journal.status() === 'truncated')
+    await until(() => journal.status('host_exec_observer') === 'truncated')
     assert.deepEqual(journal.silenceControl('host_exec_observer', digest), {
       kind: 'inconclusive',
       reason: 'truncated',
@@ -280,12 +279,13 @@ test('an unwatched truncated frame is a gap: the cut tail may have carried the s
       containers: ['app-a'],
       docker,
       socketPath: daemon.socketPath,
+      fsSentinelRoots: [],
       frameBudgetBytes: BUDGET,
       signal: AbortSignal.timeout(60_000),
     }),
   )
   t.after(() => collector.close())
-  const { socket, subscribe } = await daemon.client
+  const { socket, watchAdd: subscribe } = await daemon.client
   const own = subscribe.cgroupIds[0]
   socket.write(
     frame({
@@ -297,7 +297,7 @@ test('an unwatched truncated frame is a gap: the cut tail may have carried the s
       truncated: true,
     }),
   )
-  await until(() => journal.status() === 'truncated')
+  await until(() => journal.status('host_exec_observer') === 'truncated')
   const status = collector.status()
   assert.equal(status.kind === 'streaming' ? status.telemetry.gapObservations : -1, 1)
 })
@@ -306,6 +306,7 @@ test('no daemon socket is bpf_daemon_absent; an unmappable container is cgroup_u
   const journal = new LabPhysicalSensorJournal(BUDGET, () => 1, processHostOrderClock())
   const base = {
     docker,
+    fsSentinelRoots: [],
     frameBudgetBytes: BUDGET,
     signal: AbortSignal.timeout(60_000),
   }
@@ -326,9 +327,9 @@ test('no daemon socket is bpf_daemon_absent; an unmappable container is cgroup_u
     attachLabEbpfSensors(journal, { ...base, containers: ['app-a'], socketPath: liar.socketPath }),
     /does not name the requested cgroup set/,
   )
-  assert.equal(
-    journal.status(),
-    'complete',
+  assert.deepEqual(
+    LAB_PHYSICAL_SENSOR_KINDS.filter(kind => journal.status(kind) !== 'complete'),
+    [],
     'an unavailable sensor never truncates the shared journal',
   )
 })
@@ -345,11 +346,12 @@ test('LabExternalServicesHost attaches the collector to its shared journal and c
     containers: ['app-a'],
     docker,
     socketPath: daemon.socketPath,
+    fsSentinelRoots: [],
     signal: AbortSignal.timeout(60_000),
   })
   const secret = 'h'.repeat(40)
   const digest = host.sensors.watchSecret(secret)
-  const { socket, subscribe } = await daemon.client
+  const { socket, watchAdd: subscribe } = await daemon.client
   socket.write(
     frame({
       type: 'execve',
@@ -367,6 +369,7 @@ test('LabExternalServicesHost attaches the collector to its shared journal and c
       containers: [],
       docker,
       socketPath: daemon.socketPath,
+      fsSentinelRoots: [],
       signal: AbortSignal.abort(),
     }),
     /already attached/,
@@ -374,5 +377,9 @@ test('LabExternalServicesHost attaches the collector to its shared journal and c
   await host.close()
   const closed = host.ebpfSensorStatus()
   assert.equal(closed.kind, 'closed')
-  assert.equal(host.sensors.status(), 'complete', 'an orderly close is not a gap')
+  assert.deepEqual(
+    LAB_PHYSICAL_SENSOR_KINDS.filter(kind => host.sensors.status(kind) !== 'complete'),
+    [],
+    'an orderly close is not a gap',
+  )
 })

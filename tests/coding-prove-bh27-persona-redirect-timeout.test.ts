@@ -5,7 +5,9 @@ import { readBrokerRefusalCode } from '../src/server/engine/coding-swarm/broker-
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import { ORIGIN_QUIESCE_HOLD_MAX_MS } from '../src/server/run-safety-budgets.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -124,8 +126,11 @@ describe('BH27 timeout releases route lock with in-flight writes', () => {
   it('aborts and drains in-flight sends before deferred cleanups and before the write lease is released', async () => {
     const events: string[] = []
     let inflightSignal: AbortSignal | undefined
+    const runtime = virtualHostRuntime()
+    const inFlight = Promise.withResolvers<void>()
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
+      runtime,
       runId: 'bh27-timeout',
       targetOrigin: 'http://127.0.0.1:9',
       personas: [
@@ -142,6 +147,7 @@ describe('BH27 timeout releases route lock with in-flight writes', () => {
         }
         events.push('write-start')
         inflightSignal = signal
+        inFlight.resolve()
         // A slow write that ignores abort for a short while: the lease must still wait for it.
         return new Promise((_resolve, reject) => {
           signal.addEventListener('abort', () => {
@@ -169,6 +175,9 @@ describe('BH27 timeout releases route lock with in-flight writes', () => {
       targetPath: '/api/items/2',
       script: `await kovo.http('alice', { method: 'GET', url: '/api/items/second' });`,
     })
+    // The in-flight write spends the whole http_wait credit before the round budget runs out.
+    await inFlight.promise
+    await runtime.advance(60 + ORIGIN_QUIESCE_HOLD_MAX_MS)
     const timedOut = await first
     await second
     assert.equal(timedOut.reasonCode, 'sandbox_timeout')

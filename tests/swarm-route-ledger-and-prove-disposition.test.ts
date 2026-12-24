@@ -127,6 +127,7 @@ describe('(a) SwarmRouteLedger', () => {
       status: 200,
       bytes: 2,
       bodyDigest: `sha256:${seq - 1}`,
+      redirectLocationTemplate: null,
       // No seam send tapped these hand-built exchanges.
       ...{ origin: null, fork: null, opId: null },
     })
@@ -554,6 +555,7 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     sourceModules: { inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 },
     routeLedger: null,
     unprobedRouteFamilies: 0,
+    redirectedWrites: 0,
     unproved2xxOps: 0,
     untestedStrataOps: 0,
     unprobedRoutes: 0,

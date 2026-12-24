@@ -85,7 +85,7 @@ export type ProveMintKind =
   | 'stepUpFactor'
 
 /**
- * Ledger-only mint kinds: the per-arm plaintexts of a composite mint. They live in `RoundState.mints` (so handle
+ * Ledger-only mint kinds: the per-arm plaintexts of a composite mint and the host's `prg_witness` canary. They live in `RoundState.mints` (so handle
  * substitution, blanking and scrubbing cover them) but are never a `kovo.mint(kind)` argument.
  */
 export type RoundLedgerMintKind =
@@ -97,6 +97,7 @@ export type RoundLedgerMintKind =
   | 'booleanOperandA'
   | 'booleanOperandEqual'
   | 'booleanOperandUnequal'
+  | 'prg_witness'
 
 /**
  * The `kovo.bindFromHop` mint kind: a target-produced chain value held under an opaque handle (substituted on egress,
@@ -354,6 +355,8 @@ export interface RoundDbSnapshotLedger {
   }[]
   /** The write bracket's third-tenant peer replay and the dispatch it rode (`null`: none armed). */
   peerReplay: DbPeerReplay | null
+  /** The proof's host-nominated write bracket peer (`ProofScriptInput.bracketPeer`; `null`: none nominated). */
+  nominatedPeer: string | null
   /** The round's read bracket (`null`: none opened). */
   read: ReadBracketState | null
   /** A G5b replay's own locate, consumed by the pre-window its dispatch opens (`null`: no replay in flight). */
@@ -388,6 +391,7 @@ export const newRoundExecLedgers = (): Pick<
     scope: null,
     snapshots: [],
     peerReplay: null,
+    nominatedPeer: null,
     read: null,
     replayLocated: null,
     createBracket: null,

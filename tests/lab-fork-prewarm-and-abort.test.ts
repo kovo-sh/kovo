@@ -343,13 +343,13 @@ test('booted SQLite: prewarm and fork share one S_0; the warming standby is clai
     h.launched().slice(0, before).includes(second.containerName),
     'launched before the call',
   )
-  await until(() => h.launched().length === 3, 'the second refill')
+  await until(() => h.launched().length === 4, 'two held forks: two standbys refill together')
   assert.equal(h.frozen(), 1, 'still one S_0')
-  // The prewarm signal's abort disposes the idle refill before the run is disposed.
-  const idle = h.launched()[2]!
+  // The prewarm signal's abort disposes the idle refills before the run is disposed.
+  const idle = h.launched().slice(2)
   await new Promise(resolve => setTimeout(resolve, 20))
   standby.abort()
-  await until(() => h.reaped(idle), 'the idle standby reaped')
+  await until(() => idle.every(h.reaped), 'the idle standbys reaped')
   assert.ok(
     !h.reaped(first.containerName) && !h.reaped(second.containerName),
     'checked-out forks live on',
@@ -665,12 +665,12 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
   )
   await until(() => launched().length === 2, 'the standby refill')
 
-  // Dispose mid launch: hold the next refill, take the ready standby, then dispose while the refill is parked.
+  // Dispose mid launch: hold the next refills, take the ready standby, then dispose while both are parked.
   gate.hold = true
   await new Promise(resolve => setTimeout(resolve, 30))
   const second = forkedOf(await port.fork(SIGNAL()))
   assert.equal(second.containerName, launched()[1])
-  await until(() => gate.parked === 1, 'the refill parked')
+  await until(() => gate.parked === 2, 'both refills parked')
   await router.disposeRun('run-attach')
   for (const name of launched())
     assert.ok(

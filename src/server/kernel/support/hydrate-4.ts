@@ -20,7 +20,13 @@ import {
   transferAccountsRead,
   parseJsonPayload,
 } from './v8-family-evidence.ts'
-import { ROLE_RANK, normalizeRole, routeFamily, stepReadsState } from '../../oracle-invariants.ts'
+import {
+  ROLE_RANK,
+  normalizeRole,
+  routeFamily,
+  stepMutatesState,
+  stepReadsState,
+} from '../../oracle-invariants.ts'
 import {
   compareChronoAsc,
   concreteTarget,
@@ -78,6 +84,7 @@ import {
   hostAuthzDim,
   recOf,
   actorRouteKey,
+  isMayMut,
   isRealMut,
   isRaceOpEntry,
   isHostPseudoOpEntry,
@@ -193,7 +200,7 @@ export function hydrateDualTenant(h: HCtx): void {
     const rbE = entryOf(h, 'postMutationReadback'),
       sliceFp = batchRecordSliceFp(fid, out.ownRecordId, bE)
     // BH38: delta on the foreign record slice itself, bound to a mutating batch; presence alone never persists.
-    const mutOk = mutRb && rbE && bE && fid && !stepReadsState(bE.step) && !isHydratedStub(mutRb),
+    const mutOk = mutRb && rbE && bE && fid && stepMutatesState(bE.step) && !isHydratedStub(mutRb),
       isDelta = mutOk && isBoundReadbackDelta(rbE, bE, idx.entriesById, sliceFp)
     if (mutRb) out.foreignMutationPersisted = Boolean(isDelta)
     // R3-05 (QA-14E6205D7): top-level markers outrank nested refs; own/entitled veto across views;
@@ -337,7 +344,7 @@ export function resolveEconomicActionRecords(params: {
       !(
         e &&
         isRaceOpEntry(e) &&
-        !stepReadsState(e.step) &&
+        stepMutatesState(e.step) &&
         isRaceActionCausallyBound(e, cited, baseTs, finTs)
       )
     )
@@ -351,7 +358,7 @@ export function isControlDeniedAction(
   preChainControlIds: readonly string[] | undefined,
   entriesById: EntryMap,
 ): boolean {
-  if (entry.step.arm !== 'probe' || stepReadsState(entry.step) || !preChainControlIds?.length)
+  if (entry.step.arm !== 'probe' || !stepMutatesState(entry.step) || !preChainControlIds?.length)
     return false
   const fam = routeFamily(entryRoute(entry)),
     sig = hasSignatureCarrier(entry, true),
@@ -483,7 +490,7 @@ function namesAnAmount(step: HEntry['step'], req: unknown): boolean {
  * refusals, throttles, unclassified 4xx and login bounces refused the write.
  */
 function creditMayCommit(e: HEntry): boolean {
-  if (!isRealMut(e)) return false
+  if (!isMayMut(e)) return false // veto polarity: an `unknown` write may have committed a credit
   const o: TypedOutcome = foldStatus(e.step.status)
   switch (o.kind) {
     case 'ok':
@@ -639,7 +646,7 @@ export function deriveBalanceConservationOperands(params: {
       e =>
         e.exchangeId !== baseRec?.id &&
         e.exchangeId !== finRec?.id &&
-        isRealMut(e) &&
+        isMayMut(e) &&
         !is2xx(e.step.status) &&
         !outcomeIsClientRejection(foldStatus(e.step.status)) &&
         inWin(e),
@@ -661,7 +668,7 @@ export function deriveBalanceConservationOperands(params: {
     return done('balance_account_set_unbound', false)
   const lr: unknown[] = [],
     snaps = [extractBalanceMap(baseRec, lr) ?? {}, extractBalanceMap(finRec, lr) ?? {}] as const
-  const legs = [...win.values(), ...[...all.values()].filter(e => inWin(e) && isRealMut(e))]
+  const legs = [...win.values(), ...[...all.values()].filter(e => inWin(e) && isMayMut(e))]
   if (
     !legs.every(e => transferAccountsRead(e, reqFields(e.step), ...snaps)) ||
     !ledgerRowsRetained(parseRecJson(baseRec), parseRecJson(finRec), LEDGER_ARRAY_KEYS, !!lr.length)

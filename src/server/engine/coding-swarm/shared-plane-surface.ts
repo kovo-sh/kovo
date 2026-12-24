@@ -3,8 +3,9 @@
  * lives for every session, black-box and white-box alike (`/kovo-shared`, read-only in every workspace; host-only
  * `<scratch>/shared` without one — `run-artifacts.ts`).
  *
- *   - `observed-surface.jsonl`: the raw observed runtime surface (broker wire templates, projected `/surface/`
- *     templates, live role denials), one JSON object per line, published atomically by every session opening (the
+ *   - `observed-surface.jsonl`: the raw observed runtime surface (captured wire templates, projected `/surface/`
+ *     templates, live role denials) plus `declared` templates no exchange attests (never `wire`; placeholders are
+ *     left out), one JSON object per line, published atomically by every session opening (the
  *     Coordinator and each worker publish the same host facts; the newest snapshot wins, never a merge);
  *   - `wire-index.jsonl` + `bundles/`: appended / archived live by every worker's `kovo.browser` /
  *     `kovo.fetchPageBundles` rounds (`har-scratch-sink.ts`, `prove-shared-plane.ts`); this module only counts frames;
@@ -51,6 +52,7 @@ import {
   type MountPrefixEvidence,
 } from './route-mount-prefix.ts'
 import {
+  APP_PRELUDE_FILE,
   CODE_GRAPH_HEADS_FILE,
   CODE_GRAPH_SUMMARY_FILE,
   isInFlightPlaneEntry,
@@ -65,6 +67,11 @@ import type { SwarmFloorPersona } from './swarm-floor.ts'
 /** Plane file holding the raw observed runtime surface. */
 export const OBSERVED_SURFACE_FILE = 'observed-surface.jsonl'
 
+type Captured<T extends RuntimeWireTemplate> = T & { readonly provenance: 'captured' }
+
+const isCaptured = <T extends RuntimeWireTemplate>(t: T): t is Captured<T> =>
+  t.provenance === 'captured'
+
 /** One observed-surface arm: the host fact a line came from (`record.source`) and its detected wire protocol. */
 interface ObservedSurfaceArm<Source extends string, Fact> {
   readonly protocol: OperationProtocol
@@ -72,12 +79,14 @@ interface ObservedSurfaceArm<Source extends string, Fact> {
 }
 
 /**
- * One raw observed-surface line (`/kovo-shared/observed-surface.jsonl`): a closed 3-arm union discriminated by
- * `record.source` — a broker-captured wire template, a projected `/surface/` template, or a live role denial.
+ * One raw observed-surface line (`/kovo-shared/observed-surface.jsonl`): a closed 4-arm union discriminated by
+ * `record.source` — a captured wire template, a captured projected `/surface/` template, a declared template no exchange
+ * attests, or a live role denial. A `declared` template can never ride a `wire` / `surface` arm (compile error).
  */
 export type ObservedSurfaceLine =
-  | ObservedSurfaceArm<'wire', RuntimeWireTemplate>
-  | ObservedSurfaceArm<'surface', RuntimeSurfaceTemplate>
+  | ObservedSurfaceArm<'wire', Captured<RuntimeWireTemplate>>
+  | ObservedSurfaceArm<'surface', Captured<RuntimeSurfaceTemplate>>
+  | ObservedSurfaceArm<'declared', RuntimeWireTemplate & { readonly provenance: 'declared' }>
   | ObservedSurfaceArm<'role_denial', RuntimeSurfaceRoleDenial>
 
 /** Attach the detected protocol to one observed record (templates carry an opId; denials only a concrete path). */
@@ -87,6 +96,8 @@ function observedLine(record: ObservedSurfaceLine['record']): ObservedSurfaceLin
       return { protocol: detectOperationProtocol(record.pathTemplate, record.opId), record }
     case 'surface':
       return { protocol: detectOperationProtocol(record.pathTemplate, record.opId), record }
+    case 'declared':
+      return { protocol: detectOperationProtocol(record.pathTemplate, record.opId), record }
     case 'role_denial':
       return { protocol: detectOperationProtocol(record.path), record }
     default:
@@ -94,14 +105,31 @@ function observedLine(record: ObservedSurfaceLine['record']): ObservedSurfaceLin
   }
 }
 
-/** Raw observed runtime surface lines: broker wire templates, projected `/surface/` templates, role denials. */
+/** The vault line of one host-held template: `wire` iff captured, `declared`, or none for a host placeholder. */
+function templateLinesOf(t: RuntimeWireTemplate): ObservedSurfaceLine[] {
+  const { provenance } = t
+  switch (provenance) {
+    case 'captured':
+      return [observedLine({ source: 'wire', ...t, provenance })]
+    case 'declared':
+      return [observedLine({ source: 'declared', ...t, provenance })]
+    case 'placeholder':
+      return []
+    default:
+      return assertNever(provenance, 'RuntimeWireTemplate.provenance')
+  }
+}
+
+/** Raw surface lines: captured wire templates, declared templates, captured `/surface/` templates, role denials. */
 export function observedSurfaceLines(
   rt: Pick<KovoScanRuntime, 'vault' | 'surface'>,
 ): ObservedSurfaceLine[] {
   const snapshot = rt.surface.read()
   return [
-    ...rt.vault.listTemplates().map(t => observedLine({ source: 'wire', ...t })),
-    ...(snapshot?.templates ?? []).map(t => observedLine({ source: 'surface', ...t })),
+    ...rt.vault.listTemplates().flatMap(templateLinesOf),
+    ...(snapshot?.templates ?? [])
+      .filter(isCaptured)
+      .map(t => observedLine({ source: 'surface', ...t })),
     ...(snapshot?.roleDenials ?? []).map(d => observedLine({ source: 'role_denial', ...d })),
   ]
 }
@@ -204,7 +232,7 @@ interface ObservedRoute {
 }
 
 /**
- * The route one observed line names. A broker wire template, a projected `/surface/` template and a role denial spelling
+ * The route one surface line names. A broker wire template, a projected `/surface/` template and a role denial spelling
  * the same method and path are ONE route (`observedRoutesOf` deduplicates); per-line provenance stays in the plane doc.
  */
 function observedRouteOf(l: ObservedSurfaceLine): ObservedRoute {
@@ -213,6 +241,7 @@ function observedRouteOf(l: ObservedSurfaceLine): ObservedRoute {
   switch (r.source) {
     case 'wire':
     case 'surface':
+    case 'declared':
       return {
         namespace: extractApiNamespace(r.pathTemplate, r.opId),
         method,
@@ -230,6 +259,18 @@ const observedRoutesOf = (observed: readonly ObservedSurfaceLine[]): ObservedRou
     observed.map(observedRouteOf).map(r => [`${r.method} ${r.path}`, r] as const),
   ).values(),
 ]
+
+/** `N declared route(s) no exchange attests: …` over the `declared` lines no observed route spells; `''` when none. */
+function declaredOnlyFact(
+  declared: readonly ObservedSurfaceLine[],
+  observed: readonly ObservedRoute[],
+): string {
+  const seen = new Set(observed.map(r => `${r.method} ${r.path}`))
+  const n = observedRoutesOf(declared).filter(r => !seen.has(`${r.method} ${r.path}`)).length
+  return n === 0
+    ? ''
+    : `Declared, not observed on the wire: ${n} route(s) (source "declared" in ${OBSERVED_SURFACE_FILE})`
+}
 
 const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
@@ -364,8 +405,14 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
   ]
     .filter(Boolean)
     .join('\n')
-  const head = [title, floor, personas, livePrefixes, topology].filter(Boolean).join('\n')
-  const routes = observedRoutesOf(i.observed)
+  const routes = observedRoutesOf(i.observed.filter(l => l.record.source !== 'declared'))
+  const declaredOnly = declaredOnlyFact(
+    i.observed.filter(l => l.record.source === 'declared'),
+    routes,
+  )
+  const head = [title, floor, personas, livePrefixes, topology, declaredOnly]
+    .filter(Boolean)
+    .join('\n')
   const reserve = (sectionTitle: string, doc: string): number =>
     Buffer.byteLength(`${sectionTitle}\n${doc}`, 'utf8') + CARD_OMISSION_RESERVE_BYTES
   // The plane's code-graph summary once its build finished (white-box; absent while pending or after a failed build).
@@ -481,7 +528,9 @@ export function renderSharedPlaneFacts(plane: RunSharedPlane): string {
     entries = readdirSync(plane.hostDir, { withFileTypes: true })
       // The seed manifest is documented by the static README only: listing it here would make the session opening
       // (the turn-0 prefix) differ between seeded and unseeded runs.
-      .filter(e => !isInFlightPlaneEntry(e.name) && e.name !== SEED_MANIFEST_FILE)
+      // The app prelude is these facts, frozen: listing it would make every later opening differ from the frozen head.
+      .filter(e => !isInFlightPlaneEntry(e.name))
+      .filter(e => e.name !== SEED_MANIFEST_FILE && e.name !== APP_PRELUDE_FILE)
       .map(e => (e.isDirectory() ? `${e.name}/` : e.name))
       .sort()
   }

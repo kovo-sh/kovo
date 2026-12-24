@@ -26,7 +26,13 @@ import {
   isWholeOkStatus,
   outcomeIsWholeOk,
 } from '../support/typed-outcome.ts'
-import { isReadMethod, routeFamily, stepReadsState } from '../../oracle-invariants.ts'
+import {
+  isReadMethod,
+  routeFamily,
+  stepMayReadState,
+  stepMutatesState,
+  stepReadsState,
+} from '../../oracle-invariants.ts'
 import {
   evaluateOriginParity,
   findPreMutationDeniedControl,
@@ -64,6 +70,7 @@ import {
   type HostSpanStamp,
 } from '../support/host-order.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { readBodyJson } from '../support/json-leaves.ts'
 import { readFlightRows } from '../../core/http/flight-framing.ts'
 import { isFlightMediaType } from '../../core/http/next-flight.ts'
 import { hasDuplicateJsonKeyInRaw, stepRequestBody } from '../support/v8-family-evidence.ts'
@@ -479,7 +486,7 @@ export function verifyStateTransitionWitness(
 
 /**
  * Guard `state_transition_binding` against bogus read-only `GET -> GET` claims.
- * Requires `fromHop` to be state-mutating (`!stepReadsState(fromEx)`), allowing read-only
+ * Requires `fromHop` to be state-mutating (`!stepMayReadState(fromEx)`: an `unknown` effect is no write), allowing read-only
  * `fromEx` ONLY for (a) cache-priming `GET -> mutating POST/PUT/PATCH/DELETE`, OR (b) strict
  * parent-resource open `GET /r/:id -> GET /r/:id/<subresource>` with literal entityId match and
  * strictly pre-`fromEx` non-query-tampered ablation control.
@@ -490,10 +497,8 @@ export function verifyReadOnlyStateTransitionGuard(
   validAblation: HostTranscriptEntry,
   logicalFallback: boolean,
 ): string | null {
-  const fromReads = stepReadsState(pair.from.step)
-  if (!fromReads) return null
-  const toReads = stepReadsState(pair.to.step)
-  if (!toReads) return null
+  // c60-dcb4c49ebf: veto polarity over the full step (target included): only a provable write escapes the guard.
+  if (!stepMayReadState(pair.from.step) || !stepMayReadState(pair.to.step)) return null
   const fromPath = cleanExactPath(pair.from.step.route ?? pair.from.step.pathAndQuery)
   const toPath = cleanExactPath(pair.to.step.route ?? pair.to.step.pathAndQuery)
   const strictParentSubresource = Boolean(fromPath && toPath && toPath.startsWith(`${fromPath}/`))
@@ -682,12 +687,33 @@ export function isZeroDeltaPostMutationReadback(
   termEx: HydratableEntry | undefined,
   entriesById: ReadonlyMap<string, HydratableEntry>,
 ): boolean {
+  // R3-05 P0 dd156a7955: veto polarity, zero when ANY reading of the readback equals ANY reading of a baseline (a
+  // repeated key fingerprints `null`, so its last-wins / first-wins readings are compared instead of lapsing the veto).
   return (
     routeBaselineDelta(rb, termEx, entriesById).kind === 'zero' ||
-    routeBaselineDelta(rb, termEx, entriesById, e =>
-      readbackStateFingerprint(e.step.json, e.step.body),
-    ).kind === 'zero'
+    readingStateFps(rb).some(
+      s =>
+        routeBaselineDelta(rb, termEx, entriesById, e =>
+          e.exchangeId === rb.exchangeId || readingStateFps(e).includes(s) ? s : null,
+        ).kind === 'zero',
+    )
   )
+}
+/**
+ * R3-05 P0 dd156a7955 (veto polarity): every state fingerprint a client may read off `e`'s recorded body. A repeated key
+ * fingerprints `null` (no one state), so its recorded `json` and the wire codec's last-wins / first-wins readings each
+ * fingerprint instead; any other body is its one `readbackStateFingerprint` (none when it has none).
+ */
+function readingStateFps(e: HydratableEntry): string[] {
+  const { json, body } = e.step
+  const fp = readbackStateFingerprint(json, body)
+  if (fp !== null) return [fp]
+  if (typeof body !== 'string' || readBodyJson({ json, body }).kind !== 'unread') return []
+  const wj = parseWireJsonText(body.trim())
+  return [
+    ...(json !== undefined ? [json] : []),
+    ...(wj.kind === 'duplicate_key' ? [wj.lastWins, wj.firstWins] : []),
+  ].flatMap(v => readbackStateFingerprint(v) ?? [])
 }
 const resourcePathOf = (e: HydratableEntry): string =>
   normalizeGuardPath(e.step.pathAndQuery ?? e.step.route)
@@ -713,7 +739,7 @@ export function isRefusedMutationReadbackUnattributed(
   const anchoredBy = (m: HydratableEntry): boolean =>
     succeeded(termEx) &&
     resourcePathOf(termEx) === rbPath &&
-    !stepReadsState(termEx.step) &&
+    stepMutatesState(termEx.step) &&
     originsAgree(termEx, rb) &&
     (restPair(termEx, m) || sameImpactTarget(bindingStep(termEx), bindingStep(m)))
   const unanchored = [...entriesById.values()].some(
@@ -1284,7 +1310,7 @@ function isAggregateQuantityDelta(
     [...entriesById.values()].some(
       w =>
         succeeded(w) &&
-        !stepReadsState(w.step) &&
+        stepMutatesState(w.step) &&
         before.within(p.e, w, q.e) &&
         addressesQuantity(w, q.nums[i]!, at(q, i)!, at(q, i)! - at(p, i)!),
     )
@@ -1517,6 +1543,7 @@ export interface ReadbackEntryLike {
     route?: string | null
     pathAndQuery?: string | null
     requestJson?: unknown
+    requestHeaders?: Readonly<Record<string, string>> | null
   }
 }
 const ROUTE_PREFIX_SEG_RE =
@@ -1580,9 +1607,17 @@ export function isDistinctCrossRouteExportReadback(
 ): boolean {
   if (!rb || rb.exchangeId === term?.exchangeId) return false
   const st = rb.step.status
-  // C60: an unread request body may be a read-only query: the undeclared-hop veto stands (fail closed).
+  // C60: an unread request body may be a read-only query: the undeclared-hop veto stands (fail closed). c60-dcb4c49ebf:
+  // veto polarity over the full wire request (target, headers, body): only a provable write escapes it.
   const w = wireRequest(rb),
-    reads = w === UNREAD || stepReadsState({ method: rb.step.method.trim(), requestJson: w.json })
+    reads =
+      w === UNREAD ||
+      stepMayReadState({
+        method: rb.step.method,
+        ...(rb.step.pathAndQuery ? { pathAndQuery: rb.step.pathAndQuery } : {}),
+        ...(rb.step.requestHeaders ? { requestHeaders: rb.step.requestHeaders } : {}),
+        requestBody: w.text,
+      })
   // Veto polarity: any 2xx (a per-item `207` / `208` included); `Math.floor` keeps the raw-range reading of a fraction.
   if (typeof st !== 'number' || !isOk(Math.floor(st)) || !reads) return false
   const rbSegs = pathSegmentsOf(rb)

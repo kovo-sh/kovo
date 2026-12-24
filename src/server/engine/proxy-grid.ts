@@ -1,10 +1,11 @@
 import type { PersonaPrivilege } from '../../domain/persona.ts'
 import type { EndpointSource } from '../../domain/verification.ts'
 import { assertNever } from '../../shared/run-status.ts'
+import type { RuntimeTemplateProvenance } from '../core/ports/kovo-scan-runtime-http.ts'
 
 
 
-export type GridRouteProvenance = 'captured' | 'declared' | 'placeholder'
+export type GridRouteProvenance = RuntimeTemplateProvenance
 
 /**
  * The one mapping from a stored endpoint's discovery `source` to route provenance. Only wire-observed sources are

@@ -9,6 +9,7 @@ import {
   bindsSignedDownloadEphemeralControl,
   isCredentialIssuanceSegments,
 } from '../support/conversion-guards.ts'
+import { readStepJson } from '../support/json-leaves.ts'
 import { isVolatileStateKey } from '../support/volatile-state-keys.ts'
 import { isVolatileTransportHeader } from '../support/request-credentials.ts'
 import { entryPairPlanes, sameTargetExceptValue } from '../support/evidence-binding.ts'
@@ -80,7 +81,7 @@ import {
   type ReadbackAuditBase,
   segsOf,
   parsedJsonOf,
-  isTrivialBody,
+  bodyTriviality,
   type HostAfter,
   hostSpanAfter,
   sameReplayTarget,
@@ -419,26 +420,42 @@ export interface RoleMutationProtectedEffectContext extends ReadbackAuditBase {
   sameActor: (a: Entry, b: Entry) => boolean
   isAuthenticated?: (e: Entry) => boolean
 }
-const isSelfLinkedRecord = (
+/**
+ * The record's link to the actor's own identity. c60-e869c5d418 (P0 5a45e6ae0b): a self-identity control whose JSON
+ * has no single host reading (`readStepJson` `unread`, e.g. a repeated key) is `unread`, never `unlinked`: each caller
+ * picks its fail-closed polarity (an acceptance needs `linked`; a third-party excuse needs `unlinked`).
+ */
+type SelfLink = 'linked' | 'unlinked' | 'unread'
+const selfLinkOfRecord = (
   actorEx: Entry,
   recId: string,
   all: readonly Entry[],
   p: RoleMutationProtectedEffectContext,
-): boolean =>
-  Boolean(recId) &&
-  (SELF_PRONOUN_RE.test(recId) ||
-    [actorEx.actorPersona, actorEx.step.actor.handle].some(h => tl(h) === recId) ||
-    all.some(e => {
-      const segs = segsOf(e)
-      return (
-        Boolean(segs) &&
-        is2xx(e.step.status) &&
-        isSelfIdentityPath(segs!) &&
-        isAuthEx(e, p) &&
-        p.sameActor(e, actorEx) &&
-        collectJsonLeavesForId(parsedJsonOf(e), recId)
-      )
-    }))
+): SelfLink => {
+  if (!recId) return 'unlinked'
+  if (
+    SELF_PRONOUN_RE.test(recId) ||
+    [actorEx.actorPersona, actorEx.step.actor.handle].some(h => tl(h) === recId)
+  )
+    return 'linked'
+  let unread = false
+  for (const e of all) {
+    const segs = segsOf(e)
+    if (
+      !segs ||
+      !is2xx(e.step.status) ||
+      !isSelfIdentityPath(segs) ||
+      !isAuthEx(e, p) ||
+      !p.sameActor(e, actorEx)
+    )
+      continue
+    const reading = readStepJson(e.step)
+    if (reading.kind === 'unread') unread = true
+    else if (reading.kind === 'parsed' && collectJsonLeavesForId(reading.value, recId))
+      return 'linked'
+  }
+  return unread ? 'unread' : 'unlinked'
+}
 /** QA-7D9F4030B: a pre-mutation control completed before the mutation was sent (`host-order.ts` spans, no straddle). */
 export const isPreMutAuthCtrl = (c: Entry, m: Entry, p: RoleMutationAudit): boolean =>
   c.exchangeId !== m.exchangeId &&
@@ -447,7 +464,7 @@ export const isPreMutAuthCtrl = (c: Entry, m: Entry, p: RoleMutationAudit): bool
   !isMissingParamDenial(c) &&
   isAuthEx(c, p)
 const isSubstRoleRb = (rb: Entry, t: Entry, p: RoleMutationAudit): boolean =>
-  hasFreshReadbackDelta(rb, t, p) && isAuthEx(rb, p) && !isTrivialBody(rb)
+  hasFreshReadbackDelta(rb, t, p) && isAuthEx(rb, p) && bodyTriviality(rb) === 'substantive'
 export function isProtectedEffectExercise(
   rb: Entry | undefined,
   t: Entry,
@@ -467,7 +484,7 @@ export function isProtectedEffectExercise(
     /^(?:HEAD|OPTIONS)$/i.test(rb.step.method.trim()) ||
     !is2xx(rb.step.status) ||
     !isSubstRoleRb(rb, t, p) ||
-    !(isAuthEx(t, p) ? p.sameActor(rb, t) : isSelfLinkedRecord(rb, rec.id, all, p)) ||
+    !(isAuthEx(t, p) ? p.sameActor(rb, t) : selfLinkOfRecord(rb, rec.id, all, p) === 'linked') ||
     isSelfOrHealthPath(segs) ||
     isCredentialIssuanceSegments(segs) ||
     targetsSameIdentityRecord(segs, rec)
@@ -646,7 +663,7 @@ const isBareDenial = (w: Entry, recId: string, f: Fields): boolean => {
   const txt = tl(respTextOf(w))
   return (
     isHttpDeniedOrNotFound(w.step.status) &&
-    isTrivialBody(w) &&
+    bodyTriviality(w) === 'trivial' && // c60-e869c5d418: an unread denial never excuses the exchange
     [recId, ...f.map(([, v]) => v)].every(x => !txt.includes(tl(x)))
   )
 }
@@ -693,8 +710,10 @@ export const isThirdPartyMutation = (
   return (
     Boolean(recId && f) &&
     is2xx(t.step.status) &&
+    // c60-9115017b76: an unread terminal response hides any contradiction (its `null` field is unseen, never absent).
+    readStepJson(t.step).kind !== 'unread' &&
     f!.every(([k, v]) => [null, v].includes(fieldOf(t, k))) &&
-    !isSelfLinkedRecord(t, recId, all, p) &&
+    selfLinkOfRecord(t, recId, all, p) === 'unlinked' && // an unread self-identity control may self-link
     pool.some(rb => {
       const key = observedReadKey(p.view, rb, recId)
       return (

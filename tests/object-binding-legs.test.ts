@@ -138,7 +138,7 @@ function legsOf(
         : { kind: 'sealed', ledger: q.bindingLedger },
     refOf: id => (arms.some(a => a.id === id) ? s.ref(id) : null),
     priorRun: { kind: 'none' },
-    prg: { kind: 'read', baseline: null },
+    prg: { kind: 'read', baseline: null, witnessCanaries: [] },
   }
   return { claims: resolveObjectBindingLegs(c), select: () => selectBoundObjectLeg(c), ...s }
 }

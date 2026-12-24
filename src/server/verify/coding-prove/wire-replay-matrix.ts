@@ -11,7 +11,7 @@
  *   admission);
  * - no owner-write replay row on the SAME row: a prober's replay of an owner's captured write on the row the owner's
  *   served write touched can never confirm (the kernel's run-level veto, `db_row_diff_victim_wire_write`; an owner's
- *   write re-addressed to a sibling row vetoes too). An actor's write re-addressed to another principal's UNTOUCHED
+ *   write re-addressed to a sibling row vetoes too). A write re-addressed to another principal's UNTOUCHED
  *   sealed row is a separate claim, so `write-replay-matrix.ts` lists it as a `write_replay` row (`sibling_replay` /
  *   `disposable_twin_write` / `secondary_fk_swap`, a fresh `mutationCanary` swapped in), settled by the DB row-diff bracket and the kernel;
  * - every row passes the autonomous replay custody (`evaluateAutoReplayCustody`: `DELETE` / destructive / session
@@ -176,6 +176,7 @@ function writeReplayListings(
   const plan = planWriteReplays({
     personas,
     wire,
+    run: core.evidence.kind === 'recorded' ? core.evidence.factLog.orderedExchanges() : [],
     canaries: state.canaries.map(c => c.plaintext),
     sessionVeto: e => sessionVetoOf(core, personas, e),
   })

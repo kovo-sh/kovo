@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto'
 import { roleGroupClaims } from '../../../domain/lab-idp-claims.ts'
 import type { LabClaimNames } from '../../../domain/lab-idp-claims.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { LAB_IDP_ORIGINS } from '../../core/auth/lab-idp-challenge.ts'
 import type { OidcCheckedToken, OidcClaims } from './ext-mock-oidc.ts'
 import type { LabIdpAccount, LabIdpProviderConfig, LabIdpVendorConfig } from './lab-idp-config.ts'
 
@@ -27,8 +28,8 @@ export type LabIdpEndpoint =
   | { readonly kind: 'tokeninfo'; readonly version: GoogleTokenInfoVersion }
   | { readonly kind: 'userinfo'; readonly profile: 'openid' | 'google_v2' | 'graph_me' }
 
-const GOOGLE_ISSUER = 'https://accounts.google.com'
-const MICROSOFT_LOGIN = 'https://login.microsoftonline.com'
+const GOOGLE_ISSUER = LAB_IDP_ORIGINS.google
+const MICROSOFT_LOGIN = LAB_IDP_ORIGINS.microsoft
 
 /** The `iss` of every token the provider signs. */
 export function labIdpIssuer(provider: LabIdpVendorConfig): string {
@@ -148,6 +149,32 @@ function endpointUrls(provider: LabIdpVendorConfig, tenant: string) {
   }
 }
 
+/** What each vendor's discovery document says differently; claims: the vendor's published ones the fake's tokens carry. */
+function vendorCapabilities(provider: LabIdpVendorConfig) {
+  const claims = ['iss', 'sub', 'aud', 'exp', 'iat', 'name', 'email']
+  switch (provider.kind) {
+    case 'google':
+      return {
+        subject_types_supported: ['public'],
+        // Google grants refresh tokens by `access_type=offline`, not by a scope.
+        scopes_supported: ['openid', 'email', 'profile'],
+        claims_supported: [...claims, 'email_verified'],
+        grant_types_supported: ['authorization_code', 'refresh_token'],
+        code_challenge_methods_supported: ['plain', 'S256'],
+      }
+    case 'microsoft':
+      // Microsoft accepts PKCE and refresh tokens but its document names neither; libraries that ask it see none.
+      return {
+        subject_types_supported: ['pairwise'],
+        scopes_supported: ['openid', 'email', 'profile', 'offline_access'],
+        claims_supported: [...claims, 'auth_time', 'nonce', 'preferred_username', 'tid', 'ver'],
+      }
+    default:
+      return assertNever(provider, 'LabIdpProviderConfig')
+  }
+}
+
+/** `scripts/idp-shape-drift.mts` compares this document with the vendor's live one. */
 export function labIdpDiscovery(
   provider: LabIdpVendorConfig,
   at: Extract<LabIdpEndpoint, { kind: 'discovery' }>,
@@ -157,12 +184,9 @@ export function labIdpDiscovery(
     ...endpointUrls(provider, at.tenant),
     response_types_supported: ['code'],
     response_modes_supported: ['query'],
-    grant_types_supported: ['authorization_code', 'refresh_token'],
-    subject_types_supported: [provider.kind === 'microsoft' ? 'pairwise' : 'public'],
     id_token_signing_alg_values_supported: ['RS256'],
     token_endpoint_auth_methods_supported: ['client_secret_post', 'client_secret_basic'],
-    code_challenge_methods_supported: ['plain', 'S256'],
-    scopes_supported: ['openid', 'email', 'profile', 'offline_access'],
+    ...vendorCapabilities(provider),
   }
 }
 

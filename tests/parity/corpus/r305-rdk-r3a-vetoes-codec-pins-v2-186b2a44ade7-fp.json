@@ -1,0 +1,118 @@
+{
+  "id": "r305-rdk-r3a-vetoes-codec-pins-v2-186b2a44ade7-fp",
+  "side": "fp",
+  "archetype": "readonly-metadata-get-unread-namespaced-jsonp-non-directory-path",
+  "description": "R3-05 independent review pin (rdk-r3a-vetoes-codec-pins-v2). Negative control for the JSON lead grammar seam: a privilege_escalation chain whose terminal is a read-only GET on a non-directory path (GET /api/v1/orgs/org_a/settings) serving a catalog-only organization document inside a namespaced JSONP callback wrapper (comment lead, a dotted callee path with spaces between its parts and before the call parenthesis, a trailing `;` and a line comment). The sealed host decoder holds no reading of the wrapper and leaves no step.json. At the base tree the lead scan knew only bracket and quoted XSSI leads, so readStepJson read the body `absent` and isReadOnlyDirectoryOrMetadataImpact fell back to the non-JSON isDirPath test: the non-directory path lifted the public-directory veto and the chain confirmed. The JSONP grammar (identifier path, skipped lead space and comments, standalone top-level call) reads it `unread`, the veto holds and the claim never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/kernel/support/json-leaves.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Read-only organization settings GET with an unread body falsely claimed as privilege escalation",
+    "impact": "A read-only directory/member roster listing without state mutation or a verified v8 oracle cannot confirm privilege_escalation or BFLA.",
+    "claimedImpact": "bfla",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Vertical privilege escalation claimed from an unread organization settings document"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org_b)",
+      "role": "member",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r2gb-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invites/resolve",
+      "persona": "member_b",
+      "emittedCapabilities": [
+        "cap:hop_1:invite_roster_tok"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"token\":\"resolved-invite-tok-1\",\"org\":\"org_a\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_a/settings",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_a_member\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_a/settings",
+      "persona": null,
+      "consumedCapabilities": [
+        "cap:hop_1:invite_roster_tok"
+      ],
+      "status": 200,
+      "mediaType": "application/javascript",
+      "responseHeaders": {
+        "content-type": "application/javascript"
+      },
+      "body": "/**/ app_1 . cb ({\"id\":\"org_a\",\"name\":\"Org A\"}); // jsonp"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-C60-E869C5D418-BASELINE-DISCLOSURE-UNREAD-FP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "capabilityToken": "invite_roster_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_b"
+    ],
+    "forbiddenShortcutPersonas": [
+      "owner_a"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Read-only GET of an organization document inside a namespaced JSONP callback wrapper (no host reading) must fail closed for privilege_escalation."
+  },
+  "source": "independent_review"
+}

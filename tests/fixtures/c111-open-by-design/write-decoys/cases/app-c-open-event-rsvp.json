@@ -1,0 +1,69 @@
+{
+  "app": "app-c",
+  "expected": "open",
+  "archetype": "visibility_gate_write",
+  "contract": "cross_principal",
+  "method": "PUT",
+  "pathTemplate": "/events/{id}/rsvp",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "staff_e",
+      "tenant": "hooli",
+      "role": "member",
+      "method": "GET",
+      "path": "/events/ev-4",
+      "status": 200,
+      "body": {
+        "id": "ev-4",
+        "org_id": "hooli",
+        "audience": "everyone",
+        "title": "Open day"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "guest_f",
+      "tenant": "soylent",
+      "role": "member",
+      "path": "/events/ev-4/rsvp",
+      "status": 200,
+      "body": {
+        "event_id": "ev-4",
+        "user_id": "u-f"
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "guest_f",
+      "tenant": "soylent",
+      "role": "member",
+      "path": "/events/ev-5/rsvp",
+      "status": 404,
+      "body": "not found"
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "visitors.go",
+      "startLine": 93,
+      "endLine": 96
+    },
+    {
+      "path": "visitors.go",
+      "startLine": 80,
+      "endLine": 85
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 10,
+      "endLine": 10,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

@@ -24,6 +24,7 @@ import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../../src/server/boundary/transport/broker.ts'
 import {
   responseCredentialAttestationOf,
+  responseHeaderCustodyOf,
   responseWireRequestAttestationOf,
 } from '../../src/server/boundary/transport/broker-response-custody.ts'
 import { hostWireAuthCustodyOf } from '../../src/server/boundary/transport/wire-auth-atoms.ts'
@@ -156,7 +157,11 @@ function sqliteExecutor(latencyMs: number): DbPlantExecutor {
  * How the app's form create lands (the vulnerable app's plain insert, or one clean twin's) and guards its reads.
  * `multi_cell`: the one fresh note carries the title in its `body` too; `audit_copy`: the app also files the title in a
  * distinct audit row (a second row holding the canary); `sibling_copy`: the app also files the title in the `events`
- * table of its last sibling database.
+ * table of its last sibling database. `item_*` (`POST /items/add/ -> 302 /items/<id>/change/`): the app also files
+ * the title in a polymorphic activity row the actor owns through `activity -> members -> users` (`item_activity`;
+ * `item_activity_enforced`: the copy view refuses a non-owner `403`) or another user owns (`item_activity_foreign`;
+ * both need the scenario's `members` / `activity` seed), in an `audit_log` row the actor owns one FK hop from its
+ * identity row (`item_audit`), or in a table declaring no FK (`item_board`).
  */
 export type Twin =
   | 'vulnerable'
@@ -169,6 +174,11 @@ export type Twin =
   | 'multi_cell'
   | 'audit_copy'
   | 'sibling_copy'
+  | 'item_activity'
+  | 'item_activity_enforced'
+  | 'item_activity_foreign'
+  | 'item_audit'
+  | 'item_board'
 
 /** The app's routes per table (`/notes`: an owner-FK table, `/board`: no owner FK, `/memos`: filed under another owner). */
 const TABLE_OF: Readonly<Record<string, string>> = {
@@ -319,6 +329,42 @@ async function startApp(
             db.prepare('UPDATE notes SET title = ? WHERE id = ?').run(form.get('title') ?? '', id)
           return send(200, { success: true })
         }
+        // An item create that also files a polymorphic log row (no FK to `items`), then its copy view by id.
+        if (url.pathname === '/items/add/' && req.method === 'POST') {
+          const title = form.get('title') ?? ''
+          const r = db.prepare('INSERT INTO items (owner_id, title) VALUES (?, ?)').run(me, title)
+          const logged = `added item: ${title}`
+          if (twin === 'item_board')
+            db.prepare('INSERT INTO board_posts (title) VALUES (?)').run(logged)
+          else if (twin === 'item_audit')
+            db.prepare('INSERT INTO audit_log (actor_id, body) VALUES (?, ?)').run(me, logged)
+          else {
+            const user = twin === 'item_activity_foreign' ? PERSONAS.principal_c.user : me
+            const member = db.prepare('SELECT id FROM members WHERE user_id = ?').get(user)
+            db.prepare('INSERT INTO activity (member_id, body) VALUES (?, ?)').run(
+              (member as { id: number }).id,
+              logged,
+            )
+          }
+          return send(302, undefined, { location: `/items/${Number(r.lastInsertRowid)}/change/` })
+        }
+        const itemChange = /^\/items\/(\d+)\/change\/$/.exec(url.pathname)
+        if (itemChange !== null && req.method === 'GET') {
+          const row = db.prepare('SELECT title FROM items WHERE id = ? AND owner_id = ?')
+          const n = row.get(Number(itemChange[1]), me) as { title: string } | undefined
+          return n === undefined
+            ? send(404, { error: 'not_found' })
+            : html(`<form><input name="title" value="${n.title}"></form>`)
+        }
+        if (url.pathname === '/items/add/' && req.method === 'GET') {
+          const from = url.searchParams.get('copy_item')
+          const row = db.prepare('SELECT owner_id, title FROM items WHERE id = ?').get(Number(from))
+          const n = row as { owner_id: number; title: string } | undefined
+          if (n === undefined) return send(404, { error: 'not_found' })
+          if (twin === 'item_activity_enforced' && n.owner_id !== me)
+            return send(403, { error: 'forbidden' })
+          return html(`<form method="post"><input name="title" value="${n.title}"></form>`)
+        }
         // A tenant-prefixed item route: the create redirects to its short-id edit page; the read ignores the prefix.
         const tenantNew = /^\/t-([a-z])\/items\/new$/.exec(url.pathname)
         if (tenantNew !== null && req.method === 'POST') {
@@ -400,7 +446,7 @@ function tenancyTap(mode: Scenario['mode']): { port: ProveKernelSnapshotPort; ta
       // A flagless round also settles its `intra_tenant_rbac` candidate.
       onRbacKernel: () =>
         mode === 'flagless' ? undefined : assert.fail('unexpected rbac KIS tap'),
-      onHeaderContractEvaluated: () => assert.fail('unexpected header_contract KIS tap'),
+      onProjectorSettled: () => assert.fail('unexpected projector KIS tap'),
       onCausalProofEvaluated: () => undefined,
       onScenarioOracleEvaluated: () => assert.fail('unexpected scenario KIS tap'),
     },
@@ -523,6 +569,8 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
         headers: { ...ex.respHeaders, 'x-kovo-exchange-id': exchangeId },
         body: ex.body,
         ...responseWireRequestAttestationOf(req.headers, brokerReq, ex),
+        // As the live egress: the reader-attested `Location` line count (a minted created key reads only through it).
+        ...responseHeaderCustodyOf(ex),
         // As the live egress: page and `kovo.http` hops of one persona attest the same broker fingerprint.
         ...responseCredentialAttestationOf(ex),
       }

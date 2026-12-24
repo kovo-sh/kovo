@@ -353,7 +353,7 @@ describe('P8B-1 custody refusals', () => {
         ...port,
         sensors: {
           ...port.sensors,
-          envelope: () => port.sensors.envelope(),
+          envelopeFor: kind => port.sensors.envelopeFor(kind),
           status: () => 'truncated',
           telemetry: () => port.sensors.telemetry(),
         },
@@ -410,7 +410,10 @@ describe('P8B-1 production wiring', () => {
     if (bound.kind === 'bound') {
       assert.equal(bound.port.smtp, port.smtp)
       assert.equal(bound.port.http, port.http)
-      assert.deepEqual(bound.port.sensors.envelope(), h.sensors.envelope())
+      assert.deepEqual(
+        bound.port.sensors.envelopeFor('smtp_delivery'),
+        h.sensors.envelopeFor('smtp_delivery'),
+      )
     }
     assert.deepEqual(
       bindRunLabSensors(

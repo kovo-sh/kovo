@@ -43,11 +43,13 @@ export type StandbyArm =
   | { readonly kind: 'armed'; readonly signal: AbortSignal; readonly disarm: () => void }
 
 /**
- * Whether refill may launch: `enabled`, or `disabled` by a standby launch that answered `unavailable` (`prewarm`
+ * Whether refill may launch: `enabled`, `pool_drained` (paused until the next standby arms, checkout is served or
+ * prewarm arms, so a drained DB pool is never polled), or `disabled` by a standby launch that answered `unavailable` (`prewarm`
  * resolves its reason) or failed (`prewarm` rethrows the engine error).
  */
 export type StandbyRefill =
   | { readonly kind: 'enabled' }
+  | { readonly kind: 'pool_drained' }
   | { readonly kind: 'disabled'; readonly cause: StandbyDisabled }
 
 export type StandbyDisabled =

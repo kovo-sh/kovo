@@ -389,8 +389,10 @@ export type RequestPick<V> =
   | { readonly kind: 'hit'; readonly hit: Hit<V> }
 
 /**
- * How an all-owned multi-row set may narrow past FK dominance: never (`fk_dominance_only`), or through the owner's
- * host-`2xx` readback naming exactly one hit (`owner_readback`, seed adoption's declared route).
+ * How an all-owned multi-row set may narrow past FK dominance: never (`fk_dominance_only`), through the owner's
+ * host-`2xx` readback naming exactly one hit (`owner_readback`, seed adoption's declared route), or through the
+ * create's own host-attested response keys (`created_wire_key`, the owner-create span: a minted `Location` segment or
+ * a fresh JSON response scalar the create's request never carried) naming exactly one hit's primary key.
  */
 export type OwnerNarrowing<V> =
   | { readonly kind: 'fk_dominance_only' }
@@ -398,6 +400,27 @@ export type OwnerNarrowing<V> =
       readonly kind: 'owner_readback'
       readonly readback: (owned: readonly Hit<V>[]) => Promise<Hit<V> | null>
     }
+  | { readonly kind: 'created_wire_key'; readonly keys: ReadonlySet<string> }
+
+/** An all-owned, non-FK-dominated set narrowed by `narrowing` to exactly one hit, else `null` (fail closed). */
+async function narrowOwned<V>(
+  hits: readonly Hit<V>[],
+  narrowing: OwnerNarrowing<V>,
+): Promise<Hit<V> | null> {
+  switch (narrowing.kind) {
+    case 'fk_dominance_only':
+      return null
+    case 'owner_readback':
+      return narrowing.readback(hits)
+    case 'created_wire_key': {
+      // A key naming several hits (e.g. one key shared by two tables' rows) or none names no ONE row.
+      const matched = hits.filter(h => narrowing.keys.has(h.ref.pk))
+      return matched.length === 1 ? matched[0]! : null
+    }
+    default:
+      return assertNever(narrowing, 'OwnerNarrowing')
+  }
+}
 
 /**
  * A request's verdict over its located hits and the tables of its unkeyed rows: none is absent, one keyed hit is its own
@@ -433,9 +456,7 @@ export async function requestVerdict<V>(
       const parent = byKey.get(rowKey({ table: e.parentTable, pk: e.parentPk }))
       return parent === undefined || parent === h ? [] : [parent]
     })
-  const root =
-    fkDominantRoot(hits, parentsOf) ??
-    (narrowing.kind === 'owner_readback' ? await narrowing.readback(hits) : null)
+  const root = fkDominantRoot(hits, parentsOf) ?? (await narrowOwned(hits, narrowing))
   return root === null ? ambiguous('multiple_owned_rows') : { kind: 'hit', hit: root }
 }
 

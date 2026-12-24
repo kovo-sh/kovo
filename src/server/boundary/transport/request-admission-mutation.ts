@@ -5,7 +5,7 @@
  */
 import {
   detectMethodOverride,
-  isReadOnlyHttpMethod,
+  isReadOnlyEgressRequest,
   isVerifiedReadOnlyGraphqlQuery,
 } from '../../core/scope/policy.ts'
 import { validateStrictJson } from '../../core/scope/policy-strict-json.ts'
@@ -21,6 +21,7 @@ import { hasDestructiveActionToken } from '../../approval-pattern.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { jsonRpcCallMethods } from '../../protocol/codecs/jsonrpc-ws.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { requestRepresentationFacts } from '../../core/http/representation-facts.ts'
 
 /**
@@ -108,13 +109,14 @@ export function inspectJsonRpcPayloadWith(
  * caller is already state-changing, and an over-cap body is a structural mutation that is never decoded.
  */
 function carriesGraphqlOperation(input: {
+  method: string
   pathAndQuery: string
   body?: string | null | undefined
   headers?: HeaderBag
 }): boolean {
   if ((input.body?.length ?? 0) > MAX_KEYWORD_SCAN_CHARS) return false
   const { transport } = decodeProtocolRequest({
-    method: 'POST',
+    method: input.method,
     path: input.pathAndQuery,
     headers: input.headers ?? undefined,
     body: input.body ?? undefined,
@@ -150,7 +152,7 @@ export function classifyRequestMutationWith(
   const overrideScanIncomplete = override.scanIncomplete
   const hasOverrideRisk = override.hasOverrideRisk || hasCompressedBody
   const isReadOnlyHttp =
-    !hasMultipart && !hasOverrideRisk && isReadOnlyHttpMethod(effectiveMethod, input.body ?? null)
+    !hasMultipart && !hasOverrideRisk && isReadOnlyEgressRequest({ ...input, method }, override)
   // R2-H-1 / R3-H-1(b): Treat override carriers, over-cap bodies (>64 KiB), unscannable bodies,
   // effective DELETE verbs, multipart uploads, and compressed bodies as structural mutations so
   // auto_review gates and durable route leases can never be bypassed.
@@ -243,7 +245,11 @@ export function classifyRequestMutationWith(
     }
   }
 
-  if (method === 'POST' && carriesGraphqlOperation(input)) {
+  // A read verb only reaches here when its URL may run a non-read document: label its GraphQL carrier like a POST's.
+  if (
+    (method === 'POST' || isBodilessReadMethod(method)) &&
+    carriesGraphqlOperation({ ...input, method })
+  ) {
     return {
       kind: 'graphql_mutation_or_unverified',
       ...overrideMeta,

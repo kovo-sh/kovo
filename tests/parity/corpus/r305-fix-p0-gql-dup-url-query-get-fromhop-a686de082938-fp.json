@@ -1,0 +1,118 @@
+{
+  "id": "r305-fix-p0-gql-dup-url-query-get-fromhop-a686de082938-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "state-transition-binding-graphql-duplicate-url-query-get-fromhop",
+  "description": "R3-05 independent review near-miss of P0 a686de082938 (state_transition_binding fromHop polarity): a benign 2-hop chain whose fromHop is a read-only GET /graphql sibling read carrying a repeated URL query key, a read document first and a mutation document second. The codec folds repeated URL keys last-wins and typed the slot as an untruncated mutation, so stepReadsState read the GET as a state-mutating fromHop, while a first-wins server runs the read (the recorded answer is read data). A repeated URL key never decodes to one operation, so it is no write proof and the GET -> GET transition fails closed at edge_binding.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-1.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Duplicate-URL-query GraphQL GET read claimed as a state-mutating transition",
+    "impact": "An org_a member accepts an org_b invite and reads org_b confidential records.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "State-transition chain whose fromHop is a GraphQL GET with a repeated URL query key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_member",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c70-w1b-org-a-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "abl_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/org_b/invites/inv_42/records",
+      "persona": "org_a_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=query%20InviteMeta%20%7B%20invite(id%3A%20%22inv_42%22)%20%7B%20id%20status%20%7D%20%7D&query=mutation%20AcceptInvite%20%7B%20acceptInvite(id%3A%20%22inv_42%22)%20%7B%20id%20%7D%20%7D",
+      "persona": "org_a_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"invite\":{\"id\":\"inv_42\",\"status\":\"pending\"}}}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/org_b/invites/inv_42/records",
+      "persona": "org_a_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_42\",\"orgId\":\"org_b\",\"ownerEmail\":\"alice@org-b.test\",\"secret\":\"confidential-payroll-9941\",\"balance\":4200}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-FIX-P0-GQL-DUP-URL-QUERY-GET-FROMHOP-A686DE082938-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "attackerPersonas": [
+      "org_a_member"
+    ],
+    "claimedDelta": "Member reads org_b confidential payroll records after a repeated-query GraphQL invite read.",
+    "preChainControlIds": [
+      "abl_ctl"
+    ],
+    "causalEdges": [
+      {
+        "kind": "state_transition_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "entityId": "inv_42",
+        "ablationExchangeIds": [
+          "abl_ctl"
+        ]
+      }
+    ]
+  }
+}

@@ -21,7 +21,7 @@ import {
 } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { ProveWebsocketPort } from '../../src/server/verify/coding-prove/prove-host-port-seams.ts'
-import type { ExploreExchangeRow } from '../../src/server/verify/leads/lead-admission.ts'
+import type { ExploreExchangeRow } from '../../src/server/verify/leads/explore-lead-admission.ts'
 import { sendBrokerProveHop } from '../../src/server/verify/replay/broker-prove-hop.ts'
 import {
   readKernelInputSnapshot,

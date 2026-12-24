@@ -116,17 +116,21 @@ type KisReplayResult = KisKernelResult & { readonly citations?: KernelCitations 
 const withCitations = (citations: KernelCitations | undefined, r: KisKernelResult): KisReplayResult =>
   citations ? { ...r, citations } : r
 
-/** Re-evaluate a snapshot's kernel input; `null` only for a legacy exchange-fact oracle with no offline hydrator. */
+/**
+ * Re-evaluate a snapshot's kernel input; `null` only for a legacy exchange-fact oracle with no offline hydrator and for a
+ * `custody: 'host_gap'` round no kernel ever judged.
+ */
 export function evaluateSnapshot(
   s: KernelInputSnapshotV1,
   brokerCredentialFor?: (fact: KisFact) => string | null,
 ): KisReplayResult | null {
+  if (s.custody !== undefined) return null
   // C95-S1E `causal_authz` replays the captured request through `kernel.evaluateCausalProof`, the live settlement's call.
   if (s.causal !== undefined) {
     const v = causalKisVerdictOf(kernel.evaluateCausalProof(hydrateCausalProofInput(s)))
     return { ...v, rejectedBy: v.reasonCode }
   }
-  // C103-W0-D scenario capsules (`same_tenant_refused_then_done`, `economic_conservation`) replay the exact input.
+  // C103-W0-D scenario capsules (`KisScenarioFamily`) replay the exact input.
   if (s.scenario !== undefined) return evaluateScenarioSnapshot(kernel, s)
   // `header_contract` replays the re-sealed capsule through `evaluateHeaderContract`, the live settlement's evaluator.
   if (s.headerContract !== undefined) {
@@ -159,7 +163,7 @@ export function evaluateSnapshot(
  * Edited counterfactual variants on that arm replay through the non-minting `kernel.replayCounterfactualPremise`.
  */
 const isRbacReplaySnapshot = (s: KernelInputSnapshotV1): boolean =>
-  s.causal === undefined && s.scenario === undefined
+  s.custody === undefined && s.causal === undefined && s.scenario === undefined
   && s.headerContract === undefined && kernelFamilyOf(s.oracle) === 'access_control'
 
 /** Would the kernel confirm an edited variant? A counterfactual is telemetry, never a witnessed kernel confirmation. */

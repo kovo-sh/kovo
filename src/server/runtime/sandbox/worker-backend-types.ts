@@ -116,7 +116,8 @@ const shellExecResultBase = {
   durationMs: z.number().int().min(0),
   totalBytes: z.number().int().min(0),
 }
-/** Inline results cannot carry spill fields; spilled results MUST carry `outputPath` + `head` + `tail` + `spillTruncated`. */
+/** Inline results cannot carry spill fields; spilled results MUST carry `outputPath` + `head` + `tail` + `omitted` +
+ * `spillTruncated`. */
 export const shellExecResultSchema = z.discriminatedUnion('truncated', [
   z
     .object({
@@ -126,6 +127,7 @@ export const shellExecResultSchema = z.discriminatedUnion('truncated', [
       stderr: shellTextSchema,
       head: z.never().optional(),
       tail: z.never().optional(),
+      omitted: z.never().optional(),
       outputPath: z.never().optional(),
       spillTruncated: z.never().optional(),
     })
@@ -138,6 +140,14 @@ export const shellExecResultSchema = z.discriminatedUnion('truncated', [
       stderr: z.literal(''),
       head: shellTextSchema,
       tail: shellTextSchema,
+      omitted: z
+        .object({
+          firstByte: z.number().int().min(0),
+          lastByte: z.number().int().min(0),
+          firstLine: z.number().int().min(1),
+          lastLine: z.number().int().min(1),
+        })
+        .strict(),
       outputPath: z.string().startsWith('/'),
       spillTruncated: z.boolean(),
     })

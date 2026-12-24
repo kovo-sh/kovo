@@ -27,6 +27,7 @@ import {
   isMutatingMethod,
   isReadMethod,
   routeFamily,
+  stepMutatesState,
   stepReadsState,
 } from '../../oracle-invariants.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
@@ -49,6 +50,7 @@ import { isProtocolSucceedingEntry, protocolOperationsAgree } from './victim-set
 import { nonCredHeadersMatch, type HeaderPlane } from '../support/request-credentials.ts'
 import { hasDuplicateJsonKeyInRaw, stepRequestBody } from '../support/v8-family-evidence.ts'
 import * as HO from '../support/host-order.ts'
+import { readStepJson } from '../support/json-leaves.ts'
 import {
   entryIsPostRedirectGet,
   foldStatus,
@@ -130,7 +132,7 @@ export const edgeTargetEntries = (
  */
 export const isCommittedNonSuccessShape = (e: HydratableEntry): boolean =>
   isMutatingMethod(e.step.method) &&
-  !stepReadsState(e.step) &&
+  stepMutatesState(e.step) && // credit: an `unknown` effect (unread / truncated `POST`) is no committed write
   (e.step.status === 500 || entryIsPostRedirectGet(e))
 /**
  * The composite confirmation context's terminal exchange, the one authoritative resolver: the declared
@@ -481,7 +483,10 @@ function canonicalReadbackRouteKey(e: HydratableEntry): string {
   return pairs.length > 0 ? `${cleanP}?${pairs.map(([k, v]) => `${k}=${v}`).join('&')}` : cleanP
 }
 
-/** State-slice fingerprint for baseline bracketing (default: whole readback body; a broker-cut body is unread, null). */
+/**
+ * State-slice fingerprint for baseline bracketing (default: whole readback body). c60-f7910c6032: a broker-cut or a
+ * repeated-key body (`readbackStateFingerprint`) is null, so its baseline is unobserved and never credits a delta.
+ */
 type ReadbackStateFp = (e: HydratableEntry) => string | null
 const wholeStateFp: ReadbackStateFp = e =>
   carriesBrokerCutMark(e.step.responseHeaders)
@@ -628,7 +633,9 @@ export function batchRecordSliceFp(
     written = wirePairs(batch)
   ids?.delete(f)
   return e => {
-    const root = e.step.json !== undefined ? e.step.json : parseBody(e.step.body),
+    const reading = readStepJson(e.step) // c60-e869c5d418: only the sealed reading, never a last-wins re-parse
+    if (reading.kind !== 'parsed') return null
+    const root = reading.value,
       r = ids && findNonErrorBatchRecord(root, undefined, fid),
       top = Object.values(rec(root))
     return r &&

@@ -25,8 +25,9 @@ An npm install runs the server image released with its CLI version (`ghcr.io/kov
 `KOVO_INSTALL_REF` install runs the image built from the same commit as its CLI (`ghcr.io/kovo-sh/kovo:sha-<7 hex>`);
 on a branch whose commit has no image yet, it runs the nearest published one and warns. The CLI checks the running
 server after every start and stops with an `error` envelope naming both versions if they differ; run its
-`remediation[].command` (`kovo up --pull --json`). `kovo status --json` (`data.server`) and `kovo doctor` report the
-pair. The CLI and its server move together: on a git install, `kovo upgrade` refuses, and upgrading means running the
+`remediation[].command` (`kovo up --pull --json`). After a reinstall, the next `kovo setup` or `kovo lab boot` moves
+a running server to the new CLI's image by itself; only a `--tag` you pass or `KOVO_IMAGE` overrides it.
+`kovo status --json` (`data.server`) and `kovo doctor` report the pair. The CLI and its server move together: on a git install, `kovo upgrade` refuses, and upgrading means running the
 installer again.
 
 ## Setting up on a remote machine (SSH)
@@ -98,6 +99,12 @@ setup starts the engine and Kovo again and restarts the recorded lab, checking t
 network before it reports ready. The restart runs in the background, so you may get "work in progress" answers first.
 If the lab cannot be restored, setup returns `lab_boot_failed`: run `kovo lab boot --json`. `kovo up` also starts
 Kovo's managed engine by itself.
+
+## An account signed in, but the checked page answered 403
+
+`kovo persona test` with `data.check.outcome` `page_refused` means the sign-in worked and the page named in `message`
+refused this account, most likely because of its role. Keep the account and its secret. Test again with `--verify-path`
+set to a page that role may open, such as its own profile page. `rejected` means the app refused the credentials.
 
 ## An image build cannot reach a host
 

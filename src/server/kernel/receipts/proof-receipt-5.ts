@@ -3,14 +3,14 @@ import {
   KERNEL_JSON_WALK_MAX_DEPTH,
   KERNEL_JSON_WALK_MAX_NODES,
 } from '../support/bounded-json-walk.ts'
-import { asJson, repeatsJsonKey } from '../support/json-leaves.ts'
+import { asJson, readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import { stepHostOrder, type ClockedStep } from '../support/host-order.ts'
 import { exactReadKey } from '../support/resource-identity.ts'
 import * as CW from '../support/conserved-balance-window.ts'
 import * as SC from '../invariants/impact-step-custody.ts'
 import type { HostSanitizedReceipt } from '../../evidence-provenance.ts'
 import { parseBodyFromCarrierText } from '../../host-fact-log.ts'
-import { stepMutatesState, stepReadsState } from '../../oracle-invariants.ts'
+import { stepMayMutate, stepMutatesState, stepReadsState } from '../../oracle-invariants.ts'
 import { verifyStampedBooleanPairRound as verifyStampedBooleanPairRoundKernel } from '../../proof-kernel/boolean-differential.ts'
 import { evaluateOriginParity } from '../../v8-oracle-families.ts'
 import { HostMintedOracle, type HostMintedBooleanPairChallenge } from './proof-receipt-1.ts'
@@ -86,7 +86,7 @@ function sortCitedByHostOrder(
 }
 
 const isConservedWriter = (entry: ReceiptTranscriptEntry): boolean =>
-  entry.op !== 'oob' && !stepReadsState(entry.step)
+  entry.op !== 'oob' && stepMayMutate(entry.step)
 
 // R3-05: hostPrecedes vetoes any non-allowed writer not provably outside [open, close] in sealed rank + clock spans.
 function conservedHostWindowWriter(
@@ -687,6 +687,18 @@ export function verifyConservedBalanceReceipt(
   let serialControlKind: 'serial_debit_exact' | 'serial_rejection' | null = null
   let serialDebitObserved: number | null = null
   const declaredUnitDebit: number | undefined = undefined
+  // c60-10e74620fa / c60-9115017b76: an unread serial or acked burst 2xx response never falls back to a unit debit.
+  const leg = [serial2xx, ackedBurst].findIndex(l =>
+    l.some(e => readStepJson(e.step).kind === 'unread'),
+  )
+  if (leg >= 0) {
+    const [arm, debit] = leg === 0 ? ['Serial control', 'serial'] : ['Concurrent burst', 'burst']
+    return reject(
+      receipt,
+      rule,
+      `${arm} response JSON has no single host reading; ${debit} debit unproven.`,
+    )
+  }
   if (serialConflictAfter2xx.length > 0 && !serialPostEntry) {
     serialControlKind = 'serial_rejection'
   } else {

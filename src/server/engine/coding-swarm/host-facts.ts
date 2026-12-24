@@ -29,6 +29,7 @@ export type RootFooterKey =
   | 'untested_strata_ops'
   | 'unprobed_routes'
   | 'unprobed_write_routes'
+  | 'redirected_writes'
   | 'notfound_only_routes'
   | 'no_write_sibling'
   | 'prove_thrash_max'
@@ -61,13 +62,14 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   unprobed_routes:
     'declared-spec/wire/served-spec METHOD /template no explore round sent, no prove named',
   unprobed_write_routes: 'unprobed_routes not GET / HEAD / OPTIONS (only-4xx writes stay)',
+  redirected_writes: 'writes answered 3xx, never 2xx, no prove settled',
   notfound_only_routes: 'explored routes that only answered 404',
   no_write_sibling:
     'live GETs whose POST/PUT/PATCH/DELETE (own path or /:id) are unsent or only 4xx',
   prove_thrash_max: '<n>(<op>) never-confirmed operation with most proves',
   route_coverage:
     'path of route-coverage.json: full unprovedLive2xxOps, routeStrataGaps, untouchedDirs, unprobedRoutes, ' +
-    'notFoundOnlyRoutes, thrashRoutes lists (jq it)',
+    'redirected_writes, notFoundOnlyRoutes, thrashRoutes lists (jq it)',
 }
 
 /** Every Root footer key in render order (the legend's own key order: exhaustive by the `Record` type). */

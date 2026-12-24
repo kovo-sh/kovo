@@ -52,6 +52,7 @@ import {
   causalCapsuleCanaryValues, causalCapsuleClaimsOf, causalKisVerdictOf, isKisCausalCapsule, KIS_CAUSAL_ORACLE, KIS_CAUSAL_SCHEMA_VERSION,
   type KisCausalProofInput,
 } from './kis-causal-capsule.ts'
+import { parseHostGapCapsule, type KisHostGapSnapshotV1 } from './kis-host-gap-capsule.ts'
 import { upcastKisCausalCapsule } from './kis-causal-capsule-upcast.ts'
 import { recordKernelCall, replayKernelRecord, replayRecordWith } from './kis-kernel-record.ts'
 
@@ -253,8 +254,11 @@ export interface KisCausalSnapshotV3 extends KisSnapshotEnvelope<typeof KIS_CAUS
   readonly causal: KisCausalProofInput
   readonly headerContract?: never
 }
-/** Every persisted capsule family (`schemaVersion: 1`, plus the `schemaVersion: 3` causal capsule). */
-export type KernelInputSnapshotV1 = KisScenarioSnapshotV1 | NoScenario<
+/**
+ * Every persisted capsule family (`schemaVersion: 1`, plus the `schemaVersion: 3` causal capsule), and the host-rejected
+ * round no kernel judged (`custody: 'host_gap'`, `kis-host-gap-capsule.ts`; absent on every kernel capsule).
+ */
+export type KernelInputSnapshotV1 = KisScenarioSnapshotV1 | KisHostGapSnapshotV1 | NoScenario<
   KisExchangeSnapshotV1 | KisHeaderContractSnapshotV1 | KisCausalSnapshotV3>
 /**
  * The oracle identity a capsule's gates, refutation, confirmation and lead speak for: a causal capsule's causal family
@@ -264,7 +268,7 @@ export type KernelInputSnapshotV1 = KisScenarioSnapshotV1 | NoScenario<
 export const kisOracleIdentityOf = (s: KernelInputSnapshotV1): string =>
   s.causal !== undefined ? s.causal.family : s.oracle
 /** C103-W0-D: every non-scenario family carries no `scenario` capsule (`kis-extended-capsules.ts`). */
-type NoScenario<T> = T extends unknown ? T & { readonly scenario?: never } : never
+type NoScenario<T> = T extends unknown ? T & { readonly scenario?: never; readonly custody?: never } : never
 export interface KisCaptureMeta {
   readonly opId?: string | null; readonly failedStage?: string | null; readonly personas?: readonly KisPersona[]
   readonly bindingLedger?: SealedHostBindingLedger; readonly runGrantCustody?: RunGrantIsolationCustody
@@ -533,9 +537,19 @@ export function readKernelInputSnapshot(json: string, exchanges: KisExchangeReso
 /** Self-contained (`kis-tagged/v1`) JSON value of a hydrated capsule, readable with no `kis_exchanges` backing. */
 export const inlineKernelInputSnapshot = (s: KernelInputSnapshotV1): unknown => recordKernelCall({ ...s, codec: KIS_RECORD_CODEC })
 
+/** The strict envelope codecs every capsule shares, whichever custody it carries. */
+const envelopeDecodes = (s: { readonly canaries: readonly unknown[]; readonly claims: object }): boolean =>
+  s.canaries.every(c => decodeKisPlantedRow(c).ok && decodeKisMintCustody(c).ok) &&
+  decodeKisTenantHierarchy(s.claims).kind !== 'malformed'
+
 function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
   const v = isRec(raw) && raw.oracle === KIS_CAUSAL_ORACLE ? upcastKisCausalCapsule(raw) : raw
   if (!isRec(v) || typeof v.oracle !== 'string' || !Array.isArray(v.facts)) return null
+  // The custody tag is closed: a host gap decodes through its own codec (no kernel body to gate), any other is refused.
+  if (v.custody !== undefined) {
+    const gap = v.oracle === KIS_CAUSAL_ORACLE ? null : parseHostGapCapsule(v)
+    return gap !== null && envelopeDecodes(gap) ? gap : null
+  }
   // Exactly one version per family: `3` is the causal capsule (a v2 one upcast losslessly), `1` every other.
   const causal = v.oracle === KIS_CAUSAL_ORACLE
   if (v.schemaVersion !== (causal ? KIS_CAUSAL_SCHEMA_VERSION : KIS_SCHEMA_VERSION)) return null
@@ -543,7 +557,8 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
   if (v.armIdentitySchemaVersion !== undefined && v.armIdentitySchemaVersion !== KIS_ARM_IDENTITY_SCHEMA_VERSION) return null
   if (!isRec(v.claims) || typeof v.claims.probe !== 'string' || !Array.isArray(v.canaries) || !isRec(v.verdict)) return null
   // Planted-row slots and mint custody (`purpose` + `draw`) decode losslessly or the capsule is refused.
-  if (!v.canaries.every(c => decodeKisPlantedRow(c).ok && decodeKisMintCustody(c).ok)) return null
+  // DJ-GFT S3: a recorded tenant hierarchy decodes strictly (canonical sorted pairs) or the capsule is refused.
+  if (!envelopeDecodes({ canaries: v.canaries, claims: v.claims })) return null
   // P2-2B-3: the legacy `browser_exec` capsule family is retired (its rows replay as causal capsules only).
   if (v.browserExec !== undefined) return null
   // Likewise a `header_contract` capsule carries exactly its kernel input, in one of the two kernel modes.
@@ -558,8 +573,6 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
   // P2-2B-5: the legacy `oob_custody` capsule family is retired (OOB rounds replay as causal capsules only).
   if (v.oobCustody !== undefined) return null
   if (!scenarioCapsuleParses(v)) return null
-  // DJ-GFT S3: a recorded tenant hierarchy decodes strictly (canonical sorted pairs) or the capsule is refused.
-  if (decodeKisTenantHierarchy(v.claims).kind === 'malformed') return null
   // PGI E5: a recorded run-grant custody plane decodes whole (canonically re-encoded) or the capsule is refused.
   const custody = decodeCustodyPlane(v)
   if (custody.kind === 'malformed') return null

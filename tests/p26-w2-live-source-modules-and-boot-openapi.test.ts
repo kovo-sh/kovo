@@ -325,7 +325,11 @@ function assertProbeBeforeTurn0(order: readonly string[]): void {
 describe('coordinator: the boot mount-spec probe runs before the Root Turn 0', () => {
   it('Turn 0 sees context-mounted openapi-routes.jsonl and route-coverage.json untouchedDirs', async () => {
     const order: string[] = []
-    const templates = LIVE.map(pathTemplate => ({ method: 'GET', pathTemplate }))
+    const templates = LIVE.map(pathTemplate => ({
+      method: 'GET',
+      pathTemplate,
+      provenance: 'captured' as const,
+    }))
     const turn0 = await runToTurn0({
       order,
       target: `${TARGET}/`,

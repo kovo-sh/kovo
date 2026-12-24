@@ -54,6 +54,7 @@ import {
   type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
+  g4ProbedObjectDenialOf,
   g4SnapshotOf,
   loadG4Cases,
   stageAppRepo,
@@ -483,7 +484,11 @@ test('runner: every G4 violation passes the gate and the truth conviction still 
   const violations = CASES.filter(c => c.expected === 'violation')
   assert.ok(violations.length > 0)
   for (const c of violations)
-    assert.deepEqual(checkTier2WireGate(g4SnapshotOf(c), 'not_observed'), { ok: true }, c.id)
+    assert.deepEqual(
+      checkTier2WireGate(g4SnapshotOf(c), g4ProbedObjectDenialOf(c)),
+      { ok: true },
+      c.id,
+    )
   const control = violations.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   assert.ok(control, 'the G4 cross-tenant TP control exists')
   const { summary, calls } = await passOf(control, () => conviction(control))

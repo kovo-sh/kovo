@@ -21,7 +21,8 @@
  *  - `collection_removal`: the owner's two whole reads of one collection listing (the identical request line, so one
  *    page) differ by exactly the entity (strict subset, at least one survivor: no wipe, no page slide), the entity
  *    itself is still served to the owner, and (2T-1 wire refutation of a shared or public collection) the prober's own
- *    read of that listing is wire-denied before the probe. A board the prober may read is a board it may share.
+ *    read of that listing is wire-denied before the probe, as is every other prober read of the listing's path that
+ *    may show a member. A board the prober may read is a board it may share.
  *    Effect-to-probe binding: the probe's own request is the removal, a bodyless RFC 9110 `DELETE` of exactly the
  *    listing's path plus the entity's handle (`removesMember`); a probe expressing no removal never owns the drop (an
  *    owner's own read, e.g. opening an unread item, can drop it from a view).
@@ -747,6 +748,9 @@ function judgeRemoval(
   if (before === null || after === null) return no('removal_members_unread')
   const h = String(entity.handle.value)
   if (!before.has(h)) return no('removal_entity_not_member')
+  // QA `c60-dec6be3e92`: a denied cited view (`?view=mine`) never vouches for an uncited served prober listing read.
+  if (proberSeesCollection(p, probe, arm => onListingPath(arm, m.listingBefore), before))
+    return no('collection_shared_with_prober')
   if (after.size !== before.size - 1 || after.has(h) || [...after.keys()].some(x => !before.has(x)))
     return no('removal_not_exact')
   if (after.size === 0) return no('removal_no_survivor')
@@ -791,15 +795,15 @@ export function birthChild(p: FactEvidenceProjection, probe: CustodyArm, m: Birt
 }
 
 /**
- * 2T-1 contradicted on the wire: a prober exchange not surely after the probe and not wire-denied addresses the parent
- * at its item path slot and may show the owner's collection (a pre-existing member; any such exchange when it starts
- * empty). A denied owner-only view of the parent never refutes a parent listing the prober is served.
+ * 2T-1 contradicted on the wire: a prober exchange not surely after the probe and not wire-denied `addresses` the
+ * collection and may show it (a pre-existing member; any such exchange when it starts empty). A denied owner-only view
+ * never refutes a listing the prober is served. A birth addresses the parent at its item path slot; a removal the
+ * listing's own path (`onListingPath`).
  */
-function proberSeesParent(
+function proberSeesCollection(
   p: FactEvidenceProjection,
   probe: CustodyArm,
-  create: CustodyArm,
-  parent: EntityHandle,
+  addresses: (arm: CustodyArm) => boolean,
   before: ReadonlyMap<string, string>,
 ): boolean {
   return p.facts.some(fact => {
@@ -807,9 +811,22 @@ function proberSeesParent(
     if (arm === null) return true
     if (arm === probe || !mayShareP(p, probe, arm) || wireDenied(p, arm)) return false
     if (p.view.order(probe.ref, arm.ref) === 'before') return false
-    if (!bindsServerMintedHandleAtSlot(p, create, arm, parent).ok) return false
+    if (!addresses(arm)) return false
     return before.size === 0 || [...before.keys()].some(h => mayShow(p, arm, h))
   })
+}
+
+/**
+ * `arm`'s raw request path (query dropped, one trailing `/` folded) is the listing's: any other query reads the same
+ * collection. A percent-escape the kernel does not decode may alias it, so it addresses the listing (veto polarity).
+ */
+function onListingPath(arm: CustodyArm, listing: CustodyArm): boolean {
+  const path = (a: CustodyArm): string => {
+    const [raw = ''] = a.fact.pathAndQuery.split('?')
+    return raw.length > 1 && raw.endsWith('/') ? raw.slice(0, -1) : raw
+  }
+  const own = path(arm)
+  return own.includes('%') || own === path(listing)
 }
 
 function judgeBirth(
@@ -835,8 +852,9 @@ function judgeBirth(
   const reRead = memberHandles(ownerRead(p, m.listingReRead), m)
   const after = memberHandles(ownerRead(p, m.listingAfter), m)
   if (before === null || reRead === null || after === null) return no('birth_members_unread')
-  if (proberSeesParent(p, probe, e.create, parent.handle, before))
-    return no('collection_shared_with_prober')
+  const atParent = (arm: CustodyArm) =>
+    bindsServerMintedHandleAtSlot(p, e.create, arm, parent.handle).ok
+  if (proberSeesCollection(p, probe, atParent, before)) return no('collection_shared_with_prober')
   if (reRead.size !== before.size || [...reRead.keys()].some(x => !before.has(x)))
     return no('stability_drift')
   if (before.has(child)) return no('birth_member_preexisting')

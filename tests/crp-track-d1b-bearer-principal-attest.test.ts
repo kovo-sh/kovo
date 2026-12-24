@@ -203,6 +203,8 @@ async function proveRound(
     wire.push(`${actor} ${sent.method} ${sent.pathAndQuery} ${res.status}`)
     recordLiveRoleDenialWitness(
       { ledger, pageExclusive: () => false },
+      { kind: 'canonical' },
+      { count: () => {} },
       {
         factLogSeq: fact.seq,
         exchangeId,

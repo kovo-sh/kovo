@@ -74,8 +74,8 @@ async function sessionRuntime(origin: string) {
       ]),
     ),
     seedTemplates: [
-      { method: 'GET', pathTemplate: '/logout' },
-      { method: 'GET', pathTemplate: '/api/me' },
+      { method: 'GET', pathTemplate: '/logout', provenance: 'captured' },
+      { method: 'GET', pathTemplate: '/api/me', provenance: 'captured' },
     ],
   })
   disposers.push(() => rt.dispose())

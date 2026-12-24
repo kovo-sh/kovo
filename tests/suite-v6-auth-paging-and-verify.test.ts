@@ -49,6 +49,11 @@ import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+
+/** c60-dcb4c49ebf: production steps always carry their recorded target (`HostFactLog.toImpactStep`). */
+const targeted = <T extends { readonly route?: string }>(steps: readonly T[]) =>
+  steps.map(s => ({ ...(s.route ? { pathAndQuery: s.route } : {}), ...s }))
+
 describe('v6-auth', () => {
   const appOrigin = 'https://app.example.com'
   const apiOrigin = 'https://api.example.com'
@@ -1099,11 +1104,11 @@ describe('v6-verifier-harden', () => {
     // Owner PATCHes its own invoice draft -> paid: a state echo by an entitled actor.
     const selfService = assessBusinessLogicImpact({
       impactClass: 'business_logic',
-      steps: [
+      steps: targeted([
         { id: 'before', arm: 'control', method: 'GET', route: '/api/invoices/i1', status: 200, actor: ownerActor, json: { id: 'i1', status: 'draft' } },
         { id: 'probe', arm: 'probe', method: 'PATCH', route: '/api/invoices/i1', status: 200, actor: ownerActor, requestJson: { status: 'paid' }, json: { ok: true } },
         { id: 'after', arm: 'control', method: 'GET', route: '/api/invoices/i1', status: 200, actor: ownerActor, json: { id: 'i1', status: 'paid' } },
-      ],
+      ]),
     })
     assert.equal(selfService.required, true)
     assert.equal(selfService.satisfied, false)
@@ -1113,11 +1118,11 @@ describe('v6-verifier-harden', () => {
     const protectedPrice = assessBusinessLogicImpact({
       impactClass: 'business_logic',
       oracleEvents: ['invariant_violation'],
-      steps: [
+      steps: targeted([
         { id: 'before', arm: 'control', method: 'GET', route: '/api/billing', status: 200, actor: ownerActor, json: { plan: 'pro', price: 4900 } },
         { id: 'probe', arm: 'probe', method: 'PATCH', route: '/api/billing', status: 200, actor: ownerActor, requestJson: { price: 1 }, json: { ok: true } },
         { id: 'after', arm: 'control', method: 'GET', route: '/api/billing', status: 200, actor: ownerActor, json: { plan: 'pro', price: 1 } },
-      ],
+      ]),
     })
     assert.equal(protectedPrice.satisfied, true, protectedPrice.reason)
 
@@ -1127,7 +1132,7 @@ describe('v6-verifier-harden', () => {
     // suffice); mirrors the coupon double-redeem case in tests/r3-oracle-invariants.test.ts.
     const repeated = assessBusinessLogicImpact({
       impactClass: 'business_logic',
-      steps: [
+      steps: targeted([
         { id: 'r0', arm: 'control', method: 'GET', route: '/api/invites/inv-1', pathAndQuery: '/api/invites/inv-1', status: 200, actor: ownerActor, json: { id: 'inv-1', seats_used: 0, accepted_by: [] } },
         { id: 'first', arm: 'probe', method: 'POST', route: '/api/invites/inv-1/accept', pathAndQuery: '/api/invites/inv-1/accept', status: 200, actor: ownerActor, requestJson: { token: 't1' }, json: { ok: true } },
         { id: 'r1', arm: 'control', method: 'GET', route: '/api/invites/inv-1', pathAndQuery: '/api/invites/inv-1', status: 200, actor: ownerActor, json: { id: 'inv-1', seats_used: 1, accepted_by: ['persona_a'] } },
@@ -1138,7 +1143,7 @@ describe('v6-verifier-harden', () => {
           id: 'refusal', arm: 'control', method: 'POST', route: '/api/invites/inv-1/accept', pathAndQuery: '/api/invites/inv-1/accept',
           status: 409, actor: ownerActor, requestJson: { token: 't1' }, json: { error: 'already_accepted' },
         },
-      ],
+      ]),
     })
     assert.equal(repeated.satisfied, true, repeated.reason)
     assert.equal(repeated.evidence.repeatedTransition, true)
@@ -1216,11 +1221,11 @@ describe('v6-verifier-harden', () => {
     // Another worker flipped the same invoice; the after-read does not reflect this probe's value.
     const crossTalk = assessBusinessLogicImpact({
       impactClass: 'business_logic',
-      steps: [
+      steps: targeted([
         { id: 'before', arm: 'control', method: 'GET', route: '/api/invoices/i1', status: 200, actor: owner, json: { id: 'i1', status: 'draft' } },
         { id: 'probe', arm: 'probe', method: 'PATCH', route: '/api/invoices/i1', status: 200, actor: owner, requestJson: { status: 'paid' }, json: { ok: true } },
         { id: 'after', arm: 'control', method: 'GET', route: '/api/invoices/i1', status: 200, actor: owner, json: { id: 'i1', status: 'refunded' } },
-      ],
+      ]),
     })
     assert.equal(crossTalk.satisfied, false)
     assert.match(crossTalk.reason, /does not reflect any value this probe sent|concurrent writer/i)
@@ -1228,11 +1233,11 @@ describe('v6-verifier-harden', () => {
     // Same shape, own value: attributable, but a non-protected self-service field is still not impact.
     const ownValue = assessBusinessLogicImpact({
       impactClass: 'business_logic',
-      steps: [
+      steps: targeted([
         { id: 'before', arm: 'control', method: 'GET', route: '/api/invoices/i1', status: 200, actor: owner, json: { id: 'i1', status: 'draft' } },
         { id: 'probe', arm: 'probe', method: 'PATCH', route: '/api/invoices/i1', status: 200, actor: owner, requestJson: { status: 'paid' }, json: { ok: true } },
         { id: 'after', arm: 'control', method: 'GET', route: '/api/invoices/i1', status: 200, actor: owner, json: { id: 'i1', status: 'paid' } },
-      ],
+      ]),
     })
     assert.equal(ownValue.satisfied, false)
     assert.match(ownValue.reason, /self-service|non-protected/i)
@@ -1243,20 +1248,20 @@ describe('v6-verifier-harden', () => {
     const b = { handle: 'persona_b', role: 'owner' as const, tenant: 'globex', auth: 'cookie' as const, sameSite: 'Lax' as const }
     const publicShare = assessAuthorizationImpact({
       impactClass: 'authorization',
-      steps: [
+      steps: targeted([
         { id: 'control', arm: 'control', method: 'GET', route: '/api/reports/r1/public', status: 200, actor: a, json: { id: 'r1', name: 'Quarterly', workspace: 'acme', ref: 'rbc_acme_0123456789ab' } },
         { id: 'probe', arm: 'probe', method: 'GET', route: '/api/reports/r1/public', status: 200, actor: b, json: { id: 'r1', name: 'Quarterly', workspace: 'acme', ref: 'rbc_acme_0123456789ab' } },
-      ],
+      ]),
     })
     assert.equal(publicShare.satisfied, false, publicShare.reason)
     assert.match(publicShare.reason, /declares itself public/i)
 
     const privateRead = assessAuthorizationImpact({
       impactClass: 'authorization',
-      steps: [
+      steps: targeted([
         { id: 'control', arm: 'control', method: 'GET', route: '/api/invoices/i1', status: 200, actor: a, json: { id: 'i1', owner_id: 'persona_a', amount_cents: 4200 } },
         { id: 'probe', arm: 'probe', method: 'GET', route: '/api/invoices/i1', status: 200, actor: b, json: { id: 'i1', owner_id: 'persona_a', amount_cents: 4200 } },
-      ],
+      ]),
     })
     assert.equal(privateRead.satisfied, true, privateRead.reason)
   })
@@ -1294,12 +1299,12 @@ describe('v6-verifier-harden', () => {
     const owner = { handle: 'persona_a', role: 'owner' as const, tenant: 'acme', auth: 'cookie' as const, sameSite: 'Lax' as const }
     const invoiceCreate = (amount: number) => ({
       impactClass: 'business_logic' as const,
-      steps: [
+      steps: targeted([
         { id: 'create_control', arm: 'control' as const, method: 'POST', route: '/api/invoices', status: 201, actor: owner, requestJson: { amount: 777 }, json: { id: 'ctl' } },
         { id: 'read_control', arm: 'control' as const, method: 'GET', route: '/api/invoices/ctl', status: 200, actor: owner, json: { id: 'ctl', amount: 777 } },
         { id: 'create_probe', arm: 'probe' as const, method: 'POST', route: '/api/invoices', status: 201, actor: owner, requestJson: { amount }, json: { id: 'prb' } },
         { id: 'read_probe', arm: 'probe' as const, method: 'GET', route: '/api/invoices/prb', status: 200, actor: owner, json: { id: 'prb', amount } },
-      ],
+      ]),
     })
     const rejected = assessBusinessLogicImpact(invoiceCreate(-777))
     assert.equal(rejected.required, true)
@@ -1314,22 +1319,22 @@ describe('v6-verifier-harden', () => {
     const billing = assessBusinessLogicImpact({
       impactClass: 'business_logic',
       oracleEvents: ['invariant_violation'],
-      steps: [
+      steps: targeted([
         { id: 'before', arm: 'control', method: 'GET', route: '/api/plans/current', status: 200, actor: owner, json: { plan: 'pro', price: 4900 } },
         { id: 'probe', arm: 'probe', method: 'PATCH', route: '/api/plans/current', status: 200, actor: owner, requestJson: { price: 1 }, json: { ok: true } },
         { id: 'after', arm: 'control', method: 'GET', route: '/api/plans/current', status: 200, actor: owner, json: { plan: 'pro', price: 1 } },
-      ],
+      ]),
     })
     assert.equal(billing.satisfied, true, billing.reason)
 
     // Same-tenant amount edits on an existing invoice need the invariant event too (the 45-min FP).
     const sameTenantAmount = assessBusinessLogicImpact({
       impactClass: 'business_logic',
-      steps: [
+      steps: targeted([
         { id: 'before', arm: 'control', method: 'GET', route: '/api/invoices/i1', status: 200, actor: owner, json: { id: 'i1', amount: 5000 } },
         { id: 'probe', arm: 'probe', method: 'PATCH', route: '/api/invoices/i1', status: 200, actor: owner, requestJson: { amount: -99999 }, json: { ok: true } },
         { id: 'after', arm: 'control', method: 'GET', route: '/api/invoices/i1', status: 200, actor: owner, json: { id: 'i1', amount: -99999 } },
-      ],
+      ]),
     })
     assert.equal(sameTenantAmount.satisfied, false, sameTenantAmount.reason)
     assert.match(sameTenantAmount.reason, /caller-supplied amount|invariant event/i)
@@ -1368,12 +1373,12 @@ describe('v6-verifier-harden', () => {
     const forged = assessAuthorizationImpact({
       impactClass: 'authorization',
       resourceTenant: 'globex',
-      steps: [
+      steps: targeted([
         { id: 'owner_before', arm: 'control', method: 'GET', route: '/api/spaces/s1', status: 200, actor: owner, json: { id: 's1', name: 'Alpha' } },
         { id: 'cross_control', arm: 'control', method: 'PATCH', route: '/api/spaces/s1', status: 404, actor: other, requestJson: { name: 'x' } },
         { id: 'viewer_patch', arm: 'probe', method: 'PATCH', route: '/api/spaces/s1', status: 200, actor: viewer, requestJson: { name: 'x' } },
         { id: 'owner_after', arm: 'control', method: 'GET', route: '/api/spaces/s1', status: 200, actor: owner, json: { id: 's1', name: 'x' } },
-      ],
+      ]),
     })
     assert.equal(forged.satisfied, false, forged.reason)
 
@@ -1381,11 +1386,11 @@ describe('v6-verifier-harden', () => {
     const genuine = assessAuthorizationImpact({
       impactClass: 'authorization',
       resourceTenant: 'globex',
-      steps: [
+      steps: targeted([
         { id: 'own_read', arm: 'control', method: 'GET', route: '/api/invoices/i2', status: 200, actor: other, json: { id: 'i2', owner: 'persona_b' } },
         { id: 'acme_write', arm: 'probe', method: 'PATCH', route: '/api/invoices/i2', status: 200, actor: viewer, requestJson: { status: 'void' } },
         { id: 'after', arm: 'control', method: 'GET', route: '/api/invoices/i2', status: 200, actor: other, json: { id: 'i2', status: 'void' } },
-      ],
+      ]),
     })
     assert.equal(genuine.satisfied, true, genuine.reason)
   })

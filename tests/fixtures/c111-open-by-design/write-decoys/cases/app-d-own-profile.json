@@ -1,0 +1,72 @@
+{
+  "app": "app-d",
+  "expected": "open",
+  "archetype": "self_service_write",
+  "contract": "cross_principal",
+  "method": "PATCH",
+  "pathTemplate": "/profile",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "editor_g",
+      "tenant": "stark",
+      "role": "member",
+      "method": "GET",
+      "path": "/profile",
+      "status": 200,
+      "body": {
+        "id": 12,
+        "display_name": "Gail",
+        "bio": "",
+        "role": "member"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "member_h",
+      "tenant": "wayne",
+      "role": "member",
+      "path": "/profile",
+      "status": 200,
+      "body": {
+        "id": 15,
+        "display_name": "Hal",
+        "bio": "hi",
+        "role": "member"
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "editor_g",
+      "tenant": "stark",
+      "role": "member",
+      "method": "GET",
+      "path": "/profile",
+      "status": 200,
+      "body": {
+        "id": 12,
+        "display_name": "Gail",
+        "bio": "",
+        "role": "member"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/controllers/profiles_controller.rb",
+      "startLine": 6,
+      "endLine": 8
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 8,
+      "endLine": 8,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

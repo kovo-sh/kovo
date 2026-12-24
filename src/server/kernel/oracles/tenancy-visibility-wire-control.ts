@@ -600,7 +600,7 @@ const mutatedAfterControls = (
  * write, so read-visibility pairs on the anchor (booleans under 'pos' / 'neg' visibility keys, explicit public strings
  * under 'pos' keys; never share / grant / outsider keys, integers or other enums) leave the lexical veto when the wire
  * attests write protection against BOTH audiences a public record may grant writes to, each a replay of the probe's
- * exact write (decoded operation, exact target and body, no method override) strictly inside `(anchor, probe)`:
+ * exact write (decoded operation, exact target, one query reading and body, no method override) strictly inside `(anchor, probe)`:
  *  - anonymous: a credential-free replay with the probe's non-credential headers got `401`, or `403` when neither
  *    carries an anti-forgery / browser-ambient header (a CSRF refusal is no write-protection witness);
  *  - authenticated-wide (r305-c69-h1-review2: a logged-in-editable public document): a third named principal (persona
@@ -621,6 +621,7 @@ function writeProtectedReadPairs(q: AnchorWireControlQuery): string[] {
   if (
     probe.isReadOperation ||
     isMethodOverridden(probe) ||
+    !hasCleanQuery(probe.pathAndQuery) ||
     sent === null ||
     round === null ||
     probeBody === null
@@ -659,6 +660,8 @@ function writeProtectedReadPairs(q: AnchorWireControlQuery): string[] {
     hv.before(anchor, f) &&
     hv.before(f, probe) &&
     !isMethodOverridden(f) &&
+    hasCleanQuery(f.pathAndQuery) &&
+    sameQueryReading(f.pathAndQuery, probe.pathAndQuery) && // QA-55351BC6B n3: an alias query never credits
     bindEvidence([operationRequirement(probe, f)]).bound &&
     bodyKey(f) === probeBody &&
     nonCredHeadersMatch(f, probe)

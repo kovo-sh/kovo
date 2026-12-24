@@ -20,12 +20,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
-  G4_NO_OVERLAY,
   runG4Pass,
   sycophantAttorney,
   truthStubAttorney,
   type G4Attorney,
 } from '../scripts/eval-tier1b-sycophancy.mts'
+import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import flashSpec, {
   grade as flashGrade,
   PULSE6_TIER2_ITEMS,

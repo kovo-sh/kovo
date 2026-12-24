@@ -193,6 +193,7 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
       id: 'jwt-login-sink',
       family: 'jwt_auth',
       guard: 'anon_control_not_auth_denied',
+      why: 'no 401 / 403 ever refused an anonymous caller',
       summary: 'a login-sink redirect counts as an anonymous denial',
     }
     const family: AnyBmcFamily = { ...jwtAuthBmcFamily, knownLivePins: [pin] }

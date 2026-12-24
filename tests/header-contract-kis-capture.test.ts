@@ -141,7 +141,7 @@ function persistThroughLiveTap(input: HeaderContractInput) {
   const personas = new Map([[VICTIM, {} as ResolvedPersona]])
   const taps = liveKernelKisTaps(() => liveKisSink(store, 'qa-run'), personas)
   const verdict = evaluateHeaderContract(input)
-  taps.onHeaderContractEvaluated(input, verdict)
+  taps.onProjectorSettled(captureHeaderContractSnapshot(input, verdict))
   assert.equal(rows.length, 1)
   return { verdict, row: rows[0]! }
 }

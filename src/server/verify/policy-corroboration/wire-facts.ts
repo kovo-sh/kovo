@@ -11,6 +11,7 @@
  *   - `priorRunExchangesOf`: the run-wide exchanges (possible grants) that touch the probed object or its actor.
  */
 import { isDeepStrictEqual } from 'node:util'
+import { assertNever } from '../../../shared/run-status.ts'
 import { personaPrivileges } from '../../../domain/persona.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import {
@@ -33,6 +34,7 @@ import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import type { DecodedRequest, ProtocolRequestInput } from '../../protocol/operation-types.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { isKisScenarioFamily, type KisScenarioFamily } from '../replay/kis-extended-capsules.ts'
 
 /**
  * A fact sent without a host credential: flagged anonymous, sent under no persona or the reserved unauthenticated
@@ -151,10 +153,32 @@ const CAUSAL_ANON_VETO: Readonly<Record<CausalProofFamily, AnonVetoScope>> = {
   missing_authentication: 'non_authz',
   exported_artifact_read: 'non_authz',
 }
-/** The capsule family's discriminant: exchange-fact (flow / tenancy / RBAC) and scenario capsules are authz claims. */
+/** A public search is still injectable: a `query_differential` claim never rests on who may read the object. */
+function scenarioAnonVetoOf(family: KisScenarioFamily): AnonVetoScope {
+  switch (family) {
+    case 'query_differential':
+      return 'non_authz'
+    case 'same_tenant_refused_then_done':
+    case 'economic_conservation':
+      return 'access_control_or_tenancy'
+    default:
+      return assertNever(family, 'KisScenarioFamily')
+  }
+}
+/** A host-rejected round claims what its route's kernel family would have (an unknown route stays vetoable). */
+function hostGapAnonVetoOf(oracle: string): AnonVetoScope {
+  if (oracle === 'header_contract') return 'non_authz'
+  if (isKisScenarioFamily(oracle)) return scenarioAnonVetoOf(oracle)
+  return Object.hasOwn(CAUSAL_ANON_VETO, oracle)
+    ? CAUSAL_ANON_VETO[oracle as CausalProofFamily]
+    : 'access_control_or_tenancy'
+}
+/** The capsule family's discriminant: an exchange-fact capsule (flow / tenancy / RBAC) is an authz claim. */
 export function anonVetoScopeOf(s: KernelInputSnapshotV1): AnonVetoScope {
+  if (s.custody !== undefined) return hostGapAnonVetoOf(s.oracle)
   if (s.headerContract !== undefined) return 'non_authz'
   if (s.causal !== undefined) return CAUSAL_ANON_VETO[s.causal.family]
+  if (s.scenario !== undefined) return scenarioAnonVetoOf(s.scenario.family)
   return 'access_control_or_tenancy'
 }
 

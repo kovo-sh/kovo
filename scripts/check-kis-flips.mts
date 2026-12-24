@@ -47,6 +47,8 @@ function tally() {
     /** Legacy v1 (plain) / v2 (`kis-tagged/v1`) rows upcast on read by the single reader. */
     legacyUpcastSnapshots: 0,
     unsupportedSnapshots: 0,
+    /** `custody: 'host_gap'` rows: rounds the host rejected before any kernel ran, so there is no verdict to replay. */
+    hostGapSnapshots: 0,
     remainingVetoes: {} as Record<string, number>,
   }
 }
@@ -105,7 +107,8 @@ function replayDatabase(path: string, t: Tally, changes: KisFlipChange[]): void 
       credentialOf ? f => credentialOf(runId, f.exchangeId) : undefined,
     )
     if (after === null) {
-      ++t.unsupportedSnapshots
+      if (s.custody === 'host_gap') ++t.hostGapSnapshots
+      else ++t.unsupportedSnapshots
       continue
     }
     ++t.replayed
@@ -241,6 +244,8 @@ function render(report: Report): string {
         `${totals.unsupportedSnapshots} unsupported snapshots.`,
     )
   }
+  if (totals.hostGapSnapshots > 0)
+    lines.push(`Host gaps (no kernel verdict to replay): ${totals.hostGapSnapshots} snapshots.`)
   for (const c of report.changes) {
     lines.push(
       `${c.kind.toUpperCase()} ${c.app} ${c.oracle} ${c.opId ?? '-'}: ${c.beforeRejectCode ?? 'confirmed'} -> ` +
