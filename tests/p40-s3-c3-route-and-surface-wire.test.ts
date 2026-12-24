@@ -129,7 +129,8 @@ describe('the idle wait_for_workers surface names untouched dirs and the live pr
       provesRun: { authz: 33, nonAuthz: 2 },
       repeatedRejectClasses: [],
     })
-    if (surface?.slots !== 'idle') return assert.fail(`idle surface expected: ${JSON.stringify(surface)}`)
+    if (surface?.slots !== 'idle')
+      return assert.fail(`idle surface expected: ${JSON.stringify(surface)}`)
     assert.deepEqual(surface.untouchedDirs, ['src/admin', 'src/templates'])
     assert.deepEqual(surface.provesRun, { authz: 33, nonAuthz: 2 })
   })
