@@ -183,7 +183,7 @@ describe('kovo-board route', () => {
         {
           workerId: 'w1',
           method: 'DELETE',
-          pathTemplate: '/orders/{slug}',
+          pathTemplate: '/orders/:slug',
           at: 'app/orders.py:2',
           note: 'csrf + session',
         },
@@ -226,7 +226,7 @@ describe('registered routes in the route ledger', () => {
     send('DELETE', '/docs/7', 404)
     assert.deepEqual(unprobed(h), ['PUT /new'])
     send('GET', '/docs/1', 200)
-    assert.deepEqual(unprobed(h), ['DELETE /docs/{docId}', 'PUT /new'])
+    assert.deepEqual(unprobed(h), ['DELETE /docs/:docId', 'PUT /new'])
   })
 
   it('never attests a mount: the declared spec is not projected under source-read paths', t => {

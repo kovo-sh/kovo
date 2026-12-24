@@ -37,6 +37,7 @@ import {
   type RecordedProveExchange as RecordedRoundExchange,
   type RejectedProofRounds,
 } from './prove-rejection-diagnostics.ts'
+import { refusedSetupBehindUnsetSegment } from './prove-unset-segment-cause.ts'
 import { proveRejectionDetailOf } from './prove-rejection-detail.ts'
 import {
   ProveHttpTransportError,
@@ -303,6 +304,8 @@ async function runRoundScriptPhase(
         hint: roundTimeoutHintOf(msg),
       }
     }
+    const refusedSetup = refusedSetupBehindUnsetSegment(err, state, input.mode, pathTemplate)
+    if (refusedSetup !== null) return refusedSetup
     if (err instanceof ProveSandboxApiMisuseError) {
       // An unregistered misuse code fails closed to `sandbox_api_misuse` (a script defect, never `refuted`).
       const { known, reasonCode, environment } = proveSandboxMisuseOf(err.reasonCode)
