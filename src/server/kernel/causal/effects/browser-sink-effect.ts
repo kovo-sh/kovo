@@ -314,18 +314,32 @@ function ampStep(t: string, i: number): Step {
   return t[end] === ';' ? 'opaque' : null
 }
 
-/** One left-to-right pass of every codec a render or the app may apply (each decode strictly shortens the text). */
-function decodePass(t: string): Pass {
+/** A codec a render or the app may decode: WHATWG percent, a JS / JSON string literal, HTML character references. */
+type Codec = 'percent' | 'js' | 'html'
+/**
+ * The decoders a request plane may meet (P0 a748735136): each codec alone (the browser's HTML-only parse, a JSON parse,
+ * a URL decode) and all three in one pass. The combined pass alone is unsound: a JS introducer before a nonce whose
+ * first character is a single / octal escape letter consumes it there, while the HTML-only decode still spells it.
+ */
+const DECODERS: readonly (readonly Codec[])[] = [
+  ['percent', 'js', 'html'],
+  ['percent'],
+  ['js'],
+  ['html'],
+]
+
+/** One left-to-right pass of `codecs` (each decode strictly shortens the text; another introducer stays literal). */
+function decodePass(t: string, codecs: readonly Codec[]): Pass {
   let out = ''
   let i = 0
   while (i < t.length) {
     const c = t[i]
     const step =
-      c === '%'
+      c === '%' && codecs.includes('percent')
         ? percentStep(t, i)
-        : c === '\\'
+        : c === '\\' && codecs.includes('js')
           ? backslashStep(t, i)
-          : c === '&'
+          : c === '&' && codecs.includes('html')
             ? ampStep(t, i)
             : null
     if (step === 'opaque') return { kind: 'opaque' }
@@ -338,28 +352,34 @@ function decodePass(t: string): Pass {
 }
 
 /**
- * S1-RK7: the raw plane and every layer of its fixpoint decode (`decodePass` until it no longer changes). Each changing
- * pass strictly shortens the text, so the fixpoint is bounded by the plane's own length; a pass that does not shorten
- * (never expected) or an opaque spelling (a malformed `%XX` run, an unresolved named reference) yields `null`.
+ * S1-RK7: the raw plane and every text any sequence of `DECODERS` passes reaches (a superset of each single-codec
+ * fixpoint and of every interleaving of them). Each changing pass strictly shortens the text and a reached text is
+ * expanded once, so the closure is finite; a pass that does not shorten (never expected) or an opaque spelling (a
+ * malformed `%XX` run, an unresolved named reference) yields `null`.
  */
 function decodedLayers(raw: string): readonly string[] | null {
+  const seen = new Set([raw])
   const layers = [raw]
-  for (let cur = raw; ;) {
-    const next = decodePass(cur)
-    if (next.kind === 'opaque') return null
-    if (next.text === cur) return layers
-    if (next.text.length >= cur.length) return null
-    layers.push(next.text)
-    cur = next.text
+  for (let k = 0; k < layers.length; k += 1) {
+    const cur = layers[k]!
+    for (const codecs of DECODERS) {
+      const next = decodePass(cur, codecs)
+      if (next.kind === 'opaque') return null
+      if (next.text === cur || seen.has(next.text)) continue
+      if (next.text.length >= cur.length) return null
+      seen.add(next.text)
+      layers.push(next.text)
+    }
   }
+  return layers
 }
 
 /**
  * The sealed request may carry `nonce` (a5a9, S1-RK7): `requestCarries` sees it (verbatim, percent-decoded or in the
  * decoded JSON tree), or a request plane carries it under a codec the browser or the app may decode on render: any layer
- * of its fixpoint decode (`decodedLayers`: percent, JS / JSON string escapes, HTML references at any nesting), canonical
- * reflection text included, spells it verbatim, as CSS escapes, or as a Base64 / Base64URL core at any byte alignment
- * (the CSS and Base64 scans read the raw plane AND every decoded layer). An unreadable body or an opaque plane fails
+ * of its decode closure (`decodedLayers`: percent, JS / JSON string escapes, HTML references, alone or combined, at any
+ * nesting), canonical reflection text included, spells it verbatim, as CSS escapes, or as a Base64 / Base64URL core at
+ * any byte alignment (the CSS and Base64 scans read the raw plane AND every decoded layer). An unreadable body or an opaque plane fails
  * closed; a bare `%` or an unrelated escape no longer does (`requestCarries`'s undecidable `null` is decided here).
  */
 function requestMayCarry(p: FactEvidenceProjection, arm: CustodyArm, nonce: string): boolean {
