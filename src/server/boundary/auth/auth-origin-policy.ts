@@ -22,7 +22,7 @@ import { defaultScopeEvaluator as scopeEvaluator } from '../../core/scope/spi.ts
 import { isCredentialScopeHost, isIpLiteralHost, normalizeHostname } from '../../public-suffix.ts'
 import type { PlaywrightStorageState } from '../custody/vault.ts'
 import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
-import { SignInWrites } from './form-login-write-guard.ts'
+import { SignInCustodyGate } from './form-login-write-guard.ts'
 import { isRefreshRequestAllowed } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
 import {
@@ -85,7 +85,7 @@ export interface AuthOriginPolicy {
   readonly scopePolicy: ScopePolicy | undefined
   readonly custodyManifest: ObservedCustodyManifest | undefined
   /** `form_login` only (one policy per sign-in): the writes its browser may send to an exact origin. */
-  readonly signInWrites: SignInWrites | null
+  readonly signInWrites: SignInCustodyGate | null
   /** Admit a browser navigation/origin-list URL under this policy's local-lab mode (throws a labelled refusal). */
   admitUrl(raw: string, label: string): URL
   /** Header/bearer capture scope (non-exact profiles) and the egress admission set of `headless_refresh`. */
@@ -497,7 +497,7 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
 
 /**
  * Form/OIDC login browser: exact origins (allowlist + login origin) are reachable with any method, each write only as
- * `signInWrites` admits it (asked by the route guard and by the proxy, beside this policy); other in-scope
+ * `signInWrites` admits it (asked by the CDP gate and by the proxy, beside this policy); other in-scope
  * origins (the allowlist + login origin scope) only read-only; plaintext only exactly; no unproven socket message (`WS`). `idpOrigins` are the lab sign-in
  * identity providers the host registered for the persona (`lab-sign-in-providers.ts`): HTTPS only, any method (the
  * sign-in widget navigates and submits there), and never an exact credential origin (no cookie, storage or bearer
@@ -573,7 +573,7 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
     allowLocalLab: p.allowLocalLab,
     scopePolicy: p.scopePolicy,
     custodyManifest: undefined,
-    signInWrites: new SignInWrites(lab),
+    signInWrites: new SignInCustodyGate(lab),
     admitUrl: (raw: string, label: string) => admitBrowserHttpUrl(raw, false, label),
     // Wire-bearer capture scope is the persona allowlist itself (never the login-origin-widened subresource list).
     isInScope: (origin: string) => isOriginInScope(origin, allowlist),

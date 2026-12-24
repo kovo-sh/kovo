@@ -13,7 +13,6 @@ import type { LoopbackProxyRuntime } from './gateway-loopback-handlers.ts'
 import type {
   EgressGatewayHost,
   EgressLoopbackProxy,
-  LoopbackConnectTicket,
   LoopbackProxyContextBinding,
   LoopbackProxyCredentials,
 } from './gateway-types.ts'
@@ -31,11 +30,6 @@ function mintLoopbackProxyCredentials(): {
   const password = randomBytes(24).toString('base64url')
   const authorizationHeader = `Basic ${Buffer.from(`${username}:${password}`, 'utf8').toString('base64')}`
   return { credentials: { username, password }, authorizationHeader }
-}
-
-/** The authority a client names in its `CONNECT` for `target`, as `parseConnectAuthority` spells it. */
-function connectAuthorityOf(target: URL): string {
-  return `${target.hostname}:${target.port || (target.protocol === 'https:' ? 443 : 80)}`
 }
 
 function parseBasicProxyAuthorization(
@@ -71,8 +65,6 @@ export async function startLoopbackProxy(
     string,
     { credentials: LoopbackProxyCredentials; state: LoopbackProxyPolicy }
   >()
-  /** Unredeemed `CONNECT` tickets by username; redeeming one deletes it. */
-  const tickets = new Map<string, { password: string; authority: string }>()
   const activeSockets = new Set<Duplex>()
   /** Live sockets per authenticated binding (keyed by its policy state) for `severAll()`. */
   const bindingSockets = new Map<LoopbackProxyPolicy, Set<Duplex>>()
@@ -139,19 +131,8 @@ export async function startLoopbackProxy(
     return null
   }
 
-  const redeemConnectTicket = (req: IncomingMessage): { authority: string } | null => {
-    const parsed = parseBasicProxyAuthorization(
-      parseRawHeadersNullProto(req.rawHeaders)['proxy-authorization'],
-    )
-    const ticket = parsed ? tickets.get(parsed.username) : undefined
-    if (!parsed || !ticket || !constantTimeStringEqual(parsed.password, ticket.password))
-      return null
-    tickets.delete(parsed.username)
-    return { authority: ticket.authority }
-  }
-
   const runtime: LoopbackProxyRuntime = {
-    ...{ host, defaultState, authenticate, redeemConnectTicket, trackSocket },
+    ...{ host, defaultState, authenticate, trackSocket },
   }
   const server: HttpServer = createHttpServer((req: IncomingMessage, res: ServerResponse) => {
     void handleLoopbackHttpRequest(runtime, req, res)
@@ -215,14 +196,6 @@ export async function startLoopbackProxy(
         },
       }
     },
-    mintConnectTicket(target: URL): LoopbackConnectTicket {
-      const { username, password } = mintLoopbackProxyCredentials().credentials
-      if (!closed) tickets.set(username, { password, authority: connectAuthorityOf(target) })
-      return {
-        proxyConfig: { server: url, username, password },
-        revoke: () => void tickets.delete(username),
-      }
-    },
     updatePolicy(patch: Partial<LoopbackProxyPolicy>): void {
       Object.assign(defaultState, patch)
     },
@@ -230,7 +203,6 @@ export async function startLoopbackProxy(
       if (closed) return
       closed = true
       contextPolicies.clear()
-      tickets.clear()
       bindingSockets.clear()
       destroyAll(activeSockets)
       activeSockets.clear()

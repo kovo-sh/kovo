@@ -20,6 +20,7 @@ import {
   type ObservedAuthCustodyFacts,
 } from '../../core/http/auth-custody-facts.ts'
 import { canonicalMethod, isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import type { LosslessHeaderList } from '../../core/http/header-planes.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { setCookieLines } from '../../core/http/html-wire-codec.ts'
 import {
@@ -438,7 +439,7 @@ interface PlaywrightResponseShape {
  * are read (`text/event-stream` included: an event stream can deliver a credential too). A body still streaming at
  * the settle deadline is abandoned and the capture reports `truncated`, so no response blocks capture completion.
  */
-export function readsBody(resourceType: string | undefined, status: number): boolean {
+function readsBody(resourceType: string | undefined, status: number): boolean {
   if (resourceType !== undefined && resourceType !== 'xhr' && resourceType !== 'fetch') return false
   return status < 300 || status >= 400
 }
@@ -465,8 +466,12 @@ const SETTLE_CUTOFF: unique symbol = Symbol('custody-settle-cutoff')
  * capture reports `truncated` instead of holding capture completion open until the page closes.
  */
 export function createCustodyExchangeRecorder(): {
-  /** `hostHeaders`: the answer's headers as the host read them, when it answered for the browser (`fulfill`). */
-  onResponse: (value: unknown, hostHeaders?: Readonly<Record<string, string>>) => void
+  onResponse: (value: unknown) => void
+  /** A request the host refused: it has headers and no answer. Its body is never kept. */
+  onRefused: (
+    request: { readonly method: string; readonly url: string },
+    headers: LosslessHeaderList,
+  ) => void
   settle: () => Promise<{ exchanges: CapturedExchange[]; truncated: boolean }>
 } {
   const pending: Array<Promise<CapturedExchange | null>> = []
@@ -476,14 +481,10 @@ export function createCustodyExchangeRecorder(): {
     cutOff = () => resolve(SETTLE_CUTOFF)
   })
   const untilCutoff = <T>(value: T | Promise<T>) => Promise.race([Promise.resolve(value), cutoff])
-  const read = async (
-    response: PlaywrightResponseShape,
-    hostHeaders: Readonly<Record<string, string>> | undefined,
-  ): Promise<CapturedExchange | null> => {
+  const read = async (response: PlaywrightResponseShape): Promise<CapturedExchange | null> => {
     const request = response.request()
     const requestHeaders = await untilCutoff(request.allHeaders?.())
-    // The browser never reports the `Set-Cookie` of an answer it was handed.
-    const responseHeaders = hostHeaders ?? (await untilCutoff(response.allHeaders?.()))
+    const responseHeaders = await untilCutoff(response.allHeaders?.())
     if (requestHeaders === SETTLE_CUTOFF || responseHeaders === SETTLE_CUTOFF) {
       truncated = true
       return null
@@ -521,16 +522,24 @@ export function createCustodyExchangeRecorder(): {
       requestBody,
     }
   }
+  const hasRoom = (): boolean => {
+    if (pending.length < CREDENTIAL_PROVENANCE_BUDGET.maxExchanges) return true
+    truncated = true
+    return false
+  }
   return {
-    onResponse(value, hostHeaders) {
-      if (!isResponseShape(value)) return
-      if (pending.length >= CREDENTIAL_PROVENANCE_BUDGET.maxExchanges) {
-        truncated = true
-        return
-      }
+    onRefused({ method, url }, headers) {
+      if (!hasRoom()) return
+      const requestHeaders = Object.fromEntries(headers)
+      pending.push(
+        Promise.resolve({ method, url, requestHeaders, status: undefined, responseHeaders: {} }),
+      )
+    },
+    onResponse(value) {
+      if (!isResponseShape(value) || !hasRoom()) return
       // A page torn down mid-read yields no exchange: the manifest reports it as `truncated`.
       pending.push(
-        read(value, hostHeaders).catch(() => {
+        read(value).catch(() => {
           truncated = true
           return null
         }),

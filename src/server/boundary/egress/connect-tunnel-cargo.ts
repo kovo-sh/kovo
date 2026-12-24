@@ -16,9 +16,6 @@ import { openPlaintextWsTunnelGate, type PlaintextWsTunnel } from './plaintext-w
  */
 export type TunnelCargoKind = 'plaintext_ws' | 'opaque' | 'by_first_byte'
 
-/** `host_request`: the host's own request behind a single-use ticket, admitted before the dial and relayed unread. */
-export type ConnectedCargoKind = TunnelCargoKind | 'host_request'
-
 /** What a tunnel to the host and port of `secure` may carry: whether the policy grants its plaintext twin, and it too. */
 export function tunnelCargoOf(policy: EgressPolicy, secure: URL): TunnelCargoKind {
   // Asked as a `GET`: a rule may admit an `https:` CONNECT on behalf of its `http:` twin.
@@ -103,11 +100,8 @@ async function relayByFirstByte(
 }
 
 /** Relay one connected tunnel; returns at once, the socket events drive it. */
-export function relayConnectedTunnel(kind: ConnectedCargoKind, tunnel: ConnectedTunnel): void {
+export function relayConnectedTunnel(kind: TunnelCargoKind, tunnel: ConnectedTunnel): void {
   switch (kind) {
-    case 'host_request':
-      relayTargetUnread(tunnel)
-      return relayClientUnread(tunnel)
     case 'plaintext_ws':
       return openPlaintextWsTunnelGate(tunnel)
     case 'opaque':

@@ -69,13 +69,21 @@ export function jsonLeaves(body: string | undefined): JsonLeaf[] {
   return out
 }
 
-/** Add every response header value and scalar JSON body leaf of a sign-in response to `issued`. */
+/**
+ * Add every response header value and scalar JSON body leaf of a sign-in response to `issued`, each also without its auth
+ * scheme: an app that answers `"Bearer abc"` may read `abc` from a header of its own.
+ */
 function recordIssued(issued: Set<string>, exchange: CapturedExchange): void {
+  const issue = (value: string): void => {
+    issued.add(value)
+    const remainder = credentialRemainder(value)
+    if (remainder !== null) issued.add(remainder)
+  }
   for (const [name, raw] of Object.entries(exchange.responseHeaders)) {
     if (name.toLowerCase() === 'set-cookie') continue
-    for (const value of typeof raw === 'string' ? raw.split('\n') : raw) issued.add(value.trim())
+    for (const value of typeof raw === 'string' ? raw.split('\n') : raw) issue(value.trim())
   }
-  for (const { value } of jsonLeaves(exchange.responseBody)) issued.add(value)
+  for (const { value } of jsonLeaves(exchange.responseBody)) issue(value)
 }
 
 /** A request header that may carry a session credential this module owns (see the module doc for the exclusions). */

@@ -10,16 +10,19 @@ import type { LabVendorRoutes } from '../src/domain.ts'
 import { resolveAuthOriginPolicy } from '../src/server/boundary/auth/auth-origin-policy.ts'
 import { createAuthWireObserver } from '../src/server/boundary/auth/auth-wire-observer.ts'
 import { installFormLoginRouteGuard } from '../src/server/boundary/auth/persona-auth-browser.ts'
-import type { PlaywrightFormContext } from '../src/server/boundary/auth/persona-auth-types.ts'
+import type {
+  PlaywrightFormContext,
+  PlaywrightFormPage,
+} from '../src/server/boundary/auth/persona-auth-types.ts'
 import {
   blockedSignInReason,
   createSignInBlockRecorder,
 } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
-import { createSignInHostFetch } from '../src/server/boundary/auth/sign-in-host-fetch.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { LabVendorSession } from '../src/server/boundary/egress/lab-vendor-route.ts'
 import { BrokerDenied, RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
+import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { sealRunEgress } from '../src/server/orchestration/run-egress-seal.ts'
 import { authProxy, formPolicy } from './helpers/auth-origin-policy-helpers.ts'
 import { chattyLoginApp, POLL, PRESENCE, serveWriteLedger } from './helpers/chatty-login-app.ts'
@@ -44,87 +47,137 @@ async function through(proxy: ProxyConfig, method: string, target: string) {
 }
 
 const NO_VENDOR: LabVendorRoutes = { kind: 'none' }
+const VENDOR: LabVendorRoutes = {
+  ...{ kind: 'gate', proxy: { host: '127.0.0.1', port: 9 }, caPem: '' },
+  hosts: [{ host: 'idp.example.test', vendor: 'idp', label: 'IdP' }],
+}
 
-type RouteHandler = Parameters<PlaywrightFormContext['route']>[1]
-type Routed = ReturnType<Parameters<RouteHandler>[0]['request']>
+interface Hop {
+  readonly method?: string
+  readonly url: string
+  readonly headers?: Record<string, string>
+  readonly body?: string
+  readonly type?: 'Document' | 'Fetch'
+  readonly redirectedFrom?: string
+}
 
-const scriptPost = (url: string, headers: Record<string, string> = {}): Routed => ({
-  ...{ allHeaders: async () => headers, postDataBuffer: () => Buffer.from('{}') },
-  ...{ url: () => url, method: () => 'POST', resourceType: () => 'fetch' },
-  isNavigationRequest: () => false,
-})
-const formPost = (url: string): Routed => ({
-  ...{ url: () => url, method: () => 'POST', resourceType: () => 'document' },
-  ...{ isNavigationRequest: () => true, frame: () => ({ parentFrame: () => null }) },
-})
-
-/** The real route guard, policy and proxy of one sign-in; the test is the browser that routes requests to them. */
-async function guardedSignIn(
-  t: TestContext,
-  origin: string,
-  routes: LabVendorRoutes,
-  events: 'reported' | 'silent' = 'reported',
-) {
+/** The production route guard, CDP gate and proxy of one sign-in. The test is Chromium: it says what CDP says. */
+async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRoutes = NO_VENDOR) {
   const policy = resolveAuthOriginPolicy({
     ...{ profile: 'form_login', targetUrl: new URL(origin), allowlist: [origin] },
     ...{ allowLocalLab: true, idpOrigins: ['https://sso.example.test'], assetOrigins: undefined },
     ...{ scopePolicy: undefined, custodyManifest: undefined },
   })
+  const { signInWrites: writes } = policy
+  assert.ok(writes)
   const proxy = await authProxy(policy)
   t.after(() => proxy.close())
   const blocks = createSignInBlockRecorder()
-  let onRoute: RouteHandler | undefined
-  let jar: { name: string; value: string; domain: string }[] = []
-  const listeners = new Map<string, (value: never) => void>()
-  const context: PlaywrightFormContext = {
-    route: async (_url, handler) => void (onRoute = handler),
-    ...(events === 'silent'
-      ? {}
-      : {
-          on: (event: string, listener: (value: never) => void) =>
-            void listeners.set(event, listener),
-        }),
-    newPage: async () => assert.fail('no page is opened'),
-    cookies: async () => jar,
-    close: async () => undefined,
+  const observer = createAuthWireObserver({
+    ...{ policy, exactOriginHeadersOnly: false, recordCustody: true },
+    onNavigationOrigin: undefined,
+  })
+  const did: string[] = []
+  const replies = new Map<string, (what: string) => void>()
+  const bodies = new Map<string, string>()
+  const session = () => {
+    const listeners = new Map<string, (event: unknown) => void>()
+    const send = async (method: string, params: Record<string, string> = {}) => {
+      did.push(method)
+      const { requestId = '' } = params
+      if (method === 'Target.getTargetInfo') return { targetInfo: { targetId: 'main' } }
+      if (method === 'Fetch.getResponseBody')
+        return { body: bodies.get(requestId) ?? '', base64Encoded: false }
+      const answer =
+        method.slice('Fetch.'.length) + (params.errorReason ? `:${params.errorReason}` : '')
+      if (method !== 'Fetch.enable') replies.get(requestId)?.(answer)
+      return {}
+    }
+    const on = (event: string, listener: (event: unknown) => void) =>
+      void listeners.set(event, listener)
+    return {
+      api: { send, on },
+      emit: (event: string, value: unknown) => listeners.get(event)?.(value),
+    }
   }
-  await installFormLoginRouteGuard(
+  const [browser, own] = [session(), session()]
+  let onRoute: Parameters<PlaywrightFormContext['route']>[1] | undefined
+  const context = {
+    route: async (_url: string, handler: typeof onRoute) => void (onRoute = handler),
+    browser: () => ({ newBrowserCDPSession: async () => browser.api }),
+    newCDPSession: async () => own.api,
+  } as unknown as PlaywrightFormContext
+  const attachPage = await installFormLoginRouteGuard(
     { timeoutMs: 5_000, browserHostSafety: async () => ({ safe: true, addresses: [] }) },
     context,
     {
-      ...{ policy, pinnedHosts: new Map(), onRefusedWrite: blocks.onDenied },
-      hostFetch: createSignInHostFetch({ policy, proxy, timeoutMs: 5_000 }),
-      observer: createAuthWireObserver({
-        ...{ policy, exactOriginHeadersOnly: false, recordCustody: true },
-        onNavigationOrigin: undefined,
-      }),
+      ...{ policy, observer, pinnedHosts: new Map(), onRefusedWrite: blocks.onDenied },
+      declaredHeaders: asRawCallerHeaders({}),
       vendor: { routes, session: new LabVendorSession(), secrets: [] },
     },
   )
+  await attachPage({} as PlaywrightFormPage)
+  let hops = 0
+  const paused = (id: string, hop: Hop, more: Record<string, unknown>) => {
+    const { promise, resolve } = Promise.withResolvers<string>()
+    replies.set(id, resolve)
+    const { method = 'POST', url, headers = {}, body, type = 'Fetch' } = hop
+    const postDataEntries =
+      body === undefined ? [] : [{ bytes: Buffer.from(body).toString('base64') }]
+    browser.emit('Fetch.requestPaused', {
+      ...{ requestId: id, networkId: id, frameId: 'main', resourceType: type },
+      ...(hop.redirectedFrom === undefined ? {} : { redirectedRequestId: hop.redirectedFrom }),
+      request: { url, method, headers, hasPostData: body !== undefined, postDataEntries },
+      ...more,
+    })
+    return promise
+  }
   return {
-    ...{ policy, blocks },
+    ...{ writes, blocks, observer, did },
     post: () => through(proxy.proxyConfig, 'POST', `${origin}/login`),
-    fail: (request: Routed) => listeners.get('requestfailed')?.(request as never),
-    /** The browser keeps a cookie an answer set. */
-    keep: (name: string, value: string) =>
-      void (jar = [...jar, { name, value, domain: new URL(origin).hostname }]),
-    /** What the guard told the browser to do with one request; `send` is what continuing it does. */
-    route: async (routed: Routed, send = async () => {}) => {
-      listeners.get('request')?.(routed as never)
-      const did: string[] = []
+    /** Chromium is about to send `hop`: its id, and what it was told to do. */
+    ask: async (hop: Hop) => {
+      const id = `job-${++hops}`
+      own.emit('Network.requestWillBeSent', { requestId: id })
+      return { id, told: await paused(id, hop, {}) }
+    },
+    /** Its answer's head is here: what Chromium was told to do with it. */
+    answer: async (
+      id: string,
+      hop: Hop,
+      status: number,
+      headers: Record<string, string>,
+      body = '',
+    ) => {
+      bodies.set(id, body)
+      own.emit('Network.responseReceivedExtraInfo', { requestId: id, headers })
+      const shown = Object.entries(headers).filter(([name]) => name !== 'set-cookie')
+      const responseHeaders = shown.map(([name, value]) => ({ name, value }))
+      return await paused(id, hop, { responseStatusCode: status, responseHeaders })
+    },
+    lose: (id: string) => own.emit('Network.loadingFailed', { requestId: id }),
+    /** What Playwright's route was told to do with a request. */
+    route: async (request: Record<string, () => unknown>) => {
+      const told: string[] = []
       await onRoute?.({
-        request: () => routed,
-        abort: async code => void did.push(`abort:${code}`),
-        continue: async () => (did.push('continue'), await send()),
-        fulfill: async answer => void did.push(`fulfill:${answer.status}`),
-      })
-      return did
+        request: () => request,
+        abort: async (code: string) => void told.push(`abort:${code}`),
+        continue: async () => void told.push('continue'),
+        fulfill: async () => void told.push('fulfill'),
+      } as unknown as Parameters<typeof onRoute>[0])
+      return told
     },
   }
 }
 
+const SIGN_IN = { kind: 'secret', typed: 'p-1', account: 'ada' } as const
+const login = (origin: string): Hop => ({
+  ...{ url: `${origin}/login`, body: 'password=p-1' },
+  headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+})
+
 describe('a form login in a page that writes in the background', () => {
-  test('the proxy alone refuses every write the route guard gave no pass', async t => {
+  test('the proxy forwards a plaintext write only while a step is open', async t => {
     const app = await chattyLoginApp(t, '')
     const policy = formPolicy({ origin: app.origin, allowLocalLab: true })
     const proxy = await authProxy(policy)
@@ -135,126 +188,195 @@ describe('a form login in a page that writes in the background', () => {
     for (const path of [POLL, PRESENCE, '/login'])
       assert.equal(await send('POST', path), 'severed', path)
     assert.deepEqual(app.writes, [])
-    policy.signInWrites?.release({}, 'POST', new URL('/login', app.origin))
-    assert.equal(await send('POST', '/login'), 303)
+    await policy.signInWrites?.withSubmit(SIGN_IN, 5, async () => {
+      assert.equal(await send('POST', '/login'), 303)
+    })
     assert.equal(await send('POST', '/login'), 'severed')
-    assert.deepEqual(app.writes, ['POST /login'])
+    policy.signInWrites?.markSignedIn()
+    assert.equal(await send('POST', '/login'), 'severed')
+    policy.signInWrites?.beginOperatorStep()
+    assert.equal(await send('POST', '/checkout'), 200)
+    assert.deepEqual(app.writes, ['POST /login', 'POST /checkout'])
   })
 
-  test('a write the browser gave up leaves the proxy no pass, and a write without a method is refused', async t => {
-    const app = await chattyLoginApp(t, '')
-    const { policy, post, route, fail } = await guardedSignIn(t, app.origin, NO_VENDOR)
-    const request = formPost(`${app.origin}/login`)
-    /** One submit of the driver whose write the browser routes: what the guard told the browser to do. */
-    const submit = async (routed: Routed, send?: () => Promise<void>) =>
-      await policy.signInWrites?.withSubmit(() => route(routed, send))
-    assert.deepEqual(await submit(request), ['continue'])
-    fail(request)
-    assert.equal(await post(), 'severed', 'the request failed')
-    const closed = async () => Promise.reject(new Error('Target closed'))
-    assert.deepEqual(await submit(request, closed), ['continue', 'abort:blockedbyclient'])
-    assert.equal(await post(), 'severed', 'the browser never sent it')
-    assert.deepEqual(await submit({ url: request.url }), ['abort:blockedbyclient'])
-    assert.equal(await post(), 'severed')
-    assert.deepEqual(app.writes, [])
-    assert.deepEqual(await submit(request), ['continue'])
-    assert.equal(await post(), 303)
-  })
-
-  test('a spent pass is gone: the request it was for takes no later write its own', async t => {
-    const app = await chattyLoginApp(t, '')
-    const { policy, post, route, fail } = await guardedSignIn(t, app.origin, NO_VENDOR)
-    const [first, again] = [formPost(`${app.origin}/login`), formPost(`${app.origin}/login`)]
-    await policy.signInWrites?.withSubmit(async () => {
-      assert.deepEqual(await route(first), ['continue'])
-      assert.equal(await post(), 303)
-      assert.equal(await post(), 'severed', 'a 307 that repeats it holds no pass')
-      // The next write waits until the browser has an answer to this one, or gives it up.
-      fail(first)
-      assert.deepEqual(await route(again), ['continue'])
+  test('the sign-in leaves, its answer ends the step, and the write after it is refused and kept', async t => {
+    const app = 'http://127.0.0.1:9'
+    const { writes, ask, answer, post, observer, did } = await guardedSignIn(t, app)
+    assert.ok(did.includes('Fetch.enable') && did.includes('Network.enable'))
+    assert.equal((await ask(login(app))).told, 'failRequest:Aborted', 'no step is open')
+    await writes.withSubmit(SIGN_IN, 5, async ({ over }) => {
+      const { id, told } = await ask(login(app))
+      assert.equal(told, 'continueRequest')
+      assert.equal(await answer(id, login(app), 200, {}), 'continueResponse')
+      assert.equal(over.aborted, true)
+      const order = { url: `${app}/orders?sig=1`, headers: { 'X-Auth-Token': 'tk-1' } }
+      assert.equal((await ask(order)).told, 'failRequest:Aborted')
     })
-    assert.equal(await post(), 303)
+    assert.equal(did.includes('Fetch.getResponseBody'), false, "the sign-in's answer is never read")
     assert.equal(await post(), 'severed')
-    assert.deepEqual(app.writes, ['POST /login', 'POST /login'])
-  })
-
-  test('a write to a faked vendor page or an identity provider leaves the app its own', async t => {
-    const app = await chattyLoginApp(t, '')
-    const vendor: LabVendorRoutes = {
-      ...{ kind: 'gate', proxy: { host: '127.0.0.1', port: 9 }, caPem: '' },
-      hosts: [{ host: 'idp.example.test', vendor: 'idp', label: 'IdP' }],
-    }
-    for (const [routes, idp, told] of [
-      [vendor, formPost('https://idp.example.test/sign-in'), 'abort:blockedbyclient'],
-      [NO_VENDOR, scriptPost('https://sso.example.test/sign-in'), 'continue'],
-    ] as const) {
-      const { policy, route, keep } = await guardedSignIn(t, app.origin, routes)
-      const callback = scriptPost(`${app.origin}/api/sessionLogin`)
-      await policy.signInWrites?.withSubmit(async () => {
-        assert.deepEqual(await route(idp), [told])
-        assert.deepEqual(await route(callback), ['fulfill:200'], 'the provider signs nobody in')
-        keep('sid', '1')
-        assert.deepEqual(await route(scriptPost(`${app.origin}/graphql`)), ['abort:aborted'])
-      })
-    }
-    assert.deepEqual(app.writes, ['POST /api/sessionLogin', 'POST /api/sessionLogin'])
-  })
-
-  test('a browser that does not tell what it sends and gets writes nothing', async t => {
-    const app = await chattyLoginApp(t, '')
-    const { policy, route } = await guardedSignIn(t, app.origin, NO_VENDOR, 'silent')
-    await policy.signInWrites?.withSubmit(async () => {
-      assert.deepEqual(await route(formPost(`${app.origin}/login`)), ['abort:aborted'])
-    })
-    assert.deepEqual(await route({ url: () => `${app.origin}/login`, method: () => 'GET' }), [
-      'continue',
+    const { exchanges } = await observer.settleCustody()
+    const kept = exchanges.map(({ method, url, status, requestHeaders, requestBody }) => ({
+      ...{ method, url, status, requestHeaders, requestBody },
+    }))
+    assert.deepEqual(kept, [
+      {
+        ...{ method: 'POST', url: `${app}/orders?sig=1`, status: undefined },
+        ...{ requestHeaders: { 'X-Auth-Token': 'tk-1' }, requestBody: undefined },
+      },
     ])
   })
 
-  test("a sign-in refused because an earlier write ended its step is Kovo's doing, not a wrong password", async t => {
-    const app = await chattyLoginApp(t, '')
-    const { policy, route, blocks, keep } = await guardedSignIn(t, app.origin, NO_VENDOR)
-    const [stats, login] = [scriptPost(`${app.origin}/ingest`), scriptPost(`${app.origin}/login`)]
+  test('a cookie is told by the page, a value by the body; one nobody tells counts', async t => {
+    const app = 'http://127.0.0.1:9'
+    const stats = { url: `${app}/ingest` }
+    for (const [headers, body, next, told] of [
+      [{}, '{}', { cookie: 'a=1' }, 'continueRequest'],
+      [{ 'set-cookie': 'a=1' }, '{}', { cookie: 'a=1' }, 'failRequest:Aborted'],
+      [{}, '{"token":"t-1"}', { 'x-any': 't-1' }, 'failRequest:Aborted'],
+      [{ 'content-type': 'text/event-stream' }, '', {}, 'failRequest:Aborted'],
+      [{ 'content-length': '900000' }, '', {}, 'failRequest:Aborted'],
+    ] as const) {
+      const { writes, ask, answer } = await guardedSignIn(t, app)
+      await writes.withSubmit(SIGN_IN, 5, async () => {
+        const { id } = await ask(stats)
+        assert.equal(await answer(id, stats, 200, headers, body), 'continueResponse')
+        const { cookie, 'x-any': any } = next as Record<string, string | undefined>
+        const sent = { ...(cookie ? { cookie } : {}), ...(any ? { 'x-any': any } : {}) }
+        assert.equal((await ask({ ...stats, headers: sent })).told, told, JSON.stringify(headers))
+      })
+    }
+  })
+
+  test('a redirect that repeats the write is stopped, and said as the reason', async t => {
+    const app = 'http://127.0.0.1:9'
+    const { writes, ask, answer, blocks } = await guardedSignIn(t, app)
+    const announced = { url: () => `${app}/login`, resourceType: () => 'fetch' }
     blocks.attach({
-      on: (_event: string, listener: (request: unknown) => void) =>
-        [stats, login].forEach(request => listener(request)),
+      on: (_event: string, listener: (request: unknown) => void) => listener(announced),
     } as unknown as Parameters<typeof blocks.attach>[0])
-    const reason = () => blockedSignInReason(blocks.blockedRequests([]), [])
-    assert.deepEqual(await route(stats), ['abort:aborted'])
-    assert.equal(reason(), null, 'a background write before any step took nothing away')
-    await policy.signInWrites?.withSubmit(async () => {
-      assert.deepEqual(await route(stats), ['fulfill:200'])
-      keep('visit', '1')
-      assert.deepEqual(await route(login), ['abort:aborted'])
+    await writes.withSubmit(SIGN_IN, 5, async () => {
+      const { id } = await ask(login(app))
+      const moved = { location: '/api/mutate?token=p-1' }
+      assert.equal(await answer(id, login(app), 307, moved), 'failRequest:Aborted')
     })
+    const [blocked] = blocks.blockedRequests([])
+    assert.equal(blocked?.code, 'redirect_blocked')
     assert.match(
-      reason() ?? '',
-      /^Kovo blocked a request .*\/login: an earlier response had already/,
+      blockedSignInReason(blocks.blockedRequests([]), []) ?? '',
+      /^Kovo blocked a request .*\/login: a 307 would have repeated the write at .*\/api\/mutate\)/,
     )
   })
 
-  test('a write the host cannot get an answer to fails for the page, and ends nothing', async t => {
-    const app = await chattyLoginApp(t, '')
-    const { policy, route } = await guardedSignIn(t, app.origin, NO_VENDOR)
-    const { allHeaders: _, ...untold } = scriptPost(`${app.origin}/ingest`)
-    await policy.signInWrites?.withSubmit(async () => {
-      assert.deepEqual(await route(untold), ['abort:failed'])
-      assert.deepEqual(await route(formPost(`${app.origin}/login`)), ['continue'])
+  test('a redirect hop is held to the policy like any first request', async t => {
+    const app = 'http://127.0.0.1:9'
+    const { ask } = await guardedSignIn(t, app)
+    const hop = (url: string, type: Hop['type'] = 'Document') =>
+      ask({ url, type, method: 'GET', redirectedFrom: 'job-0' }).then(({ told }) => told)
+    assert.equal(await hop(`${app}/home`), 'continueRequest')
+    assert.equal(await hop('https://sso.example.test/authorize'), 'continueRequest')
+    assert.equal(await hop('http://127.0.0.1:10/elsewhere'), 'failRequest:BlockedByClient')
+    assert.equal(await hop('https://other.example.test/'), 'failRequest:BlockedByClient')
+  })
+
+  test("a shared or service worker's script never loads, and a request that failed holds nothing up", async t => {
+    const app = 'http://127.0.0.1:9'
+    const { writes, ask, lose } = await guardedSignIn(t, app)
+    for (const dest of ['sharedworker', 'serviceworker']) {
+      const script = { url: `${app}/sw.js`, method: 'GET', headers: { 'Sec-Fetch-Dest': dest } }
+      assert.equal((await ask(script)).told, 'failRequest:BlockedByClient')
+    }
+    await writes.withSubmit(SIGN_IN, 5, async () => {
+      const { id } = await ask({ url: `${app}/ingest` })
+      const next = ask({ url: `${app}/ingest` })
+      lose(id)
+      assert.equal((await next).told, 'continueRequest')
     })
-    assert.deepEqual(app.writes, [])
+  })
+
+  test('without CDP nobody judges a write, so none leaves, and that is said', async t => {
+    const app = 'http://127.0.0.1:9'
+    const policy = formPolicy({ origin: app, allowLocalLab: true })
+    let onRoute: Parameters<PlaywrightFormContext['route']>[1] | undefined
+    const denied: string[] = []
+    await installFormLoginRouteGuard(
+      { timeoutMs: 5_000, browserHostSafety: async () => ({ safe: true, addresses: [] }) },
+      {
+        route: async (_url: string, handler: typeof onRoute) => void (onRoute = handler),
+      } as unknown as PlaywrightFormContext,
+      {
+        ...{ policy, pinnedHosts: new Map(), declaredHeaders: asRawCallerHeaders({}) },
+        onRefusedWrite: ({ reason }) => void denied.push(reason),
+        observer: createAuthWireObserver({
+          ...{ policy, exactOriginHeadersOnly: false, recordCustody: false },
+          onNavigationOrigin: undefined,
+        }),
+        vendor: { routes: NO_VENDOR, session: new LabVendorSession(), secrets: [] },
+      },
+    )
+    const told: string[] = []
+    const route = async (method: string) =>
+      await onRoute?.({
+        request: () => ({ url: () => `${app}/login`, method: () => method }),
+        abort: async code => void told.push(`abort:${code}`),
+        continue: async () => void told.push('continue'),
+      })
+    await policy.signInWrites?.withSubmit(SIGN_IN, 5, async () => {
+      await route('POST')
+      await route('GET')
+    })
+    assert.deepEqual(told, ['abort:blockedbyclient', 'continue'])
+    assert.match(denied.join(), /nobody judge its writes/)
+    void t
+  })
+
+  test('a faked vendor page nobody could reach still leaves the app its hand-off', async t => {
+    const app = 'http://127.0.0.1:9'
+    const { writes, ask, answer, route } = await guardedSignIn(t, app, VENDOR)
+    await writes.withSubmit({ kind: 'handoff' }, 5, async () => {
+      const told = await route({
+        ...{ url: () => 'https://idp.example.test/sign-in', method: () => 'POST' },
+        ...{ resourceType: () => 'fetch', postDataBuffer: () => Buffer.from('{}') },
+      })
+      assert.deepEqual(told, ['abort:blockedbyclient'])
+      const handoff = { url: `${app}/api/sessionLogin` }
+      const { id, told: left } = await ask(handoff)
+      assert.equal(left, 'continueRequest')
+      assert.equal(await answer(id, handoff, 200, {}), 'continueResponse')
+      assert.equal((await ask({ url: `${app}/graphql` })).told, 'failRequest:Aborted')
+    })
+  })
+
+  test("a sign-in Kovo refused is Kovo's doing, not a wrong password", async t => {
+    const app = 'http://127.0.0.1:9'
+    const { writes, ask, blocks } = await guardedSignIn(t, app)
+    const paths = ['ingest', 'login'].map(path => ({
+      ...{ url: () => `${app}/${path}`, resourceType: () => 'fetch' },
+    }))
+    blocks.attach({
+      on: (_event: string, listener: (request: unknown) => void) => paths.forEach(listener),
+    } as unknown as Parameters<typeof blocks.attach>[0])
+    const reason = () => blockedSignInReason(blocks.blockedRequests([]), [])
+    await ask({ url: `${app}/ingest` })
+    assert.equal(reason(), null, 'a background write before any step took nothing away')
+    const keyed = { ...login(app), headers: { ...login(app).headers, 'X-Api-Key': 'k-1' } }
+    await writes.withSubmit(SIGN_IN, 5, async () => void (await ask(keyed)))
+    assert.match(
+      reason() ?? '',
+      /^Kovo blocked a request .*\/login: it was signed with a credential/,
+    )
   })
 
   test('refused background writes are logged once per method and origin, without their query', async t => {
-    const app = await chattyLoginApp(t, '')
-    const { route } = await guardedSignIn(t, app.origin, NO_VENDOR)
+    const app = 'http://127.0.0.1:9'
+    const { ask } = await guardedSignIn(t, app)
     const logged = t.mock.method(console, 'info', () => undefined)
     for (const path of ['/poll?token=a1', '/poll?token=b2', '/presence'])
-      await route(scriptPost(`${app.origin}${path}`))
+      await ask({ url: `${app}${path}` })
     const lines = logged.mock.calls.map(call => String(call.arguments[0]))
     const refused = lines.filter(line => line.includes('auth.sign_in_write.refused'))
     logged.mock.restore()
     assert.deepEqual(refused, [
-      JSON.stringify({ type: 'auth.sign_in_write.refused', request: `POST ${app.origin}/poll` }),
+      JSON.stringify({ type: 'auth.sign_in_write.refused', request: `POST ${app}/poll` }),
     ])
   })
 })

@@ -3,6 +3,7 @@
  * it enforces is `auth-origin-policy.ts`'s, read live from a cell the interactive capture swaps operator grants into.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
 import { UNRECORDED_WS_TAP, type BrowserWsRelay } from '../browser/scoped-browser-ws-tap.ts'
 import { isLoopbackLiteral } from '../egress/gateway.ts'
@@ -76,9 +77,9 @@ export function authWsRelayOf(cell: AuthPolicyCell): BrowserWsRelay {
 }
 
 /**
- * Every hop must still pass the live policy right before it leaves, and a scripted sign-in's plaintext write the route
- * guard's pass for it (`form-login-write-guard.ts`). A tunnel names only a host and port; its own sockets
- * are the relay's to refuse ({@link authWsRelayOf}).
+ * Every hop must still pass the live policy right before it leaves, and a scripted sign-in's plaintext write a moment in
+ * which its page may write at all (`form-login-write-guard.ts`): the CDP gate judged the write itself. A tunnel names only
+ * a host and port; its own sockets are the relay's to refuse ({@link authWsRelayOf}).
  */
 async function admitAuthForward(cell: AuthPolicyCell, hop: LoopbackForwardHop): Promise<void> {
   switch (hop.kind) {
@@ -88,7 +89,8 @@ async function admitAuthForward(cell: AuthPolicyCell, hop: LoopbackForwardHop): 
       const method = hop.kind === 'request' ? hop.method : 'GET'
       const verdict = cell.current.evaluateEgress({ origin: url.origin, method, url })
       if (!verdict.allowed) throw new Error(verdict.reason)
-      if (cell.current.signInWrites?.redeem(method, url) === false)
+      const { signInWrites } = cell.current
+      if (!isReplaySafeReadMethod(method) && signInWrites?.allowsPlaintextWriteNow() === false)
         throw new Error(`Form-login proxy denied a ${method} that is not the sign-in's own.`)
       return
     }

@@ -11,7 +11,6 @@ import {
   relayTappedWebSocket,
   WS_POLICY_VIOLATION,
 } from './scoped-browser-ws-tap.ts'
-import type { APIRequest, APIRequestContext } from 'playwright-core'
 import { ROUTED_SOCKET_SEAL_SCRIPT } from './routed-socket-seal.ts'
 import type { BrowserWsRelay } from './scoped-browser-ws-tap.ts'
 
@@ -111,6 +110,8 @@ export function buildChromiumLaunchArgs(options: ChromiumLaunchArgOptions = {}):
     // WebTransport is HTTP/3 over UDP and bypasses HTTP interception and WebRTC flags.
     '--disable-quic',
     '--disable-features=WebTransport',
+    // Playwright detaches from a SharedWorker, so no route would see what one sends, cookies included.
+    '--disable-shared-workers',
   ]
   if (insecureNoSandbox) {
     args.push('--no-sandbox')
@@ -263,22 +264,6 @@ export async function loadPlaywrightChromium<TBrowser>(deps?: {
 }
 
 /**
- * A Playwright request context that holds no cookie and shares none with any browser: it sends the headers it is
- * given and nothing of its own (`route.fetch()` would add the browser context's cookies, `credentials: 'omit'` or not).
- */
-export async function openJarlessRequestContext(
-  proxy: { readonly server: string; readonly username: string; readonly password: string },
-): Promise<APIRequestContext> {
-  const request = await loadPlaywrightExport<APIRequest>('request')
-  if (!request) throw new Error('Playwright request contexts are unavailable from both playwright-core and @playwright/test.')
-  return await request.newContext({
-    proxy: { ...proxy },
-    ignoreHTTPSErrors: false,
-    storageState: { cookies: [], origins: [] },
-  })
-}
-
-/**
  * Shared Playwright Chromium launcher with fail-closed sandbox enforcement.
  * Never silently retries without the sandbox when `chromiumSandbox: true` fails to start.
  */
@@ -319,12 +304,16 @@ export async function launchPlaywrightChromium<TBrowser>(
 // only their scope decisions; the guard mechanics (init scripts, socket protocol rules, HTTP(S)
 // equivalent scope evaluation, fail-closed close/abort) live here exactly once.
 
-/** Disables in-page WebRTC/WebTransport constructors (raw UDP would bypass the loopback proxy). */
+/**
+ * Disables in-page WebRTC/WebTransport constructors (raw UDP would bypass the loopback proxy), and takes `SharedWorker`
+ * away as `--disable-shared-workers` does: a page asks whether it exists.
+ */
 const WEBRTC_GUARD_SCRIPT = `(() => {
   const deny = function () { throw new Error('WebRTC/WebTransport are disabled inside Kovo browser sessions.'); };
   for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) {
     try { Object.defineProperty(window, name, { configurable: false, writable: false, value: deny }); } catch (e) { void e; }
   }
+  try { Object.defineProperty(window, 'SharedWorker', { configurable: false, writable: false, value: undefined }); } catch (e) { void e; }
 })();`
 
 /**
@@ -346,9 +335,7 @@ const SOCKET_DENY_SCRIPT = `(() => {
  */
 const SECURE_WORKER_DENY_SCRIPT = `(() => {
   const deny = function () { throw new DOMException('Workers are disabled inside Kovo browser sessions.', 'SecurityError'); };
-  for (const name of ['Worker', 'SharedWorker']) {
-    if (name in window) Object.defineProperty(window, name, { configurable: false, writable: false, value: deny });
-  }
+  if ('Worker' in window) Object.defineProperty(window, 'Worker', { configurable: false, writable: false, value: deny });
 })();`
 
 export interface BrowserGuardWebSocketRoute {

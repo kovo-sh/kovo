@@ -7,16 +7,15 @@ import assert from 'node:assert/strict'
 import { before, describe, test, type TestContext } from 'node:test'
 import { gzipSync } from 'node:zlib'
 import { chromium } from 'playwright-core'
-import type { LabVendorRoutes } from '../../src/domain.ts'
-import { browserLoginStrategy } from '../../src/server/boundary/auth/persona-auth-login.ts'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
-import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
 import {
   chattyLoginApp,
   codeLoginApp,
+  PRESENCE,
   steppedLoginApp,
   type SteppedLoginOptions,
 } from '../helpers/chatty-login-app.ts'
+import { ACCOUNT, drive, FORM, LANDED, ON_SUBMIT, SESSION } from '../helpers/form-login-driver.ts'
 import { loopbackLoginProject } from '../helpers/persona-loopback-login-lab.ts'
 import {
   formPostIdp,
@@ -54,6 +53,9 @@ const BEACON = `<script>
   })
 </script>`
 
+/** What reached the app, but for the page's note that somebody is typing: sent before the press, it is nobody's yet. */
+const beyondTyping = (writes: readonly string[]) => writes.filter(w => w !== `POST ${PRESENCE}`)
+
 before(async () => {
   // A headless launch may use the headless shell alone, so only a launch tells whether there is a browser.
   const browser = await chromium.launch({ headless: true })
@@ -72,7 +74,8 @@ describe('a form login in a page that writes in the background', () => {
       const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'] })
       const result = await manager.authenticatePersona(storage, projectId, personaId)
       assert.match(result.session?.value ?? '', /sid=loopback_session_/)
-      assert.deepEqual(app.writes, ['POST /login'])
+      assert.deepEqual(beyondTyping(app.writes), ['POST /login'])
+      assert.equal(app.writes.at(-1), 'POST /login', 'nothing follows it')
       assert.deepEqual(app.seen, ['refused,refused'], 'the page did try')
     })
   }
@@ -83,46 +86,10 @@ describe('a form login in a page that writes in the background', () => {
     const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'] })
     const result = await manager.authenticatePersona(storage, projectId, personaId)
     assert.match(result.session?.value ?? '', /sid=loopback_session_/)
-    assert.deepEqual([...app.writes].sort(), ['POST /ingest', 'POST /login'])
+    assert.deepEqual(beyondTyping(app.writes).sort(), ['POST /ingest', 'POST /login'])
     assert.ok(app.seen.includes('beacon=true'), 'the page did send it')
   })
 })
-
-/** The production manager's strategy dependencies (launcher, egress proxy, credential-target checks). */
-class LabManager extends PersonaAuthManager {
-  deps() {
-    return this.strategyDeps
-  }
-}
-
-const ACCOUNT = { email: 'alice@lab.test', password: 'loopback-pass-1' }
-
-/** One sign-in on `origin` by the production driver: its session value, or the error it ended with. */
-async function drive(
-  origin: string,
-  vendorRoutes: LabVendorRoutes = { kind: 'none' },
-  timeoutMs = 5_000,
-): Promise<unknown> {
-  const persona = {
-    ...{ id: 'persona-code', handle: 'ada', roleLabel: 'User A', authKind: 'login' },
-    ...{ originAllowlist: [origin], headerName: null, canaryMarkers: [], secret: ACCOUNT.password },
-  } as unknown as ResolvedPersona
-  return await browserLoginStrategy(
-    new LabManager({ resolveHost: async () => ['127.0.0.1'], timeoutMs }).deps(),
-    persona,
-    { adapter: 'browser_session', email: ACCOUNT.email, loginUrl: `${origin}/login` },
-    ...([ACCOUNT.email, ACCOUNT.password, origin, 'local_lab'] as const),
-    {
-      ...{ idpOrigins: [], assetOrigins: [], vendorRoutes },
-      emailCode: { kind: 'vendor_test_code', code: '424242' },
-    },
-    { issuedOn: () => [], withdraw: () => {} },
-    ...([undefined, null, false] as const),
-  ).then(
-    result => result.session?.value ?? '',
-    (error: unknown) => error,
-  )
-}
 
 describe('a one-time code that submits itself on its last digit', () => {
   for (const autoSubmit of ['navigation', 'fetch', 'slow fetch beside a button'] as const)
@@ -133,21 +100,6 @@ describe('a one-time code that submits itself on its last digit', () => {
     })
 })
 
-/** A page script's helpers: a write that reports whether it left, and the sign-in form's submit handler. */
-const ON_SUBMIT = (run: string) => `<script>
-  const write = (path, body, headers = {}) => fetch(path, { method: 'POST', body, headers })
-  const say = (name, sent) => sent.then(() => 'sent', () => 'refused').then(how => fetch('/seen?' + name + '=' + how))
-  document.getElementById('login').addEventListener('submit', async event => {
-    event.preventDefault()
-    const form = event.target
-    const fields = new URLSearchParams(new FormData(form))
-    ${run}
-  })
-</script>`
-const FORM = `<form id="login" method="post" action="/login"><input name="username" autocomplete="username">
-  <input name="password" type="password"><button type="submit">Go</button></form>`
-const SESSION = { 'set-cookie': 'sid=loopback_session_0123456789abcdef; Path=/' }
-const LANDED = { status: 303, headers: { ...SESSION, location: '/home' } }
 const TOKEN = 'k7Qp2xV9mB4tR8wZ1cN6'
 
 describe('what a page may write while the host drives a sign-in step', () => {
@@ -185,8 +137,8 @@ describe('what a page may write while the host drives a sign-in step', () => {
       'POST /login': { headers: { 'x-any': TOKEN }, json: { ok: true } },
     })
     await drive(app.origin)
-    assert.deepEqual(app.writes, ['POST /login', 'POST /ingest'])
-    assert.deepEqual(app.seen, ['plain=sent', 'graphql=refused'])
+    assert.deepEqual(app.writes, ['POST /login'])
+    assert.deepEqual(app.seen, ['plain=refused', 'graphql=refused'])
   })
 
   test('nor does a cookie, however short', async t => {
@@ -230,7 +182,7 @@ describe('what a page may write while the host drives a sign-in step', () => {
     assert.deepEqual(app.writes, ['POST /login'])
   })
 
-  test('a 307 back to the sign-in itself finds no pass left', async t => {
+  test('a 307 back to the sign-in itself is not followed', async t => {
     const app = await signInFlowApp(t, {
       'GET /login': { body: FORM },
       'POST /login': { status: 307, headers: { location: '/login' } },
@@ -310,42 +262,46 @@ describe('what an answer gives the page before its sign-in goes out', () => {
     assert.deepEqual(app.writes, ['POST /ingest', 'POST /login'])
   })
 
-  test('one the telemetry rotated stops the sign-in, and Kovo says that it did', async t => {
+  test('nor does one the telemetry rotated', async t => {
     const run = `await write('/ingest', 'submit'); form.submit()`
     const at = (path: string) => (path === 'POST /ingest' ? 'backend-2' : 'backend-1')
     const app = await signInFlowApp(t, balanced(at, flow(run, { 'POST /ingest': { status: 204 } })))
-    const error = String(await drive(app.origin, { kind: 'none' }, 2_000))
-    assert.match(error, /Kovo blocked a request .*\/login: an earlier response had already minted/)
-    assert.deepEqual(app.writes, ['POST /ingest'])
+    assert.match(String(await drive(app.origin)), SIGNED_IN)
+    assert.deepEqual(app.writes, ['POST /ingest', 'POST /login'])
   })
 
   const LATE = `await write('/ingest', 'submit')`
   const cookie = { 'set-cookie': `sid=${TOKEN}; Path=/; HttpOnly` }
-  for (const [name, run, minting] of [
-    ['a cookie a read set', `${LATE}; await fetch('/session')`, { headers: cookie }],
+  const read = `const { token } = await (await fetch('/session')).json()`
+  for (const [name, run, minting, leaves] of [
+    ['a cookie a read set', `${LATE}; await fetch('/session')`, { headers: cookie }, true],
     [
       'a cookie a frame set',
       `${LATE}; const frame = document.createElement('iframe'); frame.src = '/session'
         await new Promise(done => { frame.onload = done; document.body.append(frame) })`,
       { headers: cookie },
-    ],
-    [
-      'a token a read answered with, in a header',
-      `${LATE}; const { token } = await (await fetch('/session')).json(); headers.authorization = token`,
-      { json: { token: TOKEN } },
+      true,
     ],
     [
       'one in the query',
-      `${LATE}; const { token } = await (await fetch('/session')).json(); path += '?access_token=' + token`,
+      `${LATE}; ${read}; path += '?t=' + token`,
       { json: { token: TOKEN } },
+      true,
     ],
     [
       'one in a JSON body',
-      `${LATE}; const { token } = await (await fetch('/session')).json(); body = JSON.stringify({ token })`,
+      `${LATE}; ${read}; body = JSON.stringify({ token })`,
       { json: { token: TOKEN } },
+      true,
     ],
-  ] as const satisfies readonly (readonly [string, string, FlowAnswer])[])
-    test(`no later write carries ${name}`, async t => {
+    [
+      'a token a read answered with, in a credential header',
+      `${LATE}; ${read}; headers.authorization = token`,
+      { json: { token: TOKEN } },
+      false,
+    ],
+  ] as const satisfies readonly (readonly [string, string, FlowAnswer, boolean])[])
+    test(`before anything typed left, a write with ${name} ${leaves ? 'is nobody’s' : 'is refused'}`, async t => {
       const app = await signInFlowApp(
         t,
         flow(
@@ -355,16 +311,17 @@ describe('what an answer gives the page before its sign-in goes out', () => {
         ),
       )
       await drive(app.origin, { kind: 'none' }, 2_000)
-      assert.deepEqual(app.writes, ['POST /ingest'])
-      assert.deepEqual(app.seen, ['graphql=refused'])
+      const [first, ...rest] = app.writes.map(w => w.split('?')[0])
+      assert.deepEqual([first, ...rest], ['POST /ingest', ...(leaves ? ['POST /graphql'] : [])])
+      assert.deepEqual(app.seen, [`graphql=${leaves ? 'sent' : 'refused'}`])
     })
 
-  test('a form submit already waiting for the answer that sets a cookie is refused too', async t => {
+  test('a form submit does not wait for telemetry, whatever cookie its answer sets', async t => {
     const run = `write('/ingest', 'submit'); form.submit()`
     const slow = { headers: { 'set-cookie': 'sid=1; Path=/; HttpOnly' }, afterMs: 200 }
     const app = await signInFlowApp(t, flow(run, { 'POST /ingest': slow }))
-    await drive(app.origin, { kind: 'none' }, 2_000)
-    assert.deepEqual(app.writes, ['POST /ingest'])
+    assert.match(String(await drive(app.origin)), SIGNED_IN)
+    assert.deepEqual([...app.writes].sort(), ['POST /ingest', 'POST /login'])
   })
 
   test('a read held open after a write does not hold the sign-in up', async t => {
@@ -376,7 +333,7 @@ describe('what an answer gives the page before its sign-in goes out', () => {
   })
 })
 
-describe('a write the host sends for the page', () => {
+describe('a write of the page', () => {
   test('carries the cookies the page sent and no others, and its cookies reach the browser', async t => {
     const cookies: Record<string, string | undefined> = {}
     const seenAt: (answer: FlowAnswer) => FlowRoute = answer => req => {
@@ -406,7 +363,7 @@ describe('a write the host sends for the page', () => {
     assert.deepEqual(seen, { jar: 'lab=1; one=1; two=2', own: 'kept' })
   })
 
-  test('is not repeated where a 307 sends it: the browser follows, and finds no pass', async t => {
+  test('is not repeated where a 307 sends it: the browser never follows', async t => {
     const run = `await say('repeated', write('/r', 'a'))`
     const moved = { status: 307, headers: { location: '/elsewhere' } }
     const app = await signInFlowApp(t, flow(run, { 'POST /r': moved }))
@@ -602,7 +559,7 @@ describe('a sign-in in steps', () => {
   })
 
   for (const status of [307, 308] as const) {
-    test(`a ${status} that repeats the sign-in's write elsewhere is refused at the proxy`, async t => {
+    test(`a ${status} that repeats the sign-in's write elsewhere is refused`, async t => {
       const { writes } = await signIn(t, {
         ...{ ...plain, passwordSubmit: 'button' },
         answer: { status, location: '/account/terms/accept' },
