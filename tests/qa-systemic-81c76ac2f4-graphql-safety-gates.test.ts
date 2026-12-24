@@ -21,6 +21,8 @@ const ORIGIN = 'https://app-a.example'
 const JSON_TYPE = { 'content-type': 'application/json' }
 const RAW_TYPE = { 'content-type': 'application/graphql' }
 const READ_BODY = JSON.stringify({ query: '{viewer{id}}' })
+// Named: the method-override scan refuses an unparseable `{`-leading body before any GraphQL reading.
+const RAW_BODY = 'query V {viewer{id}}'
 const confirmedGraphqlEndpoints = ['/graphql', '/api/gql']
 const POLICY: ScopePolicy = {
   mode: 'prod_readonly',
@@ -118,12 +120,12 @@ const WRITES: Readonly<Record<string, Sent>> = {
   'raw document beside a URL ?query= mutation': {
     path: `/graphql?query=${MUTATION}`,
     headers: RAW_TYPE,
-    body: '{viewer{id}}',
+    body: RAW_BODY,
   },
   'raw document beside a URL ?extensions= persisted query': {
     path: `/graphql?extensions=${PERSISTED}`,
     headers: RAW_TYPE,
-    body: '{viewer{id}}',
+    body: RAW_BODY,
   },
 }
 const READS: Readonly<Record<string, Sent>> = {
@@ -133,7 +135,7 @@ const READS: Readonly<Record<string, Sent>> = {
     headers: JSON_TYPE,
     body: READ_BODY,
   },
-  'raw document': { path: '/graphql', headers: RAW_TYPE, body: '{viewer{id}}' },
+  'raw document': { path: '/graphql', headers: RAW_TYPE, body: RAW_BODY },
 }
 
 describe('one full-request GraphQL read verdict at every egress gate', () => {
