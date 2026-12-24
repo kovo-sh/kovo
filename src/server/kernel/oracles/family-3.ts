@@ -27,6 +27,7 @@ import {
 } from '../support/hydrated-entry-primitives.ts'
 import { protocolOperationsAgree } from '../invariants/victim-setup-idor.ts'
 import { nextActionHeadersAgree } from '../../core/http/next-flight.ts'
+import { VOLATILE_TRANSPORT_REQUEST_HEADERS } from '../../core/http/header-read.ts'
 import {
   clockArmOf,
   hostInstantOf,
@@ -143,11 +144,12 @@ export function checkConservationWindow(
   if (!isGH(f)) return 'final_readback_not_read'
   if (routeMismatch(b, f) || !sameRequest(b, f)) return 'baseline_and_final_route_mismatch'
   if (actorUnbound(b, f)) return 'baseline_and_final_actor_mismatch'
-  // QA-5F6F7F95E n5: the two readbacks bind on the full shared request-header identity (`requestHeaderIdentity`, the
-  // `exactReadKey` header key), never method + path + actor alone: an unlisted selector header reading a second wallet
-  // on one path is another balance. A repeated header name has no single reading and fails closed.
-  const bh = requestHeaderIdentity(b, [])
-  if (bh === null || bh !== requestHeaderIdentity(f, []))
+  // QA-5F6F7F95E n5: the readbacks bind on the shared request-header identity (`requestHeaderIdentity`) minus volatile
+  // transport (trace ids, `date`, `user-agent`, framing: econ-binding `sameScopeHeaders`): an unlisted selector header
+  // reading a second wallet on one path is another balance. A repeated header name has no single reading: fail closed.
+  const omit = [...VOLATILE_TRANSPORT_REQUEST_HEADERS],
+    bh = requestHeaderIdentity(b, omit)
+  if (bh === null || bh !== requestHeaderIdentity(f, omit))
     return 'baseline_and_final_request_header_mismatch'
   // QA-799F24772 n5 + residual: window order is host order (`host-order.ts`), never a raw stamp comparison. Spanned
   // records order only by `x.done < y.sent`, so an action sent before the baseline completed (or a final read sent
