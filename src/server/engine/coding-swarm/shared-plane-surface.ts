@@ -4,7 +4,8 @@
  * `<scratch>/shared` without one — `run-artifacts.ts`).
  *
  *   - `observed-surface.jsonl`: the raw observed runtime surface (captured wire templates, projected `/surface/`
- *     templates, live role denials) plus `declared` templates no exchange attests (never `wire`; placeholders are left out), one JSON object per line, published atomically by every session opening (the
+ *     templates, live role denials) plus `declared` templates no exchange attests (never `wire`; placeholders are
+ *     left out), one JSON object per line, published atomically by every session opening (the
  *     Coordinator and each worker publish the same host facts; the newest snapshot wins, never a merge);
  *   - `wire-index.jsonl` + `bundles/`: appended / archived live by every worker's `kovo.browser` /
  *     `kovo.fetchPageBundles` rounds (`har-scratch-sink.ts`, `prove-shared-plane.ts`); this module only counts frames;
