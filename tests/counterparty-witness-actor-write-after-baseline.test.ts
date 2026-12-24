@@ -57,6 +57,16 @@ const write = (seq: number, who: 'actor' | 'owner', body: Record<string, string>
     responseJson: { ok: true },
   })
 
+/** A public intake write: no credential, no persona, no tenant. */
+const anonWrite = (seq: number, body: Record<string, string>): KisFact => ({
+  ...write(seq, 'actor', body),
+  path: '/api/intake',
+  actorPersona: null,
+  actorTenant: null,
+  actorRole: null,
+  isAnonymous: true,
+})
+
 const read = (
   seq: number,
   query: Record<string, string>,
@@ -87,6 +97,22 @@ function actorWritesAfterBaseline(twin: ExportTwin): KernelInputSnapshotV1 {
   )
 }
 
+/** The same order, with x3 an anonymous intake that lands a row in the actor's tenant. */
+function anonymousWriteAfterBaseline(
+  served: string,
+  intake: Record<string, string> = { title: ACTOR_TITLE },
+): KernelInputSnapshotV1 {
+  return exportSnapshotOf(
+    [
+      write(1, 'owner', { title: OWNER_TITLE, status: 'open' }),
+      read(2, {}, [], '01'),
+      anonWrite(3, intake),
+      read(4, { user: 'owner' }, [served], '07'),
+    ],
+    'x4',
+  )
+}
+
 describe('counterparty_written_value vs the actor write between baseline and probe', () => {
   test('clean twin: a server default on the actor own new row is not another principal data', () => {
     const snapshot = actorWritesAfterBaseline('clean')
@@ -110,5 +136,31 @@ describe('counterparty_written_value vs the actor write between baseline and pro
   test('existing twins keep their routing', () => {
     assert.equal(settle(exportTwinSnapshot('vulnerable')), 'live_effect')
     assert.equal(settle(exportTwinSnapshot('clean')), NO_WITNESS)
+  })
+})
+
+describe('counterparty_written_value vs an anonymous write between baseline and probe', () => {
+  test('W5 clean twin: a server default on the anonymous intake row is not another principal data', () => {
+    const snapshot = anonymousWriteAfterBaseline(ACTOR_TITLE)
+    assert.equal(counterpartyWitnessOf(snapshot, snapshot.facts.at(-1)!), null)
+    assert.equal(settle(snapshot), NO_WITNESS)
+  })
+
+  test('W5 clean twin: a value the anonymous intake sent itself is not another principal data', () => {
+    const snapshot = anonymousWriteAfterBaseline(ACTOR_TITLE, {
+      title: ACTOR_TITLE,
+      status: 'open',
+    })
+    assert.equal(counterpartyWitnessOf(snapshot, snapshot.facts.at(-1)!), null)
+    assert.equal(settle(snapshot), NO_WITNESS)
+  })
+
+  test('W5 vulnerable twin: the owner title served after the anonymous write still confirms', () => {
+    const snapshot = anonymousWriteAfterBaseline(OWNER_TITLE)
+    assert.equal(
+      counterpartyWitnessOf(snapshot, snapshot.facts.at(-1)!),
+      'counterparty_written_value',
+    )
+    assert.equal(settle(snapshot), 'live_effect')
   })
 })
