@@ -139,7 +139,8 @@
           "mfa": {
             "enrolled": true
           }
-        }
+        },
+        "requestHeaders": {}
       },
       "wrongFactorControl": {
         "exchangeId": "wrong-factor",
@@ -157,7 +158,11 @@
         },
         "responseJson": {
           "error": "invalid_factor"
-        }
+        },
+        "requestHeaders": {},
+        "attestedFactorFields": [
+          "/otp"
+        ]
       },
       "wrongFactorReadback": {
         "exchangeId": "wrong-factor-readback",
@@ -170,7 +175,8 @@
         "credentialFingerprint": null,
         "responseJson": {
           "error": "unauthenticated"
-        }
+        },
+        "requestHeaders": {}
       },
       "unauthControl": {
         "exchangeId": "unauth",
@@ -183,6 +189,11 @@
         "credentialFingerprint": null,
         "responseJson": {
           "error": "unauthenticated"
+        },
+        "requestHeaders": {},
+        "requestJson": {
+          "account": "alice",
+          "otp": "000000"
         }
       },
       "beforeStateReadback": {
@@ -196,7 +207,8 @@
         "credentialFingerprint": null,
         "responseJson": {
           "error": "unauthenticated"
-        }
+        },
+        "requestHeaders": {}
       },
       "factorlessProbe": {
         "exchangeId": "probe",
@@ -213,7 +225,8 @@
         },
         "responseJson": {
           "signedIn": true
-        }
+        },
+        "requestHeaders": {}
       },
       "afterStateReadback": {
         "exchangeId": "after",
@@ -229,7 +242,8 @@
           "mfa": {
             "enrolled": true
           }
-        }
+        },
+        "requestHeaders": {}
       }
     },
     "clean_twin_negative_control": [

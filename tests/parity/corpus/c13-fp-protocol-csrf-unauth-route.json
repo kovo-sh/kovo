@@ -136,6 +136,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
@@ -154,6 +155,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": null,
           "credentialFingerprint": null,
@@ -172,6 +174,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -206,6 +209,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -229,6 +233,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
@@ -247,6 +252,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
@@ -265,6 +271,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -300,6 +307,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {

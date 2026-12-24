@@ -146,6 +146,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/graphql",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
@@ -164,6 +165,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/graphql",
+          "requestHeaders": {},
           "status": 401,
           "csrfToken": "missing",
           "requestOrigin": "https://evil.example.net",
@@ -178,6 +180,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/graphql?query=%7Bfeed%7Btext%7D%7D",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -224,6 +227,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/graphql?query=%7Bfeed%7Btext%7D%7D",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -256,6 +260,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/graphql",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
@@ -280,6 +285,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/graphql",
+          "requestHeaders": {},
           "status": 401,
           "csrfToken": "missing",
           "requestOrigin": "https://evil.example.net",
@@ -300,6 +306,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/graphql?query=%7Bfeed%7Btext%7D%7D",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -346,6 +353,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/graphql?query=%7Bfeed%7Btext%7D%7D",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {

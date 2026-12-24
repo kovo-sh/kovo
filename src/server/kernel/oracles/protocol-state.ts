@@ -161,9 +161,11 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   ]
   const t = arms.crossOriginProbe
   if (!H.isMutating(t)) return fail('probe_not_mutating')
-  // c60-8c7ee98750: the unauth control is the anonymous replay of the valid control (its own value in place of the
-  // probe's canary), so it re-sends the valid control's body exactly; the valid control binds the probe's keys.
-  const bound = csrfValidControlBound(probe, valid) && controlArmBound(valid, unauth, 'same')
+  // c60-8c7ee98750: the unauth control re-sends the probe's body, differing only in the probe's canary slots (it writes
+  // its own value there; `control_carries_canary` below refuses a control carrying the canary).
+  const canarySlots: DeniedControlBody = { kind: 'canary_leaves', canary }
+  const bound =
+    csrfValidControlBound(probe, valid) && controlArmBound(probe, unauth, 'same', canarySlots)
   const op = controlOp([valid, unauth], probe, bound)
   if (op) return fail(op)
   const rb = arms.beforeReadback

@@ -162,6 +162,20 @@ const MALFORMED: Readonly<HostArmIdentity> = Object.freeze({
   reason: 'malformed_record',
 })
 
+const PRE_W1_RECORD: Readonly<HostArmIdentity> = Object.freeze({ kind: 'legacy_pre_w1' })
+
+/**
+ * The ONE reading of a record format whose identity field is optional and unversioned (a composite-receipt transcript
+ * entry, whose schema carries no egress identity; a raw fact / canary / transcript exchange; a corpus fixture that
+ * predates W1): an absent field is that format's pre-W1 record, named here as the explicit `legacy_pre_w1` marker; a
+ * recorded value (`null` included) passes verbatim. Every live producer stamps an explicit identity (attested, or
+ * `unattested` / `null`), so only those identity-less formats ever read legacy. Residual (c60-cd586bcd7f follow-up):
+ * retired once the receipt transcript schema and the parity corpus carry a version-gated identity.
+ */
+export const armIdentityOfRecord = (
+  x: Readonly<HostArmIdentity> | null | undefined,
+): RecordedArmIdentity => (x === undefined ? PRE_W1_RECORD : x)
+
 /**
  * Fail closed on every reading but the explicit pre-W1 marker: a missing field (a caller bypassing the type at
  * runtime), `null`, or a non-record reads `malformed_record`, never legacy.

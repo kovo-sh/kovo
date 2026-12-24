@@ -78,6 +78,7 @@ import {
 } from '../support/evidence-binding-types.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
+import { armIdentityOfRecord } from '../support/arm-identity-relation.ts'
 
 /** 2B-Pre-4k4 (C60): raw stamp custody; any stamp `hostOrderOf` refuses (one-sided, non-integer, `sent >= done`). */
 function hostOrderStampOf(sent: unknown, done: unknown): HostOrderStamp {
@@ -572,7 +573,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     isAnonymous: canonicalActor === null && !hasAuthHeaders,
     cleanSession: raw.cleanSession !== false,
     wireAuthCustody,
-    armIdentity: raw.armIdentity ?? null,
+    armIdentity: armIdentityOfRecord(raw.armIdentity),
     semanticOutcome,
     semanticOutcomeBasis,
     status,

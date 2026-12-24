@@ -53,6 +53,7 @@ import {
 } from './evidence-binding-types.ts'
 import {
   armIdentitiesAdmit,
+  armIdentityOfRecord,
   type ArmIdentityPairing,
   type RecordedArmIdentity,
 } from './arm-identity-relation.ts'
@@ -616,8 +617,8 @@ const READBACK_ANY_PRINCIPAL = Object.freeze({
 
 /**
  * A transcript entry whose request planes the pairing reads: its recorded request plus the wire body custody, and the
- * broker's sealed egress arm identity. Arm-identity W1 R3 Part B: an entry recording no identity field is unrecorded
- * (`null`: never binds), never a pre-W1 legacy reading; only the KIS decoder's explicit `legacy_pre_w1` marker is one.
+ * broker's sealed egress arm identity (`armIdentityOfRecord`: a receipt transcript entry's schema carries none, so an
+ * absent field is that format's explicit pre-W1 record; a recorded `null` / unattested identity never binds).
  */
 type PlaneEntry = RecordedStepEntry &
   Parameters<typeof stepRequestBody>[0] & {
@@ -642,7 +643,7 @@ export const entryRequestPlanes = (
       ? null
       : { requestHeaders: e.step.requestHeaders, attestedAuthHeaders: [] },
   body: stepRequestBody(e),
-  armIdentity: e.armIdentity ?? null,
+  armIdentity: armIdentityOfRecord(e.armIdentity),
 })
 
 /**

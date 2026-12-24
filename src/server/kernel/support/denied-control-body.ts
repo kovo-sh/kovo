@@ -35,6 +35,11 @@ export type DeniedControlBody =
   | { readonly kind: 'factor_added'; readonly fields: readonly string[] }
   /** Same keys and shape; at most one leaf value differs, and the calling oracle binds that value itself. */
   | { readonly kind: 'one_leaf_caller_bound' }
+  /**
+   * Same keys and shape; a leaf may differ only where the probe's value is exactly the host-minted `canary` (a CSRF
+   * unauth control writes its own value in the probe's canary slots; the oracle refuses a control carrying the canary).
+   */
+  | { readonly kind: 'canary_leaves'; readonly canary: string }
 
 /** {@link DeniedControlBody}, or the accepted same-origin CSRF control (keys and arity bound, values free). */
 export type DeniedBodyRelation = DeniedControlBody | { readonly kind: 'csrf_valid' }
@@ -66,8 +71,44 @@ const operationOf = (p: BodyPlanes) =>
       })
 
 /** Differing leaves within `relation`'s budget (`equal`: none; `one_leaf_caller_bound`: at most one). */
-const withinLeafBudget = (diffs: number | null, relation: DeniedBodyRelation): boolean =>
-  diffs !== null && diffs <= (relation.kind === 'one_leaf_caller_bound' ? 1 : 0)
+const withinLeafBudget = (
+  diffs: number | null,
+  relation: Extract<DeniedBodyRelation, { readonly kind: 'equal' | 'one_leaf_caller_bound' }>,
+): boolean => diffs !== null && diffs <= (relation.kind === 'one_leaf_caller_bound' ? 1 : 0)
+
+/**
+ * `probe` and `control` share one JSON shape (keys, arity, container kinds) and every leaf is equal (exact numerals) or
+ * one whose probe value is exactly `canary`; a masked leaf equals nothing.
+ */
+function differsOnlyAtCanary(
+  probe: unknown,
+  control: unknown,
+  canary: string,
+  exactP: ReadonlyMap<string, string>,
+  exactC: ReadonlyMap<string, string>,
+): boolean {
+  const stack: [unknown, unknown, string][] = [[probe, control, '']]
+  while (stack.length > 0) {
+    const [p, c, at] = stack.pop()!
+    const [pc, cc] = [typeof p === 'object' && p !== null, typeof c === 'object' && c !== null]
+    if (!pc || !cc) {
+      if (pc || cc) return false
+      if ([p, c].some(v => typeof v === 'string' && isMaskedWireValue(v))) return false
+      if ((p !== c || exactP.get(at) !== exactC.get(at)) && p !== canary) return false
+      continue
+    }
+    if (Array.isArray(p) !== Array.isArray(c)) return false
+    const [kp, kc] = [Object.keys(p as object).sort(), Object.keys(c as object).sort()]
+    if (kp.length !== kc.length || kp.some((k, i) => k !== kc[i])) return false
+    for (const k of kp)
+      stack.push([
+        (p as Record<string, unknown>)[k],
+        (c as Record<string, unknown>)[k],
+        `${at}/${escapePointerToken(k)}`,
+      ])
+  }
+  return true
+}
 
 /**
  * c60-96d53360f6 G3 / c60-8c7ee98750: a denied control runs the probe's decoded operation over the probe's own body.
@@ -92,6 +133,8 @@ export function deniedBodyBinds(
       return jsonLeafDiffs(a.args, b.args) !== null
     case 'factor_added':
       return probe.body === control.body || restBodyBinds(probe, control, relation)
+    case 'canary_leaves':
+      return differsOnlyAtCanary(a.args, b.args, relation.canary, NO_NUMERALS, NO_NUMERALS)
     case 'equal':
     case 'one_leaf_caller_bound':
       return withinLeafBudget(jsonLeafDiffs(a.args, b.args), relation)
@@ -99,6 +142,8 @@ export function deniedBodyBinds(
       return assertNeverRelation(relation)
   }
 }
+
+const NO_NUMERALS: ReadonlyMap<string, string> = new Map()
 
 /**
  * systemic-26480daf7e / c60-8c7ee98750: a REST denied control's body under `relation`. Equal text binds; empty binds
@@ -131,6 +176,14 @@ function jsonBodiesRelate(probe: UniqueJson, control: UniqueJson, relation: Deni
         jsonLeafDiffs(probe.value, stripped, probe.exactNumerals, control.exactNumerals) === 0
       )
     }
+    case 'canary_leaves':
+      return differsOnlyAtCanary(
+        probe.value,
+        control.value,
+        relation.canary,
+        probe.exactNumerals,
+        control.exactNumerals,
+      )
     case 'equal':
     case 'one_leaf_caller_bound':
       return withinLeafBudget(
@@ -147,11 +200,20 @@ type Pairs = readonly (readonly [string, string])[]
 function formBodiesRelate(probe: Pairs, control: Pairs, relation: DeniedBodyRelation): boolean {
   if (relation.kind === 'csrf_valid') return pairKeysCover(control, probe, 'free')
   if ([...probe, ...control].some(([, v]) => isMaskedWireValue(v))) return false
+  if (relation.kind === 'canary_leaves') return pairsDifferOnlyAtCanary(probe, control, relation.canary)
   if (relation.kind !== 'factor_added') return withinLeafBudget(pairValueDiffs(probe, control), relation)
   const probeKeys = new Set(probe.map(([k]) => k))
   const factor = (k: string): boolean =>
     !probeKeys.has(k) && relation.fields.includes(`/${escapePointerToken(k)}`)
   return pairValueDiffs(probe, control.filter(([k]) => !factor(k))) === 0
+}
+
+/** Key-aligned pairs (`sortedPairs`: each value keeps its leading `=`) differing only where the probe's is the canary. */
+function pairsDifferOnlyAtCanary(probe: Pairs, control: Pairs, canary: string): boolean {
+  if (probe.length !== control.length) return false
+  return probe.every(
+    ([k, v], i) => control[i]![0] === k && (control[i]![1] === v || v === `=${canary}`),
+  )
 }
 
 const escapePointerToken = (k: string): string => k.replaceAll('~', '~0').replaceAll('/', '~1')

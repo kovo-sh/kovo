@@ -15,7 +15,12 @@ import {
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { type BodyNaming, bodyNamesId, responseBodyPlane } from '../support/response-body-names.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
-import { armIdentitiesAdmit, type ArmIdentityPairing } from '../support/arm-identity-relation.ts'
+import {
+  armIdentitiesAdmit,
+  armIdentityOfRecord,
+  type ArmIdentityPairing,
+  type RecordedArmIdentity,
+} from '../support/arm-identity-relation.ts'
 import { negotiationLinesOf, negotiationPlanesBind } from '../support/negotiation-binding.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { assessMidTierPeerWitness } from './tenancy-peer-midtier.ts'
@@ -63,13 +68,12 @@ import {
 } from '../support/missing-authentication-request-authority.ts'
 
 /**
- * A canary exchange as the pairing reads it: KIS / live projections carry the broker's sealed arm identity through. An
- * exchange recording no identity field reads `null` (arm-identity W1 R3 Part B: never a pre-W1 legacy record; only the
- * KIS decoder's explicit `legacy_pre_w1` marker is one).
+ * A canary exchange as the pairing reads it: KIS / live projections carry the broker's sealed arm identity through
+ * explicitly (`armIdentityOfRecord`: only a raw identity-less record format reads as its explicit pre-W1 record).
  */
 type Ex = TenancyCanaryExchange & { readonly armIdentity?: Readonly<HostArmIdentity> | null }
 
-const recordedIdentity = (x: Ex): Readonly<HostArmIdentity> | null => x.armIdentity ?? null
+const recordedIdentity = (x: Ex): RecordedArmIdentity => armIdentityOfRecord(x.armIdentity)
 /** The probe's own concrete parent collection (its concrete object path minus the last segment). */
 const concreteParent = (x: FactExchange): string => objPath(x).replace(/\/[^/]+$/, '')
 /**

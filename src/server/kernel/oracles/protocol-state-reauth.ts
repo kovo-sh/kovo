@@ -415,7 +415,9 @@ export function evaluateCredentialRotation(input: CredentialRotationInput): H.Pr
     input.newSessionReadback!,
   ]
   if (!H.isMutating(arms.rotationProbe)) return rotationFail('probe_not_mutating')
-  const op = twinGap(probe, unauth)
+  // c60-8c7ee98750: the unauth control is the anonymous replay of the rotation attempt, differing at most in its one
+  // presented current-credential leaf, which the custody checks below bind (`current_credential_presented`).
+  const op = twinGap(probe, unauth, CALLER_BOUND_LEAF)
   if (op) return rotationFail(op)
   // c60-8c7ee98750: the new-credential login differs from the original in its one rotated password leaf, which
   // `rotationCanaryValue` binds (`requestTextModulo`); the old-credential login re-sends the original exactly.

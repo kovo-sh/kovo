@@ -52,7 +52,17 @@ const ex = (
   pathAndQuery: string,
   status: number,
   extra: Partial<Ex> = {},
-): Ex => ({ exchangeId, seq, origin: ORIGIN, method, pathAndQuery, status, ...extra })
+): Ex => ({
+  exchangeId,
+  seq,
+  origin: ORIGIN,
+  method,
+  pathAndQuery,
+  status,
+  // Arm-identity W1 R3 Part B (c60-cd586bcd7f): an unrecorded request header plane fails closed; record an empty one.
+  requestHeaders: {},
+  ...extra,
+})
 
 // ----------------------------------------------------------------------------------------------- builders
 

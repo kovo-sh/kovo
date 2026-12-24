@@ -14,6 +14,7 @@ import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
 import { decodeProtocolResponse, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
+import { armIdentityOfRecord } from '../support/arm-identity-relation.ts'
 import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/denied-control-body.ts'
 import {
   foldUnreservedEscapes,
@@ -246,7 +247,9 @@ function armPlanes(ex: ProtocolReadArm): SealedRequestPlanes {
             attestedAuthHeaders: ex.attestedFactorHeaders ?? [],
           },
     body,
-    armIdentity: ex.armIdentity,
+    // Every live arm builder stamps the arm's recorded identity; only an identity-less record format (a corpus
+    // fixture predating W1) reads as its explicit pre-W1 record (`armIdentityOfRecord`).
+    armIdentity: armIdentityOfRecord(ex.armIdentity),
   }
 }
 
