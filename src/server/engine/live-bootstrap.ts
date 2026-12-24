@@ -53,7 +53,12 @@ import { resolveMatrixSweepActors } from './principal-topology.ts'
 import type { ArmScopedPrincipalPolicy } from './engine-contracts.ts'
 import type { RuntimeServerAction } from './probing-helpers.ts'
 import { armOnlyPrincipalIdsOf } from './prompt-views.ts'
-import type { GridPersonaPrincipal, GridPrincipal, GridRoute } from './proxy-grid.ts'
+import {
+  endpointSourceProvenance,
+  type GridPersonaPrincipal,
+  type GridPrincipal,
+  type GridRoute,
+} from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
 import type {
   ProveDbSnapshotPort,
@@ -531,7 +536,8 @@ export function bootstrapV9Routes(storage: Store, run: Run): GridRoute[] {
         isMutation: isCrudMutationMethod(method),
         isAuthInfra: false,
         authoritative: true,
-        provenance: 'captured',
+        // Only wire-observed sources are owed coverage; a stored spec / AST row is still only declared.
+        provenance: endpointSourceProvenance(ep.source),
         ...(ep.pathTemplate.includes('#') ? { operationKey: `${method} ${ep.pathTemplate}` } : {}),
       })
     }
