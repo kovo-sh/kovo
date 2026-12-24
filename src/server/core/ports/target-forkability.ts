@@ -11,9 +11,8 @@ declare const S0_ATTESTED: unique symbol
 export type StandingUnforkableReason =
   /** ONLY the static run-open binding of a remote / non-lab run (never a runtime `template_retargeting`). */
   | 'run_has_no_lab'
-  /** ONLY a healthy engine attesting no container (host-native loopback) or several compose projects at `S_0`. */
-  | 'attach_target_unresolvable'
   | 'engine_unforkable'
+  /** ONLY a lab Kovo booted itself, its every container up around a second discovery; never an attached stack. */
   | 'no_lab_db'
   | 'db_connections_ambiguous'
   /** ONLY a static DSN / env no fork can rewrite. */
@@ -80,25 +79,9 @@ type PrimaryWithPeersTopology = {
   readonly peers: readonly [AttestedStandingContainer, ...AttestedStandingContainer[]]
 }
 
-/** A compose project that publishes the target origin, with a standing container that proves the project is live. */
-type StandingComposeProject = {
-  readonly project: string
-  readonly container: AttestedStandingContainer
-}
-
 /** The topology that proves each standing reason (a reason without an entry fails `tsc`). */
 export interface StandingTopologyByReason {
   readonly run_has_no_lab: { readonly kind: 'no_lab_bound' }
-  readonly attach_target_unresolvable:
-    | { readonly kind: 'host_native_loopback'; readonly publishingContainers: 0 }
-    | {
-        readonly kind: 'several_compose_projects'
-        readonly projects: readonly [
-          StandingComposeProject,
-          StandingComposeProject,
-          ...StandingComposeProject[],
-        ]
-      }
   /** `primary` when its own mount or DB engine proves it, else the peers whose mounts no host path names. */
   readonly engine_unforkable: PrimaryTopology | PrimaryWithPeersTopology
   readonly no_lab_db: PrimaryTopology

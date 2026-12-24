@@ -45,10 +45,8 @@ export interface ShimContainer {
   /** Its command line (none configured when omitted). */
   readonly entrypoint?: readonly string[]
   readonly cmd?: readonly string[]
-  /** Its `--add-host` entries (`name:address`). */
-  readonly extraHosts?: readonly string[]
   readonly mounts: readonly ShimMount[]
-  /** `hostIp`: the host address it is published on (`127.0.0.1` when omitted). */
+  /** `hostIp`: the host address it is published on (`127.0.0.1` when omitted); one entry per address. */
   readonly ports: readonly {
     readonly container: number
     readonly host: number
@@ -58,6 +56,8 @@ export interface ShimContainer {
   readonly ownNetwork?: string
   /** When its current start began; another value is another start. */
   readonly startedAt?: string
+  /** How often its restart policy started it again (0 when omitted). */
+  readonly restartCount?: number
 }
 
 /** The engine's containers, joined to `network` unless one names its `ownNetwork`; each of `moreNetworks` holds the containers it names by id. */
@@ -119,9 +119,11 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
   const { network } = topology
   const aliases = c.lifecycle.kind === 'one_off' ? [c.name] : [c.name, c.service]
   const bindings = Object.fromEntries(
-    c.ports.map(p => [
-      `${p.container}/tcp`,
-      [{ HostIp: p.hostIp ?? '127.0.0.1', HostPort: String(p.host) }],
+    c.ports.map(({ container }) => [
+      `${container}/tcp`,
+      c.ports
+        .filter(p => p.container === container)
+        .map(p => ({ HostIp: p.hostIp ?? '127.0.0.1', HostPort: String(p.host) })),
     ]),
   )
   const joined = [
@@ -132,6 +134,7 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
     Id: c.id,
     Name: `/${c.name}`,
     Image: `sha256:${c.id}`,
+    RestartCount: c.restartCount ?? 0,
     State: {
       ...{ Status: c.state, Running: running || restarting, Restarting: restarting },
       ...{ ExitCode: 0, Pid: 0, StartedAt: c.startedAt ?? '2026-01-01T00:00:00Z' },
@@ -144,7 +147,6 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
       NetworkMode: network,
       AutoRemove: c.lifecycle.kind === 'one_off',
       PortBindings: bindings,
-      ExtraHosts: c.extraHosts ?? null,
     },
     Mounts: c.mounts.map(m =>
       m.kind === 'volume'

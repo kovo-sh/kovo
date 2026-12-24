@@ -169,7 +169,7 @@ describe('dsnAliasAnchors', () => {
   })
 
   test('a value whose query names another host or socket anchors nothing', async () => {
-    for (const query of ['host=pg', 'socket=/run/mysqld/mysqld.sock', 'service=main']) {
+    for (const query of ['host=pg', 'Host=pg', 'socket=/run/mysqld/mysqld.sock', 'service=main']) {
       const dsn = app(`DATABASE_URL=postgres://mail-relay/app?${query}`)
       assert.deepEqual(await anchorsOf([dsn, relay()]), { anchored: [], gaps: [] }, query)
     }
@@ -233,7 +233,7 @@ describe('discovery and startup plant', () => {
 })
 
 describe('attestation producers', () => {
-  async function forkReason(t: TestContext, peers: ReadonlySet<string>): Promise<string> {
+  async function unsettledDetail(t: TestContext, peers: ReadonlySet<string>): Promise<string> {
     const exec = engine(mailApp, relay())
     const runner = new LabRunner({
       docker: (args, s) => exec.run([...args], s ?? signal()),
@@ -242,14 +242,16 @@ describe('attestation producers', () => {
     t.after(() => runner.stopAll())
     runner.attestAttachBridgePeers('run-p33', peers)
     const port = runner.forkPortFor('run-p33', { kind: 'attach_origin', origin: ORIGIN })
-    const outcome = await port.fork(signal())
-    return outcome.kind === 'unavailable' ? outcome.reason : outcome.kind
+    const reading = await port.forkability(signal())
+    assert.ok(reading.kind === 'unsettled', JSON.stringify(reading))
+    assert.equal(reading.fault, 'db_discovery_incomplete')
+    return reading.detail
   }
 
-  test('LabRunner attach fork: the attested sidecar no longer refuses the fork', async t => {
-    assert.equal(await forkReason(t, new Set()), 'db_discovery_incomplete')
-    // This app has no database at all: the next gate is the DB selection itself.
-    assert.equal(await forkReason(t, attested), 'no_lab_db')
+  test('LabRunner attach fork: the attested sidecar is no discovery gap', async t => {
+    assert.match(await unsettledDetail(t, new Set()), /no_engine_env/)
+    // This app has no database at all: the next gate is the DB selection itself, which freezes nothing.
+    assert.match(await unsettledDetail(t, attested), /no attested forkable database/)
   })
 
   function descriptor(origin: string): string {

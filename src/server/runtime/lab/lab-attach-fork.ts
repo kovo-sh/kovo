@@ -9,8 +9,9 @@
  *     to a numeric `uid:gid` (`Config.User`, else `exec id -u` / `id -g`); a non-root uid in group 0
  *     keeps its uid with an unprivileged gid; a root (uid 0) primary forks as the unprivileged lab user, which cannot share a root-owned SQLite file (`sqlite_root_owned`).
  *   - DB: the attached stack's live DBs (each server expanded to its sibling databases; a discovery gap is
- *     `db_discovery_incomplete`, a listing gap `db_sibling_discovery_gap`) are selected ({@link selectForkDbConnections}: every server database, or the one
- *     SQLite file), with ONE `S_0` per engine. A server engine (never the pool): each live server is frozen once per run into
+ *     `db_discovery_incomplete`, and so is a stack no database is found in; a listing gap `db_sibling_discovery_gap`)
+ *     are selected ({@link selectForkDbConnections}: every server database, or the one SQLite file), with ONE `S_0`
+ *     per engine. A server engine (never the pool): each live server is frozen once per run into
  *     an `S_0` volume and every fork runs ONLY on its own `--internal` bridge with a clone of each server answering its
  *     names (`lab-fork-pg-route.ts`: env verbatim; a primary sharing a socket dir or mount source with a live server is
  *     `live_mount_shared`; the bridge carries only this run's host-stamped relays, so any live compose sibling the
@@ -93,7 +94,6 @@ import {
   ambiguousDbFinding,
   canonicalOrigin,
   checkoutFaultOf,
-  noLabDbFinding,
   standingOnPrimary,
   unsettled,
 } from './lab-s0-forkability.ts'
@@ -377,8 +377,7 @@ export class LabAttachForkRouter {
     if (resolved.kind === 'unresolved') return attachUnresolvedFinding(exec, origin, signal)
     const template = await readAttachForkTemplate(exec, resolved.server, origin, signal)
     const bridgePeerIds = this.#bridgePeers.get(runId) ?? new Set<string>()
-    const discover = () => this.#deps.discover(origin, signal, bridgePeerIds)
-    const discovery = await discover()
+    const discovery = await this.#deps.discover(origin, signal, bridgePeerIds)
     if (discovery.kind === 'gaps') return unsettled(discovery.reason, discovery.gaps.join('; '))
     const { primaryContainer: primary } = template
     const standing = (reason: PrimaryRefusal['reason']): Promise<RefusedFinding> =>
@@ -386,7 +385,11 @@ export class LabAttachForkRouter {
     const selected = selectForkDbConnections(discovery.conns)
     if (selected.kind === 'unavailable') {
       if (selected.reason === 'no_lab_db')
-        return noLabDbFinding(exec, { runId, primary, signal, rediscover: discover })
+        // A label the target's own files stamp never lists an attached stack whole: "none found" proves nothing.
+        return unsettled(
+          'db_discovery_incomplete',
+          'attached stack has no attested forkable database',
+        )
       const holders = discovery.conns.map(conn => conn.container)
       return ambiguousDbFinding(exec, { runId, primary, holders, signal })
     }
