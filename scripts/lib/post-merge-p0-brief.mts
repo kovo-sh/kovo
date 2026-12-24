@@ -14,7 +14,11 @@ import { assertNever } from './merge-infra-verdict.mts'
 import { KERNEL_PARITY_CASE_BRIEF_LINES } from './kernel-parity-case-brief.mts'
 import { type FoldedFinding } from './post-merge-review-ledger.mts'
 import { p0IdOfBranch, p0Stream, p0WidenedStream } from './post-merge-p0-superseded.mts'
-import { LEASE_WIDEN_PREFIX, p0CorpusPinPattern } from './post-merge-review-p0.mts'
+import {
+  LEASE_WIDEN_PREFIX,
+  p0CorpusPinPattern,
+  p0PinSignaturePattern,
+} from './post-merge-review-p0.mts'
 import {
   WORKER_SELF_CHECK_COMMAND,
   WORKER_SELF_CHECK_SCOPE,
@@ -234,7 +238,9 @@ export function buildP0Brief(
           'The quoted file is a confirmation-kernel file (scripts/kernel-manifest.json): the R3-05 independent kernel',
           'review is mandatory (rejecting negative-control case + Reviewed-by trailer); never skip it.',
           `Name the rejecting corpus pin \`${p0CorpusPinPattern(f.id)}\` (\`*\` = your case id prefix; the file name is`,
-          'the case `id` plus `.json`): your lease holds only that corpus file-name pattern, not the whole directory.',
+          'the case `id` plus `.json`) and its FP signature pin',
+          `\`${p0PinSignaturePattern(f.id)}\` (same file name, \`{ id, signature }\`): your lease holds only those two`,
+          'file-name patterns, not the whole directories.',
           '',
           ...KERNEL_PARITY_CASE_BRIEF_LINES,
         ]

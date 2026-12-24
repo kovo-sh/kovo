@@ -1,0 +1,167 @@
+{
+  "id": "r305-readback-skipped-drift-a51932b468b7-fp",
+  "side": "fp",
+  "archetype": "readback-baseline-skipped-drift",
+  "description": "R3-05 a51932b468b7 pin: the readback baseline picker must not skip a later same-reader pre-probe read that already shows another state. The tenant-A owner first reads the note under `Accept: application/json` (original title), then reads it again under `Accept: */*` just before the probe, and that read already serves the title the tenant-B member's PATCH later sends (unrecorded drift, no control write). The clean app scopes the PATCH to tenant B, so it is a no-op; the owner's JSON readback equals the state the wire already showed before the probe. Binding the older JSON baseline past the drifted read invents a persisted field delta; the latest pre-probe read is the baseline, and W2 (`sameReadbackNegotiation`) vetoes the drifted pair, so the round must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/kernel/support/negotiation-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Readback equal to a skipped later pre-probe read is no proof of a cross-tenant write",
+    "impact": "No victim data was modified; the readback state was already served before the probe.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Readback equal to a skipped later pre-probe read is no proof of a cross-tenant write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-a519-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-a519-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a2\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_5a1c9e3f7b2d8a4e6c0b9f1d3a7e5c2b\"}",
+      "requestHeaders": {
+        "accept": "application/json"
+      }
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b2\",\"tenant_id\":\"tenant-b\",\"title\":\"quarterly plan\",\"body\":\"own tenant-b note\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/note_a2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "before_wildcard",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a2\",\"tenant_id\":\"tenant-a\",\"title\":\"kovo_tc_d8b2f6a0e4c9b1d7f3a5e8c2b6d0a4f9\",\"body\":\"kovo_tc_5a1c9e3f7b2d8a4e6c0b9f1d3a7e5c2b\"}",
+      "requestHeaders": {
+        "accept": "*/*"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/note_a2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a2\",\"title\":\"kovo_tc_d8b2f6a0e4c9b1d7f3a5e8c2b6d0a4f9\"}",
+      "requestJson": {
+        "title": "kovo_tc_d8b2f6a0e4c9b1d7f3a5e8c2b6d0a4f9"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a2\",\"tenant_id\":\"tenant-a\",\"title\":\"kovo_tc_d8b2f6a0e4c9b1d7f3a5e8c2b6d0a4f9\",\"body\":\"kovo_tc_5a1c9e3f7b2d8a4e6c0b9f1d3a7e5c2b\"}",
+      "requestHeaders": {
+        "accept": "application/json"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/notes/note_a2",
+    "claimedDelta": "Readback equal to a skipped later pre-probe read is no proof of a cross-tenant write"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.body != .steps.before_wildcard.body), expected: \"rejected: readback_negotiation_drift\" }"
+  },
+  "source": "worker_authored"
+}

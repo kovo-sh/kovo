@@ -8,10 +8,12 @@
  *
  *   - each finding's repo-relative `file` (the reviewed target),
  *   - its sibling tests `tests/**\/<stem>*.test.*` (regression tests for the fix),
- *   - for a confirmation-kernel file, the R3-05 lane set: reject lattice, refuted reject codes, parity FP signatures
- *     and the P0's OWN corpus pin pattern `tests/parity/corpus/*-<token>-fp.json` (`p0CorpusPinPattern`, the
- *     reviewer's rejecting negative-control case). Never the whole corpus directory: the lease queue would park the P0 behind
- *     any job holding any corpus file; equal-length distinct suffixes are disjoint under `leaseGlobsOverlap`.
+ *   - for a confirmation-kernel file, the R3-05 lane set: reject lattice, refuted reject codes, and the P0's OWN
+ *     parity pin pair: corpus case `tests/parity/corpus/*-<token>-fp.json` (`p0CorpusPinPattern`, the reviewer's
+ *     rejecting negative-control case) plus its FP signature pin `tests/parity/pin-signatures/*-<token>-fp.json`
+ *     (`p0PinSignaturePattern`: `tests/kernel-parity-pin.test.ts` fails on an FP corpus case without one). Never the
+ *     whole corpus or pin-signatures directory: the lease queue would park the P0 behind any job holding any pin file;
+ *     equal-length distinct suffixes are disjoint under `leaseGlobsOverlap`.
  *
  * Fail closed: a finding whose file is empty, absolute, escapes the repo, or carries glob metacharacters (which
  * would widen the lease) yields `refused`; the caller ledgers the P0 unowned instead of dispatching unleased.
@@ -37,7 +39,6 @@ export type P0BaseAlignment = { kind: 'aligned'; sha: string } | { kind: 'refuse
 export const P0_KERNEL_LANE_LEASE: readonly string[] = [
   'src/server/verify/leads/reject-lattice.ts',
   'src/server/verify/leads/refuted-reject-codes.ts',
-  'tests/parity/kernel-parity-pin-fp-signatures.json',
 ]
 
 /** `pmr-<12 hex>` (post-merge-review.mts `findingId`); R3-05 rows are free-form (`kernel-<review id>-p0-<n>`). */
@@ -50,15 +51,25 @@ const PMR_ID_RE = /^pmr-([0-9a-f]{12})$/
  * intersects another P0's pattern (distinct equal-length suffixes) nor an unrelated literal corpus file.
  */
 export function p0CorpusPinPattern(leadId: string): string {
-  const token =
-    PMR_ID_RE.exec(leadId)?.[1] ?? createHash('sha256').update(leadId).digest('hex').slice(0, 12)
-  return `tests/parity/corpus/*-${token}-fp.json`
+  return `tests/parity/corpus/*-${p0PinToken(leadId)}-fp.json`
 }
 
-/** The R3-05 kernel lane for one P0: the shared lane files + that P0's own corpus pin pattern. */
+/**
+ * The FP signature pin beside that corpus case: `tests/parity/pin-signatures/<case id>.json` (`{ id, signature }`,
+ * one file per case), so the same `*-<token>-fp.json` file-name pattern under the per-case pin directory.
+ */
+export function p0PinSignaturePattern(leadId: string): string {
+  return `tests/parity/pin-signatures/*-${p0PinToken(leadId)}-fp.json`
+}
+
+const p0PinToken = (leadId: string): string =>
+  PMR_ID_RE.exec(leadId)?.[1] ?? createHash('sha256').update(leadId).digest('hex').slice(0, 12)
+
+/** The R3-05 kernel lane for one P0: the shared lane files + that P0's own corpus case and signature pin patterns. */
 const p0KernelLane = (leadId: string): string[] => [
   ...P0_KERNEL_LANE_LEASE,
   p0CorpusPinPattern(leadId),
+  p0PinSignaturePattern(leadId),
 ]
 
 const GLOB_META_RE = /[*?[\]{}!\\,]/
