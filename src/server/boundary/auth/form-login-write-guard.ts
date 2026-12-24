@@ -54,7 +54,7 @@ export interface HostSentAnswer {
   done(): void
 }
 
-export type SignInWriteVerdict =
+export type SignInWriteRoute =
   /** The browser sends it. */
   | { readonly kind: 'browser' }
   /** The host sends it, and hands the page its answer. */
@@ -62,8 +62,8 @@ export type SignInWriteVerdict =
   /** `lostSignIn`: why the refused write may have been the sign-in itself, or null when it was not. */
   | { readonly kind: 'refuse'; readonly lostSignIn: string | null }
 
-const BROWSER: SignInWriteVerdict = { kind: 'browser' }
-const REFUSE: SignInWriteVerdict = { kind: 'refuse', lostSignIn: null }
+const BROWSER: SignInWriteRoute = { kind: 'browser' }
+const REFUSE: SignInWriteRoute = { kind: 'refuse', lostSignIn: null }
 
 /** A cookie as Playwright's `context.cookies` tells it. */
 interface JarCookie {
@@ -264,7 +264,7 @@ export class SignInWrites {
   }
 
   /** Whether the page's request to an exact origin may leave right now, and who sends it. */
-  async judge(request: RoutedSignInRequest): Promise<SignInWriteVerdict> {
+  async judge(request: RoutedSignInRequest): Promise<SignInWriteRoute> {
     const method = request.method?.()
     if (!method) return REFUSE
     const phase = this.#phase
@@ -295,7 +295,7 @@ export class SignInWrites {
   }
 
   /** Never rejects. */
-  async #judgeInStep(step: HostStep, request: RoutedSignInRequest): Promise<SignInWriteVerdict> {
+  async #judgeInStep(step: HostStep, request: RoutedSignInRequest): Promise<SignInWriteRoute> {
     do {
       while (this.#phase === step && step.inFlight.size > 0)
         await Promise.race([Promise.all(step.inFlight), step.over.promise])
@@ -334,7 +334,7 @@ export class SignInWrites {
       : null
   }
 
-  #sentByHost(step: HostStep, done: () => void): SignInWriteVerdict {
+  #sentByHost(step: HostStep, done: () => void): SignInWriteRoute {
     const gave = (mints: ResponseMints): void => {
       switch (mints.kind) {
         case 'unreadable':

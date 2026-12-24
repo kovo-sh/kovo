@@ -49,7 +49,7 @@ import { authWsRelayOf } from './auth-loopback-proxy.ts'
 import type {
   HostSentAnswer,
   RoutedSignInRequest,
-  SignInWriteVerdict,
+  SignInWriteRoute,
 } from './form-login-write-guard.ts'
 import { isCredentialAddressAdmitted, isLabCredentialOrigin } from './auth-origin-policy.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
@@ -226,7 +226,7 @@ export async function installFormLoginRouteGuard(
   const judgeExact = async (
     request: RoutedSignInRequest,
     canAnswer: boolean,
-  ): Promise<SignInWriteVerdict> => {
+  ): Promise<SignInWriteRoute> => {
     const judged = observesWire && canAnswer
     return writes === null || (!judged && !isReplaySafeReadMethod(request.method?.()))
       ? { kind: 'refuse', lostSignIn: null }
