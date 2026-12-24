@@ -27,6 +27,36 @@
       "disposition": "keep-unwired",
       "ticket": "MEASURED-GATE-SIGNED-SCOPE",
       "reason": "Precision-sensitive signed-scope manifest signing; keep unwired until measured-gate ticket lands."
+    },
+    {
+      "key": "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
+      "disposition": "keep-unwired",
+      "ticket": "C60-W1-S1B-WIRING",
+      "reason": "Typed evidence-view ownership assessment; exercised by evidence-view tests until C60-W1-S1B wires the seal into the kernel."
+    },
+    {
+      "key": "src/server/kernel/evidence-view/seal.ts::corroborateClaim",
+      "disposition": "keep-unwired",
+      "ticket": "C60-W1-S1B-WIRING",
+      "reason": "Evidence-view claim corroboration; exercised by evidence-view tests until C60-W1-S1B wires the seal into the kernel."
+    },
+    {
+      "key": "src/server/kernel/evidence-view/seal.ts::foldPlacementForCredit",
+      "disposition": "keep-unwired",
+      "ticket": "C60-W1-S1B-WIRING",
+      "reason": "Evidence-view placement fold for credit; exercised by evidence-view tests until C60-W1-S1B wires the seal into the kernel."
+    },
+    {
+      "key": "src/server/kernel/evidence-view/seal.ts::sealOfflineSnapshotForTests",
+      "disposition": "keep-unwired",
+      "ticket": "C60-W1-S1B-WIRING",
+      "reason": "Offline snapshot seal for replay tests; registered in scripts/brand-registry.json."
+    },
+    {
+      "key": "src/server/kernel/evidence-view/seal.ts::vetoFromClaim",
+      "disposition": "keep-unwired",
+      "ticket": "C60-W1-S1B-WIRING",
+      "reason": "Evidence-view veto derivation; parsed by scripts/check-kernel-evidence-firewall.ts and exercised by tests."
     }
   ],
   "baselinedExports": [
@@ -34,11 +64,6 @@
     "src/server/boundary/transport/broker-origin-remap.ts::createGrantLoopbackOriginRemap",
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
     "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
-    "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
-    "src/server/kernel/evidence-view/seal.ts::corroborateClaim",
-    "src/server/kernel/evidence-view/seal.ts::foldPlacementForCredit",
-    "src/server/kernel/evidence-view/seal.ts::sealOfflineSnapshotForTests",
-    "src/server/kernel/evidence-view/seal.ts::vetoFromClaim",
     "src/server/kernel/oracles/egress-exfil.ts::assessEgressExfilReceipt",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
     "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
@@ -89,36 +114,6 @@
       "owner": "djbl-s4-delete-audit-syntax",
       "ticket": "djbl-s5-retire-static-role-premise-projection",
       "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
-      "owner": "c60-s1a-evidence-view-core",
-      "ticket": "C60-W1-S1B-WIRING",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/kernel/evidence-view/seal.ts::corroborateClaim",
-      "owner": "c60-s1a-evidence-view-core",
-      "ticket": "C60-W1-S1B-WIRING",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/kernel/evidence-view/seal.ts::foldPlacementForCredit",
-      "owner": "c60-s1a-evidence-view-core",
-      "ticket": "C60-W1-S1B-WIRING",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/kernel/evidence-view/seal.ts::sealOfflineSnapshotForTests",
-      "owner": "c60-s1a-evidence-view-core",
-      "ticket": "C60-W1-S1B-WIRING",
-      "expires": "2026-12-26"
-    },
-    {
-      "key": "src/server/kernel/evidence-view/seal.ts::vetoFromClaim",
-      "owner": "c60-s1a-evidence-view-core",
-      "ticket": "C60-W1-S1B-WIRING",
-      "expires": "2026-12-26"
     },
     {
       "key": "src/server/kernel/oracles/egress-exfil.ts::assessEgressExfilReceipt",
