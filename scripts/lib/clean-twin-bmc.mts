@@ -242,7 +242,9 @@ export type CleanTwinExpectation =
     }
 
 /**
- * One false positive that is live on `main`, pinned to the guard whose clean twins it lets through. SHRINK-ONLY: a pin
+ * One false positive that is live on `main`, pinned to its whole mechanism: the family, the guard whose clean twins it
+ * lets through, and the case shape (`why`) of exactly those twins. A guard owns many shapes (every refusal shape of a
+ * CSRF round owes `browser_csrf_request_refused`), so a guard-only pin would hide a new shape's false positive. SHRINK-ONLY: a pin
  * no enumerated cell reproduces is stale and fails the run until it is deleted (only the base-pinned pre-enqueue grader
  * tolerates it, `--allow-sealed-known-live`: the branch that seals the finding cannot delete the base's copy of the pin).
  */
@@ -250,6 +252,8 @@ export interface KnownLiveBmcPin {
   readonly id: string
   readonly family: BmcFamilyId
   readonly guard: string
+  /** The clean twin's own `why` (`CleanTwinExpectation`): the case shape the false positive confirms in. */
+  readonly why: string
   readonly summary: string
 }
 
@@ -346,14 +350,19 @@ export const admitsGuard = (
   code: string,
 ): boolean => !isGenericReject(code) && (code === e.guard || e.allowedGuards.includes(code))
 
-/** The family's live pins; a pin of another family, a repeated id or a guard the family never declares throws. */
+/** The family's live pins; a pin of another family, a repeated id or mechanism, an empty case shape or an undeclared guard throws. */
 function livePinsOf(spec: AnyBmcFamily): readonly KnownLiveBmcPin[] {
   const pins = spec.knownLivePins ?? []
   const ids = new Set(pins.map(p => p.id))
+  const mechanisms = new Set(pins.map(p => JSON.stringify([p.guard, p.why])))
   const bad = pins.find(
-    p => p.id === '' || p.family !== spec.id || !spec.expectedRejectGuards.includes(p.guard),
+    p =>
+      p.id === '' ||
+      p.why === '' ||
+      p.family !== spec.id ||
+      !spec.expectedRejectGuards.includes(p.guard),
   )
-  if (ids.size !== pins.length || bad !== undefined)
+  if (ids.size !== pins.length || mechanisms.size !== pins.length || bad !== undefined)
     throw new Error(
       `${spec.id}: malformed or repeated known-live pin ${JSON.stringify(bad ?? pins)}`,
     )
@@ -397,7 +406,7 @@ export function runBmcFamily(
     }
     checked++
     if (verdict.confirmed) {
-      const pin = pins.find(p => p.guard === expected.guard)
+      const pin = pins.find(p => p.guard === expected.guard && p.why === expected.why)
       if (pin !== undefined) {
         const seen = live.get(pin.id)
         live.set(pin.id, {
