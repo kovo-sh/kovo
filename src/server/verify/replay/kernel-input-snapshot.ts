@@ -524,7 +524,8 @@ export function readKernelInputSnapshot(json: string, exchanges: KisExchangeReso
   // systemic-7f3a7c1298: every kernel-input arm (facts, causal ledger, header-contract arms, scenario arms) reads an
   // explicit identity: a stamped capsule's stripped one `fact_log_unbound`, only an unstamped one `legacy_pre_w1`.
   const schema = kisArmIdentitySchemaOf(parsed)
-  const armed = withCapsuleArmIdentities(parsed, schema)
+  // A host_gap capsule is no kernel input (no arm was judged): it round-trips losslessly, never re-armed.
+  const armed = parsed.custody === 'host_gap' ? parsed : withCapsuleArmIdentities(parsed, schema)
   // The Tier 2 fact view of a causal / header-contract / scenario capsule is derived from its one persisted kernel input
   // (`parsed`: each arm decodes once under `schema`, so an armed pre-W1 marker is never re-decoded as a recorded one).
   const view = capsuleFactViewOf(parsed, schema)
