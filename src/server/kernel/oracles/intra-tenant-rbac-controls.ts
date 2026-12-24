@@ -125,8 +125,8 @@ function sealedAnonDenied(
       f =>
         f.exchangeId !== probeFact.exchangeId &&
         f.exchangeId !== aFact.exchangeId &&
-        f.operationKey === probeFact.operationKey &&
-        isOk2xx(f),
+        isOk2xx(f) &&
+        bindEvidence([operationRequirement(f, probeFact)]).bound,
     )
   const s = pair && isBodyless204(pair.p, pair.q) ? sealedAnonPair(aFact, probeFact, refs()) : pair
   if (!s) return false
