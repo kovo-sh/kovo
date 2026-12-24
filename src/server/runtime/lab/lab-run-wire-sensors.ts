@@ -23,9 +23,10 @@ import { planLabDbTap, startLabDbTap } from './lab-db-tap-sidecar.ts'
 import { recordDbWireAst } from './lab-db-wire-ast.ts'
 import type { DbWireAstJournal } from './lab-db-wire-ast.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
-import type { LabDbTapPlan } from './lab-db-tap-sidecar.ts'
+import type { LabDbTap, LabDbTapPlan } from './lab-db-tap-sidecar.ts'
 import { labNetSinkholeIp, startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
-import { LabTapStatementLog, type TapStatementEngine } from './lab-tap-statement-log.ts'
+import { LabTapStatementLog } from './lab-tap-statement-log.ts'
+import type { TapDrain, TapStatementEngine } from './lab-tap-statement-log.ts'
 import type {
   LabContainerNetworkIdentity,
   LabContainerResolver,
@@ -52,6 +53,8 @@ interface ArmedRun {
   readonly journals: Set<DbWireAstJournal>
   /** The run's tap statement logs, one per SQL dialect a started tap fronts. */
   readonly statementLogs: Map<TapStatementEngine, LabTapStatementLog>
+  /** Every started tap's drain fence: a statement log's bracket drains all of them (a superset, never fewer). */
+  readonly drains: Array<LabDbTap['drained']>
   readonly closers: Array<() => Promise<void>>
 }
 
@@ -79,6 +82,15 @@ function sqlEngineOf(
     default:
       return assertNever(protocol)
   }
+}
+
+/** Drain every tap of a run; the first `undrained` tap names the cause. */
+async function drainAll(
+  drains: readonly LabDbTap['drained'][],
+  signal: AbortSignal,
+): Promise<TapDrain> {
+  const reads = await Promise.all(drains.map(drained => drained(signal)))
+  return reads.find(r => r.kind === 'undrained') ?? { kind: 'drained' }
 }
 
 export class LabRunWireSensors {
@@ -118,6 +130,7 @@ export class LabRunWireSensors {
       taps: [],
       journals: new Set(),
       statementLogs: new Map(),
+      drains: [],
       closers: [],
     }
     this.#runs.set(input.runId, armed)
@@ -172,7 +185,10 @@ export class LabRunWireSensors {
       throw new Error(`lab run ${input.runId}: a tapped launch outlived its wire sensors`)
     const engine = sqlEngineOf(input.plan.protocol)
     const log =
-      engine === null ? null : (armed.statementLogs.get(engine) ?? new LabTapStatementLog(engine))
+      engine === null
+        ? null
+        : (armed.statementLogs.get(engine) ??
+          new LabTapStatementLog(engine, signal => drainAll(armed.drains, signal)))
     if (engine !== null && log !== null) armed.statementLogs.set(engine, log)
     const tap = await startLabDbTap(docker, {
       ...input,
@@ -192,6 +208,7 @@ export class LabRunWireSensors {
       },
     })
     armed.closers.push(() => tap.close())
+    armed.drains.push(signal => tap.drained(signal))
     armed.taps.push({ upstream: input.upstreamContainer, container: tap.containerName })
   }
 
