@@ -331,6 +331,7 @@ export function requestPlaneParityGap(
  * separately (c60-6970849678, mirroring the tenancy `sameRequestPlane` raw-header binding): a 401 from another vhost or
  * handler says nothing about the probe's route.
  */
+// @syntactic-regex: rfc RFC 9110 §7.2 Host, §12.5.1 Accept, §12.5.4 Accept-Language, §8.3 Content-Type field names
 const HANDLER_SELECTING_HEADERS = ['host', 'accept', 'accept-language', 'content-type'] as const
 
 /**

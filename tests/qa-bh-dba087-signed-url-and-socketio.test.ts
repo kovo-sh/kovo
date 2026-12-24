@@ -81,12 +81,20 @@ describe('c60-6970849678: unauth_write_mint binds the raw handler-selecting head
   test('FP: a control on another Accept / Host / Content-Type / Accept-Language handler rejects', () => {
     for (const [label, ctl, prb] of [
       ['accept split', { accept: 'text/html' }, { accept: JSON_CT }],
-      ['host vhost split', { host: 'admin.upload-app.example.test' }, { host: 'upload-app.example.test' }],
+      [
+        'host vhost split',
+        { host: 'admin.upload-app.example.test' },
+        { host: 'upload-app.example.test' },
+      ],
       ['content-type split', { 'content-type': 'text/plain' }, { 'content-type': JSON_CT }],
       ['accept-language split', { 'accept-language': 'fr-FR' }, { 'accept-language': 'en-US' }],
       ['probe-only accept', {}, { accept: JSON_CT }],
       ['control-only host', { host: 'admin.upload-app.example.test' }, {}],
-      ['case-variant duplicate hides a second host', { Host: 'a.example.test' }, { host: 'a.example.test', HOST: 'b.example.test' }],
+      [
+        'case-variant duplicate hides a second host',
+        { Host: 'a.example.test' },
+        { host: 'a.example.test', HOST: 'b.example.test' },
+      ],
       ['accept value case differs', { accept: 'Application/JSON' }, { accept: JSON_CT }],
     ] as const) {
       const v = mint(ctl, prb)
@@ -100,10 +108,24 @@ describe('c60-6970849678: unauth_write_mint binds the raw handler-selecting head
       ['no headers on either arm', undefined, undefined],
       [
         'identical accept / host / content-type / accept-language',
-        { accept: JSON_CT, host: 'upload-app.example.test', 'content-type': JSON_CT, 'accept-language': 'en-US' },
-        { Accept: JSON_CT, Host: 'upload-app.example.test', 'Content-Type': ` ${JSON_CT} `, 'accept-language': 'en-US' },
+        {
+          accept: JSON_CT,
+          host: 'upload-app.example.test',
+          'content-type': JSON_CT,
+          'accept-language': 'en-US',
+        },
+        {
+          Accept: JSON_CT,
+          Host: 'upload-app.example.test',
+          'Content-Type': ` ${JSON_CT} `,
+          'accept-language': 'en-US',
+        },
       ],
-      ['other transport noise may differ', { accept: JSON_CT, 'user-agent': 'ctl/1' }, { accept: JSON_CT, 'user-agent': 'prb/2' }],
+      [
+        'other transport noise may differ',
+        { accept: JSON_CT, 'user-agent': 'ctl/1' },
+        { accept: JSON_CT, 'user-agent': 'prb/2' },
+      ],
     ] as const) {
       const v = mint(ctl, prb)
       assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} ${v.reason}`)
@@ -132,7 +154,8 @@ describe('c60-d5ed36487f: an overflowing Socket.IO payload overlaps the public-a
   /** `n` presence pings + the shared invoice_get (namespace already connected): `n >= 32` puts it past the bound. */
   const anonPayload = (n: number, tail = invoiceGet(n + 1)) =>
     [...pings(n), ...(tail ? [tail] : [])].join(RS)
-  const anonServed = (ack: number) => `40/billing,{"sid":"nsAnon31"}${RS}43/billing,${ack}[${INVOICE}]`
+  const anonServed = (ack: number) =>
+    `40/billing,{"sid":"nsAnon31"}${RS}43/billing,${ack}[${INVOICE}]`
   const probeBody = invoiceGet(1)
   const probeServed = `40/billing,{"sid":"nsMemberB7"}${RS}43/billing,1[${INVOICE}]`
   const req = (body: string): ProtocolRequestInput => ({ method: 'POST', path: POLL, body })
@@ -177,8 +200,19 @@ describe('c60-d5ed36487f: an overflowing Socket.IO payload overlaps the public-a
       assert.ok(s, 'auth_bypass registered')
       return s
     })()
-    const anon = { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null } as const
-    const step = (id: string, arm: ImpactStep['arm'], requestJson: string, body: string): ImpactStep => ({
+    const anon = {
+      handle: null,
+      role: null,
+      tenant: null,
+      auth: 'unknown',
+      sameSite: null,
+    } as const
+    const step = (
+      id: string,
+      arm: ImpactStep['arm'],
+      requestJson: string,
+      body: string,
+    ): ImpactStep => ({
       id,
       arm,
       method: 'POST',
@@ -204,7 +238,9 @@ describe('c60-d5ed36487f: an overflowing Socket.IO payload overlaps the public-a
     })
 
     test('TP clean twin: a <=32-packet anon witness on distinct events leaves the probe non-public', () => {
-      const v = stage(step('anon_pings', 'control', anonPayload(31, ''), `40/billing,{"sid":"nsAnon31"}`))
+      const v = stage(
+        step('anon_pings', 'control', anonPayload(31, ''), `40/billing,{"sid":"nsAnon31"}`),
+      )
       assert.equal(v.passed, true, v.reason)
       assert.equal(v.public, false, v.reason)
     })
@@ -223,7 +259,12 @@ describe('c60-d5ed36487f: an overflowing Socket.IO payload overlaps the public-a
     })
     assert.equal(isSocketIoOverflow(decodeProtocolRequest(reqOf(flood)).opId), true)
     assert.equal(
-      protocolOperationsOverlapForPublicVeto(reqOf(flood), ok(flood.body), reqOf(prb), ok(prb.body)),
+      protocolOperationsOverlapForPublicVeto(
+        reqOf(flood),
+        ok(flood.body),
+        reqOf(prb),
+        ok(prb.body),
+      ),
       true,
     )
   })
