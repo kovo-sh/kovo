@@ -30,6 +30,13 @@ import {
 } from '../src/server/kernel/oracles/file-boundary.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
+import {
+  captureQueryDifferentialSnapshot,
+  mapQueryDiffExchanges,
+  queryDiffExchangesOf,
+  queryDiffRoundParses,
+  replayQueryDifferentialRound,
+} from '../src/server/verify/replay/kis-query-differential-capsule.ts'
 
 const CORPUS = join(dirname(fileURLToPath(import.meta.url)), 'parity/corpus')
 type Rec = Record<string, unknown>
@@ -255,5 +262,36 @@ describe('C2-W1 VFS inode file-boundary sensor: inline adversarial variants', ()
     const raw = fbPin('fb-vfs-write-inode-tp')
     vfsOf(raw).sentinel = { kind: 'read_secret', file: '/var/lib/x', inode: { dev: '1', ino: '2' } }
     assert.equal(runFb(raw).rejectedBy, 'sentinel_location_invalid')
+  })
+})
+
+describe('C2-W1 SQL Token-Containment Law: KIS capsule round-trip', () => {
+  for (const id of ['sql-containment-quote-breakout-tp', 'sql-containment-escaped-doubled-quote-fp'])
+    it(`${id}: captures, parses and replays to the live verdict`, () => {
+      const round = sqlPin(id)
+      const live = settleQueryDifferentialRound(round)
+      const snap = captureQueryDifferentialSnapshot(round, live)
+      assert.equal(snap.outcome, live.confirmed ? 'confirmed' : 'rejected')
+      assert.equal(snap.claims.probe, 'sql-probe')
+      assert.deepEqual(snap.claims.controls, [])
+      assert.deepEqual(snap.claims.transcript, ['sql-probe', 'sql-setup'])
+      assert.equal(snap.canaries.length, 1)
+      assert.equal(snap.canaries[0]!.value, (round.canary as { value: string }).value)
+      const persisted = JSON.parse(JSON.stringify(round)) as Record<string, unknown>
+      assert.equal(queryDiffRoundParses(persisted), true)
+      assert.equal(replayQueryDifferentialRound(round).confirmed, live.confirmed)
+      assert.equal(replayQueryDifferentialRound(round).reasonCode, snap.verdict.reasonCode)
+    })
+  it('maps every recorded exchange (probe + others) and refuses a malformed persisted round', () => {
+    const round = sqlPin('sql-containment-quote-breakout-tp')
+    const mapped = mapQueryDiffExchanges(round, e => ({ ...e, exchangeId: `m-${e.exchangeId}` }))
+    assert.deepEqual(
+      queryDiffExchangesOf(mapped).map(e => e.exchangeId),
+      ['m-sql-probe', 'm-sql-setup'],
+    )
+    const persisted = JSON.parse(JSON.stringify(round)) as Record<string, unknown>
+    assert.equal(queryDiffRoundParses({ ...persisted, journal: { kind: 'complete' } }), false)
+    assert.equal(queryDiffRoundParses({ ...persisted, others: 'none' }), false)
+    assert.equal(queryDiffRoundParses({ ...persisted, kind: 'other' }), false)
   })
 })
