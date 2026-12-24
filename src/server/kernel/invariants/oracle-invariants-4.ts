@@ -164,10 +164,13 @@ const REVERT =
 /**
  * R3-05 (`qa-oracle-inv4-lateral-delheld-fp`): a credited readback proves the mutation only while it HOLDS. Every
  * transcript read not surely before the credited `read` (later, concurrent or unordered) of its exact target by its
- * own reader (`sameImpactPrincipal`), with no probe-object write strictly between the two in host order, must still read
- * the credited state: a `404` / `410` removal stays a wire `404` / `410`; a `2xx` delta stays a whole path-exact `2xx`
- * JSON read that neither restores a changed path's `before` value nor carries (body text or response header plane) a
- * removed `before` value the credited read itself never carried. Veto polarity only: it never credits a read.
+ * own reader (`sameImpactPrincipal`), with no successful write strictly between the two in host order on the probe
+ * object or on the credited read's own exact target (recall-5ed730ff10: an owner cleanup of an action-created object),
+ * must still read the credited state: a `404` / `410` removal stays a wire `404` / `410`; a `2xx` delta stays a whole
+ * path-exact `2xx` JSON read that neither restores a changed path's `before` value nor carries a removed `before` value
+ * the credited read itself never carried: in its body text, or as a whole response header value (recall-18b505debe: a
+ * header carries a value, never a fragment of one, so `Date` seconds never collide with a short scalar). Veto polarity
+ * only: it never credits a read.
  */
 function laterReadbackReverts(
   input: ImpactInput,
@@ -185,9 +188,10 @@ function laterReadbackReverts(
         w =>
           !same(w, probe) &&
           isMutatingMethod(w.method) &&
+          isSuccess(w.status) &&
           hostOrder(read, w) === 'before' &&
           hostOrder(w, later) === 'before' &&
-          touchesProbeObject(w, probe, read, []),
+          (touchesProbeObject(w, probe, read, []) || sameReadTarget(w, read)),
       ),
     laters = log.filter(
       s =>
@@ -205,21 +209,23 @@ function laterReadbackReverts(
     plane = (r: ImpactStep) =>
       r.responseHeaders == null
         ? null
-        : [r.body ?? '', ...Object.entries(r.responseHeaders).map(([k, v]) => `${k}:${v}`)],
-    [was, now, readPlane] = [view(before), view(read), plane(read)],
+        : (v: string) =>
+            (r.body ?? '').includes(v) ||
+            Object.values(r.responseHeaders!).some(h => String(h).trim() === v),
+    [was, now, readCarries] = [view(before), view(read), plane(read)],
     paths = delta ? [...delta.changed, ...delta.added, ...delta.removed] : [],
     removed = paths.flatMap(p => {
       const v = was.get(p)
-      return v && !readPlane?.some(t => t.includes(v)) ? [v] : []
+      return v && !readCarries?.(v) ? [v] : []
     })
   return laters.some(s => {
     if (!isSuccess(s.status) || s.json == null || foldedReadback(s)) return true
     if (flattenJsonPathExact(s.json).kind !== 'path_exact') return true
     const got = view(s),
-      text = plane(s)
+      carries = plane(s)
     if (paths.some(p => got.get(p) !== now.get(p) && got.get(p) === was.get(p))) return true
     if (removed.length === 0) return false
-    return text === null || removed.some(v => text.some(t => t.includes(v)))
+    return carries === null || removed.some(carries)
   })
 }
 
