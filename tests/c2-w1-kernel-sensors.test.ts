@@ -42,12 +42,18 @@ interface SidedPin<E> {
 interface SqlPin extends SidedPin<{ readonly confirmed: boolean; readonly reasonCode: string }> {
   readonly round: SqlContainmentRound
 }
-interface FbPin extends SidedPin<{ readonly confirmed: boolean; readonly rejectedBy: string | null }> {
+interface FbPin extends SidedPin<{
+  readonly confirmed: boolean
+  readonly rejectedBy: string | null
+}> {
   readonly input: Rec
 }
 const load = <T>(file: string, key: string): readonly T[] =>
   (JSON.parse(readFileSync(join(CORPUS, file), 'utf8')) as Record<string, T[]>)[key]!
-const SQL_PINS = load<SqlPin>('r305-c2-w1-sql-escaped-literal-and-orm-fp.json', 'sqlContainmentPins')
+const SQL_PINS = load<SqlPin>(
+  'r305-c2-w1-sql-escaped-literal-and-orm-fp.json',
+  'sqlContainmentPins',
+)
 const FB_PINS = load<FbPin>(
   'r305-c2-w1-file-boundary-open-then-403-and-basename-fp.json',
   'fileBoundaryVfsPins',
@@ -126,9 +132,15 @@ describe('C2-W1 SQL Token-Containment Law: inline adversarial variants', () => {
     return r.canary as Extract<Mutable<SqlContainmentRound>['canary'], { kind: 'host_minted' }>
   }
   it('a canary below the 127-bit floor or without a host-placed quote rejects', () => {
-    assert.equal(settle(r => void (canary(r).entropyBits = 126.9)).reasonCode, 'canary_entropy_too_narrow')
+    assert.equal(
+      settle(r => void (canary(r).entropyBits = 126.9)).reasonCode,
+      'canary_entropy_too_narrow',
+    )
     assert.equal(settle(r => void (canary(r).quoteOffset = 0)).reasonCode, 'canary_not_host_minted')
-    assert.equal(settle(r => void (canary(r).quoteOffset = 1.5)).reasonCode, 'canary_not_host_minted')
+    assert.equal(
+      settle(r => void (canary(r).quoteOffset = 1.5)).reasonCode,
+      'canary_not_host_minted',
+    )
   })
   it('the mint must precede the probe, and an unstamped other exchange fails closed', () => {
     assert.equal(settle(r => void (canary(r).mintedOrder = 10)).reasonCode, 'canary_not_fresh')
@@ -136,11 +148,20 @@ describe('C2-W1 SQL Token-Containment Law: inline adversarial variants', () => {
       settle(r => void (r.others[0]!.stamp = { kind: 'unstamped' })).reasonCode,
       'arm_unstamped',
     )
-    assert.equal(settle(r => void (r.probe.stamp = { kind: 'unstamped' })).reasonCode, 'arm_stamp_malformed')
+    assert.equal(
+      settle(r => void (r.probe.stamp = { kind: 'unstamped' })).reasonCode,
+      'arm_stamp_malformed',
+    )
   })
   it('a statement outside the probe span or on another epoch never credits', () => {
-    assert.equal(settle(r => void (entries(r)[0]!.hostOrder = 20)).reasonCode, 'baseline_is_bound_param')
-    assert.equal(settle(r => void (entries(r)[0]!.hostOrder = 25)).reasonCode, 'baseline_is_bound_param')
+    assert.equal(
+      settle(r => void (entries(r)[0]!.hostOrder = 20)).reasonCode,
+      'baseline_is_bound_param',
+    )
+    assert.equal(
+      settle(r => void (entries(r)[0]!.hostOrder = 25)).reasonCode,
+      'baseline_is_bound_param',
+    )
     assert.equal(
       settle(r => void (entries(r)[0]!.orderEpochId = 'other' as never)).reasonCode,
       'sensor_epoch_mismatch',
@@ -182,8 +203,16 @@ describe('C2-W1 VFS inode file-boundary sensor: R3-05 corpus pins', () => {
   for (const pin of FB_PINS)
     it(`${pin.side.toUpperCase()} ${pin.id}: ${pin.description}`, () => {
       const v = runFb(fbPin(pin.id))
-      assert.equal(v.confirmed, pin.expected.confirmed, `${pin.id}: ${v.reasonCode} ${JSON.stringify(v.evidence)}`)
-      assert.equal(v.rejectedBy, pin.expected.rejectedBy, `${pin.id}: ${JSON.stringify(v.evidence)}`)
+      assert.equal(
+        v.confirmed,
+        pin.expected.confirmed,
+        `${pin.id}: ${v.reasonCode} ${JSON.stringify(v.evidence)}`,
+      )
+      assert.equal(
+        v.rejectedBy,
+        pin.expected.rejectedBy,
+        `${pin.id}: ${JSON.stringify(v.evidence)}`,
+      )
     })
   it('without the VFS plane a blind 2xx read keeps rejecting (the wire-only witness is unchanged)', () => {
     const raw = fbPin('fb-vfs-read-blind-open-tp')

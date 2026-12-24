@@ -119,20 +119,20 @@ function build(plane: Plane): { input: Input; probeId: string } {
   const p: Input['plane'] =
     plane === 'http'
       ? { kind: 'http_abba', operandCanaries: { ...ROUND_CANARIES } }
-        : {
-            kind: 'db_snapshot_diff',
-            originQuiesce: {
-              kind: 'broker_origin_quiesced',
-              uncertainEpoch: false,
-              foreignMutationsInWindow: 0,
-              ownMutatingExchanges: 6,
-              epochDelta: 6,
-              windowStartOrder: 0,
-              windowEndOrder: order + 1,
-            },
-            snapshots: snaps,
-            operandCanaries: { ...ROUND_CANARIES },
-          }
+      : {
+          kind: 'db_snapshot_diff',
+          originQuiesce: {
+            kind: 'broker_origin_quiesced',
+            uncertainEpoch: false,
+            foreignMutationsInWindow: 0,
+            ownMutatingExchanges: 6,
+            epochDelta: 6,
+            windowStartOrder: 0,
+            windowEndOrder: order + 1,
+          },
+          snapshots: snaps,
+          operandCanaries: { ...ROUND_CANARIES },
+        }
   return { input: { slot: 'q', arms, plane: p }, probeId: 'x-true_2' }
 }
 

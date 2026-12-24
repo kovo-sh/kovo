@@ -89,7 +89,8 @@ const grants = (open: VfsOpenAccess, need: VfsSensorLeg['kind']): boolean =>
 
 /** The leg's host-resolved target inode, or why the plane does not attest the oracle's own sentinel. */
 function targetOf(s: VfsSentinelInodes, leg: VfsSensorLeg): VfsInodeId | 'unbound' | 'absent' {
-  if (leg.kind === 'read') return s.kind === 'read_secret' && s.file === leg.file ? s.inode : 'unbound'
+  if (leg.kind === 'read')
+    return s.kind === 'read_secret' && s.file === leg.file ? s.inode : 'unbound'
   if (s.kind !== 'write_entries' || s.dir !== leg.dir) return 'unbound'
   const hits = s.entries.filter(e => e.name === leg.name)
   return hits.length === 1 ? hits[0]!.inode : 'absent'
@@ -136,7 +137,8 @@ export function evaluateFileBoundaryVfsSensor(
     prev = o.hostOrder
     if (!sameInode(o.inode, target)) continue
     // A touch of the target at or before the variant was sent: a baseline, control or concurrent exchange reached it.
-    if (o.hostOrder <= v.sent) return reject('foreign_activity_in_window', 'vfs_target_opened_before')
+    if (o.hostOrder <= v.sent)
+      return reject('foreign_activity_in_window', 'vfs_target_opened_before')
     if (o.hostOrder < v.done && grants(o.access, leg.kind)) opens += 1
   }
   if (opens === 0) return reject(miss, 'vfs_target_unopened')

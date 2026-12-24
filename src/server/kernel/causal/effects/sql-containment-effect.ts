@@ -186,7 +186,8 @@ export function evaluateSqlContainment(i: SqlContainmentInput): ObservationalQuo
   let first: Fail | null = null
   for (const e of j.entries) {
     if (e.orderEpochId !== epoch) return unwitnessed('sensor_epoch_mismatch')
-    if (!isOrder(e.hostOrder) || !(e.hostOrder > prev)) return unwitnessed('sensor_order_not_monotonic')
+    if (!isOrder(e.hostOrder) || !(e.hostOrder > prev))
+      return unwitnessed('sensor_order_not_monotonic')
     prev = e.hostOrder
     const inWindow = e.hostOrder > span.startOrder && e.hostOrder < span.endOrder
     if (e.text.kind !== 'whole') {

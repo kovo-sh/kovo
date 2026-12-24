@@ -56,7 +56,10 @@ import {
   witnessedExchangesError,
   type WitnessedWireExchange,
 } from '../wire-leaves.ts'
-import { evaluateFileBoundaryVfsSensor, type FileBoundaryVfsPlane } from './file-boundary-vfs-sensor.ts'
+import {
+  evaluateFileBoundaryVfsSensor,
+  type FileBoundaryVfsPlane,
+} from './file-boundary-vfs-sensor.ts'
 import {
   assessFileBoundaryAsyncReadback,
   readArmsUnbound,
@@ -796,7 +799,11 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
         ? evaluateFileBoundaryVfsSensor(i.vfs, { kind: 'read', file: s.path }, v, [b, c])
         : null
     if (vfs === null || !vfs.ok)
-      return verdict(mode, vfs?.code ?? 'sentinel_absent_from_variant', vfs ? { vfs: vfs.detail } : {})
+      return verdict(
+        mode,
+        vfs?.code ?? 'sentinel_absent_from_variant',
+        vfs ? { vfs: vfs.detail } : {},
+      )
   }
   const unbound = readArmsUnbound(probes, i) // W2A-B P0-4: one operation, or one REST raw-wire mount
   if (unbound) return verdict(mode, unbound)
