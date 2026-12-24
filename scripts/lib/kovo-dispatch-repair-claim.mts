@@ -115,15 +115,17 @@ export function repairClaimOwner(lockPath: string): string {
  * Never removed on release: a live owner may release and re-take the claim (orphan-sweep spawn, timeout-rescue
  * checkpoint -> executeDispatch), so only a proven-ended holder means the owner is done.
  */
-function recordHolder(lockPath: string, say: Say, pid: number = process.pid): void {
+function recordHolder(lockPath: string, say: Say, pid: number = process.pid): string | null {
   try {
-    const owner = JSON.stringify(bootIdentity(pid))
-    writeFileSync(`${lockPath}.holder`, `pid=${pid}\nowner=${owner}\n`)
+    const text = `pid=${pid}\nowner=${JSON.stringify(bootIdentity(pid))}\n`
+    writeFileSync(`${lockPath}.holder`, text)
+    return text
   } catch (err) {
     // No record: waiters treat a later release as inconclusive and keep waiting to their deadline (fail closed).
     say(
       `[kovo-dispatch] notice — repair claim holder record not written: ${(err as Error).message}`,
     )
+    return null
   }
 }
 
@@ -294,13 +296,15 @@ function takeClaim(stream: string, deps: ClaimDeps): TakenClaim {
  * A long-lived broker's claim (the merge-queue daemon's orphan sweep): the broker never owns the repair, so it is never
  * recorded as the holder. `release()` (no spawn) leaves the prior holder record untouched, so a waiter whose last owner
  * ended reads the claim as done. `handOff(spawn)` keeps the hand-off window inconclusive (the broker's own live pid,
- * recorded just before the flock is released), then records the spawned owner's pid. A failed spawn restores the prior
- * record. A re-entrant claim (this process already owns the stream) never touches the record.
+ * recorded just before the flock is released), then records the spawned owner's pid. `spawn` must throw only while no
+ * child exists (post-spawn bookkeeping runs after handOff returns). A failed spawn restores the prior record only while
+ * the broker's own record is still in place: a child that already took the claim and recorded itself is never
+ * overwritten by an ended holder. A re-entrant claim (this process already owns the stream) never touches the record.
  */
 export interface BrokerClaim {
   readonly stream: string
   release(): void
-  handOff(spawn: () => number): number
+  handOff<T extends { readonly pid: number }>(spawn: () => T): T
 }
 
 export function acquireBrokerClaim(stream: string, deps: ClaimDeps = {}): BrokerClaim | null {
@@ -323,17 +327,17 @@ export function acquireBrokerClaim(stream: string, deps: ClaimDeps = {}): Broker
     release: () => claim.release(),
     handOff(spawn) {
       const prior = holderSnapshot(path)
-      recordHolder(path, say) // the broker is alive: the window until the child's record is inconclusive
+      const own = recordHolder(path, say) // the broker is alive: the window until the child's record is inconclusive
       claim.release() // before spawn: the spawned dispatch takes the claim itself
-      let pid: number
+      let spawned
       try {
-        pid = spawn()
+        spawned = spawn()
       } catch (err) {
-        restoreHolder(path, prior, say)
+        restoreUnlessSuperseded(path, own, prior, say)
         throw err
       }
-      recordHolder(path, say, pid)
-      return pid
+      recordHolder(path, say, spawned.pid)
+      return spawned
     },
   }
 }
@@ -351,6 +355,25 @@ function holderSnapshot(lockPath: string): HolderSnapshot {
     if (e.code === 'ENOENT') return { kind: 'absent' }
     return { kind: 'unreadable', detail: e.code ?? e.message }
   }
+}
+
+/**
+ * Restore `prior` only while the broker's own record (`own`) is still the holder record. Anything else (a child that
+ * took the claim and recorded itself, an unwritten / unreadable record) keeps the current record: never eject a live
+ * owner in favour of an ended one (fail closed: waiters keep waiting).
+ */
+function restoreUnlessSuperseded(
+  lockPath: string,
+  own: string | null,
+  prior: HolderSnapshot,
+  say: Say,
+): void {
+  const current = holderSnapshot(lockPath)
+  if (own !== null && current.kind === 'text' && current.text === own)
+    return restoreHolder(lockPath, prior, say)
+  say(
+    '[kovo-dispatch] notice — repair claim holder not restored: the record moved past the broker during the failed hand-off',
+  )
 }
 
 function restoreHolder(lockPath: string, prior: HolderSnapshot, say: Say): void {

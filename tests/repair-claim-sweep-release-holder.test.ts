@@ -23,6 +23,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { test, type TestContext } from 'node:test'
 import {
   REPAIR_NO_LANDING_DETAIL,
+  acquireBrokerClaim,
   awaitRepairOwnedLanding,
   repairClaimPath,
 } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
@@ -122,7 +123,7 @@ function fixture(t: TestContext, stream: string, status: string) {
     )
     return { r, lines }
   }
-  return { root, lock, priorHolder, says, sweep, wait }
+  return { root, env, lock, priorHolder, says, sweep, wait }
 }
 
 test('a sweep that escalates without spawning leaves the waiter a conclusive owner-done', async t => {
@@ -178,4 +179,70 @@ test('clean twin: a sweep that spawns records the child, and the waiter waits wh
   while (isAlive(pid)) await delay(10)
   const ended = await f.wait()
   assert.equal(ended.r.detail, REPAIR_NO_LANDING_DETAIL, ended.lines.join('\n'))
+})
+
+test('a hand-off that throws after its child took the claim never restores the ended prior holder', async t => {
+  // pmr-5f12af3676f5: spawn() can throw after the detached child is alive (post-spawn bookkeeping). The child has
+  // taken the claim, recorded itself and released it between passes; restoring the prior (ended) holder would read
+  // as owner-done and fail the waiter REPAIR_NO_LANDING while the repair owner still runs.
+  const f = fixture(t, 'app-late-throw', 'STATIC_COLLISION')
+  const pidFile = join(f.root, 'child.pid')
+  const claimMod = new URL('../scripts/lib/kovo-dispatch-repair-claim.mts', import.meta.url).href
+  const script = [
+    `const { writeFileSync } = await import('node:fs');`,
+    `const { acquireRepairClaim } = await import(${JSON.stringify(claimMod)});`,
+    `const c = acquireRepairClaim('app-late-throw');`,
+    `if (!c) process.exit(3);`,
+    `c.release();`,
+    `writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+    `setInterval(() => {}, 1000);`,
+  ].join('\n')
+  const stop = new AbortController()
+  const claim = acquireBrokerClaim('app-late-throw', { env: f.env })
+  assert.ok(claim)
+  let childPid = 0 // the live child (repair owner) that takes the claim during the hand-off
+  let exited: Promise<unknown> = Promise.resolve()
+  await assert.rejects(async () =>
+    claim.handOff(() => {
+      exited = spawnAsync(t, process.execPath, ['--input-type=module', '-e', script], {
+        cwd: f.root,
+        env: f.env,
+        signal: stop.signal,
+      })
+      // The live child takes the claim (real flock) and records itself before the hand-off fails.
+      const deadline = Date.now() + 4000
+      while (!existsSync(pidFile) || !readFileSync(pidFile, 'utf8')) {
+        if (Date.now() > deadline) throw new Error("child never recorded itself")
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
+      }
+      childPid = Number(readFileSync(pidFile, 'utf8'))
+      // spawnJob's post-spawn settle (a withQueue that can throw QUEUE_LOCK_BUSY) used to run inside spawn().
+      throw new Error('QUEUE_LOCK_BUSY (post-spawn settle)')
+    }),
+  )
+  assert.match(
+    readFileSync(`${f.lock}.holder`, 'utf8'),
+    new RegExp(`^pid=${childPid}$`, 'm'),
+    'the live child stays the recorded holder',
+  )
+  const live = await f.wait()
+  assert.notEqual(live.r.detail, REPAIR_NO_LANDING_DETAIL, live.lines.join('\n'))
+  stop.abort()
+  await assert.rejects(exited, /aborted/)
+})
+
+test('clean twin: a hand-off whose spawn fails before any child exists restores the prior holder', async t => {
+  const f = fixture(t, 'app-no-child', 'STATIC_COLLISION')
+  const claim = acquireBrokerClaim('app-no-child', { env: f.env })
+  assert.ok(claim)
+  assert.throws(
+    () =>
+      claim.handOff(() => {
+        throw new Error('spawn failed before the child existed')
+      }),
+    /before the child existed/,
+  )
+  assert.equal(readFileSync(`${f.lock}.holder`, 'utf8'), f.priorHolder)
+  const { r, lines } = await f.wait()
+  assert.equal(r.detail, REPAIR_NO_LANDING_DETAIL, lines.join('\n'))
 })

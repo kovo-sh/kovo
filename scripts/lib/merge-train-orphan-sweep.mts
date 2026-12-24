@@ -283,6 +283,14 @@ type RepairSettle =
   | { readonly kind: 'failed' }
   | { readonly kind: 'unpreparable'; readonly at: string }
 
+/** A launched repair dispatch (its child exists): settled after the claim hand-off. */
+interface SpawnedRepair {
+  readonly pid: number
+  readonly dispatchedAt: string
+  readonly observation: DispatchObservation | undefined
+  readonly conflict: ConflictAttempt | undefined
+}
+
 /**
  * Clear this sweep's pending marker; a spawned or unpreparable attempt spends a round (an unpreparable one also marks
  * its sha surfaced: never re-tried). True when the round was spent; a newer sha's state is never touched.
@@ -525,7 +533,9 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
         if (!job) claim.release() // no spawn: this daemon is never recorded as the claim's holder
       }
       const ready = job // handOff records the spawned dispatch (which takes the claim itself) as the holder
-      out.push({ ...ready, pid: claim.handOff(() => spawnJob(entry, ready)) })
+      const launched = claim.handOff(() => spawnJob(entry, ready))
+      settleSpawned(entry, ready, launched) // after handOff: a settle throw never restores an ended holder
+      out.push({ ...ready, pid: launched.pid })
     } catch (err) {
       if (!marked) throw err // queue lock / claim failure: nothing pending, the caller logs ORPHAN_SWEEP_FAILED
       const reason = errText(err)
@@ -670,7 +680,8 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
     }
   }
 
-  function spawnJob(entry: QueueEntry, job: Omit<OrphanRepairJob, 'pid'>): number {
+  /** Launch the repair dispatch; throws only while no child exists (BrokerClaim.handOff's contract). */
+  function spawnJob(entry: QueueEntry, job: Omit<OrphanRepairJob, 'pid'>): SpawnedRepair {
     const dispatchedAt = new Date(nowMs).toISOString() // = the ticket's orphanRepairAt (settleOrphanRepair)
     const conflict = conflictAttempt(repo, entry) // the main this repair merges (the CONFLICT_DEFERRED re-arm record)
     const launch = {
@@ -686,12 +697,19 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
     const observation = typeof dispatched === 'object' ? dispatched : undefined
     const pid = observation?.pid ?? dispatched
     if (typeof pid !== 'number') throw new Error('dispatch spawn returned no pid')
+    return { pid, dispatchedAt, observation, conflict }
+  }
+
+  function settleSpawned(
+    entry: QueueEntry,
+    job: Omit<OrphanRepairJob, 'pid'>,
+    { pid, dispatchedAt, observation, conflict }: SpawnedRepair,
+  ): void {
     settleOrphanRepair(file, entry, { kind: 'spawned', at: dispatchedAt, observation, conflict })
     say(
       `merge-train: ORPHAN_REPAIR stream=${job.stream} branch=${job.branch} sha=${job.sha.slice(0, 12)} ` +
         `status=${entry.status} route=${routeLabel(job)} pid=${pid}`,
     )
-    return pid
   }
 
   /** An unpreparable ticket (merge-train-orphan-ticket.mts): its round is spent and it is surfaced exhausted once. */
