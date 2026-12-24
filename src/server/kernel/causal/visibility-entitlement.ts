@@ -78,9 +78,8 @@ const QUIET_TWIN_FIRST = all(
   quiet('twin', 'probe', 'otherWrites', 'actor_scope_twin_window_intruded'),
 )
 // R3-05: the actor's own request the twin refused, served again (an uncited exchange, judged against the twin).
-const TWIN_AXIS = ['origin', 'principal', 'object'] as const satisfies readonly SameAxis[]
 const TWIN_RE_SERVED = need(
-  { kind: 'same', a: 'twin', b: 'read', axis: TWIN_AXIS },
+  { kind: 'same', a: 'twin', b: 'read', axis: ['origin', 'principal', 'object'] },
   'actor_scope_twin_read_unbound',
 )
 export type SameTenantCode =
@@ -238,7 +237,8 @@ function mayReServe(p: FactEvidenceProjection, twin: CustodyArm, x: CustodyArm):
       }
       const decided = (d: SameAxis): boolean => !('kind' in on(d)) || contradicts(d)
       const otherTarget = 'kind' in on('object') && decided('origin') && decided('operation')
-      return !otherTarget && !TWIN_AXIS.some(contradicts)
+      // One contradicted twin axis (`origin`, `principal`, `object`) rules `x` out (`bind()` names unobserved first).
+      return !otherTarget && !contradicts('origin') && !contradicts('principal') && !contradicts('object')
     }
     default: {
       const unreachable: never = c
