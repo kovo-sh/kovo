@@ -573,12 +573,9 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     // padding, also beside a cookie. Issued headers it never qualified stay heuristic: one may be a tenant selector.
     for (const value of persona.session ? headerCredentialValues(persona.session) : [])
       addRaw(placeholder, value, 'primary_credential')
-    const issued = persona.session
-      ? undecidedIssuedValues(persona.session)
-      : persona.authKind === 'login' && persona.sessionPath
-        ? readLegacyIssuedHeaderNeedles(persona.sessionPath)
-        : []
-    for (const value of issued) addRaw(placeholder, value, 'heuristic_derived')
+    if (!persona.session && persona.authKind === 'login' && persona.sessionPath)
+      for (const value of readLegacyIssuedHeaderNeedles(persona.sessionPath))
+        addRaw(placeholder, value, 'heuristic_derived')
     // 5. Operator extra headers (static sidecar values, or login templates bound to the current session): every value
     // is primary (fail closed; neither the header name nor the value shape decides). A routing / tenant selector value
     // is non-secret only when the operator declares it as persona identity (`tenantRef`), which `finalize` excludes, or

@@ -29,7 +29,7 @@ import {
   readVerifiedSecretFile,
   readVerifiedSessionFile,
 } from './vault-credential-files.ts'
-import { rollHeaderCustody, selectorIssuedValues } from './vault-header-custody.ts'
+import { companionValues, rollHeaderCustody } from './vault-header-custody.ts'
 import { CUSTODY_MANIFEST } from './custody-manifest-schema.ts'
 import {
   bundleSecrets,
@@ -492,8 +492,10 @@ export function writePersonaSessionFile(
   // the new bundle on the same origin becomes a needle (generation variance). An unreadable or corrupt prior session
   // file fails closed: overwriting it would silently drop its needles.
   const builder = createSecretNeedleBuilder()
+  // A value this sign-in shows to be a required selector is no secret, whatever an earlier one took it for.
+  const selectors = new Set(companionValues(session))
   const addToken = (tok: string | undefined, treatAsCookieHeader = false) => {
-    if (!tok) return
+    if (!tok || selectors.has(tok)) return
     if (treatAsCookieHeader || looksLikeCookieHeaderString(tok)) {
       builder.addCookieHeader('[session]', tok, 'heuristic_derived')
       return
@@ -507,10 +509,8 @@ export function writePersonaSessionFile(
     for (const tok of existing.session.scrubTokens ?? []) addToken(tok)
     builder.addBundle('[session]', existing.session.bundle, 'heuristic_derived')
   }
-  // Issued values the overwritten file recorded, unless this sign-in shows them to be selectors.
-  const selectors = new Set(selectorIssuedValues(session))
-  for (const value of readLegacyIssuedHeaderNeedles(sessionPath))
-    if (!selectors.has(value)) builder.addRaw('[session]', value, 'heuristic_derived')
+  // What an older file recorded, also when it holds no session this version trusts.
+  for (const value of readLegacyIssuedHeaderNeedles(sessionPath)) addToken(value)
 
   addToken(session.value, session.headerType === 'cookie')
   for (const tok of session.scrubTokens ?? []) addToken(tok)
@@ -533,33 +533,12 @@ export function writePersonaSessionFile(
     ...(bundle ? { bundle } : {}),
     // Login-capture custody: `readVerifiedSessionFile` -> `resolveRunPersonas` -> run custody facts read it back.
     ...(session.custodyManifest ? { custodyManifest: session.custodyManifest } : {}),
-    ...(session.issuedHeaders ? { issuedHeaders: session.issuedHeaders } : {}),
     ...(headerCustody ? { headerCustody } : {}),
     updatedAt: Date.now(),
   }
 
   writeSessionPayload(sessionPath, payload)
   return payload
-}
-
-/**
- * Record what a browser sign-in that proved no credential was issued, for other accounts to compare with. A session the
- * persona already holds is kept; without one the file names no credential, so it reads as no session.
- */
-export function recordIssuedHeaders(
-  sessionPath: string,
-  issuedHeaders: NonNullable<MintedPersonaSession['issuedHeaders']>,
-): void {
-  const existing = readVerifiedSessionFile(sessionPath)
-  if (existing) {
-    // The held session may have qualified a header on the same origin; that says nothing about these new values.
-    const values = Object.values(issuedHeaders).flatMap(headers => Object.values(headers))
-    const scrubTokens = [...(existing.session.scrubTokens ?? []), ...values]
-    writePersonaSessionFile(sessionPath, { ...existing.session, issuedHeaders, scrubTokens })
-    return
-  }
-  ensureSessionDir(sessionPath)
-  writeSessionPayload(sessionPath, { issuedHeaders, updatedAt: Date.now() })
 }
 
 function ensureSessionDir(sessionPath: string): void {
@@ -569,7 +548,7 @@ function ensureSessionDir(sessionPath: string): void {
 }
 
 /** Replace the owner-only session file atomically. */
-function writeSessionPayload(sessionPath: string, payload: Partial<MintedPersonaSession>): void {
+function writeSessionPayload(sessionPath: string, payload: MintedPersonaSession): void {
   const tmpPath = `${sessionPath}.${randomUUID()}.tmp`
   try {
     writeFileSync(tmpPath, JSON.stringify(payload), { mode: 0o600, flag: 'wx' })

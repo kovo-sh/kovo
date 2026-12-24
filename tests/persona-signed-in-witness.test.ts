@@ -21,14 +21,14 @@ import { createProjectPersona, listProjectPersonas } from '../src/server/boundar
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { PEER_EMAIL, signInPeer } from './helpers/peer-sign-in.ts'
 import { scriptedSignInBrowser, type PageScript } from './helpers/scripted-sign-in-browser.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const EMAIL = 'ada@app-a.test'
 const PASSWORD = 'witness-pass-51c9'
 const TOKEN = 'Tk7qVx7Lm2Rz9Wb4Yc'
-const PEER_TOKEN = 'Pq3nHs8Pd3Kf6Gj1Qa'
+/** What the `n`th sign-in issues. */
+const tokenOf = (n: number) => `${TOKEN}${n}`
 
 interface Answer {
   readonly status: number
@@ -48,13 +48,11 @@ async function spa(
   const asked: string[] = []
   let signIns = 0
   const { origin } = await listenDisposable(t, async (req, res) => {
-    let raw = ''
-    for await (const chunk of req) raw += String(chunk)
+    for await (const _chunk of req);
     const path = req.url!
     if (req.method === 'POST') {
-      const peer = raw.includes(PEER_EMAIL)
-      if (!peer) signIns += 1
-      const issued = { 'x-session-token': peer ? PEER_TOKEN : TOKEN }
+      signIns += 1
+      const issued = { 'x-session-token': tokenOf(signIns) }
       res.writeHead(200, { 'content-type': 'application/json', ...issued }).end('{}')
       return
     }
@@ -88,9 +86,6 @@ async function spa(
       ...(app.verifyPath === undefined ? {} : { verifyPath: app.verifyPath }),
     },
   })
-  const peerPage = page({ 'x-session-token': PEER_TOKEN }, ['/api/profile'])
-  await signInPeer({ storage, projectId, origin, password: PASSWORD, ...peerPage })
-  asked.length = 0
   const manager = new PersonaAuthManager({
     launchBrowser: scriptedSignInBrowser(origin, app.page),
     timeoutMs: 2_000,
@@ -113,7 +108,6 @@ async function spa(
   }
 }
 
-const TOKEN_HEADER = { 'x-session-token': TOKEN }
 const COOKIE = `sid=${TOKEN}`
 const cookies = [{ name: 'sid', value: TOKEN }]
 /** The signed-in page asks for `paths` in turn, with `headers`. */
@@ -129,17 +123,21 @@ const page = (
 })
 
 test('a single-page app with a token-header API tests ok without a verify path, and the path is saved', async t => {
-  const accounts = new Map([
-    [TOKEN, EMAIL],
-    [PEER_TOKEN, PEER_EMAIL],
-  ])
+  const accounts = new Map([1, 2].map(n => [tokenOf(n), EMAIL]))
   const app = await spa(t, {
     api: (path, headers) => {
       const email = accounts.get(String(headers['x-session-token']))
       if (path === '/api/config') return { status: 200, body: { id: 4 } }
       return email === undefined ? { status: 401 } : { status: 200, body: { id: 4, email } }
     },
-    page: page(TOKEN_HEADER, ['/api/config', '/api/profile', '/api/later']),
+    page: {
+      signedIn: async (send, { res }) => {
+        const headers = { 'x-session-token': res.headers.get('x-session-token')! }
+        for (const path of ['/api/config', '/api/profile', '/api/later'])
+          await send('GET', path, headers)
+      },
+      cookies: [],
+    },
   })
   const first = await app.check()
   assert.deepEqual(
@@ -159,7 +157,7 @@ test('a single-page app with a token-header API tests ok without a verify path, 
   // The saved path is the check page from now on: the held session answers it, with no new sign-in.
   const second = await app.check()
   assert.deepEqual([second.outcome, second.path], ['ok', '/api/profile'], second.authHint)
-  assert.equal(app.signIns(), 1)
+  assert.equal(app.signIns(), 2, 'the pair of the first check')
 })
 
 test('a cookie session is proven the same way, by a 401 or a login redirect', async t => {

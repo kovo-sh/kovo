@@ -7,6 +7,7 @@
 import { isLocalLabRedirectTargetOrigin } from './approval-judge-stages.ts'
 import { bindRawWirePath } from '../egress/gateway-http1.ts'
 import { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation.ts'
+import { missingCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { boundSignal, httpResponse } from './pipeline.ts'
 import type { ExchangeCtx, ExchangeHooks } from './spi.ts'
 import { crossOriginSensitiveHeaders, stripRedirectHeaders } from './broker-helpers.ts'
@@ -277,6 +278,10 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         })
         const personaCookieRaw = injected.personaCookieRaw
         s.vaultHeaderNames = injected.vaultHeaderNames
+        const persona = s.includePersona ? grant.personas?.get(s.personaHandle ?? '') : undefined
+        const sent = Object.keys(outboundHeaders)
+        for (const [key, value] of persona ? missingCompanionHeaders(sent, persona, s.url) : [])
+          this.setOutboundHeader(outboundHeaders, key, value)
         if (s.prepared.syntheticAuthHeader && !s.stripSensitiveHeaders) {
           this.setOutboundHeader(
             outboundHeaders,
