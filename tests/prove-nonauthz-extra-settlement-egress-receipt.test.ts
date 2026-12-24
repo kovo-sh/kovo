@@ -36,7 +36,11 @@ import {
   bindBrokerOobCustody,
   PROVE_OOB_DRAIN_WINDOW,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
-import { NO_SESSION_JARS, attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  NO_SESSION_JARS,
+  attestedPersonas,
+  proveHostTestPorts,
+} from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 

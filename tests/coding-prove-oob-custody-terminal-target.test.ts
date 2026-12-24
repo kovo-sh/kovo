@@ -46,7 +46,8 @@ import {
   settleTerminalOracle,
   type TerminalEvidenceExchange,
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
-import { NO_SESSION_JARS,
+import {
+  NO_SESSION_JARS,
   attestedPersonas,
   proveHostTestPorts,
   boundRoleWitnessTestPort,

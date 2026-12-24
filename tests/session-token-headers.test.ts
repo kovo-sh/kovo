@@ -614,7 +614,9 @@ test('a proven vault header is persona-owned: a caller copy never reaches the br
       path: '/api/me',
       principalId: 'ada',
       headers: sent,
-    } as never,
+      hopCustody: 'isolated_prove',
+      round: { kind: 'no_round', reason: 'test' },
+    },
     () => {},
   )
   assert.deepEqual(brokerReq.headers, { 'x-project-id': PROJECT })

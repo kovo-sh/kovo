@@ -23,7 +23,11 @@ import {
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
 import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
-import { NO_SESSION_JARS, attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  NO_SESSION_JARS,
+  attestedPersonas,
+  proveHostTestPorts,
+} from './helpers/prove-host-test-ports.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
