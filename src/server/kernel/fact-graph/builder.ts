@@ -64,6 +64,7 @@ import {
   outcomeIsNotFound,
   readRequestWireBody,
   requestWireJson,
+  type RequestWireBody,
 } from '../support/typed-outcome.ts'
 import {
   canonicalAttestedAuthHeaders,
@@ -78,6 +79,7 @@ import {
 } from '../support/evidence-binding-types.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
+import { scrubFailedBatchCalls, type FailedCallScrub } from './failed-batch-call-scrub.ts'
 import { armIdentityOfRecord } from '../support/arm-identity-relation.ts'
 import { readBodyJson } from '../support/json-leaves.ts'
 
@@ -425,6 +427,36 @@ function sealedPersonaCredentialOnWire(c: SealedWireAuthCustody): boolean {
     guest = new Set<string>(c.guestAtomHmacs ?? [])
   return c.wireCredentialAtoms.some(a => persona.has(a.valueHmac) && !guest.has(a.valueHmac))
 }
+/** The reading the public-veto links come from: the exchange, or its failed-call-scrubbed twin. */
+interface VetoLinkReading {
+  readonly fact: FactExchange
+  readonly roots: readonly unknown[]
+}
+/**
+ * recall-992d87b2df (VETO links only): a batch's failed calls served nothing, so their own inputs are no public sighting;
+ * the links read the request with those inputs removed when the scrub is exact ({@link scrubFailedBatchCalls}).
+ */
+function vetoLinkReading(
+  raw: RawFactExchangeInput,
+  fact: FactExchange,
+  roots: readonly unknown[],
+  requestWire: RequestWireBody,
+  scrub: FailedCallScrub | null,
+): VetoLinkReading {
+  if (scrub === null) return { fact, roots }
+  const pathAndQuery = scrub.kind === 'query' ? scrub.pathAndQuery : fact.pathAndQuery,
+    requestBody = scrub.kind === 'body' ? scrub.requestBody : fact.requestBody,
+    wire = scrub.kind === 'body' ? readRequestWireBody(requestBody, undefined) : requestWire,
+    requestJson = requestWireJson(wire, MAX_WIRE_BODY_CHARS),
+    { origin, method, requestHeaders: headers } = fact,
+    reqIn = { origin, method, path: pathAndQuery, headers, body: codecRequestBody(wire) }
+  const { args } = decodeRequestArgsMeta(reqIn, decodeProtocolRequest(reqIn)),
+    objectIds = extractObjectIds(raw, pathAndQuery, requestJson, roots[1], roots[2])
+  return {
+    fact: { ...fact, pathAndQuery, requestBody, objectIds },
+    roots: [requestJson, roots[1], roots[2], args],
+  }
+}
 interface NormalizedExchange {
   readonly fact: FactExchange
   /** Veto-polarity substance: truncated wire body or optional-auth `WWW-Authenticate` text body still vetoes. */
@@ -433,7 +465,8 @@ interface NormalizedExchange {
   readonly oversizedJson: boolean
   /** A request or response header name repeats once case-folded (graph integrity fails closed). */
   readonly repeatedHeaders: boolean
-  readonly roots: readonly unknown[] // C69 M5 public-veto link roots: request / response / decoded JSON / args
+  /** C69 M5 public-veto link reading; roots: request / response / decoded JSON / args. */
+  readonly vetoLinks: VetoLinkReading
 }
 function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
   const freeze = Object.freeze
@@ -584,7 +617,14 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     (!isMasked && servedBesideBatchFailure(fact, dRes.hasSubstantiveData)) ||
     payload === 'truncated' ||
     (!isMasked && vetoTextSub)
-  return { fact, vetoSub, oversizedJson, repeatedHeaders, roots }
+  const vetoLinks = vetoLinkReading(
+    raw,
+    fact,
+    roots,
+    requestWire,
+    scrubFailedBatchCalls(fact, dReq.subOperations),
+  )
+  return { fact, vetoSub, oversizedJson, repeatedHeaders, vetoLinks }
 }
 /**
  * c60-0a80a4e2f2 (VETO polarity only): a 2xx tRPC / JSON-RPC batch (codecs reading `hasSubstantiveData` as "any member
@@ -699,7 +739,7 @@ export function buildEvidenceFactGraph(input: BuildEvidenceFactGraphInput): Evid
         freeze({
           ...base,
           transport: ex.transport,
-          ...publicVetoObjectIds(ex, norm?.roots ?? [], oversized),
+          ...publicVetoObjectIds(norm?.vetoLinks.fact ?? ex, norm?.vetoLinks.roots ?? [], oversized),
           isSubstantive: ex.isSubstantive || gqlAnonData || anonSub,
         }),
       )
