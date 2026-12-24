@@ -455,6 +455,7 @@ jobs:
     uses: ./.github/workflows/idp-shape-drift.yml
     with:
       ref: ${{ needs.prepare.outputs.sha }}
+      unreadable_is_warning: true
 
   # Always requires the second-party `release` environment approval, including promote-by-digest.
   # candidate-smoke may only be `skipped` in promote mode (its images were already smoked as promote_from)

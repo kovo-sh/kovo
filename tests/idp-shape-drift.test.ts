@@ -1,13 +1,16 @@
 /**
  * `scripts/idp-shape-drift.mts`, run for real against a loopback server holding the vendors' documents as recorded on
  * 2026-12-23 (key material shortened): what stops a release, and what is only reported.
+ * The workflows that run it are parsed, never run.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { load } from 'js-yaml'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
@@ -152,4 +155,44 @@ test('a document that cannot be read is an error, never a pass', async t => {
   assert.equal(run.code, 2)
   assert.equal(run.stdout, '')
   assert.match(run.stderr, /cannot read https:\/\/login\.microsoftonline\.com.*HTTP 404/)
+})
+
+const workflow = (name: string): any =>
+  load(readFileSync(resolve(REPO, '.github', 'workflows', name), 'utf8'))
+
+test('only a release asks for an unreadable vendor document to be a warning', () => {
+  const { on } = workflow('idp-shape-drift.yml')
+  const input = on.workflow_call.inputs.unreadable_is_warning
+  assert.equal(input.type, 'boolean')
+  assert.equal(input.default, false)
+  assert.equal(on.workflow_dispatch, null, 'a manual run takes no inputs, so it stays red')
+  const release = workflow('release.yml').jobs['idp-shape-drift']
+  assert.equal(release.uses, './.github/workflows/idp-shape-drift.yml')
+  assert.equal(release.with.unreadable_is_warning, true)
+})
+
+test('the workflow step passes exit 2 only when asked to, and always fails exit 1', () => {
+  const job = workflow('idp-shape-drift.yml').jobs['idp-shape-drift']
+  const step = job.steps.find((s: any) => s.name === 'Compare shapes')
+  assert.equal(job['continue-on-error'], undefined)
+  assert.equal(step['continue-on-error'], undefined)
+  assert.deepEqual(step.env, { UNREADABLE_IS_WARNING: '${{ inputs.unreadable_is_warning }}' })
+  const script: string = step.run
+  assert.match(script, /^node scripts\/idp-shape-drift\.mts 2> summary\.txt \|\| code=\$\?$/m)
+  const branch = script.match(
+    /^if \[\[ "\$code" -eq 2 && "\$UNREADABLE_IS_WARNING" == 'true' \]\]; then\n([\s\S]*?)^fi$/m,
+  )
+  assert.ok(branch, 'one branch, taken for exit 2 with the input true')
+  const body = branch[1]!
+  assert.match(body, /echo "::warning::/)
+  assert.match(body, />> "\$GITHUB_STEP_SUMMARY"/)
+  assert.match(body, /^ +exit 0$/m)
+  const rest = script.replace(branch[0], '')
+  assert.deepEqual(
+    rest.match(/\bexit [^)\n]+$/gm),
+    ['exit "$code"'],
+    'every other code is passed on',
+  )
+  assert.deepEqual(rest.match(/\bcode=.*$/gm), ['code=0', 'code=$?'])
+  assert.ok(rest.trimEnd().endsWith('\nexit "$code"'))
 })

@@ -3,6 +3,7 @@ name: Sign-in fake drift
 # Compares the lab's Google- and Microsoft-shaped sign-in fake with the vendors' live public documents. It needs the
 # network, so it runs weekly and before a release (release.yml), never in a merge gate. A red run means the vendor
 # changed something client libraries act on (or could not be read): update src/server/runtime/lab/lab-idp-shapes.ts.
+# A release passes `unreadable_is_warning`, so a vendor outage warns there and is red only in weekly and manual runs.
 on:
   schedule:
     - cron: '17 6 * * 1'
@@ -13,6 +14,11 @@ on:
         description: 'Commit whose fake is compared'
         required: true
         type: string
+      unreadable_is_warning:
+        description: 'Warn instead of failing when the comparison could not be made (exit 2); drift always fails'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -33,12 +39,20 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Compare shapes
+        env:
+          UNREADABLE_IS_WARNING: ${{ inputs.unreadable_is_warning }}
         run: |
           set -euo pipefail
           code=0
           node scripts/idp-shape-drift.mts 2> summary.txt || code=$?
           cat summary.txt >&2
           { echo '```text'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$code" -eq 2 && "$UNREADABLE_IS_WARNING" == 'true' ]]; then
+            note='The live vendor documents could not be compared (exit 2), so sign-in fake drift was not checked.'
+            echo "::warning::${note}"
+            echo "$note" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [[ "$code" -ne 0 ]]; then
             echo "::error::The lab sign-in fake no longer matches the live vendor documents, or they could not be read (exit ${code})."
           fi
