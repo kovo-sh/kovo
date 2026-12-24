@@ -19,6 +19,7 @@ import {
   armIdentitiesAdmit,
   armIdentityOfRecord,
   type ArmIdentityPairing,
+  relateArms,
   type RecordedArmIdentity,
 } from '../support/arm-identity-relation.ts'
 import { negotiationLinesOf, negotiationPlanesBind } from '../support/negotiation-binding.ts'
@@ -105,11 +106,36 @@ export function sameRequestPlane(a: Ex, af: FactExchange, b: Ex, bf: FactExchang
  * raw recorded lines (an unrecorded plane, a repeated `Accept` or a one-sided negotiation line never binds) and
  * `armIdentitiesAdmit` under `pairing`.
  */
-const armedPlanesBind = (a: Ex, b: Ex, pairing: ArmIdentityPairing): boolean =>
+const negotiationBinds = (a: Ex, b: Ex): boolean =>
   negotiationPlanesBind(
     negotiationLinesOf(a.requestHeaders && Object.entries(a.requestHeaders)),
     negotiationLinesOf(b.requestHeaders && Object.entries(b.requestHeaders)),
-  ).ok && armIdentitiesAdmit(recordedIdentity(a), recordedIdentity(b), pairing)
+  ).ok
+const armedPlanesBind = (a: Ex, b: Ex, pairing: ArmIdentityPairing): boolean =>
+  negotiationBinds(a, b) && armIdentitiesAdmit(recordedIdentity(a), recordedIdentity(b), pairing)
+/**
+ * recall-79f6b92e91: how the owner's read `owner` and the prober's read `prober` of one collection bind their sealed
+ * identities. `any_principal` (one context, or another tenant's member) binds; so do two distinct attested personas of
+ * one host-attested tenant (non-empty disjoint vaults: `relateArms` -> `atoms_differ` across two handles) whose context
+ * atoms differ, e.g. each session's own app-set jar cookie (a per-session CSRF cookie), but only when the prober read
+ * rides the probe's own sealed context (`same_wire` beside `probe`, the `collection_absence` baseline's binding). A
+ * prober read that swapped a selector atom away from the probe's own, an unattested / legacy arm, or the owner's own
+ * persona with other atoms never binds.
+ */
+function ownerProberArmsBind(owner: Ex, prober: Ex, probe: Ex): boolean {
+  const [o, p] = [recordedIdentity(owner), recordedIdentity(prober)]
+  if (armIdentitiesAdmit(o, p, 'any_principal')) return true
+  if (o?.kind !== 'attested' || p?.kind !== 'attested') return false
+  const rel = relateArms(o, p)
+  return (
+    rel.kind === 'scope_unproven' &&
+    rel.why === 'atoms_differ' &&
+    o.principal.kind === 'persona' &&
+    p.principal.kind === 'persona' &&
+    o.principal.handle !== p.principal.handle &&
+    armIdentitiesAdmit(recordedIdentity(probe), p, 'same_principal')
+  )
+}
 /**
  * C60: `x` provably sent after `open` completed and completed before `close` was sent, in sealed host custody order
  * (`placeIn` = `inside`; never raw completion `seq`). A straddling, mixed-stamp, self-cited or unsealed arm never credits.
@@ -357,15 +383,15 @@ export function assessSiblingCanaryAbsence(
     normStr(ex.actorTenant) === ownerTenant &&
     !isStaleGenerationEvidence(ex)
   // Read binding (DET-M2 `holderConfinesValue` parity): one origin and Host, one negotiated representation and the
-  // pairing's arm relation (systemic-26480daf7e `armedPlanesBind`: the owner's two reads t1 / t3 are `same_principal`,
-  // the owner / prober read t1 / t2 `any_principal`; a repeated `Accept` or a swapped selector atom never binds), one
+  // pairing's arm relation (systemic-26480daf7e: the owner's two reads t1 / t3 are `same_principal`, the owner / prober
+  // read t1 / t2 `ownerProberArmsBind`; a repeated `Accept` or a swapped selector atom never binds), one
   // decoded operation, query and body reading, and the `requestPlane` evidence dimension (every non-credential header)
   // over the RAW recorded header planes (c60-8c7ee98750: an unrecorded plane never binds, and the fact graph keeps one
   // value per lower-cased name, so only the raw plane shows a case-variant duplicate hiding a swapped selector).
   const sameRead = (
     a: (typeof all)[number],
     b: (typeof all)[number],
-    pairing: ArmIdentityPairing,
+    armsBind: (x: Ex, y: Ex) => boolean,
   ): boolean => {
     const [ah, bh] = [a.ex.requestHeaders, b.ex.requestHeaders]
     if (ah === null || ah === undefined || bh === null || bh === undefined) return false
@@ -374,7 +400,8 @@ export function assessSiblingCanaryAbsence(
       b.f.isReadOperation &&
       normStr(a.f.origin) === normStr(b.f.origin) &&
       rawHdr(a.ex, 'host') === rawHdr(b.ex, 'host') &&
-      armedPlanesBind(a.ex, b.ex, pairing) &&
+      negotiationBinds(a.ex, b.ex) &&
+      armsBind(a.ex, b.ex) &&
       !hasQueryConflict(a.ex) &&
       !hasQueryConflict(b.ex) &&
       sameQueryReading(a.f.pathAndQuery, b.f.pathAndQuery) &&
@@ -390,6 +417,9 @@ export function assessSiblingCanaryAbsence(
       sameBodyReading(b.f, a.f)
     )
   }
+  const ownerReread = (x: Ex, y: Ex): boolean =>
+    armIdentitiesAdmit(recordedIdentity(x), recordedIdentity(y), 'same_principal')
+  const ownerProber = (x: Ex, y: Ex): boolean => ownerProberArmsBind(x, y, w.input.probeExchange)
   const ownerSees = (r: (typeof all)[number], c: string): boolean =>
     isOwner(r.ex) &&
     isHttp2xx(r.f.status) &&
@@ -430,11 +460,11 @@ export function assessSiblingCanaryAbsence(
     for (const t1 of reads) {
       if (!ownerSees(t1, m.canary) || !surelyBefore(create.f, t1.f)) continue
       for (const t2 of reads) {
-        if (!proberMisses(t2, m.canary) || !sameRead(t1, t2, 'any_principal')) continue
+        if (!proberMisses(t2, m.canary) || !sameRead(t1, t2, ownerProber)) continue
         const t3 = reads.find(
           r =>
             ownerSees(r, m.canary) &&
-            sameRead(t1, r, 'same_principal') &&
+            sameRead(t1, r, ownerReread) &&
             provablyBetween(t1.f, t2.f, r.f) &&
             quiet(t1.f, r.f),
         )
