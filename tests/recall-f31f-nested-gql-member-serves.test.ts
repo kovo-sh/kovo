@@ -113,7 +113,10 @@ test('@kernel FP pin: any served shape beside the nested refusal keeps the publi
     assert.equal(servedBesideRefusal(anon), true, body)
     assert.equal(servedRecord(anon), true, body)
     assert.equal(isRefusalOutcome(anon), false, body)
-    assert.ok(graph.publicVetoes.some(v => v.exchangeId === 'anon'), body)
+    assert.ok(
+      graph.publicVetoes.some(v => v.exchangeId === 'anon'),
+      body,
+    )
   }
 })
 
