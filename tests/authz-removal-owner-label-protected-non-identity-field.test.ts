@@ -173,10 +173,13 @@ describe('recall-14804836f9 clean twins: an owner-identity leaf still binds or v
     })
 })
 
-/** P1 candidate 8 proof (recall-14804836f9 attachment): the no-peer-denial pair, incl. a mentioned `updated_by` handle. */
+/**
+ * P1 candidate 8 proof (recall-14804836f9 attachment): the no-peer-denial pair, incl. a mentioned `updated_by` handle.
+ * pmr-e8058747abff: only a typed price leaf is a non-owner protected leaf; an opaque `visibility` fails closed (above).
+ */
 describe('P1 candidate 8: a protected non-identity leaf does not void removal owner binding', () => {
-  it('TP twin: a C-owned private note deleted cross-tenant by A confirms', () => {
-    const steps = chain(note({ owner: 'member_c', visibility: 'private' }), false)
+  it('TP twin: a C-owned priced note deleted cross-tenant by A confirms', () => {
+    const steps = chain(note({ owner: 'member_c', amount_cents: 1200 }), false)
     const r = assess(steps)
     assert.equal(r.evidence?.crossTenant, true, `crossTenant vetoed: ${r.reason}`)
     assert.equal(r.satisfied, true, r.reason)
@@ -186,7 +189,7 @@ describe('P1 candidate 8: a protected non-identity leaf does not void removal ow
 
   it('clean twin: an opaque owner beside a mentioned C handle and the same leaf rejects', () => {
     const steps = chain(
-      note({ owner: 'alice@app-a.test', updated_by: 'member_c', visibility: 'private' }),
+      note({ owner: 'alice@app-a.test', updated_by: 'member_c', amount_cents: 1200 }),
       false,
     )
     const r = assess(steps)
