@@ -148,12 +148,6 @@ export function framingHeadersOf(
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 }
 
-const PER_SESSION_HEADERS: ReadonlySet<string> = new Set([
-  ...BROKER_OWNED_HEADERS,
-  ...ANTI_FORGERY_HEADER_NAMES,
-  'x-antiforgery-token',
-])
-
 /**
  * The framing a recorded read is re-sent with, possibly under ANOTHER principal: {@link framingHeadersOf} minus every
  * header that belongs to the recorded sender's session. `ledger`: a ledger snapshot, whose vault-attested header values
@@ -170,7 +164,8 @@ export function replayFramingOf(
     headers,
     lower =>
       isAuth(lower) ||
-      PER_SESSION_HEADERS.has(lower) ||
+      BROKER_OWNED_HEADERS.has(lower) ||
+      ANTI_FORGERY_HEADER_NAMES.includes(lower) ||
       (source === 'round' && !isNonCredentialShapingHeader(lower)),
   ).filter(([, value]) => !isAttestedAuthDigest(value))
 }
