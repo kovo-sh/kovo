@@ -13,7 +13,12 @@
  *      `error` carries a typed refusal code ({@link errorObjMatchesTypedCode}, the builder's one typed-code reading);
  *   c. no anon-served call repeats a leaking identity or names the target object or any owner canary in its params or
  *      result, and no anon `error` names either (any key / leaf, case-insensitive substring: over-approximate, so
- *      ambiguity keeps the veto).
+ *      ambiguity keeps the veto);
+ *   d. no exchange-level link source the builder's veto reading also reads (path + query, `link` / `location` /
+ *      `content-location` / `content-disposition` response headers) names either.
+ * Every text is read both raw and through {@link canonicalizeReflectionText} (zero-width / percent / `\u` / entity
+ * decoding), the builder veto link reading's own canonicalization, so the scope-out is never narrower than the veto
+ * links it scopes out.
  * Commit readings (`mutationMayHaveCommitted`, `servedBesideRefusal`) are untouched: this only answers "did the anon
  * exchange disclose the target", never "may it have landed".
  */
@@ -24,6 +29,7 @@ import type {
 } from '../../protocol/codecs/jsonrpc-reply-ids.ts'
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
+import { canonicalizeReflectionText } from './text-codecs.ts'
 import { errorObjMatchesTypedCode } from './typed-error-code.ts'
 import type { FactExchange, MintedCanaryFact } from './types.ts'
 
@@ -46,22 +52,36 @@ function exactBatchOf(f: FactExchange): CorrelatedJsonRpcBatch | null {
   return sealed.readings.every(r => JSON.stringify(r) === want) ? batch : null
 }
 
-/** Every object key and scalar leaf of a JSON value, lower-cased (iterative: no recursion depth). */
+/** A text read raw and canonicalized (the builder veto link reading's two readings), each lower-cased. */
+const readingsOf = (t: string): string[] => [
+  t.toLowerCase(),
+  canonicalizeReflectionText(t).text.toLowerCase(),
+]
+
+/** Every object key and scalar leaf of a JSON value, read by {@link readingsOf} (iterative: no recursion depth). */
 function textsOf(root: unknown): string[] {
   const out: string[] = []
   const stack: unknown[] = [root]
   while (stack.length > 0) {
     const v = stack.pop()
-    if (typeof v === 'string') out.push(v.toLowerCase())
+    if (typeof v === 'string') out.push(...readingsOf(v))
     else if (typeof v === 'number') out.push(String(v).toLowerCase())
     else if (Array.isArray(v)) for (const x of v as unknown[]) stack.push(x)
     else if (v !== null && typeof v === 'object')
       for (const [k, x] of Object.entries(v)) {
-        out.push(k.toLowerCase())
+        out.push(...readingsOf(k))
         stack.push(x)
       }
   }
   return out
+}
+
+/** The exchange-level (not call-scoped) link sources the builder veto link reading also reads. */
+const exchangeLinkTexts = (f: FactExchange): string[] => {
+  const h = f.responseHeaders
+  return [f.pathAndQuery, h.link, h.location, h['content-location'], h['content-disposition']]
+    .filter((v): v is string => typeof v === 'string')
+    .flatMap(readingsOf)
 }
 
 /**
@@ -85,8 +105,10 @@ export function jsonRpcBatchVetoScopedOut(
 ): boolean {
   const needles = [targetObjectId, ...canaries.map(c => c.value)].map(n => n.trim().toLowerCase())
   if (needles[0] === '') return false
-  const names = (c: CorrelatedJsonRpcCall): boolean =>
-    disclosedTexts(c).some(t => needles.some(n => t.includes(n)))
+  const named = (texts: readonly string[]): boolean =>
+    texts.some(t => needles.some(n => t.includes(n)))
+  const names = (c: CorrelatedJsonRpcCall): boolean => named(disclosedTexts(c))
+  if (named(exchangeLinkTexts(anon))) return false
   const a = exactBatchOf(anon),
     p = exactBatchOf(probe)
   if (a === null || p === null) return false
