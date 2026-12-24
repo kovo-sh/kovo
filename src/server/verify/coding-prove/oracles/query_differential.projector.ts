@@ -21,6 +21,10 @@ export const projector = defineGraphProjector<
   sdkAliases: {},
   settle: ({ round }, _kernel, meta) => {
     const verdict = settleQueryDifferentialRound(round)
-    return { kind: 'kis', snapshot: captureQueryDifferentialSnapshot(round, verdict, meta), verdict }
+    return {
+      kind: 'kis',
+      snapshot: captureQueryDifferentialSnapshot(round, verdict, meta),
+      verdict,
+    }
   },
 })

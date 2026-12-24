@@ -105,7 +105,7 @@ const isCredentialHeader = (k: string, isPrincipalCredential: (name: string) => 
  */
 function capsuleCredentialValues(
   exchanges: ReadonlyArray<{
-    readonly requestHeaders?: Readonly<Record<string, string>> | null
+    readonly requestHeaders?: Readonly<Record<string, string>> | null | undefined
     readonly attestedAuthHeaders?: readonly string[] | null
   }>,
   kernelMaskedCredential: KisMaskedCredentialPredicate,
@@ -312,14 +312,13 @@ function sanitizeWireExchange(e: KisWireExchange, keep: readonly string[]): KisW
 
 /** The recorded wire planes {@link sanitizeRawFact} rewrites (a fact-log row, a `query_differential` arm). */
 interface RawWirePlanes extends Partial<
-  Pick<
-    RawFactExchangeInput,
-    'attestedAuthHeaders' | 'requestJson' | 'responseJson' | 'requestBody' | 'pathAndQuery'
-  >
+  Pick<RawFactExchangeInput, 'attestedAuthHeaders' | 'requestJson' | 'responseJson'>
 > {
-  readonly requestHeaders?: Readonly<Record<string, string>> | null
-  readonly responseHeaders?: Readonly<Record<string, string>> | null
-  readonly responseBody?: string | null
+  readonly pathAndQuery?: string | null | undefined
+  readonly requestBody?: string | null | undefined
+  readonly requestHeaders?: Readonly<Record<string, string>> | null | undefined
+  readonly responseHeaders?: Readonly<Record<string, string>> | null | undefined
+  readonly responseBody?: string | null | undefined
 }
 
 /**
@@ -543,7 +542,9 @@ export function sanitizeKernelInputSnapshotWith(
       ...(s.scenario?.family === 'same_tenant_refused_then_done'
         ? s.scenario.input.transcript
         : []),
-      ...(s.scenario?.family === 'query_differential' ? queryDiffExchangesOf(s.scenario.input) : []),
+      ...(s.scenario?.family === 'query_differential'
+        ? queryDiffExchangesOf(s.scenario.input)
+        : []),
     ],
     kernelMaskedCredential,
   )

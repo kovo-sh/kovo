@@ -25,20 +25,16 @@ import type { KisCanary, KisCaptureMeta, KisKernelResult } from './kernel-input-
 const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 
-const ARMS: Readonly<Record<QuotientArmName, true>> = {
-  base_1: true,
-  base_2: true,
-  true_1: true,
-  false_1: true,
-  true_2: true,
-  false_2: true,
-}
-const ARM_NAMES = Object.keys(ARMS) as QuotientArmName[]
-const VULN_CLASSES: Readonly<Record<QueryDiffVulnClass, true>> = {
-  sqli_boolean: true,
-  sqli_error: true,
-  nosqli: true,
-}
+const ARM_NAMES: readonly QuotientArmName[] = [
+  'base_1',
+  'base_2',
+  'true_1',
+  'false_1',
+  'true_2',
+  'false_2',
+]
+const isVulnClass = (v: unknown): v is QueryDiffVulnClass =>
+  v === 'sqli_boolean' || v === 'sqli_error' || v === 'nosqli'
 
 type Step = StoredStep<QueryDiffExchange>
 
@@ -155,13 +151,11 @@ const isStep = (s: unknown): s is Record<string, unknown> =>
 const isCanary = (c: unknown): boolean =>
   isRec(c) &&
   (c.kind === 'model_supplied' ||
-    (c.kind === 'host_minted' &&
-      typeof c.value === 'string' &&
-      typeof c.entropyBits === 'number'))
+    (c.kind === 'host_minted' && typeof c.value === 'string' && typeof c.entropyBits === 'number'))
 
 /** Whether a persisted `scenario.input` is one whole round of either order; a malformed one is refused, never coerced. */
 export function queryDiffRoundParses(v: Readonly<Record<string, unknown>>): boolean {
-  if (typeof v.vulnClass !== 'string' || !Object.hasOwn(VULN_CLASSES, v.vulnClass)) return false
+  if (!isVulnClass(v.vulnClass)) return false
   if (v.order === undefined) {
     const { arms, roundCanaries: rc } = v
     return (

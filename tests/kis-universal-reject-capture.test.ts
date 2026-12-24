@@ -32,13 +32,11 @@ import {
   KIS_INLINE_ONLY,
   kisInsertExchangeResolver,
 } from '../src/server/verify/replay/kis-v3-store-codec.ts'
+import { hostDraw, labelTwin, storedRound, storeTarget } from './helpers/stored-round-loopback.ts'
 import {
-  hostDraw,
-  labelTwin,
-  storedRound,
-  storeTarget,
-} from './helpers/stored-round-loopback.ts'
-import { createSeamScanRuntimeOnHost, createSeamScanSharedHost } from './helpers/seam-scan-runtime.ts'
+  createSeamScanRuntimeOnHost,
+  createSeamScanSharedHost,
+} from './helpers/seam-scan-runtime.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -83,7 +81,13 @@ function hostGap(): KernelInputSnapshotV1 {
       reason: 'the write carries no typed-state delta',
       missingFact: 'readback_delta',
       facts: [{ ...fact, exchangeId: 'probe', actorPersona: 'member-b' }],
-      claims: { mode: 'write', probe: 'probe', anonControls: [], controls: [], transcript: ['probe'] },
+      claims: {
+        mode: 'write',
+        probe: 'probe',
+        anonControls: [],
+        controls: [],
+        transcript: ['probe'],
+      },
       canaries: [],
     },
     {
@@ -107,7 +111,10 @@ function persisted(snapshot: KernelInputSnapshotV1) {
     { runId: 'run-1' },
   )
   assert.ok(saved.saved && row)
-  return { row, read: readKernelInputSnapshot(row.snapshotJson, kisInsertExchangeResolver(row.exchanges)) }
+  return {
+    row,
+    read: readKernelInputSnapshot(row.snapshotJson, kisInsertExchangeResolver(row.exchanges)),
+  }
 }
 
 const reread = (raw: unknown) => readKernelInputSnapshot(JSON.stringify(raw), KIS_INLINE_ONLY)
@@ -115,10 +122,13 @@ const reread = (raw: unknown) => readKernelInputSnapshot(JSON.stringify(raw), KI
 test('projectLive captures query_differential live: replayable, secret-free, and never a lead input', async t => {
   const target = await startTarget(t)
   const host = await createSeamScanSharedHost()
-  const rt = await createSeamScanRuntimeOnHost({ kind: 'shared', host }, {
-    target,
-    personas: { reader: { tenant: 'tenant-a', headers: { authorization: `Bearer ${TOKEN}` } } },
-  })
+  const rt = await createSeamScanRuntimeOnHost(
+    { kind: 'shared', host },
+    {
+      target,
+      personas: { reader: { tenant: 'tenant-a', headers: { authorization: `Bearer ${TOKEN}` } } },
+    },
+  )
   // `after` hooks run in registration order: the cell closes its session on the shared Store before it closes.
   t.after(() => rt.dispose().finally(() => host.dispose()))
   const run = (path: string) =>
@@ -162,7 +172,10 @@ test('projectLive captures query_differential live: replayable, secret-free, and
   const { input } = read.snapshot.scenario
   assert.ok('arms' in input)
   const { false_2: _, ...arms } = input.arms
-  const cut = { ...read.snapshot, scenario: { family: 'query_differential', input: { ...input, arms } } }
+  const cut = {
+    ...read.snapshot,
+    scenario: { family: 'query_differential', input: { ...input, arms } },
+  }
   assert.deepEqual(reread(cut), { ok: false, reason: 'invalid_capsule' })
   reader.dispose()
 })
@@ -179,7 +192,11 @@ test('a stored store -> trigger round replays its live verdict from the persiste
     assert.deepEqual([replay?.confirmed, replay?.rejectedBy], [live.confirmed, code], live.reason)
     outcomes.push(live.confirmed)
   }
-  assert.deepEqual(outcomes, [true, false], 'the interpreted rule confirms, the label twin never does')
+  assert.deepEqual(
+    outcomes,
+    [true, false],
+    'the interpreted rule confirms, the label twin never does',
+  )
 })
 
 test('a host_gap capsule round-trips losslessly, replays as nothing and is refused in any other shape', () => {
@@ -231,5 +248,8 @@ test('check-kis-flips counts host gaps apart with zero veto shifts', async t => 
   const { snapshots, hostGapSnapshots, vetoShifts, regressions } = totals
   assert.deepEqual([snapshots, hostGapSnapshots, vetoShifts, regressions], [1, 1, 0, 0])
   assert.deepEqual([totals.invalidSnapshots, totals.unsupportedSnapshots], [0, 0])
-  assert.ok(text.stdout.includes('Host gaps (no kernel verdict to replay): 1 snapshots.'), text.stdout)
+  assert.ok(
+    text.stdout.includes('Host gaps (no kernel verdict to replay): 1 snapshots.'),
+    text.stdout,
+  )
 })

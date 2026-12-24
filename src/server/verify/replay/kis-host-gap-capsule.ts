@@ -7,6 +7,7 @@
  * One constructor for both directions: the reader rebuilds a persisted row through {@link captureHostGapSnapshot}, so a
  * row in any other shape (a confirmation, a kernel body beside the tag, an uncited probe) is refused, never coerced.
  */
+import { isDeepStrictEqual } from 'node:util'
 import type {
   KisCanary,
   KisCaptureMeta,
@@ -68,51 +69,28 @@ const isRec = (v: unknown): v is Record<string, unknown> =>
 const isText = (v: unknown): v is string => typeof v === 'string' && v !== ''
 const isNullableText = (v: unknown): v is string | null => v === null || typeof v === 'string'
 
-/** The exact top-level fields {@link captureHostGapSnapshot} writes: any other one would be dropped by the rebuild. */
-const FIELDS: Readonly<Record<string, true>> = {
-  schemaVersion: true,
-  custody: true,
-  oracle: true,
-  opId: true,
-  outcome: true,
-  reasonCode: true,
-  failedStage: true,
-  facts: true,
-  personas: true,
-  claims: true,
-  canaries: true,
-  policyPremise: true,
-  verdict: true,
-} satisfies Readonly<
-  Record<Exclude<keyof KisHostGapSnapshotV1, 'headerContract' | 'causal' | 'scenario' | 'bindingLedger' | 'runGrantCustody'>, true>
->
+const isClaims = (v: unknown): v is KisClaims =>
+  isRec(v) &&
+  isText(v.probe) &&
+  Array.isArray(v.anonControls) &&
+  Array.isArray(v.controls) &&
+  (v.transcript === null || Array.isArray(v.transcript))
 
-/** A persisted `custody: 'host_gap'` row back as its capsule; `null` when it is not exactly one. */
+/** A persisted `custody: 'host_gap'` row back as its capsule; `null` unless it is exactly what the constructor writes. */
 export function parseHostGapCapsule(
   v: Readonly<Record<string, unknown>>,
 ): KisHostGapSnapshotV1 | null {
-  if (v.custody !== KIS_HOST_GAP_CUSTODY || v.schemaVersion !== 1) return null
-  if (!Object.keys(v).every(k => Object.hasOwn(FIELDS, k))) return null
   const { oracle, opId, reasonCode, failedStage, facts, personas, claims, canaries, verdict } = v
-  if (v.outcome !== 'rejected' || v.policyPremise !== null) return null
-  if (!isText(oracle) || !isText(reasonCode) || !isNullableText(opId) || !isNullableText(failedStage))
-    return null
-  if (!isRec(verdict) || verdict.confirmed !== false || typeof verdict.reason !== 'string') return null
-  if (verdict.reasonCode !== reasonCode || verdict.rejectedBy !== reasonCode) return null
-  const missingFact = verdict.missingFact
+  if (!isText(oracle) || !isText(reasonCode)) return null
+  if (!isNullableText(opId) || !isNullableText(failedStage)) return null
+  if (!isRec(verdict) || typeof verdict.reason !== 'string') return null
+  const { reason, missingFact } = verdict
   if (!isNullableText(missingFact)) return null
   if (!Array.isArray(facts) || !Array.isArray(personas) || !Array.isArray(canaries)) return null
-  if (!isRec(claims) || !facts.some(f => isRec(f) && f.exchangeId === claims.probe)) return null
-  return captureHostGapSnapshot(
-    {
-      oracle,
-      reasonCode,
-      reason: verdict.reason,
-      missingFact,
-      facts,
-      claims: claims as unknown as KisClaims,
-      canaries,
-    },
+  if (!isClaims(claims) || !facts.some(f => isRec(f) && f.exchangeId === claims.probe)) return null
+  const gap = captureHostGapSnapshot(
+    { oracle, reasonCode, reason, missingFact, facts, claims, canaries },
     { opId, failedStage, personas },
   )
+  return isDeepStrictEqual(gap, v) ? gap : null
 }

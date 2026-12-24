@@ -164,7 +164,10 @@ const captureTwin = (t: EconomicConservationInput['serialTwin']): KisConservatio
 })
 
 /** The capsule families the scenario tap captures. */
-type TappedCapsule = Extract<KisScenarioCapsule, { readonly family: KisScenarioEvaluation['family'] }>
+type TappedCapsule = Extract<
+  KisScenarioCapsule,
+  { readonly family: KisScenarioEvaluation['family'] }
+>
 
 /** The persisted capsule of one live evaluation (conservation witnesses as plain data). */
 function capsuleOf(e: KisScenarioEvaluation): TappedCapsule {
