@@ -55,6 +55,10 @@ const isTestTreeDir = (name: string): boolean => {
     stem = n.endsWith('s') ? n.slice(0, -1) : n
   return stem === 'test' || stem === 'spec'
 }
+/**
+ * Test-runner file names. The JUnit / PHPUnit `*Test` suffix is a PascalCase word, so it is matched case-sensitively:
+ * `OrderTest.java` is a test, `Latest.java` and `Contest.php` are production source.
+ */
 const isTestFile = (name: string): boolean => {
   const n = name.toLowerCase()
   return (
@@ -64,8 +68,8 @@ const isTestFile = (name: string): boolean => {
     n.startsWith('test_') ||
     n.endsWith('_test.py') ||
     n.endsWith('_spec.rb') ||
-    n.endsWith('test.java') ||
-    n.endsWith('test.php') ||
+    name.endsWith('Test.java') ||
+    name.endsWith('Test.php') ||
     n.endsWith('.d.ts') ||
     n.includes('.stories.') ||
     n.includes('.story.') ||
