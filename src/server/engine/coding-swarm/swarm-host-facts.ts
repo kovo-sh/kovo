@@ -5,7 +5,10 @@
 import { buildPersonaSecretNeedles } from '../../boundary/custody/vault.ts'
 import type { HostMemoryHeadroom } from '../../core/budgets/run-safety-budgets-workload.ts'
 import type { NamedSecret } from '../../redact.ts'
-import { LAB_FORK_STANDBY_BUDGET, LAB_PRIMARY_DEFAULT_MEMORY_BYTES } from '../../run-safety-budgets.ts'
+import {
+  LAB_FORK_STANDBY_BUDGET,
+  LAB_PRIMARY_DEFAULT_MEMORY_BYTES,
+} from '../../run-safety-budgets.ts'
 import { isAttachableOrigin } from '../../runtime/lab/target-log-reader.ts'
 import { readHostAvailMemBytes } from '../../runtime/sandbox/worker-backend-docker.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
@@ -20,10 +23,13 @@ export interface SwarmHostFacts {
   hostMemory(): HostMemoryHeadroom
 }
 
-type HostFactsSeam = Pick<
-  V9Option7ExecutionSeam,
-  'transcript' | 'swarmRuntime' | 'v9ForkUniverse'
->
+/** The seam members the host facts read. */
+type HostFactsSeam = Pick<V9Option7ExecutionSeam, 'transcript' | 'v9ForkUniverse'> & {
+  readonly swarmRuntime?: Pick<
+    NonNullable<V9Option7ExecutionSeam['swarmRuntime']>,
+    'personas'
+  >
+}
 
 /**
  * Memory the run's fork prewarm is about to take: `defaultDepth` standbys (the depth before any demand) at the default

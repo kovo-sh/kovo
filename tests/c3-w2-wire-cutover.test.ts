@@ -22,7 +22,6 @@ import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator
 import {
   bindSeamWorkspace,
   disposeSeamWorkspace,
-  type SeamBridgeState,
 } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import {
   labStandbyReserveBytes,
@@ -90,7 +89,7 @@ function workspaceOver(
       },
     },
   })
-  const st = { seam: { v9RepoDir: repo }, bump } as unknown as SeamBridgeState
+  const st = { seam: { v9RepoDir: repo }, bump }
   const port = { kind: 'docker_pool', pool, runScratchDir: join(dir, 'scratch') } as const
   const binding = bindSeamWorkspace(st, port, () => {})
   assert.ok(binding.kind === 'docker_pool')
@@ -291,7 +290,7 @@ describe('seam host facts', () => {
       transcript: { directory: '/none', sessionId: 's', secrets: keyring },
       swarmRuntime: { personas: new Map([['alice', persona]]) },
       v9ForkUniverse: bound,
-    } as unknown as Parameters<typeof seamHostFactsOf>[0]
+    }
     const facts = seamHostFactsOf(seam, 'http://127.0.0.1:8080')
     const values = () => facts.vaultSecrets().map(s => s.value)
     assert.ok(values().includes('custody-value-0099'))

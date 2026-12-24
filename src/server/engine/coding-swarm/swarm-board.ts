@@ -203,9 +203,7 @@ export interface BoardVaultScrubber {
 }
 
 /** `redactExactValues` over the given Kovo-held values: exact matches only, never a secret-name regex. Values are read per scrub. */
-export function buildBoardVaultScrubber(
-  secrets: () => readonly NamedSecret[],
-): BoardVaultScrubber {
+export function buildBoardVaultScrubber(secrets: () => readonly NamedSecret[]): BoardVaultScrubber {
   return {
     exactValues: new Set(secrets().map(s => s.value)).size,
     scrub: text => redactExactValues(text, secrets()),

@@ -10,8 +10,14 @@ const GENERAL = { attempt: null, lead: null, packet: null }
 
 describe('parseSpawnFocus null optional args', () => {
   it('accepts JSON null lead/attempt as omitted', () => {
-    assert.deepEqual(parseSpawnFocus({ lead: null, attempt: null }, board(), () => null), GENERAL)
-    assert.deepEqual(parseSpawnFocus({}, board(), () => null), GENERAL)
+    assert.deepEqual(
+      parseSpawnFocus({ lead: null, attempt: null }, board(), () => null),
+      GENERAL,
+    )
+    assert.deepEqual(
+      parseSpawnFocus({}, board(), () => null),
+      GENERAL,
+    )
   })
 
   it('still rejects genuinely invalid values', () => {

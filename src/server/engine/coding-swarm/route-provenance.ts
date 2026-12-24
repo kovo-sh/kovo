@@ -15,7 +15,11 @@ import { operationShapeKeyOf } from './route-ledger-operation.ts'
 import { opShapeOf } from './route-write-siblings.ts'
 import { routeShapeKeyOf } from './route-mount-prefix.ts'
 import { assertNever } from './seam-contracts.ts'
-import type { DiscoveredRouteOrigin, LedgerPersona, NamedRoute } from './swarm-route-ledger-types.ts'
+import type {
+  DiscoveredRouteOrigin,
+  LedgerPersona,
+  NamedRoute,
+} from './swarm-route-ledger-types.ts'
 
 type DiscoveredRoutes = ReadonlyMap<string, DiscoveredRouteOrigin>
 
