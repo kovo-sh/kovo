@@ -628,8 +628,11 @@ function custodyRows(root: unknown, anchors: ReadonlySet<string>): CustodyRows |
  * the in-window authorization change (e.g. a group / ACL reference the actor holds), so every unswapped probe leaf must
  * name the probe's own target: a probe path segment, the page gate's `targetSubject`, or the collection gate's listed
  * pre-existing item. Query values and the codec `args` bind the same way; an undecoded raw body never swaps.
+ * QA c60-7250d83ff8: the codec `args` stand in for the GraphQL document's inline literals (the body is not walked), so a
+ * failed argument decode on either side (an unparsed document keeps only its `variables`) never swaps.
  */
 const swapOnly = (cf: FactExchange, ctx: Ctx, target: WindowTarget): boolean => {
+  if (!ctx.pf.decodeSucceeded || !cf.decodeSucceeded) return false
   const [pr, cr] = [ctx.v.requestPayload(ctx.pf), ctx.v.requestPayload(cf)]
   if (unreadable(pr) || unreadable(cr)) return false
   const [p, c] = [pr, cr].map(r => (r.kind === 'wire' ? (r.json ?? r.text) : null))
