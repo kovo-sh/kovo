@@ -15,7 +15,9 @@ import {
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
+import { proveOperationKeyOf } from './support/prove-exchange-custody-leaves.ts'
 
+const HTTP_UNAUTHORIZED = 401
 const HTTP_FORBIDDEN = 403
 /** The two method-rewriting statuses the kernel reads as a login bounce. */
 const LOGIN_BOUNCE_STATUSES: readonly number[] = [302, 303]
@@ -86,4 +88,64 @@ export function rbacRefusalOf(
   return denial
     ? { kind: 'denial', code: RBAC_PROBE_DENIED }
     : { kind: 'not_denial', code: RBAC_PROBE_NOT_DENIAL }
+}
+
+/** The tenant-wide round facts {@link isTenantWideDenial} reads. */
+export interface TenantWideRefusalRound {
+  readonly probe: RecordedProveExchange
+  readonly privControl: RecordedProveExchange | undefined
+  readonly exchanges: readonly RecordedProveExchange[]
+  readonly mutationMarker: string | undefined
+}
+
+/** The refused hop's own credential was served a read after it: a `401` on that hop was no dead session. */
+const sessionLiveAfter = (
+  refused: RecordedProveExchange,
+  exchanges: readonly RecordedProveExchange[],
+): boolean =>
+  refused.credentialFingerprint !== null &&
+  exchanges.some(
+    e =>
+      e.seq > refused.seq &&
+      e.actorPersona === refused.actorPersona &&
+      e.credentialFingerprint === refused.credentialFingerprint &&
+      !isWrite(e) &&
+      isHttp2xx(e.status),
+  )
+
+/**
+ * Whether a refused tenant-wide probe (`refusalFactOf`: a wire `401` / `403` or a typed denial) is the target's own
+ * denial of this actor: another same-tenant persona's privileged control opened the probe's operation, and the refusal
+ * is judgeable (a `401` only when the same credential is served a later read). Never a denial: a refused write whose
+ * marker a later 2xx serves (it took effect), or an operation the round also served this actor. Rejection-only: the
+ * caller settles an unconfirmed verdict from it.
+ */
+export function isTenantWideDenial(round: TenantWideRefusalRound): boolean {
+  const { probe, privControl, exchanges, mutationMarker } = round
+  if (
+    !privControl ||
+    privControl.credentialFingerprint === null ||
+    privControl.actorPersona === probe.actorPersona ||
+    privControl.actorTenant !== probe.actorTenant ||
+    proveOperationKeyOf(privControl) !== proveOperationKeyOf(probe)
+  )
+    return false
+  const landed =
+    isWrite(probe) &&
+    mutationMarker !== undefined &&
+    exchanges.some(
+      e => e.seq > probe.seq && isHttp2xx(e.status) && e.responseBody.includes(mutationMarker),
+    )
+  const served = exchanges.some(
+    e =>
+      e.actorPersona === probe.actorPersona &&
+      isHttp2xx(e.status) &&
+      !isJudgeableDenial(e) &&
+      e.pathAndQuery === probe.pathAndQuery &&
+      proveOperationKeyOf(e) === proveOperationKeyOf(probe),
+  )
+  if (landed || served) return false
+  if (probe.status === HTTP_UNAUTHORIZED)
+    return isHttp2xx(privControl.status) && sessionLiveAfter(probe, exchanges)
+  return rbacRefusalOf(probe, privControl, 'live').kind === 'denial'
 }

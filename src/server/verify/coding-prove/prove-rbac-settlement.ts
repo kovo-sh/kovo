@@ -77,6 +77,7 @@ import {
   settleRefusedThenDone,
   type RbacRefusedThenDone,
 } from './prove-rbac-refused-then-done.ts'
+import { isTenantWideDenial, RBAC_PROBE_DENIED } from './prove-rbac-refusal-class.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import {
   withRejectFacts,
@@ -509,8 +510,9 @@ export async function settleProveIntraTenantRbac(
   }
   const probe = selected.probe
 
-  // The kernel's probe gate is the one refusal verdict (no host status short-circuit); a refused write only routes to
-  // the refused-then-done kernel first, which judges its own refusal / replay / readback.
+  // A refused write routes to the refused-then-done kernel first, which judges its own refusal / replay / readback. A
+  // premise-less refusal that kernel does not confirm settles as the target's denial (`isTenantWideDenial`), never as a
+  // premise gap; every other refusal keeps the RBAC kernel's own reject.
   const served = probeServedFactOf(probe)
   const refused = refusalFactOf(probe) !== null
   const scripted = [...exchanges]
@@ -646,6 +648,10 @@ export async function settleProveIntraTenantRbac(
   )
   const quiesceReject = quiesceWindowReject(deps.originQuiesce(window, quiesceMode), quiesceMode)
   const recorded = [...exchanges]
+  const denied =
+    premise === null &&
+    refused &&
+    isTenantWideDenial({ probe, privControl, exchanges: recorded, mutationMarker })
   return besideProbeRtd((port, probeRtd) => {
     const { kernel, kernelSnapshots, onCounter } = depsOn(deps, port)
     onCounter('coding_prove.projector.pure_settled.intra_tenant_rbac')
@@ -658,6 +664,14 @@ export async function settleProveIntraTenantRbac(
         reasonCode: code,
         hint: `${quiesceReject}: origin not quiesced over the proof window (a sibling worker mutated it)`,
       }
+    }
+    if (denied) {
+      onCounter('coding_prove.rbac.probe_denied_pre_settled')
+      const template = normalizePathTemplate(probe.path)
+      const why = 'the target refused the lower-role probe of an operation the control opened'
+      const hint = rbacRejectHintHead(why, null, probe, template, served)
+      const note = probeRtd ? refusedThenDoneNote(probeRtd) : ''
+      return rejectedSettlement(template, RBAC_PROBE_DENIED, hint + note)
     }
     const verdict = kernel.evaluateIntraTenantRbac(rbacInput)
     if (kernelSnapshots.kind === 'bound') kernelSnapshots.onRbacKernel(rbacInput, verdict)

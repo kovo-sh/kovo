@@ -177,8 +177,9 @@ test('clean twin: the refreshed listing still omits the target -> one refresh, n
 
 test('clean twin: a guarded member write rejects behind the fresh pair', async () => {
   const { first, second, third } = await scenario({ memberWrites: false })
+  // The target's own 403 behind the manager's 2xx control is the settled denial, never a premise gap.
   for (const p of [first, second, third]) {
     assert.equal(p.result.confirmed, false)
-    assert.equal(p.result.reasonCode, 'missing_role_restriction_premise')
+    assert.equal(p.result.reasonCode, 'probe_not_ok_or_empty_data')
   }
 })
