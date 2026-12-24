@@ -58,6 +58,13 @@ import {
   type HopJarLineageFacts,
 } from './broker-jar-incarnation.ts'
 import type { JarCookieEntry } from './broker-jar-types.ts'
+import type { RuntimeJarSnapshotHandle } from '../../core/ports/kovo-scan-runtime-http.ts'
+import {
+  captureJarSnapshot,
+  type JarSnapshotHop,
+  pinnedJarEntriesOf,
+  pinnedJarSecrets,
+} from './broker-jar-snapshot.ts'
 
 type PreparedHttp = ReturnType<RequestBroker['prepareHttpRequest']>
 
@@ -116,6 +123,8 @@ export interface ExchangeHopState {
     readonly binding: HopCookieBinding
     readonly eligibleJarEntries: ReadonlyMap<string, readonly JarCookieEntry[]>
   } | null
+  /** The jar entries a single-hop persona read presented (`captureJarSnapshot`; `null`: none, or a followed redirect). */
+  jarSnapshot: RuntimeJarSnapshotHandle | null
   /** Secrets minted during this exchange (isolated re-mint, rotated/retired jar values) to redact too. */
   readonly extraSecrets: NamedSecret[]
   readonly defaultRps: number
@@ -311,8 +320,17 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     },
   ): HopCookieBinding {
     const { url, jar, personaHandle } = s
+    const snapshotHop: JarSnapshotHop = {
+      ...{ req, runKey: this.resolveScopeRunKey(req, grant), method: hop.activeMethod },
+      ...{ persona: s.includePersona ? (personaHandle ?? null) : null, origin: url.origin },
+    }
+    const pin = pinnedJarEntriesOf(snapshotHop)
+    if (pin.kind === 'refused')
+      return hop.deny(`Pinned jar snapshot refused: ${pin.why}; no request was sent.`)
+    if (pin.kind === 'pinned') s.extraSecrets.push(...pinnedJarSecrets(pin.entries))
+    const jarCookies = pin.kind === 'pinned' ? pin.entries : [...(jar?.cookies.values() ?? [])]
     const jarCookieByName = selectEligibleJarCookies({
-      cookies: jar?.cookies.values(),
+      cookies: jarCookies,
       url,
       isCrossOriginHop: hop.isCrossOriginHop,
       activeMethod: hop.activeMethod,
@@ -362,7 +380,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
         jarCookieSupersedesVault(entry, vaultVal, personaUpdatedAtMs, jarVaultRefreshedAtMs),
     })
     const eligibleJarEntries = new Map<string, JarCookieEntry[]>()
-    for (const entry of jar?.cookies.values() ?? []) {
+    for (const entry of jarCookies) {
       const one = {
         cookies: [entry],
         url,
@@ -389,6 +407,9 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
         [...binding.mergedCookies.entries()].map(([k, v]) => `${k}=${v}`).join('; '),
       )
     }
+    // A followed redirect presents a jar per hop: no one snapshot reproduces the exchange.
+    s.jarSnapshot =
+      s.hopCookieLineage === null ? captureJarSnapshot(snapshotHop, eligibleJarEntries) : null
     s.hopCookieLineage = { binding, eligibleJarEntries }
     return binding
   }
@@ -416,9 +437,9 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
         ? {
             jarId: hmac(JSON.stringify(['jar_id', s.jar.jarKey])),
             cell: s.jar.lineage,
-            // A host-swapped stand-in rides no jar entry: the hop's cookie plane is foreign to jar custody.
+            // A host-swapped stand-in or a pinned snapshot rides no entry of this jar: its cookie plane is foreign to it.
             sent:
-              req.hostCookieSlotSwap !== undefined
+              req.hostCookieSlotSwap !== undefined || req.pinnedJarSnapshot !== undefined
                 ? { kind: 'gap', reason: 'foreign_cookie' }
                 : computeSentCookieSources({
                     wireCookieHeader: headerCI(s.outboundHeaders, 'cookie'),

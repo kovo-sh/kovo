@@ -6,6 +6,11 @@
  */
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { createHash } from 'node:crypto'
+import { BrokerWireAuthCustody } from '../../src/server/boundary/transport/wire-auth-atoms.ts'
+import {
+  freezeHostArmIdentity,
+  type HostArmIdentity,
+} from '../../src/server/core/ports/arm-identity-port.ts'
 import {
   OriginQuiesceBarrierRegistry,
   type OriginQuiesceBarrier,
@@ -380,3 +385,30 @@ export const NO_ARM_IDENTITY = (): {
   kind: 'unattested',
   reason: 'fact_log_unbound',
 })
+
+/**
+ * The arm identity stamp of a test transport that dials the target itself instead of riding a `RequestBroker` (whose
+ * exchanges carry their own): a persona's hop holds exactly its vault `Authorization`, an anonymous hop no atom.
+ */
+export function bearerArmIdentityStamp(): (hop: {
+  readonly persona: { readonly id: string; readonly tenant: string | null } | null
+  readonly authorization: string | undefined
+}) => Readonly<HostArmIdentity> {
+  const custody = new BrokerWireAuthCustody()
+  const run = 'test-direct-dial'
+  return ({ persona, authorization }) => {
+    const base = { kind: 'attested', domain: custody.domain(run), negotiation: [] }
+    if (persona === null || authorization === undefined)
+      return freezeHostArmIdentity({ ...base, principal: { kind: 'anonymous' }, atoms: [] })
+    const valueHmac = custody.bind(run, authorization)
+    const source = { kind: 'persona_vault', persona: persona.id }
+    return freezeHostArmIdentity({
+      ...base,
+      principal: {
+        ...{ kind: 'persona', handle: persona.id, tenant: persona.tenant },
+        vaultAtomHmacs: [valueHmac],
+      },
+      atoms: [{ carrier: 'header', name: 'authorization', valueHmac, source }],
+    })
+  }
+}

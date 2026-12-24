@@ -7,7 +7,10 @@
  * broker's scrubbed `Cookie`.
  */
 import { roundSessionBrokerHandle } from '../broker-session-isolation.ts'
-import type { RuntimeHostCookieCustody } from '../core/ports/kovo-scan-runtime-http.ts'
+import type {
+  RuntimeHostCookieCustody,
+  RuntimeJarSnapshotHandle,
+} from '../core/ports/kovo-scan-runtime-http.ts'
 import { assertNever } from '../run-status.ts'
 
 /** The broker fields of one hop's host cookie custody (`{}`: none), its frozen fork source on its broker handle. */
@@ -15,6 +18,7 @@ export function hostCookieCustodyBrokerFields(custody: RuntimeHostCookieCustody 
   readonly rawCookieCustody?: true
   readonly hostCookieSlotSwap?: { readonly name: string; readonly value: string }
   readonly frozenForkFromJarId?: string
+  readonly pinnedJarSnapshot?: RuntimeJarSnapshotHandle
 } {
   if (custody === undefined) return {}
   switch (custody.kind) {
@@ -26,6 +30,8 @@ export function hostCookieCustodyBrokerFields(custody: RuntimeHostCookieCustody 
         hostCookieSlotSwap: { name: custody.swap.name, value: custody.swap.value },
         frozenForkFromJarId: roundSessionBrokerHandle(custody.frozenForkFromJarId),
       }
+    case 'jar_snapshot':
+      return { pinnedJarSnapshot: custody.snapshot }
     default:
       return assertNever(custody, 'RuntimeHostCookieCustody')
   }

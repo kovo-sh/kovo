@@ -32,6 +32,7 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     'dbRowSnapshots',
     'deltaMints',
     'fork',
+    'jarSnapshots',
     'openWsSockets',
     'proveCalls',
     'settleSeries',

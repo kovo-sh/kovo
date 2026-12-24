@@ -314,7 +314,10 @@ async function prove(
             ),
           }
         : {}
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
+      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, {
+        ...custody,
+        armIdentity: ex.armIdentity,
+      })
       recordedIds.add(exchangeId)
       return {
         status: ex.status,

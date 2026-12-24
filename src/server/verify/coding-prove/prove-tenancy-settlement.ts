@@ -38,8 +38,10 @@ import {
 } from './support/owner-canary-binding.ts'
 import {
   missingProbeTagHint,
+  RECORDED_AFTER_READ,
   selectOwnerReadbacks,
   selectSettlementProbe,
+  type SettledAfterRead,
   type SettlementProbeSelection,
 } from './support/settlement-probe.ts'
 import { missingOwnerCanaryDiagnostic } from './prove-missing-owner-diagnostic.ts'
@@ -158,6 +160,7 @@ export async function settleTenancy(
   state: RoundState,
   input: ProofScriptInput,
   reanchor: FreshReanchorPolicy,
+  settledAfterRead: SettledAfterRead = RECORDED_AFTER_READ,
 ): Promise<RoundExecutionResult> {
   const read = (input.mode ?? 'read') === 'read'
   const pathTemplate = inferPathTemplate(input, state.exchanges)
@@ -177,7 +180,7 @@ export async function settleTenancy(
     })
     if (open.kind === 'confirmed') return open.result
   }
-  const result = await settleTenancyCanary(plan, core, state, input, reanchor)
+  const result = await settleTenancyCanary(plan, core, state, input, reanchor, settledAfterRead)
   if (!read || result.confirmed) return result
   const db = await settleBracketedDbRowRead({
     core,
@@ -195,6 +198,7 @@ async function settleTenancyCanary(
   state: RoundState,
   input: ProofScriptInput,
   reanchor: FreshReanchorPolicy,
+  settledAfterRead: SettledAfterRead,
 ): Promise<RoundExecutionResult> {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const mode = (input.mode ?? 'read') as TenancyCanaryInput['mode']
@@ -349,14 +353,17 @@ async function settleTenancyCanary(
     if (db?.kind === 'settled' && db.result.confirmed) return db.result
   }
   // Same-object anon control (owner id kept verbatim; never a self-vetoing replay of an anonymous read probe).
-  await armPlannedNegControls(core, state, {
-    family: 'tenancy_canary',
-    mode,
-    probe,
-    victimMinted: ownerMint !== undefined,
-    keepSecrets: [victimCanary, ...(mutationMint ? [mutationMint.plaintext] : [])],
-    pathIntControl: smallIntPathControlPremiseOf(mode, victimSetup, probe),
-  })
+  // A jar-replayed re-settlement judges the arms its first settlement already sent: it sends none of its own.
+  const armsDue = settledAfterRead.kind === 'recorded'
+  if (armsDue)
+    await armPlannedNegControls(core, state, {
+      family: 'tenancy_canary',
+      mode,
+      probe,
+      victimMinted: ownerMint !== undefined,
+      keepSecrets: [victimCanary, ...(mutationMint ? [mutationMint.plaintext] : [])],
+      pathIntControl: smallIntPathControlPremiseOf(mode, victimSetup, probe),
+    })
   // The bound resource owner's own readbacks only: a same-tenant peer's read never stands in for the owner's.
   const readbacks = selectOwnerReadbacks(
     state.exchanges,
@@ -371,13 +378,17 @@ async function settleTenancyCanary(
     core.onCounter?.('coding_prove.tenancy.before_read_anchored')
   // Post-probe arms (owner view / E2 witnesses / write-delete owner afterRead), planned from the readbacks picked above,
   // so a host owner view never becomes the read claim's afterRead.
-  const arms = await completeTenancyCausalArms(core, state, probe, {
-    mode,
-    owner: victimSetup,
-    beforeRead,
-    afterRead: readbacks.afterRead,
-  })
-  const afterRead = arms.afterRead ?? readbacks.afterRead
+  const sendArms = () =>
+    completeTenancyCausalArms(core, state, probe, {
+      mode,
+      owner: victimSetup,
+      beforeRead,
+      afterRead: readbacks.afterRead,
+    })
+  const afterRead =
+    settledAfterRead.kind === 'jar_replayed'
+      ? settledAfterRead.exchange
+      : ((await sendArms()).afterRead ?? readbacks.afterRead)
   // The bound round facts -> the kernel's input (the one assembly seam: `prove-tenancy-kernel-input.ts`).
   const bound = {
     mode,
@@ -446,12 +457,14 @@ async function settleTenancyCanary(
     victimMint: seedOrAdoptMint,
     victimSetup,
     beforeRead,
+    afterRead,
     mutationMint,
     victimTenant: ownerTenant,
     citations: verdict.citations,
     mintPlaintexts: [...state.mints.values()].map(m => m.plaintext),
   }
-  const resettle = (s: RoundState, p: FreshReanchorPolicy) => settleTenancy(plan, core, s, input, p)
+  const resettle = (s: RoundState, p: FreshReanchorPolicy, a: SettledAfterRead) =>
+    settleTenancy(plan, core, s, input, p, a)
   const ports = tenancyAutoArmPorts(core, state, resettle)
   const armed = await autoArmTenancyRejection(rejection, reanchor, ports)
   if (armed.kind === 'settled') return armed.result

@@ -15,6 +15,7 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
   RuntimeForkDial,
   RuntimeHostCookieSlotSwap,
+  RuntimeJarSnapshotHandle,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type {
   JarLineage,
@@ -158,6 +159,8 @@ export interface BrokerHttpRequest {
    * first use (keyed by that source; no baseline fallback). It never absorbs a response `Set-Cookie`.
    */
   frozenForkFromJarId?: string
+  /** Host-only: present this snapshot's jar entries on a `frozen_jar` session (`broker-jar-snapshot.ts`). */
+  pinnedJarSnapshot?: RuntimeJarSnapshotHandle
   /**
    * KOVO-NEXT-P5C host-only (a prove round inside `kovo.fork` / `kovo.prove({ twins })`; never on the caller plane): the hop's
    * socket dials this lab fork universe's loopback forwarder while every layer keeps the canonical `origin`
@@ -353,6 +356,8 @@ export interface BrokerExchangeResult extends Partial<BrokerWireCustody> {
   sseCapture?: SseCaptureSummary
   /** DJ-RCP S2: the broker's session-jar lineage of this exchange (`mintJarLineage`); absent on WS / replayed results. */
   readonly jarLineage?: JarLineage
+  /** The jar entries this persona read presented, behind an opaque handle; absent = not a snapshotted hop. */
+  readonly jarSnapshot?: RuntimeJarSnapshotHandle
   /** DJ-RCP S2 (CE-21): some hop's raw response `Set-Cookie` line exceeded the per-line header ceiling (`true` only). */
   readonly responseSetCookieHeaderTruncated?: boolean
 }

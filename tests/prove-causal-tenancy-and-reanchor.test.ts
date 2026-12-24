@@ -473,7 +473,7 @@ function directProveHost(t: TestContext, origin: string) {
       }
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `fresh-reanchor:x${++seq}`
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex)
+      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, { armIdentity: ex.armIdentity })
       recordedIds.add(exchangeId)
       return {
         status: ex.status,

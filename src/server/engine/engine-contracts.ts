@@ -5,6 +5,7 @@
  */
 import { createHash } from 'node:crypto'
 import type {
+  RuntimeJarSnapshotHandle,
   RuntimeResponseBinaryCustody,
   RuntimeResponseHeaderCustody,
   RuntimeWireRequestAttestation,
@@ -116,6 +117,8 @@ export interface EngineHttpResponse {
    * `credentialFingerprint` (`responseCredentialAttestationOf`); absent = legacy / unattested, never synthesized.
    */
   readonly jarLineage?: JarLineage
+  /** The broker's opaque handle on the jar entries this persona read presented; absent = not snapshotted. */
+  readonly jarSnapshot?: RuntimeJarSnapshotHandle
   /** DJ-RCP FIX2 (CE-13/CE-21): the broker cut at least one raw response `Set-Cookie` line; absent = no cut attested. */
   readonly responseSetCookieHeaderTruncated?: boolean
   /** Broker-attested wire request facts (`responseWireRequestAttestationOf`); absent = unattested. */

@@ -114,6 +114,7 @@ const claim = (over: Partial<TenancyRejectionClaim> = {}): TenancyRejectionClaim
   victimMint: undefined,
   victimSetup: CREATE,
   beforeRead: undefined,
+  afterRead: undefined,
   mutationMint: undefined,
   victimTenant: 't-a',
   citations: undefined,
@@ -164,6 +165,7 @@ function fakePorts(opts: {
       calls.witness += 1
       return opts.witness ?? { kind: 'ineligible', reason: 'create_not_prg' }
     },
+    replayOnBeforeJar: async () => ({ kind: 'ineligible', reason: 'no_owner_readbacks' }),
     resettle: async () => {
       calls.resettle += 1
       return opts.resettled ?? result(true, 'confirmed')
