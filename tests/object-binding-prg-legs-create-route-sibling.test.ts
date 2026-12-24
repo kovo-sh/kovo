@@ -33,8 +33,18 @@ const personas = Object.fromEntries(
     { cookies: { sid }, tenant: ORG[who], role: 'member' },
   ]),
 )
-/** Letter-only hex tokens (each a legal minted id that `isStaticWord` also accepts). */
-const LETTER_IDS = ['edfacbdaeb', 'fabedcadbe', 'cadbefeacd'] as const
+/**
+ * Letter-only hex tokens (each a legal minted id that `isStaticWord` also accepts), one per create of a two-round proof:
+ * running out would redirect a create to a literal `undefined` record path.
+ */
+const LETTER_IDS = [
+  'edfacbdaeb',
+  'fabedcadbe',
+  'cadbefeacd',
+  'bedafcebda',
+  'decafbaced',
+  'acebdfecab',
+] as const
 
 /** `off-slot`: the create (`POST /admin/new-entry/`) redirects to the record's own change page, whose nav links only
  * routes outside `/admin/entries/*`; `nav`: the same page, its nav linking the create route `/admin/entries/add/` at the
@@ -91,7 +101,8 @@ async function startAdmin(t: TestContext, twin: Twin, createQuota: number) {
             ? String(42 + seq++)
             : twin === 'word-board'
               ? 'archive'
-              : LETTER_IDS[seq++]!
+              : LETTER_IDS[seq++]
+        if (id === undefined) return reply(500, '<p>LETTER_IDS exhausted</p>')
         entries.set(id, { id, body })
         return reply(302, '', { location: pageOf(own(twin) ? id : board.id) })
       }
