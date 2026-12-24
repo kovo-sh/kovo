@@ -350,7 +350,11 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       },
     } as unknown as MinimalSwarmRuntime
     const rootRt = withRootIdentity(base, 'root', sink)
-    await rootRt.broker.send('alice', { method: 'DELETE', url: `${ORIGIN}/api/items/12` })
+    await rootRt.broker.send('alice', {
+      method: 'DELETE',
+      url: `${ORIGIN}/api/items/12`,
+      round: { kind: 'no_round', reason: 'test' },
+    })
     const caller = (sent[0] as { caller: RuntimeRoundCaller }).caller
     assert.equal(caller.kind, 'root_agent')
     // The Root keeps the run-session assignment and run signal.

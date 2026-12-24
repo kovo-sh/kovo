@@ -175,7 +175,11 @@ async function recordReportHop(origin: string, grant: ReturnType<typeof grantFor
   const view = await sendBrokerProveHop({
     factLog,
     exchangeIdOf: () => 'retest-broker-cut:rt:x1',
-    scriptRequest: { method: 'GET', url: `${origin}/report` },
+    scriptRequest: {
+      method: 'GET',
+      url: `${origin}/report`,
+      round: { kind: 'no_round', reason: 'test' },
+    },
     brokerRequest,
     execute: req => broker.executeHttp(req, grant, AbortSignal.timeout(4_000)),
     grant,

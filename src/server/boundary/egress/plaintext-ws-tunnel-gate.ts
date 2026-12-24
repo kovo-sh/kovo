@@ -18,7 +18,10 @@
 import { createHash } from 'node:crypto'
 import type { Duplex } from 'node:stream'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
-import type { WsSocketProtocol } from '../../protocol/ws-client-message-proof.ts'
+import {
+  selectedSubprotocolOf,
+  type WsSocketProtocol,
+} from '../../protocol/ws-client-message-proof.ts'
 import type { LoopbackForwardHop } from './gateway-types.ts'
 import {
   BLOCK_END,
@@ -63,6 +66,8 @@ const refuse = (reason: string): never => {
 interface Upgrade {
   readonly url: URL
   readonly key: string
+  /** The subprotocols the client offers. */
+  readonly offered: readonly string[]
   /** The upgrade as the target receives it: the client's own block without its extension offer. */
   readonly forwarded: Buffer
 }
@@ -101,7 +106,8 @@ function upgradeOf(text: string, authority: string): Upgrade {
     line => line.slice(0, line.indexOf(':')).toLowerCase() !== 'sec-websocket-extensions',
   )
   const forwarded = Buffer.from([requestLine, ...kept].join('\r\n') + BLOCK_END, 'latin1')
-  return { url: new URL(raw), key, forwarded }
+  const offered = valuesOf(block, 'sec-websocket-protocol').flatMap(v => v.split(','))
+  return { url: new URL(raw), key, offered: offered.map(token => token.trim()), forwarded }
 }
 
 const accepts = (block: HeaderBlock, key: string): boolean => {
@@ -117,8 +123,11 @@ type UpgradeAnswer =
 
 const REFUSED: UpgradeAnswer = { kind: 'refused' }
 
-/** Whether the answer at the head of `bytes` upgrades the connection for `key` (`more`: its block is incomplete). */
-function upgradedBy(bytes: Buffer, key: string): UpgradeAnswer | 'more' {
+/** Whether the answer at the head of `bytes` upgrades the connection for the upgrade (`more`: its block is incomplete). */
+function upgradedBy(
+  bytes: Buffer,
+  { key, offered }: Pick<Upgrade, 'key' | 'offered'>,
+): UpgradeAnswer | 'more' {
   let at = 0
   for (;;) {
     const end = bytes.indexOf(BLOCK_END, at)
@@ -127,8 +136,8 @@ function upgradedBy(bytes: Buffer, key: string): UpgradeAnswer | 'more' {
     const status = Number(STATUS_LINE.exec(block.requestLine)?.[1] ?? 0)
     if (status === 101) {
       if (!accepts(block, key)) return REFUSED
-      const selected = valuesOf(block, 'sec-websocket-protocol')
-      const negotiatedSubprotocol = selected.length === 1 ? selected[0]! : null
+      const answered = valuesOf(block, 'sec-websocket-protocol')
+      const negotiatedSubprotocol = selectedSubprotocolOf(offered, answered)
       return { kind: 'upgraded', negotiatedSubprotocol }
     }
     // RFC 9110 §15.2: an interim answer precedes the final one.
@@ -268,12 +277,14 @@ export function openPlaintextWsTunnelGate(tunnel: PlaintextWsTunnel): void {
     // Bytes before this tunnel's own upgrade answer nothing.
     if (upgrade === null) return settle(REFUSED)
     answer = Buffer.concat([answer, chunk])
-    const given = upgradedBy(answer, upgrade.key)
+    const given = upgradedBy(answer, upgrade)
     if (given !== 'more') settle(given)
   })
   target.once('close', () => settle(REFUSED))
   target.pipe(client)
   client.on('data', feed)
   client.once('end', () => void work.then(() => target.end()))
+  // A listener alone never restarts a client its owner paused; `feed` resumes it once the head is judged.
   if (tunnel.head.byteLength > 0) feed(tunnel.head)
+  else client.resume()
 }

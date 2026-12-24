@@ -171,11 +171,17 @@ test('prove rounds hold + re-enter an exclusive lease; release closes it, endSes
     hopCustody: 'isolated_prove' as const,
   }
 
-  await rounds.send('anonymous', { ...post, leaseToken }, signal, custody)
+  await rounds.send(
+    'anonymous',
+    { ...post, leaseToken, round: { kind: 'no_round', reason: 'test' } },
+    signal,
+    custody,
+  )
   // A non-custody hop of the same round (settlement / `afterEach`) re-enters the SAME hold.
   await rounds.send(
     'anonymous',
     {
+      round: { kind: 'no_round', reason: 'test' },
       method: 'DELETE',
       url: `${ORIGIN}/api/items/1`,
       session: 'r1:1',
@@ -206,7 +212,11 @@ test('prove rounds hold + re-enter an exclusive lease; release closes it, endSes
   assert.equal(brokerRunStateCounts(broker, RUN).sessionJars, 0, 'round jar disposed at round end')
 
   // Explore hops carry no custody: no hold, no lease token.
-  await rounds.send('anonymous', { ...post, session: 'explore:2' }, signal)
+  await rounds.send(
+    'anonymous',
+    { ...post, session: 'explore:2', round: { kind: 'no_round', reason: 'test' } },
+    signal,
+  )
   assert.equal(sentReqs.at(-1)?.leaseToken, undefined)
   rounds.endSession('explore:2')
   assert.equal(brokerRunStateCounts(broker, RUN).sessionJars, 0)

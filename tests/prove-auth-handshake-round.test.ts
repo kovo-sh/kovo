@@ -591,7 +591,12 @@ describe('concurrent same-label external_flow handshakes', () => {
       assert.ok(slot?.kind === 'registered' && slot.owner === r1.state)
       const me = await h.core.sendFn(
         ID,
-        { method: 'GET', url: `${h.target}/me`, hopCustody: 'isolated_prove' },
+        {
+          method: 'GET',
+          url: `${h.target}/me`,
+          hopCustody: 'isolated_prove',
+          round: { kind: 'no_round', reason: 'test' },
+        },
         r1.state.signal,
       )
       assert.equal(me.body, '{"account":"acct-b"}')

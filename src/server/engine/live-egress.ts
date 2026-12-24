@@ -87,7 +87,7 @@ import {
   requestBodyTextView,
 } from './live-wire-body.ts'
 import { attestBinaryUpload } from '../verify/coding-prove/support/binary-upload-attestation.ts'
-import { roundSessionBrokerHandle } from '../broker-session-isolation.ts'
+import { brokerRoundIdOf, roundSessionBrokerHandle } from '../broker-session-isolation.ts'
 import {
   factRequestHeadersWithRawCookie,
   hostCookieCustodyBrokerFields,
@@ -111,6 +111,7 @@ import { recordPhysicalEffectCandidate } from '../verify/coding-prove/wire-repla
 import type {
   HopCustody,
   RuntimeForkDial,
+  RuntimeHopRound,
   RuntimeHostCookieCustody,
   RuntimeRoundCaller,
 } from '../core/ports/kovo-scan-runtime.ts'
@@ -149,8 +150,8 @@ export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly hostCustody?: ProveExchangeStamper
   /** The sending prove round's host canary ledger plaintexts (`attestBinaryUpload`); absent = no prove round's hop. */
   readonly roundMints?: readonly string[]
-  /** The sending round's session key, whichever of its jars (`session`) the hop rides (`RuntimeHttpRequest.round`). */
-  readonly round?: string
+  /** The sending round, whichever of its jars (`session`) the hop rides: one egress judge serves all of them. */
+  readonly round: RuntimeHopRound
   /** C47-MWPI W1-S5: the prove round's held `EXCLUSIVE_PROVE` quiesce lease (its hops re-enter it on the broker). */
   readonly quiesce?: V9QuiesceHold
   /** C93 M1: a non-lease hop's host-stamped caller: its worker-scoped broker assignment (jar budget + quiesce). */
@@ -297,8 +298,6 @@ export function toBrokerRequest(
     headers,
   )
   const pathAndQuery = buildPathAndQuery(wire.path, req.query)
-  // One egress judge per round, shared by its persona, ephemeral and login jars; a hop that names no round is its jar's own.
-  const round = req.round ?? req.session
   // Zero-FP: a persona naming another tenant's scan persona in a create/replace write is refused (0 egress).
   assertNoCrossTenantSelfGrant(selfGrantGuardIndexFor(e.grant.personas), {
     personaHandle: usePersona ? req.principalId : null,
@@ -340,7 +339,7 @@ export function toBrokerRequest(
       hopCustody: req.hopCustody,
       egress: {
         plane: 'script_http',
-        roundId: round !== undefined ? roundSessionBrokerHandle(round) : null,
+        roundId: brokerRoundIdOf(req.round),
       },
       ...hostCookieCustodyBrokerFields(req.hostCookieCustody),
       ...(req.forkDial ? { forkDial: req.forkDial } : {}),

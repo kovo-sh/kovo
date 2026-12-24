@@ -87,6 +87,7 @@ describe('live egress fact-log host clock stamp', () => {
     const transport = createV9BrokerTransport(ctx)
     for (let i = 0; i < 3; i += 1)
       await transport({
+        round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
         origin,
         method: 'GET',

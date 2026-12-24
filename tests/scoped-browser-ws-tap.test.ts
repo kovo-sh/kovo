@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { installBrowserContextEgressGuards } from '../src/server/boundary/browser/launch.ts'
 import type { BrowserGuardWebSocketRoute } from '../src/server/boundary/browser/launch.ts'
 import {
@@ -18,6 +19,7 @@ import type {
   TappableWebSocketRoute,
 } from '../src/server/boundary/browser/scoped-browser-ws-tap.ts'
 
+import { ROUTED_SOCKET_SEAL_SCRIPT } from '../src/server/boundary/browser/routed-socket-seal.ts'
 import { WsConnectPermits } from '../src/server/boundary/browser/ws-connect-permits.ts'
 
 type MessageHandler = (message: string | Buffer) => unknown
@@ -472,5 +474,48 @@ describe('the dial of a wss: socket', () => {
       await page.emitMessage('x')
       assert.deepEqual(seen, [assured])
     }
+  })
+})
+
+describe('the page side of a routed socket', () => {
+  /** Runs the seal in a fresh realm where `entry` describes the routing's entry point, then opens a page socket. */
+  function pageSocketUnder(entry: PropertyDescriptor | null) {
+    const opened: string[] = []
+    class Found extends EventTarget {
+      constructor(url: string) {
+        super()
+        opened.push(url)
+      }
+    }
+    const realm: Record<string, unknown> = { EventTarget, DOMException, WebSocket: Found }
+    if (entry) Object.defineProperty(realm, '__pwWebSocketDispatch', entry)
+    runInNewContext(ROUTED_SOCKET_SEAL_SCRIPT, realm)
+    const open = (): unknown => runInNewContext(`new WebSocket('wss://app.example/live')`, realm)
+    return { realm, open, opened, Found }
+  }
+  const dispatch = () => undefined
+
+  test('a missing, locked or foreign entry point leaves the document no WebSocket at all', () => {
+    for (const entry of [
+      null,
+      { value: dispatch, writable: true, configurable: false },
+      { value: dispatch, writable: false, configurable: false },
+      { get: () => dispatch, configurable: true },
+      { value: undefined, configurable: true },
+    ]) {
+      const { realm, open, opened, Found } = pageSocketUnder(entry)
+      assert.throws(open, /no host routing/)
+      assert.deepEqual(opened, [], 'the socket it found was never constructed')
+      runInNewContext(`try { delete globalThis.WebSocket } catch {}; WebSocket = 1`, realm)
+      assert.throws(open, /no host routing/)
+      assert.notEqual(realm.WebSocket, Found)
+    }
+  })
+
+  test('an installed routing is wrapped', () => {
+    const routing = { value: dispatch, writable: true, configurable: true, enumerable: true }
+    const { open, opened, Found } = pageSocketUnder(routing)
+    assert.ok(!(open() instanceof Found), 'the page never holds the routed socket')
+    assert.deepEqual(opened, ['wss://app.example/live'])
   })
 })

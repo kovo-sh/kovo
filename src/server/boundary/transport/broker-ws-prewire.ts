@@ -27,7 +27,7 @@ import type { PersonaLane } from './persona-round-lease.ts'
 
 /**
  * Whose conversation the broker sends, stamped by the host send seam and never by a script. `grant`: a send outside any
- * agent run (a patch retest), whose run, if any, is the one its grant's scope policy names.
+ * agent run and round, whose run, if any, is the one its grant's scope policy names (a retest names its run and round).
  */
 export type BrokerWsCustody =
   | {

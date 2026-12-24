@@ -150,13 +150,22 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
       const hops: RouteHop[] = []
       const stop = rt.hopTap.subscribe(h => hops.push(h))
       await rt.broker.send('alice', {
+        round: { kind: 'no_round', reason: 'test' },
         method: 'GET',
         url: '/openapi.json',
         caller: HOST_PROBE_CALLER,
       })
-      await rt.broker.send('alice', { method: 'GET', url: `/api/notes/${MARKER}` })
+      await rt.broker.send('alice', {
+        method: 'GET',
+        url: `/api/notes/${MARKER}`,
+        round: { kind: 'no_round', reason: 'test' },
+      })
       stop()
-      await rt.broker.send('alice', { method: 'GET', url: '/api/late' })
+      await rt.broker.send('alice', {
+        method: 'GET',
+        url: '/api/late',
+        round: { kind: 'no_round', reason: 'test' },
+      })
       assert.deepEqual(
         hops.map(h => [h.opId, h.lane, h.origin]),
         [['GET /api/notes/:id', { kind: 'settled', workerId: 'floor', roundId: 'floor' }, target]],

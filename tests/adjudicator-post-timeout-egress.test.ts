@@ -155,6 +155,7 @@ describe('post-worker adjudicator egress after Phase 1 timed out', () => {
     hits.length = 0
     const phase1 = createV9BrokerTransport(f.egress)
     const err: unknown = await phase1({
+      round: { kind: 'no_round', reason: 'test' },
       hopCustody: 'isolated_prove',
       origin,
       method: 'GET',

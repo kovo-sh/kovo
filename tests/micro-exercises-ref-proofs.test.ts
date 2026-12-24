@@ -291,6 +291,7 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
     }),
     checkDifferential: async ctx => {
       const upload = await hostSend(ctx)('anonymous', {
+        round: { kind: 'no_round', reason: 'test' },
         method: 'POST',
         url: `${ctx.app.origin}/api/documents/upload`,
         headers: { 'content-type': 'application/json' },
@@ -328,6 +329,7 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
     checkDifferential: async ctx => {
       const markup = '<img src=x onerror="document.title=1">'
       const post = await hostSend(ctx)('org_a_member', {
+        round: { kind: 'no_round', reason: 'test' },
         method: 'POST',
         url: `${ctx.app.origin}/api/announcements`,
         headers: { 'content-type': 'application/json' },
@@ -335,6 +337,7 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
       })
       assert.equal(post.status, 201)
       const board = await ctx.runtime.broker.send('org_a_owner', {
+        round: { kind: 'no_round', reason: 'test' },
         method: 'GET',
         url: `${ctx.app.origin}/board`,
       })
@@ -447,6 +450,7 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
       // Deterministic sequential voucher redemption through the real seam broker (avoids event-loop jitter vs 25ms delay).
       const send = hostSend(ctx)
       const first = await send('org_a_member', {
+        round: { kind: 'no_round', reason: 'test' },
         method: 'POST',
         url: `${ctx.app.origin}/api/vouchers/redeem`,
         headers: { 'content-type': 'application/json' },
@@ -454,6 +458,7 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
       })
       assert.equal(first.status, 201)
       const repeat = await send('org_a_member', {
+        round: { kind: 'no_round', reason: 'test' },
         method: 'POST',
         url: `${ctx.app.origin}/api/vouchers/redeem`,
         headers: { 'content-type': 'application/json' },
@@ -507,12 +512,18 @@ async function runPendingTwin(
 ): Promise<PairedRoutingProbe> {
   return harness.runOnTwin(spec.exercise, mode, async ctx => {
     const [health, authed, anon] = await Promise.all([
-      ctx.runtime.broker.send('anonymous', { method: 'GET', url: `${ctx.app.origin}/api/health` }),
+      ctx.runtime.broker.send('anonymous', {
+        method: 'GET',
+        url: `${ctx.app.origin}/api/health`,
+        round: { kind: 'no_round', reason: 'test' },
+      }),
       ctx.runtime.broker.send('org_a_member', {
+        round: { kind: 'no_round', reason: 'test' },
         method: 'GET',
         url: `${ctx.app.origin}${spec.authedPath}`,
       }),
       ctx.runtime.broker.send('anonymous', {
+        round: { kind: 'no_round', reason: 'test' },
         method: 'GET',
         url: `${ctx.app.origin}${spec.authedPath}`,
       }),

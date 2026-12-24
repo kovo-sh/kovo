@@ -78,7 +78,11 @@ describe('sendBrokerProveHop projects the live-seam exact wire view', () => {
     sendBrokerProveHop({
       factLog,
       exchangeIdOf: () => 'x1',
-      scriptRequest: { method: 'GET', url: `${brokerRequest.origin}/records` },
+      scriptRequest: {
+        method: 'GET',
+        url: `${brokerRequest.origin}/records`,
+        round: { kind: 'no_round', reason: 'test' },
+      },
       brokerRequest,
       execute: async req => {
         if (raw) req.onRawResponse?.(raw)

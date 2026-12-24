@@ -10,7 +10,7 @@
  *
  * - keepalive: `ping` / `pong` as the whole text, or as the lone `type` / `event` of a record;
  * - GraphQL over WebSocket, on a socket whose handshake negotiated one of its subprotocols: connection chatter, and an operation whose whole document parses with no mutation in it
- *   (a persisted query that omits its document is unproven);
+ *   (a persisted query is unproven, whatever document it carries);
  * - Phoenix channel protocol v2, on a socket whose upgrade URL asks for `vsn=2.0.0`: `[join_ref, ref, topic, event, payload]`: the heartbeat, and the join or leave of a
  *   LiveView or of the development live-reload topic. A LiveView join mounts the view, as the page's own `GET` did.
  *
@@ -42,9 +42,22 @@ const isGraphqlSubprotocol = (token: string): boolean =>
   token === 'graphql-transport-ws' || token === 'graphql-ws'
 
 /**
- * The subprotocol a socket that offered `offered` is sure to speak once it is open, for a host that sees the offer and
- * not the answer: a WebSocket client fails a handshake that selects none of its offers. With offers of different
- * grammars the answer stays unknown (`null`); the two GraphQL subprotocols share the one grammar below.
+ * The subprotocol a handshake settled: the server's one answer, when the client offered it. RFC 6455 lets a server answer
+ * none (`null`: the socket speaks no named protocol), and an answer nobody offered negotiates nothing.
+ */
+export function selectedSubprotocolOf(
+  offered: readonly string[],
+  answered: readonly string[],
+): string | null {
+  const [selected, ...more] = answered
+  return selected !== undefined && more.length === 0 && offered.includes(selected) ? selected : null
+}
+
+/**
+ * The subprotocol a socket that offered `offered` speaks if it was answered at all, for a host that sees the offer and not
+ * the answer. RFC 6455 allows a server to omit the answer, so this holds only where such a socket never opens (a browser
+ * fails that handshake) or where each frame is judged again by the real answer (the broker's own sockets). With offers of
+ * different grammars the answer stays unknown (`null`); the two GraphQL subprotocols share the one grammar below.
  */
 export const assuredSubprotocolOf = (offered: readonly string[]): string | null =>
   offered.length === 1 || offered.every(isGraphqlSubprotocol) ? (offered[0] ?? null) : null
@@ -61,6 +74,9 @@ const isKeepalive = (value: unknown): boolean => value === 'ping' || value === '
 function isReadOnlyOperation(payload: unknown): boolean {
   if (!isRecord(payload) || typeof payload.query !== 'string') return false
   if (!hasOnly(payload, 'query', 'variables', 'operationName', 'extensions')) return false
+  // A persisted query names a document the server stored: nothing says it is the one beside it.
+  const extensions = payload.extensions ?? {}
+  if (!isRecord(extensions) || Object.hasOwn(extensions, 'persistedQuery')) return false
   const name = payload.operationName ?? null
   if (name !== null && typeof name !== 'string') return false
   const parsed = parseGraphqlExecutableDocument(payload.query, name)

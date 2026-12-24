@@ -126,15 +126,22 @@ test('(b) the seam surfaces BrokerThrottled as BROKER_THROTTLED, never as BROKER
     throw new BrokerThrottled(ORIGIN, 250, 'admission queue wait exceeded its budget')
   })
   const { send } = createSeamSend(throttled, new Set(), () => {}, throttled.seam.v9Transport!)
-  await assert.rejects(send('anonymous', { method: 'GET', url: `${ORIGIN}/x` }), (err: unknown) => {
-    assert.ok(!(err instanceof SeamBrokerRefusal), 'a throttle is not a broker refusal')
-    const t = brokerThrottleOf(err)
-    assert.ok(t !== null)
-    assert.equal(t.code, 'BROKER_THROTTLED')
-    assert.equal(t.retryAfterMs, 250)
-    assert.doesNotMatch(t.message, /circuit breaker opened/)
-    return true
-  })
+  await assert.rejects(
+    send('anonymous', {
+      method: 'GET',
+      url: `${ORIGIN}/x`,
+      round: { kind: 'no_round', reason: 'test' },
+    }),
+    (err: unknown) => {
+      assert.ok(!(err instanceof SeamBrokerRefusal), 'a throttle is not a broker refusal')
+      const t = brokerThrottleOf(err)
+      assert.ok(t !== null)
+      assert.equal(t.code, 'BROKER_THROTTLED')
+      assert.equal(t.retryAfterMs, 250)
+      assert.doesNotMatch(t.message, /circuit breaker opened/)
+      return true
+    },
+  )
   assert.equal(throttled.refusals.get('BROKER_CIRCUIT_OPEN'), undefined)
   assert.equal(throttled.counters.get('broker.throttled'), 1)
 
@@ -144,7 +151,11 @@ test('(b) the seam surfaces BrokerThrottled as BROKER_THROTTLED, never as BROKER
   })
   const hard = createSeamSend(open, new Set(), () => {}, open.seam.v9Transport!)
   await assert.rejects(
-    hard.send('anonymous', { method: 'GET', url: `${ORIGIN}/x` }),
+    hard.send('anonymous', {
+      method: 'GET',
+      url: `${ORIGIN}/x`,
+      round: { kind: 'no_round', reason: 'test' },
+    }),
     (err: unknown) => err instanceof SeamBrokerRefusal && err.error === 'BROKER_CIRCUIT_OPEN',
   )
   assert.equal(brokerThrottleOf(new BrokerCircuitOpen(ORIGIN, 'hard', 'sent')), null)

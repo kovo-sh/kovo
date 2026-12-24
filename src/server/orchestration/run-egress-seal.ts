@@ -6,6 +6,7 @@
 import { assertNever } from '../../shared/run-status.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
+import type { RunEgressSeal } from '../boundary/transport/live-egress-judge.ts'
 import type { ForkabilityResolver } from '../core/ports/target-forkability.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import { labRunAttachScope } from '../runtime/lab/lab-attach-fork.ts'
@@ -37,12 +38,14 @@ function forkabilityOf(universe: ProveForkUniversePort): ForkabilityResolver {
 
 /**
  * Seal `runId`'s live target. `approvedOrigins`: the run's primary origin, then every other approved one (repeats are
- * fine). `personas`: the run's own, of which a disposable pool account is not shared.
+ * fine). `personas`: the run's own, of which a disposable pool account is not shared. A `grant` seal bound after the run
+ * session's adds its origins and personas and leaves the session's fork universe in charge.
  */
 export function sealRunEgress(
   broker: SealingBroker,
   runId: string,
   target: {
+    readonly authority: RunEgressSeal['authority']
     readonly approvedOrigins: readonly [primary: string, ...others: string[]]
     readonly personas: ReadonlyMap<string, ResolvedPersona>
     /** Read per judged write: a lab booted after the binding is the one that answers. */
@@ -55,8 +58,9 @@ export function sealRunEgress(
       .map(([handle]) => handle),
   )
   broker.bindRunEgressSeal(runId, {
+    authority: target.authority,
     approvedOrigins: [...new Set(target.approvedOrigins.map(origin => new URL(origin).origin))],
-    sharedPersonas: () => shared,
+    sharedPersonas: shared,
     forkability: signal => forkabilityOf(target.forkUniverse())(signal),
   })
 }
@@ -71,6 +75,7 @@ export function sealGrantEgress(
   const primaryOrigin = runPrimaryOriginOf(run)
   const approved = run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)
   sealRunEgress(broker, run.id, {
+    authority: 'grant',
     approvedOrigins: [primaryOrigin, ...approved],
     personas,
     forkUniverse: () => {

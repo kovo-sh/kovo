@@ -136,6 +136,7 @@ async function liveRound(app: RequestListener): Promise<LiveRound> {
     const exchanges: RecordedProveExchange[] = []
     const session = 'xff-anon-round'
     await transport({
+      round: { kind: 'no_round', reason: 'test' },
       hopCustody: 'isolated_prove',
       origin,
       method: 'GET',
@@ -147,6 +148,7 @@ async function liveRound(app: RequestListener): Promise<LiveRound> {
       // Host order is strict on the ms clock: hold each arm off until the previous one's window has closed.
       await new Promise(r => setTimeout(r, 3))
       const res = await transport({
+        round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
         origin,
         method: 'GET',

@@ -20,7 +20,7 @@
  * Refusals and the revert exemption belong to one `(runId, roundId)`: the ledger learns ids as the run reads them, so a
  * round whose own live write to a path was admitted before that keeps the path (its revert must reach the universe the
  * write changed). No other round, and no hop outside a round, inherits it. A round's release closes its judge: a socket
- * still holding it sends nothing more, and its latch stays readable.
+ * still holding it sends nothing more, and a refusal it latched stays readable until the run ends.
  */
 import type {
   EgressDialTarget,
@@ -46,10 +46,15 @@ import type { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
 
 /** What seals a run's live target. */
 export interface RunEgressSeal {
+  /**
+   * Who sealed it. The `run_session` reads the fork universe its own rounds check out; a `grant` built beside it (inline
+   * verify, retest) reads the process's, which may know less of the same target.
+   */
+  readonly authority: 'grant' | 'run_session'
   /** Every approved origin of the run, canonical (`URL.origin`). */
   readonly approvedOrigins: readonly string[]
   /** The personas other rounds share; a round-provisioned disposable account is not one. */
-  readonly sharedPersonas: () => ReadonlySet<string>
+  readonly sharedPersonas: ReadonlySet<string>
   /** The target's frozen `S_0` forkability. */
   readonly forkability: ForkabilityResolver
 }
@@ -160,8 +165,23 @@ const NO_RUN: RunSealState = { kind: 'no_run' }
 const UNBOUND: RunSealState = { kind: 'unbound' }
 const DISPOSED: RunSealState = { kind: 'disposed' }
 
+/**
+ * One seal of a run bound twice: whatever either protects stays protected, and a `grant` never replaces the forkability a
+ * `run_session` attests. Between equals the later one is asked.
+ */
+function mergedSeal(held: RunEgressSeal, next: RunEgressSeal): RunEgressSeal {
+  const outranked = held.authority === 'run_session' && next.authority === 'grant'
+  const { authority, forkability } = outranked ? held : next
+  return {
+    ...{ authority, forkability },
+    approvedOrigins: [...new Set([...held.approvedOrigins, ...next.approvedOrigins])],
+    sharedPersonas: new Set([...held.sharedPersonas, ...next.sharedPersonas]),
+  }
+}
+
 interface MintedJudge {
   readonly judge: EgressForwardJudge
+  readonly isClosed: () => boolean
   /** From here on the judge refuses every hop; its latch stays readable. */
   readonly close: () => void
 }
@@ -256,6 +276,7 @@ function mintJudge(
       judge,
       firstRefusal: () => first,
     }) as EgressForwardJudge,
+    isClosed: () => closed,
     close: () => {
       closed = true
     },
@@ -273,26 +294,34 @@ export class LiveEgressJudges {
     this.#ledger = ledger
   }
 
-  /** Seal `runKey`'s live target; the run's judges already handed out keep their latch and obey the seal from here on. */
+  /**
+   * Seal `runKey`'s live target; the run's judges already handed out keep their latch and obey the seal from here on. A
+   * run already sealed is never opened wider by a later binding ({@link mergedSeal}); a disposed one starts over.
+   */
   bindRun(runKey: string, seal: RunEgressSeal): void {
-    this.#seals.set(runKey, { kind: 'bound', seal })
+    const held = this.#stateOf(runKey)
+    const bound = held.kind === 'bound' ? mergedSeal(held.seal, seal) : seal
+    this.#seals.set(runKey, { kind: 'bound', seal: bound })
   }
 
   #stateOf(runKey: string): RunSealState {
     return this.#seals.get(runKey) ?? (runKey === NO_RUN_KEY ? NO_RUN : UNBOUND)
   }
 
-  /** The judge of one round (`null`: of the run's hops outside any round). */
+  /**
+   * The judge of one round (`null`: of the run's hops outside any round) for its next hop. A later round of a released id
+   * (the post-worker adjudicator counts its rounds afresh) starts clean.
+   */
   judgeOf(runKey: string, roundId: string | null): EgressForwardJudge {
     const held = this.#judges.get(runKey)?.get(roundId)
-    if (held) return held.judge
+    if (held && !held.isClosed()) return held.judge
     const minted = mintJudge(
       roundId === null
         ? { kind: 'run_level', runId: runKey }
         : { kind: 'round', runId: runKey, roundId },
       () => this.#stateOf(runKey),
       (seal, path) =>
-        this.#ledger.sharedPrincipalAddressedBy(runKey, path, seal.sharedPersonas()).kind ===
+        this.#ledger.sharedPrincipalAddressedBy(runKey, path, seal.sharedPersonas).kind ===
         'addressed',
     )
     // Held before the run is sealed too, so an early refusal survives the binding. A flow with no run never refuses, and
@@ -305,19 +334,27 @@ export class LiveEgressJudges {
     return minted.judge
   }
 
+  /** The judge to read a round's latch from: a released round still answers, until a later round of its id sends a hop. */
+  latchOf(runKey: string, roundId: string): EgressForwardJudge {
+    return this.#judges.get(runKey)?.get(roundId)?.judge ?? this.judgeOf(runKey, roundId)
+  }
+
   /**
-   * Round end: a holder of the judge (a socket still open) sends nothing more and still reads its latch. A later round of
-   * the same id (the post-worker adjudicator counts its rounds afresh) starts clean.
+   * Round end: a holder of the judge (a socket still open) sends nothing more. A judge that refused something is kept for
+   * {@link latchOf}; one that latched nothing has nothing left to say.
    */
   releaseRound(runKey: string, roundId: string): void {
-    this.#judges.get(runKey)?.get(roundId)?.close()
-    this.#judges.get(runKey)?.delete(roundId)
+    const rounds = this.#judges.get(runKey)
+    const held = rounds?.get(roundId)
+    held?.close()
+    if (held?.judge.firstRefusal() === null) rounds?.delete(roundId)
   }
 
   /** Run end: every late hop is refused, until the run is bound again; a judge handed out before stays closed even then. */
   disposeRun(runKey: string): void {
     for (const held of this.#judges.get(runKey)?.values() ?? []) held.close()
     this.#judges.delete(runKey)
-    if (this.#seals.has(runKey)) this.#seals.set(runKey, DISPOSED)
+    // A run nobody sealed is disposed too: its late hops must not mint judges nobody would drop.
+    if (runKey !== NO_RUN_KEY) this.#seals.set(runKey, DISPOSED)
   }
 }

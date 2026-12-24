@@ -9,13 +9,13 @@ import { parseSetCookieHeaderEntries } from '../../src/server/boundary/transport
 import { selectEligibleJarCookies } from '../../src/server/broker-session-isolation.ts'
 import { setCookieLines } from '../../src/server/core/http/html-wire-codec.ts'
 import type {
-  RuntimeHttpRequest,
+  RoundlessHttpRequest,
   RuntimeHttpResponse,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 
 export interface BrokerSessionJarWire {
   /** `req` as the broker sends it under `jarKey`: the jar's eligible cookies as its only `Cookie` header. */
-  readonly attach: (jarKey: string, req: RuntimeHttpRequest) => RuntimeHttpRequest
+  readonly attach: (jarKey: string, req: RoundlessHttpRequest) => RoundlessHttpRequest
   /** Records the response's Set-Cookie writes into `jarKey`'s jar (deletions included). */
   readonly record: (jarKey: string, url: string, res: RuntimeHttpResponse) => void
   /** Live entries of `jarKey`'s jar. */

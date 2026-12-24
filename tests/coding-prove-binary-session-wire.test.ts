@@ -414,6 +414,7 @@ for (const [name, make] of [['live seam (RequestBroker)', seamRuntime]] as const
         }
 
         const runJar = await rut.runtime.broker.send('victim', {
+          round: { kind: 'no_round', reason: 'test' },
           method: 'GET',
           url: `${origin}/whoami`,
         })

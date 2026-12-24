@@ -99,6 +99,7 @@ function probeEngine(observed: Observed, target: () => string): KovoEngine {
       for (const persona of ['owner', 'other']) {
         try {
           const res = await rt.broker.send(persona, {
+            round: { kind: 'no_round', reason: 'test' },
             method: 'GET',
             url: `${target()}${OBJECT_PATH}`,
           })

@@ -307,6 +307,7 @@ function hostFor(app: App, trace: TraceIdMode, anonWire: RuntimeWireRequestAttes
       const { brokerReq } = toBrokerRequest(
         { run: { id: RUN, scopeRevision: 1 } as Run, assignmentId: RUN, grant, secrets: [] },
         {
+          round: { kind: 'no_round', reason: 'test' },
           origin: url.origin,
           method: req.method,
           path: `${url.pathname}${url.search}`,

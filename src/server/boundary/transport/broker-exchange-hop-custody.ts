@@ -255,7 +255,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
 
   /** The judge of round `roundId` (a request's `egress.roundId`): its latched refusal outlives the round's release. */
   openRoundEgressJudge(runId: string, roundId: string): EgressForwardJudge {
-    return this.authCustody.liveEgress.judgeOf(normalizeRunKey(runId), roundId)
+    return this.authCustody.liveEgress.latchOf(normalizeRunKey(runId), roundId)
   }
 
   /** The dialer's ticket for the hop; denies it, with nothing sent, unless the run's live egress judge admits it. */

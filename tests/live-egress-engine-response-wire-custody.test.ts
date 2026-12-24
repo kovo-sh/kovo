@@ -108,6 +108,7 @@ test('engine response projects broker header custody and never the binary body c
   const seen: BrokerExchangeResult[] = []
   const transport = createV9BrokerTransport(egressCtx(seen))
   const res = await transport({
+    round: { kind: 'no_round', reason: 'test' },
     hopCustody: 'isolated_prove',
     origin,
     method: 'GET',
@@ -146,7 +147,12 @@ test("the seam's prove send keeps the header custody on the runtime response", a
   const { proveSend } = createSeamSend(st, new Set(), () => {}, st.seam.v9Transport!)
   const res = await proveSend(
     'anonymous',
-    { method: 'GET', url: `${origin}/asset.png`, hopCustody: 'isolated_prove' },
+    {
+      method: 'GET',
+      url: `${origin}/asset.png`,
+      hopCustody: 'isolated_prove',
+      round: { kind: 'no_round', reason: 'test' },
+    },
     AbortSignal.timeout(5_000),
   )
   assert.equal(res.status, 200)

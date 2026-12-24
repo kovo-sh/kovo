@@ -130,6 +130,7 @@ describe('live egress: per-worker worker_id attribution', () => {
     const send = createV9BrokerTransport(egressCtx(rows))
     const results = await Promise.all([
       send({
+        round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
         origin,
         method: 'GET',
@@ -138,6 +139,7 @@ describe('live egress: per-worker worker_id attribution', () => {
         caller: worker('w-1'),
       }),
       send({
+        round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
         origin,
         method: 'GET',
@@ -146,6 +148,7 @@ describe('live egress: per-worker worker_id attribution', () => {
         caller: worker('w-2'),
       }),
       send({
+        round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
         origin,
         method: 'GET',
@@ -153,7 +156,14 @@ describe('live egress: per-worker worker_id attribution', () => {
         headers: {},
         caller: worker('w-1'),
       }),
-      send({ hopCustody: 'isolated_prove', origin, method: 'GET', path: '/session', headers: {} }),
+      send({
+        hopCustody: 'isolated_prove',
+        origin,
+        method: 'GET',
+        path: '/session',
+        headers: {},
+        round: { kind: 'no_round', reason: 'test' },
+      }),
     ])
     assert.equal(rows.length, 4)
     const byPath = new Map(rows.map(r => [r.path, r]))
@@ -177,6 +187,7 @@ describe('live egress: per-worker worker_id attribution', () => {
     )
     try {
       await createV9BrokerTransport(ctx)({
+        round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
         origin,
         method: 'GET',

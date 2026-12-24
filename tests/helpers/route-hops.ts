@@ -34,6 +34,7 @@ export function tapHop(h: HopSpec, bump: (name: string) => void = () => {}): Rou
   const req: RuntimeHttpRequest = {
     method: h.method ?? 'GET',
     url: h.url,
+    round: { kind: 'no_round', reason: 'test' },
     caller: rootCaller(h.workerId),
     routeStamp: { round: h.round ?? 1, wireRoute },
     ...h.req,

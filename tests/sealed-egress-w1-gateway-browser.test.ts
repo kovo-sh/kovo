@@ -9,6 +9,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createServer as createTlsServer } from 'node:https'
 import { connect, type AddressInfo, type Socket } from 'node:net'
+import { duplexPair, type Duplex } from 'node:stream'
 import { describe, test, type TestContext } from 'node:test'
 import {
   buildPlaywrightChromiumLaunchOptions,
@@ -44,13 +45,25 @@ import { Execution } from '../src/server/execution.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import { sealGrantEgress, sealRunEgress } from '../src/server/orchestration/run-egress-seal.ts'
 import { authProxy, formPolicy } from './helpers/auth-origin-policy-helpers.ts'
-import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
+import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
 import { openLiveTestSession } from './helpers/live-run-graph.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import { isReplaySafeReadMethod } from '../src/server/core/http/method-semantics.ts'
-import { isProvenReadOnlyClientMessage } from '../src/server/protocol/ws-client-message-proof.ts'
+import {
+  assuredSubprotocolOf,
+  isProvenReadOnlyClientMessage,
+  selectedSubprotocolOf,
+} from '../src/server/protocol/ws-client-message-proof.ts'
+import {
+  relayConnectedTunnel,
+  tunnelCargoOf,
+  type TunnelCargoKind,
+} from '../src/server/boundary/egress/connect-tunnel-cargo.ts'
+import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation.ts'
+import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
+import type { PersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { acceptWsUpgrade, onWsText, wsFrame } from './helpers/quirk-kit/quirks-wire.ts'
 import { trustedLoopbackCert } from './helpers/loopback-tls-cert.ts'
 import {
@@ -201,6 +214,7 @@ describe('client message proof', () => {
     { type: 'connection_init', payload: { token: 'x' } },
     { type: 'complete', id: '1' },
     operation(GRAPHQL_SUBSCRIPTION),
+    operation(GRAPHQL_SUBSCRIPTION, { extensions: { trace: true } }),
     operation('query A { me { id } } query B { me { id } }', { operationName: 'A' }),
   ]
 
@@ -227,9 +241,20 @@ describe('client message proof', () => {
         GRAPHQL,
         socketOf('/live/websocket?vsn=1.0.0', null),
         socketOf('/live/websocket?vsn=2.0.0&vsn=1.0.0', null),
+        socketOf('/live/websocket?vsn=2.0.0&vsn=2.0.0', null),
       ])
         assert.equal(proven(message, socket), false, JSON.stringify(message))
     assert.equal(proven({ type: 'connection_init', payload: 'promote' }, GRAPHQL), false)
+  })
+
+  test('a socket speaks the one subprotocol that was both offered and answered', () => {
+    const offered = [GRAPHQL_SUBPROTOCOL, 'graphql-ws']
+    assert.equal(selectedSubprotocolOf(offered, ['graphql-ws']), 'graphql-ws')
+    for (const answered of [[], ['app.v1'], ['graphql-ws', GRAPHQL_SUBPROTOCOL]])
+      assert.equal(selectedSubprotocolOf(offered, answered), null, String(answered))
+    assert.equal(selectedSubprotocolOf([], ['graphql-ws']), null)
+    assert.equal(assuredSubprotocolOf(offered), GRAPHQL_SUBPROTOCOL)
+    assert.equal(assuredSubprotocolOf([]), null)
   })
 
   test('a message is never proven by naming no subject', () => {
@@ -253,6 +278,9 @@ describe('client message proof', () => {
       operation('query A { a } query B { b }'),
       operation('query {'),
       { id: '1', type: 'subscribe', payload: { extensions: { persistedQuery: { version: 1 } } } },
+      operation(GRAPHQL_SUBSCRIPTION, { extensions: { persistedQuery: { sha256Hash: 'ab' } } }),
+      operation(GRAPHQL_SUBSCRIPTION, { extensions: { persistedQuery: null } }),
+      operation(GRAPHQL_SUBSCRIPTION, { extensions: 'persistedQuery' }),
     ])
       for (const socket of [GENERIC, PHOENIX, GRAPHQL])
         assert.equal(proven(message, socket), false, JSON.stringify(message))
@@ -471,6 +499,95 @@ describe('plaintext tunnel gate', () => {
     }
     assert.deepEqual(app.mutations, [])
     assert.deepEqual(refused, [`message ${SUBMIT}`])
+  })
+})
+
+describe('what a connected tunnel carries', () => {
+  test('the plaintext twin of an https: tunnel keeps its port, 443 included', () => {
+    const grants = (...origins: string[]) => ({
+      ...{ allowHttp: true, allowConnectPort: () => true },
+      allowOrigin: (o: string) => origins.includes(o),
+    })
+    const secure = new URL('https://app-a.test:443')
+    const cargo = (...origins: string[]) => tunnelCargoOf(grants(...origins), secure)
+    assert.equal(cargo('http://app-a.test:443'), 'plaintext_ws')
+    assert.equal(cargo('http://app-a.test:443', 'https://app-a.test'), 'by_first_byte')
+    assert.equal(cargo('http://app-a.test', 'https://app-a.test'), 'opaque', 'port 80 is another host')
+  })
+
+  /** One relayed tunnel over in-memory legs: `client` and `target` are the far ends. */
+  function relayed(
+    kind: TunnelCargoKind,
+    admit: () => Promise<void>,
+    { head = '', paused = false } = {},
+  ) {
+    const [client, clientLeg] = duplexPair()
+    const [target, targetLeg] = duplexPair()
+    const refused: string[] = []
+    const received: string[] = []
+    target.on('data', chunk => received.push(chunk.toString('latin1')))
+    if (paused) clientLeg.pause()
+    relayConnectedTunnel(kind, {
+      ...{ client: clientLeg, target: targetLeg, head: Buffer.from(head, 'latin1') },
+      ...{ authority: 'app-a.test:443', url: new URL('https://app-a.test'), tap: null },
+      ...{ admit, onRefused: (reason: string) => refused.push(reason) },
+    })
+    const said = () => received.join('')
+    return { client: client as Duplex, target: target as Duplex, refused, said }
+  }
+  const settled = () => new Promise(done => setTimeout(done, 20))
+  const admitAll = async () => undefined
+
+  test('an opaque tunnel relays TLS alone, and its target may speak first', async () => {
+    const tls = relayed('opaque', admitAll)
+    const heard = once(tls.client, 'data')
+    tls.target.write('bye')
+    assert.equal(String((await heard)[0]), 'bye')
+    tls.client.write('\x16\x03\x01')
+    await settled()
+    tls.client.write('rest')
+    await settled()
+    assert.deepEqual([tls.said(), tls.refused], ['\x16\x03\x01rest', []])
+    for (const head of ['', 'GET /live HTTP/1.1\r\n\r\n']) {
+      const plain = relayed('opaque', admitAll, { head })
+      if (head === '') plain.client.write('GET /live HTTP/1.1\r\n\r\n')
+      await settled()
+      assert.equal(plain.said(), '')
+      assert.match(plain.refused.join(), /opens no TLS handshake/)
+    }
+  })
+
+  test('a client that says nothing ends its tunnel, unrefused', async () => {
+    for (const kind of ['opaque', 'by_first_byte'] as const) {
+      const { client, target, refused } = relayed(kind, admitAll)
+      const ended = once(target, 'end')
+      client.end()
+      await ended
+      assert.deepEqual(refused, [], kind)
+    }
+  })
+
+  test('a failed admission refuses the tunnel instead of rejecting unhandled', async () => {
+    const tunnel = relayed('by_first_byte', () => Promise.reject(new Error('sealed')), {
+      head: '\x16',
+    })
+    await settled()
+    assert.deepEqual([tunnel.refused, tunnel.said()], [['sealed'], ''])
+  })
+
+  test('the gate reads on after an empty or one-byte head, from a client its owner paused', async () => {
+    const upgrade = upgradeRequest('app-a.test:443', '/live')
+    for (const kind of ['plaintext_ws', 'by_first_byte'] as const)
+      for (const size of [0, 1]) {
+        const head = upgrade.slice(0, size)
+        const tunnel = relayed(kind, admitAll, { head, paused: true })
+        for (const part of [upgrade.slice(size, size + 1), upgrade.slice(size + 1)]) {
+          tunnel.client.write(part)
+          await settled()
+        }
+        assert.match(tunnel.said(), /^GET \/live HTTP\/1\.1\r\n/, `${kind}, head of ${size}`)
+        assert.deepEqual(tunnel.refused, [])
+      }
   })
 })
 
@@ -841,13 +958,16 @@ describe('the seal of a multi-origin run', () => {
     const attest = async () => {
       for (const persona of Object.keys(IDS)) await http('GET', app!.origin, '/me', persona)
     }
-    return { app: app!, api: api!, other: other!, personas, broker, http, attest }
+    return { app: app!, api: api!, other: other!, personas, grant, broker, http, attest }
   }
 
   test('a write at a shared account is refused on every approved origin, and on no other', async t => {
     const { app, api, other, personas, broker, http, attest } = await openStack(t)
     const approvedOrigins = [app.origin, api.origin] as const
-    sealRunEgress(broker, RUN, { approvedOrigins, personas, forkUniverse: FORKABLE })
+    sealRunEgress(broker, RUN, {
+      ...{ authority: 'run_session', approvedOrigins, personas },
+      forkUniverse: FORKABLE,
+    })
     await attest()
     for (const { origin } of [api, app])
       await assert.rejects(
@@ -868,13 +988,83 @@ describe('the seal of a multi-origin run', () => {
   test('a write admitted on one origin exempts its revert there, not the same path elsewhere', async t => {
     const { app, api, personas, broker, http, attest } = await openStack(t)
     const approvedOrigins = [app.origin, api.origin] as const
-    sealRunEgress(broker, RUN, { approvedOrigins, personas, forkUniverse: FORKABLE })
+    sealRunEgress(broker, RUN, {
+      ...{ authority: 'run_session', approvedOrigins, personas },
+      forkUniverse: FORKABLE,
+    })
     // Nothing attested whose account the path names yet.
     assert.equal((await http('PATCH', app.origin, BOB, 'admin')).status, 200)
     await attest()
     assert.equal((await http('PATCH', app.origin, BOB, 'admin')).status, 200)
     await assert.rejects(http('PATCH', api.origin, BOB, 'admin'), BrokerDenied)
     assert.deepEqual([app.writes.length, api.writes.length], [2, 0])
+  })
+
+  test('a grant sealed beside the run session widens the seal and never replaces its forkability', async t => {
+    const session = { authority: 'run_session', forkUniverse: FORKABLE } as const
+    const beside = { authority: 'grant', forkUniverse: remoteForkUniverse } as const
+    for (const order of [
+      [session, beside],
+      [beside, session],
+    ]) {
+      const { app, api, personas, broker, http, attest } = await openStack(t)
+      const [first, second] = order
+      sealRunEgress(broker, RUN, { ...first!, approvedOrigins: [app.origin], personas })
+      sealRunEgress(broker, RUN, { ...second!, approvedOrigins: [api.origin], personas: new Map() })
+      await attest()
+      for (const { origin } of [app, api])
+        await assert.rejects(http('PATCH', origin, BOB, 'admin'), BrokerDenied)
+      assert.deepEqual([app.writes, api.writes], [[], []])
+      // A disposed run starts over: nothing of the ended session's seal is left to merge.
+      broker.disposeRun(RUN)
+      sealRunEgress(broker, RUN, { ...beside, approvedOrigins: [app.origin], personas })
+      await attest()
+      assert.equal((await http('PATCH', app.origin, BOB, 'admin')).status, 200)
+    }
+  })
+
+  test('a retest latches its HTTP and WebSocket refusals on their round, and releases the round', async t => {
+    const { app, personas, grant, broker, attest } = await openStack(t)
+    const forkUniverse = FORKABLE
+    const approvedOrigins = [app.origin] as const
+    sealRunEgress(broker, RUN, { authority: 'grant', approvedOrigins, personas, forkUniverse })
+    const deps = gate6ProveRetestDeps({
+      ...{ runId: RUN, broker, grant, sanitizedRepoDir: null },
+      artifact: { targetOrigin: app.origin } as PersistedProveArtifact,
+    })
+    const patch = (session: string) =>
+      deps.send(
+        'admin',
+        {
+          ...{ method: 'PATCH', url: `${app.origin}${BOB}`, body: '{"role":"admin"}', session },
+          ...{ round: { kind: 'round', session }, hopCustody: 'isolated_prove' },
+        },
+        AbortSignal.timeout(5_000),
+      )
+    const latch = (session: string) =>
+      broker.openRoundEgressJudge(RUN, roundSessionBrokerHandle(session)).firstRefusal()?.code
+    // Admitted before the ledger knows bob: only this round may still revert it.
+    assert.equal((await patch('r1:1')).status, 200)
+    await attest()
+    assert.equal((await patch('r1:1')).status, 200)
+    await assert.rejects(patch('r1:2'), BrokerDenied)
+    assert.deepEqual([latch('r1:1'), latch('r1:2')], [undefined, 'live_principal_write'])
+
+    assert.equal(deps.sendWebsocket.kind, 'bound')
+    if (deps.sendWebsocket.kind !== 'bound') return
+    const conversation = { origin: app.origin, pathAndQuery: '/live', sendMessages: ['promote'] }
+    await assert.rejects(
+      deps.sendWebsocket.send('admin', conversation, { kind: 'hop_lease' }, 'x1', 'r1:3'),
+      BrokerDenied,
+    )
+    assert.equal(latch('r1:3'), 'ws_frame_shared_principal')
+
+    // The next retest of the run counts its rounds from `r1:1` again.
+    deps.endSession('r1:1')
+    await assert.rejects(patch('r1:1'), BrokerDenied)
+    deps.endSession('r1:2')
+    assert.equal(latch('r1:2'), 'live_principal_write', 'an ended round still answers')
+    assert.equal(app.writes.length, 2)
   })
 
   test('the grant and the run session both seal every approved origin, and only those', async t => {

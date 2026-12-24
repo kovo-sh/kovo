@@ -312,6 +312,7 @@ test('broker egress: org_a_owner adding org_b_owner is refused before the broker
   const transport = createV9BrokerTransport(e)
   await assert.rejects(
     transport({
+      round: { kind: 'no_round', reason: 'test' },
       hopCustody: 'isolated_prove',
       origin,
       method: 'POST',
@@ -340,6 +341,7 @@ test('broker egress: org_a_owner adding org_b_owner is refused before the broker
     toBrokerRequest(
       e,
       {
+        round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
         origin,
         method,

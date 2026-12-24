@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage } from 'node:http'
 import type { Socket } from 'node:net'
 import { after, before, describe, test, type TestContext } from 'node:test'
+import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { ForkabilityResolver } from '../src/server/core/ports/target-forkability.ts'
 import {
   BrokerDenied,
@@ -182,8 +183,9 @@ async function openRun(t: TestContext, forkability: ForkabilityResolver) {
   }
   const bind = (runId: string) =>
     broker.bindRunEgressSeal(runId, {
+      authority: 'run_session',
       approvedOrigins: [live.origin],
-      sharedPersonas: () => new Set(['admin', 'bob']),
+      sharedPersonas: new Set(['admin', 'bob']),
       forkability,
     })
   bind(RUN)
@@ -317,6 +319,8 @@ describe('live egress judge', () => {
     const held = run.broker.openRoundEgressJudge(RUN, 'b')
     run.broker.releaseRoundSessionJar(RUN, 'b')
     assert.equal(held.firstRefusal()?.code, 'live_principal_write', 'settlement still reads it')
+    assert.equal(latch('b')?.code, 'live_principal_write', 'so does a reader that held no judge')
+    assert.equal((await run.http('b', 'GET', '/api/me')).status, 200)
     assert.equal(latch('b'), null, 'a later round of the same id starts clean')
     // A's exemption ends with A.
     run.broker.releaseRoundSessionJar(RUN, 'a')
@@ -341,9 +345,11 @@ describe('live egress judge', () => {
       () => run.http(null, 'POST', '/api/notes'),
     ]
     for (const hop of late) await assert.rejects(hop(), SHUT)
-    // A run that was never sealed is not opened by its disposal either.
+    // A run that was never sealed is not opened by its disposal either, and holds no judge afterwards.
     run.broker.disposeRun('run-unbound')
     await assert.rejects(run.http(null, 'GET', '/', { runId: 'run-unbound' }), SHUT)
+    const late1 = run.broker.openRoundEgressJudge('run-unbound', 'r1')
+    assert.notEqual(run.broker.openRoundEgressJudge('run-unbound', 'r1'), late1)
     assert.deepEqual(run.live.seen, [])
   })
 
@@ -418,8 +424,9 @@ describe('live egress judge', () => {
       toBrokerRequest(
         ctx,
         {
+          round: { kind: 'round', session: round },
           ...{ origin: run.live.origin, method: 'PATCH', path: BOB_PATH, headers: {} },
-          ...{ body: PROMOTE, session, round, hopCustody: 'isolated_prove' },
+          ...{ body: PROMOTE, session, hopCustody: 'isolated_prove' },
         },
         () => {},
       ).brokerReq
@@ -437,7 +444,7 @@ describe('live egress judge', () => {
   })
 
   test('the prove host stamps one round on every hop, whichever jar it rides', async () => {
-    const sent: { readonly session: string | undefined; readonly round: string | undefined }[] = []
+    const sent: Pick<RuntimeHttpRequest, 'session' | 'round'>[] = []
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       ...{ runId: RUN, targetOrigin: 'http://app-a.test' },
@@ -457,7 +464,11 @@ describe('live egress judge', () => {
     })
     assert.equal(sent.length, 2, JSON.stringify(out))
     assert.equal(new Set(sent.map(s => s.session)).size, 2)
-    assert.deepEqual([...new Set(sent.map(s => s.round))], [sent[0]!.session])
+    const round = { kind: 'round', session: sent[0]!.session }
+    assert.deepEqual(
+      sent.map(s => s.round),
+      [round, round],
+    )
   })
 
   test('production seals a run before its first hop: Phase 0 and the run session', async t => {

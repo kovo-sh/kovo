@@ -99,13 +99,24 @@ test('concurrent Gate-6 retest sends carry dispatch marks, never completion orde
 
   const write = deps.send(
     'alice',
-    { method: 'POST', url: `${target.origin}/w`, body: 'x', hopCustody: 'isolated_prove' },
+    {
+      method: 'POST',
+      url: `${target.origin}/w`,
+      body: 'x',
+      hopCustody: 'isolated_prove',
+      round: { kind: 'no_round', reason: 'test' },
+    },
     signal,
   )
   await target.writeSeen
   const read = await deps.send(
     'alice',
-    { method: 'GET', url: `${target.origin}/r`, hopCustody: 'isolated_prove' },
+    {
+      method: 'GET',
+      url: `${target.origin}/r`,
+      hopCustody: 'isolated_prove',
+      round: { kind: 'no_round', reason: 'test' },
+    },
     signal,
   )
   target.releaseWrite()

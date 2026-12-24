@@ -10,6 +10,14 @@ export interface RuntimeMultipartPart {
   readonly contentType?: string
 }
 
+/**
+ * The round that sends a hop, by its session key (`RoundState.session`): the live egress judge latches one refusal per
+ * round, never one per jar. Required, so a send that belongs to no round has to say why.
+ */
+export type RuntimeHopRound =
+  | { readonly kind: 'round'; readonly session: string }
+  | { readonly kind: 'no_round'; readonly reason: string }
+
 export interface RuntimeHttpRequest {
   readonly method: string
   readonly url: string
@@ -27,11 +35,8 @@ export interface RuntimeHttpRequest {
    * rides only later sends of the same key and persona, never another round. Absent => the persona's run jar.
    */
   readonly session?: string
-  /**
-   * Host-stamped session key of the round that sends this hop, whichever of the round's jars `session` names: the live
-   * egress judge latches one refusal per round, never one per jar. Absent => no round sent the hop.
-   */
-  readonly round?: string
+  /** Host-stamped round of this hop, whichever of the round's jars `session` names ({@link RuntimeHopRound}). */
+  readonly round: RuntimeHopRound
   /** When true, suppresses automatic same-origin `Origin` header injection on cookie-authenticated non-GET calls. */
   readonly skipOrigin?: boolean
   /**
@@ -86,6 +91,9 @@ export interface RuntimeHttpRequest {
    */
   readonly forkDial?: RuntimeForkDial
 }
+
+/** A request its round has not stamped yet (a sign-in step a script described). */
+export type RoundlessHttpRequest = Omit<RuntimeHttpRequest, 'round'>
 
 /**
  * A round hop's surfaceable route: `round` (`0` = explore) and the sent pathname with every egress-substituted segment

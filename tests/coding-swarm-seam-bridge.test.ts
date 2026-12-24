@@ -304,6 +304,7 @@ describe('coding swarm seam bridge: broker port', () => {
     const h = harness()
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
     const res = await bridge.runtime.broker.send('victim', {
+      round: { kind: 'no_round', reason: 'test' },
       method: 'get',
       url: `${ORIGIN}/api/items?page=2`,
     })
@@ -318,7 +319,11 @@ describe('coding swarm seam bridge: broker port', () => {
       },
       { origin: ORIGIN, method: 'GET', path: '/api/items?page=2', principalId: 'victim' },
     )
-    await bridge.runtime.broker.send('anonymous', { method: 'GET', url: `${ORIGIN}/` })
+    await bridge.runtime.broker.send('anonymous', {
+      method: 'GET',
+      url: `${ORIGIN}/`,
+      round: { kind: 'no_round', reason: 'test' },
+    })
     assert.equal(h.sent[1]!.principalId, undefined)
     assert.equal(
       bridge.runtime.broker.factLogCount(),
@@ -344,6 +349,7 @@ describe('coding swarm seam bridge: broker port', () => {
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
     const refusal = await refusalOf(
       bridge.runtime.broker.send('victim', {
+        round: { kind: 'no_round', reason: 'test' },
         method: 'POST',
         url: `${ORIGIN}/api/items`,
         body: '{}',
@@ -353,12 +359,21 @@ describe('coding swarm seam bridge: broker port', () => {
     assert.equal(refusal['error'], 'BROKER_DENIED')
     assert.equal(refusal['reasonCode'], 'prod_readonly')
     assert.equal(
-      (await bridge.runtime.broker.send('victim', { method: 'GET', url: `${ORIGIN}/api/items` }))
-        .status,
+      (
+        await bridge.runtime.broker.send('victim', {
+          method: 'GET',
+          url: `${ORIGIN}/api/items`,
+          round: { kind: 'no_round', reason: 'test' },
+        })
+      ).status,
       200,
     )
     const unknown = await refusalOf(
-      bridge.runtime.broker.send('mallory', { method: 'GET', url: `${ORIGIN}/` }),
+      bridge.runtime.broker.send('mallory', {
+        method: 'GET',
+        url: `${ORIGIN}/`,
+        round: { kind: 'no_round', reason: 'test' },
+      }),
     )
     assert.equal(unknown['error'], 'UNKNOWN_PERSONA')
     assert.equal(unknown['reasonCode'], 'mallory')
@@ -368,7 +383,11 @@ describe('coding swarm seam bridge: broker port', () => {
     )
     assert.equal(h.sent.length, 2, 'an unknown persona never reaches the broker')
     for (const alias of ['anon', 'unauthenticated']) {
-      await bridge.runtime.broker.send(alias, { method: 'GET', url: `${ORIGIN}/` })
+      await bridge.runtime.broker.send(alias, {
+        method: 'GET',
+        url: `${ORIGIN}/`,
+        round: { kind: 'no_round', reason: 'test' },
+      })
       assert.equal(h.sent.at(-1)!.principalId, undefined, `${alias} canonicalises to anonymous`)
     }
     const snap = await bridge.close()
@@ -395,7 +414,11 @@ describe('coding swarm seam bridge: broker port', () => {
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
     for (let i = 0; i < 2; i += 1) {
       const refusal = await refusalOf(
-        bridge.runtime.broker.send('victim', { method: 'GET', url: `${ORIGIN}/slow` }),
+        bridge.runtime.broker.send('victim', {
+          method: 'GET',
+          url: `${ORIGIN}/slow`,
+          round: { kind: 'no_round', reason: 'test' },
+        }),
       )
       assert.equal(refusal['ok'], false)
       assert.equal(refusal['error'], 'BROKER_CIRCUIT_OPEN')
@@ -403,14 +426,20 @@ describe('coding swarm seam bridge: broker port', () => {
     }
     const route = await refusalOf(
       bridge.runtime.broker.send('victim', {
+        round: { kind: 'no_round', reason: 'test' },
         method: 'GET',
         url: `${SECOND_ORIGIN}/route-cooling`,
       }),
     )
     assert.equal(route['error'], 'BROKER_CIRCUIT_OPEN')
     assert.equal(
-      (await bridge.runtime.broker.send('victim', { method: 'GET', url: `${SECOND_ORIGIN}/ok` }))
-        .status,
+      (
+        await bridge.runtime.broker.send('victim', {
+          method: 'GET',
+          url: `${SECOND_ORIGIN}/ok`,
+          round: { kind: 'no_round', reason: 'test' },
+        })
+      ).status,
       204,
     )
     assert.equal(
@@ -583,7 +612,11 @@ describe('coding swarm seam bridge: kernel port', () => {
   it('sends proof-script exchanges single-hop while the public broker port keeps the broker default', async () => {
     const h = harness({ transport: recordStoreTransport() })
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
-    await bridge.runtime.broker.send('victim', { method: 'GET', url: `${ORIGIN}/api/records/1` })
+    await bridge.runtime.broker.send('victim', {
+      method: 'GET',
+      url: `${ORIGIN}/api/records/1`,
+      round: { kind: 'no_round', reason: 'test' },
+    })
     const publicHop = h.sent[0] as EngineHttpRequest & { followRedirects?: boolean }
     assert.equal(publicHop.followRedirects, undefined)
     const out = await bridge.runtime.kernel.runProofScript({
@@ -775,7 +808,11 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
       { id: 'run-1' },
       engine(async rt => {
         assert.equal(rt.telemetry.spendUsd(), 0.25)
-        await rt.broker.send('victim', { method: 'GET', url: `${ORIGIN}/` })
+        await rt.broker.send('victim', {
+          method: 'GET',
+          url: `${ORIGIN}/`,
+          round: { kind: 'no_round', reason: 'test' },
+        })
         await rt.transcript!.recordTurn({
           sessionId: 'w1',
           turnIndex: 0,
@@ -1213,7 +1250,11 @@ describe('coding swarm seam bridge: live role-denial premises', () => {
         ['memberA', PROJECT],
         ['memberA', '/api/me'],
       ]) {
-        await bridge.runtime.broker.send(persona!, { method: 'GET', url: `${ORIGIN}${path}` })
+        await bridge.runtime.broker.send(persona!, {
+          method: 'GET',
+          url: `${ORIGIN}${path}`,
+          round: { kind: 'no_round', reason: 'test' },
+        })
       }
       const roleDenials = bridge.runtime.vault.roleDenialCount()
       const out = await bridge.runtime.kernel.runProofScript({
@@ -1371,6 +1412,7 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
     })
     assert.ok(!JSON.stringify(out).includes(PERSONA_BEARER))
     const sent = await bridge.runtime.broker.send('victim', {
+      round: { kind: 'no_round', reason: 'test' },
       method: 'GET',
       url: `${ORIGIN}/account`,
     })
@@ -1579,7 +1621,11 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
     const rt = bridge.runtime
     assert.equal(rt.getCoverageSummary().obligations, 0)
-    await rt.broker.send('victim', { method: 'GET', url: `${ORIGIN}/` })
+    await rt.broker.send('victim', {
+      method: 'GET',
+      url: `${ORIGIN}/`,
+      round: { kind: 'no_round', reason: 'test' },
+    })
     assert.ok((bridge.snapshot().counters['coverage.blackbox.discovery_edges'] ?? 0) > 0)
     const ok = await rt.kernel.prove(directProve)
     assert.equal(ok.confirmed, true, ok.reasonCode)

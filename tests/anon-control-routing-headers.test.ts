@@ -222,6 +222,7 @@ describe('loopback: persona probe fact feeds the anonymous control', () => {
     const { persona, factLog, transport } = fixture()
     const probeHeaders = { accept: 'application/json' }
     const probe = await transport({
+      round: { kind: 'no_round', reason: 'test' },
       hopCustody: 'isolated_prove',
       origin,
       method: 'GET',
@@ -252,6 +253,7 @@ describe('loopback: persona probe fact feeds the anonymous control', () => {
     assertNoCredentialHeaders(replay.headers, 'anon replay')
 
     const control = await transport({
+      round: { kind: 'no_round', reason: 'test' },
       hopCustody: 'isolated_prove',
       origin,
       method: 'GET',
@@ -267,6 +269,7 @@ describe('loopback: persona probe fact feeds the anonymous control', () => {
   it('the anonymous fact never gains routing headers it did not send', async () => {
     const { factLog, transport } = fixture()
     const res = await transport({
+      round: { kind: 'no_round', reason: 'test' },
       hopCustody: 'isolated_prove',
       origin,
       method: 'GET',

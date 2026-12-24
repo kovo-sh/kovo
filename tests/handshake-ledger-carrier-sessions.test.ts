@@ -275,6 +275,7 @@ describe('C104a Edge E3: carrier-isolated persona rides', () => {
     const res = await send(
       'auth-handshake:api',
       {
+        round: { kind: 'no_round', reason: 'test' },
         method: 'GET',
         url: `${ORIGIN}/api/items`,
         headers: { Cookie: 'sid=vault-cookie-value', 'x-a': '1' },

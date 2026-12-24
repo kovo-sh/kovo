@@ -4,6 +4,8 @@ import type { MintedPersonaSession, PersonaCookieRecord } from './boundary/custo
 import { getPrincipalCustodyStore } from './boundary/custody/principal.ts'
 import { cookieHeaderPairs, type VaultCookieScope } from './boundary/transport/broker-hop-cookies.ts'
 import type { NamedSecret } from './redact.ts'
+import { assertNever } from '../shared/run-status.ts'
+import type { RuntimeHopRound } from './core/ports/kovo-scan-runtime-http.ts'
 import type { BoundaryStore as Store } from './core/ports/boundary-storage.ts'
 import { classifyPrincipalBinding, samePrincipal, sessionScopeKey, sessionScopeOf } from './core/auth/principal-binding.ts'
 import type { PrincipalBinding } from './core/auth/principal-binding.ts'
@@ -243,6 +245,18 @@ export function roundSessionBrokerHandle(sessionKey: string): string {
   if (ephemeral !== null) return ephemeralJarBrokerHandle(sessionKey, ephemeral)
   // A frozen readback jar key already is a broker handle (`roundReadbackJarSessionKey`).
   return sessionScopeOf(sessionKey)?.kind === 'frozen_jar' ? sessionKey : roundJarSessionHandle(sessionKey)
+}
+
+/** The broker's `roundId` of a hop's host-stamped round: the handle its round end releases (`null`: no round sent it). */
+export function brokerRoundIdOf(round: RuntimeHopRound): string | null {
+  switch (round.kind) {
+    case 'round':
+      return roundSessionBrokerHandle(round.session)
+    case 'no_round':
+      return null
+    default:
+      return assertNever(round, 'RuntimeHopRound')
+  }
 }
 
 /**

@@ -32,7 +32,7 @@ import { storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
 import { setCookieLines } from '../../core/http/html-wire-codec.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import type {
-  RuntimeHttpRequest,
+  RoundlessHttpRequest,
   RuntimeHttpResponse,
   RuntimeRoundCaller,
 } from '../../core/ports/kovo-scan-runtime.ts'
@@ -174,7 +174,7 @@ export interface AuthHandshakePort {
   /** Operator-declared personas (host sign-ins excluded): the tenancy premise of external attribution. */
   readonly declaredPersonas: () => readonly { readonly tenant: string | null }[]
   /** Raw host send of `req` verbatim under `jarKey` (the flow owns its cookies; never agent-visible). */
-  readonly send: (jarKey: string, req: RuntimeHttpRequest) => Promise<RuntimeHttpResponse>
+  readonly send: (jarKey: string, req: RoundlessHttpRequest) => Promise<RuntimeHttpResponse>
   /**
    * Replay one upstream login of a vault persona into `jarKey`. A login that settles after `signal` aborted releases the
    * session it minted itself and rejects: the handshake never mints (and its caller never registers) that generation.
@@ -384,13 +384,13 @@ async function runPersonaLogin(
 type Substitution =
   | {
       readonly kind: 'substituted'
-      readonly request: RuntimeHttpRequest
+      readonly request: RoundlessHttpRequest
       readonly used: readonly NamedSecret[]
     }
   | { readonly kind: 'refused'; readonly reason: 'secret_in_url' | SecretRefusal }
 
 /** Replace registered placeholders in header / body carriers only; a URL placeholder or foreign origin fails closed. */
-function substituteSecrets(session: AuthHandshakeSession, req: RuntimeHttpRequest): Substitution {
+function substituteSecrets(session: AuthHandshakeSession, req: RoundlessHttpRequest): Substitution {
   const origin = new URL(req.url).origin
   const used: NamedSecret[] = []
   if (holdsSecretPlaceholder(session, req.url)) return { kind: 'refused', reason: 'secret_in_url' }
@@ -616,11 +616,11 @@ async function runExternalFlow(
  * cookies are never set here: the broker's session jar of the flow's jar key carries them (one cookie custody).
  */
 function withTargetHeaders(
-  req: RuntimeHttpRequest,
+  req: RoundlessHttpRequest,
   origin: string,
   targetOrigin: string,
   jar: FlowJar,
-): RuntimeHttpRequest {
+): RoundlessHttpRequest {
   if (origin !== targetOrigin || jar.targetHeaders.size === 0) return req
   const headers: Record<string, string> = Object.assign(Object.create(null), req.headers)
   for (const [name, value] of jar.targetHeaders) headers[name] = value

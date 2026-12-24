@@ -10,11 +10,20 @@
  * before it opens a socket can still observe the routing's internals. A plaintext socket is judged by the proxy whatever
  * the page does.
  *
- * Install it after the routing itself: it wraps what it finds.
+ * Install it after the routing itself: it wraps what it finds. A document runs it once, ahead of any script that could
+ * reach its window (an opener's included), so an entry point that is missing or already locked is no routing of ours: that
+ * document gets no `WebSocket` at all, never the native one.
  */
 export const ROUTED_SOCKET_SEAL_SCRIPT = `(() => {
   const ENTRY = '__pwWebSocketDispatch';
-  if (!Object.getOwnPropertyDescriptor(globalThis, ENTRY)?.configurable) return;
+  const routing = Object.getOwnPropertyDescriptor(globalThis, ENTRY);
+  if (!routing?.configurable || typeof routing.value !== 'function') {
+    const deny = function WebSocket() {
+      throw new DOMException('WebSocket is disabled: this document has no host routing.', 'SecurityError');
+    };
+    Object.defineProperty(globalThis, 'WebSocket', { value: deny, writable: false, configurable: false });
+    return;
+  }
   Object.defineProperty(globalThis, ENTRY, { writable: false, configurable: false });
   const { apply } = Reflect;
   const { dispatchEvent } = EventTarget.prototype;

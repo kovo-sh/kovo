@@ -151,6 +151,7 @@ function recordXls(log: HostFactLog, exchangeId: string, body: string): void {
 test('a complete 5,120-octet non-UTF-8 download records exactly its declared octets and reads whole', async () => {
   const log = new HostFactLog()
   const res = await createV9BrokerTransport(egressCtx(log))({
+    round: { kind: 'no_round', reason: 'test' },
     hopCustody: 'isolated_prove',
     origin,
     method: 'GET',

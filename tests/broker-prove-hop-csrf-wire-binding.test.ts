@@ -64,7 +64,12 @@ async function brokered(t: TestContext) {
     await sendBrokerProveHop({
       factLog,
       exchangeIdOf: () => exchangeId,
-      scriptRequest: { method: 'POST', url: `${origin}${PATH}`, headers: {} },
+      scriptRequest: {
+        method: 'POST',
+        url: `${origin}${PATH}`,
+        headers: {},
+        round: { kind: 'no_round', reason: 'test' },
+      },
       brokerRequest,
       execute: async () => res,
       grant,

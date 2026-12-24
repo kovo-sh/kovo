@@ -130,6 +130,7 @@ function exploreHops(
       method: 'GET',
       url: `${ORIGIN}/api/items?i=${i}`,
       session: `explore:${tag}-${i}`,
+      round: { kind: 'round', session: `explore:${tag}-${i}` },
       ...(caller ? { caller } : {}),
     }
     return h.rounds.send(
@@ -167,7 +168,11 @@ describe('C93 M1 per-worker assignment identity', () => {
       withWorkerIdentity(rt, 'w-2', LIVE, LIVE, NO_REFUSED_WRITES),
     ]
     await Promise.all([
-      a.broker.send('anonymous', { method: 'GET', url: `${ORIGIN}/` }),
+      a.broker.send('anonymous', {
+        method: 'GET',
+        url: `${ORIGIN}/`,
+        round: { kind: 'no_round', reason: 'test' },
+      }),
       b.kernel.runProofScript({ oracle: 'x', script: '', caller: worker('forged') }),
       a.kernel.runExploreScript({ autoMatrix: UNGATED_AUTO_MATRIX, script: '' }),
     ])
@@ -298,7 +303,12 @@ describe('C93 M1 per-worker assignment identity', () => {
         const post = { method: 'POST', url: `${ORIGIN}/api/items`, body: '{}', session: `r1:${w}` }
         await h.rounds.send(
           'anonymous',
-          { ...post, leaseToken, hopCustody: 'isolated_prove' },
+          {
+            ...post,
+            leaseToken,
+            hopCustody: 'isolated_prove',
+            round: { kind: 'no_round', reason: 'test' },
+          },
           signal,
         )
         assert.equal(
@@ -314,7 +324,13 @@ describe('C93 M1 per-worker assignment identity', () => {
       await assert.rejects(
         h.rounds.send(
           'anonymous',
-          { method: 'GET', url: `${ORIGIN}/x`, leaseToken: 'forged', hopCustody: 'isolated_prove' },
+          {
+            method: 'GET',
+            url: `${ORIGIN}/x`,
+            leaseToken: 'forged',
+            hopCustody: 'isolated_prove',
+            round: { kind: 'no_round', reason: 'test' },
+          },
           signal,
         ),
       )

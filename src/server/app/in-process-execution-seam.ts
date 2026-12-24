@@ -629,6 +629,7 @@ export async function createInProcessExecutionSeam(
     const forkUniverse = cellForkUniverse(opts, fsSentinel)
     const { primaryOrigin, approvedOrigins, personas } = session
     sealRunEgress(services.broker, run.id, {
+      authority: 'run_session',
       approvedOrigins: [primaryOrigin, ...approvedOrigins],
       ...{ personas, forkUniverse: () => forkUniverse },
     })

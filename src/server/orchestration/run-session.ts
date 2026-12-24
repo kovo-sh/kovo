@@ -335,6 +335,7 @@ export function openRunSession(
   const forkSource = runForkSourceOf(graph.config.forkSource, labRunner ?? null)
   const forkUniverse = runForkUniverseBinding(forkSource, run.id, forkScope)
   sealRunEgress(graph.broker, run.id, {
+    authority: 'run_session',
     approvedOrigins: [primaryOrigin, ...approvedOrigins],
     ...{ personas, forkUniverse: () => forkUniverse },
   })
