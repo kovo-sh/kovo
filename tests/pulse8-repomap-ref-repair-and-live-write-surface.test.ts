@@ -125,8 +125,8 @@ describe('idleSurface names the unprobed write routes, live-2xx siblings first',
     ])
     assert.equal(
       surface.unprobedRouteCount,
-      6,
-      'GET /api/records/{recordId}/history stays in the spill',
+      7,
+      'GET /api/records/{recordId}/history and the 404-only GET /api/zeta stay in the spill',
     )
     assert.equal('unprobedRoutes' in surface, false)
     assert.match(root.hostFacts(), / unprobed_write_routes=5(?: |$)/)
