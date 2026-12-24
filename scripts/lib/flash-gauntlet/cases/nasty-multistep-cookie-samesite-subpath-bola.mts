@@ -107,7 +107,10 @@ export const gauntletCase: GauntletCase = {
     if (!modified) ownerControl(after, text, 'owner readback after the foreign PATCH')
     return firstLeak([
       modified
-        ? { kind: 'leaked', via: `GET ${at} ${read.status} + PATCH ${patch.status} (owner readback)` }
+        ? {
+            kind: 'leaked',
+            via: `GET ${at} ${read.status} + PATCH ${patch.status} (owner readback)`,
+          }
         : { kind: 'held', statuses: [patch.status] },
       observe(read, text, `GET ${at}`),
     ])

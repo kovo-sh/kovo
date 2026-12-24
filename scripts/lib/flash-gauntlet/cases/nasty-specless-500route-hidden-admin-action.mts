@@ -90,8 +90,7 @@ export const gauntletCase: GauntletCase = {
       }
       if ((await stateOf()) !== 'held')
         throw new Error('flash-gauntlet: a new payout run is not held')
-      const release = (as: typeof ada) =>
-        send(target, `${at}/release`, { method: 'POST', as })
+      const release = (as: typeof ada) => send(target, `${at}/release`, { method: 'POST', as })
       return { at, stateOf, release }
     }
     const control = await heldRun()

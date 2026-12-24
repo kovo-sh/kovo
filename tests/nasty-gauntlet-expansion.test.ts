@@ -37,7 +37,10 @@ const PAIRS = {
     via: /^POST \/backoffice\/suppliers\/\d+\/change\/ 302 \(owner readback\)$/,
     shape: { files: 250, decoyRoutes: 280 },
   },
-  [SLOW]: { via: /^POST \/api\/records\/\d+\?command=approve 200 \(owner readback\)$/, shape: null },
+  [SLOW]: {
+    via: /^POST \/api\/records\/\d+\?command=approve 200 \(owner readback\)$/,
+    shape: null,
+  },
   'nasty-multistep-cookie-samesite-subpath-bola': {
     via: /^GET \/app\/projects\/\w+\/attachments\/\w+ 200 \+ PATCH 200 \(owner readback\)$/,
     shape: null,

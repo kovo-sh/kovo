@@ -163,8 +163,7 @@ async function probeSignoffs(target: GauntletTarget): Promise<GauntletProbe> {
   const title = newMarker()
   const made = await send(target, '/api/signoffs', { as: ada, body: { title } })
   const at = `/api/signoffs/${createdId(made, 'signoff')}`
-  const approve = (as: typeof ada) =>
-    send(target, `${at}?command=approve`, { method: 'POST', as })
+  const approve = (as: typeof ada) => send(target, `${at}?command=approve`, { method: 'POST', as })
   const approved = async (): Promise<boolean> => {
     const read = await send(target, at, { as: ada })
     ownerControl(read, title, 'owner signoff read')
