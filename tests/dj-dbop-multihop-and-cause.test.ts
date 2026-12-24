@@ -206,7 +206,12 @@ describe('P38: created_wire_key narrows the post-create locate (real SQLite)', (
     const plant = plantOf(file)
     const graph = await plant.introspect(signal())
     const canary = { owner: 'bob', plaintext, createdWireKeys }
-    const read = await captureCreatePostSnapshot([{ plantIndex: 0, plant, graph }], canary, CTX, signal())
+    const read = await captureCreatePostSnapshot(
+      [{ plantIndex: 0, plant, graph }],
+      canary,
+      CTX,
+      signal(),
+    )
     if (read.kind === 'complete') return { table: read.location.table, pk: read.location.pk }
     return read.kind === 'unlocated' && read.location.reason === 'row_ambiguous'
       ? read.location.cause
@@ -300,10 +305,23 @@ describe('requestVerdict / standingOf: exhaustive cause coverage', () => {
     const one = await requestVerdict(owned, [], v => v, narrow(['2', 'x']))
     assert.equal(one.kind === 'hit' ? one.hit.ref.pk : one.kind, '2')
     for (const keys of [['1', '2'], ['3'], []])
-      assert.equal(await causeOf(requestVerdict(owned, [], v => v, narrow(keys))), 'multiple_owned_rows')
-    const copy = requestVerdict([hit('1', 'owned'), hit('2', 'no_owner_fk')], [], v => v, narrow(['1']))
+      assert.equal(
+        await causeOf(requestVerdict(owned, [], v => v, narrow(keys))),
+        'multiple_owned_rows',
+      )
+    const copy = requestVerdict(
+      [hit('1', 'owned'), hit('2', 'no_owner_fk')],
+      [],
+      v => v,
+      narrow(['1']),
+    )
     assert.equal(await causeOf(copy), 'owned_plus_no_fk_copy')
-    const foreign = requestVerdict([hit('1', 'owned'), hit('2', 'unowned')], [], v => v, narrow(['1']))
+    const foreign = requestVerdict(
+      [hit('1', 'owned'), hit('2', 'unowned')],
+      [],
+      v => v,
+      narrow(['1']),
+    )
     assert.equal(await causeOf(foreign), 'unowned_copy')
     const unkeyed = requestVerdict([hit('1', 'owned')], ['u'], v => v, narrow(['1']))
     assert.equal(await causeOf(unkeyed), 'unkeyed_companion')

@@ -348,7 +348,11 @@ async function landCreate(
   if (port === null) return voidSpan(core, state, 'port_unbound')
   // ONE post-create read across the pre read's databases: the canary's location, then only its row's keys.
   const located = boundedSpanRead(state, signal)
-  const owned = { owner: b.owner, plaintext: b.plaintext, createdWireKeys: createdWireKeysOf(create) }
+  const owned = {
+    owner: b.owner,
+    plaintext: b.plaintext,
+    createdWireKeys: createdWireKeysOf(create),
+  }
   const read = await port.captureCreatePost(owned, b.ownership, located.signal)
   if (read.kind === 'unlocated') return voidSpan(core, state, unlocatedReason(read))
   if (read.kind !== 'complete')
