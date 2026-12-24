@@ -21,8 +21,20 @@ const base = {
   status: 200,
   responseBody: '{"id":7,"balance":10}',
 }
-const probe: KisFact = { ...base, seq: 1, exchangeId: 'probe', actorPersona: 'member-a', actorTenant: 'tenant-a' }
-const anon: KisFact = { ...base, seq: 2, exchangeId: 'anon', actorPersona: 'anonymous', actorTenant: null }
+const probe: KisFact = {
+  ...base,
+  seq: 1,
+  exchangeId: 'probe',
+  actorPersona: 'member-a',
+  actorTenant: 'tenant-a',
+}
+const anon: KisFact = {
+  ...base,
+  seq: 2,
+  exchangeId: 'anon',
+  actorPersona: 'anonymous',
+  actorTenant: null,
+}
 
 /** The oracle name `prove-host-gap.ts` seals a gap under for a call to `called`. */
 const sealedNameOf = (called: string): string => resolveOracleRoute(called)?.spec.sealedAs ?? called
