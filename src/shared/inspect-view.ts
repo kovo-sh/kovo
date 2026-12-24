@@ -53,3 +53,22 @@ export function targetMatchesExchange(
   const x = splitQuery(exchange.pathAndQuery)
   return (t.query === null || t.query === x.query) && routeTemplateCovers(t.path, x.path)
 }
+
+/** File name of an overlay source anchor (`src/notes.ts:42`, `src/notes.ts#L42` -> `notes.ts`), `''` when it has none. */
+export const sourceAnchorBasename = (anchor: string): string =>
+  anchor.split('#', 1)[0]!.split(':', 1)[0]!.split('/').at(-1)!.trim()
+
+const isFileNameChar = (c: string | undefined): boolean =>
+  c !== undefined && (c === '_' || c === '-' || c === '$' || /[\p{L}\p{N}]/u.test(c))
+
+/** Whether `text` names `file` as a whole file name (`notes.ts`, never inside `footnotes.ts` or `notes.tsx`). */
+export function textNamesFile(text: string, file: string): boolean {
+  if (file === '') return false
+  for (let at = text.indexOf(file); at >= 0; at = text.indexOf(file, at + 1)) {
+    const [before, after] = [text[at - 1], text[at + file.length]]
+    const extended =
+      isFileNameChar(after) || (after === '.' && isFileNameChar(text[at + file.length + 1]))
+    if (!isFileNameChar(before) && before !== '.' && !extended) return true
+  }
+  return false
+}

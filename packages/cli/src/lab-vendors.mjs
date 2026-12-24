@@ -7,7 +7,7 @@
 // A faked vendor whose app verifies webhooks also names the variable the app reads the signing secret from
 // (`"webhookSecretEnv": "STRIPE_WEBHOOK_SECRET"`): Kovo mints that secret into `.kovo/.env` once, never printing it,
 // and the fake signs its webhooks with the same value (seed `webhooks[].secret_env`). Access keys a fake checks requests
-// against (`fakeKeys`, S3) are minted there the same way.
+// against (`fakeKeys`: S3, Resend) are minted there the same way.
 //
 // The agent fills `uses` from the app code. Feature ids and whether each works through the fake are data in the layer's
 // service files (`assets/emulate-compat/services/<vendor>.mjs` `vendor`), never a list here. At every boot

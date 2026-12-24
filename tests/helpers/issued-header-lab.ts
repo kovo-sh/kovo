@@ -9,7 +9,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import type { PersonaLoginConfig } from '../../src/domain.ts'
-import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../../src/server/boundary/auth/persona-auth-probe.ts'
 import type { AfterSignIn } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import {
@@ -22,7 +21,7 @@ import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import { GlobalKillSwitch } from '../../src/server/kill-switch.ts'
 import { Store } from '../../src/server/store.ts'
 import { listenDisposable } from './disposable.ts'
-import { scriptedSignInBrowser, type PageScript } from './scripted-sign-in-browser.ts'
+import { ScriptedSignInManager, type PageScript } from './scripted-sign-in-browser.ts'
 import { withEnv } from './with-env.ts'
 
 export const ADA = 'ada@app-a.test'
@@ -106,8 +105,8 @@ export async function issuedHeaderLab(t: TestContext, app: IssuedHeaderApp) {
     ...(app.oneTimeCode ? { oneTimeCode: true } : {}),
   }
   const killSwitch = new GlobalKillSwitch()
-  const manager = new PersonaAuthManager({
-    ...{ launchBrowser: scriptedSignInBrowser(origin, page), timeoutMs: 2_000, killSwitch },
+  const manager = new ScriptedSignInManager(origin, page, {
+    ...{ timeoutMs: 2_000, killSwitch },
     resolveHost: async () => ['127.0.0.1'],
   })
   const broker = new RequestBroker({ rejectUnauthorized: false })

@@ -22,7 +22,6 @@ import {
   anyOrg,
   callerOf,
   issue,
-  nameOf,
   ORG,
   OWNERS,
   PEER_ORG,
@@ -43,8 +42,14 @@ const ORG_PAGES: Record<string, (org: string, owner: string) => unknown> = {
 
 test('G1-FP1/FP2 a selector is a companion of the session token on every shape of a tenant page', async t => {
   for (const [name, describe] of Object.entries(ORG_PAGES)) {
+    const peerTokens = new Set<string>()
     const lab = await issuedHeaderLab(t, {
-      ...{ issue, answer: anyOrg(describe), pages: ['/api/workspace'] },
+      issue: (n, email) => {
+        const issued = issue(n, email)
+        if (email === BEA) peerTokens.add(issued['x-session']!)
+        return issued
+      },
+      ...{ answer: anyOrg(describe), pages: ['/api/workspace'] },
     })
     await lab.signIn('bea')
     const peerFile = lab.sessionFile('bea')
@@ -54,9 +59,11 @@ test('G1-FP1/FP2 a selector is a companion of the session token on every shape o
     assert.deepEqual(personaVaultHeaderNames(lab.persona(), lab.origin), ['x-session'])
     assert.ok(lab.needles().includes(ORG), 'a static key would look the same: it is redacted')
     assert.equal(lab.sessionFile('bea'), peerFile, 'another persona is never written')
-    const peerToken = new RegExp(nameOf(BEA))
-    const own = lab.requests.slice(lab.requests.findIndex(r => r.headers['x-session'] === token(1)))
-    assert.ok(!own.some(r => peerToken.test(String(r.headers['x-session']))), 'nor replayed')
+    // Exact issued values, not a name match: a same-shape forgery of ada's token may spell `bea` by chance.
+    const ownStart = lab.requests.findIndex(r => r.headers['x-session'] === token(1))
+    assert.ok(peerTokens.size > 0 && ownStart >= 0, name)
+    const own = lab.requests.slice(ownStart)
+    assert.ok(!own.some(r => peerTokens.has(String(r.headers['x-session']))), 'nor replayed')
   }
 })
 

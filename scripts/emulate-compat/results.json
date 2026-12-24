@@ -916,6 +916,13 @@
     },
     {
       "service": "resend",
+      "call": "batch.send",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "resend",
       "call": "emails.get",
       "result": {
         "kind": "works"
@@ -942,7 +949,7 @@
       "call": "emails.list pagination (limit + after)",
       "result": {
         "kind": "differs",
-        "detail": "limit=1 returned 2",
+        "detail": "limit=1 returned 4",
         "fixable": "yes"
       }
     },
@@ -1136,7 +1143,7 @@
       "call": "expand[] on retrieve (prices.retrieve expand product)",
       "result": {
         "kind": "differs",
-        "detail": "expand: ['product'] ignored: product is \"prod_hqsGyu1YyfEBYBaR\" (the SDK sends expand[0]=product)",
+        "detail": "expand: ['product'] ignored: product is \"prod_wTo42kYAcBcIwGUU\" (the SDK sends expand[0]=product)",
         "fixable": "yes"
       }
     },
@@ -1145,7 +1152,7 @@
       "call": "expand[] on create (POST body expand)",
       "result": {
         "kind": "differs",
-        "detail": "expand in the POST body ignored: customer is \"cus_hoNoQcWWCsWSjcs9\"",
+        "detail": "expand in the POST body ignored: customer is \"cus_UjEtzpH5Z_0kazkW\"",
         "fixable": "yes"
       }
     },
@@ -1154,7 +1161,7 @@
       "call": "expand data.* on list",
       "result": {
         "kind": "differs",
-        "detail": "expand: ['data.product'] ignored on list: product is \"prod_hqsGyu1YyfEBYBaR\"",
+        "detail": "expand: ['data.product'] ignored on list: product is \"prod_wTo42kYAcBcIwGUU\"",
         "fixable": "yes"
       }
     },
@@ -1571,7 +1578,7 @@
       "call": "ids: <prefix>_ + alphanumerics (customers, products, prices, checkout sessions)",
       "result": {
         "kind": "differs",
-        "detail": "2 of 12 ids are not <prefix>_ + alphanumerics: cus_Qz7MB_clLysLyUay",
+        "detail": "4 of 12 ids are not <prefix>_ + alphanumerics: cus_wZxx3_UFpNfA-qkD",
         "fixable": "yes"
       }
     },

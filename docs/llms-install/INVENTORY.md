@@ -154,7 +154,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-01 [ref:external-services] Never call a real service when a fake can answer. «Never let the lab call a real third-party service when a fake can answer.»
 - EX-02 [ref:external-services] Kovo's own OIDC and mail fakes; one fake per service. «issuer `http://mock-idp:8080`» «SMTP `mock-smtp:2525`» «no TLS and no login» «one fake per service»
 - EX-03 [ref:external-services] The fakes run in every lab, from before the app starts. «inside every lab» «They are up before the app starts and stay up with the lab»
-- EX-04 [ref:external-services] Emulate covers only five vendors; config only, never patch code. «`github` (REST API and OAuth apps), `stripe`, `slack`, `clerk` and `aws`» «never patch app code»
+- EX-04 [ref:external-services] Emulate covers only six vendors; config only, never patch code. «`github` (REST API and OAuth apps), `stripe`, `slack`, `clerk`, `aws`» «and `resend` (sending email» «never patch app code»
 - EX-05 [ref:external-services] A stand-in container for other local services. «**Anything else local: a stand-in container**»
 - EX-06 [ref:external-services] Last resort: the real service in test mode. «**Last resort: the real service in test mode.**»
 - EX-07 [ref:external-services] Point the build at the fakes too (build args). «Point the build at the fakes too.» «`NEXT_PUBLIC_*`»
@@ -197,6 +197,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-44 [ref:external-services] S3 object storage uses the `aws` fake: seeded buckets, one minted key, endpoint setting or real hosts. «Object storage is not one of them: use the `aws` fake.» «KOVO_S3_ACCESS_KEY_ID: ${KOVO_S3_ACCESS_KEY_ID}»
 - EX-45 [ref:external-services] Read the email the lab's app sent. «run `kovo lab mail --json`» «`--latest` for only the newest message with its text»
 - EX-46 [ref:external-services] Services get no proxy; the fakes' credential checks are in the boot data. «Services get no proxy settings» «`data.credentialChecks`»
+- EX-47 [ref:external-services] Mail through Resend uses the `resend` fake: one minted key, no other setting, read with `kovo lab mail`. «RESEND_API_KEY: ${KOVO_RESEND_API_KEY}» «Each email it accepts goes to the lab's mail catcher»
 
 ## Supabase (reference)
 

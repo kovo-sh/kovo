@@ -10,8 +10,8 @@
  *   - `replyFormat: 'json_object'` grades the last fenced JSON object, never a source snippet quoted before it;
  *   - a finished `json_object` reply whose complete fenced JSON closes `reasoning` is recovered; every other reply without
  *     a visible answer fails closed;
- *   - the real CLI over a 127.0.0.1 provider sends the spec's reasoning cap, names the channel of a reply without a
- *     visible answer, and grades a Tier 3 defect its own facts refuse as `self_contradiction_rejected`.
+ *   - the CLI's own `main()` over a 127.0.0.1 provider (real HTTP) sends the spec's reasoning cap, names the channel of
+ *     a reply without a visible answer, and grades a Tier 3 defect its own facts refuse as `self_contradiction_rejected`.
  */
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -22,6 +22,7 @@ import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
+  main,
   modelFacingChanges,
   modelFacingClosure,
   type TrialRecord,
@@ -33,7 +34,6 @@ import {
   proveHeredocsOf,
   type ReplyChannels,
 } from '../scripts/lib/flash-dx-eval-graders.mts'
-import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -251,7 +251,10 @@ interface ChatRequest {
   readonly messages: readonly { readonly role: string; readonly content: string }[]
 }
 
-/** The real CLI process over a loopback `/chat/completions` provider that answers `choice(user prompt)`. */
+/**
+ * The CLI's own `main()` over real HTTP to a loopback `/chat/completions` provider that answers `choice(user prompt)`.
+ * The `import.meta.main` process wrapper is covered by `flash-dx-eval-{full-oracle,top-recall-patterns}.test.ts`.
+ */
 async function runCli(
   t: TestContext,
   spec: string | object,
@@ -296,11 +299,10 @@ async function runCli(
   else writeFileSync(specPath, JSON.stringify(spec))
   const dump = join(root, 'dump')
   const { port } = server.address() as AddressInfo
-  const res = await spawnAsync(
-    t,
-    process.execPath,
+  let stdout = ''
+  let stderr = ''
+  const status = await main(
     [
-      join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts'),
       ...['--spec', specPath, '--trials', '1', '--dump-dir', dump],
       ...['--base-url', `http://127.0.0.1:${port}/v1`],
       ...extra,
@@ -308,7 +310,9 @@ async function runCli(
     {
       cwd: REPO_ROOT,
       env: { ...process.env, KOVO_DATA_DIR: join(root, 'data') },
-      signal: t.signal,
+      stdout: s => void (stdout += `${s}\n`),
+      stderr: s => void (stderr += `${s}\n`),
+      transport: { kind: 'credential' },
     },
   )
   const records = (): TrialRecord[] =>
@@ -316,10 +320,10 @@ async function runCli(
       .trim()
       .split('\n')
       .map(l => JSON.parse(l) as TrialRecord)
-  return { res, seen, records }
+  return { res: { status, stdout, stderr }, seen, records }
 }
 
-describe('flash-dx-eval reasoning headroom and channel telemetry (real CLI over a loopback provider)', () => {
+describe('flash-dx-eval reasoning headroom and channel telemetry (CLI main() over a loopback provider)', () => {
   const CHOICES: Readonly<Record<string, object>> = {
     reasoned: {
       message: { content: null, reasoning: 'the verdict is guarded' },

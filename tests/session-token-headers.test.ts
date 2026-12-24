@@ -43,7 +43,11 @@ import { CREDENTIAL_PROVENANCE_BUDGET } from '../src/server/core/budgets/run-saf
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { issuedHeaderLab, type IssuedHeaderApp } from './helpers/issued-header-lab.ts'
-import { scriptedSignInBrowser, type PageScript } from './helpers/scripted-sign-in-browser.ts'
+import {
+  ScriptedSignInManager,
+  scriptedSignInBrowser,
+  type PageScript,
+} from './helpers/scripted-sign-in-browser.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const EMAIL = 'ada@app-a.test'
@@ -141,21 +145,23 @@ function lab(
     ...{ originAllowlist: origins, authKind: 'login', secret, canaryMarkers: [] },
     loginConfig: { adapter: 'browser_session', email: EMAIL, ...verify },
   })
-  const options = (origin: string, script = TOKEN_PAGE) => ({
-    ...{ launchBrowser: scriptedSignInBrowser(origin, script), timeoutMs: 2_000 },
-    resolveHost: async () => ['127.0.0.1'],
+  const network = { timeoutMs: 2_000, resolveHost: async () => ['127.0.0.1'] }
+  const options = (origin: string) => ({
+    ...network,
+    launchBrowser: scriptedSignInBrowser(origin, TOKEN_PAGE),
   })
+  const manager = (origin: string) => new ScriptedSignInManager(origin, TOKEN_PAGE, network)
   const broker = new RequestBroker({ rejectUnauthorized: false })
-  return { storage, projectId, personaId, options, broker, input: { projectId, personaId } }
+  const input = { projectId, personaId }
+  return { storage, projectId, personaId, options, manager, broker, input }
 }
 
 test('an app that reads only its own token headers tests ok, and one pair of sign-ins serves every later test', async t => {
   const logged: string[] = []
   t.mock.method(console, 'info', (line: unknown) => void logged.push(String(line)))
   const app = await tokenHeaderApp(t, { retryAfterSec: null })
-  const { storage, broker, input, options, projectId, personaId } = lab(t, [app.origin])
-  const { origin } = app
-  const manager = new PersonaAuthManager(options(origin))
+  const { storage, broker, input, projectId, personaId, ...signIn } = lab(t, [app.origin])
+  const manager = signIn.manager(app.origin)
 
   const first = await testPersonaAuth(storage, broker, input, manager)
   assert.equal(first.outcome, 'ok', first.authHint)
@@ -183,12 +189,11 @@ test('an app that reads only its own token headers tests ok, and one pair of sig
 
 test('captured headers are attested persona custody, redacted, and never reach another origin or an anonymous request', async t => {
   const app = await tokenHeaderApp(t, { retryAfterSec: null })
-  const { storage, broker, input, options, projectId, personaId } = lab(t, [
+  const { storage, broker, input, manager, projectId, personaId } = lab(t, [
     app.origin,
     app.otherOrigin,
   ])
-  const { origin } = app
-  await testPersonaAuth(storage, broker, input, new PersonaAuthManager(options(origin)))
+  await testPersonaAuth(storage, broker, input, manager(app.origin))
   const personas = resolveRunPersonas(storage, projectId, [personaId])
   const grant = {
     ...{ origin: app.origin, tier: 2 as const, maxRpsPerOrigin: 50, allowLocalLab: true, personas },

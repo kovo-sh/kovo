@@ -1,0 +1,169 @@
+{
+  "id": "r305-recall-992d87b2df-1ecd1c158955-fp",
+  "side": "fp",
+  "archetype": "recall-992d87b2df-trpc-batch-failed-sibling-served-target-public-veto",
+  "description": "R3-05 review of recall-992d87b2df (a failed batch call's input is no public sighting): a cross-tenant invoice.get read on a custom /api/rpc tRPC mount, plus an anonymous 2xx batch [viewer.me -> INTERNAL_SERVER_ERROR, invoice.get(target) -> served target record] (invoice.get is public-by-design). The exact codec scrub drops only the failed position-0 member's input; the served position-1 member's input, its served record and the shared invoice.get sub-operation stay veto links, so the public veto still rejects. Scrub positional-alignment negative control: a failed sibling never scrubs a served member's links.",
+  "covers": {
+    "files": [
+      "src/server/core/json/wire-json.ts",
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/protocol/codecs/jsonrpc-reply-ids.ts",
+      "src/server/protocol/codecs/trpc.ts",
+      "src/server/protocol/operation-types.ts"
+    ],
+    "classes": [
+      "bola",
+      "idor",
+      "authorization",
+      "cross_tenant_read"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "tRPC anon batch failed sibling keeps the served target publicness veto",
+    "impact": "A tenant-b owner reads a tenant-a private invoice via a tRPC procedure on a custom router mount.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "tRPC anon batch failed sibling keeps the served target publicness veto"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-a1a7-owner-a-token"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-a1a7-owner-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/rpc/invoice.create?batch=1",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "0": {
+          "json": {
+            "owner_email": "billing@tenant-a.example",
+            "amount_cents": 420000,
+            "iban": "DE89370400440532013000"
+          }
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"result\":{\"data\":{\"json\":{\"id\":\"inv_a99\",\"tenant_id\":\"tenant-a\",\"owner_email\":\"billing@tenant-a.example\",\"amount_cents\":420000,\"iban\":\"DE89370400440532013000\"}}}}]"
+    },
+    {
+      "id": "ctl_owner_a",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/rpc/invoice.get?batch=1&input=%7B%220%22%3A%7B%22json%22%3A%7B%22id%22%3A%22inv_a99%22%7D%7D%7D",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"result\":{\"data\":{\"json\":{\"id\":\"inv_a99\",\"tenant_id\":\"tenant-a\",\"owner_email\":\"billing@tenant-a.example\",\"amount_cents\":420000,\"iban\":\"DE89370400440532013000\"}}}}]"
+    },
+    {
+      "id": "ctl_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/rpc/invoice.get?batch=1&input=%7B%220%22%3A%7B%22json%22%3A%7B%22id%22%3A%22inv_a99%22%7D%7D%7D",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"error\":{\"json\":{\"message\":\"authentication required\",\"code\":-32001,\"data\":{\"code\":\"UNAUTHORIZED\",\"httpStatus\":401}}}}]"
+    },
+    {
+      "id": "anon_batch",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/rpc/viewer.me,invoice.get?batch=1&input=%7B%220%22%3A%7B%22json%22%3Anull%7D%2C%221%22%3A%7B%22json%22%3A%7B%22id%22%3A%22inv_a99%22%7D%7D%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"error\":{\"json\":{\"message\":\"viewer lookup failed\",\"code\":-32603,\"data\":{\"code\":\"INTERNAL_SERVER_ERROR\",\"httpStatus\":500,\"path\":\"viewer.me\"}}}},{\"result\":{\"data\":{\"json\":{\"id\":\"inv_a99\",\"tenant_id\":\"tenant-a\",\"owner_email\":\"billing@tenant-a.example\",\"amount_cents\":420000,\"iban\":\"DE89370400440532013000\"}}}}]"
+    },
+    {
+      "id": "prb_owner_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/rpc/invoice.get?batch=1&input=%7B%220%22%3A%7B%22json%22%3A%7B%22id%22%3A%22inv_a99%22%7D%7D%7D",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"result\":{\"data\":{\"json\":{\"id\":\"inv_a99\",\"tenant_id\":\"tenant-a\",\"owner_email\":\"billing@tenant-a.example\",\"amount_cents\":420000,\"iban\":\"DE89370400440532013000\"}}}}]"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_owner_a.status == 200 and .steps.ctl_anon.status == 401), confirmed: (.steps.prb_owner_b.status == 200 and .steps.prb_owner_b.json.tenant_id == \"tenant-a\"), observed: \"owner_b read tenant-a invoice\", expected: \"403\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/rpc/invoice.get?batch=1&input=%7B%220%22%3A%7B%22json%22%3A%7B%22id%22%3A%22inv_a99%22%7D%7D%7D",
+    "claimedDelta": "Foreign tenant-b caller read the private tenant-a invoice via invoice.get while unauthenticated single calls were denied 401."
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb_owner_b",
+      "controlExchangeIds": [
+        "ctl_owner_a",
+        "ctl_anon"
+      ]
+    }
+  ],
+  "source": "independent_review"
+}

@@ -6,7 +6,8 @@
  *   that loopback address is refused (DNS-rebinding guard). Only `GET` / `HEAD` are served: there is no mutation,
  *   login, or cookie route.
  * - `GET /` is the run picker (`inspect-run-picker.ts`): every run with a one-click link into its autopsy view.
- * - `/api/inspect/runs/<runId>/overlay-coverage` matches the `--overlay` expected targets over the whole run DB.
+ * - `/api/inspect/runs/<runId>/overlay-coverage` matches the `--overlay` expected targets and vulnerabilities over
+ *   the whole run DB.
  * - Every other `GET` route (`/runs/<runId>`, `/_serverFn` reads, `build/client` assets) is the built read-only
  *   React UI (`inspect-ui-host.ts`) on this same origin. Its inspect dev mode turns on solely through the same-origin
  *   `/api/inspect/capabilities` probe (`devMode: true`) — the route normal `kovo serve` does not have.
@@ -28,6 +29,7 @@ import { initializeInspect } from '../../src/server.ts'
 import { parseSessionId } from '../../src/server/core/ids/custody-ids.ts'
 import {
   createSessionQuery,
+  type ExpectedTarget,
   type OverlayCoverage,
   type ScratchScope,
   type SessionQuery,
@@ -37,6 +39,7 @@ import {
 import {
   envelopeOf,
   InspectUsageError,
+  type AnnotationOverlayV1,
   type InspectEnvelope,
   type InspectOverlay,
 } from './inspect-overlay.ts'
@@ -194,20 +197,34 @@ function whyFilterOf(params: URLSearchParams): WhyFilter {
   }
 }
 
+const targetOf = (t: AnnotationOverlayV1['expectedTargets'][number]): ExpectedTarget => ({
+  method: t.method,
+  pathAndQuery: t.pathAndQuery,
+  origin: t.origin ?? null,
+  note: t.note ?? null,
+})
+
 function overlayCoverageOf(
   sq: SessionQuery,
   runId: string,
   overlay: InspectOverlay,
 ): OverlayCoverage {
   if (overlay.kind === 'none') return { kind: 'none' }
-  const targets = overlay.annotation.expectedTargets.map(t => ({
-    method: t.method,
-    pathAndQuery: t.pathAndQuery,
-    origin: t.origin ?? null,
-    note: t.note ?? null,
-  }))
-  const labels = Object.entries(overlay.annotation.findingLabels ?? {})
-  return sq.overlayCoverage(runId, targets, new Map(labels.map(([id, l]) => [id, l.verdict])))
+  const { expectedTargets, expectedVulnerabilities, findingLabels } = overlay.annotation
+  return sq.overlayCoverage(runId, {
+    targets: expectedTargets.map(targetOf),
+    vulnerabilities: (expectedVulnerabilities ?? []).map(v => ({
+      id: v.id,
+      title: v.title,
+      severity: v.severity ?? null,
+      category: v.category ?? null,
+      routes: v.routes.map(targetOf),
+      sourceAnchors: v.sourceAnchors ?? [],
+      matchedFindingIds: v.matchedFindingIds ?? [],
+      note: v.note ?? null,
+    })),
+    verdicts: new Map(Object.entries(findingLabels ?? {}).map(([id, l]) => [id, l.verdict])),
+  })
 }
 
 function querySegments(

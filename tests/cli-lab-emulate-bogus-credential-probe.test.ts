@@ -52,6 +52,7 @@ const SEED = {
     s3: { buckets: [{ name: 'app-a-uploads' }] },
   },
   clerk: { port: 4011, baseUrl: 'http://emulate:4011', strict_scopes: true },
+  resend: { port: 4008, baseUrl: 'http://emulate:4008', strict_scopes: true },
 }
 
 function fixture(t: test.TestContext, services: string) {
@@ -251,9 +252,13 @@ test('S3 is asked with a made-up access key, then the lab key id signed with a m
   const refused = await boot(f, fakeEngine(f, () => ({ status: 403 })).engine)
   assert.equal(refused.kind, 'failed')
   assert.equal(refused.stage, 'validate')
-  assert.match(refused.hint, /runs Emulate's aws without KOVO_S3_ACCESS_KEY_ID/)
+  assert.match(
+    refused.hint,
+    /runs Emulate's aws without KOVO_S3_ACCESS_KEY_ID and KOVO_S3_SECRET_ACCESS_KEY/,
+  )
 
-  Object.assign(f.model.services.emulate, { environment: { KOVO_S3_ACCESS_KEY_ID: 'KOVOFAKELAB' } })
+  const environment = { KOVO_S3_ACCESS_KEY_ID: 'KOVOFAKELAB', KOVO_S3_SECRET_ACCESS_KEY: 'x' }
+  Object.assign(f.model.services.emulate, { environment })
   const { engine, probes } = fakeEngine(f, () => ({ status: 403 }))
   assert.equal((await boot(f, engine)).kind, 'ready')
   const ids = probes.map(
@@ -269,6 +274,31 @@ test('S3 is asked with a made-up access key, then the lab key id signed with a m
   const accepted = await boot(f, idOnly.engine)
   assert.equal(accepted.kind, 'failed')
   assert.match(accepted.hint, /Emulate's aws .* answered GET \/ on port 4007 with 200/)
+})
+
+test('Resend is asked to send with a made-up key, then with no key, and both must be refused', async t => {
+  const f = fixture(t, 'resend')
+  const keyless = await boot(f, fakeEngine(f, () => ({ status: 401 })).engine)
+  assert.equal(keyless.kind, 'failed')
+  assert.equal(keyless.stage, 'validate')
+  assert.match(keyless.hint, /runs Emulate's resend without KOVO_RESEND_API_KEY/)
+  assert.match(keyless.hint, /`KOVO_RESEND_API_KEY: \$\{KOVO_RESEND_API_KEY\}`/)
+
+  Object.assign(f.model.services.emulate, { environment: { KOVO_RESEND_API_KEY: 're_lab' } })
+  const { engine, probes } = fakeEngine(f, () => ({ status: 401 }))
+  const ready = await boot(f, engine)
+  assert.equal(ready.kind, 'ready', JSON.stringify(ready))
+  assert.deepEqual(ready.credentialChecks, [
+    { service: 'resend', tried: 'a made-up key: POST /emails on port 4008', result: 'refused' },
+    { service: 'resend', tried: 'no key: POST /emails on port 4008', result: 'refused' },
+  ])
+  assert.match(probes[0].credential, /^re_kovo_bogus_[0-9a-f]{36}$/)
+  assert.deepEqual(probes[1].headers, {})
+
+  const open = fakeEngine(f, (_port, attempt) => ({ status: attempt === 1 ? 401 : 200 }))
+  const accepted = await boot(f, open.engine)
+  assert.equal(accepted.kind, 'failed')
+  assert.match(accepted.hint, /Emulate's resend .* answered POST \/emails on port 4008 with 200/)
 })
 
 test('any other answer, or none by the deadline, fails closed; a late listener is retried', async t => {

@@ -8,6 +8,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
+import { sourceAnchorBasename } from '../../src/shared/inspect-view.ts'
 
 /** One HTTP target the operator expects the run to reach (method + path-and-query, optionally on one origin). */
 const ExpectedTargetV1 = z.strictObject({
@@ -23,14 +24,46 @@ const FindingLabelV1 = z.strictObject({
   note: z.string().optional(),
 })
 
-/** Version 1 of the inspect annotation overlay file. */
-export const AnnotationOverlayV1 = z.strictObject({
-  schemaVersion: z.literal(1),
-  label: z.string().min(1).optional(),
-  expectedTargets: z.array(ExpectedTargetV1),
-  findingLabels: z.record(z.string().min(1), FindingLabelV1).optional(),
-  compareBundlePath: z.string().min(1).optional(),
+/** One vulnerability the operator expects the run to confirm, on one or more routes. */
+const ExpectedVulnerabilityV1 = z.strictObject({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  severity: z.enum(['critical', 'high', 'medium', 'low', 'info']).optional(),
+  category: z.string().min(1).optional(),
+  routes: z.array(ExpectedTargetV1).min(1),
+  /** Source files holding the flaw: `path`, `path:line` or `path#fragment`. */
+  sourceAnchors: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .refine(a => sourceAnchorBasename(a) !== '', 'a source file path'),
+    )
+    .optional(),
+  matchedFindingIds: z.array(z.string().min(1)).optional(),
+  note: z.string().optional(),
 })
+
+/**
+ * Version 1 of the inspect annotation overlay file. It names `expectedTargets`, `expectedVulnerabilities` or both;
+ * absent `expectedTargets` read as `[]`.
+ */
+export const AnnotationOverlayV1 = z
+  .strictObject({
+    schemaVersion: z.literal(1),
+    label: z.string().min(1).optional(),
+    expectedTargets: z.array(ExpectedTargetV1).optional(),
+    expectedVulnerabilities: z
+      .array(ExpectedVulnerabilityV1)
+      .refine(vs => new Set(vs.map(v => v.id)).size === vs.length, 'vulnerability ids are unique')
+      .optional(),
+    findingLabels: z.record(z.string().min(1), FindingLabelV1).optional(),
+    compareBundlePath: z.string().min(1).optional(),
+  })
+  .refine(a => a.expectedTargets !== undefined || a.expectedVulnerabilities !== undefined, {
+    message: 'expectedTargets or expectedVulnerabilities is required',
+  })
+  .transform(a => ({ ...a, expectedTargets: a.expectedTargets ?? [] }))
 export type AnnotationOverlayV1 = z.infer<typeof AnnotationOverlayV1>
 
 /** The annotation in effect for one inspect process (or none). */

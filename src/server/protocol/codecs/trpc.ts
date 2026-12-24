@@ -3,10 +3,13 @@
  * sub-operations, and error envelopes (`data.code` / numeric codes / `httpStatus`) -> semantic outcomes, so a
  * `200`/`207` batch carrying `UNAUTHORIZED` is never a success. Pure, sync, zero I/O, static regex literals only.
  */
+import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
+import { canonicalJsonValue } from '../../core/json/wire-json.ts'
 import type {
   ArgSlot,
   CodecRequestMatch,
   CodecResponseDecode,
+  FailedCallInputScrub,
   ProtocolRequestView,
   ProtocolResponseView,
   SemanticOutcome,
@@ -245,4 +248,82 @@ export function decodeTrpcResponse(
     hasSubstantiveData: decoded.some(d => d.substantive),
     ...(payload !== undefined ? { dataPayload: payload } : {}),
   }
+}
+
+/** Failed positions of an exactly positional batch reply (`{ result }` / `{ error }` items); `null`: any other shape. */
+function trpcFailedPositions(reply: unknown, procedures: number): Set<number> | null {
+  if (!Array.isArray(reply) || reply.length !== procedures) return null
+  const failed = new Set<number>()
+  for (const [i, item] of reply.entries()) {
+    if (!isRecord(item) || Object.keys(item).length !== 1) return null
+    if (isRecord(item.error)) failed.add(i)
+    else if (!isRecord(item.result)) return null
+  }
+  return failed
+}
+
+/** `k` spells a canonical batch index (`0`, `1`, ...: its own decimal reading, no sign / leading zero) below `n`. */
+const isBatchIndexBelow = (k: string, n: number): boolean => {
+  const i = Number(k)
+  return Number.isSafeInteger(i) && i >= 0 && i < n && String(i) === k
+}
+
+/** The canonical batch input with its failed members removed (`null`: not the canonical index-keyed batch input). */
+function inputWithoutFailed(text: string, failed: ReadonlySet<number>, n: number): string | null {
+  const input = canonicalJsonValue(text)?.value
+  if (!isRecord(input)) return null
+  const keys = Object.keys(input)
+  if (!keys.every(k => isBatchIndexBelow(k, n))) return null
+  return JSON.stringify(
+    Object.fromEntries(keys.filter(k => !failed.has(Number(k))).map(k => [k, input[k]])),
+  )
+}
+
+/**
+ * GET: rewrite the one `input` query member, only when the whole query is its canonical spelling (every member
+ * `encodeURIComponent(key)=encodeURIComponent(value)`, no repeated key, no malformed escape), so the rewrite keeps every
+ * other byte of the path, query and fragment; else `null`.
+ */
+function queryWithoutFailed(
+  pathAndQuery: string,
+  failed: ReadonlySet<number>,
+  n: number,
+): string | null {
+  const hash = pathAndQuery.indexOf('#'),
+    pq = hash < 0 ? pathAndQuery : pathAndQuery.slice(0, hash),
+    at = pq.indexOf('?')
+  const plane = at < 0 ? null : parseDecodedQueryPlane(pq.slice(at + 1))
+  if (plane?.kind !== 'unique') return null
+  const spell = (entries: readonly (readonly [string, string])[]): string =>
+    entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&')
+  const input = plane.entries.find(([k]) => k === 'input')?.[1]
+  if (input === undefined || spell(plane.entries) !== pq.slice(at + 1)) return null
+  const scrubbed = inputWithoutFailed(input, failed, n)
+  if (scrubbed === null) return null
+  const query = spell(plane.entries.map(([k, v]) => [k, k === 'input' ? scrubbed : v] as const))
+  return `${pq.slice(0, at + 1)}${query}${hash < 0 ? '' : pathAndQuery.slice(hash)}`
+}
+
+/**
+ * recall-992d87b2df (public-veto links only): the batch request with every failed member's input removed; a failed
+ * call served nothing, so its own input is no public sighting. `reply` is the caller's one lossless reply reading and
+ * `procedures` the decoded batch member count. `null` (keep the whole request) unless the reply pairs every procedure
+ * by position, >= 1 member failed, and the input (GET `input` query member, else the raw body) is a canonical JSON
+ * text ({@link canonicalJsonValue}) keyed by canonical batch indices below `procedures`.
+ */
+export function trpcRequestWithoutFailedInputs(
+  method: string,
+  pathAndQuery: string,
+  body: string | null,
+  reply: unknown,
+  procedures: number,
+): FailedCallInputScrub | null {
+  const failed = trpcFailedPositions(reply, procedures)
+  if (failed === null || failed.size === 0) return null
+  if (method === 'GET') {
+    const q = queryWithoutFailed(pathAndQuery, failed, procedures)
+    return q === null ? null : { kind: 'query', pathAndQuery: q }
+  }
+  const scrubbed = body === null ? null : inputWithoutFailed(body, failed, procedures)
+  return scrubbed === null ? null : { kind: 'body', requestBody: scrubbed }
 }

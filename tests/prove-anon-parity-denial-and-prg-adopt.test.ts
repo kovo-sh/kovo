@@ -22,6 +22,7 @@ import { adoptedOwnerBinding } from '../src/server/verify/coding-prove/support/o
 import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 import {
+  NO_ARM_IDENTITY,
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
   boundRoleWitnessTestPort,
@@ -101,6 +102,7 @@ async function settleRbac(
       memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
+      armIdentityOf: NO_ARM_IDENTITY,
       originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
     },
     exchanges,

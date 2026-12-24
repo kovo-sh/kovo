@@ -6,6 +6,7 @@
  * before returning; nothing is cached between calls.
  */
 import type { SessionId } from '../../shared/brands.ts'
+import { parseSessionId } from '../core/ids/custody-ids.ts'
 import {
   diffExchanges,
   joinsForExchange,
@@ -25,14 +26,14 @@ import { readSessionDb } from './session-db.ts'
 import type {
   ExchangeDiff,
   ExchangeJoin,
-  ExpectedTarget,
-  FindingVerdict,
   Lookup,
   OverlayCoverage,
+  OverlayExpectations,
   RunListing,
   RunSummary,
   ScratchScope,
   SessionRead,
+  SessionTurn,
   TimelineEvent,
   TimelineFilter,
   ToolCallJoin,
@@ -68,16 +69,21 @@ export interface SessionQuery {
    * `filter` selects BEFORE any counterfactual evaluation runs.
    */
   why(runId: string, filter: WhyFilter): WhyResult
-  /** Overlay targets matched over every exchange, lead and rejected snapshot of the run (no row window). */
-  overlayCoverage(
-    runId: string,
-    targets: readonly ExpectedTarget[],
-    verdicts: ReadonlyMap<string, FindingVerdict>,
-  ): OverlayCoverage
+  /**
+   * Overlay targets and expected vulnerabilities matched over every exchange, lead, rejected snapshot and finding of the
+   * run (no row window), plus every worker session turn when a vulnerability names source anchors.
+   */
+  overlayCoverage(runId: string, expected: OverlayExpectations): OverlayCoverage
 }
 
 export function createSessionQuery(dataDir: string): SessionQuery {
   const session = (sessionId: SessionId): SessionRead => readSessionDb(dataDir, sessionId)
+  /** Turns of a recorded session id; an id no session file can be named by, or an absent file, has none. */
+  const turnsOf = (rawSessionId: string): readonly SessionTurn[] => {
+    const sessionId = parseSessionId(rawSessionId)
+    const read = sessionId === null ? null : session(sessionId)
+    return read?.kind === 'read' ? read.turns : []
+  }
   return {
     runs: () => withRunDb(dataDir, readRuns),
     summary: runId => withRunDb(dataDir, db => readRunSummary(db, runId)),
@@ -107,7 +113,7 @@ export function createSessionQuery(dataDir: string): SessionQuery {
           : { kind: 'found', value: diffExchanges(ra.value, rb.value) }
       }),
     why: (runId, filter) => withRunDb(dataDir, db => whyForRun(db, runId, filter)),
-    overlayCoverage: (runId, targets, verdicts) =>
-      withRunDb(dataDir, db => readOverlayCoverage(db, runId, targets, verdicts)),
+    overlayCoverage: (runId, expected) =>
+      withRunDb(dataDir, db => readOverlayCoverage(db, runId, expected, turnsOf)),
   }
 }

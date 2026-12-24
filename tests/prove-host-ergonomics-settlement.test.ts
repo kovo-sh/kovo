@@ -30,6 +30,7 @@ import {
   tenancyAnchorFactsNote,
 } from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import {
+  NO_ARM_IDENTITY,
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
   attestedPersonas,
@@ -244,6 +245,7 @@ describe('RBAC: kovo.bind guard anchors never bind (retired static verifier)', (
         memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
         smallDomainK6: NO_SMALL_DOMAIN_K6,
         wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
+        armIdentityOf: NO_ARM_IDENTITY,
         originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
       },
       exchanges(),

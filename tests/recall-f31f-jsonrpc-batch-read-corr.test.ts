@@ -157,8 +157,12 @@ describe('recall-f31f77a32d (B): call-scoped public veto of a correlated JSON-RP
 
   test('an unpaired or refused probe, a missing target id or a disagreeing sealed reading still vetoes', () => {
     const anonReply = [err(1, FORBIDDEN), ok(2, NOTICE)]
-    // The probe's leaking call cannot be read off a reply that is not paired call by call.
-    keepsVeto(graphOf(READ_BATCH, anonReply, { probeReply: [ok(1, RECORD)] }), 'unpaired probe')
+    // The probe's leaking call cannot be read off a reply that is not paired call by call, so the call-scoped reading
+    // declines. recall-992d87b2df: the builder's veto links no longer read the refused call's own params (no sighting),
+    // and the probe's served record.get overlaps no anon-served member, so the anon batch vetoes nothing.
+    const unpaired = graphOf(READ_BATCH, anonReply, { probeReply: [ok(1, RECORD)] })
+    assert.equal(scopedOut(unpaired), false, 'unpaired probe')
+    assert.equal(vetoed(unpaired), false, 'unpaired probe: refused target call is no sighting')
     // Clean twin: the probe was refused the target too, so no probe call leaks and nothing is scoped out.
     const g = graphOf(READ_BATCH, anonReply, { probeReply: anonReply })
     keepsVeto(g, 'refused probe')

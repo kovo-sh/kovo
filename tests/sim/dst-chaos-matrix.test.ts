@@ -4,7 +4,7 @@
  *
  *   - TP-1b: concurrent fork checkouts of a slow lab. Where each request went is judged from outer and stored facts only:
  *     the lab's own delivery log, `broker_exchanges.resp_headers`, `run_events` and `kernel_input_snapshots`.
- *   - CT-5 is not vacuous: the vulnerable twin still confirms under the faults of `dst-chaos-ct5.test.ts`.
+ *   - CT-5 is not vacuous: the vulnerable twin still confirms under the faults of `dst-chaos-ct5*.test.ts`.
  *
  * TP-3 is in `dst-chaos-tp3.test.ts`.
  */

@@ -745,10 +745,13 @@ describe('no second start path', () => {
       'packages/cli/src/lab-egress.mjs',
       'packages/cli/src/lab-ext.mjs',
     ])
+    // Three only use the name: the Resend fake and the lab's Supabase Auth send mail to the catcher, and the
+    // compatibility probe, which runs no lab, takes that mail itself on its own private network.
     assert.deepEqual(naming(/'mock-smtp'/), [
+      'packages/cli/assets/emulate-compat/services/resend.mjs',
       'packages/cli/src/lab-ext.mjs',
-      // Not a second mail catcher: where the lab's Supabase Auth sends its mail.
       'packages/cli/src/lab-supabase.mjs',
+      'scripts/emulate-compat/run.mts',
       'src/server/runtime/lab/lab-ext-resolver.ts',
     ])
     assert.deepEqual(uses('labExtService', 'packages/cli/src/lab-ext.'), [

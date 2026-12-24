@@ -58,7 +58,7 @@ export async function cmdLabMail(ctx, flags, overrides = {}) {
         const older = dropped === 0 ? '' : ` The catcher dropped ${dropped} older message(s) to stay within its size limit.`
         if (messages.length === 0) {
           return emit('ok', `The lab's app has sent no message${whose} yet.${older} It must send through SMTP host mock-smtp, port 2525, `
-            + 'without TLS or login; if it did, check its log for a mail error.', { messages, dropped })
+            + "without TLS or login, or call Resend with Kovo's Resend fake on; if it did, check its log for a mail error.", { messages, dropped })
         }
         const head = `The lab's app sent ${messages.length} message(s)${whose}, newest first.${older}`
         return emit('ok', shown(head, messages.flatMap(messageLines)), { messages, dropped }, [

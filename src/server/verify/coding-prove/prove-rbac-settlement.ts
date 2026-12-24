@@ -16,6 +16,7 @@ import { GENERATED_ORACLE_PROJECTORS } from './oracles/generated-oracle-projecto
 import { liveInputOf, slotFactsOf } from './projector/live-slot-facts.ts'
 import { planned, type JudgePort, type SettlementPlan } from './projector/sealed-settlement.ts'
 import { isDenialWitness } from '../../core/auth/persona-rank.ts'
+import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type {
   ProofScriptGuardAnchor,
@@ -122,11 +123,19 @@ export interface ProveRbacSettlementDeps extends RbacArmBrokerDeps {
    * persona axes read it over the scrubbed header plane (slot-delta readback, `D_cal`, principal parity).
    */
   readonly wireAuthCustodyOf: (exchangeId: string) => WireAuthCustodyPlane
+  /** systemic-e448186a86: the run fact log's sealed broker arm identity of an exchange (`factLogArmIdentity`). */
+  readonly armIdentityOf: (exchangeId: string) => Readonly<HostArmIdentity>
   /**
    * Gap 2A W2 (M4c): the round's K6 `small_domain_transition` of a served write, armed for the causal kernel on its
    * outranked-peer `bound_denial` role-differential custody (`armRbacSmallDomainK6`).
    */
   readonly smallDomainK6: (claim: CausalDeltaClaim) => Promise<RbacSmallDomainK6>
+}
+
+/** One RBAC arm's sealed fact-log planes (`toKernel`): broker wire-auth custody and egress arm identity. */
+interface SealedRbacPlanes {
+  readonly wireAuthCustody: WireAuthCustodyPlane
+  readonly armIdentity: Readonly<HostArmIdentity>
 }
 
 /** One settled `intra_tenant_rbac` verdict (`retargetPeerTenancy` closes it into the outcome ADT). */
@@ -587,17 +596,19 @@ export async function settleProveIntraTenantRbac(
   const advisory = !premise && namedAnchor ? RETIRED_GUARD_ANCHOR : null
   if (advisory) deps.onCounter(`coding_prove.rbac.guard_anchor_fallthrough.${advisory.failedStage}`)
   else if (premise && namedAnchor) deps.onCounter('coding_prove.rbac.guard_anchor_superseded')
-  const toKernel = (ex: RecordedProveExchange): IntraTenantRbacExchange => ({
+  // Every live arm carries its sealed fact-log planes (wire-auth custody, egress arm identity), as its replay does.
+  const sealed = (id: string): SealedRbacPlanes => ({
+    wireAuthCustody: deps.wireAuthCustodyOf(id),
+    armIdentity: deps.armIdentityOf(id),
+  })
+  const toKernel = (ex: RecordedProveExchange): IntraTenantRbacExchange & SealedRbacPlanes => ({
     ...toRbacExchange(ex),
     ...(merged ? { seq: merged.seqOf.get(ex.exchangeId) ?? ex.seq } : {}),
     ...afterPreRound(deps.hostOrder(ex.exchangeId), merged?.roundShift ?? preRoundShift([])),
-    wireAuthCustody: deps.wireAuthCustodyOf(ex.exchangeId),
+    ...sealed(ex.exchangeId),
   })
-  // Injected ledger witnesses are fact-log hops too: the same custody plane, so no round pair mixes planes.
-  const injected = (merged?.injected ?? []).map(w => ({
-    ...w,
-    wireAuthCustody: deps.wireAuthCustodyOf(w.exchangeId),
-  }))
+  // Injected ledger witnesses are fact-log hops too: the same sealed planes, so no round pair mixes planes.
+  const injected = (merged?.injected ?? []).map(w => ({ ...w, ...sealed(w.exchangeId) }))
   // The JSON field / DOM leaf the host-recorded afterRead carries the minted marker in (never script-supplied).
   const readbackField =
     mutationMarker && afterRead

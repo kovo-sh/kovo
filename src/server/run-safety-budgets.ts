@@ -388,6 +388,29 @@ export const DECLARED_READBACK_REPLY_BUDGETS = Object.freeze({
  * to the round clock's remaining time and {@link OOB_CUSTODY_GRACE_MAX_MS}); no backoff schedule.
  */
 export const PROVE_SETTLE_POLL_INTERVAL_MS = 250
+// ---- P40-S4: one proof / explore round's wall clock (`verify/coding-prove/prove-host.ts`, `kovo-run --timeout-ms`) ----
+/** Default wall-clock bound (ms) of one proof / explore round; a host's configured default never goes below it. */
+export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
+/**
+ * Physical ceiling (ms) on one requested round (`kovo-run --timeout-ms`, a caller's `timeoutMs`): a slow HTML list /
+ * create round may ask for more than the default, never past this (the lab cold-boot discovery ceiling).
+ */
+export const MAX_PROVE_ROUND_TIMEOUT_MS = 300_000
+/** Which bound a requested round wall clock resolved to (`run_wall`: the run's remaining deadline was the tighter). */
+export type ProveRoundTimeoutBound = 'requested' | 'registered_max' | 'run_wall'
+/**
+ * One requested round wall clock: `floor(min(requestedMs, MAX_PROVE_ROUND_TIMEOUT_MS, remainingRunWallMs))`, at least
+ * 1 ms (`null` remaining = no bound deadline), plus the bound that won (the caller's truncation telemetry).
+ */
+export function resolveProveRoundTimeoutMs(
+  requestedMs: number,
+  remainingRunWallMs: number | null,
+): { readonly timeoutMs: number; readonly bound: ProveRoundTimeoutBound } {
+  const runMs = remainingRunWallMs ?? Infinity
+  const timeoutMs = Math.max(1, Math.floor(Math.min(requestedMs, MAX_PROVE_ROUND_TIMEOUT_MS, runMs)))
+  if (requestedMs <= Math.min(MAX_PROVE_ROUND_TIMEOUT_MS, runMs)) return { timeoutMs, bound: 'requested' }
+  return { timeoutMs, bound: runMs < MAX_PROVE_ROUND_TIMEOUT_MS ? 'run_wall' : 'registered_max' }
+}
 // ---- C65 W0-K2: kernel-owned `oob_custody` grace mirrors + plane-decode ceilings (pure kernel: no import edge) ----
 // `kernel/causal/adapters/oob-boundary-tier.ts` mirrors OOB_CUSTODY_GRACE_DEFAULT_MS above (pinned behaviorally by
 // `tests/kernel-plane-decode-polarity.test.ts`). `kernel/support/plane-decode.ts` owns the physical

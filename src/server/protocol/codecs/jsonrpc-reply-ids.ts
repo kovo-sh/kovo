@@ -5,8 +5,8 @@
  * ({@link readJsonRpcCalls}): the `(method, params)` calls a raw request carries and whether a raw batch reply serves or
  * refuses every one of them (the kernel's batch-item role premise reads it). Pure, synchronous, zero I/O.
  */
-import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import type { CodecResponseDecode } from '../operation-types.ts'
+import { canonicalJsonValue, parseWireJsonText } from '../../core/json/wire-json.ts'
+import type { CodecResponseDecode, FailedCallInputScrub } from '../operation-types.ts'
 import { classifyTypedDenialEnvelope } from '../typed-denial-envelope.ts'
 import { isRecord } from './rest.ts'
 
@@ -292,6 +292,24 @@ export function correlateJsonRpcBatch(
     calls.push(Object.freeze({ identity: batch.identities[i]!, call, reply }))
   }
   return Object.freeze({ calls: Object.freeze(calls), reply: doc.value })
+}
+
+/**
+ * recall-992d87b2df (public-veto links only): the batch request body with every errored call removed, read
+ * off {@link correlateJsonRpcBatch}; an errored call served nothing, so its own `params` are no public sighting. `null`
+ * (keep the whole request) unless the batch correlates exactly, the request is a canonical JSON text
+ * ({@link canonicalJsonValue}) and >= 1 call errored.
+ */
+export function jsonRpcRequestWithoutErroredCalls(
+  rawRequest: string | null,
+  rawResponse: string,
+): FailedCallInputScrub | null {
+  const batch = rawRequest === null ? null : correlateJsonRpcBatch(rawRequest, rawResponse),
+    calls = rawRequest === null ? undefined : canonicalJsonValue(rawRequest)?.value
+  if (batch === null || !Array.isArray(calls) || calls.length !== batch.calls.length) return null
+  if (!batch.calls.some(c => c.reply.kind === 'errored')) return null
+  const kept = calls.filter((_, i) => batch.calls[i]!.reply.kind === 'served')
+  return { kind: 'body', requestBody: JSON.stringify(kept) }
 }
 
 function assertNeverReading(r: never): never {

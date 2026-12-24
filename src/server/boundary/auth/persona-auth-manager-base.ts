@@ -57,6 +57,8 @@ import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import type { ScopeEvaluator } from '../../core/scope/spi.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { defaultAuthAdapterRegistry } from './registry.ts'
+import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import type { SignInTimers } from './sign-in-page-activity.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
 import { createAuthLoopbackProxy } from './auth-loopback-proxy.ts'
 import { keepLabSecureCookiesOf } from './lab-secure-cookie.ts'
@@ -140,6 +142,7 @@ export abstract class PersonaAuthManagerBase {
     this.strategyDeps = Object.freeze<PersonaAuthStrategyDeps>({
       killSwitch: this.killSwitch,
       timeoutMs: this.timeoutMs,
+      signInTimers: { schedule: (...args) => this.signInTimers().schedule(...args) },
       resolveHost: this.resolveHost,
       launchBrowser: this.launchBrowser,
       launchBrowserSession: this.launchBrowserSession,
@@ -161,6 +164,11 @@ export abstract class PersonaAuthManagerBase {
       registerSession: (...args) => this.registerSession(...args),
       stopRunRefreshers: (runId, scope) => this.stopRunRefreshers(runId, scope),
     })
+  }
+
+  /** Timer source of the sign-in's quiet window: the process runtime, unless a subclass owns its browser's clock. */
+  protected signInTimers(): SignInTimers {
+    return liveHostRuntime
   }
 
   /** Active kill switch enforcing immediate halt on credential & refresher egress. */

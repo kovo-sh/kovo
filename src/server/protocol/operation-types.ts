@@ -27,6 +27,14 @@ export type ProtocolTransport =
  */
 export type RequestStateEffect = 'read' | 'write' | 'unknown'
 
+/**
+ * recall-992d87b2df (public-veto links only): a batch request with its failed calls' inputs removed, rewriting the tRPC
+ * GET `input` query member or the raw request body.
+ */
+export type FailedCallInputScrub =
+  | { readonly kind: 'query'; readonly pathAndQuery: string }
+  | { readonly kind: 'body'; readonly requestBody: string }
+
 export type SemanticOutcome = 'ok' | 'denied' | 'not_found' | 'invalid' | 'error'
 
 /** Canonical logical operation identity. `origin` is carried for routing but excluded from {@link formatOperationKey}. */

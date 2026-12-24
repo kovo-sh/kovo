@@ -40,6 +40,7 @@ const SEED = {
   },
   clerk: { port: 4011, baseUrl: 'http://emulate:4011', strict_scopes: true },
   github: { port: 4001, baseUrl: 'http://emulate:4001', strict_scopes: true },
+  resend: { port: 4008, baseUrl: 'http://emulate:4008', strict_scopes: true },
   slack: { port: 4003, baseUrl: 'http://emulate:4003', strict_scopes: true },
   stripe: {
     port: 4009,
@@ -107,12 +108,17 @@ test('the written layer is self-contained: it loads a fix list for every service
   const { repo, context } = repoFixture(t, { seed: true })
   emulate.prepareEmulateBuild(repo)
   const layer = await import(pathToFileURL(join(context, 'kovo-compat', 'layer.mjs')).href)
-  const fixes = await layer.loadFixes(['aws', 'clerk', 'github', 'slack', 'stripe'], SEED, {
-    env: { KOVO_S3_ACCESS_KEY_ID: 'id', KOVO_S3_SECRET_ACCESS_KEY: 'secret' },
+  const services = ['aws', 'clerk', 'github', 'resend', 'slack', 'stripe']
+  const fixes = await layer.loadFixes(services, SEED, {
+    env: {
+      KOVO_S3_ACCESS_KEY_ID: 'id',
+      KOVO_S3_SECRET_ACCESS_KEY: 'secret',
+      KOVO_RESEND_API_KEY: 're_lab',
+    },
     log: () => {},
     fronted: [],
   })
-  assert.deepEqual([...fixes.keys()], ['aws', 'clerk', 'github', 'slack', 'stripe'])
+  assert.deepEqual([...fixes.keys()], services)
   for (const [service, list] of fixes) assert.ok(list.length > 0, `${service} has fixes`)
 })
 
