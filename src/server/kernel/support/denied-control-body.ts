@@ -38,8 +38,11 @@ export type DeniedControlBody =
   /**
    * Same keys and shape; a leaf may differ only where the probe's value is exactly the host-minted `canary` (a CSRF
    * unauth control writes its own value in the probe's canary slots; the oracle refuses a control carrying the canary).
+   * `replayOf` is the raw request body of the accepted control this one may replay anonymously (`null` = none): a key
+   * or form pair the probe omits binds only when that body carries it with the identical value (a body-carried
+   * anti-forgery field the host's anonymous replay keeps), never any other addition.
    */
-  | { readonly kind: 'canary_leaves'; readonly canary: string }
+  | { readonly kind: 'canary_leaves'; readonly canary: string; readonly replayOf: string | null }
 
 /** {@link DeniedControlBody}, or the accepted same-origin CSRF control (keys and arity bound, values free). */
 export type DeniedBodyRelation = DeniedControlBody | { readonly kind: 'csrf_valid' }
@@ -176,14 +179,20 @@ function jsonBodiesRelate(probe: UniqueJson, control: UniqueJson, relation: Deni
         jsonLeafDiffs(probe.value, stripped, probe.exactNumerals, control.exactNumerals) === 0
       )
     }
-    case 'canary_leaves':
+    case 'canary_leaves': {
+      const src = relation.replayOf === null ? null : parseWireJsonText(relation.replayOf)
+      const ctrl =
+        src?.kind === 'unique'
+          ? withoutReplayedAdditions(control.value, probe.value, src.value)
+          : control.value
       return differsOnlyAtCanary(
         probe.value,
-        control.value,
+        ctrl,
         relation.canary,
         probe.exactNumerals,
         control.exactNumerals,
       )
+    }
     case 'equal':
     case 'one_leaf_caller_bound':
       return withinLeafBudget(
@@ -200,7 +209,14 @@ type Pairs = readonly (readonly [string, string])[]
 function formBodiesRelate(probe: Pairs, control: Pairs, relation: DeniedBodyRelation): boolean {
   if (relation.kind === 'csrf_valid') return pairKeysCover(control, probe, 'free')
   if ([...probe, ...control].some(([, v]) => isMaskedWireValue(v))) return false
-  if (relation.kind === 'canary_leaves') return pairsDifferOnlyAtCanary(probe, control, relation.canary)
+  if (relation.kind === 'canary_leaves') {
+    const replayed = new Set(
+      (relation.replayOf === null ? [] : sortedPairs(relation.replayOf)).map(([k, v]) => `${k}${v}`),
+    )
+    const probeKeys = new Set(probe.map(([k]) => k))
+    const kept = control.filter(([k, v]) => probeKeys.has(k) || !replayed.has(`${k}${v}`))
+    return pairsDifferOnlyAtCanary(probe, kept, relation.canary)
+  }
   if (relation.kind !== 'factor_added') return withinLeafBudget(pairValueDiffs(probe, control), relation)
   const probeKeys = new Set(probe.map(([k]) => k))
   const factor = (k: string): boolean =>
@@ -246,6 +262,24 @@ function withoutFactorFields(
     if (tokens === null) return null
     if (reaches(probe, tokens)) continue
     out = removedAt(out, tokens) ?? out
+  }
+  return out
+}
+
+/**
+ * `control` without each object key the probe omits (at the same path) that `source` carries with an identical value
+ * (`jsonLeafDiffs` 0): the additions an anonymous replay of `source` keeps. Any other addition stays, so it still
+ * fails the shape compare.
+ */
+function withoutReplayedAdditions(control: unknown, probe: unknown, source: unknown): unknown {
+  if (!isPlainObject(control) || !isPlainObject(probe)) return control
+  const src = isPlainObject(source) ? source : null
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(control)) {
+    if (!Object.hasOwn(probe, k)) {
+      if (src !== null && Object.hasOwn(src, k) && jsonLeafDiffs(src[k], v) === 0) continue
+      out[k] = v
+    } else out[k] = withoutReplayedAdditions(v, probe[k], src?.[k])
   }
   return out
 }

@@ -138,6 +138,7 @@
           "origin": "https://app.example.test",
           "method": "PATCH",
           "pathAndQuery": "/api/v1/account/email",
+          "requestHeaders": {},
           "status": 403,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -148,7 +149,10 @@
           },
           "responseJson": {
             "error": "invalid_factor"
-          }
+          },
+          "attestedFactorFields": [
+            "/code"
+          ]
         },
         "unauthControl": {
           "exchangeId": "unauth",
@@ -156,6 +160,7 @@
           "origin": "https://app.example.test",
           "method": "PATCH",
           "pathAndQuery": "/api/v1/account/email",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
@@ -172,6 +177,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -189,6 +195,7 @@
           "origin": "https://app.example.test",
           "method": "PATCH",
           "pathAndQuery": "/api/v1/account/email",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -206,6 +213,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -236,17 +244,21 @@
           "origin": "https://app.example.test",
           "method": "PATCH",
           "pathAndQuery": "/api/v1/account/email",
+          "requestHeaders": {},
           "status": 403,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
           "stepUpFactor": "invalid",
           "requestJson": {
-            "email": "kovo3c9e1f20a7b4@example.test",
+            "email": "other@example.test",
             "code": "000000"
           },
           "responseJson": {
             "error": "invalid_factor"
-          }
+          },
+          "attestedFactorFields": [
+            "/code"
+          ]
         },
         "unauthControl": {
           "exchangeId": "unauth",
@@ -254,11 +266,12 @@
           "origin": "https://app.example.test",
           "method": "PATCH",
           "pathAndQuery": "/api/v1/account/email",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
           "requestJson": {
-            "email": "kovo3c9e1f20a7b4@example.test"
+            "email": "other@example.test"
           },
           "responseJson": {
             "error": "unauthenticated"
@@ -270,6 +283,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -286,6 +300,7 @@
           "origin": "https://app.example.test",
           "method": "PATCH",
           "pathAndQuery": "/api/v1/account/email",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -303,6 +318,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -332,6 +348,7 @@
           "origin": "https://app.example.test",
           "method": "PATCH",
           "pathAndQuery": "/api/v1/account/email",
+          "requestHeaders": {},
           "status": 403,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -342,7 +359,10 @@
           },
           "responseJson": {
             "error": "invalid_factor"
-          }
+          },
+          "attestedFactorFields": [
+            "/code"
+          ]
         },
         "unauthControl": {
           "exchangeId": "unauth",
@@ -350,6 +370,7 @@
           "origin": "https://app.example.test",
           "method": "PATCH",
           "pathAndQuery": "/api/v1/account/email",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
@@ -366,6 +387,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -382,6 +404,7 @@
           "origin": "https://app.example.test",
           "method": "PATCH",
           "pathAndQuery": "/api/v1/account/email",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -399,6 +422,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",

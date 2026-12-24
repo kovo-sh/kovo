@@ -564,7 +564,7 @@ describe('systemic-26480daf7e: ONE required arm-relation check on every sameTarg
     const slots: ControlVariation = {
       kind: 'denied_control',
       principal: 'same',
-      body: { kind: 'canary_leaves', canary },
+      body: { kind: 'canary_leaves', canary, replayOf: null },
     }
     const req = (body: string) => planes('POST', '/api/profile', {}, body)
     const probe = req(JSON.stringify({ bio: canary, org: 'org-b' }))
@@ -575,6 +575,33 @@ describe('systemic-26480daf7e: ONE required arm-relation check on every sameTarg
       sameTargetExceptValue(probe, req('{"bio":"anon","org":"org-b","role":"admin"}'), slots),
       false,
     )
+    // The host's anonymous replay of the accepted control keeps its body-carried anti-forgery field verbatim; any
+    // other addition, or that field with another value, never binds.
+    const valid = '{"bio":"ctrl","org":"org-b","_csrf":"tok-1"}'
+    const replay: ControlVariation = {
+      kind: 'denied_control',
+      principal: 'same',
+      body: { kind: 'canary_leaves', canary, replayOf: valid },
+    }
+    assert.equal(sameTargetExceptValue(probe, req(valid), replay), true)
+    assert.equal(sameTargetExceptValue(probe, req(valid), slots), false)
+    for (const body of [
+      '{"bio":"ctrl","org":"org-b","_csrf":"tok-2"}',
+      '{"bio":"ctrl","org":"org-b","_csrf":"tok-1","role":"admin"}',
+      '{"bio":"ctrl","org":"org-a","_csrf":"tok-1"}',
+    ])
+      assert.equal(sameTargetExceptValue(probe, req(body), replay), false, body)
+    const form = { 'content-type': 'application/x-www-form-urlencoded' }
+    const fprobe = planes('POST', '/api/profile', form, `bio=${canary}&org=org-b`)
+    const freplay: ControlVariation = {
+      kind: 'denied_control',
+      principal: 'same',
+      body: { kind: 'canary_leaves', canary, replayOf: 'bio=ctrl&org=org-b&_csrf=tok-1' },
+    }
+    const fctl = (b: string) => planes('POST', '/api/profile', form, b)
+    assert.equal(sameTargetExceptValue(fprobe, fctl('bio=ctrl&org=org-b&_csrf=tok-1'), freplay), true)
+    assert.equal(sameTargetExceptValue(fprobe, fctl('bio=ctrl&org=org-b&_csrf=tok-2'), freplay), false)
+    assert.equal(sameTargetExceptValue(fprobe, fctl('bio=ctrl&org=org-a&_csrf=tok-1'), freplay), false)
   })
 
   it('systemic-26b15aeae5: two unrecorded request header planes never bind as observed empty ones', () => {

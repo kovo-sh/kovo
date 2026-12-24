@@ -57,6 +57,7 @@ import {
   benignWriteBound,
   canaryReadbackDelta,
   controlArmBound,
+  csrfUnauthControlBound,
   csrfValidControlBound,
   OPERATION_REJECTS,
   readGroup,
@@ -163,9 +164,8 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   if (!H.isMutating(t)) return fail('probe_not_mutating')
   // c60-8c7ee98750: the unauth control re-sends the probe's body, differing only in the probe's canary slots (it writes
   // its own value there; `control_carries_canary` below refuses a control carrying the canary).
-  const canarySlots: DeniedControlBody = { kind: 'canary_leaves', canary }
   const bound =
-    csrfValidControlBound(probe, valid) && controlArmBound(probe, unauth, 'same', canarySlots)
+    csrfValidControlBound(probe, valid) && csrfUnauthControlBound(probe, unauth, valid, canary)
   const op = controlOp([valid, unauth], probe, bound)
   if (op) return fail(op)
   const rb = arms.beforeReadback

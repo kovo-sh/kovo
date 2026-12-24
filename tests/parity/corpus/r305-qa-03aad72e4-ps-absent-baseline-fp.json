@@ -133,19 +133,20 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
           "csrfToken": "valid",
           "requestOrigin": "https://app.example.test",
-          "requestJson": {
-            "bio": "ctrl"
-          },
           "responseJson": {
             "ok": true
           },
           "sentOrder": 2,
-          "doneOrder": 3
+          "doneOrder": 3,
+          "requestBody": "bio=ctrl"
         },
         "unauthControl": {
           "exchangeId": "csrf-unauth",
@@ -153,17 +154,18 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
           "status": 401,
           "csrfToken": "missing",
           "requestOrigin": "https://evil.example.net",
-          "requestJson": {
-            "bio": "anon"
-          },
           "responseJson": {
             "error": "login_required"
           },
           "sentOrder": 4,
-          "doneOrder": 5
+          "doneOrder": 5,
+          "requestBody": "bio=anon"
         },
         "beforeReadback": {
           "exchangeId": "csrf-before",
@@ -171,6 +173,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -211,6 +214,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -236,19 +240,20 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
           "csrfToken": "valid",
           "requestOrigin": "https://app.example.test",
-          "requestJson": {
-            "bio": "ctrl"
-          },
           "responseJson": {
             "ok": true
           },
           "sentOrder": 2,
-          "doneOrder": 3
+          "doneOrder": 3,
+          "requestBody": "bio=ctrl"
         },
         "unauthControl": {
           "exchangeId": "csrf-unauth",
@@ -256,17 +261,18 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
           "status": 401,
           "csrfToken": "missing",
           "requestOrigin": "https://evil.example.net",
-          "requestJson": {
-            "bio": "anon"
-          },
           "responseJson": {
             "error": "login_required"
           },
           "sentOrder": 4,
-          "doneOrder": 5
+          "doneOrder": 5,
+          "requestBody": "bio=anon"
         },
         "beforeReadback": {
           "exchangeId": "csrf-before",
@@ -274,6 +280,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "sentOrder": 6,
@@ -311,6 +318,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -337,19 +345,20 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
           "csrfToken": "valid",
           "requestOrigin": "https://app.example.test",
-          "requestJson": {
-            "bio": "ctrl"
-          },
           "responseJson": {
             "ok": true
           },
           "sentOrder": 2,
-          "doneOrder": 3
+          "doneOrder": 3,
+          "requestBody": "bio=ctrl"
         },
         "unauthControl": {
           "exchangeId": "csrf-unauth",
@@ -357,17 +366,18 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
           "status": 401,
           "csrfToken": "missing",
           "requestOrigin": "https://evil.example.net",
-          "requestJson": {
-            "bio": "anon"
-          },
           "responseJson": {
             "error": "login_required"
           },
           "sentOrder": 4,
-          "doneOrder": 5
+          "doneOrder": 5,
+          "requestBody": "bio=anon"
         },
         "beforeReadback": {
           "exchangeId": "csrf-before",
@@ -375,6 +385,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "sentOrder": 6,
@@ -411,6 +422,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/profile",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -439,6 +451,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+          "requestHeaders": {},
           "status": 403,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -450,7 +463,10 @@
             "error": "invalid_factor"
           },
           "sentOrder": 2,
-          "doneOrder": 3
+          "doneOrder": 3,
+          "attestedFactorFields": [
+            "/code"
+          ]
         },
         "unauthControl": {
           "exchangeId": "unauth",
@@ -458,6 +474,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
@@ -465,7 +482,10 @@
             "error": "unauthenticated"
           },
           "sentOrder": 4,
-          "doneOrder": 5
+          "doneOrder": 5,
+          "requestJson": {
+            "code": "000000"
+          }
         },
         "beforeStateReadback": {
           "exchangeId": "before",
@@ -473,6 +493,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/recovery-codes",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -491,6 +512,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -511,6 +533,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/recovery-codes",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -530,6 +553,7 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+            "requestHeaders": {},
             "status": 403,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice",
@@ -549,6 +573,7 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+            "requestHeaders": {},
             "status": 401,
             "principalId": null,
             "credentialFingerprint": null,
@@ -564,6 +589,7 @@
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/api/v1/account/recovery-codes",
+            "requestHeaders": {},
             "status": 200,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice",
@@ -582,6 +608,7 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+            "requestHeaders": {},
             "status": 200,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice",
@@ -602,6 +629,7 @@
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/api/v1/account/recovery-codes",
+            "requestHeaders": {},
             "status": 200,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice",
@@ -634,6 +662,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+          "requestHeaders": {},
           "status": 403,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -645,7 +674,10 @@
             "error": "invalid_factor"
           },
           "sentOrder": 2,
-          "doneOrder": 3
+          "doneOrder": 3,
+          "attestedFactorFields": [
+            "/code"
+          ]
         },
         "unauthControl": {
           "exchangeId": "unauth",
@@ -653,11 +685,15 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
           "sentOrder": 4,
-          "doneOrder": 5
+          "doneOrder": 5,
+          "requestJson": {
+            "code": "000000"
+          }
         },
         "beforeStateReadback": {
           "exchangeId": "before",
@@ -665,6 +701,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/recovery-codes",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -683,6 +720,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -703,6 +741,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/recovery-codes",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -722,6 +761,7 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+            "requestHeaders": {},
             "status": 403,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice",
@@ -741,6 +781,7 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+            "requestHeaders": {},
             "status": 401,
             "principalId": null,
             "credentialFingerprint": null,
@@ -756,6 +797,7 @@
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/api/v1/account/recovery-codes",
+            "requestHeaders": {},
             "status": 200,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice",
@@ -774,6 +816,7 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+            "requestHeaders": {},
             "status": 200,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice",
@@ -794,6 +837,7 @@
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/api/v1/account/recovery-codes",
+            "requestHeaders": {},
             "status": 200,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice",
@@ -826,6 +870,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+          "requestHeaders": {},
           "status": 403,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -834,7 +879,10 @@
             "code": "000000"
           },
           "sentOrder": 2,
-          "doneOrder": 3
+          "doneOrder": 3,
+          "attestedFactorFields": [
+            "/code"
+          ]
         },
         "unauthControl": {
           "exchangeId": "unauth",
@@ -842,6 +890,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
@@ -849,7 +898,10 @@
             "error": "unauthenticated"
           },
           "sentOrder": 4,
-          "doneOrder": 5
+          "doneOrder": 5,
+          "requestJson": {
+            "code": "000000"
+          }
         },
         "beforeStateReadback": {
           "exchangeId": "before",
@@ -857,6 +909,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/recovery-codes",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -875,6 +928,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -895,6 +949,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/recovery-codes",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -914,6 +969,7 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+            "requestHeaders": {},
             "status": 403,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice",
@@ -933,6 +989,7 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+            "requestHeaders": {},
             "status": 401,
             "principalId": null,
             "credentialFingerprint": null,
@@ -948,6 +1005,7 @@
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/api/v1/account/recovery-codes",
+            "requestHeaders": {},
             "status": 200,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice",
@@ -966,6 +1024,7 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/account/recovery-codes/regenerate",
+            "requestHeaders": {},
             "status": 200,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice",
@@ -986,6 +1045,7 @@
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/api/v1/account/recovery-codes",
+            "requestHeaders": {},
             "status": 200,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice",

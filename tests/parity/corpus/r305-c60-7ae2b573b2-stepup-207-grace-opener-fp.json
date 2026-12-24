@@ -153,7 +153,10 @@
           },
           "requestBody": "{\"code\":\"000000\"}",
           "responseBody": "{\"error\":\"bad_code\"}",
-          "stepUpFactor": "invalid"
+          "stepUpFactor": "invalid",
+          "attestedFactorFields": [
+            "/code"
+          ]
         },
         "unauthControl": {
           "exchangeId": "unauth",
@@ -372,7 +375,10 @@
           },
           "requestBody": "{\"code\":\"000000\"}",
           "responseBody": "{\"error\":\"bad_code\"}",
-          "stepUpFactor": "invalid"
+          "stepUpFactor": "invalid",
+          "attestedFactorFields": [
+            "/code"
+          ]
         },
         "unauthControl": {
           "exchangeId": "unauth",

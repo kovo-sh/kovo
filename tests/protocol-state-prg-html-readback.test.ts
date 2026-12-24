@@ -51,6 +51,8 @@ const ex = (
   pathAndQuery,
   status,
   armIdentity: PRE_W1_ARM_IDENTITY,
+  // An observed empty request header plane unless the arm records its own (never an unrecorded one).
+  requestHeaders: {},
   ...extra,
 })
 
@@ -87,7 +89,8 @@ function csrf(o: Opts = {}): CsrfBypassInput {
     unauthControl: ex('csrf-unauth', 2, 'POST', WRITE, 401, {
       csrfToken: 'missing',
       requestOrigin: CROSS,
-      requestJson: { title: 'unauth-title' },
+      requestHeaders: FORM,
+      requestBody: 'title=unauth-title',
       responseJson: { error: 'login_required' },
     }),
     beforeReadback: ex('csrf-before', 3, 'GET', READ, 200, {

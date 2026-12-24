@@ -122,6 +122,20 @@ export function csrfValidControlBound(probe: ProtocolReadArm, ctrl: ProtocolRead
 
 const CSRF_VALID_CONTROL = Object.freeze({ kind: 'csrf_valid_control' } as const)
 
+/**
+ * c60-8c7ee98750: `unauth` is the CSRF unauth control of `probe`: the probe's own body apart from its `canary` slots
+ * (`canary_leaves`), plus only the additions the anonymous replay of the accepted `valid` control keeps verbatim.
+ */
+export function csrfUnauthControlBound(
+  probe: ProtocolReadArm,
+  unauth: ProtocolReadArm,
+  valid: ProtocolReadArm,
+  canary: string,
+): boolean {
+  const replayOf = armPlanes(valid).body
+  return controlArmBound(probe, unauth, 'same', { kind: 'canary_leaves', canary, replayOf })
+}
+
 /** c60-fce987ea7f G2: `benign` writes `probe`'s exact target (every plane, credentials included) with another body. */
 export const benignWriteBound = (probe: ProtocolReadArm, benign: ProtocolReadArm): boolean =>
   sameTargetExceptValue(armPlanes(probe), armPlanes(benign), OTHER_BODY)

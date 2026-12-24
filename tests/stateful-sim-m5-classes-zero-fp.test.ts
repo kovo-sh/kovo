@@ -310,6 +310,8 @@ const hostFact = (x: Rx) =>
     responseHeaders: x.responseHeaders,
     rawResponseBody: x.responseBody,
     actor: x.actor,
+    // The sim's wire has no broker: every fact is an explicit pre-W1 record (arm-identity W1 R3 Part B).
+    armIdentity: PRE_W1_ARM_IDENTITY,
   }) as never
 /** The fact-ledger view of one recorded exchange (`temporal_revocation` causal settlement). */
 const ledgerHop = (x: Rx) => ({

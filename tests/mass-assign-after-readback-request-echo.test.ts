@@ -23,6 +23,8 @@ const arm = (exchangeId: string, seq: number, method: string, extra: Record<stri
   method,
   pathAndQuery: '/api/v1/profile',
   status: 200,
+  // An observed empty request header plane unless the arm records its own (never an unrecorded one).
+  requestHeaders: {},
   ...who,
   ...extra,
 })
