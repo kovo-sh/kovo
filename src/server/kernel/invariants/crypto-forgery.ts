@@ -49,6 +49,7 @@ import { isProtocolSucceedingEntry, protocolOperationsAgree } from './victim-set
 import { nonCredHeadersMatch, type HeaderPlane } from '../support/request-credentials.ts'
 import { hasDuplicateJsonKeyInRaw, stepRequestBody } from '../support/v8-family-evidence.ts'
 import * as HO from '../support/host-order.ts'
+import { readStepJson } from '../support/json-leaves.ts'
 import {
   entryIsPostRedirectGet,
   foldStatus,
@@ -628,7 +629,9 @@ export function batchRecordSliceFp(
     written = wirePairs(batch)
   ids?.delete(f)
   return e => {
-    const root = e.step.json !== undefined ? e.step.json : parseBody(e.step.body),
+    const reading = readStepJson(e.step) // c60-e869c5d418: only the sealed reading, never a last-wins re-parse
+    if (reading.kind !== 'parsed') return null
+    const root = reading.value,
       r = ids && findNonErrorBatchRecord(root, undefined, fid),
       top = Object.values(rec(root))
     return r &&

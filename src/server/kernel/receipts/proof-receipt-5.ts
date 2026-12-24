@@ -3,7 +3,7 @@ import {
   KERNEL_JSON_WALK_MAX_DEPTH,
   KERNEL_JSON_WALK_MAX_NODES,
 } from '../support/bounded-json-walk.ts'
-import { asJson, repeatsJsonKey } from '../support/json-leaves.ts'
+import { asJson, readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import { stepHostOrder, type ClockedStep } from '../support/host-order.ts'
 import { exactReadKey } from '../support/resource-identity.ts'
 import * as CW from '../support/conserved-balance-window.ts'
@@ -687,6 +687,9 @@ export function verifyConservedBalanceReceipt(
   let serialControlKind: 'serial_debit_exact' | 'serial_rejection' | null = null
   let serialDebitObserved: number | null = null
   const declaredUnitDebit: number | undefined = undefined
+  // c60-10e74620fa: an unread serial 2xx response (repeated key) never falls back to a declared / unit serial debit.
+  if (serial2xx.some(entry => readStepJson(entry.step).kind === 'unread'))
+    return reject(receipt, rule, 'Serial control response JSON has no single host reading; serial debit unproven.')
   if (serialConflictAfter2xx.length > 0 && !serialPostEntry) {
     serialControlKind = 'serial_rejection'
   } else {

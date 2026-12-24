@@ -4,7 +4,7 @@ import {
   KERNEL_JSON_WALK_MAX_DEPTH,
   KERNEL_JSON_WALK_MAX_NODES,
 } from '../support/bounded-json-walk.ts'
-import { repeatsJsonKey } from '../support/json-leaves.ts'
+import { readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import {
@@ -54,8 +54,6 @@ import {
   normalizePath,
   authBypassRequestDifferential,
   normalizedAuthHandle,
-  parseStepJson,
-  stepJsonUnread,
   queryPartOf,
 } from './proof-receipt-2.ts'
 
@@ -324,14 +322,15 @@ export function verifyAuthBypassReceipt(
           'Auth bypass rejected: probe returned only an intermediate job/handle/ack stub without substantive protected data.'
         continue
       }
-      if (stepJsonUnread(probe.step)) {
+      // c60-10e74620fa: an unread JSON body (repeated key, malformed, or XSSI / JSONP-guarded) never reads as text
+      const reading = readStepJson(probe.step)
+      if (reading.kind === 'unread') {
         lastRejection =
           'Auth bypass rejected: probe JSON body has no single host reading (repeated key or malformed JSON).'
         continue
       }
-      const parsedJson = parseStepJson(probe.step)
-      if (parsedJson !== undefined) {
-        const fields = collectSubstantiveAuthDataFields(parsedJson)
+      if (reading.kind === 'parsed') {
+        const fields = collectSubstantiveAuthDataFields(reading.value)
         if (fields.length === 0) {
           lastRejection =
             'Auth bypass rejected: probe JSON contains only generic status/boilerplate/error keys and no structured private or account data.'

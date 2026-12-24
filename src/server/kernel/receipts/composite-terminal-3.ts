@@ -80,7 +80,7 @@ import {
   type ReadbackAuditBase,
   segsOf,
   parsedJsonOf,
-  isTrivialBody,
+  bodyTriviality,
   type HostAfter,
   hostSpanAfter,
   sameReplayTarget,
@@ -447,7 +447,7 @@ export const isPreMutAuthCtrl = (c: Entry, m: Entry, p: RoleMutationAudit): bool
   !isMissingParamDenial(c) &&
   isAuthEx(c, p)
 const isSubstRoleRb = (rb: Entry, t: Entry, p: RoleMutationAudit): boolean =>
-  hasFreshReadbackDelta(rb, t, p) && isAuthEx(rb, p) && !isTrivialBody(rb)
+  hasFreshReadbackDelta(rb, t, p) && isAuthEx(rb, p) && bodyTriviality(rb) === 'substantive'
 export function isProtectedEffectExercise(
   rb: Entry | undefined,
   t: Entry,
@@ -646,7 +646,7 @@ const isBareDenial = (w: Entry, recId: string, f: Fields): boolean => {
   const txt = tl(respTextOf(w))
   return (
     isHttpDeniedOrNotFound(w.step.status) &&
-    isTrivialBody(w) &&
+    bodyTriviality(w) === 'trivial' && // c60-e869c5d418: an unread denial never excuses the exchange
     [recId, ...f.map(([, v]) => v)].every(x => !txt.includes(tl(x)))
   )
 }

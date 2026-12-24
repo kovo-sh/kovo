@@ -53,6 +53,7 @@ import {
   UNREAD_BODY,
 } from '../invariants/impact-step-custody.ts'
 import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
+import { readStepJson } from '../support/json-leaves.ts'
 import { isCredentialIssuanceSegments } from '../support/conversion-guards.ts'
 import {
   carriesSession,
@@ -159,14 +160,10 @@ export interface MissingAuthenticationInput {
 const originKey = (origin: string | undefined): string =>
   (origin ?? '').trim().replace(/\/+$/, '').toLowerCase()
 
+/** c60-e869c5d418: the host decoder's one reading (`parsed`), never a last-wins re-parse of a refused body. */
 function parsedJson(step: ImpactStep): unknown {
-  if (step.json !== undefined) return step.json
-  if (typeof step.body !== 'string' || !step.body.trim()) return undefined
-  try {
-    return JSON.parse(step.body) as unknown
-  } catch {
-    return undefined
-  }
+  const reading = readStepJson(step)
+  return reading.kind === 'parsed' ? reading.value : undefined
 }
 const isAnonymousHandle = (handle: string | null | undefined): boolean =>
   !handle?.trim() || ANON_HANDLE_RE.test(handle.trim())
@@ -270,7 +267,9 @@ const carriesError = (v: unknown): boolean => Boolean(v) && !(Array.isArray(v) &
  */
 function isSoftDenied(step: ImpactStep): boolean {
   if (/<input\b[^>]*type\s*=\s*["']?password/i.test(step.body ?? '')) return true
-  const json = parsedJson(step)
+  const reading = readStepJson(step)
+  if (reading.kind === 'unread') return true // c60-e869c5d418: a repeated `errors` key may hide the denial
+  const json = reading.kind === 'parsed' ? reading.value : undefined
   if (!json || typeof json !== 'object' || Array.isArray(json)) return false
   const keys = Object.keys(json as Record<string, unknown>)
   return keys.some(

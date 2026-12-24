@@ -90,3 +90,36 @@ export function stableCanonicalJson(value: unknown, depth = 0): string | null {
   }
   return `{${parts.join(',')}}`
 }
+
+/**
+ * QA c60-6de1f3a4fb: the host decoder's JSON reading of a step's response, three states and never `undefined`:
+ * `parsed` (the one sealed reading), `absent` (no JSON-shaped body) or `unread` (a JSON-shaped body, including an
+ * XSSI / JSONP guard prefix, that the decoder refused: a repeated key, malformed or cut). Every caller picks its own
+ * fail-closed polarity for `unread`; re-parsing the body last-wins would resurrect one reading.
+ */
+export type StepJsonReading =
+  | { readonly kind: 'parsed'; readonly value: unknown }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unread' }
+
+const ABSENT_READING: StepJsonReading = Object.freeze({ kind: 'absent' })
+const UNREAD_READING: StepJsonReading = Object.freeze({ kind: 'unread' })
+/** JSON document leads plus the anti-hijacking guards servers prepend to JSON (`)]}'`, `while(1);`, `for(;;);`). */
+const JSON_SHAPED_LEADS: readonly string[] = ['{', '[', ")]}'", 'while(1);', 'for(;;);']
+
+/** The body opens (past whitespace, BOM and zero-width space) with a JSON document or a JSON anti-hijacking guard. */
+function isJsonShapedText(body: string): boolean {
+  let i = 0
+  while (i < body.length && (body[i] === '\u200b' || body[i]!.trim() === '')) i += 1
+  return JSON_SHAPED_LEADS.some(lead => body.startsWith(lead, i))
+}
+
+export function readStepJson(step: {
+  readonly json?: unknown
+  readonly body?: unknown
+}): StepJsonReading {
+  if (step.json !== undefined) return { kind: 'parsed', value: step.json }
+  return typeof step.body === 'string' && isJsonShapedText(step.body)
+    ? UNREAD_READING
+    : ABSENT_READING
+}

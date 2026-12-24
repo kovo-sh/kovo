@@ -6,14 +6,17 @@
  * (`asJson` / `repeatsJsonKey` in `src/server/kernel/support/json-leaves.ts`, the body codec in
  * `src/server/kernel/wire-body-dispatch.ts`) and fails closed on a repeated key.
  *
- * Flagged under `src/server/kernel/**`: every call whose callee is `JSON.parse` (AST, comments and strings ignored).
+ * Flagged under `src/server/kernel/**`: every `JSON.parse` reference (AST, comments and strings ignored) in any spelling:
+ * `JSON['parse']`, `globalThis.JSON.parse`, `.call` / `.apply`, an alias (`const p = JSON.parse`, `{ parse } = JSON`).
  * Pre-existing sites live in the inline shrink-only {@link SHRINK_ONLY_DEBT} (file -> exact call count): a file may
  * never exceed its count, and a count above the live one is stale and must be lowered.
  *
  * QA c60-493357b3d5: a re-parse of a step / exchange body field (`JSON.parse(step.body)`, `JSON.parse(e.step.body)`)
  * is banned outright: the host decoder already refused that body (`json_duplicate_key`) when it left `step.json` unset,
  * so the re-parse resurrects a last-wins reading. General file debt never absorbs one; the pre-existing body-field
- * re-parses sit in their own shrink-only {@link BODY_FIELD_DEBT}.
+ * re-parses sit in their own shrink-only {@link BODY_FIELD_DEBT}. QA c60-6de1f3a4fb: the body ban also sees through
+ * `String(step.body)`, `step.body ?? ''`, `step.body.trim()`, a destructured `body`, aliases and a one-level helper
+ * whose own parameter it parses (`parseBody(e.step.body)`). Decode a response through `readStepJson` instead.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
@@ -26,12 +29,11 @@ const CODECS: ReadonlySet<string> = new Set([
 ])
 /** Shrink-only debt (file -> exact bare `JSON.parse` call count), each a follow-up stream. */
 const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
-  'src/server/kernel/causal/anon-create-entitlement.ts': 1,
   'src/server/kernel/causal/anon-read-entitlement.ts': 2,
   'src/server/kernel/fact-graph/builder.ts': 1,
   'src/server/kernel/fact-graph/predicates.ts': 1,
   'src/server/kernel/invariants/baseline-disclosure.ts': 1,
-  'src/server/kernel/invariants/credential-provenance.ts': 2,
+  'src/server/kernel/invariants/credential-provenance.ts': 1,
   'src/server/kernel/invariants/crypto-forgery.ts': 1,
   'src/server/kernel/invariants/impact-step-binding.ts': 1,
   'src/server/kernel/invariants/impact-step-custody.ts': 1,
@@ -47,7 +49,6 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/oracles/tenancy-sanitized-subset.ts': 1,
   'src/server/kernel/oracles/timing-dose.ts': 1,
   'src/server/kernel/receipts/composite-receipt-2.ts': 1,
-  'src/server/kernel/receipts/composite-terminal-2.ts': 1,
   'src/server/kernel/receipts/proof-receipt-3.ts': 1,
   'src/server/kernel/receipts/proof-receipt-4.ts': 1,
   'src/server/kernel/support/hydrate-4.ts': 1,
@@ -62,34 +63,157 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
 
 /** Shrink-only body-field re-parse debt (file -> exact `JSON.parse(<x>.body)` count), each a follow-up stream. */
 const BODY_FIELD_DEBT: Readonly<Record<string, number>> = {
-  'src/server/kernel/causal/anon-create-entitlement.ts': 1,
+  // c60-6de1f3a4fb: helper-mediated re-parses the hardened scan surfaced (`decodedPlaneSpellings`, `parseJsonOrBody`).
+  'src/server/kernel/causal/anon-read-entitlement.ts': 2,
   'src/server/kernel/invariants/baseline-disclosure.ts': 1,
-  'src/server/kernel/invariants/credential-provenance.ts': 1,
+  'src/server/kernel/oracles/effect-typing.ts': 2,
 }
 /** Wire body fields of an impact step / transcript exchange. */
 const BODY_FIELDS: ReadonlySet<string> = new Set(['body', 'requestBody', 'responseBody'])
 
-const isBareJsonParse = (n: ts.Node): n is ts.CallExpression => {
-  if (!ts.isCallExpression(n)) return false
-  const c = n.expression
-  return (
-    ts.isPropertyAccessExpression(c) &&
-    ts.isIdentifier(c.expression) &&
-    c.expression.text === 'JSON' &&
-    c.name.text === 'parse'
-  )
+/** Roots that hold the global `JSON` object (`globalThis.JSON.parse` is `JSON.parse`). */
+const GLOBAL_ROOTS: ReadonlySet<string> = new Set(['globalThis', 'self', 'window', 'global'])
+
+/** `o.name` / `o['name']` (through parens, `as`, `satisfies` and `!`), else `null`. */
+function memberOf(n: ts.Expression): { readonly obj: ts.Expression; readonly name: string } | null {
+  const e = unwrapExpression(n)
+  if (ts.isPropertyAccessExpression(e)) return { obj: e.expression, name: e.name.text }
+  return ts.isElementAccessExpression(e) && ts.isStringLiteralLike(e.argumentExpression)
+    ? { obj: e.expression, name: e.argumentExpression.text }
+    : null
 }
-/** `x.body` / `x?.body` / `x['body']` (through parens, `as`, `satisfies` and `!`). */
-function readsBodyField(arg: ts.Expression | undefined): boolean {
+/** `JSON`, `globalThis.JSON`, `globalThis['JSON']`, ... */
+function isJsonObject(n: ts.Expression): boolean {
+  const e = unwrapExpression(n)
+  if (ts.isIdentifier(e)) return e.text === 'JSON'
+  const m = memberOf(e)
+  if (m === null || m.name !== 'JSON') return false
+  const root = unwrapExpression(m.obj)
+  return ts.isIdentifier(root) && GLOBAL_ROOTS.has(root.text)
+}
+/** A reference to `JSON.parse` in any spelling (`JSON['parse']`, `globalThis.JSON.parse`, wrapped). */
+const isJsonParseRef = (n: ts.Expression): boolean => {
+  const m = memberOf(n)
+  return m !== null && m.name === 'parse' && isJsonObject(m.obj)
+}
+
+/** Per-file bindings: `JSON.parse` aliases, destructured body-field names, and one-level `parse(param)` helpers. */
+interface Bindings {
+  readonly aliases: Set<string>
+  readonly bodyNames: Set<string>
+  readonly helpers: Map<string, number>
+}
+
+/** The text argument a call hands to `JSON.parse` (direct, alias, `.call(this, x)`, `.apply(this, [x])`), else none. */
+function parsedArg(call: ts.CallExpression, b: Bindings): ts.Expression | undefined | null {
+  const isParse = (n: ts.Expression): boolean => {
+    const e = unwrapExpression(n)
+    return isJsonParseRef(e) || (ts.isIdentifier(e) && b.aliases.has(e.text))
+  }
+  if (isParse(call.expression)) return call.arguments[0]
+  const m = memberOf(call.expression)
+  if (m === null || !isParse(m.obj)) return null
+  if (m.name === 'call') return call.arguments[1]
+  if (m.name !== 'apply') return null
+  const list = call.arguments[1] && unwrapExpression(call.arguments[1])
+  return list && ts.isArrayLiteralExpression(list) ? list.elements[0] : undefined
+}
+
+/**
+ * Reads a step / exchange body field: `x.body` / `x?.body` / `x['body']`, a destructured `body`, and the same through
+ * wrappers, `String(..)`, `?? ''` / `|| ''`, a conditional arm or a method call on it (`x.body.trim()`).
+ */
+function readsBodyField(arg: ts.Expression | undefined, b: Bindings): boolean {
   if (!arg) return false
   const e = unwrapExpression(arg)
-  if (ts.isPropertyAccessExpression(e)) return BODY_FIELDS.has(e.name.text)
-  return (
-    ts.isElementAccessExpression(e) &&
-    ts.isStringLiteralLike(e.argumentExpression) &&
-    BODY_FIELDS.has(e.argumentExpression.text)
-  )
+  if (ts.isIdentifier(e)) return b.bodyNames.has(e.text)
+  const m = ts.isCallExpression(e) ? null : memberOf(e)
+  if (m !== null) return BODY_FIELDS.has(m.name)
+  if (ts.isBinaryExpression(e)) {
+    const op = e.operatorToken.kind
+    return (
+      (op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken) &&
+      readsBodyField(e.left, b)
+    )
+  }
+  if (ts.isConditionalExpression(e))
+    return readsBodyField(e.whenTrue, b) || readsBodyField(e.whenFalse, b)
+  if (!ts.isCallExpression(e)) return false
+  const callee = unwrapExpression(e.expression)
+  if (ts.isIdentifier(callee)) return callee.text === 'String' && readsBodyField(e.arguments[0], b)
+  const cm = memberOf(callee)
+  return cm !== null && readsBodyField(cm.obj, b)
 }
+
+/** The name a function-like node is called by (declaration name, or the `const` it initializes). */
+function calledName(fn: ts.SignatureDeclaration): string | null {
+  if (ts.isFunctionDeclaration(fn)) return fn.name?.text ?? null
+  const parent = fn.parent
+  return parent && ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)
+    ? parent.name.text
+    : null
+}
+/** A helper whose `JSON.parse` text is its own parameter: `name -> parameter index`. */
+function helperParam(call: ts.CallExpression, arg: ts.Expression): [string, number] | null {
+  let n: ts.Node | undefined = call.parent
+  while (n && !ts.isFunctionLike(n)) n = n.parent
+  if (!n) return null
+  const fn = n as ts.SignatureDeclaration,
+    name = calledName(fn)
+  let e = unwrapExpression(arg)
+  while (ts.isBinaryExpression(e)) e = unwrapExpression(e.left)
+  if (name === null || !ts.isIdentifier(e)) return null
+  const text = e.text
+  const i = fn.parameters.findIndex(p => ts.isIdentifier(p.name) && p.name.text === text)
+  return i < 0 ? null : [name, i]
+}
+
+function bindingsOf(sf: ts.SourceFile): Bindings {
+  const b: Bindings = { aliases: new Set(), bodyNames: new Set(), helpers: new Map() }
+  const visit = (n: ts.Node): void => {
+    if (ts.isVariableDeclaration(n) && n.initializer) {
+      const init = unwrapExpression(n.initializer)
+      const bound = ts.isCallExpression(init) ? memberOf(init.expression) : null
+      if (
+        ts.isIdentifier(n.name) &&
+        (isJsonParseRef(init) || (bound?.name === 'bind' && isJsonParseRef(bound.obj)))
+      )
+        b.aliases.add(n.name.text)
+      if (ts.isObjectBindingPattern(n.name))
+        for (const el of n.name.elements) {
+          const key = el.propertyName ?? el.name
+          if (!ts.isIdentifier(el.name) || !ts.isIdentifier(key)) continue
+          if (key.text === 'parse' && isJsonObject(init)) b.aliases.add(el.name.text)
+          if (BODY_FIELDS.has(key.text)) b.bodyNames.add(el.name.text)
+        }
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  // Helpers after aliases: `const parse = JSON.parse; const f = (t) => parse(t)` is a helper too.
+  const visitHelpers = (n: ts.Node): void => {
+    if (ts.isCallExpression(n)) {
+      const arg = parsedArg(n, b),
+        h = arg ? helperParam(n, arg) : null
+      if (h) b.helpers.set(h[0], h[1])
+    }
+    ts.forEachChild(n, visitHelpers)
+  }
+  visitHelpers(sf)
+  return b
+}
+
+/** A destructuring `{ parse } = JSON` (one `JSON.parse` reference). */
+const destructuresParse = (n: ts.Node): boolean =>
+  ts.isVariableDeclaration(n) &&
+  ts.isObjectBindingPattern(n.name) &&
+  n.initializer !== undefined &&
+  isJsonObject(n.initializer) &&
+  n.name.elements.some(el => {
+    const key = el.propertyName ?? el.name
+    return ts.isIdentifier(key) && key.text === 'parse'
+  })
+
 interface BareParses {
   readonly lines: number[]
   readonly bodyLines: number[]
@@ -97,11 +221,20 @@ interface BareParses {
 function bareParses(sf: ts.SourceFile): BareParses {
   const lines: number[] = []
   const bodyLines: number[] = []
+  const b = bindingsOf(sf)
+  const lineOf = (n: ts.Node): number => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
   const visit = (n: ts.Node): void => {
-    if (isBareJsonParse(n)) {
-      const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
-      lines.push(line)
-      if (readsBodyField(n.arguments[0])) bodyLines.push(line)
+    // Every `JSON.parse` reference counts once (a call, an alias, `.call` / `.apply`, a destructuring).
+    if (
+      ((ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) && isJsonParseRef(n)) ||
+      destructuresParse(n)
+    )
+      lines.push(lineOf(n))
+    if (ts.isCallExpression(n)) {
+      const callee = unwrapExpression(n.expression),
+        helper = ts.isIdentifier(callee) ? b.helpers.get(callee.text) : undefined
+      const arg = helper === undefined ? parsedArg(n, b) : n.arguments[helper]
+      if (arg && readsBodyField(arg, b)) bodyLines.push(lineOf(n))
     }
     ts.forEachChild(n, visit)
   }
@@ -158,17 +291,6 @@ const CLEAN_ORACLE = [
   "export const label = 'JSON.parse(x)'",
   '',
 ].join('\n')
-const VIOLATING_ORACLE = [
-  'export function wireJson(raw) {',
-  '  try {',
-  '    return raw ? JSON.parse(raw) : undefined',
-  '  } catch {',
-  '    return undefined',
-  '  }',
-  '}',
-  '',
-].join('\n')
-
 /** A general-debt file (1 bare call allowed) whose one call re-parses a body field: the body ban still trips. */
 const DEBT_FILE = `${ROOT}/receipts/proof-receipt-3.ts`
 const CLEAN_DEBT_FILE = [
@@ -200,6 +322,7 @@ export const invariant: RepoInvariant = {
   check,
   fixtures: {
     clean: { [`${ROOT}/oracles/veto.ts`]: CLEAN_ORACLE, [DEBT_FILE]: CLEAN_DEBT_FILE },
-    violating: { [`${ROOT}/oracles/veto.ts`]: VIOLATING_ORACLE, [DEBT_FILE]: VIOLATING_DEBT_FILE },
+    // Isolated: only the body-field re-parse trips (`veto.ts` stays clean, so a bare-parse hit never masks the ban).
+    violating: { [`${ROOT}/oracles/veto.ts`]: CLEAN_ORACLE, [DEBT_FILE]: VIOLATING_DEBT_FILE },
   },
 }
