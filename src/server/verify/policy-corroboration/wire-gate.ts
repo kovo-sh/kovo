@@ -19,7 +19,8 @@
  *   - none exist on any other oracle: a distinct-principal `2xx` anchor must exist, and a recorded probe body must
  *     decode to leaves.
  * Peer-denial read (`peerDeniedReadGate`): an `explore_unproved` capsule (no prove round sealed it: built from raw broker
- * rows) carries no canary or anchor, like a canary-less RBAC read; either passes only when the probe is a whole persona `2xx` read whose body decodes to non-empty leaves AND a cited
+ * rows) carries no canary or anchor, like a canary-less RBAC read;
+ * either passes only when the probe is a whole persona `2xx` read whose body decodes to non-empty leaves AND a cited
  * control is a restricting peer denial (`restrictingPeerDenials`).
  * Gate (b) `control_operation_mismatch` — the `privilegedControl` (any oracle) and, on RBAC oracles, every
  * non-anonymous `controls` fact must be the probe's own operation (same origin, canonical key coverage either way).
