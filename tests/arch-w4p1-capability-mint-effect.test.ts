@@ -148,7 +148,11 @@ test('W4P1-5b: non-plain objects, oversized arrays, and null/malformed bodies ar
     const res = classifyTerminalEffect({ json: undefined, body, status: 200, method: 'POST', route: '/api/v1/x' })
     assert.equal(res.kind, 'self_scoped_ack', `body ${String(body)}`)
   }
-  assertFailClosed(classifyTerminalEffect({ body: '{"token":', status: 200, method: 'POST', route: '/api/v1/x' }), 'truncated JSON')
+  // c60-9115017b76: a truncated JSON body has no host reading: its own `unread_response` kind (never a mint, an ack or
+  // protected-exfiltration credit).
+  const truncated = classifyTerminalEffect({ body: '{"token":', status: 200, method: 'POST', route: '/api/v1/x' })
+  assert.equal(truncated.kind, 'unread_response', 'truncated JSON')
+  assert.equal(truncated.isProtectedEffect, false, 'truncated JSON')
   assertFailClosed(classifyTerminalEffect({ body: 'raw secret material dump', status: 200, method: 'GET', route: '/api/v1/x' }), 'opaque text')
   assert.equal(classifyTerminalEffect(null as unknown as EffectClassificationInput).kind, 'self_scoped_ack')
   const hostileReq: Record<string, unknown> = { a: 1 }; hostileReq.self = hostileReq

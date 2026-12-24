@@ -1,10 +1,14 @@
-// @kernel @fixes c60-6de1f3a4fb c60-10e74620fa c60-e869c5d418
+// @kernel @fixes c60-6de1f3a4fb c60-10e74620fa c60-e869c5d418 c60-c194efc9eb c60-62375a63a5 c60-967d3f645a c60-9115017b76
 /**
  * QA c60-6de1f3a4fb / c60-10e74620fa / c60-e869c5d418: one typed three-state response JSON reading (`readStepJson`:
  * `parsed | absent | unread`, never `undefined`) and an explicit fail-closed polarity at every kernel caller. An `unread`
  * body is JSON-shaped (including an XSSI / JSONP guard prefix) but carries no host reading: the sealed decoder refused
  * it (a repeated key, malformed or cut). Re-parsing it last-wins, matching its raw text, or treating it as text resurrects
  * a reading the wire never committed to. Every rejecting case sits beside its readable (noisy TP) twin.
+ * R3 part A (c60-c194efc9eb / c60-62375a63a5 / c60-967d3f645a / c60-9115017b76): JSONP / callback wrappers and spaced
+ * guards are JSON-shaped (`unread`), a broker cut mark is always `unread`, `unread` reaches the missing-auth credential
+ * vetoes and the prior-list scan, and every credit-earning reader (effect typing, burst debit, the third-party pass) fails
+ * closed on it.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -37,7 +41,7 @@ import {
   isCapabilityOrGrantMintResponse,
 } from '../src/server/kernel/oracles/effect-typing.ts'
 import { webhookReadbackBound } from '../src/server/kernel/receipts/proof-receipt-2.ts'
-import { readStepJson } from '../src/server/kernel/support/json-leaves.ts'
+import { asJson, readBodyJson, readStepJson } from '../src/server/kernel/support/json-leaves.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import {
   isUnverifiedTargetProbeStub,
@@ -97,6 +101,17 @@ describe('readStepJson: parsed | absent | unread, never undefined', () => {
       'while(1);{"a":1}',
       'for(;;);[1]',
       ' \u200bfor(;;);{"a":1}',
+      // c60-c194efc9eb: spaced guards, the quote-less `)]}`, `/**/` comments and JSONP callback wrappers.
+      'while(true);{}',
+      'while (1);{"a":1}',
+      'for ( ; ; );[1]',
+      ')]}\n{"a":1}',
+      'cb({"user":null,"error":"invalid_token"})',
+      '/**/ typeof cb === \'function\' && cb({"a":1});',
+      '/**/cb({"a":1});',
+      'jQuery_1.cb ( [1] )',
+      'cb("quoted notice")',
+      '\u00a0cb(null)',
     ])
       assert.deepEqual(readStepJson({ body }), { kind: 'unread' }, JSON.stringify(body))
   })
@@ -110,11 +125,31 @@ describe('readStepJson: parsed | absent | unread, never undefined', () => {
       { body: '<!doctype html><html></html>' },
       { body: 'null' },
       { body: '"quoted"' },
-      { body: 'while(true);{}' },
+      { body: 'Hello (world): plain text' },
+      { body: 'note: cb({"a":1})' },
       { body: new Uint8Array([0x7b]) },
       { json: undefined, body: 42 },
     ])
       assert.deepEqual(readStepJson(step), { kind: 'absent' }, JSON.stringify(step))
+  })
+
+  test('a standalone JSONP call is unread; a chained UJS script call or a following statement is not JSONP', () => {
+    // Standalone JSONP denials fail closed (never data, never plain text), with trailing `;`, comments or a cut body.
+    for (const body of [
+      'cb({"ok":false,"error":"forbidden"});',
+      'cb({"ok":false,"error":"forbidden"}) ; /* done */ // eof\n;',
+      'cb({"note":"a ) inside \\" a string","n":[1,{"x":")"}]})',
+      'cb({"ok":false,"error":"forb',
+    ])
+      assert.deepEqual(readStepJson({ body }), { kind: 'unread' }, JSON.stringify(body))
+    // `text/javascript` UJS responses chain a method call after `$("#r")`: script, not a callback wrapper.
+    for (const body of [
+      '$("#r").html("{\\"ok\\":true}")',
+      '$("#r").html("{\\"ok\\":true}");',
+      'cb({"a":1}); document.title = "x"',
+      'cb({"a":1})(2)',
+    ])
+      assert.deepEqual(readStepJson({ body }), { kind: 'absent' }, JSON.stringify(body))
   })
 })
 
@@ -259,6 +294,19 @@ describe('proof-receipt-5 conserved_balance: an unread serial 2xx response never
     assert.equal(v.confirmed, false)
     assert.match(v.reason, /no single host reading/)
   })
+
+  test('c60-9115017b76: an unread acknowledged burst response rejects symmetrically, never a serial-derived debit', () => {
+    const tp = {
+      serial_1: { body: '{"ok":true}' },
+      serial_post: { body: '{"hold":null,"wallet":{"balance":92}}' },
+    }
+    assert.equal(verdict(tp).confirmed, true)
+    for (const id of ['burst_1', 'burst_2', 'burst_3']) {
+      const v = verdict({ ...tp, [id]: { body: '{"ok":true,"ok":true}' } })
+      assert.equal(v.confirmed, false, id)
+      assert.match(v.reason, /Concurrent burst response JSON has no single host reading/, id)
+    }
+  })
 })
 
 describe('proof-receipt-3 auth_bypass: an XSSI / JSONP-guarded body is unread, never text_body', () => {
@@ -327,6 +375,32 @@ describe('proof-receipt-3 auth_bypass: an XSSI / JSONP-guarded body is unread, n
       assert.equal(v.confirmed, false, body)
       assert.match(v.reason, /no single host reading/, body)
     }
+  })
+
+  test('c60-c194efc9eb: a 200 JSONP / callback denial (and spaced or quote-less guards) rejects as unread, never text_body', () => {
+    const pin = JSON.parse(
+      readFileSync(
+        new URL('./parity/corpus/r305-qa-c60-c194efc9eb-jsonp-denial-fp.json', import.meta.url),
+        'utf8',
+      ),
+    ) as { exchanges: { arm: string; body: string }[] }
+    const pinned = pin.exchanges.find(e => e.arm === 'probe')!.body
+    assert.equal(pinned, 'cb({"user":null,"error":"invalid_token"})')
+    for (const body of [
+      pinned,
+      `/**/ typeof cb === 'function' && cb({"user":null,"error":"invalid_token"});`,
+      'while (1);{"user":null,"error":"invalid_token"}',
+      ')]}\n{"user":null,"error":"invalid_token"}',
+      'jQuery_3.cb ( {"user":null,"error":"invalid_token"} )',
+    ]) {
+      const v = verdict(body)
+      assert.equal(v.confirmed, false, body)
+      assert.match(v.reason, /no single host reading/, body)
+      assert.doesNotMatch(v.reason, /text_body/, body)
+    }
+    // Noisy TP twin: substantive text that merely holds a parenthesis is still plain text.
+    const text = verdict('Retention (days): 30; owner ops@tenant-a.example; SSO enforced')
+    assert.equal(text.confirmed, true, text.reason)
   })
 })
 
@@ -517,6 +591,120 @@ describe('anon-create-entitlement: an unread probe body is soft-denied (c60-e869
       (r.evidence as { probeDeniedBy?: string } | undefined)?.probeDeniedBy,
       'soft_denied_legacy',
     )
+  })
+
+  /** The readable TP probe plus `extra` entries recorded before it (c60-62375a63a5). */
+  const KEY = 'sk-c60-62375a63a5-owner-a-9f41d2'
+  const READABLE = {
+    json: { data: { id: 'd-91' }, errors: [] },
+    body: '{"data":{"id":"d-91"},"errors":[]}',
+  }
+  const runWith = (extra: readonly Record<string, unknown>[], probe: Record<string, unknown>) =>
+    assessMissingAuthenticationDifferential({
+      entries: [
+        step('g', 'setup', 401, '{"error":"no"}', { pathAndQuery: SIBLING }),
+        {
+          ...step('gw', 'setup', 200, '{"url":"https://s.example.invalid/u"}', {
+            pathAndQuery: SIBLING,
+            actor: actor('alice', 'bearer'),
+            requestHeaders: { 'content-type': 'application/json', authorization: TOKEN },
+            json: { url: 'https://s.example.invalid/u' },
+          }),
+          wireCredentialProvenance: WIRE,
+        },
+        ...extra,
+        step('c', 'control', 200, '{"data":{"id":"d-90"},"errors":[]}', {
+          actor: actor('alice', 'bearer'),
+          requestHeaders: { authorization: TOKEN },
+          json: { data: { id: 'd-90' }, errors: [] },
+        }),
+        step('p', 'probe', 200, READABLE.body, {
+          requestBody: '{"user":{"name":"a"}}',
+          ...READABLE,
+          ...probe,
+        }),
+      ] as never,
+      controlId: 'c',
+      probeId: 'p',
+      hostMints: [],
+    })
+  const keys = (body: string, json?: unknown) => ({
+    ...step('k', 'setup', 200, body, {
+      method: 'GET',
+      pathAndQuery: '/api/account/api-keys',
+      actor: actor('alice', 'bearer'),
+      requestHeaders: { authorization: TOKEN },
+      ...(json !== undefined ? { json } : {}),
+    }),
+    wireCredentialProvenance: WIRE,
+  })
+  const sendsKey = { requestBody: `{"user":{"name":"a"},"note":"${KEY}"}` }
+
+  test('c60-62375a63a5: an unread setup response minting a key the probe sends vetoes as unseen credential material', () => {
+    // Noisy TP twin: the same readable probe with an unrelated readable setup still confirms.
+    assert.equal(runWith([keys('{"label":"ci"}', { label: 'ci' })], sendsKey).confirmed, true)
+    // A readable setup minting the key: the credential scan sees the sent key.
+    const seen = runWith(
+      [keys(`{"label":"ci","api_key":"${KEY}"}`, { label: 'ci', api_key: KEY })],
+      sendsKey,
+    )
+    assert.equal(seen.confirmed, false)
+    assert.match(seen.reason, /a principal credential value/)
+    // The pinned repeated-key setup (no host reading) and a broker-cut setup veto as unseen, never as credential-free.
+    for (const setup of [
+      keys(`{"label":"ci","api_key":"${KEY}","api_key":"${KEY}"}`),
+      {
+        ...keys(`{"label":"ci","api_key":"${KEY}"}`, { label: 'ci', api_key: KEY }),
+        step: {
+          ...keys('{}').step,
+          body: `{"label":"ci","api_key":"${KEY}"}`,
+          json: { label: 'ci', api_key: KEY },
+          responseHeaders: { 'x-kovo-truncated': 'budget' },
+        },
+      },
+    ]) {
+      const r = runWith([setup], sendsKey)
+      assert.equal(r.confirmed, false, setup.step.body)
+      assert.equal(r.rejectedBy, 'probe_not_anonymous', setup.step.body)
+      assert.match(r.reason, /a transcript response is unread or past the JSON walk ceiling/)
+    }
+  })
+
+  test('c60-62375a63a5: a prior list serving the minted id JSON-escaped, or with no single reading, never reads as fresh', () => {
+    const mint = (id: string) => ({
+      json: { data: { id }, errors: [] },
+      body: JSON.stringify({ data: { id }, errors: [] }),
+    })
+    const MINTED = 'projects/p1/docs/9'
+    const listing = (body: string) =>
+      step('l', 'setup', 200, body, {
+        method: 'GET',
+        pathAndQuery: '/api/files',
+        actor: actor('alice', 'bearer'),
+        requestHeaders: { authorization: TOKEN },
+      })
+    // Noisy TP twin: a prior listing holding only other ids keeps the probe's id fresh.
+    const fresh = runWith([listing('{"items":[{"id":"projects\\/p1\\/docs\\/4"}]}')], mint(MINTED))
+    assert.equal(fresh.confirmed, true, fresh.reason)
+    // `\/`-escaped: the decoded reading lists the minted id, so it is pre-existing, never freshly minted.
+    const escaped = runWith(
+      [listing('{"items":[{"id":"projects\\/p1\\/docs\\/9"}]}')],
+      mint(MINTED),
+    )
+    assert.equal(escaped.confirmed, false)
+    assert.equal(escaped.rejectedBy, 'no_persisted_resource')
+    // No single reading (a repeated key, a cut): it may list any id, and may mint any credential (fail closed either way).
+    for (const body of [
+      '{"items":[{"id":"projects\\/p1\\/docs\\/4"}],"items":[]}',
+      '{"items":[{"id":"projects\\/p1\\/do',
+    ]) {
+      const r = runWith([listing(body)], mint(MINTED))
+      assert.equal(r.confirmed, false, body)
+      assert.ok(
+        ['no_persisted_resource', 'probe_not_anonymous'].includes(String(r.rejectedBy)),
+        body,
+      )
+    }
   })
 })
 
@@ -813,8 +1001,13 @@ describe('baseline-disclosure isReadOnlyDirectoryOrMetadataImpact: an unread ter
   const get = (pathAndQuery: string, body: string, json?: unknown): Term =>
     term({ method: 'GET', pathAndQuery, body, ...(json !== undefined ? { json } : {}) })
 
-  test('the pinned repeated-key body on a non-directory path vetoes; its readable twin lifts the veto', () => {
-    assert.ok(prb.body.includes('"name":"Org A","name":'), 'fixture repeats a key')
+  const REPEATED_ORG = '{"id":"org_a","name":"Org A","name":"Org A (archived)"}'
+
+  test('the pinned JSONP-wrapped body on a non-directory path vetoes; its readable twin lifts the veto', () => {
+    assert.ok(
+      prb.body.startsWith('/**/ typeof cb'),
+      'fixture is an Express-style JSONP wrapper (c60-c194efc9eb)',
+    )
     assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, prb.body)), true)
     const twin = '{"id":"org_a","name":"Org A"}'
     assert.equal(
@@ -824,9 +1017,52 @@ describe('baseline-disclosure isReadOnlyDirectoryOrMetadataImpact: an unread ter
     )
   })
 
-  test('a host json beside a repeated-key raw body is one last-wins fold: still unread, still vetoed', () => {
+  test('a repeated-key body vetoes, also beside a host json (one last-wins fold: still unread)', () => {
+    assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, REPEATED_ORG)), true)
     const json = { id: 'org_a', name: 'Org A (archived)' }
-    assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, prb.body, json)), true)
+    assert.equal(
+      isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, REPEATED_ORG, json)),
+      true,
+    )
+  })
+
+  test('c60-967d3f645a: a broker-cut body with a complete-looking prefix holds the veto (pinned framing cut)', () => {
+    const pin = JSON.parse(
+      readFileSync(
+        new URL(
+          './parity/corpus/r305-qa-c60-967d3f645a-framing-cut-baseline-fp.json',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+    ) as {
+      exchanges: (Ex & { responseHeaders: Record<string, string> })[]
+      composite: { terminalExchangeId: string }
+    }
+    const cut = pin.exchanges.find(e => e.id === pin.composite.terminalExchangeId)!
+    assert.ok(Object.keys(cut.responseHeaders).includes('x-kovo-truncated'))
+    for (const json of [undefined, JSON.parse(cut.body)]) {
+      const t = term({
+        method: 'GET',
+        pathAndQuery: cut.pathAndQuery,
+        body: cut.body,
+        responseHeaders: cut.responseHeaders,
+        ...(json !== undefined ? { json } : {}),
+      })
+      assert.equal(isReadOnlyDirectoryOrMetadataImpact(t), true, `json=${JSON.stringify(json)}`)
+    }
+    // Noisy TP twin: the same complete body without the cut mark lifts the veto off a non-directory path.
+    assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(cut.pathAndQuery, cut.body)), false)
+  })
+
+  test('JSONP, spaced and quote-less guards and a BOM lead are unread and veto', () => {
+    for (const body of [
+      'cb({"id":"org_a","name":"Org A"})',
+      'while (1);{"id":"org_a","name":"Org A"}',
+      ')]}\n{"id":"org_a","name":"Org A"}',
+      '\ufeff{"id":"org_a","name":"Org A"}',
+    ])
+      assert.equal(isReadOnlyDirectoryOrMetadataImpact(get(prb.pathAndQuery, body)), true, body)
   })
 
   test('malformed, cut and XSSI-guarded bodies are unread and veto on a non-directory path', () => {
@@ -989,18 +1225,17 @@ describe('effect-typing: an unread response is never typed as a mint and never v
     route: `${ROUTE}/rt-2`,
   }
 
-  test('classifyTerminalEffect: a repeated-key body without a host json fails closed as protected', () => {
+  test('classifyTerminalEffect: an unread body is its own kind, never a mint nor exfiltration credit (c60-9115017b76)', () => {
     assert.equal(classifyTerminalEffect(mint).kind, 'capability_mint_only')
-    for (const body of [repeated, `)]}'\n${mintBody}`, '{"template":']) {
+    for (const body of [repeated, `)]}'\n${mintBody}`, '{"template":', `cb(${mintBody})`]) {
       const c = classifyTerminalEffect(unread(mint, body))
-      assert.equal(c.kind, 'protected_data_exfiltration', body)
+      assert.equal(c.kind, 'unread_response', body)
+      assert.equal(c.isProtectedEffect, false, body)
+      assert.equal(c.signals.protectedPayloadCount, 0, body)
       assert.equal(c.reason, 'unread_json_body_fail_closed', body)
     }
     // A host json beside a repeated-key raw body is one last-wins fold: still unread.
-    assert.equal(
-      classifyTerminalEffect({ ...mint, body: repeated }).kind,
-      'protected_data_exfiltration',
-    )
+    assert.equal(classifyTerminalEffect({ ...mint, body: repeated }).kind, 'unread_response')
   })
 
   test('isCapabilityOrGrantMintResponse: only a parsed reading types as a grant mint', () => {
@@ -1123,5 +1358,142 @@ describe('no-kernel-bare-json-parse: every JSON.parse spelling and body-field re
   test('a helper parsing non-body text stays inside general debt', () => {
     const src = 'const parseBody = (b) => JSON.parse(b)\nexport const f = (text) => parseBody(text)'
     assert.deepEqual(check({ [DEBT1]: src }), [])
+  })
+})
+
+describe('readStepJson / readBodyJson: a broker cut mark is unread, a json-less body decodes once (c60-967d3f645a)', () => {
+  test('a broker cut mark (any case, any value) is unread even beside a complete-looking recorded reading', () => {
+    for (const responseHeaders of [
+      { 'x-kovo-truncated': '1' },
+      { 'X-Kovo-Truncated': 'framing' },
+      { ' x-kovo-truncated ': '' },
+    ])
+      for (const step of [
+        { json: { id: 'org_a' }, body: '{"id":"org_a"}' },
+        { body: '{"id":"org_a"}' },
+        { body: 'plain text' },
+      ])
+        assert.deepEqual(
+          readStepJson({ ...step, responseHeaders }),
+          { kind: 'unread' },
+          JSON.stringify(responseHeaders),
+        )
+    assert.deepEqual(
+      readStepJson({ json: { id: 'org_a' }, body: '{"id":"org_a"}', responseHeaders: {} }),
+      {
+        kind: 'parsed',
+        value: { id: 'org_a' },
+      },
+    )
+  })
+
+  test('readBodyJson: the sealed wire codec decodes a json-less body once; a refused body stays unread', () => {
+    assert.deepEqual(readBodyJson({ body: '{"id":"projects\\/p1"}' }), {
+      kind: 'parsed',
+      value: { id: 'projects/p1' },
+    })
+    assert.deepEqual(readBodyJson({ body: ' \n[1]\t' }), { kind: 'parsed', value: [1] })
+    for (const body of ['{"a":1,"a":2}', '{"a":1', '\ufeff{"a":1}', '\u00a0{"a":1}', 'cb({"a":1})'])
+      assert.deepEqual(readBodyJson({ body }), { kind: 'unread' }, JSON.stringify(body))
+    assert.deepEqual(
+      readBodyJson({ body: '{"a":1}', responseHeaders: { 'x-kovo-truncated': '1' } }),
+      { kind: 'unread' },
+    )
+    assert.deepEqual(readBodyJson({ body: 'ok' }), { kind: 'absent' })
+    assert.deepEqual(readBodyJson({ json: { a: 2 }, body: '{"a":1}' }), {
+      kind: 'parsed',
+      value: { a: 2 },
+    })
+  })
+
+  test('asJson trims RFC 8259 whitespace only (SP / HT / LF / CR), never NBSP, U+2028 or a BOM (c60-9115017b76)', () => {
+    assert.deepEqual(asJson(' \t\r\n{"a":1}\n '), { a: 1 })
+    for (const lead of ['\u00a0', '\u2028', '\ufeff', '\u200b'])
+      assert.equal(asJson(`${lead}{"a":1}`), undefined, JSON.stringify(lead))
+  })
+})
+
+describe('composite-terminal-3 isThirdPartyMutation: an unread terminal response never takes the third-party pass (c60-9115017b76)', () => {
+  const USER = '/v1/users/42'
+  const OBSERVER = { handle: 'user_b', role: 'member', tenant: 'org_a' }
+  const ACTOR = { handle: 'member_a', role: 'member', tenant: 'org_a' }
+  const entry = (x: {
+    id: string
+    arm?: 'control' | 'probe'
+    method?: string
+    json?: unknown
+    body: string
+    requestJson?: unknown
+    persona: typeof ACTOR
+    ts: number
+  }): HostTranscriptEntry => ({
+    exchangeId: x.id,
+    origin: ORIGIN,
+    seq: x.ts,
+    timestampMs: T0 + x.ts,
+    actorPersona: x.persona.handle,
+    cleanSession: true,
+    step: {
+      id: x.id,
+      arm: x.arm ?? 'probe',
+      method: x.method ?? 'GET',
+      status: 200,
+      actor: { ...x.persona, auth: 'bearer', sameSite: null } as ImpactStep['actor'],
+      route: USER,
+      pathAndQuery: USER,
+      ...(x.json !== undefined ? { json: x.json } : {}),
+      body: x.body,
+      ...(x.requestJson !== undefined ? { requestJson: x.requestJson } : {}),
+      requestHeaders: {
+        authorization: `Bearer t-${x.persona.handle}`,
+        'content-type': 'application/json',
+      },
+      responseHeaders: { 'content-type': 'application/json' },
+    },
+  })
+  const read = (id: string, role: string, ts: number) => {
+    const json = { id: '42', role, bio: 'a' }
+    return entry({ id, arm: 'control', json, body: JSON.stringify(json), persona: OBSERVER, ts })
+  }
+  const guard = (t: HostTranscriptEntry): string | null => {
+    const all = [t, read('bl', 'member', 10), read('rb', 'admin', 50)]
+    return evaluateRoleMutationProtectedEffectGuard({
+      termEx: t,
+      normCls: 'privilege_escalation',
+      contract: 'access_control',
+      postRbIds: [],
+      preChainControlIds: [],
+      chainExchangeIds: all.map(e => e.exchangeId),
+      entriesById: new Map(all.map(e => [e.exchangeId, e])),
+      hasEntryBody: e => e.step.json !== undefined,
+      isStubEntry: () => false,
+      sameActor: (a, b) => a.actorPersona === b.actorPersona,
+    })
+  }
+  const term = (body: string, json?: unknown) =>
+    entry({
+      id: 'prb',
+      method: 'PATCH',
+      body,
+      json,
+      requestJson: { role: 'admin' },
+      persona: ACTOR,
+      ts: 30,
+    })
+
+  test('noisy TP twin: a readable terminal echo plus an observer before/after delta takes the pass', () => {
+    assert.equal(guard(term('{"id":"42","role":"admin"}', { id: '42', role: 'admin' })), null)
+  })
+
+  test('a repeated-key, JSONP-wrapped or broker-cut terminal hides any contradiction and vetoes', () => {
+    for (const t of [
+      term('{"id":"42","role":"member","role":"admin"}'),
+      term('{"id":"42","role":"member","role":"admin"}', { id: '42', role: 'admin' }),
+      term('cb({"id":"42","role":"member"})'),
+    ])
+      assert.equal(guard(t), ROLE_MUTATION_PROTECTED_EFFECT_HINT, String(t.step.body))
+    const cut = term('{"id":"42","role":"admin"}', { id: '42', role: 'admin' })
+    cut.step.responseHeaders = { ...cut.step.responseHeaders, 'x-kovo-truncated': 'framing' }
+    assert.equal(guard(cut), ROLE_MUTATION_PROTECTED_EFFECT_HINT)
   })
 })

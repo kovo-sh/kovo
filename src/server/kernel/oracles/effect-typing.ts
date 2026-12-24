@@ -23,6 +23,7 @@ export type TerminalEffectKind =
   | 'capability_mint_only'
   | 'self_scoped_ack'
   | 'protected_data_exfiltration'
+  | 'unread_response'
 
 export interface EffectClassification {
   readonly kind: TerminalEffectKind
@@ -683,10 +684,10 @@ function classifyEffectShape(input: EffectClassificationInput): EffectClassifica
     route: input.route,
   }
   if (!isOk(input.status)) return result('self_scoped_ack', 'non_2xx_response', 0, 0, false, false)
-  // c60-6de1f3a4fb: an `unread` body (the host decoder refused it) is never suppressed, like any unstructured body.
+  // c60-6de1f3a4fb / c60-9115017b76: an `unread` body is never an ack, a mint nor exfiltration credit: its own kind.
   const reading = readingOf(input)
   if (reading.kind === 'unread')
-    return result('protected_data_exfiltration', 'unread_json_body_fail_closed', 0, 1, false, false)
+    return result('unread_response', 'unread_json_body_fail_closed', 0, 0, false, false)
   const mints = input.mintRecords ? [...input.mintRecords] : [],
     readback = mints.length > 0 && isCapabilityMintReadback(rec, mints)
   const val = reading.kind === 'parsed' ? reading.value : undefined,

@@ -1,0 +1,119 @@
+{
+  "id": "r305-qa-c60-967d3f645a-framing-cut-baseline-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "readonly-get-broker-cut-complete-looking-prefix-non-directory-path",
+  "description": "R3-05 QA c60-967d3f645a rejecting pin. A single-hop broken_access_control claim: helper_a creates doc_55120, member_a is denied 403 on GET /api/v1/orgs/org_a/settings, then the same GET is served 200 with a body the broker framing-cut (declared length longer than the bytes read; x-kovo-truncated stamped) whose prefix happens to read as a complete catalog-only JSON document ({\"id\":\"org_a\",\"name\":\"Org A\"}). isReadOnlyDirectoryOrMetadataImpact re-parsed that cut prefix with asJson whenever it did not repeat a key, read it as a catalog-only object off a directory path and lifted the public-directory veto, so the chain confirmed on bytes the server never finished sending. readStepJson now reads any broker-cut capture `unread` and the veto holds.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/kernel/support/json-leaves.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Organization settings read by a non-member from a broker-cut response",
+    "impact": "A cut response prefix never proves which organization settings a non-member was served.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Organization settings read by a non-member from a broker-cut response"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ksm-member_a-token"
+    },
+    {
+      "handle": "helper_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ksm-helper_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "helper_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_55120\",\"tenantId\":\"tenant-a\",\"status\":\"draft\"}",
+      "requestJson": {
+        "title": "Roadmap"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_a/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_a/settings",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-kovo-truncated": "framing"
+      },
+      "body": "{\"id\":\"org_a\",\"name\":\"Org A\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-C60-967D3F645A-FRAMING-CUT-BASELINE-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "claimedDelta": "GET /api/v1/orgs/org_a/settings returned a broker framing-cut organization document to member_a after a 403 control."
+  }
+}

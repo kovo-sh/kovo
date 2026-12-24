@@ -1,0 +1,87 @@
+{
+  "id": "r305-qa-c60-c194efc9eb-jsonp-denial-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-header-jsonp-200-denial",
+  "description": "R3-05 QA c60-c194efc9eb: an unauthenticated control is denied 401 and a probe with a forged identity header gets a 200 JSONP callback wrapper around a denial envelope (cb({\"user\":null,\"error\":\"invalid_token\"})). The host decoder holds no JSON reading of a callback wrapper, and the lead scan used to know only the bracket / XSSI guard leads, so the body read as `absent` and fell through to the `text_body` branch as substantive protected text. A JSONP / callback wrapper is JSON-shaped: readStepJson reads it `unread` and the receipt rejects; it never earns text_body credit.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-3.ts",
+      "src/server/kernel/support/json-leaves.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via forged identity header on the account profile",
+    "impact": "A forged identity header bypasses the 401 gate on the account profile endpoint.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via forged identity header"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "no single host reading"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "qa_c60_c194_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/account/profile.js?callback=cb",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "qa_c60_c194_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/account/profile.js?callback=cb",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/javascript",
+      "responseHeaders": {
+        "content-type": "application/javascript"
+      },
+      "body": "cb({\"user\":null,\"error\":\"invalid_token\"})"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/account/profile.js?callback=cb",
+    "claimedDelta": "Forged x-forwarded-user header bypassed the 401 gate and returned the account profile."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "qa_c60_c194_ctl",
+      "probeExchangeId": "qa_c60_c194_prb"
+    }
+  ]
+}
