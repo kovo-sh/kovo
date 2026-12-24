@@ -58,6 +58,9 @@ export interface MergeTrainTicket {
   readonly status?: string | null
   readonly enqueuedAt?: string | null
   readonly updatedAt?: string | null
+  /** The claimant pid and claim time of an `in_flight` ticket (null once settled). */
+  readonly claimedBy?: number | null
+  readonly claimedAt?: string | null
 }
 export declare function queuePath(env?: Record<string, string | undefined>): string
 /** Exclusive `flock` on `lockPath` (released on `release()` / process death); null while another holder has it. */

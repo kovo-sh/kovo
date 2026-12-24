@@ -1,0 +1,184 @@
+/**
+ * Red fix-forward lane boundary (merge-train-red-fix-forward.mts `settleFault`): when the settle AND the release of the
+ * claim both throw (a queue flock still busy), the daemon's own live pid keeps the claim in_flight and no dead-pid
+ * reclaim ever frees it. The attempt ledgers it as `stranded`; the next attempt releases it first, so the emergency
+ * ticket is claimable again. A ledgered claim the queue no longer names (re-claimed since) is never touched.
+ * Real git repo + temp queue + real lock primitive; the release is made to fail by blocking the queue's atomic-write
+ * temp path (a directory there), which throws inside `withQueue` exactly as a busy flock does: before any write.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test, type TestContext } from 'node:test'
+import { readRedLock, stampRedLock } from '../scripts/lib/main-red-lock-ownership.mts'
+import {
+  QUEUE_LOCK_BUSY,
+  criticalClaimable,
+  enqueueBranch,
+  queuePath,
+  readQueue,
+} from '../scripts/lib/merge-train-queue.mjs'
+import {
+  attemptRedFixForward,
+  readRedFixForwardRecord,
+  type RedFixForwardDeps,
+} from '../scripts/lib/merge-train-red-fix-forward.mts'
+import type { WaivedGate } from '../scripts/lib/merge-train-red-revert-landing.mts'
+import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
+
+const ENV_KEYS = ['KOVO_STATE_DIR', 'KOVO_GATE_STATE_DIR', 'KOVO_TMPDIR', 'KOVO_POOL_LEASES_PATH']
+const SAVED_ENV = Object.fromEntries(ENV_KEYS.map(k => [k, process.env[k]]))
+after(() => {
+  for (const [k, v] of Object.entries(SAVED_ENV))
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
+})
+
+function fixture(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-red-ff-stranded-'))
+  const repo = join(root, 'repo')
+  const state = join(root, 'state')
+  mkdirSync(repo)
+  seedThisHostTrainRecord(state)
+  process.env.KOVO_STATE_DIR = state
+  process.env.KOVO_GATE_STATE_DIR = state
+  process.env.KOVO_TMPDIR = join(root, 'tmp')
+  process.env.KOVO_POOL_LEASES_PATH = join(root, 'pool-leases.json')
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const env: NodeJS.ProcessEnv = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))),
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 't',
+    GIT_AUTHOR_EMAIL: 't@t',
+    GIT_COMMITTER_NAME: 't',
+    GIT_COMMITTER_EMAIL: 't@t',
+  }
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', args, { cwd: repo, env, encoding: 'utf8' })
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  git('init', '-q', '-b', 'main')
+  writeFileSync(join(repo, 'base.txt'), 'base\n')
+  git('add', '.')
+  git('commit', '-q', '-m', 'base')
+  git('checkout', '-q', '-b', 'agents/fix-a', 'main')
+  writeFileSync(join(repo, 'fix.txt'), 'fix\n')
+  git('add', '.')
+  git('commit', '-q', '-m', 'fix')
+  const sha = git('rev-parse', 'HEAD')
+  git('checkout', '-q', 'main')
+  // The lock is present at enqueue: the critical ticket is admitted `main_red` (an emergency fix-forward).
+  const lockFile = join(state, 'main-red.lock')
+  const body = `source=merge_batch_main_red\nsha=${'c'.repeat(40)}\nfailed_tests=tests/x.test.ts\n`
+  assert.equal(stampRedLock(lockFile, body, 'create').outcome, 'created')
+  const token = readRedLock(lockFile)!.token
+  const file = queuePath()
+  enqueueBranch({ branch: 'agents/fix-a', sha, priority: 'critical', nonKernel: true }, {
+    file,
+    now: () => '2026-01-01T00:00:00.000Z',
+  } as { file: string })
+  const ticket = () =>
+    readQueue(file).entries.find(e => e.branch === 'agents/fix-a')! as ReturnType<
+      typeof readQueue
+    >['entries'][number] & { readonly claimedBy?: number | null }
+  /** Block (or unblock) `withQueue`'s atomic-write temp path, so every queue write throws before it lands. */
+  const blockWrites = () => mkdirSync(`${file}.tmp.${process.pid}`)
+  const unblockWrites = () => rmSync(`${file}.tmp.${process.pid}`, { recursive: true })
+  const lines: string[] = []
+  const gates: string[] = []
+  const d: RedFixForwardDeps = {
+    repo,
+    base: 'main',
+    push: false,
+    lockFile,
+    stateDir: state,
+    queueFile: file,
+    acquireLock: () => ({ release() {} }),
+    runMergeBatch: async (branch): Promise<WaivedGate> => {
+      gates.push(branch)
+      return { kind: 'reported', row: { branch, status: 'GATE_FAILED', sha: '', note: 'gate' } }
+    },
+    abortSignal: new AbortController().signal,
+    log: l => lines.push(l),
+    now: () => '2026-12-24T00:00:00.000Z',
+  }
+  /** A gate whose settle throws QUEUE_LOCK_BUSY, with every later queue write blocked (the release throws too). */
+  const strandingGate = async (branch: string): Promise<WaivedGate> => {
+    const busy = Object.assign(new Error('merge-train queue lock busy for 15s'), {
+      code: QUEUE_LOCK_BUSY,
+    })
+    const row = {
+      branch,
+      status: 'GATE_FAILED',
+      sha: '',
+      get note(): string {
+        blockWrites()
+        throw busy
+      },
+    }
+    return { kind: 'reported', row }
+  }
+  return { file, state, token, ticket, unblockWrites, lines, gates, d, strandingGate }
+}
+
+test('a fault whose release also throws ledgers the claim; the next attempt releases it and re-gates the fix', async t => {
+  const f = fixture(t)
+  const r = await attemptRedFixForward({ ...f.d, runMergeBatch: f.strandingGate })
+  assert.equal(r.kind === 'attempted' && r.record.outcome, 'fault')
+  assert.match(r.kind === 'attempted' ? r.record.detail : '', /^released=0 /)
+  const stuck = f.ticket()
+  assert.deepEqual([stuck.state, stuck.claimedBy], ['in_flight', process.pid], 'still owned')
+  assert.deepEqual(readRedFixForwardRecord(f.state)?.stranded, {
+    branch: 'agents/fix-a',
+    sha: stuck.sha,
+    claimedBy: process.pid,
+    claimedAt: (stuck as { claimedAt?: string }).claimedAt,
+  })
+  assert.equal(criticalClaimable(f.file, 'emergency'), false, 'a live-pid claim no reclaim frees')
+
+  // The queue is writable again: the next attempt releases the ledgered claim first, then gates the fix.
+  f.unblockWrites()
+  const again = await attemptRedFixForward(f.d)
+  assert.ok(
+    f.lines.some(
+      l => l.startsWith('RED_FIX_FORWARD_STRANDED_RELEASED ') && l.includes('owned=true'),
+    ),
+  )
+  assert.equal(again.kind === 'attempted' && again.record.outcome, 'failed')
+  assert.deepEqual(f.gates, ['agents/fix-a'], 'the released fix was re-claimed and gated')
+  assert.equal(readRedFixForwardRecord(f.state)?.stranded, null)
+  assert.equal(
+    readRedLock(join(f.state, 'main-red.lock'))?.token,
+    f.token,
+    'a failed fix keeps the lock',
+  )
+})
+
+test('a release that throws again keeps the ledger; a ledgered claim re-claimed since is never released', async t => {
+  const f = fixture(t)
+  await attemptRedFixForward({ ...f.d, runMergeBatch: f.strandingGate })
+  // Writes still blocked: the stranded release throws again, the ledger stays, nothing is claimed.
+  const blocked = await attemptRedFixForward(f.d)
+  assert.deepEqual(blocked, { kind: 'none', reason: 'stranded_release_failed' })
+  assert.ok(readRedFixForwardRecord(f.state)?.stranded, 'still ledgered for the next attempt')
+  f.unblockWrites()
+
+  // Another claimant re-claimed the ticket since (a new claim time): the ledger is dropped, the claim untouched.
+  const q = JSON.parse(readFileSync(f.file, 'utf8'))
+  const e = q.entries.find((x: { branch: string }) => x.branch === 'agents/fix-a')
+  e.claimedAt = '2026-12-24T01:00:00.000Z'
+  writeFileSync(f.file, `${JSON.stringify(q, null, 2)}\n`)
+  const r = await attemptRedFixForward(f.d)
+  assert.ok(
+    f.lines.some(
+      l => l.startsWith('RED_FIX_FORWARD_STRANDED_RELEASED ') && l.includes('owned=false'),
+    ),
+  )
+  assert.deepEqual(r, { kind: 'none', reason: 'no_emergency_ticket' })
+  assert.deepEqual([f.ticket().state, f.gates], ['in_flight', []])
+  assert.equal(readRedFixForwardRecord(f.state)?.stranded, null)
+})

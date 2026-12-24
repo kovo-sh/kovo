@@ -28,6 +28,9 @@
  *   5. the lane boundary: anything that throws between the claim and its settlement (a `QUEUE_LOCK_BUSY` settle, a
  *      git fault) releases the claim (queue CAS: in_flight -> queued only) and records `outcome=fault`, so the
  *      emergency ticket is never stranded in_flight under the daemon's live pid (merge-train-critical-lane `laneFault`).
+ *      When that release throws too (the queue flock still busy), the claim is ledgered as `stranded` in the record and
+ *      the next attempt releases it first (only while the queue still names that exact claim), so an owned claim that
+ *      no dead-pid reclaim will ever free is never left behind.
  * One `RED_FIX_FORWARD branch=… lock=… outcome=…` line per attempt; the last attempt is ledgered in
  * `<gate state>/red-fix-forward.json` and reported by `merge-queue-daemon.mjs --status`.
  */
@@ -49,6 +52,7 @@ import {
   criticalClaimable,
   dequeueReadyBatch,
   markFailed,
+  readQueue,
   releaseClaims,
 } from './merge-train-queue.mjs'
 import {
@@ -107,13 +111,28 @@ export interface RedFixForwardRecord {
   readonly detail: string
   /** Whether that lock is gone after the attempt (a landing clears it). */
   readonly lockCleared: boolean
+  /** The claim the lane boundary could not release (null: none); the next attempt releases it first. */
+  readonly stranded: StrandedClaim | null
   readonly at: string
+}
+
+/** An in_flight claim whose settle and release both threw; its claimant identity pins exactly that claim. */
+export interface StrandedClaim {
+  readonly branch: string
+  readonly sha: string
+  readonly claimedBy: number
+  readonly claimedAt: string
 }
 
 export type RedFixForwardAttempt =
   | {
       readonly kind: 'none'
-      readonly reason: 'no_lock' | 'no_emergency_ticket' | 'lock_not_waivable' | 'flock_busy'
+      readonly reason:
+        | 'no_lock'
+        | 'no_emergency_ticket'
+        | 'lock_not_waivable'
+        | 'flock_busy'
+        | 'stranded_release_failed'
     }
   | { readonly kind: 'attempted'; readonly record: RedFixForwardRecord }
 
@@ -139,6 +158,7 @@ export function redFixForwardLine(rec: RedFixForwardRecord): string {
   return (
     `RED_FIX_FORWARD branch=${rec.branch} sha=${short(rec.sha)} lock=${rec.lock} source=${rec.lockSource || '-'} ` +
     `outcome=${rec.outcome} status=${rec.status || '-'} lock_cleared=${rec.lockCleared} at=${rec.at}` +
+    (rec.stranded ? ` stranded=${short(rec.stranded.sha)}` : '') +
     (rec.detail ? ` detail=${rec.detail}` : '')
   )
 }
@@ -358,7 +378,7 @@ function settleFault(
   d: RedFixForwardDeps,
   claim: { readonly branch: string; readonly sha: string },
   err: unknown,
-): Settled {
+): Settled & { readonly released: boolean } {
   const reasons = [errText(err)]
   let released = 0
   try {
@@ -367,7 +387,59 @@ function settleFault(
   } catch (releaseErr) {
     reasons.push(`release: ${errText(releaseErr)}`)
   }
-  return { outcome: 'fault', status: '', detail: `released=${released} ${reasons.join('; ')}` }
+  const detail = `released=${released} ${reasons.join('; ')}`
+  return { outcome: 'fault', status: '', detail, released: released === 1 }
+}
+
+/** The ledgered claim of a claimed queue ticket (a claim without its claimant identity cannot be pinned: throws). */
+function strandedOf(claim: {
+  readonly branch: string
+  readonly sha: string
+  readonly claimedBy?: number | null
+  readonly claimedAt?: string | null
+}): StrandedClaim {
+  const { branch, sha, claimedBy, claimedAt } = claim
+  if (typeof claimedBy !== 'number' || typeof claimedAt !== 'string')
+    throw new Error(`RED_FIX_FORWARD: claim of ${branch} carries no claimant identity`)
+  return { branch, sha, claimedBy, claimedAt }
+}
+
+const writeRecord = (d: RedFixForwardDeps, rec: RedFixForwardRecord) =>
+  writeFileAtomic(
+    join(d.stateDir, RED_FIX_FORWARD_RECORD_FILE),
+    `${JSON.stringify(rec, null, 2)}\n`,
+    0o644,
+  )
+
+/**
+ * Release the claim the last attempt ledgered as stranded, only while the queue still names that exact claim
+ * (state, sha, claimant pid and claim time: a re-claim or settlement since is never touched). False: the release threw
+ * again, so the ledger stays for the next attempt.
+ */
+function releaseStranded(
+  d: RedFixForwardDeps,
+  rec: RedFixForwardRecord,
+  s: StrandedClaim,
+): boolean {
+  const e = readQueue(d.queueFile).entries.find(x => x.branch === s.branch)
+  const owned =
+    e?.state === 'in_flight' &&
+    e.sha === s.sha &&
+    e.claimedBy === s.claimedBy &&
+    e.claimedAt === s.claimedAt
+  if (owned) {
+    try {
+      releaseClaims([s], { file: d.queueFile })
+    } catch (err) {
+      d.log(
+        `RED_FIX_FORWARD_STRANDED_RELEASE_FAILED branch=${s.branch} sha=${short(s.sha)} ${errText(err)}`,
+      )
+      return false
+    }
+  }
+  d.log(`RED_FIX_FORWARD_STRANDED_RELEASED branch=${s.branch} sha=${short(s.sha)} owned=${owned}`)
+  writeRecord(d, { ...rec, stranded: null })
+  return true
 }
 
 /** Claim the oldest emergency ticket (flock held by the caller) and land it waiving `lock`. */
@@ -378,10 +450,13 @@ async function landOne(
   const [claim] = dequeueReadyBatch({ file: d.queueFile, max: 1, criticalOnly: 'emergency' })
   if (!claim) return null
   let settled: Settled
+  let stranded: StrandedClaim | null = null
   try {
     settled = await gateAndSettle(d, claim, lock.token)
   } catch (err) {
-    settled = settleFault(d, claim, err)
+    const { released, ...fault } = settleFault(d, claim, err)
+    settled = fault
+    if (!released) stranded = strandedOf(claim)
   }
   return {
     schema: RED_FIX_FORWARD_RECORD_SCHEMA,
@@ -391,6 +466,7 @@ async function landOne(
     lockSource: lock.source,
     ...settled,
     lockCleared: readRedLock(d.lockFile)?.token !== lock.token,
+    stranded,
     at: d.now(),
   }
 }
@@ -400,6 +476,9 @@ async function landOne(
  * landed through the gate with the observed lock id waived. `none`: nothing to attempt (or the flock is busy).
  */
 export async function attemptRedFixForward(d: RedFixForwardDeps): Promise<RedFixForwardAttempt> {
+  const prior = readRedFixForwardRecord(d.stateDir)
+  if (prior?.stranded && !releaseStranded(d, prior, prior.stranded))
+    return { kind: 'none', reason: 'stranded_release_failed' }
   const lock = readRedLock(d.lockFile)
   if (!lock) return { kind: 'none', reason: 'no_lock' }
   if (!criticalClaimable(d.queueFile, 'emergency'))
@@ -424,11 +503,7 @@ export async function attemptRedFixForward(d: RedFixForwardDeps): Promise<RedFix
   }
   if (!rec) return { kind: 'none', reason: 'no_emergency_ticket' }
   d.log(redFixForwardLine(rec))
-  writeFileAtomic(
-    join(d.stateDir, RED_FIX_FORWARD_RECORD_FILE),
-    `${JSON.stringify(rec, null, 2)}\n`,
-    0o644,
-  )
+  writeRecord(d, rec)
   return { kind: 'attempted', record: rec }
 }
 
