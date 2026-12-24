@@ -2,7 +2,12 @@
 import { AUTHZ_ROUTE_ROWS } from '../oracle-spec-authz-rows.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { unwitnessed, witnessedOnly, singleProbe } from '../prove-sealed-round-facts.ts'
+import {
+  hasExclusiveNonAuthzMint,
+  singleProbe,
+  unwitnessed,
+  witnessedOnly,
+} from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   ...AUTHZ_ROUTE_ROWS.intra_tenant_rbac,
@@ -14,7 +19,9 @@ export const spec: RouteRow = {
 
 /**
  * Universal `kovo-run --prove` candidate (auto): an authenticated probe (the host infers the role premise);
- * `self_grant` witness opts in.
+ * `self_grant` witness opts in. A round whose mints name a non-AuthZ claim alone is never one.
  */
 export const canSettle: RouteCanSettle = f =>
-  (unwitnessed(f) || witnessedOnly(f, 'self_grant')) && singleProbe(f)?.authenticated === true
+  (unwitnessed(f) || witnessedOnly(f, 'self_grant')) &&
+  !hasExclusiveNonAuthzMint(f) &&
+  singleProbe(f)?.authenticated === true

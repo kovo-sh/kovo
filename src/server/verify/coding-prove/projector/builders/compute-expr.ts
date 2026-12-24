@@ -104,13 +104,9 @@ export function computeExprRoundOf({ state, input }: ProjectorSettlementContext)
   const vulnClass = settledKernelClass(input.oracle, input.mode, COMPUTE_EXPR_CLASSES)
   if (vulnClass === null)
     return { kind: 'gap', result: kernelClassUnresolved(input, pathTemplate, COMPUTE_EXPR_CLASSES) }
-  // `mode: 'stored'`, any `afterRead` readback, or an answer only a later read served: 2-step store -> render custody;
-  // otherwise same-exchange (default).
-  if (
-    input.mode === 'stored' ||
-    state.exchanges.some(e => e.roleTag === 'afterRead') ||
-    answeredByLaterRead(state)
-  )
+  // `mode: 'stored'`, or a challenge whose own response lacks its answer while an `afterRead` is bound or a later read
+  // serves it: 2-step store -> render custody. Otherwise same-exchange (default), readbacks or not.
+  if (input.mode === 'stored' || settlesOnLaterRead(state))
     return storedRoundOf(state, pathTemplate, vulnClass)
   const [first, second] = state.mathChallenges
     .map(mc => ({
@@ -149,7 +145,7 @@ function storedRoundOf(
     result: rejectedSettlement(path, reasonCode, STORED_CHOREOGRAPHY_HINT),
   })
   const storeOf = (handle: string): RecordedRoundExchange | undefined =>
-    state.exchanges.find(e => e.roleTag !== 'afterRead' && e.usedHandles.includes(handle))
+    state.exchanges.find(e => !isBoundReadback(e) && e.usedHandles.includes(handle))
   const isRead = renderReadOf(state.exchanges)
   const [first, second] = state.mathChallenges
     .map(mc => ({ mc, store: storeOf(mc.exprHandle) }))
@@ -158,8 +154,12 @@ function storedRoundOf(
   const path = normalizePathTemplate(first.store.path)
   const benignStore = storeOf(first.mc.benignHandle)
   if (!benignStore) return gap('missing_benign_control', path)
-  if (!state.exchanges.some(e => isRead(e) && e.seq < benignStore.seq))
-    return gap('missing_stored_baseline', path)
+  // `kovo.prove({ control, observe, probe })` runs control < beforeRead < probe: that bound owner read ahead of the
+  // challenge is the round's baseline (and the control's render), so it need not precede the control.
+  const isBaseline = (e: RecordedRoundExchange): boolean =>
+    (isRead(e) && e.seq < benignStore.seq) ||
+    (e.roleTag === 'beforeRead' && e.seq < first.store.seq)
+  if (!state.exchanges.some(isBaseline)) return gap('missing_stored_baseline', path)
   const renderOf = (
     store: RecordedRoundExchange,
     wanted: (settled: RecordedRoundExchange) => boolean,
@@ -267,12 +267,19 @@ export interface RenderSeries {
   readonly reads: number
 }
 
-/** Which exchanges are a round's stored readbacks: the bound `afterRead` ones, else (none bound) every handle-free one. */
+/** A readback slot the script bound (`kovo.prove` / `kovo.diff` `observe`, `before`, `after`). */
+const isBoundReadback = (e: RecordedRoundExchange): boolean =>
+  e.roleTag === 'beforeRead' || e.roleTag === 'afterRead'
+
+/**
+ * Which exchanges are a round's stored readbacks: the bound `beforeRead` / `afterRead` ones once an `afterRead` is
+ * bound, else every handle-free one.
+ */
 function renderReadOf(
   exchanges: readonly RecordedRoundExchange[],
 ): (e: RecordedRoundExchange) => boolean {
   return exchanges.some(e => e.roleTag === 'afterRead')
-    ? e => e.roleTag === 'afterRead'
+    ? isBoundReadback
     : e => e.usedHandles.length === 0
 }
 
@@ -283,17 +290,22 @@ const servesAnswer = (ex: RecordedRoundExchange, mc: MathMintRecord): boolean =>
 const sameRenderRoute = (a: RecordedRoundExchange, b: RecordedRoundExchange): boolean =>
   a.method === b.method && normalizePathTemplate(a.path) === normalizePathTemplate(b.path)
 
-/** The first sent challenge's own response lacks its answer and a later handle-free read serves it (no role bound). */
-function answeredByLaterRead({ mathChallenges, exchanges }: RoundState): boolean {
+/**
+ * The first sent challenge's own response lacks its answer, and an `afterRead` is bound (whatever it serves: the kernel
+ * judges it) or a later handle-free read serves it. With no challenge sent, a bound `afterRead` alone selects it.
+ */
+function settlesOnLaterRead({ mathChallenges, exchanges }: RoundState): boolean {
+  const readBack = exchanges.some(e => e.roleTag === 'afterRead')
   for (const mc of mathChallenges) {
     const ex = exchanges.find(e => e.usedHandles.includes(mc.exprHandle))
     if (ex === undefined) continue
     return (
       !servesAnswer(ex, mc) &&
-      exchanges.some(e => e.seq > ex.seq && e.usedHandles.length === 0 && servesAnswer(e, mc))
+      (readBack ||
+        exchanges.some(e => e.seq > ex.seq && e.usedHandles.length === 0 && servesAnswer(e, mc)))
     )
   }
-  return false
+  return readBack
 }
 
 /**

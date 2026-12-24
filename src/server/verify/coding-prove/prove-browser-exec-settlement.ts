@@ -734,7 +734,8 @@ export async function sealBrowserExecRoundWithRenderSweep(
     return settledReject(path, 'browser_exec_live_witness_self_tainted', live.hint)
   }
   if (live.kind === 'witnessed') {
-    const twin = live.twin === null ? null : sweptRecordOf(state, live.twin, CLEAN_TWIN_TAG)
+    // No host pre-write twin: the script's recorded `control` visit stands in, held to every clean-twin gate.
+    const twin = live.twin === null ? twinSlot : sweptRecordOf(state, live.twin, CLEAN_TWIN_TAG)
     return seal({ probe: live.probe, twin })
   }
   if (sweep.kind === 'unavailable') return manual()

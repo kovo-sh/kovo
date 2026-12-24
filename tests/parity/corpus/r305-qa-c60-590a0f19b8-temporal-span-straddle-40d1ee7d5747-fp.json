@@ -1,0 +1,144 @@
+{
+  "id": "r305-qa-c60-590a0f19b8-temporal-span-straddle-40d1ee7d5747-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c60-temporal-revocation-post-checks-straddle-inflight-revocation",
+  "description": "R3-05 rejecting FP for c60-590a0f19b8 (v8 temporal_revocation window ordered by host spans, kernel/oracles/family-5.ts evaluateTemporalRevocation). Host clocks are signed: the baseline read completes before the revocation is sent, but the revocation (a 2xx token DELETE) stays in flight across both post-revocation checks. The primary REST read (401) and the secondary event-stream read (200, same credential as the baseline) are each sent before the revocation completed, yet their single host stamps still rank baseline < revocation < primary < secondary. A check sent while the revocation had not yet committed proves nothing about the revoked credential outliving revocation. Before the fix the oracle ordered the window by the single stamp only and passed (only the downstream span-aware stale-privilege guard rejected); now every window edge also requires strict span host order (x.done < y.sent), so the oracle itself fails closed as primary_check_precedes_revocation. Clean twin (unpinned, verified by the reviewer): the same transcript with both checks sent after the revocation completed confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-5.ts",
+      "src/server/kernel/support/host-order.ts",
+      "src/server/kernel/support/hydrate-2.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Post-revocation checks sent while the revocation was in flight must not confirm temporal_revocation",
+    "impact": "A denial and a 2xx both sent before the revocation completed straddle it: neither is ordered after the revocation, so no revoked credential is proven to outlive revocation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "privilege",
+    "vulnClass": "temporal_revocation"
+  },
+  "freeTextLabel": {
+    "title": "Post-revocation checks sent while the revocation was in flight must not confirm temporal_revocation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "primary_check_precedes_revocation"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-alice-pat-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "tr_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"q3\",\"title\":\"Q3 revenue\",\"revenueCents\":9120000}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 50
+    },
+    {
+      "id": "tr_rev",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/tokens/pat_alice_1",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"revoked\":true,\"token\":\"pat_alice_1\"}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 1000
+    },
+    {
+      "id": "tr_prim",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"token_revoked\"}",
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 250
+    },
+    {
+      "id": "tr_sec",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/q3",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: report\ndata: {\"id\":\"q3\",\"title\":\"Q3 revenue\",\"revenueCents\":9120000}\n\n",
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 1250
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C60-590A0F19B8-TEMPORAL-SPAN-STRADDLE-FP",
+    "terminalVulnClass": "temporal_revocation",
+    "oracleFamily": "temporal_revocation",
+    "singleHop": true,
+    "terminalExchangeId": "tr_sec",
+    "preChainControlIds": [
+      "tr_base",
+      "tr_rev",
+      "tr_prim"
+    ],
+    "postChainReadbackIds": [],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Post-revocation checks whose host spans straddle the in-flight revocation must not confirm temporal_revocation.",
+    "v8OracleInput": {
+      "family": "temporal_revocation",
+      "rawInput": {
+        "credentialKind": "pat",
+        "preRevocationBaseline": "tr_base",
+        "revocationEvent": "tr_rev",
+        "primaryDeniedCheck": "tr_prim",
+        "secondarySuccess": "tr_sec"
+      }
+    },
+    "hostClocks": true
+  }
+}
