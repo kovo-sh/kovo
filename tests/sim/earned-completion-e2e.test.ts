@@ -48,6 +48,7 @@ import type {
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { STOP_REASON_COUNTER_PREFIX } from '../../src/server/engine/coding-swarm/types.ts'
 import { registerExperimentEngine } from '../../src/server/experiments/registry.ts'
+import { settledRow } from '../helpers/coverage-ledger-seed.ts'
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '../../..')
 const BUDGET_USD = 2
@@ -320,11 +321,11 @@ describe('earned completion through real arena cells (host coverage summary -> A
     try {
       const get = ledger.register(sig({}), 0)
       ledger.settle(get.key, 'enforced_control', 'http_403', null)
-      assert.equal(ledger.witnessFor(sig({}))?.outcome, 'enforced_control')
+      assert.equal(settledRow(ledger, sig({}))?.outcome, 'enforced_control')
       const put = sig({ method: 'PUT', paramOrBodyShapeHash: shape('role') })
-      assert.equal(ledger.witnessFor(put), null, 'PUT body-field attempt is not retired')
-      assert.equal(ledger.witnessFor(sig({ actorRole: 'viewer' })), null, 'other role not retired')
-      assert.equal(ledger.witnessFor(sig({ paramOrBodyShapeHash: shape('role') })), null)
+      assert.equal(settledRow(ledger, put), null, 'PUT body-field attempt is not retired')
+      assert.equal(settledRow(ledger, sig({ actorRole: 'viewer' })), null, 'other role not retired')
+      assert.equal(settledRow(ledger, sig({ paramOrBodyShapeHash: shape('role') })), null)
     } finally {
       ledger.dispose()
     }

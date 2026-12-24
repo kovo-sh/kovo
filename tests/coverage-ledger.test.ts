@@ -17,7 +17,7 @@ import {
   type ProveOutcomeEvidence,
 } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import type { CoverageObligationSignature } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { discoveryEdge } from './helpers/coverage-ledger-seed.ts'
+import { discoveryEdge, settledRow } from './helpers/coverage-ledger-seed.ts'
 
 const ORIGIN = 'https://clean-twin.test'
 const MEMBER: CoverageActor = { role: 'member', authenticated: true }
@@ -233,7 +233,7 @@ describe('clean-twin convergence through the ledger yield decision', () => {
       'every seeded obligation (2 routes x 2 actors) handed exactly once',
     )
     // Non-terminal attempts are never prematurely closed.
-    const explore = ledger.witnessFor(explored(1))
+    const explore = settledRow(ledger, explored(1))
     assert.equal(explore, null, 'a sandbox_api_misuse attempt is not a terminal witness')
     const summary = ledger.exportSummary()
     assert.equal(summary.yieldDecision, 'blocked_fixed_point')

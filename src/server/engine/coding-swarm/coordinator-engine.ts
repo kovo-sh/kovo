@@ -546,7 +546,6 @@ function terminalFacts(
   return {
     provesAuthz: provesRun.authz,
     provesNonAuthz: provesRun.nonAuthz,
-    unprobedSinkLeads: facts.unprobedSinkLeadCount(),
     tier0Open: facts.openFrontier().tier0Open.length,
     personaAuthDegradedActive: authNotes.degradedActive(),
     wireIndexFrames: settlement.wireIndexFrames,

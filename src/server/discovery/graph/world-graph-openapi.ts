@@ -8,8 +8,6 @@ import { isHttpOperationMethodKey } from '../../core/http/openapi-document.ts'
 // Structural spec test lives in core so remediation can share it without a discovery/graph import.
 export { isOpenApiDocument } from '../../core/http/openapi-document.ts'
 
-const MAX_BODY_KEYS_PER_OP = 10
-
 /**
  * A declared parameter name / body key binds verbatim on the wire, so it is kept byte-exact (never truncated or
  * whitespace-folded); a name carrying control characters or edge whitespace cannot be a wire name and is refused whole.
@@ -41,26 +39,22 @@ function resolveRef(root: Record<string, unknown>, schema: unknown, depth = 0): 
 function extractSchemaPropertyKeys(root: Record<string, unknown>, schema: unknown, depth = 0): string[] {
   const rec = resolveRef(root, schema, depth)
   if (!rec) return []
-  const keys: string[] = []
+  const keys = new Set<string>()
   const props = asRecord(rec.properties)
   if (props) {
     for (const key of Object.keys(props)) {
       const clean = wireName(key)
-      if (clean && !keys.includes(clean)) keys.push(clean)
-      if (keys.length >= MAX_BODY_KEYS_PER_OP) return keys
+      if (clean) keys.add(clean)
     }
   }
   for (const combiner of ['allOf', 'oneOf', 'anyOf']) {
     const list = rec[combiner]
     if (!Array.isArray(list) || depth >= 3) continue
     for (const item of list) {
-      for (const key of extractSchemaPropertyKeys(root, item, depth + 1)) {
-        if (!keys.includes(key)) keys.push(key)
-        if (keys.length >= MAX_BODY_KEYS_PER_OP) return keys
-      }
+      for (const key of extractSchemaPropertyKeys(root, item, depth + 1)) keys.add(key)
     }
   }
-  return keys
+  return [...keys]
 }
 
 /** Declared request-body keys plus the location their declared media type carries them in. */

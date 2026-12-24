@@ -219,7 +219,6 @@ describe('worker: auto refused-then-done receipts board like a --prove confirmat
         terminal: {
           provesAuthz: 0,
           provesNonAuthz: 0,
-          unprobedSinkLeads: 0,
           tier0Open: 0,
           personaAuthDegradedActive: 0,
           wireIndexFrames: 0,
