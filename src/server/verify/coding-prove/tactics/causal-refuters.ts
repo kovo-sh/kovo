@@ -48,7 +48,6 @@ import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts
 import { assertNever } from '../../../run-status.ts'
 import { dispatchExchange } from '../prove-host-dispatch.ts'
 import { ProveHttpTransportError } from '../prove-transport-error.ts'
-import { isOwnerQueryScope } from './query-scope-witness.ts'
 
 /** The demands whose answer only ever vetoes (closed). */
 export type RefuterArmCode = 'owner_probe_readback' | 'prober_listing' | 'prober_source_read'
@@ -220,7 +219,8 @@ function isVictimScopedCollection(
   exchanges: readonly RecordedRoundExchange[],
   probe: RecordedRoundExchange,
 ): boolean {
-  // A kept query value never decides here, whoever holds it: the wire does (`isOwnerQueryScope`).
+  // A kept query value never scopes the listing, whoever holds it: an app that trusts `?user=` answers every read as a
+  // clean app whose prober is a member of that scope does, so the listing is sent and its veto stands (fail closed).
   const [pathname = ''] = parent.split('?', 1)
   if (pathname.split('/').some(s => s !== '' && normalizePathTemplate(`/${s}`) === '/:id'))
     return true
@@ -232,19 +232,6 @@ function isVictimScopedCollection(
   } catch (err) {
     // An unwalkable owner body is no proof the parent is the prober's own: fail closed (no witness).
     if (err instanceof NonAuthzLeafDepthExceededError) return true
-    throw err
-  }
-}
-
-/** The owner-side values a kept query may name; `null` on an unwalkable owner body (the prober's veto stays). */
-function heldValuesOf(
-  exchanges: readonly RecordedRoundExchange[],
-  probe: RecordedRoundExchange,
-): ReadonlySet<string> | null {
-  try {
-    return victimSideValues(exchanges, probe)
-  } catch (err) {
-    if (err instanceof NonAuthzLeafDepthExceededError) return null
     throw err
   }
 }
@@ -395,25 +382,7 @@ export async function completeTenancyCausalArms(
 ): Promise<TenancyArmsCompleted> {
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
   const replay = afterReadReplayOf(core, probe, plan)
-  const dispatch = (arm: CausalArm) => dispatchExchange(core, state, arm.persona, armRequestOf(arm))
-  const base = { intent: intentOf(plan.mode), onCounter }
-  const refuters: (readonly [RefuterArmCode, ArmDecision<RefuterArm>])[] = []
-  for (const [code, d] of tenancyRefutersOf(core, state, probe, plan)) {
-    const listing = code === 'prober_listing' && d.kind === 'arm' ? d.arm : null
-    // A kept query the wire shows to name the owner's scope: that listing is the victim's, never the prober's own.
-    const held = listing === null ? null : heldValuesOf(state.exchanges, probe)
-    const victimScope =
-      listing !== null &&
-      held !== null &&
-      plan.owner !== undefined &&
-      (await isOwnerQueryScope(
-        state.exchanges,
-        { listing, probe, owner: plan.owner, held },
-        base,
-        dispatch,
-      ))
-    refuters.push([code, victimScope ? { kind: 'skipped.victim_scope' } : d])
-  }
+  const refuters = tenancyRefutersOf(core, state, probe, plan)
   const readbacks: readonly (readonly [PostProbeArmCode, ArmDecision<ReadbackArm>])[] = [
     ['after_read_replay', replay],
     ['after_read_reread', afterReadRereadOf(core, state, plan, replay)],
@@ -426,6 +395,8 @@ export async function completeTenancyCausalArms(
       if (d.kind !== 'not_applicable') onCounter(`${ARM_COUNTER_FAMILY[code]}.${d.kind}`)
       return []
     })
+  const dispatch = (arm: CausalArm) => dispatchExchange(core, state, arm.persona, armRequestOf(arm))
+  const base = { intent: intentOf(plan.mode), onCounter }
   const [refuterArms, readbackArms] = [armsOf(refuters), armsOf(readbacks)]
   const vetoes = await runEagerRefuters(state.exchanges, { ...base, arms: refuterArms }, dispatch)
   const reads = await runArmSandwich(state.exchanges, { ...base, arms: readbackArms }, dispatch)

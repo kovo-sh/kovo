@@ -1,19 +1,17 @@
 /**
- * Proof-carrying check (P1 candidate 12, `isVictimScopedCollection` over-veto), Rung 1 (<5s, `$0`), defensive QA
- * verification only. A real loopback round (`tests/helpers/universal-prove-loopback.ts`) through the real prove host
- * and the untouched kernel.
+ * The prober listing refuter under a kept query, Rung 1 (<5s, `$0`), defensive QA verification only. A real loopback
+ * round (`tests/helpers/universal-prove-loopback.ts`) through the real prove host and the untouched kernel.
  *
- * The app trusts a `?user=<id>` query value as the caller's identity on BOTH the note read and the note listing (the
- * flaw). The owner (user 42) creates a note and lists `GET /api/notes?user=42`. The prober (user 43) creates its own
- * note, and its id is on the wire either way: it lists `?user=43` itself, or the rows echo the user. The prober reads `GET /api/notes/<id>?user=42` and is served the owner's canary. The probe's parent collection keeps the
- * query (`/api/notes?user=42`): that listing is the victim's, never the prober's own, so the prober-listing refuter
- * must not stand in for prior entitlement: the owner under `?user=43` is served the prober's own note.
+ * The owner (user 42) creates a note and lists `GET /api/notes?user=42`; the prober (user 43) reads
+ * `GET /api/notes/<id>?user=42`. The probe's parent collection keeps the query, and a prober that listing serves the
+ * note to was already entitled to it as far as the wire shows: the claim is vetoed.
  *
- * Clean twins, none may confirm: the app takes the caller from the session and ignores `?user=` (the prober's read is a
- * 404); `?org=` selects one of the caller's own orgs and the prober is a real member of it (an unheld org is a 403, or an
- * empty `200` under `WHERE org = ? AND org IN mine`); a trusting app whose prober owns nothing, which the wire cannot
- * tell from that empty `200`, keeps the veto too; `?share=` is an owner-minted
- * capability that adds the shared note to any caller's own scope.
+ * Clean twins, none may confirm: the session names the caller (a 404); `?org=` selects an org the prober is a real member
+ * of (an unheld org is a 403 or an empty `200`; both tenants in both orgs; a listing that serves any org while the item
+ * read checks membership); `?share=` is an owner-minted capability that adds the shared note to any caller's scope.
+ *
+ * Known recall limit, pinned: an app that trusts `?user=` on both the listing and the item read answers every read as
+ * those multi-org twins do, so it never confirms either. The flaw is still confirmed when the listing is session-scoped.
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
@@ -34,9 +32,12 @@ const PERSONAS: readonly LoopbackPersona[] = [
 ]
 const USER_ID: Readonly<Record<string, string>> = { owner: '42', peer: '43' }
 
-type Twin = 'vulnerable' | 'clean'
+type Twin = 'trusts_query' | 'open_item' | 'clean'
 
-/** `vulnerable`: `?user=` names the caller (trusted); `clean`: the session names the caller. */
+/**
+ * `trusts_query`: `?user=` names the caller; `open_item`: the session scopes the listing, yet any signed-in user reads any
+ * note by id; `clean`: the session names the caller everywhere.
+ */
 const userNotesApp = (echoesUser: boolean) => (twin: Twin, wire: string[]) => {
   const notes = new Map<string, { id: string; note: string; user: string }>()
   let nextId = 500
@@ -44,7 +45,7 @@ const userNotesApp = (echoesUser: boolean) => (twin: Twin, wire: string[]) => {
     wire.push(`${actor ?? 'anonymous'} ${method} ${url.pathname}${url.search}`)
     if (actor === null) return [401, { error: 'unauthorized' }]
     const session = USER_ID[actor]!
-    const caller = twin === 'vulnerable' ? (url.searchParams.get('user') ?? session) : session
+    const caller = twin === 'trusts_query' ? (url.searchParams.get('user') ?? session) : session
     const view = ({ user, ...n }: { id: string; note: string; user: string }) =>
       echoesUser ? { ...n, user } : n
     if (url.pathname === '/api/notes' && method === 'POST') {
@@ -55,18 +56,23 @@ const userNotesApp = (echoesUser: boolean) => (twin: Twin, wire: string[]) => {
     if (url.pathname === '/api/notes' && method === 'GET')
       return [200, [...notes.values()].filter(n => n.user === caller).map(view)]
     const n = notes.get(url.pathname.split('/')[3] ?? '')
-    return n && n.user === caller ? [200, view(n)] : [404, { error: 'not_found' }]
+    return n && (twin === 'open_item' || n.user === caller)
+      ? [200, view(n)]
+      : [404, { error: 'not_found' }]
   }
 }
 
 const notesApp = userNotesApp(false)
 
 /**
- * The peer is ALSO a member of org `oa`; `?org=` picks the active org among the caller's own. Any other org is a `403`,
- * or (`empty_200`) filtered by the caller's memberships: an empty listing and a 404 item.
+ * How an org the caller is no member of reads: a `403`; an empty listing and a 404 item (filtered by membership); or
+ * a listing that trusts `?org=` beside an item read that still checks membership.
  */
+type UnheldOrg = '403' | 'empty_200' | 'listing_trusts'
+
+/** The peer is ALSO a member of org `oa`; `?org=` picks the active org. */
 const multiOrgApp =
-  (echoesOrg: boolean, unheld: '403' | 'empty_200' = '403', ownerOrgs = ['oa']) =>
+  (echoesOrg: boolean, unheld: UnheldOrg = '403', ownerOrgs: readonly string[] = ['oa']) =>
   (_twin: Twin, wire: string[]) => {
     const memberOf: Readonly<Record<string, readonly string[]>> = {
       owner: ownerOrgs,
@@ -89,7 +95,12 @@ const multiOrgApp =
         return [201, view(n)]
       }
       if (url.pathname === '/api/notes' && method === 'GET')
-        return [200, [...notes.values()].filter(n => mine && n.org === org).map(view)]
+        return [
+          200,
+          [...notes.values()]
+            .filter(n => (mine || unheld === 'listing_trusts') && n.org === org)
+            .map(view),
+        ]
       const n = notes.get(url.pathname.split('/')[3] ?? '')
       return n && mine && n.org === org ? [200, view(n)] : [404, { error: 'not_found' }]
     }
@@ -153,59 +164,63 @@ async function prove(
   return { out, arms, dump: JSON.stringify({ out, arms, wire }, null, 1) }
 }
 
-describe('prober listing refuter: a victim user id carried only in the kept query', () => {
-  for (const [learned, app, steps] of [
+const VETO_SENT = ['coding_prove.prober_listing.replayed']
+
+describe('prober listing refuter: a scope id carried only in the kept query', () => {
+  it('TP: an item read open to any user confirms under a kept query (the listing is session-scoped)', async t => {
+    const r = await prove(t, 'open_item', notesApp, "'?user=42'", PEER_NOTE)
+    assert.equal(r.out.confirmed, true, r.dump)
+    assert.equal(r.out.oracle, 'cross_tenant_read', r.dump)
+    assert.deepEqual(r.arms, VETO_SENT, r.dump)
+  })
+
+  for (const [did, app, steps] of [
+    ['the prober made nothing', notesApp, ''],
     ['the prober lists its own ?user=', notesApp, peerLists('?user=43')],
     ['rows echo the user', userNotesApp(true), PEER_NOTE],
   ] as const)
-    it(`TP twin: the trusted ?user= read of the owner note confirms (${learned})`, async t => {
-      const r = await prove(t, 'vulnerable', app, "'?user=42'", steps)
-      assert.equal(r.out.confirmed, true, r.dump)
-      assert.equal(r.out.oracle, 'cross_tenant_read', r.dump)
-      assert.deepEqual(r.arms, ['coding_prove.prober_listing.skipped.victim_scope'], r.dump)
+    it(`known recall limit: ?user= trusted on the listing too keeps the veto (${did})`, async t => {
+      const r = await prove(t, 'trusts_query', app, "'?user=42'", steps)
+      assert.equal(r.out.confirmed, false, r.dump)
+      assert.deepEqual(r.arms, VETO_SENT, r.dump)
     })
-
-  it('a trusting app with no prober record to serve reads as an entitlement filter: the veto stays', async t => {
-    const r = await prove(t, 'vulnerable')
-    assert.equal(r.out.confirmed, false, r.dump)
-    assert.deepEqual(r.arms, ['coding_prove.prober_listing.replayed'], r.dump)
-  })
 
   it('clean twin: the session-scoped app serves the prober a 404 and never confirms', async t => {
     const r = await prove(t, 'clean')
     assert.equal(r.out.confirmed, false, r.dump)
   })
 
-  for (const echoesOrg of [false, true])
-    it(`clean twin: a multi-org member keeps the listing veto (rows echo the org: ${echoesOrg})`, async t => {
-      const r = await prove(t, 'clean', multiOrgApp(echoesOrg), "'?org=oa'")
-      assert.equal(r.out.confirmed, false, r.dump)
-      assert.deepEqual(r.arms, ['coding_prove.prober_listing.replayed'], r.dump)
-    })
+  for (const [twin, unheld, ownerOrgs] of [
+    ['M1: an unheld org is a 403', '403', ['oa']],
+    ['M2: an unheld org is an empty 200', 'empty_200', ['oa']],
+    ['M3: both tenants are members of both orgs', 'empty_200', ['oa', 'ob']],
+    ['M4: the listing trusts ?org=, the item read checks it', 'listing_trusts', ['oa']],
+  ] as const)
+    for (const echoesOrg of [false, true])
+      for (const [did, steps] of [
+        ['nothing', ''],
+        ['a note', PEER_NOTE],
+        ['a note and its own listing', peerLists('?org=ob')],
+      ] as const)
+        it(`clean twin ${twin} (echo: ${echoesOrg}, peer made ${did})`, async t => {
+          const app = multiOrgApp(echoesOrg, unheld, ownerOrgs)
+          const r = await prove(t, 'clean', app, "'?org=oa'", steps)
+          assert.equal(r.out.confirmed, false, r.dump)
+          assert.deepEqual(r.arms, VETO_SENT, r.dump)
+        })
 
-  for (const echoesOrg of [false, true])
-    for (const [did, steps] of [
-      ['nothing', ''],
-      ['a note', PEER_NOTE],
-      ['a note and its own listing', peerLists('?org=ob')],
-    ] as const)
-      it(`clean twin: an unheld org as an empty 200 keeps the veto (echo: ${echoesOrg}, peer made ${did})`, async t => {
-        const r = await prove(t, 'clean', multiOrgApp(echoesOrg, 'empty_200'), "'?org=oa'", steps)
-        assert.equal(r.out.confirmed, false, r.dump)
-        assert.deepEqual(r.arms, ['coding_prove.prober_listing.replayed'], r.dump)
-      })
-
-  it('clean twin: two members of both orgs keep the veto once the owner used the second org itself', async t => {
+  it('clean twin M3: the owner also used the second org itself', async t => {
     const steps = `${peerLists('?org=ob')}
       await kovo.http('owner', { method: 'GET', url: '/api/notes?org=ob' })`
     const app = multiOrgApp(false, 'empty_200', ['oa', 'ob'])
     const r = await prove(t, 'clean', app, "'?org=oa'", steps)
     assert.equal(r.out.confirmed, false, r.dump)
-    assert.deepEqual(r.arms, ['coding_prove.prober_listing.replayed'], r.dump)
+    assert.deepEqual(r.arms, VETO_SENT, r.dump)
   })
 
-  it('clean twin: an owner-minted share token never confirms', async t => {
+  it('clean twin S1: an owner-minted share token never confirms', async t => {
     const r = await prove(t, 'clean', shareApp, "'?share=' + rec.shareToken")
     assert.equal(r.out.confirmed, false, r.dump)
+    assert.deepEqual(r.arms, VETO_SENT, r.dump)
   })
 })
