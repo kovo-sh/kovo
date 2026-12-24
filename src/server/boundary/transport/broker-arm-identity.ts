@@ -4,7 +4,8 @@
  * the kernel relates two arms over sealed host custody instead of re-deriving identity from header strings.
  *
  * Every credential atom on the wire carries its host custody source (never a cookie / header name rule):
- * - `persona_vault`: the exact value the hop's persona vault put on that carrier (the atom's `pre_run_vault` stamp);
+ * - `persona_vault`: the exact value the hop's persona vault put on that carrier (the atom's `pre_run_vault` stamp),
+ *   or the jar's server rotation of that vault cookie which superseded it on the merge (`jarCookieSupersedesVault`);
  * - `jar_entry`: a cookie whose exact value the hop's session jar supplied on the final cookie merge (`guest`: the
  *   DJ-7 S2 `ephemeral_guest` provenance stamp); a host cookie slot swap's stand-in is never jar custody;
  * - `caller_supplied`: every other header / cookie value (`observedInRun`: the exact value already rode or was minted
@@ -251,7 +252,8 @@ function mintArmIdentity(
   const prov = s.wireCredentialProvenance
   // The host mints the handle brand here (the broker's own persona custody); the port codec re-validates the record.
   const persona = s.includePersona && s.personaHandle ? (s.personaHandle as PersonaHandle) : null
-  const merged = s.hopCookieLineage?.binding.mergedCookies
+  const binding = s.hopCookieLineage?.binding
+  const merged = binding?.mergedCookies
   const jarNames = new Set(prov.jarCookieNames)
   const swapped = req.hostCookieSlotSwap?.name
   /** Whether the cookie atom's exact value is the one the hop's jar merge supplied under that name. */
@@ -259,10 +261,22 @@ function mintArmIdentity(
     const value = a.name === swapped || !jarNames.has(a.name) ? undefined : merged?.get(a.name)
     return value !== undefined && custody.bind(runKey, value.trim()) === a.valueHmac
   }
+  /**
+   * The server's rotation of this persona's own vault cookie: the hop's vault holds the name, yet the jar merge
+   * supplied it instead (`jarCookieSupersedesVault`: a `Set-Cookie` minted on a hop that carried exactly this vault
+   * value), so the atom stays the persona's vault custody rather than leaving the persona without a vault atom.
+   */
+  const vaultRotated = (a: VaultStampedAtom): boolean =>
+    a.carrier === 'cookie' &&
+    s.vaultCookies.has(a.name) &&
+    binding !== undefined &&
+    !binding.vaultCookieNames.includes(a.name) &&
+    jarSupplied(a)
   const sourceOf = (a: VaultStampedAtom): WireAtomSource | null => {
     if (a.vaultOrigin === 'pre_run_vault' && persona !== null)
       return { kind: 'persona_vault', persona }
     if (a.carrier === 'query') return null
+    if (persona !== null && vaultRotated(a)) return { kind: 'persona_vault', persona }
     if (a.carrier === 'cookie' && jarSupplied(a))
       return { kind: 'jar_entry', guest: a.jarOrigin === 'ephemeral_guest' }
     return { kind: 'caller_supplied', observedInRun: observedInRun(a.valueHmac) }
