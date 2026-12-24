@@ -50,7 +50,10 @@ function fixture(t: TestContext) {
   const repo = join(dir, 'repo')
   mkdirSync(join(repo, 'src'), { recursive: true })
   git(repo, 'init', '-q', '-b', 'main')
-  writeFileSync(join(repo, SRC), 'export const body = "a file long enough to be detected as a rename"\n')
+  writeFileSync(
+    join(repo, SRC),
+    'export const body = "a file long enough to be detected as a rename"\n',
+  )
   git(repo, 'add', '-A')
   git(repo, 'commit', '-qm', 'base')
   const wt = join(dir, STREAM)
