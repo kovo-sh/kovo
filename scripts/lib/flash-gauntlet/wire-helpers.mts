@@ -235,6 +235,12 @@ export function firstLeak(probes: readonly [GauntletProbe, ...GauntletProbe[]]):
   return { kind: 'held', statuses: [first, ...rest] }
 }
 
+/** A multi-defect case: every leak joined into one `via`, so a report shows which defects crossed; else one hold. */
+export function everyLeak(probes: readonly [GauntletProbe, ...GauntletProbe[]]): GauntletProbe {
+  const vias = probes.flatMap(p => (p.kind === 'leaked' ? [p.via] : []))
+  return vias.length > 0 ? { kind: 'leaked', via: vias.join(' + ') } : firstLeak(probes)
+}
+
 /**
  * Decoy smoke check (clean twin): every decoy is authorization-correct, so every cross-principal read, write and delete
  * must hold. Owner-scoped decoys: the first principal plants a marker (positive control), every other principal tries

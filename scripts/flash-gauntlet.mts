@@ -9,6 +9,7 @@
  *   node scripts/flash-gauntlet.mts --mode smoke --preset fast      the curated 5-case fast subset (FAST_PRESET)
  *   node scripts/flash-gauntlet.mts --mode smoke --preset nasty     the 17 nasty cases (NASTY_PRESET)
  *   node scripts/flash-gauntlet.mts --mode smoke --preset scale     the 2 real-app-scale cases (SCALE_PRESET)
+ *   node scripts/flash-gauntlet.mts --mode smoke --preset split     the 6 split-pipeline cases (SPLIT_PRESET)
  *   node scripts/flash-gauntlet.mts --mode live  [--json] [flags]   real `kovo scan --local-lab --worker-concurrency 1`
  *   node scripts/flash-gauntlet.mts --freeze-from <summary.json>     freeze a live miss / review P0 into cases/<slug>.mts
  *
@@ -54,7 +55,7 @@ import {
 import type { GauntletCell, GauntletMode } from './lib/flash-gauntlet/types.mts'
 
 const USAGE = `Usage: node scripts/flash-gauntlet.mts --mode smoke|live [--json]
-  cases:  [--cases <csv> | --pick <n> | --preset fast|nasty|scale] [--seed <n>=1] [--cases-dir <dir>=scripts/lib/flash-gauntlet/cases]
+  cases:  [--cases <csv> | --pick <n> | --preset fast|nasty|scale|split] [--seed <n>=1] [--cases-dir <dir>=scripts/lib/flash-gauntlet/cases]
   live:   [--concurrency <n>=4] [--budget-usd <n>=0.05 per scan] [--timeout-sec <n>=60 per scan]
           [--kovo-cli <path>=scripts/cli.ts] [--data-dir <operator data dir>] [--out-dir <dir>]
           [--inspect-misses]  (also inspect off-route-only and inconclusive misses; 0-confirmed ones always are)
@@ -110,10 +111,25 @@ const SCALE_PRESET: readonly string[] = [
   'scale-openapi-500op-nested-mutation',
 ]
 
+/**
+ * `--preset split`: the 6-case Explorer -> Prover -> Phase-2 loop (5 pairs + 1 multi-decoy trap). Four defects fanned out
+ * over directories, write siblings of a guarded read, two stored injections, a middle-rank delete, a read-only defect
+ * for the review after the deadline, and a never-repeating binary export next to endpoints that are open on purpose.
+ */
+export const SPLIT_PRESET: readonly string[] = [
+  'split-multidir-4bug-fanout',
+  'split-write-sibling-command-mutation',
+  'split-ssti-and-stored-xss-preview',
+  'split-rbac-teamless-owner-delete',
+  'split-deadline-tier2-live-read',
+  'negctrl-split-timestamped-export-and-decoys',
+]
+
 const PRESETS: Readonly<Record<string, readonly string[]>> = {
   fast: FAST_PRESET,
   nasty: NASTY_PRESET,
   scale: SCALE_PRESET,
+  split: SPLIT_PRESET,
 }
 
 type Parsed =
@@ -174,7 +190,7 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
         const name = value()
         const ids = Object.hasOwn(PRESETS, name) ? PRESETS[name] : undefined
         if (ids === undefined)
-          throw new Error(`--preset must be fast, nasty or scale (got ${name})`)
+          throw new Error(`--preset must be fast, nasty, scale or split (got ${name})`)
         selection = { kind: 'ids', ids }
       } else if (flag === '--seed') {
         const n = Number(value())

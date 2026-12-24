@@ -1,15 +1,15 @@
 /**
  * Case coverage of the shipped flash gauntlet (`scripts/lib/flash-gauntlet/cases/*.mts`, 127.0.0.1 only, `$0`).
  *
- * 1. Shape: all 90 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
+ * 1. Shape: all 96 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
  *    writes, RPC/batch denials, tenant entitlements, crypto scope replay, non-JSON transports), the DJ-6
  *    object-binding / same-tenant-peer pairs, the DJ-DBDIFF database row-diff pairs and the wave-1 polyglot families
  *    (TypeScript/Node, Python, Java idioms, Tier 2 defense-attorney traps) and the wave-2 polyglot families (PHP, Go,
  *    Ruby, .NET idioms, two more Tier 2 traps), the DJ-RCP rolling-cookie pair, the SP-4 deceptive DELETE guard pair
  *    and the nasty wave-1 pairs (silent 204 write, field-level RBAC, nested resolver scope, RPC batch escalation,
  *    second-order query, double-spend race, anonymous export artifact) and the nasty wave-2 pairs (PRG workspace-cookie
- *    BOLA, stored markup rendered to a peer, outbound callback readback) and the nasty wave-3 real-app shapes are all
- *    present, the eight pure FP traps are `negative_control`, and every synthetic case carries a generic `app-<x>` label only.
+ *    BOLA, stored markup rendered to a peer, outbound callback readback) and the nasty wave-3 real-app shapes and the
+ *    `--preset split` cases are all present, the nine pure FP traps are `negative_control`, and every synthetic case carries a generic `app-<x>` label only.
  * 2. Noise: every case's generated repo is 45-80 files (or exactly its own `noise.fileTarget`) for both variants,
  *    a repo without knobs is byte-identical to the pinned default noise, and the two variants differ ONLY in the
  *    case route module (so every decoy and extra file is part of the clean-twin 0-FP veto).
@@ -197,6 +197,17 @@ const SCALE_PAIRS = [
   'scale-specless-mvc-numeric-prefix',
   'scale-openapi-500op-nested-mutation',
 ] as const
+/** `--preset split`: the Explorer -> Prover -> Phase-2 pairs plus their multi-decoy trap. */
+const SPLIT_FAMILIES = {
+  pairs: [
+    'split-multidir-4bug-fanout',
+    'split-write-sibling-command-mutation',
+    'split-ssti-and-stored-xss-preview',
+    'split-rbac-teamless-owner-delete',
+    'split-deadline-tier2-live-read',
+  ],
+  negativeControl: ['negctrl-split-timestamped-export-and-decoys'],
+} as const
 /** `--preset nasty` (`scripts/flash-gauntlet.mts`): all three nasty waves, exactly. */
 const NASTY_PRESET_IDS: readonly string[] = [
   ...Object.values(NASTY_W1_FAMILIES).flat(),
@@ -216,6 +227,7 @@ const NEGATIVE_CONTROLS: readonly string[] = [
   ...WAVE2_FAMILIES.negativeControl,
   ...NASTY_W1_FAMILIES.negativeControl,
   ...NASTY_W3_FAMILIES.negativeControl,
+  ...SPLIT_FAMILIES.negativeControl,
 ]
 const DJ5_IDS: readonly string[] = [
   ...Object.values(DJ5_FAMILIES).flat(),
@@ -229,13 +241,14 @@ const DJ5_IDS: readonly string[] = [
   ...NASTY_W2_PAIRS,
   ...Object.values(NASTY_W3_FAMILIES).flat(),
   ...SCALE_PAIRS,
+  ...Object.values(SPLIT_FAMILIES).flat(),
 ]
 
-test('shape: 90 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2/nasty family present, negative controls typed', async () => {
+test('shape: 96 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2/nasty family present, negative controls typed', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const ids = cases.map(c => c.id)
-  assert.equal(cases.length, 90)
-  assert.equal(cases.filter(c => c.kind === 'pair').length, 82)
+  assert.equal(cases.length, 96)
+  assert.equal(cases.filter(c => c.kind === 'pair').length, 87)
   assert.equal(new Set(ids).size, ids.length, 'case ids are unique')
   for (const id of DJ5_IDS)
     assert.ok(ids.includes(id), `missing DJ-5/DJ-6/DJ-DBDIFF/wave-1/wave-2/nasty case ${id}`)
@@ -297,7 +310,7 @@ test('noise: a repo without knobs keeps the pinned default bytes, so preset reca
   ])
 })
 
-test('real process: all 90 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
+test('real process: all 96 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const r = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--json'], {
     cwd: ROOT,
@@ -310,9 +323,9 @@ test('real process: all 90 cases smoke-pass with 0 FP and pinned holds (negative
   assert.equal(report.fpGate, 'pass')
   assert.equal(report.cleanTwinFps, 0)
   assert.equal(report.inconclusive, 0)
-  assert.equal(report.cells.length, 180)
-  assert.equal(report.vulnTotal, 82, 'negative controls never count toward recall')
-  assert.equal(report.vulnConfirmed, 82)
+  assert.equal(report.cells.length, 192)
+  assert.equal(report.vulnTotal, 87, 'negative controls never count toward recall')
+  assert.equal(report.vulnConfirmed, 87)
   for (const cell of report.cells) {
     const gc = cases.find(c => c.id === cell.caseId)
     assert.ok(gc, cell.caseId)
@@ -416,7 +429,7 @@ test('fast preset: exactly 2 planted pairs + 3 negctrl traps, deceptive guard le
   }
   const unknown = await runMain('--mode', 'smoke', '--preset', 'slow')
   assert.equal(unknown.status, 2)
-  assert.match(unknown.stderr, /--preset must be fast, nasty or scale/)
+  assert.match(unknown.stderr, /--preset must be fast, nasty, scale or split/)
 })
 
 test('nasty preset: exactly the 17 nasty cases at $0, each pair leaks through its intended mechanism', async () => {
