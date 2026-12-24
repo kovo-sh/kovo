@@ -207,7 +207,12 @@ export async function recordPrgDisjointWitness(
       })
       const refresh =
         form1.status === 200 && requestMediaTypeOf(form1.responseHeaders) === 'text/html'
-          ? formDefaultRefresh(form.sent, form0.responseBody, form1.responseBody, victimMint.plaintext)
+          ? formDefaultRefresh(
+              form.sent,
+              form0.responseBody,
+              form1.responseBody,
+              victimMint.plaintext,
+            )
           : new Map<string, string>()
       if (refresh.size > 0) body = form.rewrite(swap, refresh)
     }

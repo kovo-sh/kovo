@@ -50,11 +50,7 @@ type Twin =
   | 'form-token'
   | 'collection-link'
 
-const FORM_TWINS: ReadonlySet<Twin> = new Set([
-  'select-options',
-  'form-token',
-  'collection-link',
-])
+const FORM_TWINS: ReadonlySet<Twin> = new Set(['select-options', 'form-token', 'collection-link'])
 
 async function startApp(t: TestContext, twin: Twin) {
   const createPath =
