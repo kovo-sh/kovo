@@ -856,7 +856,11 @@ describe('scoped browser on a real Chromium', () => {
     ])
     assert.deepEqual(app.upgrades.find(u => u.path === LIVEVIEW_PATH)?.c2s, [LIVEVIEW_JOIN])
     const unsafe = events.filter(e => !isReplaySafeReadMethod(e.method))
-    assert.deepEqual(unsafe, [], 'the withheld frame is never put to the sweep, so it vetoes nothing')
+    assert.deepEqual(
+      unsafe,
+      [],
+      'the withheld frame is never put to the sweep, so it vetoes nothing',
+    )
   })
 
   test('a form login loads its page and reads; it writes nothing on a socket and dials no wss: one', async t => {
