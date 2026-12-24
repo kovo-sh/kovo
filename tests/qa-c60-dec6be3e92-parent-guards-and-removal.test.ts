@@ -185,10 +185,7 @@ describe('qa c60-dec6be3e92 servedRecordsAttested walks nested objects and array
     assert.equal(selectedOf([parent(false), child, probe()]), MINTED)
   })
   test('TP: a served record repeating only the flat pairs the owner sent promotes', () => {
-    assert.equal(
-      selectedOf([parent(false), child, probe({ id: LIST, name: 'weekend' })]),
-      MINTED,
-    )
+    assert.equal(selectedOf([parent(false), child, probe({ id: LIST, name: 'weekend' })]), MINTED)
   })
   test('TP: nested sharing the owner itself sent and was served, echoed whole, promotes', () => {
     const served = { id: LIST, name: 'weekend', sharing: SHARING }
@@ -308,7 +305,10 @@ function request(steps: readonly Step[], effect: CitedEffect): TransitionRequest
  * The prober's bodyless DELETE of the owner's board member `it-1` (survivor `it-2`). `cited` is the prober listing the
  * move cites (the owner's exact listing request, denied); `peek` are uncited prober reads sent after it, before the probe.
  */
-function removal(peek: readonly Step[], cited: Raw = listing('prober', [], 403)): TransitionRequest {
+function removal(
+  peek: readonly Step[],
+  cited: Raw = listing('prober', [], 403),
+): TransitionRequest {
   const steps: Step[] = [
     [
       'create',

@@ -203,7 +203,9 @@ function servedRecordsAttested(c: ParentGuardCase, v: string, mint: BindingExcha
   return [c.probe, ...later].every(x => {
     if (responseTextOf(c.view, x).kind === 'absent') return true
     const holders = jsonRecordsHolding(c.view, x.ref, v)
-    return holders !== null && holders.every(r => recordPairs(r)?.every(p => attested.has(p)) === true)
+    return (
+      holders !== null && holders.every(r => recordPairs(r)?.every(p => attested.has(p)) === true)
+    )
   })
 }
 

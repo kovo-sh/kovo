@@ -854,8 +854,7 @@ function judgeBirth(
   if (before === null || reRead === null || after === null) return no('birth_members_unread')
   const atParent = (arm: CustodyArm) =>
     bindsServerMintedHandleAtSlot(p, e.create, arm, parent.handle).ok
-  if (proberSeesCollection(p, probe, atParent, before))
-    return no('collection_shared_with_prober')
+  if (proberSeesCollection(p, probe, atParent, before)) return no('collection_shared_with_prober')
   if (reRead.size !== before.size || [...reRead.keys()].some(x => !before.has(x)))
     return no('stability_drift')
   if (before.has(child)) return no('birth_member_preexisting')
