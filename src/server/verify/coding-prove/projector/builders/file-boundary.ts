@@ -37,7 +37,7 @@ import {
   type OracleCapabilityStatus,
 } from '../../prove-oracle-routing.ts'
 import type { KernelWitnessedVerdict } from '../../../../kernel/index.ts'
-import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-module-contract.ts'
+import type { ProjectorSettlementContext } from '../../oracle-module-contract.ts'
 import { settleThroughProjector, type LiveCustody } from '../live-settlement.ts'
 
 /** Machine code of an `archive_entry_traversal` round whose variant download carries no complete broker byte capture. */
@@ -136,7 +136,7 @@ const sealed = (
 })
 
 /** The `file_boundary` arm: the round's custody, dispatched on the validated mode (exhaustive `switch`). */
-export const settle: ProjectorSettle = settleThroughProjector('file_boundary', custodyOf)
+export const settle = settleThroughProjector('file_boundary', custodyOf)
 
 function custodyOf({ core, state, input }: ProjectorSettlementContext): FileBoundaryCustody {
   const pathTemplate = inferPathTemplate(input, state.exchanges)

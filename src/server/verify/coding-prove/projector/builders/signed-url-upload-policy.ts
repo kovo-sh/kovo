@@ -15,7 +15,7 @@ import {
   attestSignedUrlHandler,
   mintedStorageBucketOf,
 } from '../../../inline/signed-url-handler-witness.ts'
-import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-module-contract.ts'
+import type { ProjectorSettlementContext } from '../../oracle-module-contract.ts'
 import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { evidenceFactLog } from '../../prove-host-ports.ts'
@@ -41,7 +41,7 @@ type SignedUrlCustody = LiveCustody<
   ReturnType<BoundKernel['evaluateSignedUrlUploadPolicy']>
 >
 
-export const settle: ProjectorSettle = settleThroughProjector('signed_url_upload_policy', custodyOf)
+export const settle = settleThroughProjector('signed_url_upload_policy', custodyOf)
 
 const settled = (result: RoundExecutionResult): SignedUrlCustody => ({ kind: 'settled', result })
 
