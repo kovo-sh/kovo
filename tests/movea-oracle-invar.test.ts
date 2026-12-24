@@ -57,6 +57,7 @@ function makeStep(overrides: Partial<ImpactStep> = {}): ImpactStep {
     arm: overrides.arm ?? 'probe',
     method: overrides.method ?? 'GET',
     route: overrides.route ?? '/api/items/1',
+    pathAndQuery: overrides.route ?? '/api/items/1', // c60-dcb4c49ebf: production steps always carry their recorded target (`HostFactLog.toImpactStep`).
     status: overrides.status ?? 200,
     actor: overrides.actor ?? viewerAcme,
     ...overrides,

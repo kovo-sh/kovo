@@ -208,6 +208,7 @@ describe('business-logic cross-tenant control read credits only the probe-addres
     arm: 'probe',
     method: 'POST',
     route: '/api/orders/1',
+    pathAndQuery: o.route ?? '/api/orders/1', // c60-dcb4c49ebf: production steps always carry their recorded target (`HostFactLog.toImpactStep`).
     status: 200,
     actor: viewer,
     ...o,

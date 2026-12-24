@@ -18,7 +18,7 @@ import { normalizedPersonaHandle } from './kernel/support/signed-url-exchange.ts
 import {
   comparePrivilege,
   deniedControlTenantCompatible,
-  stepMutatesState,
+  stepMayMutate,
   stepReadsState,
   type ImpactClass,
   type ImpactStep,
@@ -424,7 +424,8 @@ export function isBoundPeerDenial(
     !credentialParts(control).some(c => probeCred.has(c)) &&
     // R3-05: a denial recorded after the probe's own write (a 404 after its DELETE) is the write's effect, not a peer
     // boundary; it must precede a mutating probe in host order (C60-S6F: `controlPrecedesProbe`).
-    (!stepMutatesState(probe) || controlPrecedesProbe(control, probe, steps)) &&
+    // c60-dcb4c49ebf: only a provable read probe skips the ordering (an `unknown` effect may have written).
+    (!stepMayMutate(probe) || controlPrecedesProbe(control, probe, steps)) &&
     deniedControlTenantCompatible(control, probe) &&
     peerRanksAtLeastProbe(control, probe, steps) &&
     boundToClaimStep(probe, control)

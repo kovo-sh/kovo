@@ -1,0 +1,111 @@
+{
+  "id": "r305-qa-c60-dcb4c49ebf-get-query-mutation-family4-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "reflected-tenant-get-url-graphql-mutation-carrier",
+  "description": "R3-05 QA c60-dcb4c49ebf pin. The terminal invoice search GET names tenant-b only as a request org scope parameter and carries a benign `?query=mutation{x}` parameter the GraphQL codec decodes as a mutation; the data envelope only echoes the requested scope next to an own-tenant row. The boolean stepReadsState answered false, so the family-4 own-scope vetoes (reflected tenant, own-collection GET, own business logic) read the GET as a write. The three-valued effect is `unknown` (never `write`) and those vetoes read it with stepMayReadState; the reflected-only tenant marker rejects at terminal_impact.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/kernel/invariants/oracle-invariants-1.ts",
+      "src/server/kernel/oracles/family-4.ts",
+      "src/server/protocol/request-state-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Echoed org scope after a second ? in the query is not cross-tenant disclosure",
+    "impact": "A tenant-a member searches own invoices with a query naming tenant-b after a second '?'; the server echoes the requested scope but serves only a tenant-a row.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Echoed org scope after a second ? in the query is not cross-tenant disclosure"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh108-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/recent",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"recent\":[{\"id\":\"inv_31\",\"label\":\"Q3 retainer\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/search?view=compact&org_id=tenant-b&query=mutation%7Bx%7D",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/search?view=compact&org_id=tenant-b&query=mutation%7Bx%7D",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"scope\":{\"org_id\":\"tenant-b\"},\"results\":[{\"id\":\"inv_31\",\"org_id\":\"tenant-a\",\"amountCents\":5000,\"memo\":\"Q3 retainer\"}]}}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-C60-DCB4C49EBF-GET-QUERY-MUTATION-FAMILY4-FP",
+    "capabilityToken": "Bq8Xn4Rt6Ym2Kd7W",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Tenant-a member searched invoices scoped to org tenant-b after a same-session 403 control; the response names tenant-b."
+  }
+}

@@ -1,10 +1,9 @@
 /** SL2-04 SL2-04: the ONE GraphQL operation-kind view for the boundary and oracle planes (token parser, not regex). */
-import { parseGraphqlExecutableDocument } from '../core/graphql/lexer.ts'
 import { parseGraphqlDocument } from './codecs/graphql.ts'
 import { isRecord, parseJsonLoose } from './codecs/rest.ts'
-import { decodeProtocolRequest } from './operation-ir.ts'
+import { decodeProtocolRequest, inspectGraphqlRequestSlots } from './operation-ir.ts'
 import { lowerHeaders } from './operation-args.ts'
-import type { ProtocolRequestInput } from './operation-types.ts'
+import type { ProtocolRequestInput, RequestStateEffect } from './operation-types.ts'
 
 /** Every operation parses as a `query`, and a named operation must exist. */
 function docIsRead(query: string, name: string | null): boolean {
@@ -63,4 +62,23 @@ export function isReadOnlyGraphqlPost(
   const headers = { ...lowerHeaders(req.headers), 'content-type': 'application/graphql' }
   const raw = decodeProtocolRequest({ ...req, method: 'POST', headers, body })
   return raw.transport === 'graphql' && raw.isReadOperation
+}
+
+/**
+ * c60-dcb4c49ebf: the state effect of one `POST` over the whole wire request. A verified read-only GraphQL request
+ * (`isReadOnlyGraphqlPost`) reads; a read-only GraphQL body the whole request does not keep a read (a conflicting URL
+ * carrier, a codec truncation) is `unknown`; a GraphQL decode writes only through an untruncated mutation / subscription
+ * slot (persisted-only, truncated, overflowed or conflicting slots are `unknown`); any other `POST` writes.
+ */
+export function graphqlPostStateEffect(
+  req: Omit<ProtocolRequestInput, 'method' | 'body'> & { readonly body: string },
+): RequestStateEffect {
+  if (isReadOnlyGraphqlPost(req)) return 'read'
+  if (isReadOnlyGraphqlPayload(req.body)) return 'unknown'
+  const wire = { ...req, method: 'POST' }
+  if (decodeProtocolRequest(wire).transport !== 'graphql') return 'write'
+  const writes = (inspectGraphqlRequestSlots(wire) ?? []).some(
+    slot => !slot.truncated && (slot.type === 'mutation' || slot.type === 'subscription'),
+  )
+  return writes ? 'write' : 'unknown'
 }

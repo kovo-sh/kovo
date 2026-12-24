@@ -31,8 +31,8 @@ import type {
 } from '../../proof-kernel/boolean-differential.ts'
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import {
-  isReadOnlyGraphqlRequest,
   isProtectedField,
+  stepMayMutate,
   stepMutatesState,
   normalizeFieldLeaf,
   sameRoute,
@@ -142,7 +142,7 @@ export function matchReaderBoundReadbackPair(
   const freshCollectionRow =
     sameTarget &&
     probe.method.toUpperCase() === 'POST' &&
-    !isReadOnlyGraphqlRequest(probe) &&
+    stepMutatesState(probe) && // c60-dcb4c49ebf: credit polarity (an `unknown` POST adds no fresh row)
     sameReadTarget(after, probe) &&
     collectionPostAddedRow(probe, before.json, after.json)
   return { fresh: !sameTarget || Boolean(rec?.fresh) || freshCollectionRow }
@@ -302,7 +302,8 @@ export function checkCitedWindowCompleteness(input: {
   for (const entry of transcript) {
     if (
       citedIds.has(entry.id) ||
-      (!stepMutatesState(entry) && (entry.method ?? '').toUpperCase() !== 'BROWSER')
+      // c60-dcb4c49ebf: veto polarity: only a provable read leaves the window (an `unknown` effect may write).
+      (!stepMayMutate(entry) && (entry.method ?? '').toUpperCase() !== 'BROWSER')
     )
       continue
     const iv = stepIntervalOf(entry)
@@ -340,7 +341,7 @@ export function citedWriteConfounds(
       // QA-1FCB55C19 n7: only a settled 4xx refusal is no write; a 3xx (PRG) / 5xx / 1xx may have committed.
       if (
         own.probes.includes(s) ||
-        (!stepMutatesState(s) && !br) ||
+        (!stepMayMutate(s) && !br) || // c60-dcb4c49ebf: an `unknown` effect may confound
         (!isSuccess(s.status) && outcomeIsClientRejection(foldStatus(s.status)) && !br)
       )
         return false

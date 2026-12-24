@@ -325,7 +325,11 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
   // Oversized batches (> MAX_BATCH) are never sliced as if complete: every slot fails closed.
   const overflow = Array.isArray(bodyJson) && bodyJson.length > MAX_BATCH
   // Body + differing URL carrier: every slot is truncated and no slot stays a read (a body mutation keeps its opId).
-  const conflict = bodyCarrier && urlCarrierConflicts(req, raws, merged)
+  // c60-7b04425a97: a URL-only document under a repeated URL key (`?query=mutation{..}&query={..}`) was folded
+  // last-wins while first-wins servers run the other copy: it never decodes to one document either.
+  const conflict = bodyCarrier
+    ? urlCarrierConflicts(req, raws, merged)
+    : raws.length > 0 && req.hasDuplicateQueryKey === true
   const pairs = (envs as GqlEnvelope[]).map(env => {
     const s = selectOperation(env)
     const op = conflict && (!s.op || s.op.type === 'query') ? TRUNCATED_OP : s.op

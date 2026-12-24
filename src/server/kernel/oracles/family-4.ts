@@ -1,5 +1,12 @@
 import type { RecordedRequest } from '../support/evidence-binding.ts'
-import { ROLE_RANK, normalizeRole, stepReadsState, type RoleName } from '../../oracle-invariants.ts'
+import {
+  ROLE_RANK,
+  normalizeRole,
+  stepMayReadState,
+  stepMutatesState,
+  stepReadsState,
+  type RoleName,
+} from '../../oracle-invariants.ts'
 import { isHttpAuthDenied as isDenied, isHttpDeniedOrNotFound } from '../fact-graph/index.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import { sameEntryOperation } from '../support/observed-operation.ts'
@@ -162,7 +169,8 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
     (contract === 'access_control' && !ACCESS_EXEMPT_RE.test(normCls)) ||
     AUTH_LOGIC_CLASSES.has(normCls.toLowerCase())
   if (!isPrivEscCls && !isCrossTenantCls && !isAccOrLogic) return null
-  const reads = stepReadsState(term.step)
+  // c60-dcb4c49ebf: every `reads` use below is a veto: an `unknown` effect (no provable write) reads.
+  const reads = stepMayReadState(term.step)
   const tAct = guardActorOf(term),
     cAct = tCtrl ? guardActorOf(tCtrl) : null
   const own = new Set<string>([...attackerTenants].map(normKey).filter(Boolean))
@@ -423,7 +431,7 @@ export function findPreMutationDeniedControl<T extends GuardChronoEntry>(
 ): T | null {
   const { citedTwoXx: c2, mutationEx: mutEx, toEx, entityId: eid } = params
   if (
-    stepReadsState(mutEx.step) ||
+    stepMayReadState(mutEx.step) ||
     (typeof mutEx.step.status === 'number' && !isOk(mutEx.step.status))
   )
     return null
@@ -452,7 +460,7 @@ export function findPreMutationDeniedControl<T extends GuardChronoEntry>(
               m =>
                 m.exchangeId !== c.exchangeId &&
                 m.exchangeId !== c2.exchangeId &&
-                !stepReadsState(m.step) &&
+                stepMutatesState(m.step) &&
                 isOk(m.step.status) &&
                 before(c, m) &&
                 before(m, c2) &&

@@ -21,6 +21,12 @@ export type ProtocolTransport =
   | 'jsonrpc'
   | 'ws'
   | 'socketio'
+/**
+ * c60-dcb4c49ebf: a request's three-valued state effect (`classifyRequestStateEffect`); `unknown` is neither a proven
+ * read nor a proven write, so every caller picks its own fail-closed polarity.
+ */
+export type RequestStateEffect = 'read' | 'write' | 'unknown'
+
 export type SemanticOutcome = 'ok' | 'denied' | 'not_found' | 'invalid' | 'error'
 
 /** Canonical logical operation identity. `origin` is carried for routing but excluded from {@link formatOperationKey}. */

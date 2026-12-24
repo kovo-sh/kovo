@@ -11,7 +11,7 @@
  * Strictly pure: no I/O, no clocks/randomness/env, no async, no module-level mutable state, regex literals only.
  */
 import type { HostTranscriptEntry } from '../../composite-receipt.ts'
-import { stepReadsState } from '../../oracle-invariants.ts'
+import { stepMayReadState, stepReadsState } from '../../oracle-invariants.ts'
 import { extractTenantMarkers } from '../../v8-oracle-families.ts'
 import { cleanExactPath, collectPossiblyMintedEntityIds } from '../../v8-oracle-hydrate.ts'
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
@@ -246,7 +246,9 @@ export function isReadOnlyDirectoryOrMetadataImpact(
 ): boolean {
   if (!termEx) return false
   const mutatingVerb = /^(?:PATCH|POST|PUT)$/i.test(termEx.step.method.trim())
-  if (!stepReadsState(termEx.step) && (!mutatingVerb || postMutationDeltaCorroborated)) return false
+  // c60-dcb4c49ebf: veto polarity: a step that may read (an `unknown` effect included) stays inside the veto.
+  if (!stepMayReadState(termEx.step) && (!mutatingVerb || postMutationDeltaCorroborated))
+    return false
   const cleanPath = cleanExactPath(termEx.step.route ?? termEx.step.pathAndQuery)
   if (cleanPath && PRIVILEGED_SENSITIVE_PATH_RE.test(cleanPath)) return false
   const isDirPath = Boolean(cleanPath && READONLY_DIRECTORY_PATH_RE.test(cleanPath))
@@ -287,7 +289,7 @@ export function isReadOnlyDirectoryOrMetadataImpact(
   )
   return (
     allAllowed &&
-    (mutatingVerb && !stepReadsState(termEx.step)
+    (mutatingVerb && !stepMayReadState(termEx.step)
       ? hasListing || isExplicitDirPath
       : hasDirMarker || isDirPath)
   )
