@@ -1,5 +1,6 @@
 import { isReadOnlyGraphqlPost } from '../../protocol/graphql-document-ops.ts'
 import { decodeProtocolRequest, inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
+import { toRequestView } from '../../protocol/operation-args.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { CRUD_MUTATION_METHODS } from '../../core/http/crud-methods.ts'
 import {
@@ -404,8 +405,9 @@ export function stepMutatesState(step: GraphqlStepView): boolean {
  * /graphql?query=mutation{...}`): servers that execute GET mutations change state, so it is no read (c60-c0c7d377c8).
  * `!stepReadsState` is positive WRITE evidence for some callers (the `state_transition_binding` fromHop), so only a
  * decoded, untruncated mutation / subscription slot counts. The codec's fail-closed `isReadOperation=false` for an
- * unknown / persisted / truncated / ambiguous slot is READ gating, never proof of a write (a686de082938).
- * No recorded target means no URL carrier.
+ * unknown / persisted / truncated / ambiguous slot is READ gating, never proof of a write (a686de082938). A repeated
+ * URL key (`?query={read}&query=mutation{...}`) never decodes to one operation: the codec folds it last-wins while
+ * first-wins servers run the read, so it is no write proof either. No recorded target means no URL carrier.
  */
 function isUrlCarriedGraphqlWrite(step: GraphqlStepView): boolean {
   if (step.pathAndQuery === undefined) return false
@@ -416,6 +418,7 @@ function isUrlCarriedGraphqlWrite(step: GraphqlStepView): boolean {
   }
   const decoded = decodeProtocolRequest(req)
   if (decoded.transport !== 'graphql' || decoded.isReadOperation) return false
+  if (toRequestView(req).hasDuplicateQueryKey === true) return false
   return (inspectGraphqlRequestSlots(req) ?? []).some(
     slot => !slot.truncated && (slot.type === 'mutation' || slot.type === 'subscription'),
   )

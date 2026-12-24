@@ -27,6 +27,10 @@ const UNTYPED_READS: ReadonlyArray<readonly [string, string]> = [
   ['persisted non-digest hash', ext({ version: 1, sha256Hash: 'abc' })],
   ['ambiguous multi-op, no operationName', `/graphql?query=${enc('query A { a } query B { b }')}`],
   ['oversized document', `/graphql?query=${enc(`query { ${'a '.repeat(100_000)}}`)}`],
+  [
+    'repeated URL query key (read first, mutation last)',
+    `/graphql?query=${enc('query A { a }')}&query=${enc('mutation B { b }')}`,
+  ],
 ]
 
 test('a686de082938: an untyped URL GraphQL slot on a read verb stays a read', () => {
