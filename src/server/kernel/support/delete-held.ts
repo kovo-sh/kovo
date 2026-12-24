@@ -18,6 +18,8 @@ import type { EvidenceBindingDimension } from './evidence-binding-types.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import {
+  foldSealedOutcome,
+  outcomeIsNotFound,
   projectFactEvidence,
   type CustodyArm,
   type FactEvidenceProjection,
@@ -28,8 +30,6 @@ type Axis = Exclude<EvidenceBindingDimension, 'delta'>
 const TARGET_AXIS: readonly Axis[] = ['origin', 'object', 'operation']
 /** The owner: the same principal as the owner's arm. */
 const OWNER_AXIS: readonly Axis[] = ['principal']
-/** RFC 9110 `404 Not Found` / `410 Gone`: the only statuses that keep a deletion holding. */
-const GONE_STATUSES: ReadonlySet<number> = new Set([404, 410])
 /** Response headers whose unobserved or repeated reading leaves the read unreadable. */
 const READ_HEADERS = ['content-type', 'location'] as const
 
@@ -59,7 +59,10 @@ function mayRelate(
 
 /** A whole, readable wire `404` / `410` (a truncated / lossy body or an unread header plane never holds). */
 function goneOnWire(p: FactEvidenceProjection, arm: CustodyArm): boolean {
-  if (!GONE_STATUSES.has(p.view.read(p.view.status(arm.ref)))) return false
+  // The typed wire fold: only RFC 9110 `404 Not Found` / `410 Gone` read as a wire `not_found` (never a body code).
+  const o = foldSealedOutcome(p.view, arm.ref)
+  if (o.kind === 'unsealed' || !outcomeIsNotFound(o.outcome) || o.outcome.source !== 'wire')
+    return false
   const envelope = p.view.envelope(arm.ref).kind
   if (envelope !== 'complete' && envelope !== 'absent') return false
   return READ_HEADERS.every(name => {
