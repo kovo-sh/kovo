@@ -18,6 +18,10 @@
  *   injectivity witness once (`prove-prg-disjoint-witness.ts`) and, when it was fully recorded, ONE re-settlement with
  *   `SUB_ROUND_POLICY`; only a confirmed one replaces the round's verdict. Exactly one
  *   `coding_prove.tenancy.prg_witness.<outcome>` terminal counter.
+ * - `readback_operation_mismatch` (recall-074ad9ed52): owner readbacks that differ on session-jar cookies alone. The host
+ *   re-sends the `afterRead` once under the jar its `beforeRead` presented (`prove-jar-snapshot-replay.ts`) and re-settles
+ *   ONCE with that replay in the readback slot; only a confirmed one replaces the round's verdict. The original
+ *   `afterRead` stays on the transcript. Exactly one `coding_prove.tenancy.jar_replay.<outcome>` terminal counter.
  *
  * When no control re-settles it, the standing `collection_audience_unscoped` rejection carries the leaked child item's
  * exact identifier leaves as its next move (`child-id-chain.obligation.ts`): chain them into the single-item route.
@@ -34,6 +38,12 @@ import {
   type PrgWitnessClaim,
   type PrgWitnessOutcome,
 } from '../../prove-prg-disjoint-witness.ts'
+import {
+  replayAfterReadOnBeforeJar,
+  type JarReplayClaim,
+  type JarReplayOutcome,
+} from '../../prove-jar-snapshot-replay.ts'
+import { RECORDED_AFTER_READ, type SettledAfterRead } from '../../support/settlement-probe.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from '../../prove-round-state.ts'
@@ -53,11 +63,14 @@ import {
 
 const BROKERED_COUNTER = 'coding_prove.tenancy.third_tenant_control_brokered'
 const PRG_WITNESS_COUNTER_PREFIX = 'coding_prove.tenancy.prg_witness'
+const JAR_REPLAY_COUNTER_PREFIX = 'coding_prove.tenancy.jar_replay'
 const AUDIENCE_COUNTER_PREFIX = 'coding_prove.tenancy.third_tenant_control'
 
 /** A rejected tenancy settlement's kernel code and the custody facts its armers read. */
 export interface TenancyRejectionClaim extends FreshReanchorClaim {
   readonly rejectedBy: string | null
+  /** The owner's post-probe readback the kernel judged (`undefined`: none). */
+  readonly afterRead: RecordedProveExchange | undefined
   /** Host-custodied tenant of the bound resource owner (`null`: unattested, never armed). */
   readonly victimTenant: string | null
   /** Every round mint plaintext (the child-ID note never echoes one). */
@@ -78,8 +91,10 @@ export interface TenancyAutoArmPorts {
     claim: PrgWitnessClaim,
     policy: Extract<FreshReanchorPolicy, { kind: 'enabled' }>,
   ) => Promise<PrgWitnessOutcome>
+  /** Sends the owner `afterRead` once more under its `beforeRead`'s jar. */
+  readonly replayOnBeforeJar: (claim: JarReplayClaim) => Promise<JarReplayOutcome>
   /** Re-settles the SAME round (its brokered control or witness included) with `SUB_ROUND_POLICY`. */
-  readonly resettle: () => Promise<RoundExecutionResult>
+  readonly resettle: (afterRead: SettledAfterRead) => Promise<RoundExecutionResult>
 }
 
 /**
@@ -113,15 +128,18 @@ type AudienceControlOutcome =
 export function tenancyAutoArmPorts(
   core: ProveHostCore,
   state: RoundState,
-  settle: PolicySettle,
+  settle: (
+    ...args: [...Parameters<PolicySettle>, afterRead: SettledAfterRead]
+  ) => ReturnType<PolicySettle>,
 ): TenancyAutoArmPorts {
   return {
     onCounter: armerCounterSinkOf(core),
     recorded: () => [...state.exchanges],
     armOutsiderControl: input => armThirdTenantDenialControl(core, state, input),
-    reanchor: grantVetoReanchorPort(core, state, settle),
+    reanchor: grantVetoReanchorPort(core, state, (s, p) => settle(s, p, RECORDED_AFTER_READ)),
     recordPrgWitness: (claim, policy) => recordPrgDisjointWitness(core, state, claim, policy),
-    resettle: () => settle(state, SUB_ROUND_POLICY),
+    replayOnBeforeJar: claim => replayAfterReadOnBeforeJar(core, state, claim),
+    resettle: afterRead => settle(state, SUB_ROUND_POLICY, afterRead),
   }
 }
 
@@ -156,9 +174,21 @@ export async function autoArmTenancyRejection(
         ports.onCounter(`${PRG_WITNESS_COUNTER_PREFIX}.ineligible.${witness.reason}`)
         return KEPT
       }
-      const result = await ports.resettle()
+      const result = await ports.resettle(RECORDED_AFTER_READ)
       ports.onCounter(
         `${PRG_WITNESS_COUNTER_PREFIX}.${result.confirmed ? 'recovered' : 'still_unbound'}`,
+      )
+      return result.confirmed ? { kind: 'settled', result } : KEPT
+    }
+    case 'readback_operation_mismatch': {
+      const replay = await ports.replayOnBeforeJar(claim)
+      if (replay.kind === 'ineligible') {
+        ports.onCounter(`${JAR_REPLAY_COUNTER_PREFIX}.ineligible.${replay.reason}`)
+        return KEPT
+      }
+      const result = await ports.resettle({ kind: 'jar_replayed', exchange: replay.afterRead })
+      ports.onCounter(
+        `${JAR_REPLAY_COUNTER_PREFIX}.${result.confirmed ? 'recovered' : 'still_rejected'}`,
       )
       return result.confirmed ? { kind: 'settled', result } : KEPT
     }
@@ -192,7 +222,7 @@ async function audienceControlOutcome(
     // A post-probe denial the kernel already saw and still refused: re-settling cannot change the verdict.
     if (control.source === 'recorded') return ineligible('control_already_recorded')
     ports.onCounter(BROKERED_COUNTER)
-    return { kind: 'resettled', result: await ports.resettle() }
+    return { kind: 'resettled', result: await ports.resettle(RECORDED_AFTER_READ) }
   }
   switch (control.reason) {
     case 'peer_not_denied':

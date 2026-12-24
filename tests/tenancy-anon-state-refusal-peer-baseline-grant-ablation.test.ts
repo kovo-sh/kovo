@@ -472,7 +472,7 @@ function brokeredDeleteProveHost(t: TestContext, origin: string) {
       }
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `seed-delete:x${++seq}`
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex)
+      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, { armIdentity: ex.armIdentity })
       recordedIds.add(exchangeId)
       return {
         status: ex.status,

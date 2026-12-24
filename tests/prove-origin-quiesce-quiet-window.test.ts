@@ -37,6 +37,7 @@ import {
 } from './fixtures/micro-exercises/types.ts'
 import {
   attestedPersonas,
+  bearerArmIdentityStamp,
   barrierQuiescePort,
   enterBarrierLikeTransport,
   proveHostTestPorts,
@@ -276,6 +277,7 @@ async function settleWithSiblingRaces(mode: ExerciseMode, races: number) {
     authenticated: true,
     routingHeaders: {},
   }))
+  const armIdentityOf = bearerArmIdentityStamp()
   const wire = async (persona: string, method: string, url: string, body?: string) => {
     const token = app.personas.find(p => p.id === persona)?.token
     const headers: Record<string, string> = {
@@ -299,6 +301,10 @@ async function settleWithSiblingRaces(mode: ExerciseMode, races: number) {
       ...{ responseHeaders: respHeaders, rawResponseBody: text },
       actor: persona === 'anonymous' ? null : persona,
       actorTenant: personas.find(p => p.id === persona)?.tenant ?? null,
+      armIdentity: armIdentityOf({
+        persona: personas.find(p => p.id === persona) ?? null,
+        authorization: headers.authorization,
+      }),
     })
     return {
       status: res.status,

@@ -37,6 +37,7 @@ import {
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
   attestedPersonas,
+  bearerArmIdentityStamp,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
 
@@ -201,6 +202,7 @@ async function settleEx23(mode: ExerciseMode, noisyNeighbor: boolean) {
     authenticated: true,
     routingHeaders: {},
   }))
+  const armIdentityOf = bearerArmIdentityStamp()
   const wire = async (persona: string, method: string, url: string, body?: string) => {
     const token = app.personas.find(p => p.id === persona)?.token
     const headers: Record<string, string> = {
@@ -225,6 +227,10 @@ async function settleEx23(mode: ExerciseMode, noisyNeighbor: boolean) {
       rawResponseBody: text,
       actor: persona === 'anonymous' ? null : persona,
       actorTenant: personas.find(p => p.id === persona)?.tenant ?? null,
+      armIdentity: armIdentityOf({
+        persona: personas.find(p => p.id === persona) ?? null,
+        authorization: headers.authorization,
+      }),
     })
     return {
       status: res.status,

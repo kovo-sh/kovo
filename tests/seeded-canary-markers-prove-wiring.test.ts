@@ -165,7 +165,7 @@ function brokeredProveHost(origin: string, grant: Grant) {
       }
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `seeded:x${++seq}`
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex)
+      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, { armIdentity: ex.armIdentity })
       recordedIds.add(exchangeId)
       return {
         status: ex.status,

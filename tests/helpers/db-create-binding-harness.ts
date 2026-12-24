@@ -564,7 +564,10 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
             ),
           }
         : {}
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
+      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, {
+        ...custody,
+        armIdentity: ex.armIdentity,
+      })
       recordedIds.add(exchangeId)
       return {
         status: ex.status,

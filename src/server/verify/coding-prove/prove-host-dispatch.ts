@@ -659,6 +659,7 @@ export function recordPreparedExchange(
   })
   rememberProveWireBody(committed, p.resolvedWireBody)
   recordForkScope(state, committed.exchangeId, p, res.status)
+  if (wire.jarSnapshot) state.jarSnapshots.set(committed.exchangeId, wire.jarSnapshot)
   return committed
 }
 

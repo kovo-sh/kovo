@@ -10,6 +10,7 @@ import { archiveMemberBytes } from '../../core/http/archive-member-bytes.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
   RuntimeHostAddedOriginLine,
+  RuntimeJarSnapshotHandle,
   RuntimeResponseBinaryCustody,
   RuntimeResponseHeaderCustody,
   RuntimeWireRequestAttestation,
@@ -124,17 +125,20 @@ export function hopJarLineageOf(res: {
  * broker's wire `credentialFingerprint` only for a persona hop whose wire carried authenticated credentials (an anon /
  * credential-less hop's fingerprint attests no principal, so it stays absent = unattested, never synthesized).
  * DJ-RCP S3: the hop's sealed `jarLineage` rides only beside that attested fingerprint; the broker's per-line
- * `Set-Cookie` cut (`responseSetCookieHeaderTruncated`) is forwarded on every hop (telemetry and fact recording).
+ * `Set-Cookie` cut (`responseSetCookieHeaderTruncated`) is forwarded on every hop (telemetry and fact recording). The
+ * hop's opaque jar snapshot handle rides beside the attested fingerprint too.
  */
 export function responseCredentialAttestationOf(res: {
   readonly personaHandle: string | null
   readonly wireCredentialProvenance?: { readonly authenticated: boolean } | undefined
   readonly credentialFingerprint?: string | undefined
   readonly jarLineage?: unknown
+  readonly jarSnapshot?: RuntimeJarSnapshotHandle | undefined
   readonly responseSetCookieHeaderTruncated?: boolean | undefined
 }): {
   readonly credentialFingerprint?: string
   readonly jarLineage?: JarLineage
+  readonly jarSnapshot?: RuntimeJarSnapshotHandle
   readonly responseSetCookieHeaderTruncated?: boolean
 } {
   const cut =
@@ -143,7 +147,12 @@ export function responseCredentialAttestationOf(res: {
   if (res.personaHandle === null || res.wireCredentialProvenance?.authenticated !== true) return cut
   if (!fp) return cut
   const jarLineage = hopJarLineageOf(res)
-  return { credentialFingerprint: fp, ...(jarLineage ? { jarLineage } : {}), ...cut }
+  return {
+    credentialFingerprint: fp,
+    ...(jarLineage ? { jarLineage } : {}),
+    ...(res.jarSnapshot ? { jarSnapshot: res.jarSnapshot } : {}),
+    ...cut,
+  }
 }
 
 /**

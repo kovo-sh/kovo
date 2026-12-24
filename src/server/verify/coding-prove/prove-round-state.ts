@@ -40,6 +40,7 @@ import type {
   HostMintedOracle,
 } from '../../proof-receipt.ts'
 import type { ExchangeId } from '../../../shared/brands.ts'
+import type { RuntimeJarSnapshotHandle } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { ChainEdgeIntent, ChainValueHandle, ChainValueSource } from './prove-chain-types.ts'
 import { newSharedRoundForkLedger, type RoundForkLedger } from './prove-fork-round-ledger.ts'
 import type { ProveCustodyMint } from './prove-exchange-custody.ts'
@@ -302,6 +303,8 @@ export interface RoundState {
    * recorded exchanges dialed a fork. A ledger only: the fork port itself is `ProveHostCore.forkUniverse`.
    */
   readonly fork: RoundForkLedger
+  /** The broker's opaque jar snapshot of each persona read of the round, by exchange id (`prove-jar-snapshot-replay.ts`). */
+  readonly jarSnapshots: Map<string, RuntimeJarSnapshotHandle>
 }
 
 /**
@@ -377,6 +380,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'settleSeries'
   | 'dbRowSnapshots'
   | 'fork'
+  | 'jarSnapshots'
 > => ({
   browserAttestations: [],
   browserExecNonces: [],
@@ -397,6 +401,7 @@ export const newRoundExecLedgers = (): Pick<
     createBracket: null,
   },
   fork: newSharedRoundForkLedger(),
+  jarSnapshots: new Map(),
 })
 
 /**

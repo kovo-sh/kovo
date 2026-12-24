@@ -121,10 +121,20 @@ export interface RuntimeHostCookieSlotSwap {
   readonly value: string
 }
 
+declare const JAR_SNAPSHOT: unique symbol
+/**
+ * The broker's opaque handle on the jar entries one persona read presented (`broker-jar-snapshot.ts`): an empty object
+ * outside the broker, so holding or serializing it reveals no cookie name or value.
+ */
+export interface RuntimeJarSnapshotHandle {
+  readonly [JAR_SNAPSHOT]: true
+}
+
 /**
  * DJ-AFL S3b host cookie custody of one prove hop: `raw_cookie` records the hop's raw outbound `Cookie` on its fact;
  * `slot_swap` does too, and sends `swap` in place of that jar cookie on a frozen fork of the `frozenForkFromJarId`
- * round session key's jar (the hop's own session is the round's frozen readback jar).
+ * round session key's jar (the hop's own session is the round's frozen readback jar). `jar_snapshot` (recall-074ad9ed52)
+ * records no raw `Cookie`: the hop presents the jar entries `snapshot` holds instead of its session jar's.
  */
 export type RuntimeHostCookieCustody =
   | { readonly kind: 'raw_cookie' }
@@ -133,6 +143,7 @@ export type RuntimeHostCookieCustody =
       readonly swap: RuntimeHostCookieSlotSwap
       readonly frozenForkFromJarId: string
     }
+  | { readonly kind: 'jar_snapshot'; readonly snapshot: RuntimeJarSnapshotHandle }
 
 /**
  * Host-attested custody of a state-changing hop. `isolated_prove` = prove-host choreography (a `kovo-run --prove` proof
@@ -283,6 +294,8 @@ export interface RuntimeHttpResponse {
    * `credentialFingerprint` (`responseCredentialAttestationOf`); absent = legacy / unattested, never synthesized.
    */
   readonly jarLineage?: JarLineage
+  /** The jar entries this persona read presented (host custody only); absent = not a snapshotted hop. */
+  readonly jarSnapshot?: RuntimeJarSnapshotHandle
   /** DJ-RCP S3 (CE-13/CE-21): the broker cut at least one raw response `Set-Cookie` line; absent = no cut attested. */
   readonly responseSetCookieHeaderTruncated?: boolean
   /** Absent = no broker attested the wire request: a CSRF token-carrier read fails closed (the token may have ridden). */

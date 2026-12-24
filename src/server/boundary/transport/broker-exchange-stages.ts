@@ -725,6 +725,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       ...(s.quiesceStamp ? { originQuiesce: s.quiesceStamp } : {}),
       ...(s.evidenceInvalid ? { evidenceInvalid: s.evidenceInvalid } : {}),
       jarLineage: this.mintExchangeJarLineage(s, runKey),
+      ...(s.jarSnapshot ? { jarSnapshot: s.jarSnapshot } : {}),
       ...(response.setCookieLineTruncated === true
         ? { responseSetCookieHeaderTruncated: true }
         : {}),
@@ -792,6 +793,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       wireRequestBody: null,
       lineage: new ExchangeJarLineage(),
       hopCookieLineage: null,
+      jarSnapshot: null,
       companionHeaders: new Map(),
       extraSecrets: [],
       defaultRps: (grant.tier ?? 1) === 3 ? 3 : defaultMaxRpsPerOrigin,

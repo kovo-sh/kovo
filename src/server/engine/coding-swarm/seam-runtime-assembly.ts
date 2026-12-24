@@ -255,6 +255,7 @@ function toRuntimeResponse(st: SeamBridgeState, res: EngineHttpResponse): Runtim
     ...(view.headerCustody ? { headerCustody: view.headerCustody } : {}),
     ...(view.credentialFingerprint ? { credentialFingerprint: view.credentialFingerprint } : {}),
     ...(view.jarLineage ? { jarLineage: view.jarLineage } : {}),
+    ...(view.jarSnapshot ? { jarSnapshot: view.jarSnapshot } : {}),
     ...(view.responseSetCookieHeaderTruncated ? { responseSetCookieHeaderTruncated: true } : {}),
     ...(view.wireRequest ? { wireRequest: view.wireRequest } : {}),
     ...(view.egressIp ? { egressIp: view.egressIp } : {}),
