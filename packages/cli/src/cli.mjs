@@ -326,7 +326,13 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
         run: (ctx, flags, positionals, overrides) => cmdPersonaAdd(ctx, flags, positionals, overrides.personaIo),
       },
       remove: { options: { ...DIR, ...CONN, project: str, json: bool }, run: cmdPersonaRemove },
-      test: { options: { ...DIR, ...CONN, project: str, origin: str, 'verify-path': str, json: bool }, run: cmdPersonaTest, positionals: Infinity },
+      test: {
+        options: {
+          ...DIR, ...CONN, project: str, origin: str, 'verify-path': str, verify: str, 'verify-body': str,
+          'verify-read-only': bool, json: bool,
+        },
+        run: cmdPersonaTest, positionals: Infinity,
+      },
       subscribe: {
         options: {
           ...DIR, ...CONN, project: str, price: str, 'checkout-path': str, 'trial-days': str, email: str, json: bool,
@@ -343,6 +349,7 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
   kovo persona add --handle <h> --kind header --header-name <name> (--secret-prompt | --secret-stdin) [options]
   kovo persona add --handle <h> --storage-state <file> [options]
   kovo persona test <handle|id>... [--verify-path <path>] [--origin <url>] [--json]
+  kovo persona test <handle|id>... --verify 'POST /<path>' [--verify-body <json>] --verify-read-only [--json]
   kovo persona remove <handle|id> [--json]
   kovo persona subscribe <handle|id> --price <price id> [--customer-metadata k=v] [--subscription-metadata k=v]
       [--trial-days <n>] [--json]
@@ -377,6 +384,9 @@ Options:
   --privilege <p>       viewer|member|editor|admin|owner
   --origin <url>        Origins the account may sign in to (add: repeatable, default every project origin; test: one)
   --verify-path <path>  A page only signed-in users can open (checked by every later test; test saves it when it passes)
+  --verify <request>    Method and path to check with instead, for an API that takes only POST (test; saved when it passes)
+  --verify-body <json>  JSON body of that POST (default {}; never put a secret in it)
+  --verify-read-only    You read the app's code and that POST changes nothing: Kovo sends no POST check without it
   --storage-state <f>   Playwright storageState.json of a signed-in browser session
   --secret-prompt       Type the secret at a hidden prompt (terminal only)
   --secret-stdin        Read the secret from stdin

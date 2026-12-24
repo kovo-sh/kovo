@@ -101,7 +101,7 @@ test('a repeat that loses no pair keeps the set covered, and names a third tenan
 // --- Verify path ---
 
 test('the command that tests an account again names its stored verify path', () => {
-  const failing = { signInCheck: { outcome: 'inconclusive', path: '/', checkedAt: 1 } }
+  const failing = { signInCheck: { outcome: 'expired', path: '/', checkedAt: 1 } }
   const command = over => {
     const view = account('ada', 'lab-a', null, undefined, { ...failing, ...over })
     return personaCoverage([view], PROJECT).accounts.notWorking[0].command

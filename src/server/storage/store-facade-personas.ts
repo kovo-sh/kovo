@@ -36,6 +36,7 @@ export function listStoredProjectPersonas(
         privilege,
         entitlement,
         verifyPath,
+        verifyRequest,
         signInCheck,
         ...pub
       }) => ({
@@ -45,6 +46,7 @@ export function listStoredProjectPersonas(
         privilege: privilege ?? null,
         entitlement: entitlement ?? null,
         verifyPath: verifyPath ?? null,
+        verifyRequest: verifyRequest ?? null,
         signInCheck: signInCheck ?? null,
         loginConfig: loginConfig ?? null,
       }),

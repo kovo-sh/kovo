@@ -1,6 +1,7 @@
 // Test accounts ("personas") as the CLI shows and picks them: the public view of `projectData().personas` and the
 // handle/id resolution shared by `kovo persona …` and `kovo scan --persona`. Leaf module: no I/O.
 import { createHash } from 'node:crypto'
+import { verifyFixes } from './persona-verify-request.mjs'
 import { shellQuote } from './user-command.mjs'
 
 /**
@@ -9,17 +10,20 @@ import { shellQuote } from './user-command.mjs'
  *   the Stripe price and subscription status, their ids, and whether the app accepted the webhooks about it
  * @typedef {{ id: string, handle: string, roleLabel: string, tenantRef: string | null, privilege: string | null,
  *   entitlement: PersonaEntitlement | null, authKind: string, adapter: string | null, originAllowlist: string[],
- *   signInWith: 'email' | 'username' | null, accountKey: string | null, verifyPath: string | null, signIn: PersonaSignIn }} PersonaView
+ *   signInWith: 'email' | 'username' | null, accountKey: string | null, verifyPath: string | null,
+ *   verifyPost: string | null, signIn: PersonaSignIn }} PersonaView
  *   `adapter` is the stored login adapter (`browser_session`, `json`, `imported`), null for cookie/bearer/header;
  *   `signInWith` is the name a login persona types into the sign-in field; `accountKey` is a SHA-256 digest of the account
  *   it signs in as (its normalized sign-in email, or its exact username); both are null when the
  *   server holds no sign-in identity for it (cookie, bearer, header and captured-session personas); `verifyPath` is the
- *   path the server checks it on at its first origin, null for the app root
+ *   path the server checks it on at its first origin, null for the app root; `verifyPost` is the path of the POST saved with it,
+ *   which every plain check sends instead (null for none)
  * @typedef {{ state: 'untested' } | { state: 'working', path: string, accountKeys: string[] }
- *   | { state: 'failing', outcome: string, path: string }} PersonaSignIn the last `kovo persona test` the server
+ *   | { state: 'failing', outcome: string, path: string, status: number | null }} PersonaSignIn the last `kovo persona test` the server
  *   recorded since the persona was added or edited; `accountKeys` are digests of who it signed in as
  *   (`credential:…`: the credential sent, `user:…`: the user id the checked path answered)
- * @typedef {{ handle: string, state: 'untested' | 'failing', outcome: string | null, command: string }} NotWorking
+ * @typedef {{ handle: string, state: 'untested' | 'failing', outcome: string | null, command: string | null }} NotWorking
+ *   `command` is null when the same check would only answer the same: it needs another request ({@link coverageFixes})
  * @typedef {{ duplicates: string[][], unconfirmed: string[], notWorking: NotWorking[] }} PersonaAccounts `duplicates`:
  *   handles that sign in as one account (counted once); `unconfirmed`: handles Kovo cannot tell apart from the others
  *   (no sign-in identity); `notWorking`: handles not counted because their last sign-in check is missing or not `ok`,
@@ -54,6 +58,7 @@ export function personaView(p) {
     originAllowlist: Array.isArray(p?.originAllowlist) ? p.originAllowlist.map(String) : [],
     ...signInNameOf(p),
     verifyPath: verifyPathOf(p),
+    verifyPost: typeof p?.verifyRequest?.path === 'string' ? p.verifyRequest.path : null,
     signIn: signInOf(p?.signInCheck),
   }
 }
@@ -86,7 +91,9 @@ export function personaOrigins(detail, named, app) {
 function signInOf(check) {
   if (typeof check?.outcome !== 'string') return { state: 'untested' }
   const path = String(check.path ?? '/')
-  if (check.outcome !== 'ok') return { state: 'failing', outcome: check.outcome, path }
+  if (check.outcome !== 'ok') {
+    return { state: 'failing', outcome: check.outcome, path, status: typeof check.status === 'number' ? check.status : null }
+  }
   return { state: 'working', path, accountKeys: Array.isArray(check.accountKeys) ? check.accountKeys.map(String) : [] }
 }
 
@@ -228,10 +235,14 @@ export function personaCoverage(personas, projectId = null, sent = {}) {
   const missing = PAIR_ORDER.filter(pair =>
     pending.includes(pair) || full.missing.includes(pair) || (lost.pairs.includes(pair) && !full.pairs.includes(pair)))
   const said = notes => notes.filter(Boolean).join(' ')
-  const signInNote = notWorking.length
-    ? `Not counted, because the last sign-in check is missing or not ok: ${notWorking.map(p => p.handle).join(', ')}. Run each `
-      + "one's command in accounts.notWorking."
-    : ''
+  const [toRun, stuck] = [notWorking.filter(p => p.command !== null), stuckHandles(notWorking)]
+  const signInNote = said([
+    toRun.length ? `Not counted, because the last sign-in check is missing or not ok: ${toRun.map(p => p.handle).join(', ')}. Run each `
+      + "one's command in accounts.notWorking." : '',
+    stuck.length ? `Not counted, because the last check could not tell signed in from signed out: ${stuck.join(', ')}. The same `
+      + 'check would answer the same. Missing is an endpoint that answers differently signed in, or one that returns the user\'s own '
+      + 'id: find it in the app\'s code, and name it with --verify-path, or with --verify when it takes only POST.' : '',
+  ])
   if (!missing.length) {
     // A covered set needs no other account: it only says which labels and handles did not count.
     const lostNote = lost.fact && `${lost.fact}: a different user there is optional, the set is already covered.`
@@ -280,18 +291,54 @@ const roleKey = p => JSON.stringify([p.tenantRef, p.privilege])
  * @param {PersonaView} p @param {string | null} projectId @returns {NotWorking[]}
  */
 function notWorkingOf(p, projectId) {
-  const command = `kovo persona test ${p.handle}${projectId === null ? '' : ` --project ${projectId}`}`
-    + (p.verifyPath === null ? '' : ` --verify-path ${shellQuote(p.verifyPath)}`)
+  // The server sends a saved POST by itself; a path named here would replace it.
+  const command = testCommand([p.handle], projectId)
+    + (p.verifyPath === null || p.verifyPost !== null ? '' : ` --verify-path ${shellQuote(p.verifyPath)}`)
   switch (p.signIn.state) {
     case 'working':
       return []
     case 'untested':
       return [{ handle: p.handle, state: 'untested', outcome: null, command }]
     case 'failing':
-      return [{ handle: p.handle, state: 'failing', outcome: p.signIn.outcome, command }]
+      return [{ handle: p.handle, state: 'failing', outcome: p.signIn.outcome, command: answersTheSame(p, p.signIn) ? null : command }]
     default:
       throw new Error(`unexpected sign-in state ${JSON.stringify(p.signIn)}`)
   }
+}
+
+/** @param {string[]} handles @param {string | null} projectId */
+const testCommand = (handles, projectId) =>
+  `kovo persona test ${handles.join(' ')}${projectId === null ? '' : ` --project ${projectId}`}`
+
+/**
+ * Whether a plain check would only repeat a failing one: it asked a page that looks alike signed out, or that does not
+ * exist, and nothing else is saved with the persona.
+ * @param {PersonaView} p @param {Extract<PersonaSignIn, { state: 'failing' }>} signIn
+ */
+function answersTheSame(p, { outcome, path, status }) {
+  const undecided = outcome === 'inconclusive' || (outcome === 'failed' && (status === 404 || status === 405))
+  const saved = p.verifyPost ?? p.verifyPath
+  return undecided && (saved === null || saved === path)
+}
+
+/** @param {NotWorking[]} notWorking */
+const stuckHandles = notWorking => notWorking.filter(p => p.command === null).map(p => p.handle)
+
+/**
+ * The commands behind a coverage hint, for the accounts it names: test the ones a check can still settle, and name a
+ * better request for the ones it cannot.
+ * @param {PersonaCoverage} coverage @param {string} projectId
+ */
+export function coverageFixes({ accounts: { notWorking, unconfirmed } }, projectId) {
+  const toRun = notWorking.filter(p => p.command !== null).map(p => p.handle)
+  const stuck = stuckHandles(notWorking)
+  const unnamed = unconfirmed.filter(handle => !toRun.includes(handle) && !stuck.includes(handle))
+  return [
+    ...(toRun.length ? [{ text: 'Check that these accounts sign in', command: testCommand(toRun, projectId) }] : []),
+    ...(stuck.length ? verifyFixes(testCommand(stuck, projectId), shellQuote, 'Check with a page only signed-in users can open') : []),
+    ...(unnamed.length ? verifyFixes(testCommand(unnamed, projectId), shellQuote, 'Check that these are different users, on a path that '
+      + 'returns the user\'s own JSON record') : []),
+  ]
 }
 
 /** What makes two personas one account, by the key they share. @param {string} key */
@@ -358,7 +405,7 @@ function distinctAccounts(personas, sent) {
     ? ''
     : `Coverage could not confirm that ${unconfirmed.join(', ')} ${unconfirmed.length > 1 ? 'are' : 'is a'} `
       + `distinct account${unconfirmed.length > 1 ? 's' : ''} (no sign-in email, username or user id): make sure each persona is a different user. A check on the page or API that `
-      + `answers the signed-in user's own JSON record confirms it (kovo persona test <handle> --verify-path <path>).`
+      + `answers the signed-in user's own JSON record confirms it.`
   return {
     duplicates: repeats.map(handles), unconfirmed, distinct: personas.filter(p => counted.has(p.id)), repeated, unconfirmedNote,
   }

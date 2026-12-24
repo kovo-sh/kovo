@@ -132,6 +132,7 @@ function applyKnownSchemaDriftRepairs(
     ctx.ensureColumn('personas', 'privilege', 'TEXT')
     ctx.ensureColumn('personas', 'entitlement', 'TEXT')
     ctx.ensureColumn('personas', 'verify_path', 'TEXT')
+    ctx.ensureColumn('personas', 'verify_request', 'TEXT')
     ctx.ensureColumn('personas', 'sign_in_check', 'TEXT')
   }
   if (ctx.tableExists('runs'))

@@ -521,7 +521,7 @@ test('persona test: a policy refusal never blames the secret; a thrown sign-in e
   assert.equal(env.data.check.outcome, 'refused')
   assert.match(env.data.message, /secret was never sent and is not the problem/)
   assert.ok(env.data.message.includes(policy), env.data.message)
-  assert.equal(env.remediation[0].command, null)
+  assert.equal(env.remediation[0].command, `kovo persona test alice --project ${PROJECT} --json`)
   assert.doesNotMatch(JSON.stringify(env), /persona remove/)
 
   fake.handlers.testPersonaAuthAction = () => {

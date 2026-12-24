@@ -7,6 +7,7 @@ import { removeEach, subject } from './persona-test-output.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { RpcServerError, rpcCall } from './rpc.mjs'
 import { userShellQuote } from './user-command.mjs'
+import { verifyFixes, verifyFlags, verifyInput } from './persona-verify-request.mjs'
 
 /** @typedef {import('./persona-scan.mjs').PersonaView} PersonaView */
 
@@ -70,18 +71,17 @@ function signInNextStep(outcome, persona) {
  * (`rejected`) removes the persona to add it again; every other outcome fixes the cause, then tests again.
  * @param {string} outcome @param {PersonaView} persona @param {string[]} handles every persona the fix is for
  * @param {string} projectId @param {string} retry the same test again
+ * @param {import('./persona-verify-request.mjs').Fix[]} name how to name another request to check with
  */
-function signInRemediation(outcome, persona, handles, projectId, retry) {
-  const again = `kovo persona test ${handles.join(' ')} --project ${projectId}`
+function signInRemediation(outcome, persona, handles, projectId, retry, name) {
   switch (outcome) {
     case 'rejected':
       return removeEach(handles, projectId, 'Remove the persona, then add it again with the right secret')
     case 'expired':
-      return [{ text: `Test again against a page only signed-in users can open: ${again} --verify-path /<path>`
-        + (persona.authKind === 'login'
-          ? '; if the sign-in page is not the app root, remove the persona and add it again with --login-url <data.origin>/<path>'
-          : ''),
-      command: null }]
+      return [...name, ...(persona.authKind === 'login'
+        ? [{ text: 'If the sign-in page is not the app root, remove the persona and add it again with --login-url '
+          + '<data.origin>/<path>', command: null }]
+        : [])]
     case 'blocked':
       return [{ text: 'Resolve the block on the account, then test again', command: retry }]
     default:
@@ -90,10 +90,11 @@ function signInRemediation(outcome, persona, handles, projectId, retry) {
 }
 
 /**
- * @typedef {{ outcome: string, origin: string | null, path: string | null, httpStatus: number | null,
+ * @typedef {{ outcome: string, origin: string | null, path: string | null, method: 'GET' | 'POST' | null, httpStatus: number | null,
  *   retryAfterSec: number | null, signIn: import('./persona-sign-in-observed.mjs').SignInObservation | null }} SignInCheck
  *   `path` and `httpStatus`: the check page and its own status, null when it was never opened (a sign-in that failed first
- *   has its page and status in `signIn`); `outcome` is the server's, or `page_refused` ({@link refusedAfterSignIn} `account`); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none
+ *   has its page and status in `signIn`); `outcome` is the server's, `page_refused`
+ *   ({@link refusedAfterSignIn} `account`) or `page_missing` (404 or 405); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none
  * @typedef {import('./persona-test-output.mjs').Said & { facts: string | null }} SignInWords
  *   `facts`: what a repeated account's message says before its duplicate advice, when the message's own advice is about the
  *   secret, else null; never the words of an error the server threw, whose advice contradicts the duplicate's
@@ -106,7 +107,7 @@ function signInRemediation(outcome, persona, handles, projectId, retry) {
 
 /** A check that never opened a page. @param {string} outcome @returns {SignInCheck} */
 const unopenedCheck = outcome =>
-  ({ outcome, origin: null, path: null, httpStatus: null, retryAfterSec: null, signIn: null })
+  ({ outcome, origin: null, path: null, method: null, httpStatus: null, retryAfterSec: null, signIn: null })
 
 /**
  * The verdict of a persona whose sign-in email or username another persona already has: Kovo asks for no sign-in, which
@@ -128,20 +129,23 @@ const SIGN_IN_CHECK_RPC_TIMEOUT_MS = 180_000
 /**
  * Sign in as one persona on the server and say its verdict (`ok` signed in; `inconclusive` looked like anonymous;
  * anything else failed).
+ * @param {import('./persona-verify-request.mjs').VerifyTarget} target what to ask the app with
  * @param {PersonaView} persona @param {'quote' | 'refer'} words how a provider's own message is said
  * @returns {Promise<SignInVerdict>}
  */
-export async function checkSignIn(ctx, conn, flags, project, persona, words) {
-  const path = flags['verify-path']
+export async function checkSignIn(ctx, conn, flags, target, project, persona, words) {
+  const quote = (/** @type {string} */ value) => userShellQuote(ctx, value)
   const testAgain = (/** @type {string[]} */ handles) => `kovo persona test ${handles.join(' ')} --project ${project.projectId}`
-  // The same check once more; a page this test named is saved only when it passes.
-  const retry = (/** @type {string[]} */ handles) =>
-    (path === undefined ? testAgain(handles) : `${testAgain(handles)} --verify-path ${userShellQuote(ctx, path)}`)
+  // The same check once more; a request this test named is saved only when it passes.
+  const retry = (/** @type {string[]} */ handles) => `${testAgain(handles)}${verifyFlags(target, quote)}`
+  const nameOther = (/** @type {string[]} */ handles, /** @type {string} */ pageText, /** @type {string | undefined} */ postPath) =>
+    verifyFixes(testAgain(handles), quote, pageText, postPath)
+  const signedInPage = 'Retry with a page only signed-in users can open'
   let result
   try {
     result = await rpcCall(ctx, conn, 'testPersonaAuthAction', {
       projectId: project.projectId, personaId: persona.id,
-      ...(flags.origin === undefined ? {} : { origin: normalizeOrigin(flags.origin) }), ...(path === undefined ? {} : { path }),
+      ...(flags.origin === undefined ? {} : { origin: normalizeOrigin(flags.origin) }), ...verifyInput(target),
     }, { timeoutMs: SIGN_IN_CHECK_RPC_TIMEOUT_MS })
   } catch (error) {
     // The sign-in itself threw on the server: report its words (no internal RPC name) as a failed check.
@@ -149,19 +153,20 @@ export async function checkSignIn(ctx, conn, flags, project, persona, words) {
     // The server's words are said once, in the message.
     return { status: 'error', check: unopenedCheck('failed'), say: handles => ({
       message: `${subject(handles)} did not sign in: ${error.message} ${signInNextStep('failed', persona)}`,
-      fixes: signInRemediation('failed', persona, handles, project.projectId, retry(handles)),
+      fixes: signInRemediation('failed', persona, handles, project.projectId, retry(handles), nameOther(handles, signedInPage)),
       facts: `${subject(handles)} did not sign in.`,
     }) }
   }
   const check = {
     outcome: String(result?.outcome ?? 'failed'), origin: result?.origin ?? null, path: result?.path ?? null,
+    method: result?.method === 'POST' ? /** @type {const} */ ('POST') : /** @type {const} */ ('GET'),
     httpStatus: typeof result?.status === 'number' ? result.status : null,
     retryAfterSec: typeof result?.retryAfterSec === 'number' ? result.retryAfterSec : null,
     signIn: parseSignInObservation(result?.signIn),
   }
   // The server's observation (`authHint`) is said once, in the message.
   const hint = typeof result?.authHint === 'string' && result.authHint ? result.authHint : null
-  const where = `${check.origin ?? ''}${check.path ?? ''} (HTTP ${check.httpStatus ?? '?'})`
+  const where = `${check.method === 'POST' ? 'POST ' : ''}${check.origin ?? ''}${check.path ?? ''} (HTTP ${check.httpStatus ?? '?'})`
   if (check.outcome === 'ok') {
     return { status: 'ok', check, say: handles => ({
       message: `${subject(handles)} ${handles.length === 1 ? 'signs' : 'sign'} in: ${where} differs from a signed-out request.`,
@@ -169,15 +174,17 @@ export async function checkSignIn(ctx, conn, flags, project, persona, words) {
     }) }
   }
   if (check.outcome === 'inconclusive') {
-    const login = persona.authKind === 'login'
+    // The token-account page helps only before the agent has named a request: a named one that answers alike is public.
+    const token = persona.authKind === 'login' && target.kind === 'saved'
+    const what = check.method === 'POST' ? 'it answers the same' : 'the page looks the same'
     return { status: 'inconclusive', check, say: handles => ({
-      message: `${subject(handles)} reached ${where}, but the page looks the same signed out, so Kovo cannot tell whether the `
-        + `sign-in worked.${login ? " If the app's API does not read the browser session, a token account works." : ''}`,
-      fixes: [{
-        text: `Retry with a page only signed-in users can open: ${testAgain(handles)} --verify-path /<path>`
-          + (login ? ` (if the API takes only a token in a header, see ${TOKEN_ACCOUNTS})` : ''),
-        command: null,
-      }],
+      message: `${subject(handles)} reached ${where}, but ${what} signed out, so Kovo cannot tell whether the sign-in worked. `
+        + 'Missing is a request the app answers differently signed in, best one that returns the user\'s own id.'
+        + (token ? " If the app's API does not read the browser session, a token account works." : ''),
+      fixes: [
+        ...nameOther(handles, signedInPage),
+        ...(token ? [{ text: `If the API takes only a token in a header, see ${TOKEN_ACCOUNTS}`, command: null }] : []),
+      ],
       facts: null,
     }) }
   }
@@ -187,7 +194,7 @@ export async function checkSignIn(ctx, conn, flags, project, persona, words) {
       message: `Kovo refused to send the credentials of ${handles.join(', ')} to ${check.origin ?? 'the origin'}; `
         + `the secret was never sent and is not the problem. ${hint ?? ''}`.trimEnd(),
       fixes: [{ text: 'Sign in through the lab origin (http://<service>:<port> on a local-lab project) or an HTTPS origin, '
-        + `then retry: ${testAgain(handles)}`, command: null }],
+        + 'then retry', command: testAgain(handles) }],
       facts: null,
     }) }
   }
@@ -213,15 +220,25 @@ export async function checkSignIn(ctx, conn, flags, project, persona, words) {
       fixes: signInObservationFix(signIn, handles, project.projectId, update) ?? [], facts: null,
     }) }
   }
+  if (check.outcome === 'failed' && (check.httpStatus === 404 || check.httpStatus === 405)) {
+    // The server opens the check page only once the sign-in committed; a stored credential never signed in here.
+    const signedIn = persona.authKind === 'login' && persona.adapter !== 'imported'
+    // A 405 says the path exists for another method, so the POST to try is known.
+    const postPath = check.httpStatus === 405 && check.method === 'GET' && check.path !== null ? check.path : undefined
+    return { status: 'error', check: { ...check, outcome: 'page_missing' }, say: handles => ({
+      message: `${subject(handles)} ${signedIn ? 'signed in;' : `${handles.length === 1 ? 'was' : 'were'} not checked:`} the check page `
+        + `does not exist: ${where}. ${signedIn ? 'The sign-in and the secret are not the problem.' : 'That says nothing about the credential.'}`,
+      fixes: nameOther(handles, signedInPage, postPath),
+      facts: null,
+    }) }
+  }
   const refused = refusedAfterSignIn(check, persona)
   if (refused === 'account') {
     // The server's hint for a 403 blames the credentials, which the finished sign-in proved right.
     return { status: 'error', check: { ...check, outcome: 'page_refused' }, say: handles => ({
       message: `${subject(handles)} signed in; ${where} refused ${handles.length === 1 ? 'this persona' : 'these personas'} `
         + '(likely the role), so the sign-in page and the secret are not the problem.',
-      fixes: [{
-        text: `Test a page this role may open: ${testAgain(handles)} --verify-path /<path>`, command: null,
-      }],
+      fixes: nameOther(handles, 'Test a page this role may open'),
       facts: null,
     }) }
   }
@@ -232,7 +249,7 @@ export async function checkSignIn(ctx, conn, flags, project, persona, words) {
         + 'not the problem.',
       fixes: [
         { text: `If the app's code reads a token there, add a token account: ${TOKEN_ACCOUNTS}`, command: null },
-        { text: `Otherwise test a page the browser session opens: ${testAgain(handles)} --verify-path /<path>`, command: null },
+        ...nameOther(handles, 'Otherwise test a page the browser session opens'),
       ],
       facts: null,
     }) }
@@ -243,7 +260,7 @@ export async function checkSignIn(ctx, conn, flags, project, persona, words) {
     const facts = `${subject(handles)} did not sign in (${check.outcome})${at}.${observed}${saw}`
     return {
       message: `${facts} ${signInNextStep(check.outcome, persona)}`,
-      fixes: signInRemediation(check.outcome, persona, handles, project.projectId, retry(handles)),
+      fixes: signInRemediation(check.outcome, persona, handles, project.projectId, retry(handles), nameOther(handles, signedInPage)),
       facts: check.outcome === 'rejected' || check.outcome === 'failed' ? facts : null,
     }
   } }

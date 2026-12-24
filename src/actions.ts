@@ -21,6 +21,7 @@ import {
   newRun,
   payPersonaCheckoutSchema,
   personaLoginConfigSchema,
+  personaVerifyRequestSchema,
   projectAsset,
   providerRemoveInput,
   providerRotateKeyInput,
@@ -272,7 +273,8 @@ export const testPersonaAuthAction = createServerFn({ method: 'POST' })
     path: personaLoginConfigSchema.shape.verifyPath.refine(
       value => value === undefined || (value.length > 0 && !/[\t\r\n\\]/.test(value)),
     ),
-  }))
+    request: personaVerifyRequestSchema.optional(),
+  }).refine(v => v.path === undefined || v.request === undefined, 'Name a path or a request to check, not both.'))
   .handler(({ data }) => personasRpc.checkPersonaAuth(actionContext(), data))
 
 export const readWorkerSessionAction = createServerFn({ method: 'GET' })

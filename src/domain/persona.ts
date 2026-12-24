@@ -80,6 +80,30 @@ const personaVerifyPathSchema = z
   )
   .optional()
 
+/**
+ * A read-only `POST` a sign-in check sends instead of opening a page, for an app whose API takes no `GET` (tRPC, GraphQL,
+ * RPC). The coding agent picks it from the app's source, and `readOnly` is its word that the request changes nothing: Kovo
+ * cannot see that itself, so it refuses a request without it and records the word with every check that sent one.
+ */
+export const personaVerifyRequestSchema = z.object({
+  method: z.literal('POST'),
+  path: personaVerifyPathSchema
+    .unwrap()
+    .refine(value => value.length > 0 && !/[\t\r\n\\]/.test(value), 'Verify path must start with "/".'),
+  body: z.string().refine(isJson, 'The verify body must be JSON.'),
+  readOnly: z.literal(true, 'A POST sign-in check must be marked read-only: Kovo sends it several times.'),
+})
+export type PersonaVerifyRequest = z.output<typeof personaVerifyRequestSchema>
+
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** A provider the lab's sign-in fake plays (`signIn` in `.kovo/lab.json`; `SignInKind` in `packages/cli/src/lab-idp.mjs`). */
 const labIdpKinds = ['google', 'microsoft', 'oidc'] as const
 export type LabIdpKind = (typeof labIdpKinds)[number]
@@ -205,6 +229,10 @@ export type PersonaAuthTestOutcome =
 export interface PersonaSignInCheck {
   readonly outcome: PersonaAuthTestOutcome
   readonly path: string
+  /** The check page's HTTP status, null when it was never opened; absent on a check an older Kovo recorded. */
+  readonly status?: number | null
+  /** The `POST` the check sent, with the agent's word that it is read-only; absent when it opened a page. */
+  readonly request?: PersonaVerifyRequest
   readonly checkedAt: number
   readonly accountKeys: readonly string[]
 }
@@ -613,6 +641,8 @@ export interface PublicPersona {
   entitlement?: PersonaEntitlement | null
   /** The path a cookie, bearer or header persona is checked on; `null` / absent = the app root. */
   verifyPath?: string | null
+  /** The `POST` checks send instead of opening `verifyPath`, saved when one passed; `null` / absent = none. */
+  verifyRequest?: PersonaVerifyRequest | null
   /** The last sign-in check; `null` / absent = never checked since the persona was added or edited. */
   signInCheck?: PersonaSignInCheck | null
   originAllowlist: string[]

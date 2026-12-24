@@ -39,6 +39,10 @@ printf '%s' '<lab password>' | kovo persona add --handle ada --tenant org-a --pr
   --email ada@app-a.test --secret-stdin --json
 ```
 
+Some apps make the first user who ever signs in the admin or owner, whatever the seed or the identity provider says. Look
+for that in the sign-up or sign-in code. In such an app, add and test the admin account first, alone, and only then the
+others: the first `kovo persona test` is the first sign-in.
+
 Ask the user for accounts only when the lab cannot create them (for example sign-in through a real identity
 provider). If the app requires a verified email, mark the accounts verified in the seed: Kovo's mail catcher keeps
 the verification email, but nobody opens its link.
@@ -125,7 +129,8 @@ printf '%s' '<made-up lab token>' | kovo persona add --handle ada-api --tenant o
 
 For `Authorization: Bearer <token>` use `--kind bearer` without `--header-name`. Always pass `--verify-path` with a path
 that answers only a signed-in caller, best the one that returns the current user: without it every test of a token account
-is `inconclusive`, and Kovo could not see that two tokens belong to one user.
+is `inconclusive`, and Kovo could not see that two tokens belong to one user. When the API takes only POST, leave it out and
+test the account with `--verify` instead (see "When the API takes only POST" below).
 
 ## Give one account a paid plan (Stripe)
 
@@ -184,7 +189,8 @@ listed in `data.coverage.accounts.duplicates` and count once. A subscribed accou
 that pair is in `data.coverage.missing`.
 
 Only accounts that sign in count: one whose last `kovo persona test` is missing or was not `ok` is in
-`data.coverage.accounts.notWorking` with the `command` that tests it. Run each, fix what it names, then list again.
+`data.coverage.accounts.notWorking` with the `command` that tests it. Run each, fix what it names, then list again. A `command`
+of null means the same test would answer the same: `remediation` has the commands that name another request.
 Two accounts that sent the same credential, or whose `--verify-path` answered the same user id, are duplicates too.
 `kovo persona add` returns the same `data.coverage`, and both `add` and `test` list the accounts it repeats in
 `data.duplicateOf`: a fresh secret never fixes that, so replace the account with a different user. `test` never signs in an
@@ -224,10 +230,12 @@ kovo persona test alice --json
 ```
 
 `ok` means Kovo signed in. Any other result carries `message` and `remediation` for that outcome: follow them.
-Without `--verify-path` it opens the saved path (from `kovo persona add --verify-path`, or the last `--verify-path` test
-that was `ok`), else `/`.
-`inconclusive` (exit 7) asks for a page only signed-in users can open (`--verify-path /<path>`); ask the user for one
-if the app's code does not tell you. If the app's API does not read the browser session at all, use a token account: see
+Without `--verify-path` or `--verify` it sends the saved request (from `kovo persona add --verify-path`, or the last test that
+named one and was `ok`), else it opens `/`.
+`inconclusive` (exit 7) asks for a request the app answers differently signed in: a page only signed-in users can open
+(`--verify-path '/<path>'`) or a POST (below), best one that returns the signed-in user's own record. Find it in the app's code
+and replace `<path>` in the suggested command; ask the user for one if the code does not tell you. Testing again without a new
+request answers the same. If the app's API does not read the browser session at all, use a token account: see
 "Token accounts for an API that ignores cookies" above. When `message` says Kovo blocked a request the sign-in page needs, the problem is
 in Kovo: do not change `--login-url` or the secret. When it says Kovo did not let the page send the credentials to an origin, the account
 was added without that origin: remove it and add it again without `--origin`. When it says the account signed in but the page refused the session,
@@ -239,7 +247,22 @@ entry per account in `data.checks`. Accounts with the same problem are named tog
 for all of them; an entry has its own `message` only when the account repeats another one. An entry whose `rateLimit` is not null was rate limited first: Kovo waited
 `rateLimit.waitedSec` seconds and tested it again, and the entry shows that second result. `data.check.httpStatus` is the
 status of `data.check.path`, null when the sign-in failed before Kovo opened that page (`data.check.signIn` then has the
-sign-in page and its status).
+sign-in page and its status). `data.check.outcome` `page_missing` means the check page answered 404 or 405: the path is wrong, or
+takes another method, so keep the account and its secret and name another request.
+
+### When the API takes only POST (tRPC, GraphQL, RPC)
+
+Some apps show the same page signed in and signed out, and their API answers only POST. Find the call in the app's code that
+returns the current user, and name it with its JSON body:
+
+```sh
+kovo persona test ada bob carol --verify 'POST /api/auth.info' --verify-body '{}' --verify-read-only --json
+```
+
+Kovo sends the same POST signed in and signed out, more than once, and compares the answers. It cannot see whether a POST
+changes data, so read the handler first: `--verify-read-only` is your word that it only reads, and Kovo records it with the
+check. Without it Kovo sends nothing. `--verify-body` is `{}` when you leave it out; never put a secret in it. A POST that passes
+is saved, so later tests of the account need no flags. Kovo sends one only to an app in a local lab.
 
 ## Scan signed in
 

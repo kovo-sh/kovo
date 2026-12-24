@@ -2,7 +2,8 @@
 // a browser session file.
 import { isAbsolute, resolve } from 'node:path'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
-import { checkVerifyPath, usage } from './persona-context.mjs'
+import { usage } from './persona-context.mjs'
+import { checkVerifyPath } from './persona-verify-request.mjs'
 import { userKovoCommand, userShellQuote } from './user-command.mjs'
 import { CliError } from './util.mjs'
 

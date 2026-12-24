@@ -2,42 +2,53 @@
  * The recorded outcome of a persona's last sign-in check (`PersonaSignInCheck`): account coverage counts only accounts
  * whose last check was `ok`, whichever client (CLI or dashboard) ran it.
  */
-import type { PersonaSignInCheck } from '../../../domain.ts'
+import type { PersonaSignInCheck, PersonaVerifyRequest } from '../../../domain.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 
+/** What a sign-in check asks the app: a page opened with `GET`, or the read-only `POST` a coding agent named. */
+export type PersonaCheckRequest =
+  | { readonly method: 'GET'; readonly path: string }
+  | PersonaVerifyRequest
+
 /**
- * The path a persona is checked on at `origin` when the caller names none: its saved verify path
- * (`kovo persona add --verify-path`), unless it was saved for another origin (`verifyOrigin`). `undefined`: the app root.
+ * What a persona is checked with at `origin` when the caller names nothing: the `POST` saved with it, else its saved verify
+ * path (`kovo persona add --verify-path`), unless it was saved for another origin (`verifyOrigin`). `undefined`: the app
+ * root.
  */
-export function storedVerifyPathOf(
+export function storedCheckRequestOf(
   storage: Store,
   projectId: string,
   personaId: string,
   origin: string,
-): string | undefined {
+): PersonaCheckRequest | undefined {
   const row = storage.boundaryRows.findProjectPersona(projectId, personaId)
   const savedFor = row?.loginConfig?.verifyOrigin
   if (savedFor !== undefined && savedFor !== origin) return undefined
-  return row?.loginConfig?.verifyPath || row?.verifyPath || undefined
+  if (row?.verifyRequest) return row.verifyRequest
+  const path = row?.loginConfig?.verifyPath || row?.verifyPath
+  return path ? { method: 'GET', path } : undefined
 }
 
 /**
- * Keep a verify path a check at `origin` just passed on, so the next check without one opens it again. Only for the origin
- * the saved path applies to ({@link storedVerifyPathOf}): a path of another origin would not fit a plain check.
+ * Keep the request a check at `origin` just passed on, so the next check that names none sends it again. Only for the
+ * origin the saved one applies to ({@link storedCheckRequestOf}): one of another origin would not fit a plain check. A
+ * `POST` is kept apart from the verify path, which other readers open with `GET`.
  */
-export function saveVerifyPath(
+export function saveCheckRequest(
   storage: Store,
   projectId: string,
   personaId: string,
   origin: string,
-  path: string,
+  request: PersonaCheckRequest,
 ): void {
   const row = storage.boundaryRows.findProjectPersona(projectId, personaId)
   if (!row || (row.loginConfig?.verifyOrigin ?? row.originAllowlist[0]) !== origin) return
   const patch =
-    row.authKind === 'login' && row.loginConfig
-      ? { loginConfig: { ...row.loginConfig, verifyPath: path } }
-      : { verifyPath: path }
+    request.method === 'POST'
+      ? { verifyRequest: request }
+      : row.authKind === 'login' && row.loginConfig
+        ? { verifyRequest: null, loginConfig: { ...row.loginConfig, verifyPath: request.path } }
+        : { verifyRequest: null, verifyPath: request.path }
   storage.boundaryRows.updateProjectPersona(projectId, personaId, patch)
 }
 

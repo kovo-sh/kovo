@@ -80,13 +80,6 @@ export function pickPersona(detail, project, ref) {
   return resolved.personas[0]
 }
 
-/** `--verify-path` names a path on the app (a leading `//` would name another host). */
-export function checkVerifyPath(path, hint) {
-  if (path !== undefined && (!path.startsWith('/') || path.startsWith('//'))) {
-    throw usage('--verify-path must be a path on the app that starts with "/" (for example /account).', hint)
-  }
-}
-
 /**
  * The lab a command here acts on (`project-resolve.mjs`), when it is the persona's project (null otherwise).
  * @param {{ cwd: string, platform: string, now: () => number }} ctx @param {string} home @param {PersonaProject} project

@@ -9,12 +9,13 @@ import {
 } from './persona-add-input.mjs'
 import { clerkUserNote, createClerkUserForPersona, labClerk, scrub, viaSignInProvider } from './persona-add-provider.mjs'
 import {
-  checkVerifyPath, connect, labAppOrigin, noPositionals, personaProject, personaRef, pickPersona, textEmit, usage,
+  connect, labAppOrigin, noPositionals, personaProject, personaRef, pickPersona, textEmit, usage,
 } from './persona-context.mjs'
 import { duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, sentCredentialKey } from './persona-duplicates.mjs'
-import { personaCoverage, personaOrigins, personaViews } from './persona-scan.mjs'
+import { coverageFixes, personaCoverage, personaOrigins, personaViews } from './persona-scan.mjs'
 import { checkInTurn, checkSignIn, knownRepeat, markDuplicates } from './persona-sign-in-check.mjs'
 import { personaTestReport } from './persona-test-output.mjs'
+import { verifyTarget } from './persona-verify-request.mjs'
 import { resolveHome, rpcCall } from './rpc.mjs'
 import { agentCommand } from './runs.mjs'
 import { CliError, table } from './util.mjs'
@@ -65,7 +66,7 @@ export function cmdPersonaList(ctx, flags, positionals) {
       const thin = coverage.hint ? ` Coverage is ${coverage.kind}: read data.coverage.hint.` : ''
       const message = `Project ${project.projectId} has ${personas.length} test account(s): `
         + `${personas.map(describe).join(', ')}. Scan signed in with kovo scan --persona <handle>.${thin}`
-      return emit('ok', message, data)
+      return emit('ok', message, data, coverageFixes(coverage, project.projectId))
     }
     if (!personas.length) {
       ctx.out(`No test accounts yet in project ${project.projectId}. Add one with \`kovo persona add\`.`)
@@ -194,7 +195,8 @@ export function cmdPersonaRemove(ctx, flags, positionals) {
 }
 
 /**
- * `kovo persona test <handle|id>... [--origin <url>] [--verify-path <path>]`: check that each named persona signs in.
+ * `kovo persona test <handle|id>... [--origin <url>] [--verify-path <path> | --verify 'POST <path>' --verify-read-only]`:
+ * check that each named persona signs in.
  * The answer groups the personas that share an outcome and its advice (persona-test-output.mjs), with the wait of a
  * rate-limited one in its entry's `rateLimit`. A persona whose sign-in email or username another one has is reported as its
  * duplicate without a sign-in.
@@ -203,14 +205,14 @@ export function cmdPersonaTest(ctx, flags, positionals) {
   return agentCommand(ctx, flags, 'persona test', async agentEmit => {
     const emit = agentEmit ?? textEmit(ctx)
     personaRef(positionals, 'test')
-    checkVerifyPath(flags['verify-path'], 'kovo persona test --help')
+    const target = verifyTarget(flags)
     const project = await personaProject(ctx, flags)
     const conn = connect(ctx, flags)
     const detail = await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId })
     const named = positionals.map(ref => pickPersona(detail, project, String(ref)))
     const personas = [...new Map(named.map(p => [p.id, p])).values()]
     const words = agentEmit === null ? 'quote' : 'refer'
-    const check = (/** @type {PersonaView} */ persona) => checkSignIn(ctx, conn, flags, project, persona, words)
+    const check = (/** @type {PersonaView} */ persona) => checkSignIn(ctx, conn, flags, target, project, persona, words)
     const before = personaViews(detail)
     const known = (/** @type {PersonaView} */ persona) => knownRepeat(before, persona)
     const checked = personas.length === 1
