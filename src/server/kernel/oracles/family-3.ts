@@ -11,6 +11,7 @@ import {
 import { isHttpAuthDenied as isDenied } from '../fact-graph/index.ts'
 import { isVolatileStateKey } from '../support/volatile-state-keys.ts'
 import { readBodyJson, repeatsJsonKey } from '../support/json-leaves.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import {
   decodeUrlencodedPlane,
@@ -468,6 +469,33 @@ export const guardJson = (e: HEntry | undefined): unknown => {
   return reading?.kind === 'parsed' ? reading.value : undefined
 }
 /**
+ * R3-05 P0 89e8a512d8 / dd156a7955 (veto polarity): every JSON reading a client may take of a body. A unique document is
+ * its one value, a non-JSON body none; an `unread` body keeps its recorded `json` plus, for a repeated key, the wire
+ * codec's last-wins and first-wins readings, so a veto that holds in ANY reading never lapses to `undefined`.
+ */
+function vetoJsonReadings(step: {
+  readonly json?: unknown
+  readonly body?: unknown
+  readonly responseHeaders?: Readonly<Record<string, unknown>> | null
+}): unknown[] {
+  const reading = readBodyJson(step)
+  switch (reading.kind) {
+    case 'parsed':
+      return [reading.value]
+    case 'absent':
+      return []
+    case 'unread': {
+      const wj = typeof step.body === 'string' ? parseWireJsonText(step.body.trim()) : null
+      return [
+        ...(step.json !== undefined ? [step.json] : []),
+        ...(wj?.kind === 'duplicate_key' ? [wj.lastWins, wj.firstWins] : []),
+      ]
+    }
+    default:
+      return reading satisfies never
+  }
+}
+/**
  * `%XX`-decoded, dot-resolved path segments. `token`: case-folded, trimmed, `;matrix` params dropped (the segment-token
  * reading). `concrete`: the object a case-sensitive, matrix-aware server addresses (`/a/ABC;v=2` is not `/a/abc`).
  */
@@ -572,35 +600,38 @@ export const reqJsonOf = (e: HEntry): unknown => {
 /** Shallow (depth <= 2) string values of a session body: tenancy is read by value, never by key name. */
 const strsOf = (o: unknown, d = 0): string[] =>
   ownEntries(d > 2 ? 0 : o).flatMap(([, v]) => (typeof v === 'string' ? [v] : strsOf(v, d + 1)))
-function mintedSession(
-  e: HEntry,
-): { resp: string[]; req: string[]; verFalse: boolean; role: RoleName | null } | null {
-  const req = reqJsonOf(e)
-  if (
-    !/^(?:POST|PUT|PATCH)$/i.test(e.step.method) ||
-    (isObj(req) && ownEntries(req).some(([k]) => AUTHN_SECRET_KEY_RE.test(k.trim())))
-  )
-    return null
-  const root = guardJson(e)
-  if (!isObj(root)) return null
-  const raw = unwrap1(root)
-  if (!raw) {
-    const anyTok =
-      hasSessionTokenEntry(ownEntries(root)) ||
-      ownEntries(root).some(([, v]) => isObj(v) && hasSessionTokenEntry(ownEntries(v)))
-    return anyTok ? { resp: [], req: [], verFalse: true, role: null } : null
-  }
-  const es = ownEntries(raw)
-  if (!hasSessionTokenEntry(es)) return null
-  const r = es.find(([k, v]) => k.trim().toLowerCase() === 'role' && typeof v === 'string')?.[1] as
-    | string
-    | undefined
-  return {
-    resp: strsOf(Object.fromEntries(es)),
-    req: strsOf(req),
-    verFalse: es.some(([k, v]) => k.trim().toLowerCase() === 'verified' && v === false),
-    role: r ? normalizeRole(r) : null,
-  }
+type SessionMint = { resp: string[]; req: string[]; verFalse: boolean; role: RoleName | null }
+/** Every own-session mint `e`'s response reads as, one per JSON reading (veto polarity: a repeated key never hides one). */
+function mintedSessions(e: HEntry): SessionMint[] {
+  if (!/^(?:POST|PUT|PATCH)$/i.test(e.step.method)) return []
+  const reqs = vetoJsonReadings({ body: stepRequestBody(e) ?? undefined })
+  const sendsSecret = (r: unknown): boolean =>
+    isObj(r) && ownEntries(r).some(([k]) => AUTHN_SECRET_KEY_RE.test(k.trim()))
+  if (reqs.length > 0 && reqs.every(sendsSecret)) return []
+  const req = reqs.flatMap(r => strsOf(r))
+  return vetoJsonReadings(e.step).flatMap((root): SessionMint[] => {
+    if (!isObj(root)) return []
+    const raw = unwrap1(root)
+    if (!raw) {
+      const anyTok =
+        hasSessionTokenEntry(ownEntries(root)) ||
+        ownEntries(root).some(([, v]) => isObj(v) && hasSessionTokenEntry(ownEntries(v)))
+      return anyTok ? [{ resp: [], req: [], verFalse: true, role: null }] : []
+    }
+    const es = ownEntries(raw)
+    if (!hasSessionTokenEntry(es)) return []
+    const r = es.find(
+      ([k, v]) => k.trim().toLowerCase() === 'role' && typeof v === 'string',
+    )?.[1] as string | undefined
+    return [
+      {
+        resp: strsOf(Object.fromEntries(es)),
+        req,
+        verFalse: es.some(([k, v]) => k.trim().toLowerCase() === 'verified' && v === false),
+        role: r ? normalizeRole(r) : null,
+      },
+    ]
+  })
 }
 const isSelfServiceRead = (e: HEntry): boolean => {
   const sh = scanPayloadShape(guardJson(e))
@@ -718,13 +749,13 @@ export function selfMintedCapabilityError(
 ): string | null {
   const term = p.termEx!,
     up = p.upstreamEntries ?? [],
-    subUp = up.some(u => !mintedSession(u) && !isSelfServiceRead(u))
+    subUp = up.some(u => mintedSessions(u).length === 0 && !isSelfServiceRead(u))
   // Foreign only when a SERVED value (never an echoed, attacker-authored request value) IS another account's tenant; own wins.
   const foreign = (m: { resp: string[]; req: string[] }): boolean =>
     own.size > 0 &&
     ![...m.resp, ...m.req].some(v => matchesAnyOwn(v, own)) &&
     m.resp.some(v => matchesAnyOwn(v, foreignTenants) && !matchesAnyOwn(v, new Set(m.req)))
-  const ownMint = (u: HEntry, m = mintedSession(u)): boolean => !!m && (m.verFalse || !foreign(m))
+  const ownMint = (u: HEntry): boolean => mintedSessions(u).some(m => m.verFalse || !foreign(m))
   if (
     !((p.hopCount ?? 1) > 2 && subUp) &&
     !p.hasForeignTenantData &&
@@ -733,14 +764,15 @@ export function selfMintedCapabilityError(
   ) {
     return SELF_MINT_START_ERR
   }
-  const tm = mintedSession(term)
-  if (!tm || foreign(tm)) return null
+  const tms = mintedSessions(term).filter(m => !foreign(m))
+  if (tms.length === 0) return null
   const base = resolvePersonaIdentity({
     roleLabel: term.actorRoleLabel ?? ownStr(p.personaRoleLabels, guardActorOf(term)) ?? null,
     privilege: term.actorPrivilege ?? term.step.actor.role ?? null,
   }).role
-  const noEsc = !tm.role || (base !== null && ROLE_RANK[tm.role] <= ROLE_RANK[base])
-  return tm.verFalse || !subUp || noEsc ? SELF_MINT_TERM_ERR : null
+  const noEsc = (tm: SessionMint): boolean =>
+    !tm.role || (base !== null && ROLE_RANK[tm.role] <= ROLE_RANK[base])
+  return tms.some(tm => tm.verFalse || !subUp || noEsc(tm)) ? SELF_MINT_TERM_ERR : null
 }
 export interface OwnScopeGuardParams {
   normCls: string
