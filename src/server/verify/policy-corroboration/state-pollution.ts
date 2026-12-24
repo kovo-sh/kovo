@@ -192,11 +192,22 @@ export const flipsReach = (flips: AuthorityFlips, facts: readonly KisFact[]): bo
 
 /**
  * The `principal_authority` pollution one sealed attempt carries into the run's unproved explore reads.
- * `run_wide`: the attempt names no exchange to scope it by, so it reaches every read. `exchanges`: only these can have
- * changed what a read was allowed, unless the host stamps place each one after the read.
+ * `run_wide`: the attempt names no exchange to scope it by, so it reaches every read. `exchanges`: the kernel vetoed the
+ * attempt on an authority change; only these can have changed what a read was allowed, unless the host stamps place
+ * each one after the read. `window_grants`: no kernel veto, only the host's own grant-window scan of the attempt
+ * (`windowGrantsOf`, scoped to THAT attempt's probe and round); to another read each such grant is a run-wide sibling,
+ * which (as in `windowGrantsOf`) has no window and reaches the read only when it touches it.
  */
 export type SealedAuthorityTaint =
   | { readonly kind: 'run_wide'; readonly code: string }
+  | {
+      readonly kind: 'window_grants'
+      readonly code: typeof SEALED_GRANT_BEFORE_PROBE
+      /** The attempt's effective grants not provably sent after its own probe (`windowGrantsOf`). */
+      readonly grants: readonly KisFact[]
+      /** Host completion stamps of the attempt's exchanges, on the axis of `grants[].sentOrder`. */
+      readonly doneOrderOf: ReadonlyMap<string, number>
+    }
   | {
       readonly kind: 'exchanges'
       readonly code: string
@@ -224,15 +235,13 @@ export function sealedAuthorityTaintOf(
   const codes = pollutionCodesOf(snapshot).filter(c => POLLUTION_CODES[c] === 'principal_authority')
   const code = codes[0]
   if (code === undefined) {
-    const writes = windowGrantsOf(snapshot)
-    if (writes.length === 0) return null
-    const doneOrderOf = doneOrdersOf(facts)
+    const grants = windowGrantsOf(snapshot)
+    if (grants.length === 0) return null
     return {
-      kind: 'exchanges',
+      kind: 'window_grants',
       code: SEALED_GRANT_BEFORE_PROBE,
-      writes,
-      handleIssuers: [],
-      doneOrderOf,
+      grants,
+      doneOrderOf: doneOrdersOf(facts),
     }
   }
   const tokens = new Set(reasonTokensOf(verdict.reason))
@@ -256,11 +265,27 @@ export function sealedAuthorityTaintOf(
 }
 
 /**
+ * Whether a window grant of another attempt touches one of the explore capsule's cited reads (the served probe or a peer
+ * denial): it names, targets or returns the read's actor or an id the read names (`probeReachOf`, the test
+ * `windowGrantsOf` applies to a run-wide sibling), the read's own persona sent it (a redemption, a join), or its
+ * response was cut so it may name anything (fail closed).
+ */
+function windowGrantTouches(grant: KisFact, explore: KernelInputSnapshotV1): boolean {
+  if (carriesBrokerCutMark(grant.responseHeaders)) return true
+  return explore.facts.some(read => {
+    if (read.actorPersona !== null && grant.actorPersona === read.actorPersona) return true
+    const reach = probeReachOf(explore, read)
+    return reach.actor(grant) || reach.object(grant)
+  })
+}
+
+/**
  * Whether a sealed attempt's taint may have reached the cited reads of an `explore_unproved` capsule. An exchange is out
  * of reach only when the host sent it after EVERY cited read completed (the served probe and each peer denial: a role
  * change between the two would fake the restriction), by stamps the attempt itself sealed for all of them; completion
  * order alone never proves it. The origin or a lab fork never does either: the host attests one shared state plane
- * (`core/ids/state-plane.ts`) and seals no fork on an exchange.
+ * (`core/ids/state-plane.ts`) and seals no fork on an exchange. A `window_grants` taint (no kernel veto) also stays
+ * out of reach of a read none of its grants touches (`windowGrantTouches`).
  */
 export function authorityTaintReaches(
   taint: SealedAuthorityTaint,
@@ -273,6 +298,8 @@ export function authorityTaintReaches(
       const done = taint.doneOrderOf.get(read.exchangeId)
       return done !== undefined && done < sentOrder
     })
+  if (taint.kind === 'window_grants')
+    return taint.grants.some(g => !sentAfterReads(g) && windowGrantTouches(g, explore))
   if (!taint.writes.every(sentAfterReads)) return true
   const overlaps = (issuer: KisFact): boolean => {
     const { kind } = responseLeavesOf(issuer)

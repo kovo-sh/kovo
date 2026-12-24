@@ -70,8 +70,8 @@ import type { JudgedAssessment } from '../verify/policy-corroboration/verdict.ts
 import { assertNever } from '../../shared/run-status.ts'
 import {
   bindPinnedRepoReviewer,
-  openReviewWall,
   reviewEvent,
+  type ReviewWall,
   type ReviewerSession,
   type ReviewerUnavailable,
   type ReviewPassWindow,
@@ -238,6 +238,8 @@ const passEndOf = (summary: PassSummary): PassEnd =>
 export interface Tier2JudgedPlan {
   readonly leads: readonly StoredVerificationLead[]
   readonly boardLeads: readonly BoardLeadPost[]
+  /** The pass's one registered wall (`resolveTier2JudgedWallMs` over the run wall and every case; opened after the seal). */
+  readonly maxWallMs: number
 }
 
 const skipJudged = (
@@ -274,7 +276,11 @@ export function planTier2JudgedPass(session: Tier2JudgedSession): Tier2JudgedPla
     skipJudged(session, 'no_open_leads')
     return null
   }
-  return { leads, boardLeads }
+  const maxWallMs = resolveTier2JudgedWallMs(
+    session.maxDurationMs,
+    leads.length + boardLeads.length,
+  )
+  return { leads, boardLeads, maxWallMs }
 }
 
 /** The run facts a source-only case is decided on, read at pass time. */
@@ -298,26 +304,24 @@ function sourceFactsOf(session: Tier2JudgedSession, { boardLeads }: Tier2JudgedP
 }
 
 /**
- * Run the review over the run's pinned intake (`run-session-close.ts` pins it and owns its release). Settles within
- * `resolveTier2JudgedWallMs`; an unpinned intake is the `repo_unpinned` skip. Never rejects: a fault is `policy.tier2_judged.failed`.
+ * Run the review over the run's pinned intake under the pass's one wall (`run-session-close.ts` pins the intake, opens
+ * the wall after the seal and owns both releases). Settles within `plan.maxWallMs`; an unpinned intake is the `repo_unpinned`
+ * skip. Never rejects: a fault is `policy.tier2_judged.failed`.
  */
 export async function startTier2JudgedPass(
   session: Tier2JudgedSession,
   plan: Tier2JudgedPlan,
   intake: RepoIntakePin,
+  wall: ReviewWall,
   binder: Tier2AttorneyBinder,
 ): Promise<void> {
-  const { leads } = plan
+  const { leads, maxWallMs } = plan
   const caseCount = leads.length + plan.boardLeads.length
+  const { signal, deadlineMs } = wall
   if (intake.kind !== 'pinned') {
-    const sealAborted = session.graph.signal.aborted
-    skipJudged(session, 'repo_unpinned', { sealAborted, detail: intake.detail })
+    skipJudged(session, 'repo_unpinned', { sealAborted: signal.aborted, detail: intake.detail })
     return
   }
-  // The one review wall: registered, proportional to the run wall and the number of cases (no separate Judged wall knob).
-  const maxWallMs = resolveTier2JudgedWallMs(session.maxDurationMs, caseCount)
-  const wall = openReviewWall(session.graph, maxWallMs)
-  const { signal, deadlineMs } = wall
   try {
     await judgeOver(intake.repo)
   } catch (err) {
@@ -325,8 +329,6 @@ export async function startTier2JudgedPass(
       errorName: err instanceof Error ? err.name : typeof err,
       ciExitPolicy: 0,
     })
-  } finally {
-    wall.end()
   }
 
   /** The pass over the sealed intake (returns at once when no attorney binds: the skip or failure is recorded). */
@@ -553,6 +555,7 @@ export const startLiveUnifiedReviewPass = (
   session: Tier2JudgedSession,
   plan: Tier2JudgedPlan,
   intake: RepoIntakePin,
+  wall: ReviewWall,
   adjudicator: PostWorkerAdjudicator,
 ): Promise<void> =>
-  startTier2JudgedPass(session, plan, intake, input => bindLiveAttorney(input, adjudicator))
+  startTier2JudgedPass(session, plan, intake, wall, input => bindLiveAttorney(input, adjudicator))

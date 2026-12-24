@@ -28,5 +28,6 @@ export const runJudgedPass = (
       approvedCandidateOrigins: [],
       confirmedOperations: createConfirmedOperationLedger(),
     },
-    (s, plan, intake) => startTier2JudgedPass(s, plan, intake, binder),
+    (s, plan, intake, wall) => startTier2JudgedPass(s, plan, intake, wall, binder),
+    session.graph.signal,
   )
