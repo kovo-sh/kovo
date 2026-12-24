@@ -580,13 +580,19 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
           return Boolean(t) && !mine.has(t!)
         })
       // A collection readback never addresses the row; the removed row is the probe target's record, so bind its path.
-      const created = allSteps.some(
-        c =>
-          peer(c.actor) &&
-          [b, mutatingProbe].some(r => readsCreatedObject(allSteps, c, r, resourceIdsInJson)),
-      )
+      const creators = allSteps
+        .filter(
+          c =>
+            peer(c.actor) &&
+            [b, mutatingProbe].some(r => readsCreatedObject(allSteps, c, r, resourceIdsInJson)),
+        )
+        .map(c => c.actor)
+      const created = creators.length > 0
+      // recall-06ed16e978: same-tenant, the tenant label the probe shares with the in-run creator names every persona of
+      // that tenant, not the probe; the probe's own handle is never excused.
+      const excused = cross ? named : creators
       const probeNamed = [...mine].some(
-        v => keyed.has(v) && !named.some(a => actorTenants(a).has(v)),
+        v => keyed.has(v) && !excused.some(a => actorTenants(a).has(v)),
       )
       const label =
         (named.length > 0 || foreignTenant) &&
