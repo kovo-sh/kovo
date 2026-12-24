@@ -67,7 +67,7 @@ import { signedInPageGets } from './signed-in-page-gets.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import { blockedSignInReason, createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
-import type { SubmitProgress } from './form-login-write-guard.ts'
+import { SignInPageActivity } from './sign-in-page-activity.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 import { navigationStatus, observeSignInPage, type SignInStep } from './sign-in-observation.ts'
 import { answerLabIdp, hasLabIdp, LAB_IDP_FORM, labIdpRequest } from './lab-idp-sign-in.ts'
@@ -90,22 +90,20 @@ interface StepWait {
 }
 
 /**
- * Wait until the first of `waits` holds (Playwright `locator.waitFor`), within `timeoutMs`; false when none does.
+ * Wait until the first of `waits` holds (Playwright `locator.waitFor`), within `timeoutMs`; null when none does.
  * Not reaching any of them is no error here: the step's own structural check right after names the failure.
  */
 async function firstReached(
   page: PlaywrightFormPage,
   waits: readonly StepWait[],
   timeoutMs: number,
-): Promise<boolean> {
+): Promise<StepWait | null> {
   return await Promise.any(
-    waits.map(w =>
-      page.locator(w.selector).first().waitFor({ state: w.state, timeout: timeoutMs }),
-    ),
-  ).then(
-    () => true,
-    () => false,
-  )
+    waits.map(async w => {
+      await page.locator(w.selector).first().waitFor({ state: w.state, timeout: timeoutMs })
+      return w
+    }),
+  ).catch(() => null)
 }
 
 /**
@@ -219,6 +217,7 @@ export async function browserLoginStrategy(
     onNavigationOrigin: undefined,
   })
   const blocks = createSignInBlockRecorder()
+  const activity = new SignInPageActivity()
 
   const otpVisible = async (p: PlaywrightFormPage): Promise<boolean> =>
     (await p.locator(OTP_INPUT).first().count()) > 0
@@ -241,10 +240,6 @@ export async function browserLoginStrategy(
     typed.push(value)
     await field.fill(value, { timeout: 5_000 })
   }
-  const type = async (field: PlaywrightFormLocator, value: string): Promise<void> => {
-    writes.typing()
-    await fill(field, value)
-  }
   // The one actionable submit control to click; with none (or several) Enter in the field just filled.
   const submitOf = async (p: PlaywrightFormPage, filled: PlaywrightFormLocator) => {
     const choice = await chooseSubmitControl(p, LOGIN_AFFORDANCES.submitControls)
@@ -264,20 +259,20 @@ export async function browserLoginStrategy(
         : filled.press('Enter', { timeout: 5_000 }))
     }
   }
-  // Submit a step and wait for what the page shows next. The page may read before it posts, so the submit lasts until
-  // the page sent something or shows the next step, and no longer: the page it lands on writes nothing on its token.
+  // Submit a step and wait for what the page shows next. A form that only went away may not have posted yet (it reads
+  // first, or an identity provider sends the browser back to post), so such a step lasts until the page falls silent.
   const submitStep = async (
     p: PlaywrightFormPage,
-    act: (progress: SubmitProgress) => Promise<void>,
+    act: (over: Promise<void>) => Promise<void>,
     next: readonly StepWait[],
+    typedCode: string | null = null,
   ): Promise<void> => {
-    const reached = await writes.withSubmit(async progress => {
-      await act(progress)
-      const shown = firstReached(p, next, deps.timeoutMs)
-      await Promise.race([progress.noticed, shown])
-      return { shown }
+    activity.begin(typedCode)
+    await writes.withSubmit(async ({ over }) => {
+      await act(over)
+      const reached = await firstReached(p, next, deps.timeoutMs)
+      if (reached?.state === 'hidden') await activity.quiet(over, deps.timeoutMs)
     })
-    await reached.shown
   }
   const responderOf = (origin: string): SignInResponder | null => {
     const normalized = normalizeScopeOrigin(origin)
@@ -311,6 +306,7 @@ export async function browserLoginStrategy(
       serviceWorkers: 'block',
       proxy: loopbackProxy.proxyConfig,
     })
+    activity.attach(context)
     await installFormContextEgressGuards(deps, context, policy)
     await installFormLoginRouteGuard(deps, context, {
       policy,
@@ -392,9 +388,9 @@ export async function browserLoginStrategy(
       step = 'identifier'
       const account = { email, password }
       const idpPage = page
-      await writes.withSubmit(() =>
-        answerLabIdp(idpPage, vendorRoutes, labRequest, account, deps.timeoutMs),
-      )
+      const answer = () =>
+        answerLabIdp(idpPage, vendorRoutes, labRequest, account, deps.timeoutMs)
+      await submitStep(idpPage, answer, [{ selector: LAB_IDP_FORM, state: 'hidden' }])
     } else {
       await assertDeclaredFieldRendered(emailField, 'emailField')
       if (!(await hasCredentialInput())) {
@@ -407,7 +403,7 @@ export async function browserLoginStrategy(
       const emailInput = page.locator(emailSelector).first()
       if ((await emailInput.count()) > 0) {
         step = 'identifier'
-        await type(emailInput, email)
+        await fill(emailInput, email)
         // Identifier-first IdPs reveal the password step only after submitting the identifier; a single-page
         // form already renders it, so both fields are filled and submitted once (never an empty password).
         if (!(await isRenderedInput(page.locator(passwordSelector).first()))) {
@@ -429,7 +425,7 @@ export async function browserLoginStrategy(
       const passwordInput = page.locator(passwordSelector).first()
       if ((await passwordInput.count()) > 0) {
         step = 'password'
-        await type(passwordInput, password)
+        await fill(passwordInput, password)
         // The password page goes away (signed in, or on to a code step) or the code step renders on it.
         await submitStep(page, await submitOf(page, passwordInput), [
           renders(OTP_INPUT),
@@ -454,18 +450,18 @@ export async function browserLoginStrategy(
       const codeInput = page.locator(OTP_INPUT).first()
       const codePage = page
       // A code field may submit itself on its last digit, so typing the code is part of this submit.
-      const enterCode = async (progress: SubmitProgress): Promise<void> => {
+      const enterCode = async (over: Promise<void>): Promise<void> => {
         await fill(codeInput, code)
-        try {
-          const submit = await submitOf(codePage, codeInput)
-          // Already on its way elsewhere: a click now would cancel that, or hit a button of the next page.
-          if (progress.effect() !== 'navigation') await submit()
-        } catch (error) {
-          // The form is gone or locked because it did submit itself.
-          if (progress.effect() === 'none') throw error
-        }
+        // It may read, or wait a moment, before it posts the code: press nothing until it is silent.
+        const gone = codeInput.waitFor({ state: 'hidden', timeout: deps.timeoutMs })
+        const left = Promise.race([over, gone.catch(() => over)])
+        await activity.quiet(left, deps.timeoutMs)
+        if (activity.submitted() || !(await isRenderedInput(codeInput))) return
+        const submit = await submitOf(codePage, codeInput)
+        // Asked again right before the press: a click now would send the code twice, or hit a button of the next page.
+        if (!activity.submitted()) await submit()
       }
-      await submitStep(codePage, enterCode, [{ selector: OTP_INPUT, state: 'hidden' }])
+      await submitStep(codePage, enterCode, [{ selector: OTP_INPUT, state: 'hidden' }], code)
       await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => undefined)
     }
     await page.waitForTimeout(500)

@@ -573,7 +573,7 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
     allowLocalLab: p.allowLocalLab,
     scopePolicy: p.scopePolicy,
     custodyManifest: undefined,
-    signInWrites: new SignInWrites(p),
+    signInWrites: new SignInWrites(lab),
     admitUrl: (raw: string, label: string) => admitBrowserHttpUrl(raw, false, label),
     // Wire-bearer capture scope is the persona allowlist itself (never the login-origin-widened subresource list).
     isInScope: (origin: string) => isOriginInScope(origin, allowlist),

@@ -1,0 +1,85 @@
+/** Loopback apps for sign-in flows given as a route table, and an identity provider the lab gate routes to. */
+import { once } from 'node:events'
+import { createServer } from 'node:https'
+import type { ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { resolve } from 'node:path'
+import type { TestContext } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import type { LabVendorRoutes } from '../../src/domain.ts'
+import {
+  LAB_IDP_FIELDS,
+  LAB_IDP_SIGN_IN_PATH,
+  LAB_IDP_VENDOR,
+} from '../../src/server/core/auth/lab-idp-challenge.ts'
+import { serveWriteLedger } from './chatty-login-app.ts'
+import { connectGate } from './lab-idp-lab.ts'
+
+/** One canned answer: an HTML `body`, or `json`. */
+export interface FlowAnswer {
+  readonly status?: number
+  readonly headers?: Record<string, string>
+  readonly body?: string
+  readonly json?: unknown
+}
+
+/** A page that writes as soon as it loads, and then says what became of it. */
+export const ON_LOAD_WRITE = `<script>
+  fetch('/graphql', { method: 'POST', body: '{}' }).then(() => 'sent', () => 'refused')
+    .then(how => fetch('/seen?landing=' + how))
+</script>`
+
+function send(res: ServerResponse, { status = 200, headers, body = '<p>ok</p>', json }: FlowAnswer) {
+  const type = json === undefined ? 'text/html; charset=utf-8' : 'application/json'
+  res.writeHead(status, { 'content-type': type, ...headers })
+  res.end(json === undefined ? `<!doctype html>${body}` : JSON.stringify(json))
+}
+
+/** An app answering `METHOD /path` from `routes`; `writes` reached it, `seen` is what its pages reported. */
+export async function signInFlowApp(t: TestContext, routes: Readonly<Record<string, FlowAnswer>>) {
+  const seen: string[] = []
+  const app = await serveWriteLedger(t, (req, res) => {
+    const { pathname, search } = new URL(req.url ?? '/', 'http://app-a.test')
+    if (pathname === '/seen') seen.push(search.slice(1))
+    send(res, routes[`${req.method} ${pathname}`] ?? {})
+  })
+  return { ...app, seen }
+}
+
+const labCa: any = await import(
+  pathToFileURL(resolve(import.meta.dirname, '../../packages/cli/src/lab-ca.mjs')).href
+)
+const IDP_HOST = 'idp.example.test'
+
+/** An HTTPS provider with the lab provider's sign-in form; `handBack` is its answer to every sign-in. */
+export async function formPostIdp(t: TestContext, handBack: (appOrigin: string) => FlowAnswer) {
+  const signIns: string[] = []
+  let appOrigin = ''
+  const ca = labCa.createLabCa('app-a', Date.now())
+  const leaf = labCa.issueLeaf(ca, [IDP_HOST], Date.now())
+  const server = createServer({ cert: leaf.cert, key: leaf.key }, async (req, res) => {
+    let form = ''
+    for await (const chunk of req) form += String(chunk)
+    if (req.method === 'POST') {
+      signIns.push(new URLSearchParams(form).get(LAB_IDP_FIELDS.account) ?? form)
+      return send(res, handBack(appOrigin))
+    }
+    send(res, {
+      body: `<form method="post"><input name="${LAB_IDP_FIELDS.account}">
+        <input name="${LAB_IDP_FIELDS.proof}"><button type="submit">Sign in</button></form>`,
+    })
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => (server.closeAllConnections(), server.close()))
+  const proxy = await connectGate(t, [IDP_HOST], (server.address() as AddressInfo).port)
+  const routes: LabVendorRoutes = {
+    ...{ kind: 'gate', proxy, caPem: ca.cert as string },
+    hosts: [{ host: IDP_HOST, vendor: LAB_IDP_VENDOR, label: 'IdP' }],
+  }
+  return {
+    ...{ routes, signIns },
+    signInUrl: `https://${IDP_HOST}${LAB_IDP_SIGN_IN_PATH}?request=r-1`,
+    returnTo: (origin: string) => void (appOrigin = origin),
+  }
+}

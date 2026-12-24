@@ -438,7 +438,7 @@ interface PlaywrightResponseShape {
  * are read (`text/event-stream` included: an event stream can deliver a credential too). A body still streaming at
  * the settle deadline is abandoned and the capture reports `truncated`, so no response blocks capture completion.
  */
-function readsBody(resourceType: string | undefined, status: number): boolean {
+export function readsBody(resourceType: string | undefined, status: number): boolean {
   if (resourceType !== undefined && resourceType !== 'xhr' && resourceType !== 'fetch') return false
   return status < 300 || status >= 400
 }

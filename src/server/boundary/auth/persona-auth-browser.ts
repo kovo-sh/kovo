@@ -41,7 +41,10 @@ import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import { SessionLivenessError } from './session-liveness.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
+import { readResponseMints } from './sign-in-response-mints.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { authWsRelayOf } from './auth-loopback-proxy.ts'
+import type { RoutedSignInRequest, SignInWriteVerdict } from './form-login-write-guard.ts'
 import { isCredentialAddressAdmitted, isLabCredentialOrigin } from './auth-origin-policy.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
@@ -141,7 +144,7 @@ export interface FormLoginRouteGuard {
     readonly session: LabVendorSession
     readonly secrets: readonly string[]
   }
-  /** A refused write that may have been the sign-in itself: its submit's token was gone. */
+  /** A refused write that may have been the sign-in itself: its step had ended without the page going elsewhere. */
   readonly onRefusedWrite: SignInBlockRecorder['onDenied']
 }
 
@@ -157,12 +160,21 @@ export async function installFormLoginRouteGuard(
 ): Promise<void> {
   const writes = guard.policy.signInWrites
   const refusedWrites = new Set<string>()
-  // Only a request that was let go can give a pass up: one aborted here never held any, and an identical write may.
-  const released = new WeakSet<object>()
-  context.on?.('requestfailed', request => {
-    const [method, url] = [request.method?.(), URL.parse(request.url())]
-    if (released.delete(request) && method && url) writes?.abandon(method, url)
+  // Without these events nothing tells when a step signed the page in: then no write passes.
+  const observesWire = context.on !== undefined
+  context.on?.('request', request => writes?.observeRequest(request))
+  context.on?.('response', response => {
+    const request = response.request()
+    const url = URL.parse(request.url())
+    if (url === null || !guard.policy.isExactAllowlisted(url.origin)) return
+    if (!isReplaySafeReadMethod(request.method?.()))
+      writes?.observeAnswer(() => readResponseMints(response))
   })
+  context.on?.('requestfailed', request => writes?.abandon(request))
+  const judgeExact = async (request: RoutedSignInRequest): Promise<SignInWriteVerdict> =>
+    writes === null || (!observesWire && !isReplaySafeReadMethod(request.method?.()))
+      ? { kind: 'refuse', lostSignIn: null }
+      : await writes.judge(request)
   await context.route('**/*', async route => {
     const reqUrl = route.request().url()
     guard.observer.observeRouted(route.request())
@@ -205,7 +217,6 @@ export async function installFormLoginRouteGuard(
         return
       }
       const request = route.request()
-      writes?.noteSent(request)
       await answerLabVendorHop(
         { fulfill, abort: code => route.abort(code) },
         guard.vendor.session,
@@ -225,24 +236,6 @@ export async function installFormLoginRouteGuard(
       const origin = parsed.origin
       const resourceType = route.request().resourceType?.() ?? 'document'
       const exact = guard.policy.isExactAllowlisted(origin)
-      const judged = exact ? ((await writes?.judge(route.request())) ?? 'refuse') : 'admit'
-      if (judged !== 'admit') {
-        // Said once per route: a refused long-polling fallback retries for as long as the page is open.
-        const refused = `${method} ${sanitizedOriginPath(reqUrl) ?? origin}`
-        if (!refusedWrites.has(refused))
-          console.info(JSON.stringify({ type: 'auth.sign_in_write.refused', request: refused }))
-        refusedWrites.add(refused)
-        if (judged === 'refuse_token_gone')
-          guard.onRefusedWrite({
-            url: reqUrl,
-            origin,
-            code: 'scope_denied',
-            reason: `another write had used this step's one submit, or it was over, so the ${method} was not sent`,
-          })
-        // `ERR_ABORTED` leaves the page as it is; any other failure of its own form submit replaces it with an error page.
-        await route.abort('aborted')
-        return
-      }
       // The policy admits exact origins (any method; plaintext only exactly) and read-only in-scope origins; a
       // routed in-scope (non-exact) request must additionally be a subresource, never a document navigation.
       const verdict = guard.policy.evaluateEgress({ origin, method, url: parsed })
@@ -250,7 +243,6 @@ export async function installFormLoginRouteGuard(
         await route.abort('blockedbyclient')
         return
       }
-      if (!exact) writes?.noteSent(route.request())
       // Re-check DNS immediately before connect: empty/unknown resolution is refused, and a
       // host pinned at launch must still resolve to the pinned address set.
       const safety = await deps.browserHostSafety(origin, guard.policy)
@@ -263,12 +255,33 @@ export async function installFormLoginRouteGuard(
         await route.abort('blockedbyclient')
         return
       }
-      writes?.release(method, parsed)
-      released.add(route.request())
+      // Judged last: what ends a step while the checks above run ends it for this write too.
+      const judged = exact ? await judgeExact(route.request()) : null
+      if (judged?.kind === 'refuse') {
+        // Said once per method and origin: a refused long-polling fallback retries for as long as the page is open.
+        const refused = `${method} ${origin}`
+        if (!refusedWrites.has(refused))
+          console.info(
+            JSON.stringify({
+              type: 'auth.sign_in_write.refused',
+              request: `${method} ${sanitizedOriginPath(reqUrl) ?? origin}`,
+            }),
+          )
+        refusedWrites.add(refused)
+        if (judged.lostSignIn !== null)
+          guard.onRefusedWrite({
+            ...{ url: reqUrl, origin, code: 'scope_denied' },
+            reason: `${judged.lostSignIn}, so the ${method} was not sent`,
+          })
+        // `ERR_ABORTED` leaves the page as it is; any other failure of its own form submit replaces it with an error page.
+        await route.abort('aborted')
+        return
+      }
+      writes?.release(route.request(), method, parsed)
       await route.continue()
       return
     } catch {
-      if (released.delete(route.request())) writes?.abandon(method, parsed)
+      writes?.abandon(route.request())
       await route.abort('blockedbyclient')
       return
     }

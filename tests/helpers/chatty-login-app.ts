@@ -106,21 +106,26 @@ export async function chattyLoginApp(t: TestContext, extra: string) {
   return { ...app, seen }
 }
 
+export type CodeAutoSubmit = 'navigation' | 'fetch' | 'slow fetch beside a button'
+
 /**
  * An app that asks for a one-time code after the password. Its code page has no button and ignores Enter: only the
- * last digit submits it, as a form (`navigation`) or from the page's own script (`fetch`).
+ * last digit submits it, as a form (`navigation`) or from the page's own script (`fetch`). Beside a button that also
+ * submits it, that script reads first and the app takes its time to answer.
  */
-export async function codeLoginApp(t: TestContext, autoSubmit: 'navigation' | 'fetch') {
+export async function codeLoginApp(t: TestContext, autoSubmit: CodeAutoSubmit) {
+  const slow = autoSubmit === 'slow fetch beside a button'
   const submit =
     autoSubmit === 'navigation'
       ? `document.getElementById('code').submit()`
-      : `fetch('/verify', { method: 'POST', body: new URLSearchParams({ otp: field.value }) })
+      : `${slow ? "fetch('/csrf').then(() => new Promise(done => setTimeout(done, 300)))" : 'Promise.resolve()'}
+          .then(() => fetch('/verify', { method: 'POST', body: new URLSearchParams({ otp: field.value }) }))
           .then(answer => { if (answer.ok) location.href = '/home' })`
   const pages: Readonly<Record<string, string>> = {
     '/login': `<form method="post" action="/login"><input name="username" autocomplete="username">
       <input name="password" type="password"><button type="submit">Go</button></form>`,
-    '/code': `<form id="code" method="post" action="/verify" onsubmit="return false">
-      <input name="otp" autocomplete="one-time-code"></form>
+    '/code': `<form id="code" method="post" action="/verify" ${slow ? '' : 'onsubmit="return false"'}>
+      <input name="otp" autocomplete="one-time-code">${slow ? '<button type="submit">Go</button>' : ''}</form>
       <script>
         const field = document.querySelector('[name=otp]')
         field.addEventListener('input', () => { if (field.value.length === 6) ${submit} })
@@ -128,10 +133,11 @@ export async function codeLoginApp(t: TestContext, autoSubmit: 'navigation' | 'f
     // The only button of the page the sign-in lands on is not the sign-in's to press.
     '/home': `<form method="post" action="/logout"><button type="submit">Out</button></form>`,
   }
-  return await serveWriteLedger(t, (req, res, body) => {
+  return await serveWriteLedger(t, async (req, res, body) => {
     if (req.method === 'POST') {
+      if (slow) await new Promise(done => setTimeout(done, 800))
       const verified = req.url === '/verify' && /^otp=\d{6}$/.test(body)
-      const fetched = verified && autoSubmit === 'fetch'
+      const fetched = verified && autoSubmit !== 'navigation'
       res.writeHead(fetched ? 200 : 303, {
         ...(fetched ? {} : { location: verified ? '/home' : '/code' }),
         ...(verified ? { 'set-cookie': 'sid=loopback_session_0123456789abcdef; Path=/' } : {}),

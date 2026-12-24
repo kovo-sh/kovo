@@ -23,6 +23,7 @@ import type {
 import type { PersonaLoginAdapter } from '../../../domain.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { SignInObservation } from './sign-in-observation.ts'
+import type { SignInResponse } from './sign-in-response-mints.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 export type PersonaAuthErrorCode =
@@ -179,7 +180,8 @@ interface PlaywrightFormRoute {
     postDataBuffer?(): Buffer | null
     isNavigationRequest?(): boolean
     /** Playwright `request.frame()`: throws while the navigating page has no frame yet. */
-    frame?(): { parentFrame(): unknown }
+    frame?(): { parentFrame(): unknown; page?(): unknown }
+    allHeaders?(): Promise<Record<string, string>>
   }
   abort(errorCode?: string): Promise<void>
   continue(): Promise<void>
@@ -203,11 +205,14 @@ export interface PlaywrightFormContext {
     }) => Promise<void> | void,
   ): Promise<void>
   newPage(): Promise<PlaywrightFormPage>
-  /** Playwright context events: the sign-in write guard drops the pass of a request that failed (`requestfailed`). */
-  on?(
-    event: 'requestfailed',
-    listener: (request: { url(): string; method?(): string }) => void,
-  ): void
+  /** Playwright context events: the sign-in write guard follows navigations, answers and failed requests through them. */
+  on?: {
+    (
+      event: 'request' | 'requestfinished' | 'requestfailed',
+      listener: (request: ReturnType<PlaywrightFormRoute['request']>) => void,
+    ): void
+    (event: 'response', listener: (response: SignInResponse) => void): void
+  }
   cookies(urls?: string | string[]): Promise<PlaywrightFormCookie[]>
   close(): Promise<void>
 }
