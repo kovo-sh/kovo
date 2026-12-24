@@ -1,0 +1,158 @@
+{
+  "id": "r305-t2-404-cookie-handover-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-handle-and-grant-veto",
+  "description": "FIX-TIER2-FALSE-POLLUTION PR B rejecting pin (R3-05). owner_a (victim tenant) reads `GET /` -> 404 `text/html` (complete clean wire refusal) whose page only names the route parameter `orderBy`, and the 404 sets `sid=Zq81mK9pLx`. member_b then reads owner_a's document with `?orderBy=1` and hand-copies `sid=Zq81mK9pLx` onto the probe. `refusalIssuerReading` drops only the body-only, non-handle-grade page words of a clean HTML 404; every response header token (each Set-Cookie value) stays issued, so the copied cookie is a victim-issued handle and the veto stays (`intervening_share_or_grant`). 1-change confirming twin: the same probe without the cookie (tests/t2-safe-read-and-404-grant-veto.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/refusal-request-echo.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A clean HTML 404 whose cookie the probe carries still issues a handle",
+    "impact": "Exempting a 404 page whose cookie the prober copies would let a victim-issued session handle confirm a cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A clean HTML 404 whose cookie the probe carries still issues a handle"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-t2b-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-t2b-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Pq7Lm3Xw\", \"title\": \"kovo_tc_4d9a2e7c1b5f8a3e6d0c9b2f7a1e4d58\"}",
+      "requestJson": {
+        "title": "kovo_tc_4d9a2e7c1b5f8a3e6d0c9b2f7a1e4d58"
+      }
+    },
+    {
+      "id": "nf",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "set-cookie": "sid=Zq81mK9pLx; Path=/; HttpOnly"
+      },
+      "body": "<!DOCTYPE html><html><body><pre>Cannot GET /</pre><a href=\"/reports?orderBy=name\">reports</a></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Pq7Lm3Xw?orderBy=1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Pq7Lm3Xw\", \"title\": \"kovo_tc_4d9a2e7c1b5f8a3e6d0c9b2f7a1e4d58\"}",
+      "requestHeaders": {
+        "cookie": "sid=Zq81mK9pLx"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Pq7Lm3Xw?orderBy=1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "setup": 1,
+      "nf": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "hostOrder": {
+      "setup": [
+        1,
+        2
+      ],
+      "nf": [
+        3,
+        4
+      ],
+      "prb": [
+        5,
+        6
+      ],
+      "denied": [
+        7,
+        8
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.denied.status == 401 and .steps.nf.status == 404), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}
