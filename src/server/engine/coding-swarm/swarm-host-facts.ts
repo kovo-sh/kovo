@@ -25,10 +25,7 @@ export interface SwarmHostFacts {
 
 /** The seam members the host facts read. */
 type HostFactsSeam = Pick<V9Option7ExecutionSeam, 'transcript' | 'v9ForkUniverse'> & {
-  readonly swarmRuntime?: Pick<
-    NonNullable<V9Option7ExecutionSeam['swarmRuntime']>,
-    'personas'
-  >
+  readonly swarmRuntime?: Pick<NonNullable<V9Option7ExecutionSeam['swarmRuntime']>, 'personas'>
 }
 
 /**
