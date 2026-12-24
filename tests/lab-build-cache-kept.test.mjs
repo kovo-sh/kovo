@@ -225,7 +225,15 @@ test('a sealed build on the cache a learning build filled reaches only the locke
 
   // That very policy on a real gate: a host outside the list is refused before any lookup.
   const asked = []
-  const policy = { ...sealed.gate, port: 0, relays: [], dns: [], tls: null, http: null, resolve: [] }
+  const policy = {
+    ...sealed.gate,
+    port: 0,
+    relays: [],
+    dns: [],
+    tls: null,
+    http: null,
+    resolve: [],
+  }
   const gate = await startGate(
     policy,
     () => {},
