@@ -139,7 +139,11 @@ export {
   disableConcurrentV8Recompilation,
 } from './prove-host-helpers.ts'
 
-export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
+import {
+  DEFAULT_PROVE_ROUND_TIMEOUT_MS,
+  MAX_PROVE_ROUND_TIMEOUT_MS,
+} from '../../run-safety-budgets.ts'
+export { DEFAULT_PROVE_ROUND_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 
 export type { CodingProveRejection, CodingProveHostOptions, CodingProvePersonaInfo }
 
@@ -461,7 +465,7 @@ export class CodingProveHost {
 
   private roundTimeoutOf(requested: number | undefined): number {
     return typeof requested === 'number' && Number.isFinite(requested) && requested > 0
-      ? Math.floor(requested)
+      ? Math.floor(Math.min(requested, MAX_PROVE_ROUND_TIMEOUT_MS)) // the registered physical ceiling
       : this.defaultRoundTimeoutMs
   }
 

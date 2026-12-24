@@ -44,11 +44,12 @@ import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
 import {
   kovoRunHelpOf,
   kovoRunRouteUsageError,
+  kovoRunTimeoutInput,
   parseKovoRunArgv,
   proveScriptSourceOf,
   renderProveRun,
+  type KovoRunArgs,
 } from './kovo-run-render.ts'
-import type { KovoRunArgs } from './kovo-run-render.ts'
 import { kovoRunScriptOf } from './kovo-run-inline.ts'
 import { renderExploreOutput } from './kovo-run-explore-output.ts'
 import { premiseQueryOf, renderPremiseQuery } from './kovo-run-premise.ts'
@@ -629,6 +630,7 @@ class MinimalCodingWorker {
         script,
         archive,
         ...(a.args ? { args: a.args } : {}),
+        ...kovoRunTimeoutInput(a, this.o.deadlineMs, this.now, n => this.counter(n)),
         autoMatrix: workerExploreAdmission(this.o), // each auto-matrix proof row: session abort + run stop gate
       })
     } catch (err) {
@@ -700,6 +702,7 @@ class MinimalCodingWorker {
         ...(args.path ? { targetPath: args.path } : {}),
         ...(args.mode ? { mode: args.mode } : {}),
         ...(args.args ? { args: args.args } : {}),
+        ...kovoRunTimeoutInput(args, this.o.deadlineMs, this.now, n => this.counter(n)),
         ...(args.dryRun ? { dryRun: true } : {}),
         ...(args.parentReceiptIds.length > 0 ? { parentReceiptIds: args.parentReceiptIds } : {}),
       })
