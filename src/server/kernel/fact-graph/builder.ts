@@ -432,9 +432,8 @@ function sealedPersonaCredentialOnWire(c: SealedWireAuthCustody): boolean {
 }
 type VetoLinkReading = { readonly fact: FactExchange; readonly roots: readonly unknown[] }
 /**
- * recall-992d87b2df (VETO links only): a tRPC / JSON-RPC batch's failed calls served nothing, so their own inputs are no
- * public sighting; the links read the request with them removed, only over one lossless reply (the wire text's unique
- * reading, every sealed reading equal to it) and an exact codec scrub.
+ * recall-992d87b2df (VETO links only): a batch's failed calls served nothing, so their inputs are no public sighting.
+ * Exact codec scrub over one lossless reply only (the wire text's unique reading equals every sealed reading).
  */
 function failedCallScrub(f: FactExchange, procedures: number): FailedCallInputScrub | null {
   const text = f.isBatch ? f.responseBody : null,
@@ -442,7 +441,8 @@ function failedCallScrub(f: FactExchange, procedures: number): FailedCallInputSc
     sealed = reply?.kind === 'unique' ? sealedResponseJsonReadings(f) : null
   if (text === null || reply?.kind !== 'unique' || sealed?.kind !== 'read') return null
   if (!sealed.readings.every(r => JSON.stringify(r) === JSON.stringify(reply.value))) return null
-  if (f.transport === 'trpc') return trpcScrub(f, reply.value, procedures)
+  if (f.transport === 'trpc')
+    return trpcScrub(f.method, f.pathAndQuery, f.requestBody, reply.value, procedures)
   return f.transport === 'jsonrpc' ? jsonRpcScrub(f.requestBody, text) : null
 }
 function vetoLinkReading(

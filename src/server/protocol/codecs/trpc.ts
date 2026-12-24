@@ -28,6 +28,8 @@ import {
 
 const PROC_RE = /^[A-Za-z_$][\w$-]*(?:\.[A-Za-z_$][\w$-]*)*$/
 const MAX_BATCH = 32
+/** A canonical batch input index key (`0`, `1`, ...; no sign, no leading zero). */
+const BATCH_INDEX_RE = /^(?:0|[1-9]\d*)$/
 /** tRPC's JSON-RPC-style numeric error codes -> outcome + tRPC code name (the denial reason: `-32001` is
  *  `UNAUTHORIZED`, so it folds unauthenticated / 401, never an authenticated 403 refusal). */
 const NUMERIC_CODES: ReadonlyMap<number, readonly [SemanticOutcome, string]> = new Map([
@@ -76,7 +78,7 @@ function wireShapeProcedures(req: ProtocolRequestView): string[] | null {
   if (!isRecord(input)) return null
   const keys = Object.keys(input)
   if (req.query.batch === '1' || req.query.batch === 'true')
-    return keys.every(k => /^(?:0|[1-9]\d*)$/.test(k) && Number(k) < procs.length) ? procs : null
+    return keys.every(k => BATCH_INDEX_RE.test(k) && Number(k) < procs.length) ? procs : null
   return req.method === 'GET' &&
     keys.includes('json') &&
     keys.every(k => k === 'json' || k === 'meta')
@@ -267,7 +269,7 @@ function inputWithoutFailed(text: string, failed: ReadonlySet<number>, n: number
   const input = canonicalJsonValue(text)?.value
   if (!isRecord(input)) return null
   const keys = Object.keys(input)
-  if (!keys.every(k => /^(?:0|[1-9]\d*)$/.test(k) && Number(k) < n)) return null
+  if (!keys.every(k => BATCH_INDEX_RE.test(k) && Number(k) < n)) return null
   return JSON.stringify(
     Object.fromEntries(keys.filter(k => !failed.has(Number(k))).map(k => [k, input[k]])),
   )
@@ -306,21 +308,18 @@ function queryWithoutFailed(
  * text ({@link canonicalJsonValue}) keyed by canonical batch indices below `procedures`.
  */
 export function trpcRequestWithoutFailedInputs(
-  req: {
-    readonly method: string
-    readonly pathAndQuery: string
-    readonly requestBody: string | null
-  },
+  method: string,
+  pathAndQuery: string,
+  body: string | null,
   reply: unknown,
   procedures: number,
 ): FailedCallInputScrub | null {
   const failed = trpcFailedPositions(reply, procedures)
   if (failed === null || failed.size === 0) return null
-  if (req.method === 'GET') {
-    const q = queryWithoutFailed(req.pathAndQuery, failed, procedures)
+  if (method === 'GET') {
+    const q = queryWithoutFailed(pathAndQuery, failed, procedures)
     return q === null ? null : { kind: 'query', pathAndQuery: q }
   }
-  const body =
-    req.requestBody === null ? null : inputWithoutFailed(req.requestBody, failed, procedures)
-  return body === null ? null : { kind: 'body', requestBody: body }
+  const scrubbed = body === null ? null : inputWithoutFailed(body, failed, procedures)
+  return scrubbed === null ? null : { kind: 'body', requestBody: scrubbed }
 }
