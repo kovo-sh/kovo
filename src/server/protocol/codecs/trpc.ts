@@ -28,8 +28,6 @@ import {
 
 const PROC_RE = /^[A-Za-z_$][\w$-]*(?:\.[A-Za-z_$][\w$-]*)*$/
 const MAX_BATCH = 32
-/** A canonical batch input index key (`0`, `1`, ...; no sign, no leading zero). */
-const BATCH_INDEX_RE = /^(?:0|[1-9]\d*)$/
 /** tRPC's JSON-RPC-style numeric error codes -> outcome + tRPC code name (the denial reason: `-32001` is
  *  `UNAUTHORIZED`, so it folds unauthenticated / 401, never an authenticated 403 refusal). */
 const NUMERIC_CODES: ReadonlyMap<number, readonly [SemanticOutcome, string]> = new Map([
@@ -78,7 +76,7 @@ function wireShapeProcedures(req: ProtocolRequestView): string[] | null {
   if (!isRecord(input)) return null
   const keys = Object.keys(input)
   if (req.query.batch === '1' || req.query.batch === 'true')
-    return keys.every(k => BATCH_INDEX_RE.test(k) && Number(k) < procs.length) ? procs : null
+    return keys.every(k => /^(?:0|[1-9]\d*)$/.test(k) && Number(k) < procs.length) ? procs : null
   return req.method === 'GET' &&
     keys.includes('json') &&
     keys.every(k => k === 'json' || k === 'meta')
@@ -264,21 +262,27 @@ function trpcFailedPositions(reply: unknown, procedures: number): Set<number> | 
   return failed
 }
 
+/** `k` spells a canonical batch index (`0`, `1`, ...: its own decimal reading, no sign / leading zero) below `n`. */
+const isBatchIndexBelow = (k: string, n: number): boolean => {
+  const i = Number(k)
+  return Number.isSafeInteger(i) && i >= 0 && i < n && String(i) === k
+}
+
 /** The canonical batch input with its failed members removed (`null`: not the canonical index-keyed batch input). */
 function inputWithoutFailed(text: string, failed: ReadonlySet<number>, n: number): string | null {
   const input = canonicalJsonValue(text)?.value
   if (!isRecord(input)) return null
   const keys = Object.keys(input)
-  if (!keys.every(k => BATCH_INDEX_RE.test(k) && Number(k) < n)) return null
+  if (!keys.every(k => isBatchIndexBelow(k, n))) return null
   return JSON.stringify(
     Object.fromEntries(keys.filter(k => !failed.has(Number(k))).map(k => [k, input[k]])),
   )
 }
 
 /**
- * GET: rewrite the one `input` query member, only when its raw segment is exactly the canonical
- * `input=${encodeURIComponent(value)}` spelling (`null` when absent, repeated, malformed or spelled any other way), so
- * the rewrite keeps every other byte of the path, query and fragment.
+ * GET: rewrite the one `input` query member, only when the whole query is its canonical spelling (every member
+ * `encodeURIComponent(key)=encodeURIComponent(value)`, no repeated key, no malformed escape), so the rewrite keeps every
+ * other byte of the path, query and fragment; else `null`.
  */
 function queryWithoutFailed(
   pathAndQuery: string,
@@ -290,14 +294,14 @@ function queryWithoutFailed(
     at = pq.indexOf('?')
   const plane = at < 0 ? null : parseDecodedQueryPlane(pq.slice(at + 1))
   if (plane?.kind !== 'unique') return null
-  const value = plane.entries.find(([k]) => k === 'input')?.[1]
-  if (value === undefined) return null
-  const parts = pq.slice(at + 1).split('&'),
-    hits = parts.flatMap((p, i) => (p === `input=${encodeURIComponent(value)}` ? [i] : []))
-  const scrubbed = hits.length === 1 ? inputWithoutFailed(value, failed, n) : null
+  const spell = (entries: readonly (readonly [string, string])[]): string =>
+    entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&')
+  const input = plane.entries.find(([k]) => k === 'input')?.[1]
+  if (input === undefined || spell(plane.entries) !== pq.slice(at + 1)) return null
+  const scrubbed = inputWithoutFailed(input, failed, n)
   if (scrubbed === null) return null
-  parts[hits[0]!] = `input=${encodeURIComponent(scrubbed)}`
-  return `${pq.slice(0, at + 1)}${parts.join('&')}${hash < 0 ? '' : pathAndQuery.slice(hash)}`
+  const query = spell(plane.entries.map(([k, v]) => [k, k === 'input' ? scrubbed : v] as const))
+  return `${pq.slice(0, at + 1)}${query}${hash < 0 ? '' : pathAndQuery.slice(hash)}`
 }
 
 /**
