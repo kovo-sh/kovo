@@ -376,7 +376,13 @@ test('signed-URL unauth_write_mint: probe-only query api_key / x-api-key rejects
   assert.equal(uaDrift.rejectedBy, 'signed_url_control_request_plane_mismatch')
   const transport = mintPair(
     { requestHeaders: { 'user-agent': 'probe/1', accept: '*/*', 'content-length': '27' } },
-    { requestHeaders: { 'User-Agent': 'probe/1', accept: '*/*', date: 'Mon, 21 Dec 2026 10:00:00 GMT' } },
+    {
+      requestHeaders: {
+        'User-Agent': 'probe/1',
+        accept: '*/*',
+        date: 'Mon, 21 Dec 2026 10:00:00 GMT',
+      },
+    },
   )
   assert.equal(transport.confirmed, true, transport.reason)
 })
