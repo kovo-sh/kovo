@@ -104,7 +104,11 @@ export type JsonRpcCallReading =
   /** One non-batch call. */
   | { readonly kind: 'call'; readonly identity: string }
   /** A batch: every item's identity in wire order and its attributed id key (pairwise distinct). */
-  | { readonly kind: 'batch'; readonly identities: readonly string[]; readonly ids: readonly string[] }
+  | {
+      readonly kind: 'batch'
+      readonly identities: readonly string[]
+      readonly ids: readonly string[]
+    }
   /** The body is no JSON-RPC 2.0 request at all. */
   | { readonly kind: 'none' }
   /** JSON-RPC shaped, but not exactly readable (fail closed). */
@@ -155,7 +159,8 @@ export function readJsonRpcCalls(rawRequest: string): JsonRpcCallReading {
   }
   if (!Array.isArray(v)) return NONE
   const calls = v.map(callOf)
-  if (calls.every(c => c === null)) return v.some(x => isRecord(x) && hasOwn.call(x, 'jsonrpc')) ? UNREADABLE : NONE
+  if (calls.every(c => c === null))
+    return v.some(x => isRecord(x) && hasOwn.call(x, 'jsonrpc')) ? UNREADABLE : NONE
   if (calls.some(c => c === null)) return UNREADABLE
   const ids = calls.map(c => c!.id)
   if (new Set(ids).size !== ids.length) return UNREADABLE
@@ -180,7 +185,8 @@ function batchReplyAll(
   shape: 'served' | 'refused',
 ): boolean {
   const doc = exactJson(rawResponse)
-  if (doc === null || !Array.isArray(doc.value) || doc.value.length !== batch.ids.length) return false
+  if (doc === null || !Array.isArray(doc.value) || doc.value.length !== batch.ids.length)
+    return false
   const want = new Set(batch.ids)
   const seen = new Set<string>()
   for (const r of doc.value) {
@@ -212,7 +218,11 @@ export function jsonRpcAllAuthRefused(reading: JsonRpcCallReading, rawResponse: 
   switch (reading.kind) {
     case 'call': {
       const doc = exactJson(rawResponse)
-      return doc !== null && isRecord(doc.value) && replyIs({ id: null, ...doc.value }, 'refused') !== null
+      return (
+        doc !== null &&
+        isRecord(doc.value) &&
+        replyIs({ id: null, ...doc.value }, 'refused') !== null
+      )
     }
     case 'batch':
       return batchReplyAll(reading, rawResponse, 'refused')
