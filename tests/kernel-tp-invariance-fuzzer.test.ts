@@ -17,11 +17,10 @@
  *   the write-back view at `mirrorDecoyFp === 0`; unreadable cassettes / `--update-baseline` exit 2.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { after, test } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { cassette, MEMBER_FP, OWNER_FP } from './helpers/proof-gt-rbac-cassette.ts'
@@ -66,6 +65,7 @@ import {
   type WireTransform,
 } from '../scripts/lib/tp-invariance-transforms.mts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'scripts/kernel-tp-invariance-fuzzer.mts')
@@ -76,8 +76,11 @@ after(() => rmSync(tmp, { recursive: true, force: true }))
 /** The benign background-traffic transforms (added exchanges only). */
 const NOISE_TAGS = ['T23', 'T24', 'T25', 'T26'] as const
 
-const runCli = (args: readonly string[]) =>
-  spawnSync(process.execPath, [CLI, ...args], { cwd: ROOT, encoding: 'utf8', timeout: 30_000 })
+const runCli = (t: TestContext, args: readonly string[]) =>
+  spawnAsync(t, process.execPath, [CLI, ...args], { cwd: ROOT, timeout: 30_000 })
+
+/** The parity corpus, walked once for both entry-builder tests (which only read it; edits go through a clone). */
+const corpus = loadCorpus(ROOT)
 
 test('registry: >= 40 unique single transforms across all 6 axes; the pairwise matrix is deterministic and cross-axis', () => {
   assert.ok(WIRE_TRANSFORMS.length >= 68, `only ${WIRE_TRANSFORMS.length} transforms registered`)
@@ -113,10 +116,10 @@ test('registry: >= 40 unique single transforms across all 6 axes; the pairwise m
     assert.notEqual(p.transforms[0].axis, p.transforms[1].axis, `${p.id} pairs one axis`)
 })
 
-test('real process: corpus replay exits 0 with zero new mirror-decoy FP, zero regressions, < 5s, and a death-map', () => {
+test('real process: corpus replay exits 0 with zero new mirror-decoy FP, zero regressions, < 5s, and a death-map', async t => {
   const json = join(tmp, 'report.json')
   const md = join(tmp, 'death-map.md')
-  const res = runCli(['--json', json, '--death-map', md])
+  const res = await runCli(t, ['--json', json, '--death-map', md])
   assert.equal(res.status, 0, res.stderr)
   assert.match(
     res.stderr,
@@ -149,10 +152,10 @@ test('real process: corpus replay exits 0 with zero new mirror-decoy FP, zero re
   assert.equal(report.stacks, 10)
   assert.ok(report.stack.tpEvaluated > 0 && report.stack.fpEvaluated > 0, 'vacuous stack run')
   assert.equal(report.stack.mirrorDecoyFp, 0)
-  for (const t of EMPIRICAL_TRANSFORMS.filter(x => x.id.includes('T01-') || x.id.includes('T16-')))
+  for (const tr of EMPIRICAL_TRANSFORMS.filter(x => x.id.includes('T01-') || x.id.includes('T16-')))
     assert.ok(
-      report.cells.some(c => c.transformKey === t.id),
-      `${t.id} never ran on the corpus`,
+      report.cells.some(c => c.transformKey === tr.id),
+      `${tr.id} never ran on the corpus`,
     )
   for (const tag of NOISE_TAGS)
     for (const side of ['tp', 'fp'])
@@ -184,10 +187,14 @@ test('real process: corpus replay exits 0 with zero new mirror-decoy FP, zero re
   }
 })
 
-test('real process: usage errors and a missing baseline fail closed with exit 2', () => {
-  assert.equal(runCli(['--bogus']).status, 2)
-  assert.equal(runCli(['--exhaustive', '--update-baseline']).status, 2)
-  const missing = runCli(['--baseline', join(tmp, 'absent.json')])
+test('real process: usage errors and a missing baseline fail closed with exit 2', async t => {
+  const [bogus, exhaustiveUpdate, missing] = await Promise.all([
+    runCli(t, ['--bogus']),
+    runCli(t, ['--exhaustive', '--update-baseline']),
+    runCli(t, ['--baseline', join(tmp, 'absent.json')]),
+  ])
+  assert.equal(bogus.status, 2)
+  assert.equal(exhaustiveUpdate.status, 2)
   assert.equal(missing.status, 2)
   assert.match(missing.stderr, /baseline .* is missing/)
 })
@@ -286,28 +293,32 @@ test('FP identity miss: a confirming untransformed clean twin is reported even w
   assert.deepEqual([report.fpIdentityMisses, report.mirrorDecoyFp], [1, 0])
 })
 
-test('real process: a confirming untransformed clean twin exits 1 with FP_IDENTITY_MISS', () => {
+test('real process: a confirming untransformed clean twin exits 1 with FP_IDENTITY_MISS', async t => {
   const path = join(tmp, 'identity-miss.jsonl')
+  const lonePath = join(tmp, 'identity-miss-lone.jsonl')
   const records = [
     cassette('rbac-tp', false, OWNER_FP),
     cassette('rbac-twin', true, MEMBER_FP),
     cassette('rbac-confirming-twin', true, OWNER_FP),
   ]
   writeFileSync(path, `${records.map(r => JSON.stringify(r)).join('\n')}\n`)
-  const res = runCli(['--cassettes', path])
+  writeFileSync(lonePath, `${JSON.stringify(records[2])}\n`)
+  const [res, lone] = await Promise.all([
+    runCli(t, ['--cassettes', path]),
+    runCli(t, ['--cassettes', lonePath]),
+  ])
   assert.equal(res.status, 1, res.stderr)
   assert.match(res.stderr, /^FP_IDENTITY_MISS .*"rbac-confirming-twin"/m)
   assert.match(res.stderr, / mirrorDecoyFp=0 .* fpIdentityMisses=1 /)
   // With no other fixture the run is also vacuous: the false positive still decides the exit code.
-  writeFileSync(path, `${JSON.stringify(records[2])}\n`)
-  assert.equal(runCli(['--cassettes', path]).status, 1)
+  assert.equal(lone.status, 1)
 })
 
 // ---------------------------------------------------------------- shared corpus entry builder
 const WIRE_FACTS = ['wireAuthCustody', 'csrfWireBinding', 'binaryUploadCanariesCarried'] as const
 
 test('entry builder: broker wire facts reach the kernel verbatim and replay reproduces the pinned signatures', () => {
-  const carriers = loadCorpus(ROOT).filter(
+  const carriers = corpus.filter(
     c =>
       replayRoute(c) === 'proof_receipt' &&
       c.side !== 'retest' &&
@@ -341,7 +352,7 @@ test('entry builder: broker wire facts reach the kernel verbatim and replay repr
 })
 
 test('entry builder: dropping broker custody turns a rejecting corpus twin into a detected FP identity miss', () => {
-  const twin = discoverFixtures(loadCorpus(ROOT)).find(
+  const twin = discoverFixtures(corpus).find(
     f => f.id === 'r305-abn-r8-live-atoms-only-no-setcookie-fp',
   )!
   const opts = { combos: false, exhaustive: false }
@@ -635,12 +646,16 @@ test('top-10 stacks: lenient chains apply when >= 2 layers rewrite; a single-lay
 })
 
 // ---------------------------------------------------------------- --cassettes real process
-test('real process: --cassettes fuzzes a confirmed TP + rejecting clean twin through the write-back view', () => {
+test('real process: --cassettes fuzzes a confirmed TP + rejecting clean twin through the write-back view', async t => {
   const path = join(tmp, 'pair.jsonl')
   const records = [cassette('rbac-tp', false, OWNER_FP), cassette('rbac-twin', true, MEMBER_FP)]
   writeFileSync(path, `${records.map(r => JSON.stringify(r)).join('\n')}\n`)
   const json = join(tmp, 'cassette-report.json')
-  const res = runCli(['--cassettes', path, '--json', json])
+  const [res, update, absent] = await Promise.all([
+    runCli(t, ['--cassettes', path, '--json', json]),
+    runCli(t, ['--cassettes', path, '--update-baseline']),
+    runCli(t, ['--cassettes', join(tmp, 'absent.jsonl')]),
+  ])
   assert.equal(res.status, 0, res.stderr)
   const report = JSON.parse(readFileSync(json, 'utf8')) as TpInvarianceReport
   assert.deepEqual(report.fixtures, { tp: 1, fp: 1 })
@@ -658,8 +673,8 @@ test('real process: --cassettes fuzzes a confirmed TP + rejecting clean twin thr
     )
     assert.equal(cell?.reason, 'confirmed', key)
   }
-  assert.equal(runCli(['--cassettes', path, '--update-baseline']).status, 2)
-  assert.equal(runCli(['--cassettes', join(tmp, 'absent.jsonl')]).status, 2)
+  assert.equal(update.status, 2)
+  assert.equal(absent.status, 2)
 })
 
 // ---------------------------------------------------------------- transform symmetry (TP survival stream 2)
