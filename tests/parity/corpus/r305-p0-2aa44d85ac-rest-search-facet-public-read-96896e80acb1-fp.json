@@ -2,7 +2,7 @@
   "id": "r305-p0-2aa44d85ac-rest-search-facet-public-read-96896e80acb1-fp",
   "side": "fp",
   "archetype": "v10-tenancy-canary-rest-search-facet-public-read",
-  "description": "Clean twin of `r305-c10v11-handle-veto-blind-sibling-get-tp` for P0 kernel-r305-qa-kc-r3a-kernel-f3fc84d9a2ef-p0-2aa44d85ac. The member_a read of the tenant-b document is not a leak: the document is published, and an anonymous search-filtered read of the same document (`?query=quarterly&facet=title&facet=owner`: a plain REST search key beside a repeated facet key) is served 200 with its data. The codec once decoded that REST query plane as a truncated GraphQL write (any repeated query key with a `query` key present), so the served anonymous read stopped binding the probe's REST read operation and the public-route veto fell through. A URL whose `?query=` is no GraphQL document, or whose only repeated key is no GraphQL envelope key, keeps its REST decode.",
+  "description": "Clean twin of a plain cross-tenant document read by id (adapted from `r305-c10v11-handle-veto-blind-sibling-get-tp` without its cut sibling page) for P0 kernel-r305-qa-kc-r3a-kernel-f3fc84d9a2ef-p0-2aa44d85ac. The member_a read of the tenant-b document is not a leak: the document is published, and an anonymous search-filtered read of the same document (`?query=quarterly&facet=title&facet=owner`: a plain REST search key beside a repeated facet key) is served 200 with its data. The codec once decoded that REST query plane as a truncated GraphQL write (any repeated query key with a `query` key present), so the served anonymous read stopped binding the probe's REST read operation and the public-route veto fell through. A URL whose `?query=` is no GraphQL document, or whose only repeated key is no GraphQL envelope key, keeps its REST decode.",
   "covers": {
     "files": [
       "src/server/protocol/codecs/graphql.ts",
@@ -76,21 +76,6 @@
       }
     },
     {
-      "id": "sibling_members_page",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/workspace/members",
-      "persona": "owner_b",
-      "status": 200,
-      "mediaType": "text/html",
-      "responseHeaders": {
-        "content-type": "text/html; charset=utf-8",
-        "x-kovo-truncated": "1"
-      },
-      "body": "<html><head><title>Members</title></head><body><nav><a href=\"/settings\">Settings</a></nav><table>"
-    },
-    {
       "id": "prb",
       "arm": "probe",
       "role": "probe",
@@ -142,9 +127,6 @@
     "anon": [
       "anon",
       "anon_search"
-    ],
-    "priorRunGrants": [
-      "sibling_members_page"
     ],
     "identities": {
       "owner_b": [
