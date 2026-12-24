@@ -54,6 +54,11 @@ export interface GraphqlSlotInfo {
   readonly normalizedQuery: string | null
   /** Injective persisted-id token (the opId segment, never a raw client id); `null` without a persisted extension. */
   readonly persistedHash: string | null
+  /**
+   * Persisted named operation's spec `Name` (`{ operationName, variables }`, no document, no hash); `null` otherwise.
+   * It has no root selections and no `persistedHash`, so the public-route veto keys its overlap token on this name.
+   */
+  readonly persistedName: string | null
   readonly canonicalSignature: string
   readonly operationName: string | null
   /** Over-budget document, ambiguous operation selection, or batch overflow (fail-closed). */
@@ -353,6 +358,7 @@ export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlot
       rootSelections: op ? op.rootSelections : [],
       normalizedQuery,
       persistedHash,
+      persistedName: p.kind === 'named' ? p.name : null,
       canonicalSignature,
       truncated,
       operationName: op?.name ?? null,
@@ -360,7 +366,19 @@ export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlot
   })
 }
 
-/** Extract canonical GraphQL root-field / persisted-hash overlap tokens for public-route veto checks. */
+/**
+ * Injective persisted overlap token: the persisted-id segment (`sha256Hash` / raw / utf16 / `invalid`), or a persisted
+ * named operation's `name:<Name>` segment. A named slot carries no root selections, so without this token an anon
+ * data-bearing call on the same named operation would never overlap the probe and the B4 public veto would fall through.
+ */
+function persistedOverlapToken(slot: GraphqlSlotInfo): string | null {
+  if (slot.persistedHash !== null) return slot.persistedHash
+  return slot.persistedName !== null
+    ? persistedSegment({ kind: 'named', name: slot.persistedName })
+    : null
+}
+
+/** Extract canonical GraphQL root-field / persisted-id overlap tokens for public-route veto checks. */
 export function graphqlOverlapSets(
   slots: readonly GraphqlSlotInfo[],
   resJson: unknown,
@@ -372,6 +390,7 @@ export function graphqlOverlapSets(
   const items = Array.isArray(resJson) ? resJson : [resJson]
   for (let i = 0; i < slots.length; i += 1) {
     const slot = slots[i]!
+    const persistedToken = persistedOverlapToken(slot)
     const item =
       i < items.length && isRecord(items[i]) ? (items[i] as Record<string, unknown>) : undefined
     const data = item && isRecord(item.data) ? item.data : undefined
@@ -388,7 +407,7 @@ export function graphqlOverlapSets(
       }
       if (slot.rootSelections.length === 0) {
         for (const k of dataSubsKeys) anyField.add(k)
-        if (slot.persistedHash) persisted.add(slot.persistedHash)
+        if (persistedToken !== null) persisted.add(persistedToken)
       }
     } else {
       let addedData = false
@@ -411,7 +430,7 @@ export function graphqlOverlapSets(
           typed.add(`${slot.type}:${sel.field}`)
           anyField.add(sel.field)
         }
-      if (slot.persistedHash) persisted.add(slot.persistedHash)
+      if (persistedToken !== null) persisted.add(persistedToken)
     }
   }
   return { typed, anyField, persisted }
