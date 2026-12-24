@@ -1,0 +1,187 @@
+{
+  "id": "r305-p42-b1-kernel-html-entity-and-archive-leaves-2b6332f1de9b-fp",
+  "side": "fp",
+  "archetype": "r3-05-p42-b1-mixed-escape-plane-preplant-canary",
+  "description": "P42-B1 independent R3-05 review: rejecting clean twin for bounded escape decoding in responseShows (read-disclosure-effect.ts) as read by exported_artifact_read canary custody. The tenant-a owner plants a host-minted 128-bit canary in private record 42, exports it, and a credential-free GET downloads the CSV carrying the canary while every anonymous / other-tenant control is refused; but a credential-free landing page fetched BEFORE the plant already spells that canary, each character through a different escape plane (uppercase-hex and decimal numeric references, braced \\u escapes, an HTML-escaped backslash before a \\u escape, a doubly HTML-escaped numeric reference, percent escapes and an HTML-escaped percent escape). Decoded, the pre-plant response shows the canary, so the plant never caused the disclosure: the leaf rejects (canary_seen_before_plant) and the wire alone confirms nothing.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/exported-artifact-read-effect.ts",
+      "src/server/kernel/causal/effects/read-disclosure-effect.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "A canary a pre-plant page already spelled through mixed escape planes is no export disclosure",
+    "vulnClass": "auth_bypass",
+    "impact": "Non-vulnerable clean twin: the canary was shown (escape-encoded) before the plant ever sent it."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "outsider_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-outsider-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s0",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p>&#X37;&#100;\\u{31}&bsol;u0066&amp;#x30;%63&#x25;39a&#X34;&#98;\\u{32}&bsol;u0065&amp;#x38;%35&#x25;666&#X33;&#97;\\u{39}&bsol;u0031&amp;#x63;%30&#x25;647&#X65;&#50;\\u{62}&bsol;u0034&amp;#x66;%35&#x25;38a</p></body></html>"
+    },
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/records/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+      "requestJson": {
+        "notes": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+      }
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/42",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/login"
+      },
+      "body": ""
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/42",
+      "persona": "outsider_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}"
+    },
+    {
+      "id": "s3",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/42/export",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"url\":\"/api/records/42/export.csv\"}"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/records/42/export",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "c4",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/records/42/export",
+      "persona": "outsider_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/42/export.csv",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv",
+        "content-disposition": "attachment; filename=\"export.csv\""
+      },
+      "body": "id,title,notes\n42,Q4,7d1f0c9a4b2e85f63a91c0d7e2b4f58a\n"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "A credential-free GET downloaded the export carrying the owner record canary.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/42/export.csv"
+  },
+  "source": "independent_review",
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.p1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: canary_seen_before_plant (a pre-plant response spells the canary under its escapes)\" }"
+  }
+}
