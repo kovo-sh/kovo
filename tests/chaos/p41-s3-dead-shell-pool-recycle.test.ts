@@ -174,9 +174,7 @@ describe('a dead container is replaced under the command it interrupted', () => 
   it('pooled shells that all died while idle cost one replacement, not one failure each', async t => {
     const l = lab(() => null)
     t.after(l.close)
-    const [a, b] = await Promise.all(
-      ['w1', 'w2'].map(id => l.sandbox.openWorkspace(id, l.signal)),
-    )
+    const [a, b] = await Promise.all(['w1', 'w2'].map(id => l.sandbox.openWorkspace(id, l.signal)))
     assert.ok(a && b)
     await Promise.all([a, b].map(w => w.sandbox.execBash({ command: 'ls src' })))
     assert.equal(l.pool.stats().idle, 2)
