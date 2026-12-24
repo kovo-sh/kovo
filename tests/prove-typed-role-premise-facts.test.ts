@@ -10,7 +10,11 @@ import type { BoundKernel } from '../src/server/kernel/index.ts'
 import { writeDenialFactsOf } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RolePremiseGapFacts } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { NO_SMALL_DOMAIN_K6, NO_WIRE_AUTH_CUSTODY } from './helpers/prove-host-test-ports.ts'
+import {
+  NO_ARM_IDENTITY,
+  NO_SMALL_DOMAIN_K6,
+  NO_WIRE_AUTH_CUSTODY,
+} from './helpers/prove-host-test-ports.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 
 const CODE = 'missing_role_restriction_premise'
@@ -100,6 +104,7 @@ describe('the RBAC settlement hands the facts its hint renders', () => {
         memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
         smallDomainK6: NO_SMALL_DOMAIN_K6,
         wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
+        armIdentityOf: NO_ARM_IDENTITY,
         originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
       },
       [exchange('c', 'lead', 1, 'privilegedControl'), exchange('p', 'staff', 2, 'probe')],

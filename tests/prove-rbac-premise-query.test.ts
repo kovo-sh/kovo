@@ -45,6 +45,7 @@ import { type ProveRbacSettlementDeps } from '../src/server/verify/coding-prove/
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RolePremiseGapFacts } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
+  NO_ARM_IDENTITY,
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
   preRoundFactLogTestSeq,
@@ -187,6 +188,7 @@ function harness(roleWitnesses: ProveRoleWitnessPort) {
     },
     smallDomainK6: NO_SMALL_DOMAIN_K6,
     wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
+    armIdentityOf: NO_ARM_IDENTITY,
     originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
   }
   const settle = (path: string, guardAnchor: typeof STALE | null = null) => {

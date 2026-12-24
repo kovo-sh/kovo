@@ -32,6 +32,7 @@ import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RolePremisePeerPivot } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
+  NO_ARM_IDENTITY,
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
   preRoundFactLogTestSeq,
@@ -209,6 +210,7 @@ async function markupScenario(page: 'vulnerable' | 'stable_csrf_clean_twin') {
       memberAlive,
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
+      armIdentityOf: NO_ARM_IDENTITY,
       originQuiesce: (_window, mode) => {
         windows.push(mode)
         return { kind: 'single_worker_transcript', reason: 'test_no_fact_log' }

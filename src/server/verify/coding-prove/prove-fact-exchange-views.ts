@@ -4,8 +4,10 @@
  * the host canary ledger's `victimCanary` mints bound to the exchange that carried them. Shared by every settlement that
  * hands a round transcript to an untouched kernel oracle.
  */
+import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { MintedCanaryInput, RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import { liveFactArmIdentityOf } from '../replay/kis-arm-identity.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
@@ -25,15 +27,34 @@ export function factLogWireAuthCustody(
 }
 
 /**
+ * systemic-e448186a86: the ONE live kernel-view reading of a recorded exchange's sealed broker arm identity
+ * (`liveFactArmIdentityOf`). Every live exchange view (round fact exchanges, tenancy `roundKernelView`, RBAC
+ * `toKernel`) carries it, so a live arm reads exactly the identity its KIS capsule replays; a hop the fact log never
+ * recorded (or an unbound log) reads `fact_log_unbound`, never the pre-W1 legacy marker that binds on header planes.
+ */
+export const recordedArmIdentityOf = (
+  fact: { readonly armIdentity?: Readonly<HostArmIdentity> } | undefined,
+): Readonly<HostArmIdentity> => liveFactArmIdentityOf(fact ?? {})
+
+/** The run fact log's sealed arm identity of one recorded exchange ({@link recordedArmIdentityOf}). */
+export function factLogArmIdentity(core: ProveHostCore, exchangeId: string): Readonly<HostArmIdentity> {
+  return recordedArmIdentityOf(evidenceFactLog(core.evidence)?.getExchange(exchangeId))
+}
+
+/**
  * The round's recorded exchanges as kernel fact inputs (raw wire bytes from the fact log when bound). C104a W1: each
  * carries its host fact's broker wire-auth custody plane as `wireAuthCustody`, the one field the fact-graph builder
  * seals (`unprojected` names the host reason and seals unattested), so the kernel's `principal` / `persona` axes and
- * the `credential_custody` entitlement read broker custody instead of the scrubbed header plane.
+ * the `credential_custody` entitlement read broker custody instead of the scrubbed header plane; and its sealed broker
+ * arm identity ({@link recordedArmIdentityOf}), so the kernel's arm relations read the live arm as its replay does.
  */
 export function roundFactExchanges(
   core: ProveHostCore,
   state: RoundState,
-): (RawFactExchangeInput & { readonly wireAuthCustody: WireAuthCustodyPlane })[] {
+): (RawFactExchangeInput & {
+  readonly wireAuthCustody: WireAuthCustodyPlane
+  readonly armIdentity: Readonly<HostArmIdentity>
+})[] {
   const factLog = evidenceFactLog(core.evidence)
   const out = state.exchanges.map(ex => {
     const fact = factLog?.getExchange(ex.exchangeId)
@@ -54,6 +75,7 @@ export function roundFactExchanges(
       responseBody: fact?.rawResponseBody ?? ex.responseBody,
       ...roundHostOrder(state, ex.exchangeId),
       wireAuthCustody: wireAuthCustodyPlane(factLog, fact, core.onCounter),
+      armIdentity: recordedArmIdentityOf(fact),
     }
   })
   const plumbed = out.filter(f => f.wireAuthCustody.kind === 'projected').length
