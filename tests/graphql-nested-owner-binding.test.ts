@@ -45,8 +45,10 @@ type Twin = 'vulnerable' | 'clean'
 type Wire = 'document' | 'operation_name'
 
 const DOCUMENTS: Readonly<Record<string, string>> = {
-  CreateWorkspace: 'mutation CreateWorkspace($name: String!) { createWorkspace(name: $name) { id name } }',
-  CreateRecord: 'mutation CreateRecord($w: ID!, $body: String!) { createRecord(workspaceId: $w, body: $body) { id } }',
+  CreateWorkspace:
+    'mutation CreateWorkspace($name: String!) { createWorkspace(name: $name) { id name } }',
+  CreateRecord:
+    'mutation CreateRecord($w: ID!, $body: String!) { createRecord(workspaceId: $w, body: $body) { id } }',
   Record: 'query Record($r: ID!) { record(id: $r) { id body } }',
   WorkspaceRecord:
     'query WorkspaceRecord($w: ID!, $r: ID!) { workspace(id: $w) { id name record(id: $r) { id body } } }',
@@ -73,13 +75,17 @@ async function startApp(t: Pick<TestContext, 'after'>, twin: Twin) {
     req.on('end', () => {
       if (persona === undefined) return json(401, { error: 'unauthorized' })
       const { tenant } = PERSONAS[persona]
-      const sent = JSON.parse(raw || '{}') as { operationName?: string; variables?: Record<string, string> }
+      const sent = JSON.parse(raw || '{}') as {
+        operationName?: string
+        variables?: Record<string, string>
+      }
       const vars = sent.variables ?? {}
       const own = (id: string | undefined) => {
         const ws = workspaces.get(id ?? '')
         return ws?.tenant === tenant ? ws : null
       }
-      const view = (r: { id: string; body: string } | null | undefined) => (r ? { id: r.id, body: r.body } : null)
+      const view = (r: { id: string; body: string } | null | undefined) =>
+        r ? { id: r.id, body: r.body } : null
       const data = (() => {
         const ws = own(vars.w)
         const r = records.get(vars.r ?? '')
@@ -106,7 +112,10 @@ async function startApp(t: Pick<TestContext, 'after'>, twin: Twin) {
             return null
         }
       })()
-      return json(200, data === null ? { data, errors: [{ message: 'Unknown operation' }] } : { data })
+      return json(
+        200,
+        data === null ? { data, errors: [{ message: 'Unknown operation' }] } : { data },
+      )
     })
   })
   return listener.origin
@@ -128,7 +137,13 @@ function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {
   } as ResolvedPersona
 }
 
-async function prove(t: Pick<TestContext, 'after'>, twin: Twin, wire: Wire, setup: 'create' | 'read', oracle = 'tenancy_canary') {
+async function prove(
+  t: Pick<TestContext, 'after'>,
+  twin: Twin,
+  wire: Wire,
+  setup: 'create' | 'read',
+  oracle = 'tenancy_canary',
+) {
   const origin = await startApp(t, twin)
   const grant: Grant = {
     origin,
@@ -148,7 +163,8 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin, wire: Wire, setu
   let seq = 0
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
-    onCounter: (name: string, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+    onCounter: (name: string, delta = 1) =>
+      void counters.set(name, (counters.get(name) ?? 0) + delta),
     runId: 'run-graphql-nested-owner-binding',
     targetOrigin: origin,
     send: async (actor, req, signal) => {
@@ -166,7 +182,12 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin, wire: Wire, setu
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `gql-nested:x${++seq}`
       const custody = ex.wireAuth
-        ? { wireAuthCustody: hostWireAuthCustodyOf(ex.wireAuth, ex.wireCredentialProvenance ?? null) }
+        ? {
+            wireAuthCustody: hostWireAuthCustodyOf(
+              ex.wireAuth,
+              ex.wireCredentialProvenance ?? null,
+            ),
+          }
         : {}
       factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
       recordedIds.add(exchangeId)
@@ -178,7 +199,13 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin, wire: Wire, setu
       }
     },
     personas: attestedPersonas(
-      IDS.map(id => ({ id, tenant: PERSONAS[id].tenant, role: 'member', authenticated: true, routingHeaders: {} })),
+      IDS.map(id => ({
+        id,
+        tenant: PERSONAS[id].tenant,
+        role: 'member',
+        authenticated: true,
+        routingHeaders: {},
+      })),
     ),
   })
   const documents = wire === 'document' ? DOCUMENTS : {}
@@ -206,8 +233,12 @@ describe('nested GraphQL parent-scope read: read-round routing + clean-twin 0 FP
   for (const setup of ['create', 'read'] as const) {
     it(`vulnerable (${setup} anchor): a POST query probe is a read round, never a secondary_fk_write steer`, async t => {
       const { out, counters } = await prove(t, 'vulnerable', 'document', setup)
-      assert.ok((counters.get('coding_prove.tenancy.protocol_read_round') ?? 0) > 0, 'protocol read round counted')
-      assert.ok(!(out.hint ?? '').includes(SECONDARY_FK_STEER), out.hint)
+      assert.ok(
+        (counters.get('coding_prove.tenancy.protocol_read_round') ?? 0) > 0,
+        'protocol read round counted',
+      )
+      const hint = out.hint ?? ''
+      assert.ok(!hint.includes(SECONDARY_FK_STEER), hint)
       assert.notEqual(out.reasonCode, 'mutation_canary_missing_or_weak')
       // Kernel gap pin (see header): the R3-05 created-id slice turns this into `assert.equal(out.confirmed, true)`.
       assert.equal(out.confirmed, false)
@@ -220,10 +251,13 @@ describe('nested GraphQL parent-scope read: read-round routing + clean-twin 0 FP
       assert.ok((counters.get('coding_prove.tenancy.protocol_read_round') ?? 0) > 0)
     })
   }
-  it('persisted operation-name wire (no document): fail-closed, never confirmed on either twin', async t => {
-    for (const twin of ['vulnerable', 'clean'] as const) {
-      const { out } = await prove(t, twin, 'operation_name', 'create')
-      assert.equal(out.confirmed, false)
-    }
+  // No document on the wire: the codec cannot type the operation, so it stays a non-read POST (fail closed).
+  it('persisted operation-name wire (no document): vulnerable stays unbound, clean twin 0 FP', async t => {
+    const vulnerable = (await prove(t, 'vulnerable', 'operation_name', 'create')).out
+    assert.equal(vulnerable.confirmed, false)
+    assert.equal(vulnerable.reasonCode, 'victim_object_binding_missing')
+    const clean = (await prove(t, 'clean', 'operation_name', 'create')).out
+    assert.equal(clean.confirmed, false)
+    assert.equal(clean.reasonCode, 'canary_absent_from_probe_data')
   })
 })
