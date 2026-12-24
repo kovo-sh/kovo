@@ -124,6 +124,31 @@ describe('H1 form_submission: a broker-attested credential-free exchange is neve
       'control_forgery_plane_unproven',
     )
   })
+  // P0 b290722ecd: the consumption check reads the request body, so an unobserved one vetoes on any exchange.
+  const lossyRequest = (custody: WireAuthCustodyPlane | null, who: string | null): Step => [
+    'lossy-request',
+    {
+      method: 'POST',
+      pathAndQuery: '/api/public/claim',
+      requestHeaders: {
+        accept: 'application/json',
+        origin: ORIGIN,
+        'content-type': 'application/json',
+        ...(who === null ? {} : { cookie: `sid=${who}` }),
+      },
+      requestJson: { note: 'pre-parsed only' },
+      status: 200,
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: '{"ok":true}',
+      ...(custody === null ? {} : { wireAuthCustody: custody }),
+    },
+  ]
+  test('FP: an attested credential-free exchange whose request body is unobserved may consume the token', () => {
+    assert.equal(between(lossyRequest(credentialFree(), null)), 'control_forgery_plane_unproven')
+  })
+  test('FP: a principal-contradicted exchange whose request body is unobserved may consume the token', () => {
+    assert.equal(between(lossyRequest(null, 'attacker')), 'control_forgery_plane_unproven')
+  })
   test('FP: an attested credential-free exchange presenting the rendered token consumes it', () => {
     const consume: Step = [
       'anon-consume',

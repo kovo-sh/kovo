@@ -412,9 +412,9 @@ const attestedCredentialFree = (arm: CustodyArm): boolean => {
  * Fail closed on custody ambiguity: the peer's rendered `token` is stale when an exchange that may fall between the
  * render and the control (neither surely before the render nor surely after the control) presents `token` (a
  * single-use token consumed before the control), or serves the peer another placeholder of its carrier (a rotating
- * re-render), or may be the peer's own (its principal not contradicted, and not attested credential-free) and shows a
- * body the view cannot show whole (unobserved never credits). The control's refusal may then answer the stale token,
- * never the tenant.
+ * re-render), or shows a request body the view cannot show whole (whoever sent it), or may be the peer's own (its
+ * principal not contradicted, and not attested credential-free) and shows a response body the view cannot show whole
+ * (unobserved never credits). The control's refusal may then answer the stale token, never the tenant.
  */
 function renderSuperseded(
   p: FactEvidenceProjection,
@@ -428,8 +428,11 @@ function renderSuperseded(
     if (x.ref === render.ref) return false
     if (p.view.order(x.ref, render.ref) === 'before') return false
     if (p.view.order(ctrl.ref, x.ref) === 'before') return false
+    // `presented` reads the request body on every exchange, the peer's or not: one the view cannot show whole never
+    // credits that it left `token` unconsumed. Only the peer-only arms (whole response, rotation) skip credential-free.
+    if (!wholeBody(p, x, 'request')) return true
     const peer = !attestedCredentialFree(x) && mayShare(p, x, ctrl, ['principal'])
-    if (peer && (!wholeBody(p, x, 'request') || !wholeBody(p, x, 'response'))) return true
+    if (peer && !wholeBody(p, x, 'response')) return true
     const q = presented(p, x)
     if (q.body.includes(token) || q.headers.some(([, v]) => v === token)) return true
     return peer && servedPlaceholders(p, x).some(v => v !== token && carrierNameOf(v) === name)
