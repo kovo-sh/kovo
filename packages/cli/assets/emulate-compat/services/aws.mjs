@@ -47,7 +47,7 @@ export const vendor = {
     { id: 's3_multipart', fake: 'works' },
     { id: 's3_presigned_urls', fake: 'works' },
     { id: 's3_post_uploads', fake: 'works' },
-    { id: 's3_versioning', fake: 'lacks', gap: 'no object versions', signIn: false },
+    { id: 's3_versioning', fake: 'works' },
     { id: 's3_bucket_settings', fake: 'lacks', gap: 'bucket policy, CORS, lifecycle and tags answer NotImplemented', signIn: false },
     { id: 'other', fake: 'lacks', gap: 'not checked against the fake', signIn: false },
   ],
