@@ -88,12 +88,16 @@ describe('findPersistence: only a successful write on the credited read target e
     chain('/api/invites/create', true).map(s => (s.id === 'cleanup' ? cleanup : s))
 
   test('a failed (403) owner DELETE of the read target never excuses -> rejects', () => {
-    const r = persisted(withCleanup(step('cleanup', 'control', 'DELETE', ITEM, 403, { error: 'forbidden' })))
+    const r = persisted(
+      withCleanup(step('cleanup', 'control', 'DELETE', ITEM, 403, { error: 'forbidden' })),
+    )
     assert.equal(r.persisted, false, r.reason)
   })
 
   test('a successful DELETE of another invite never excuses -> rejects', () => {
-    const r = persisted(withCleanup(step('cleanup', 'control', 'DELETE', '/api/invites/inv_other77', 204)))
+    const r = persisted(
+      withCleanup(step('cleanup', 'control', 'DELETE', '/api/invites/inv_other77', 204)),
+    )
     assert.equal(r.persisted, false, r.reason)
   })
 

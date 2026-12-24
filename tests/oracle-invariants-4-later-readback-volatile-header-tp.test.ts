@@ -79,7 +79,10 @@ describe('findPersistence: a later held readback whose Date header carries the r
 describe('findPersistence: a whole response header value still carries a removed scalar', () => {
   test('clean twin: a later held read whose own header value is exactly the removed 25 rejects', () => {
     const later = st('later', 'control', 'GET', OWNER, '26', rec(99))
-    const r = authz([...chain, { ...later, responseHeaders: { ...later.responseHeaders, 'x-quantity': '25' } }])
+    const r = authz([
+      ...chain,
+      { ...later, responseHeaders: { ...later.responseHeaders, 'x-quantity': '25' } },
+    ])
     assert.equal(r.evidence?.persisted, false, r.reason)
   })
 })
