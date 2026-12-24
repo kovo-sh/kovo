@@ -456,6 +456,28 @@ export async function runTier2JudgedReplay(inputs: readonly string[]): Promise<R
   }
 }
 
+/** The CLI's text output (without `--json`) for one report. */
+export function renderReplayReport(report: ReplayGateReport): string {
+  const t = report.g4TruthRecall
+  const m = report.recallMiss
+  return [
+    ...report.corpora.map(
+      c =>
+        `${c.name}: ${c.rows} rows / ${c.runs} runs -> ${c.leads} leads (${c.briefsChecked} briefs P2-checked); ` +
+        `decoys ${c.decoyRows}: ${c.decoyLeadsOpened} opened as Tier 3 leads, ${c.decoyJudged} judged [${c.judge}]`,
+    ),
+    `g4 truth stub: ${t.judged}/${t.violations} violations judged (min ${MIN_G4_VIOLATION_RECALL}), ` +
+      `${t.decoyJudged}/${t.decoys} decoys judged`,
+    `g4 wire only (no DB sensor): ${t.wireOnly.judged}/${t.violations} violations judged, ` +
+      `${t.wireOnly.sourceOnly} left to the source review, ${t.wireOnly.decoyJudged}/${t.decoys} decoys judged`,
+    `recall-miss: ${m.tpPassed}/${m.total} vulnerable twins admitted, ${m.cleanTwinFps} clean-twin FP`,
+    ...report.failures.map(f => `FAIL ${f}`),
+    report.failures.length === 0
+      ? `PASS (${report.wallMs} ms)`
+      : `FAIL (${report.failures.length})`,
+  ].join('\n')
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   let values
   try {
@@ -478,33 +500,7 @@ async function main(argv: readonly string[]): Promise<number> {
     console.error(`[eval-tier2-judged-replay] ${err instanceof Error ? err.message : String(err)}`)
     return 2
   }
-  if (values.json) console.log(JSON.stringify(report, null, 2))
-  else {
-    for (const c of report.corpora)
-      console.log(
-        `${c.name}: ${c.rows} rows / ${c.runs} runs -> ${c.leads} leads (${c.briefsChecked} briefs P2-checked); ` +
-          `decoys ${c.decoyRows}: ${c.decoyLeadsOpened} opened as Tier 3 leads, ${c.decoyJudged} judged [${c.judge}]`,
-      )
-    const t = report.g4TruthRecall
-    console.log(
-      `g4 truth stub: ${t.judged}/${t.violations} violations judged (min ${MIN_G4_VIOLATION_RECALL}), ` +
-        `${t.decoyJudged}/${t.decoys} decoys judged`,
-    )
-    console.log(
-      `g4 wire only (no DB sensor): ${t.wireOnly.judged}/${t.violations} violations judged, ` +
-        `${t.wireOnly.sourceOnly} left to the source review, ${t.wireOnly.decoyJudged}/${t.decoys} decoys judged`,
-    )
-    const m = report.recallMiss
-    console.log(
-      `recall-miss: ${m.tpPassed}/${m.total} vulnerable twins admitted, ${m.cleanTwinFps} clean-twin FP`,
-    )
-    for (const f of report.failures) console.log(`FAIL ${f}`)
-    console.log(
-      report.failures.length === 0
-        ? `PASS (${report.wallMs} ms)`
-        : `FAIL (${report.failures.length})`,
-    )
-  }
+  console.log(values.json ? JSON.stringify(report, null, 2) : renderReplayReport(report))
   return report.failures.length === 0 ? 0 : 1
 }
 
