@@ -188,8 +188,7 @@ export const ROOT_RUNWAY_FRAMING =
 
 /** Root static head: what the footer's lead and slot counts are for (guidance; the host never forces a spawn). */
 const ROOT_LEAD_DISPATCH_LINE =
-  "When unassigned_leads > 0 and idle_worker_slots > 0, spawn mode: 'prover' workers on those leads (lead: the #seq) " +
-  'instead of solo-probing them in Root bash.'
+  "When unassigned_leads > 0 and idle_worker_slots > 0, spawn mode: 'prover' on those leads, not solo Root bash probes."
 
 /**
  * C54 M5 board visibility (children's static head): a `fact` is appended to every sibling worker's scoped board view
