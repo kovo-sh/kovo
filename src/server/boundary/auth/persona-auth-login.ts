@@ -235,6 +235,7 @@ export async function browserLoginStrategy(
   const typed: string[] = []
   const type = async (field: PlaywrightFormLocator, value: string): Promise<void> => {
     typed.push(value)
+    policy.signInWrites?.typing(value)
     await field.fill(value, { timeout: 5_000 })
   }
   // Click the one actionable submit control; with none (or several) press Enter in the field just filled.
@@ -603,6 +604,7 @@ export async function browserLoginStrategy(
     if (persist && contextHeaders.size > 0) peers.withdraw(contextHeaders)
     if (afterSignIn.kind === 'use_page') {
       deps.killSwitch.assertAllowed(tenantId ?? null)
+      policy.signInWrites?.beginOperatorStep()
       await afterSignIn.run(page)
     }
     const claims = session.headerType === 'bearer' ? decodeJwtPayload(session.value) : null

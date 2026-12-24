@@ -4,6 +4,7 @@
  * the run session seals again over the fork universe its proof rounds check out.
  */
 import { assertNever } from '../../shared/run-status.ts'
+import { wwwSiblingOrigin } from '../boundary/auth/auth-origin-admission.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
 import type { RunEgressSeal } from '../boundary/transport/live-egress-judge.ts'
@@ -37,8 +38,28 @@ function forkabilityOf(universe: ProveForkUniversePort): ForkabilityResolver {
 }
 
 /**
- * Seal `runId`'s live target. `approvedOrigins`: the run's primary origin, then every other approved one (repeats are
- * fine). `personas`: the run's own, of which a disposable pool account is not shared. A `grant` seal bound after the run
+ * Every origin a hop of the run may reach as its target: the approved ones, the origins its personas sign in to and send
+ * credentials to, and the `apex <-> www.` sibling of each, which a browser session follows as the same app
+ * (`auth-origin-policy.ts`).
+ */
+function targetReachOf(
+  approvedOrigins: readonly string[],
+  personas: ReadonlyMap<string, ResolvedPersona>,
+): string[] {
+  const allowlisted = [...personas.values()]
+    .flatMap(persona => persona.originAllowlist)
+    .flatMap(entry => (URL.canParse(entry) ? [new URL(entry)] : []))
+    .filter(url => url.protocol === 'https:' || url.protocol === 'http:')
+  const named = [...approvedOrigins.map(origin => new URL(origin)), ...allowlisted].map(
+    url => url.origin,
+  )
+  const siblings = named.flatMap(origin => wwwSiblingOrigin(origin) ?? [])
+  return [...new Set([...named, ...siblings])]
+}
+
+/**
+ * Seal `runId`'s live target ({@link targetReachOf}). `approvedOrigins`: the run's primary origin, then every other
+ * approved one (repeats are fine). `personas`: the run's own, of which a disposable pool account is not shared. A `grant` seal bound after the run
  * session's adds its origins and personas and leaves the session's fork universe in charge.
  */
 export function sealRunEgress(
@@ -59,7 +80,7 @@ export function sealRunEgress(
   )
   broker.bindRunEgressSeal(runId, {
     authority: target.authority,
-    approvedOrigins: [...new Set(target.approvedOrigins.map(origin => new URL(origin).origin))],
+    approvedOrigins: targetReachOf(target.approvedOrigins, target.personas),
     sharedPersonas: shared,
     forkability: signal => forkabilityOf(target.forkUniverse())(signal),
   })

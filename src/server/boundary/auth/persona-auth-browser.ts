@@ -40,6 +40,7 @@ import type { LabVendorRoutes } from '../../../domain.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import { SessionLivenessError } from './session-liveness.ts'
+import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 import { authWsRelayOf } from './auth-loopback-proxy.ts'
 import { isCredentialAddressAdmitted, isLabCredentialOrigin } from './auth-origin-policy.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
@@ -144,13 +145,15 @@ export interface FormLoginRouteGuard {
 /**
  * Form/OIDC login request router: records wire bearers through the auth wire observer and only continues
  * requests the `form_login` policy admits (exact-allowed, or a read-only in-scope non-document subresource)
- * whose DNS still matches the pins.
+ * whose DNS still matches the pins. A write to an exact origin must be the sign-in's own (`form-login-write-guard.ts`).
  */
 export async function installFormLoginRouteGuard(
   deps: Pick<PersonaAuthStrategyDeps, 'timeoutMs' | 'browserHostSafety'>,
   context: PlaywrightFormContext,
   guard: FormLoginRouteGuard,
 ): Promise<void> {
+  const writes = guard.policy.signInWrites
+  const refusedWrites = new Set<string>()
   await context.route('**/*', async route => {
     const reqUrl = route.request().url()
     guard.observer.observeRouted(route.request())
@@ -205,13 +208,20 @@ export async function installFormLoginRouteGuard(
       const origin = parsed.origin
       const method = (route.request().method?.() ?? 'GET').toUpperCase()
       const resourceType = route.request().resourceType?.() ?? 'document'
+      const exact = guard.policy.isExactAllowlisted(origin)
+      if (exact && writes?.admits(route.request()) !== true) {
+        // Said once per route: a refused long-polling fallback retries for as long as the page is open.
+        const refused = `${method} ${sanitizedOriginPath(reqUrl) ?? origin}`
+        if (!refusedWrites.has(refused))
+          console.info(JSON.stringify({ type: 'auth.sign_in_write.refused', request: refused }))
+        refusedWrites.add(refused)
+        await route.abort('blockedbyclient')
+        return
+      }
       // The policy admits exact origins (any method; plaintext only exactly) and read-only in-scope origins; a
       // routed in-scope (non-exact) request must additionally be a subresource, never a document navigation.
       const verdict = guard.policy.evaluateEgress({ origin, method, url: parsed })
-      if (
-        !verdict.allowed ||
-        (!guard.policy.isExactAllowlisted(origin) && resourceType === 'document')
-      ) {
+      if (!verdict.allowed || (!exact && resourceType === 'document')) {
         await route.abort('blockedbyclient')
         return
       }
@@ -227,6 +237,7 @@ export async function installFormLoginRouteGuard(
         await route.abort('blockedbyclient')
         return
       }
+      writes?.release(method, parsed)
       await route.continue()
       return
     } catch {

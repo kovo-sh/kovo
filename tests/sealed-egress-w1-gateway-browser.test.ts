@@ -965,7 +965,7 @@ describe('the seal of a multi-origin run', () => {
     return { app: app!, api: api!, other: other!, personas, grant, broker, http, attest }
   }
 
-  test('a write at a shared account is refused on every approved origin, and on no other', async t => {
+  test('a write at a shared account is refused on every approved origin and every origin its personas are allowlisted on', async t => {
     const { app, api, other, personas, broker, http, attest } = await openStack(t)
     const approvedOrigins = [app.origin, api.origin] as const
     sealRunEgress(broker, RUN, {
@@ -973,7 +973,8 @@ describe('the seal of a multi-origin run', () => {
       forkUniverse: FORKABLE,
     })
     await attest()
-    for (const { origin } of [api, app])
+    // Nobody approved `other`: the personas' allowlist alone lets scope send their credentials there.
+    for (const { origin } of [other, api, app])
       await assert.rejects(
         http('PATCH', origin, BOB, 'admin'),
         (err: unknown) =>
@@ -983,10 +984,8 @@ describe('the seal of a multi-origin run', () => {
       broker.openRoundEgressJudge(RUN, 'r1').firstRefusal()?.code,
       'live_principal_write',
     )
-    assert.deepEqual([app.writes, api.writes], [[], []])
+    assert.deepEqual([app.writes, api.writes, other.writes], [[], [], []])
     assert.equal((await http('GET', api.origin, BOB, 'admin')).status, 200)
-    assert.equal((await http('PATCH', other.origin, BOB, 'admin')).status, 200)
-    assert.deepEqual(other.writes, [`PATCH ${BOB}`])
   })
 
   test('a write admitted on one origin exempts its revert there, not the same path elsewhere', async t => {

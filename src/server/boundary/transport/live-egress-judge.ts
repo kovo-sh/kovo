@@ -3,8 +3,9 @@
  * behind the branded core port (`core/ports/egress-judge.ts`).
  *
  * A proof write that changes a shared persona on a live target outlives its round, while a forkable target could have
- * taken it on a disposable fork. The live target is every approved origin of the run, not its primary one alone; a hop to
- * any other origin is scope policy's to decide. So a hop of a sealed run ({@link LiveEgressJudges.bindRun}) that dials the
+ * taken it on a disposable fork. The live target is every origin its seal names, not its primary one alone, and every
+ * loopback service: scope admits a granted loopback origin as a target even when it has no role there, so one the seal does
+ * not name is judged like the sealed ones. A hop to any other origin is scope policy's to decide. So a hop of a sealed run ({@link LiveEgressJudges.bindRun}) that dials the
  * live target is refused before the wire when it is
  *   - a state-changing HTTP request whose path names a shared persona's wire-attested own principal id;
  *   - a WebSocket message nothing proves read-only (it need not name its subject: the socket's session is one);
@@ -51,7 +52,7 @@ export interface RunEgressSeal {
    * verify, retest) reads the process's, which may know less of the same target.
    */
   readonly authority: 'grant' | 'run_session'
-  /** Every approved origin of the run, canonical (`URL.origin`). */
+  /** Every origin scope may treat as the run's target (`run-egress-seal.ts`), canonical (`URL.origin`). */
   readonly approvedOrigins: readonly string[]
   /** The personas other rounds share; a round-provisioned disposable account is not one. */
   readonly sharedPersonas: ReadonlySet<string>
@@ -102,6 +103,19 @@ function reachesTarget(dial: Exclude<EgressDialTarget, { kind: 'fork' }>, target
   if (host === target.hostname) return true
   if (!isLoopbackLiteral(target.hostname)) return false
   return isLoopbackLiteral(host) || (dial.kind === 'pinned' && isLoopbackLiteral(dial.address))
+}
+
+/** The live origin the hop reaches (`null`: none of the target's): a sealed one, else any loopback service. */
+function liveOriginOf(
+  dial: Exclude<EgressDialTarget, { kind: 'fork' }>,
+  seal: RunEgressSeal,
+): string | null {
+  const sealed = seal.approvedOrigins.find(origin => reachesTarget(dial, new URL(origin)))
+  if (sealed !== undefined) return sealed
+  const loopback =
+    isLoopbackLiteral(new URL(dial.origin).hostname) ||
+    (dial.kind === 'pinned' && isLoopbackLiteral(dial.address))
+  return loopback ? dial.origin : null
 }
 
 /**
@@ -193,7 +207,7 @@ function mintJudge(
 ): MintedJudge {
   let first: EgressRefusal | null = null
   let closed = false
-  /** `approved origin + path` of what this round's admitted writes already changed on the live target. */
+  /** `live origin + path` of what this round's admitted writes already changed on the live target. */
   const liveWrites = new Set<string>()
   const refuse = (
     hop: EgressHop,
@@ -226,9 +240,8 @@ function mintJudge(
     if (refused !== null) return refused
     if (state.kind !== 'bound' || hop.dial.kind === 'fork') return ADMITTED(hop)
     const { seal } = state
-    const { dial } = hop
-    const reached = seal.approvedOrigins.find(origin => reachesTarget(dial, new URL(origin)))
-    if (reached === undefined) return ADMITTED(hop)
+    const reached = liveOriginOf(hop.dial, seal)
+    if (reached === null) return ADMITTED(hop)
     const written =
       hop.kind === 'http_request' && !isReplaySafeReadMethod(hop.method)
         ? `${reached}${hop.url.pathname}`

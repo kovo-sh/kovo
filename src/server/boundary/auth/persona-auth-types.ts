@@ -177,6 +177,9 @@ interface PlaywrightFormRoute {
     resourceType?(): string
     headers?(): Record<string, string>
     postDataBuffer?(): Buffer | null
+    isNavigationRequest?(): boolean
+    /** Playwright `request.frame()`: throws while the navigating page has no frame yet. */
+    frame?(): { parentFrame(): unknown }
   }
   abort(errorCode?: string): Promise<void>
   continue(): Promise<void>

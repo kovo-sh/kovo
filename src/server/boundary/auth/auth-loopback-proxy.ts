@@ -76,7 +76,8 @@ export function authWsRelayOf(cell: AuthPolicyCell): BrowserWsRelay {
 }
 
 /**
- * Every hop must still pass the live policy right before it leaves. A tunnel names only a host and port; its own sockets
+ * Every hop must still pass the live policy right before it leaves, and a scripted sign-in's plaintext write the route
+ * guard's pass for it (`form-login-write-guard.ts`). A tunnel names only a host and port; its own sockets
  * are the relay's to refuse ({@link authWsRelayOf}).
  */
 async function admitAuthForward(cell: AuthPolicyCell, hop: LoopbackForwardHop): Promise<void> {
@@ -87,6 +88,8 @@ async function admitAuthForward(cell: AuthPolicyCell, hop: LoopbackForwardHop): 
       const method = hop.kind === 'request' ? hop.method : 'GET'
       const verdict = cell.current.evaluateEgress({ origin: url.origin, method, url })
       if (!verdict.allowed) throw new Error(verdict.reason)
+      if (cell.current.signInWrites?.redeem(method, url) === false)
+        throw new Error(`Form-login proxy denied a ${method} that is not the sign-in's own.`)
       return
     }
     case 'tunnel': {
