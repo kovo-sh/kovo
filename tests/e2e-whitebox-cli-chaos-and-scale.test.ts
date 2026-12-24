@@ -4,8 +4,8 @@
  * Only external boundaries are stood in for: the model is a scripted loopback `/v1/responses` server, the container
  * engine a `docker` executable on `PATH` (`helpers/process-container-engine.ts`).
  *
- *   1. Phase 1 stops on `--timeout-sec` with a lead open: Phase 2 outlives the hard stop, and it and the whole close
- *      tail still persist (no write after the store closed).
+ *   1. Phase 1 stops on `--timeout-sec` with a lead open: Phase 2 outlives the hard stop, also when Phase 1 takes longer
+ *      than the drain window to unwind, and it and the whole close tail still persist (no write after the store closed).
  *   2. A pooled read-only shell and a promoted workspace's shell are each SIGKILLed under a running command: both
  *      commands succeed in a fresh container and the run finishes.
  *   3. An app past the sealed-capture row ceiling, with unrelated writes and an unrelated authority flip before the
@@ -451,35 +451,48 @@ function findingsOf(s: Scan) {
   }
 }
 
-// Three at once: the deadline case is all fixed waits, and the last twin starts once the shortest case is done.
+// Three at once: the deadline cases are nearly all fixed waits, so they share the host with the CPU-bound ones.
 describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
-  it('a deadline stop with an open lead: Phase 2 outlives the drain window and the close tail persists', async t => {
-    // Once the lead is recorded the Root only waits: nothing but the deadline ends Phase 1.
-    const root = rootOf([LEAD_ROUND], bashReply('wait', 'sleep 0.5'))
-    // The stopping run's default drain window is 5s; the review's wall is the whole timeout (15s or more). The review
-    // starts half a window after the stop and is answered 2.9s in: past the end of the one, and well inside the other.
-    const unwindMs = 2_400
-    const review: Brain = () => ({ ...VERDICT_OPEN, faults: { http: SLOW_REPLY } })
-    const stoppedAtDeadline = async (timeoutSec: number): Promise<Scan> => {
-      const lab = await startLab(t, 'vulnerable')
-      const out = join(lab.dir, 'out')
-      // Phase 1 cannot unwind before the CLI's hard stop, so the review always starts on an already stopped run.
-      lab.engine.holdSessionRemovals(runStopped(t, out).then(() => delay(unwindMs)))
-      return scan(t, { lab, out, root, review, timeoutSec })
-    }
-    // A host too loaded to record the lead inside the budget has not reached the case yet: it gets twice the budget.
-    // Such a run may even exit 0 (no worker container to hold Phase 1 open), so the exit code is read after the retry.
-    let timeoutSec = 15
-    let s = await stoppedAtDeadline(timeoutSec)
-    while (cutBeforeLead(s)) s = await stoppedAtDeadline((timeoutSec *= 2))
+  // The stopping run's default drain window is 5s. The review's wall is the whole timeout (15s or more).
+  for (const { name, unwindMs, reviewFaults } of [
+    {
+      // It starts half a window after the stop and is answered 2.9s in: past the end of the one, inside the other.
+      name: 'Phase 2 outlives the drain window',
+      unwindMs: 2_400,
+      reviewFaults: { http: SLOW_REPLY },
+    },
+    {
+      // Phase 1 itself outlasts the drain window: Phase 2 must still find it open, pin the repo and settle.
+      name: 'Phase 1 unwinds past the drain window and Phase 2 still pins the repo',
+      unwindMs: 6_000,
+      reviewFaults: {},
+    },
+  ])
+    it(`a deadline stop with an open lead: ${name}, and the close tail persists`, async t => {
+      // Once the lead is recorded the Root only waits: nothing but the deadline ends Phase 1.
+      const root = rootOf([LEAD_ROUND], bashReply('wait', 'sleep 0.5'))
+      const review: Brain = () => ({ ...VERDICT_OPEN, faults: reviewFaults })
+      const stoppedAtDeadline = async (timeoutSec: number): Promise<Scan> => {
+        const lab = await startLab(t, 'vulnerable')
+        const out = join(lab.dir, 'out')
+        // Phase 1 cannot unwind before the CLI's hard stop, so the review always starts on an already stopped run.
+        lab.engine.holdSessionRemovals(runStopped(t, out).then(() => delay(unwindMs)))
+        return scan(t, { lab, out, root, review, timeoutSec })
+      }
+      // A host too loaded to record the lead inside the budget has not reached the case yet: it gets twice the budget.
+      // Such a run may even exit 0 (no worker container to hold Phase 1 open), so the exit code is read after the retry.
+      let timeoutSec = 15
+      let s = await stoppedAtDeadline(timeoutSec)
+      while (cutBeforeLead(s)) s = await stoppedAtDeadline((timeoutSec *= 2))
 
-    assert.equal(s.exitCode, 1, s.report)
-    assert.equal(s.detailOf('v9.option7.completed')['stopReason'], 'deadline', s.report)
-    assert.equal(s.detailOf(TIER2_JUDGED_EVENT.started)['leads'], 1, s.report)
-    assert.equal(s.detailOf(TIER2_JUDGED_EVENT.settled)['argued'], 1, s.report)
-    assert.ok(!s.kinds.has('seam.close.review_cut_short'), s.report)
-    assertClosedCleanly(s, 'stopped')
-  })
+      assert.equal(s.exitCode, 1, s.report)
+      assert.equal(s.detailOf('v9.option7.completed')['stopReason'], 'deadline', s.report)
+      assert.equal(s.detailOf(TIER2_JUDGED_EVENT.started)['leads'], 1, s.report)
+      assert.equal(s.detailOf(TIER2_JUDGED_EVENT.settled)['argued'], 1, s.report)
+      assert.ok(!s.kinds.has('seam.close.review_cut_short'), s.report)
+      assert.doesNotMatch(JSON.stringify(s.store.eventsAfter(s.runId, 0)), /repo_unpinned/)
+      assertClosedCleanly(s, 'stopped')
+    })
 
   it('a SIGKILLed pooled shell and a SIGKILLed workspace shell are each replaced under their command', async t => {
     const lab = await startLab(t, 'vulnerable')

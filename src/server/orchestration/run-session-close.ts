@@ -35,7 +35,7 @@ import {
   type Tier2JudgedSession,
 } from './run-session-judged.ts'
 import { openReviewWall, reviewEvent, type ReviewWall } from './pinned-repo-reviewer.ts'
-import { RunAbortError } from '../run-context.ts'
+import { KillSwitchTrippedError, RunAbortError } from '../run-context.ts'
 import { TIER2_JUDGED_DRAIN_HOLD_MS } from '../run-safety-budgets.ts'
 import type { Run } from '../store.ts'
 
@@ -270,8 +270,9 @@ export function postLoopReviewMandateOf(
 /**
  * The `deadline_stop` review's own signal. A run being disposed (`RunAbortError`, before or during the review) lets it
  * go on under its own wall while the drain waits for it (`TIER2_JUDGED_DRAIN_HOLD_MS`); a drain bounded by its caller
- * aborts it at that bound, so the close teardown lands while the drain still waits. Any other abort during the review (kill switch, superseded session) ends it at once; one that came before it is the
- * Phase-1 stop the mandate already accounts for.
+ * aborts it at that bound, so the close teardown lands while the drain still waits. Any other abort during the review
+ * (kill switch, superseded session) ends it at once. Of the aborts that came before it, a kill switch refuses it at
+ * once; any other is the Phase-1 stop the mandate already accounts for.
  */
 function openDeadlineReviewSignal(runSignal: AbortSignal): {
   readonly signal: AbortSignal
@@ -290,14 +291,44 @@ function openDeadlineReviewSignal(runSignal: AbortSignal): {
     if (reason instanceof RunAbortError) holdDrainWindow(reason)
     else review.abort(reason)
   }
+  const reason: unknown = runSignal.reason
   if (!runSignal.aborted) runSignal.addEventListener('abort', onRunAbort, { once: true })
-  else if (runSignal.reason instanceof RunAbortError) holdDrainWindow(runSignal.reason)
+  else if (reason instanceof RunAbortError) holdDrainWindow(reason)
+  else if (reason instanceof KillSwitchTrippedError) review.abort(reason)
   return {
     signal: review.signal,
     release: () => {
       runSignal.removeEventListener('abort', onRunAbort)
       releaseHold()
     },
+  }
+}
+
+/**
+ * Keep a disposed run's drain window open while its Phase 1 unwinds past the run's own deadline. The drain expires a
+ * window nobody holds at its timeout, and the review only takes its own hold once the close starts: a slower unwind
+ * would find the window expired and the run's resources gone. The hold carries the review's registered budget; a kill
+ * switch or a caller-bounded drain still expires the window, and the review is then refused. An operator cancel before
+ * the deadline and an abort that is no run disposal (superseded session) hold nothing. Returns the release, called by
+ * `closeRunSession` as soon as the review holds the window itself or has no mandate.
+ */
+export function holdDrainForDeadlineUnwind(
+  graph: Pick<RunSession['graph'], 'signal' | 'runtime'>,
+  deadlineMs: number,
+): () => void {
+  const { signal, runtime } = graph
+  let releaseHold = (): void => undefined
+  const onRunAbort = (): void => {
+    const reason: unknown = signal.reason
+    if (!(reason instanceof RunAbortError) || runtime.wallNow() < deadlineMs) return
+    // Nothing to cut here on expiry: Phase 1 is already aborted, and a later review reads the expired window itself.
+    releaseHold = reason.drainWindow.hold(() => undefined, TIER2_JUDGED_DRAIN_HOLD_MS)
+  }
+  if (signal.aborted) onRunAbort()
+  else signal.addEventListener('abort', onRunAbort, { once: true })
+  return () => {
+    signal.removeEventListener('abort', onRunAbort)
+    releaseHold()
   }
 }
 
@@ -384,6 +415,7 @@ export function closeRunSession(
     guard('read_run_ownership', () =>
       postLoopReviewMandateOf(session, input.runStatus, storage.run(run.id)),
     ) ?? null
+  session.releaseUnwindHold() // the mandate holds the drain window itself from here on
   const review =
     mandate === null
       ? null
