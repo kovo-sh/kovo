@@ -22,12 +22,17 @@ import {
 } from '../../core/http/credential-headers.ts'
 import { isOpaqueCustodyValue } from '../../kernel/support/custody-token.ts'
 import { isValidBaselineObjectId } from '../../kernel/support/value-provenance.ts'
+import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { assertNever } from '../../run-status.ts'
 import { isNamedTenant, norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import { personaPairTenancyOf } from './prove-grant-seed-binding.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
-import { personaInfoOf, type CodingProvePersonaInfo, type ProveHostCore } from './prove-host-core.ts'
+import {
+  personaInfoOf,
+  type CodingProvePersonaInfo,
+  type ProveHostCore,
+} from './prove-host-core.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import {
   ownerPlantedMarkers,
@@ -75,7 +80,7 @@ export interface PlantedRow {
   readonly method: string
   readonly url: string
   /** The credential-free framing the planted bytes were observed under ({@link replayFramingOf}). */
-  readonly headers: Readonly<Record<string, string>>
+  readonly headers: RawCallerHeaders
   /** `<METHOD> <origin><normalized path template>` of the owner readback. */
   readonly endpoint: string
   /** The run-wide dedup key: the owner's tenant + `endpoint` (one tenant's sweep never covers another's rows). */
@@ -89,7 +94,8 @@ export interface PlantedRow {
  * minted identifier or token. A flag, version or date (`1`, `v2`, `2024-10-01`) is framing.
  */
 const mayCarryCapability = (value: string): boolean =>
-  isOpaqueDerivedTokenValue(value) && (isOpaqueCustodyValue(value) || isValidBaselineObjectId(value))
+  isOpaqueDerivedTokenValue(value) &&
+  (isOpaqueCustodyValue(value) || isValidBaselineObjectId(value))
 
 /**
  * The request framing every hop of a row re-sends (`Accept`, a partial-render or API-version header, ...): a target that
@@ -103,7 +109,7 @@ const mayCarryCapability = (value: string): boolean =>
 function replayFramingOf(
   core: ProveHostCore,
   e: PlantedReadbackExchange,
-): Readonly<Record<string, string>> {
+): RawCallerHeaders {
   const { routingHeaders } = personaInfoOf(core, e.actorPersona)
   const routing = new Set(Object.keys(routingHeaders).map(k => k.toLowerCase()))
   const kept = Object.entries(probeAnonReplayHeaders(core, e).headers).filter(([name, value]) => {
@@ -111,7 +117,7 @@ function replayFramingOf(
     if (isRedactionCandidateHeader(lower) || routing.has(lower)) return false
     return isRfcShapingHeader(lower) || !mayCarryCapability(value)
   })
-  return Object.fromEntries(kept)
+  return asRawCallerHeaders(Object.fromEntries(kept))
 }
 
 /** Worst case of one row in one proof round: owner admission + every probe + one anonymous control. */
@@ -391,7 +397,7 @@ export interface MatrixCandidateRow {
   readonly owner: string
   readonly url: string
   /** The credential-free framing the planted bytes were observed under. */
-  readonly headers: Readonly<Record<string, string>>
+  readonly headers: RawCallerHeaders
   readonly endpoint: string
   /** The run-wide dedup key (owner tenant + `endpoint`) the run ledger records once the row is swept. */
   readonly sweepKey: string

@@ -16,6 +16,7 @@
  *    fact-log scope) `marker_sent_by_non_owner`.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import type { RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import {
@@ -86,7 +87,7 @@ export interface PlantedMatrixRowSpec {
   readonly method: string
   readonly url: string
   /** The credential-free request framing every persona's hop re-sends (`auto-matrix-rows.ts` `replayFramingOf`). */
-  readonly headers: Readonly<Record<string, string>>
+  readonly headers: RawCallerHeaders
   readonly probes: readonly string[]
 }
 

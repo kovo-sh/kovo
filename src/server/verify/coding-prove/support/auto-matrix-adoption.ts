@@ -176,7 +176,9 @@ function unanchoredSweepVerdict(
   }
   const { wire, summary } = sweep.reading
   if (wire !== 'no_wire_leak')
-    return sweep.rejected.length > 0 ? settled : unsettledSweepOf(core, settled, `${wire}: ${summary}`)
+    return sweep.rejected.length > 0
+      ? settled
+      : unsettledSweepOf(core, settled, `${wire}: ${summary}`)
   core.onCounter?.('coding_prove.auto_matrix.no_wire_leak')
   return rejectedSettlement(
     settled.pathTemplate,
