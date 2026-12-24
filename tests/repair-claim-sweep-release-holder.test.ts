@@ -212,7 +212,7 @@ test('a hand-off that throws after its child took the claim never restores the e
       // The live child takes the claim (real flock) and records itself before the hand-off fails.
       const deadline = Date.now() + 4000
       while (!existsSync(pidFile) || !readFileSync(pidFile, 'utf8')) {
-        if (Date.now() > deadline) throw new Error("child never recorded itself")
+        if (Date.now() > deadline) throw new Error('child never recorded itself')
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
       }
       childPid = Number(readFileSync(pidFile, 'utf8'))
