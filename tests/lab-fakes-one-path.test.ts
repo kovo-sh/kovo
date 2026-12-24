@@ -6,7 +6,6 @@
  * - benchmark seeding starts the same container definition, hardened and owned, and nothing else starts one.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   existsSync,
@@ -29,9 +28,11 @@ import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { getSharedLabRunner } from '../src/server/lab-runner.ts'
 import { borrowRunLabExt } from '../src/server/orchestration/run-lab-ext.ts'
 import { LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS } from '../src/server/run-safety-budgets.ts'
+import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { LAB_EXT_STATE_FILE, leaseLabExtServices } from '../src/server/runtime/lab/lab-ext-lease.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { Store } from '../src/server/store.ts'
+import { fromTest, listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 import { KOVO_DATA_VOLUME, KOVO_IMAGE, withEgressFakes } from './helpers/lab-egress-engine.ts'
 import {
   dataVolumeEngine,
@@ -166,7 +167,8 @@ describe('a scan reads the records of the lab it scans', () => {
     const smtp = lab.ports[2]!
     await sendMail(smtp, 'seeded')
     const lease = join(ROOT, 'src/server/runtime/lab/lab-ext-lease.ts')
-    const scan = spawn(
+    const { child: scan } = spawnDisposable(
+      t,
       process.execPath,
       [
         '--input-type=module',
@@ -182,8 +184,7 @@ describe('a scan reads the records of the lab it scans', () => {
       ],
       { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] },
     )
-    t.after(() => scan.kill('SIGKILL'))
-    const said = await new Promise<string>(r => scan.stdout.once('data', d => r(String(d))))
+    const said = await new Promise<string>(r => scan.stdout!.once('data', d => r(String(d))))
     assert.equal(said, 'leased\n')
     await sendMail(smtp, 'held by the scan')
     // Saved right after the mail was taken: a kill loses at most the save in flight.
@@ -265,15 +266,19 @@ describe('a scan reads the records of the lab it scans', () => {
 test('the container program serves mail and sign-in, and a restart keeps the records', async t => {
   const { dataDir, dir, remove } = await labExtFolder()
   const start = async () => {
-    const child = spawn(process.execPath, ['scripts/lab-ext.ts', dir, '127.0.0.1'], {
-      cwd: ROOT,
-      env: { PATH: process.env['PATH'], KOVO_LAB_EXT: '{"signIn":null}' },
-      stdio: ['ignore', 'pipe', 'inherit'],
-    })
-    t.after(() => child.kill('SIGKILL'))
+    const { child } = spawnDisposable(
+      t,
+      process.execPath,
+      ['scripts/lab-ext.ts', dir, '127.0.0.1'],
+      {
+        cwd: ROOT,
+        env: { PATH: process.env['PATH'], KOVO_LAB_EXT: '{"signIn":null}' },
+        stdio: ['ignore', 'pipe', 'inherit'],
+      },
+    )
     const exited = new Promise<number | null>(r => child.once('exit', r))
     const line = await Promise.race([
-      new Promise<string>(r => child.stdout.once('data', d => r(String(d)))),
+      new Promise<string>(r => child.stdout!.once('data', d => r(String(d)))),
       exited.then(code => assert.fail(`the program exited ${code}`)),
     ])
     const { ports, tlsPort } = JSON.parse(line)
@@ -579,22 +584,20 @@ describe('benchmark seeding starts the same container', () => {
     const program = args.slice(args.lastIndexOf('--') + 3)
     const [setting = ''] = flags(args, '--env')
     const config = JSON.parse(setting.slice(setting.indexOf('=') + 1))
-    const holder = net.createServer(s => s.end('from the seeding process'))
-    await new Promise<void>(r => holder.listen(join(dir, 'oidc.sock'), r))
-    const free = async () => {
-      const probe = net.createServer()
-      await new Promise<void>(r => probe.listen(0, '127.0.0.1', r))
-      const { port } = probe.address() as net.AddressInfo
-      await new Promise(r => probe.close(r))
-      return port
-    }
-    const port = await free()
+    const holder = await listenDisposableStream(
+      fromTest(t),
+      s => s.end('from the seeding process'),
+      { socketPath: join(dir, 'oidc.sock') },
+    )
+    // A free port: the front takes its ports from its settings and reports none.
+    const probe = await listenDisposable(t, (_req, res) => void res.end())
+    await probe.close()
+    const { port } = probe
     const pipes = [{ socket: 'oidc.sock', port }]
-    const child = spawn(process.execPath, program, {
+    const { child } = spawnDisposable(t, process.execPath, program, {
       env: { KOVO_LAB_EXT_FRONT: JSON.stringify({ ...config, dir, pipes, bind: '127.0.0.1' }) },
       stdio: ['ignore', 'ignore', 'inherit'],
     })
-    t.after(() => child.kill('SIGKILL'))
     const ask = () =>
       new Promise<string>((done, fail) => {
         let text = ''
@@ -609,7 +612,7 @@ describe('benchmark seeding starts the same container', () => {
       answer = await ask().catch(() => new Promise<string>(r => setTimeout(r, 25, '')))
     }
     assert.equal(answer, 'from the seeding process')
-    await new Promise(r => holder.close(r))
+    await holder.close()
     assert.equal(await ask(), '')
   })
 })

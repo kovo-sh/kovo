@@ -35,7 +35,9 @@ async function labExtDir(dataDir: string, projectId: string): Promise<string | n
   try {
     const dir = await realpath(join(root, 'by-project', projectId))
     if (dirname(dir) !== (await realpath(root)))
-      throw new Error(`lab external services: the folder of project ${projectId} is outside ${root}`)
+      throw new Error(
+        `lab external services: the folder of project ${projectId} is outside ${root}`,
+      )
     return dir
   } catch (err) {
     if (errnoOf(err) === 'ENOENT') return null
@@ -81,12 +83,12 @@ function askForLease(
   })
 }
 
-/** End the lease and wait until the service serves again, at most `timeoutMs`. */
+/** Hand the records back and wait until the service serves them again and ends the lease, at most `timeoutMs`. */
 async function handBack(socket: Socket, timeoutMs: number): Promise<void> {
   if (socket.closed) return
   const waited = new AbortController()
   const closed = new Promise<void>(resolve => socket.once('close', () => resolve()))
-  socket.end()
+  socket.write('returned\n')
   try {
     await Promise.race([
       closed,
@@ -147,7 +149,8 @@ export async function leaseLabExtServices(input: {
       held.disown()
       input.onFailure(new Error('the lab ended the lease of its mail and sign-in records'))
     }
-    if (socket.closed) throw new Error('lab external services: the lab stopped while lending its records')
+    if (socket.closed)
+      throw new Error('lab external services: the lab stopped while lending its records')
     socket.once('close', lost)
     const endpoints = await held.start()
     held.persistOnChange(input.onFailure)

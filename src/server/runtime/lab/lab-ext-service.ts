@@ -9,21 +9,22 @@
  *
  * Lending: a scan's proofs read the records synchronously and need them stamped by the scan's own clock, so one process
  * holds them at a time. A scan connects to `lease.sock`; the service saves and closes its host and answers `granted`; the
- * scan loads the same file and serves the same sockets. When the scan ends its side, or dies, the service loads the file,
+ * scan loads the same file and serves the same sockets. When the scan sends a line back, or dies, the service loads the file,
  * serves again and only then ends the connection, so the next scan never finds the records in transit. A second scan is
  * answered `busy`. The front keeps every name and port open throughout, and holds a new connection while the sockets
  * change hands.
  */
 import { existsSync } from 'node:fs'
 import { chmod, rm } from 'node:fs/promises'
-import { createServer } from 'node:net'
 import type { Socket } from 'node:net'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { startLabExtFront } from '../../../../packages/cli/assets/lab-ext/front.mjs'
 import type { FrontConfig } from '../../../../packages/cli/assets/lab-ext/front.mjs'
 import { LAB_OIDC_ISSUER } from '../../../domain/lab-vendor-routes.ts'
+import { RunScope } from '../../core/fx/run-scope.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
+import { listenDisposableStream } from '../disposable-handles.ts'
 import { LAB_EXT_LEASE_SOCKET, LAB_EXT_STATE_FILE } from './lab-ext-lease.ts'
 import type { LabExtLeaseAnswer } from './lab-ext-lease.ts'
 import { LabExternalServicesHost } from './lab-external-host.ts'
@@ -92,16 +93,16 @@ export async function startLabExtService(input: LabExtServiceInput): Promise<Lab
   const then = (next: () => Promise<void>): void => void (step = step.then(next).catch(onFailure))
   const answer = (socket: Socket, kind: LabExtLeaseAnswer['kind']): void =>
     void socket.write(`${JSON.stringify({ kind })}\n`)
-  const lease = createServer({ allowHalfOpen: true }, socket => {
+  const scope = new RunScope()
+  const onLease = (socket: Socket): void => {
     // A holder that dies resets the connection; `close` follows and takes the records back.
     socket.on('error', () => undefined)
     if (holder !== null) {
       answer(socket, 'busy')
-      socket.end()
+      socket.resume().end()
       return
     }
     holder = socket
-    socket.resume()
     then(async () => {
       await host?.close()
       host = null
@@ -117,18 +118,13 @@ export async function startLabExtService(input: LabExtServiceInput): Promise<Lab
         socket.end()
       })
     }
-    socket.once('end', takeBack)
+    // The holder says nothing until it hands back, so its first word is that.
+    socket.once('data', takeBack)
     socket.once('close', takeBack)
-  })
+  }
   const leasePath = join(dir, LAB_EXT_LEASE_SOCKET)
   await rm(leasePath, { force: true })
-  await new Promise<void>((resolve, reject) => {
-    lease.once('error', reject)
-    lease.listen(leasePath, () => {
-      lease.off('error', reject)
-      resolve()
-    })
-  })
+  await listenDisposableStream(scope, onLease, { socketPath: leasePath })
   await chmod(leasePath, 0o600)
 
   const front = await startLabExtFront({
@@ -144,8 +140,7 @@ export async function startLabExtService(input: LabExtServiceInput): Promise<Lab
     close: async () => {
       closing = true
       await front.close()
-      holder?.destroy()
-      await new Promise<void>(resolve => lease.close(() => resolve()))
+      await scope.dispose()
       await step
       await host?.close()
     },

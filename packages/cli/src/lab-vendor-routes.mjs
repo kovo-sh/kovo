@@ -34,10 +34,11 @@ export function vendorRoutesRequest(projectId, transparent, gateAddress, issuers
   if (faked.length + issuers.length === 0) return { requestId: randomUUID(), projectId, routes: { kind: 'none' } }
   const byHost = new Map([...faked, ...issuers].map(r => [r.host, { host: r.host, vendor: r.vendor, label: r.label }]))
   const hosts = [...byHost.values()].sort((a, b) => a.host.localeCompare(b.host))
+  const caPem = transparent.kind === 'on' ? transparent.caPem : null
   return {
     requestId: randomUUID(),
     projectId,
-    routes: { kind: 'gate', proxy: { host: gateAddress, port: GATE_PORT }, caPem: transparent.kind === 'on' ? transparent.caPem : null, hosts },
+    routes: { kind: 'gate', proxy: { host: gateAddress, port: GATE_PORT }, caPem, hosts },
   }
 }
 

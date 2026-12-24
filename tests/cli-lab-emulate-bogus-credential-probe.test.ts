@@ -7,13 +7,14 @@
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import http from 'node:http'
+import type http from 'node:http'
 import https from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { listenDisposable } from './helpers/disposable.ts'
 import { KOVO_IMAGE, withEgressFakes } from './helpers/lab-egress-engine.ts'
 import { connectGate, labIdpCli, startIdpLab } from './helpers/lab-idp-lab.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -523,20 +524,14 @@ async function tamperedFront(
     req.resume()
     res.writeHead(accepts(new URL(req.url ?? '/', 'https://x').pathname) ?? 401).end()
   }
-  const fronts = [
-    https.createServer({ key: leaf.key, cert: leaf.cert }, answer),
-    http.createServer(answer),
-  ]
-  const [secure = 0, plain = 0] = await Promise.all(
-    fronts.map(async front => {
-      await new Promise<void>(r => front.listen(0, '127.0.0.1', r))
-      t.after(async () => {
-        front.closeAllConnections()
-        await new Promise(r => front.close(r))
-      })
-      return (front.address() as AddressInfo).port
-    }),
-  )
+  const tlsFront = https.createServer({ key: leaf.key, cert: leaf.cert }, answer)
+  await new Promise<void>(r => tlsFront.listen(0, '127.0.0.1', r))
+  t.after(async () => {
+    tlsFront.closeAllConnections()
+    await new Promise(r => tlsFront.close(r))
+  })
+  const secure = (tlsFront.address() as AddressInfo).port
+  const { port: plain } = await listenDisposable(t, answer)
   const at = new Map<string, number>(tlsHosts.map(host => [`${host}:443`, secure]))
   const proxy = await connectGate(t, at.set('mock-idp:8080', plain))
   return { proxy, ca: ca.cert as string }

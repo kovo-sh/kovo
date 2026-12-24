@@ -20,7 +20,7 @@
 import { createHash } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createServer as createHttpServer } from 'node:http'
-import type { RequestListener, Server } from 'node:http'
+import type { RequestListener } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { createSecureContext } from 'node:tls'
@@ -132,26 +132,22 @@ async function openGateRelay(
     (scheme: 'http' | 'https'): RequestListener =>
     (req, res) =>
       void relayRequest(routes, options, closing.signal, scheme, req, res)
-  const makeServer = {
-    http: () => createHttpServer(relayed('http')),
-    https: () =>
-      createHttpsServer(
-        {
-          // No default certificate: a handshake naming no declared vendor host never completes.
-          SNICallback: (servername, cb) => {
-            const host = bareHost(servername)
-            if (declared.has(host)) cb(null, contextFor(host))
-            else cb(new Error(`lab_vendor_relay_unknown_host: ${host}`), undefined)
-          },
-        },
-        relayed('https'),
-      ),
-  }
-  const servers: Server[] = []
+  const plain = createHttpServer(relayed('http'))
+  const secure = createHttpsServer(
+    {
+      // No default certificate: a handshake naming no declared vendor host never completes.
+      SNICallback: (servername, cb) => {
+        const host = bareHost(servername)
+        if (declared.has(host)) cb(null, contextFor(host))
+        else cb(new Error(`lab_vendor_relay_unknown_host: ${host}`), undefined)
+      },
+    },
+    relayed('https'),
+  )
+  const servers = { http: plain, https: secure }
   const upstreams = new Map<string, VirtualUpstream>()
   for (const [scheme, names] of byScheme) {
-    const server = makeServer[scheme]()
-    servers.push(server)
+    const server = servers[scheme]
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject)
       server.listen(0, '127.0.0.1', () => {
@@ -173,11 +169,11 @@ async function openGateRelay(
     close: () =>
       (closed ??= (async () => {
         closing.abort(new Error('lab vendor relay closed'))
+        plain.closeAllConnections()
+        secure.closeAllConnections()
+        // A server that never listened reports so to its callback at once.
         await Promise.all(
-          servers.map(server => {
-            server.closeAllConnections()
-            return new Promise<void>(resolve => server.close(() => resolve()))
-          }),
+          [plain, secure].map(s => new Promise<void>(resolve => s.close(() => resolve()))),
         )
       })()),
   }
