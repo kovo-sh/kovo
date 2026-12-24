@@ -36,6 +36,7 @@ import {
   type HostPersonaSessions,
   type PersonaSendPlane,
 } from './prove-host-persona-sessions.ts'
+import { newRoundNamespace } from './prove-round-session-plan.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { WarmExploreForks } from './prove-explore-fork-warm.ts'
 import { openDisposableRunPool, type DisposableRunPool } from './prove-disposable-pool.ts'
@@ -232,6 +233,8 @@ export interface RoundQuietWindow {
 /** The run-scoped host configuration shared by every round (immutable after construction). */
 export interface ProveHostCore {
   readonly runId: string
+  /** Scopes this host's round session keys: hosts sharing one broker and run never share a round. */
+  readonly roundNamespace: string
   readonly runtime: HostRuntime
   readonly targetOrigin: string
   readonly allowedOrigins: ReadonlySet<string>
@@ -310,6 +313,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
   const generationOrdinals = new Map<string, number>()
   return {
     runId: opts.runId,
+    roundNamespace: newRoundNamespace(),
     runtime: opts.runtime,
     targetOrigin,
     allowedOrigins: allowedSet,

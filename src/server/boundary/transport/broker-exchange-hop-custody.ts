@@ -253,8 +253,11 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     this.authCustody.liveEgress.bindRun(normalizeRunKey(runId), seal)
   }
 
-  /** The judge of round `roundId` (a request's `egress.roundId`): its latched refusal outlives the round's release. */
-  openRoundEgressJudge(runId: string, roundId: string): EgressForwardJudge {
+  /**
+   * The judge of round `roundId` (a request's `egress.roundId`), to read its latched refusal from: it outlives the
+   * round's release. `null` when the broker never saw the round.
+   */
+  openRoundEgressJudge(runId: string, roundId: string): EgressForwardJudge | null {
     return this.authCustody.liveEgress.latchOf(normalizeRunKey(runId), roundId)
   }
 

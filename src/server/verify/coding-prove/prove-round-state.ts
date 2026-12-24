@@ -510,7 +510,7 @@ export function blankMintedSecrets(
 
 /**
  * A host-minted round exchange id. One prove host and one run fact log serve every proof call of a run, and every
- * round restarts its `seq` at 0, so the id is scoped by the round's run-unique session (`r1:7`, `explore:3`), never by
+ * round restarts its `seq` at 0, so the id is scoped by the round's run-unique session (`r1:7@<host>`, `explore:3@<host>`), never by
  * the round number alone: two proof calls at the same round never mint the same fact-log id.
  */
 export function hostMintedExchangeId(runId: string, state: RoundState, local: string): string {

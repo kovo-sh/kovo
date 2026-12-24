@@ -118,7 +118,7 @@ describe('a write at a shared account on a target origin nobody approved by name
           err instanceof BrokerDenied && err.reasonCode === 'fork_scope_unsupported',
       )
     assert.equal(
-      broker.openRoundEgressJudge(RUN, 'r1').firstRefusal()?.code,
+      broker.openRoundEgressJudge(RUN, 'r1')?.firstRefusal()?.code,
       'live_principal_write',
     )
     assert.equal((await http('GET', api.origin, BOB)).status, 200)
@@ -139,7 +139,8 @@ describe('a write at a shared account on a target origin nobody approved by name
         url,
         dial,
       } as const
-      const judge = broker.openRoundEgressJudge(RUN, 'r2')
+      const judge = broker.openRoundEgressJudge(RUN, 'r1')
+      assert.ok(judge)
       return (await judge.judge(hop, AbortSignal.timeout(5_000))).kind
     }
     for (const host of ['app.test', 'www.app.test', 'www.shop.test', 'shop.test'])

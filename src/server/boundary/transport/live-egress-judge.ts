@@ -19,9 +19,9 @@
  * and a reading that settled nothing (or a resolver that threw) refuses too. No refusal reason is ever parsed.
  *
  * Refusals and the revert exemption belong to one `(runId, roundId)`: the ledger learns ids as the run reads them, so a
- * round whose own live write to a path was admitted before that keeps the path (its revert must reach the universe the
- * write changed). No other round, and no hop outside a round, inherits it. A round's release closes its judge: a socket
- * still holding it sends nothing more, and a refusal it latched stays readable until the run ends.
+ * round whose own live write to a path and query was admitted before that keeps them (its revert must reach the universe
+ * the write changed). No other round, and no hop outside a round, inherits it. A round's release closes its judge for
+ * good: a late hop of the round sends nothing more, and a refusal it latched stays readable until the run ends.
  */
 import type {
   EgressDialTarget,
@@ -38,6 +38,7 @@ import type {
 } from '../../core/ports/target-forkability.ts'
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { normalizeHostname } from '../../public-suffix.ts'
 import { isProvenReadOnlyClientMessage } from '../../protocol/ws-client-message-proof.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
@@ -94,14 +95,18 @@ export const egressRefusalReasonCode = (
 ): 'fork_scope_unsupported' | 'fork_unavailable' =>
   refusal.code === 'forkability_unsettled' ? 'fork_unavailable' : 'fork_scope_unsupported'
 
-const portOf = (url: URL): string => url.port || (url.protocol === 'https:' ? '443' : '80')
+const portOf = (url: URL): string =>
+  url.port || (url.protocol === 'https:' || url.protocol === 'wss:' ? '443' : '80')
+
+/** A URL's host as DNS compares it: `app.test.` is `app.test`. */
+const hostOf = (url: URL): string => normalizeHostname(url.hostname)
 
 /** Whether the hop really reaches the sealed origin `target`; every loopback spelling of its host is the same machine. */
 function reachesTarget(dial: Exclude<EgressDialTarget, { kind: 'fork' }>, target: URL): boolean {
   if (String(dial.port) !== portOf(target)) return false
-  const host = new URL(dial.origin).hostname
-  if (host === target.hostname) return true
-  if (!isLoopbackLiteral(target.hostname)) return false
+  const [host, sealed] = [hostOf(new URL(dial.origin)), hostOf(target)]
+  if (host === sealed) return true
+  if (!isLoopbackLiteral(sealed)) return false
   return isLoopbackLiteral(host) || (dial.kind === 'pinned' && isLoopbackLiteral(dial.address))
 }
 
@@ -113,7 +118,7 @@ function liveOriginOf(
   const sealed = seal.approvedOrigins.find(origin => reachesTarget(dial, new URL(origin)))
   if (sealed !== undefined) return sealed
   const loopback =
-    isLoopbackLiteral(new URL(dial.origin).hostname) ||
+    isLoopbackLiteral(hostOf(new URL(dial.origin))) ||
     (dial.kind === 'pinned' && isLoopbackLiteral(dial.address))
   return loopback ? dial.origin : null
 }
@@ -195,7 +200,6 @@ function mergedSeal(held: RunEgressSeal, next: RunEgressSeal): RunEgressSeal {
 
 interface MintedJudge {
   readonly judge: EgressForwardJudge
-  readonly isClosed: () => boolean
   /** From here on the judge refuses every hop; its latch stays readable. */
   readonly close: () => void
 }
@@ -207,7 +211,7 @@ function mintJudge(
 ): MintedJudge {
   let first: EgressRefusal | null = null
   let closed = false
-  /** `live origin + path` of what this round's admitted writes already changed on the live target. */
+  /** `live origin + path + query` of what this round's admitted writes already changed on the live target. */
   const liveWrites = new Set<string>()
   const refuse = (
     hop: EgressHop,
@@ -244,7 +248,7 @@ function mintJudge(
     if (reached === null) return ADMITTED(hop)
     const written =
       hop.kind === 'http_request' && !isReplaySafeReadMethod(hop.method)
-        ? `${reached}${hop.url.pathname}`
+        ? `${reached}${hop.url.pathname}${hop.url.search}`
         : null
     if (written !== null && liveWrites.has(written)) return ADMITTED(hop)
     const concern = liveConcern(hop, path => addressesShared(seal, path))
@@ -289,9 +293,9 @@ function mintJudge(
       judge,
       firstRefusal: () => first,
     }) as EgressForwardJudge,
-    isClosed: () => closed,
     close: () => {
       closed = true
+      liveWrites.clear()
     },
   }
 }
@@ -322,12 +326,24 @@ export class LiveEgressJudges {
   }
 
   /**
-   * The judge of one round (`null`: of the run's hops outside any round) for its next hop. A later round of a released id
-   * (the post-worker adjudicator counts its rounds afresh) starts clean.
+   * The judge of one round (`null`: of the run's hops outside any round) for its next hop. A round's first hop mints it.
+   * Round ids are unique per prove host, so a released id is never a new round: its judge stays closed.
    */
   judgeOf(runKey: string, roundId: string | null): EgressForwardJudge {
+    return this.#entryOf(runKey, roundId).judge
+  }
+
+  /**
+   * The judge to read a round's latched refusal from, a released round's included; `null` when no hop or release named
+   * the round. A lookup only: reading mints nothing.
+   */
+  latchOf(runKey: string, roundId: string): EgressForwardJudge | null {
+    return this.#judges.get(runKey)?.get(roundId)?.judge ?? null
+  }
+
+  #entryOf(runKey: string, roundId: string | null): MintedJudge {
     const held = this.#judges.get(runKey)?.get(roundId)
-    if (held && !held.isClosed()) return held.judge
+    if (held !== undefined) return held
     const minted = mintJudge(
       roundId === null
         ? { kind: 'run_level', runId: runKey }
@@ -340,27 +356,19 @@ export class LiveEgressJudges {
     // Held before the run is sealed too, so an early refusal survives the binding. A flow with no run never refuses, and
     // a disposed run always does: neither has a latch to hold.
     const { kind } = this.#stateOf(runKey)
-    if (kind === 'no_run' || kind === 'disposed') return minted.judge
+    if (kind === 'no_run' || kind === 'disposed') return minted
     const rounds = this.#judges.get(runKey) ?? new Map<string | null, MintedJudge>()
     rounds.set(roundId, minted)
     this.#judges.set(runKey, rounds)
-    return minted.judge
-  }
-
-  /** The judge to read a round's latch from: a released round still answers, until a later round of its id sends a hop. */
-  latchOf(runKey: string, roundId: string): EgressForwardJudge {
-    return this.#judges.get(runKey)?.get(roundId)?.judge ?? this.judgeOf(runKey, roundId)
+    return minted
   }
 
   /**
-   * Round end: a holder of the judge (a socket still open) sends nothing more. A judge that refused something is kept for
-   * {@link latchOf}; one that latched nothing has nothing left to say.
+   * Round end: no hop of the round leaves any more, neither through a judge already handed out (a socket still open) nor
+   * through a later lookup. The closed judge is held until {@link disposeRun}, a round that sent nothing included.
    */
   releaseRound(runKey: string, roundId: string): void {
-    const rounds = this.#judges.get(runKey)
-    const held = rounds?.get(roundId)
-    held?.close()
-    if (held?.judge.firstRefusal() === null) rounds?.delete(roundId)
+    this.#entryOf(runKey, roundId).close()
   }
 
   /** Run end: every late hop is refused, until the run is bound again; a judge handed out before stays closed even then. */

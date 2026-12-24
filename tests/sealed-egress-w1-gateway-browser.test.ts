@@ -214,7 +214,7 @@ describe('client message proof', () => {
     { type: 'connection_init', payload: { token: 'x' } },
     { type: 'complete', id: '1' },
     operation(GRAPHQL_SUBSCRIPTION),
-    operation(GRAPHQL_SUBSCRIPTION, { extensions: { trace: true } }),
+    operation(GRAPHQL_SUBSCRIPTION, { extensions: {} }),
     operation('query A { me { id } } query B { me { id } }', { operationName: 'A' }),
   ]
 
@@ -249,10 +249,12 @@ describe('client message proof', () => {
 
   test('a socket speaks the one subprotocol that was both offered and answered', () => {
     const offered = [GRAPHQL_SUBPROTOCOL, 'graphql-ws']
-    assert.equal(selectedSubprotocolOf(offered, ['graphql-ws']), 'graphql-ws')
-    for (const answered of [[], ['app.v1'], ['graphql-ws', GRAPHQL_SUBPROTOCOL]])
-      assert.equal(selectedSubprotocolOf(offered, answered), null, String(answered))
-    assert.equal(selectedSubprotocolOf([], ['graphql-ws']), null)
+    const selected = { kind: 'selected', protocol: 'graphql-ws' }
+    assert.deepEqual(selectedSubprotocolOf(offered, ['graphql-ws']), selected)
+    assert.deepEqual(selectedSubprotocolOf(offered, []), { kind: 'none' })
+    for (const answered of [['app.v1'], ['graphql-ws', GRAPHQL_SUBPROTOCOL]])
+      assert.equal(selectedSubprotocolOf(offered, answered).kind, 'unoffered', String(answered))
+    assert.equal(selectedSubprotocolOf([], ['graphql-ws']).kind, 'unoffered')
     assert.equal(assuredSubprotocolOf(offered), GRAPHQL_SUBPROTOCOL)
     assert.equal(assuredSubprotocolOf([]), null)
   })
@@ -281,6 +283,7 @@ describe('client message proof', () => {
       operation(GRAPHQL_SUBSCRIPTION, { extensions: { persistedQuery: { sha256Hash: 'ab' } } }),
       operation(GRAPHQL_SUBSCRIPTION, { extensions: { persistedQuery: null } }),
       operation(GRAPHQL_SUBSCRIPTION, { extensions: 'persistedQuery' }),
+      operation(GRAPHQL_SUBSCRIPTION, { extensions: { trace: true } }),
     ])
       for (const socket of [GENERIC, PHOENIX, GRAPHQL])
         assert.equal(proven(message, socket), false, JSON.stringify(message))
@@ -981,7 +984,7 @@ describe('the seal of a multi-origin run', () => {
           err instanceof BrokerDenied && err.reasonCode === 'fork_scope_unsupported',
       )
     assert.equal(
-      broker.openRoundEgressJudge(RUN, 'r1').firstRefusal()?.code,
+      broker.openRoundEgressJudge(RUN, 'r1')?.firstRefusal()?.code,
       'live_principal_write',
     )
     assert.deepEqual([app.writes, api.writes, other.writes], [[], [], []])
@@ -1045,7 +1048,7 @@ describe('the seal of a multi-origin run', () => {
         AbortSignal.timeout(5_000),
       )
     const latch = (session: string) =>
-      broker.openRoundEgressJudge(RUN, roundSessionBrokerHandle(session)).firstRefusal()?.code
+      broker.openRoundEgressJudge(RUN, roundSessionBrokerHandle(session))?.firstRefusal()?.code
     // Admitted before the ledger knows bob: only this round may still revert it.
     assert.equal((await patch('r1:1')).status, 200)
     await attest()
@@ -1062,7 +1065,7 @@ describe('the seal of a multi-origin run', () => {
     )
     assert.equal(latch('r1:3'), 'ws_frame_shared_principal')
 
-    // The next retest of the run counts its rounds from `r1:1` again.
+    // An ended round keeps neither its revert exemption nor its wire.
     deps.endSession('r1:1')
     await assert.rejects(patch('r1:1'), BrokerDenied)
     deps.endSession('r1:2')

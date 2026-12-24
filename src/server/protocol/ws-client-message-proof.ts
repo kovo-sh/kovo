@@ -10,7 +10,7 @@
  *
  * - keepalive: `ping` / `pong` as the whole text, or as the lone `type` / `event` of a record;
  * - GraphQL over WebSocket, on a socket whose handshake negotiated one of its subprotocols: connection chatter, and an operation whose whole document parses with no mutation in it
- *   (a persisted query is unproven, whatever document it carries);
+ *   (one that carries any protocol extension, a persisted query say, is unproven, whatever document it carries);
  * - Phoenix channel protocol v2, on a socket whose upgrade URL asks for `vsn=2.0.0`: `[join_ref, ref, topic, event, payload]`: the heartbeat, and the join or leave of a
  *   LiveView or of the development live-reload topic. A LiveView join mounts the view, as the page's own `GET` did.
  *
@@ -41,16 +41,24 @@ export type WsSocketMessage = WsClientMessage & WsSocketProtocol
 const isGraphqlSubprotocol = (token: string): boolean =>
   token === 'graphql-transport-ws' || token === 'graphql-ws'
 
-/**
- * The subprotocol a handshake settled: the server's one answer, when the client offered it. RFC 6455 lets a server answer
- * none (`null`: the socket speaks no named protocol), and an answer nobody offered negotiates nothing.
- */
+/** What a server's `Sec-WebSocket-Protocol` answer settled. */
+export type SelectedSubprotocol =
+  | { readonly kind: 'selected'; readonly protocol: string }
+  /** RFC 6455 lets a server answer none: the socket speaks no named protocol. */
+  | { readonly kind: 'none' }
+  /** Not one token the client offered (several answers included): RFC 6455 §4.1 has the client fail the connection. */
+  | { readonly kind: 'unoffered'; readonly raw: string }
+
+/** The subprotocol a handshake settled: the server's one answer, when the client offered it. */
 export function selectedSubprotocolOf(
   offered: readonly string[],
   answered: readonly string[],
-): string | null {
-  const [selected, ...more] = answered
-  return selected !== undefined && more.length === 0 && offered.includes(selected) ? selected : null
+): SelectedSubprotocol {
+  const [protocol, ...more] = answered
+  if (protocol === undefined) return { kind: 'none' }
+  return more.length === 0 && offered.includes(protocol)
+    ? { kind: 'selected', protocol }
+    : { kind: 'unoffered', raw: answered.join(', ') }
 }
 
 /**
@@ -74,9 +82,9 @@ const isKeepalive = (value: unknown): boolean => value === 'ping' || value === '
 function isReadOnlyOperation(payload: unknown): boolean {
   if (!isRecord(payload) || typeof payload.query !== 'string') return false
   if (!hasOnly(payload, 'query', 'variables', 'operationName', 'extensions')) return false
-  // A persisted query names a document the server stored: nothing says it is the one beside it.
+  // An extension may change what runs (a persisted query names a document the server stored), and no grammar here reads one.
   const extensions = payload.extensions ?? {}
-  if (!isRecord(extensions) || Object.hasOwn(extensions, 'persistedQuery')) return false
+  if (!isRecord(extensions) || Object.keys(extensions).length > 0) return false
   const name = payload.operationName ?? null
   if (name !== null && typeof name !== 'string') return false
   const parsed = parseGraphqlExecutableDocument(payload.query, name)

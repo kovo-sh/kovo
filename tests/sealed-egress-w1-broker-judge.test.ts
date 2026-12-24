@@ -295,7 +295,7 @@ describe('live egress judge', () => {
   test('G2: a refusal and a revert exemption stay in their own (run, round)', async t => {
     const run = await openRun(t, forkableAtS0)
     const latch = (roundId: string, runId = RUN) =>
-      run.broker.openRoundEgressJudge(runId, roundId).firstRefusal()
+      run.broker.openRoundEgressJudge(runId, roundId)?.firstRefusal() ?? null
     // Worker A writes before the ledger knows bob, so A alone may still revert on live.
     await run.http('a', 'PATCH', BOB_PATH)
     await run.http(null, 'PATCH', BOB_PATH)
@@ -318,13 +318,13 @@ describe('live egress judge', () => {
 
     const held = run.broker.openRoundEgressJudge(RUN, 'b')
     run.broker.releaseRoundSessionJar(RUN, 'b')
-    assert.equal(held.firstRefusal()?.code, 'live_principal_write', 'settlement still reads it')
+    assert.equal(held?.firstRefusal()?.code, 'live_principal_write', 'settlement still reads it')
     assert.equal(latch('b')?.code, 'live_principal_write', 'so does a reader that held no judge')
-    assert.equal((await run.http('b', 'GET', '/api/me')).status, 200)
-    assert.equal(latch('b'), null, 'a later round of the same id starts clean')
-    // A's exemption ends with A.
+    // An id is one round's alone, so a hop after its release is a late one: even a read, even A's exempt revert.
+    await assert.rejects(run.http('b', 'GET', '/api/me'), SHUT)
+    assert.equal(latch('b')?.code, 'live_principal_write', 'a late hop replaces no latch')
     run.broker.releaseRoundSessionJar(RUN, 'a')
-    await assert.rejects(run.http('a', 'PATCH', BOB_PATH), SEALED)
+    await assert.rejects(run.http('a', 'PATCH', BOB_PATH), SHUT)
   })
 
   test('G2: a kovo.ws upgrade never opens its path to a later HTTP write', async t => {
@@ -348,8 +348,8 @@ describe('live egress judge', () => {
     // A run that was never sealed is not opened by its disposal either, and holds no judge afterwards.
     run.broker.disposeRun('run-unbound')
     await assert.rejects(run.http(null, 'GET', '/', { runId: 'run-unbound' }), SHUT)
-    const late1 = run.broker.openRoundEgressJudge('run-unbound', 'r1')
-    assert.notEqual(run.broker.openRoundEgressJudge('run-unbound', 'r1'), late1)
+    await assert.rejects(run.http('r1', 'GET', '/', { runId: 'run-unbound' }), SHUT)
+    assert.equal(run.broker.openRoundEgressJudge('run-unbound', 'r1'), null)
     assert.deepEqual(run.live.seen, [])
   })
 
@@ -368,12 +368,12 @@ describe('live egress judge', () => {
     for (const hop of hops) await assert.rejects(hop(), SHUT)
     assert.deepEqual([...run.live.seen, ...run.fork.seen], [], 'zero wire bytes')
     const latched = run.broker.openRoundEgressJudge(runId, 'r1')
-    assert.equal(latched.fence, 'live_principal_seal')
+    assert.equal(latched?.fence, 'live_principal_seal')
 
     // The refusal of a round that ran ahead of its seal outlives the binding, for a holder and for a new reader.
     run.bind(runId)
     assert.equal((await run.http('r1', 'GET', '/api/me', { runId })).status, 200)
-    assert.equal(latched.firstRefusal()?.voidsRound, true)
+    assert.equal(latched?.firstRefusal()?.voidsRound, true)
     assert.equal(run.broker.openRoundEgressJudge(runId, 'r1'), latched)
 
     run.live.seen.length = 0
@@ -383,7 +383,6 @@ describe('live egress judge', () => {
 
   test('a released round sends nothing more on a socket still open, and its latch stays readable', async t => {
     const run = await openRun(t, refusedAtS0('no_lab_db'))
-    const held = run.broker.openRoundEgressJudge(RUN, 'r1')
     // The upgrade is judged; the round ends before its first message is.
     const res = await run.ws('r1', '/socket', {
       sendMessages: [PROMOTE],
@@ -392,7 +391,8 @@ describe('live egress judge', () => {
     assert.equal(res.upgradeStatus, 101)
     assert.match(res.error ?? '', /round this hop belongs to already ended/)
     assert.deepEqual(run.live.frames, [])
-    assert.equal(held.firstRefusal()?.plane, 'broker_ws_session')
+    const latched = run.broker.openRoundEgressJudge(RUN, 'r1')?.firstRefusal()
+    assert.equal(latched?.plane, 'broker_ws_session')
   })
 
   test('a verdict that is not an admission never reaches the wire', async () => {
@@ -440,7 +440,7 @@ describe('live egress judge', () => {
     // Ending one jar mid-round (a finished login, a control jar) neither ends the round nor drops its latch.
     run.broker.releaseRoundSessionJar(RUN, roundSessionBrokerHandle(jars[1]!))
     const judge = run.broker.openRoundEgressJudge(RUN, latch)
-    assert.equal(judge.firstRefusal()?.code, 'live_principal_write')
+    assert.equal(judge?.firstRefusal()?.code, 'live_principal_write')
   })
 
   test('the prove host stamps one round on every hop, whichever jar it rides', async () => {
@@ -559,7 +559,7 @@ describe('live egress judge', () => {
     )
     assert.deepEqual(run.live.frames.toSorted(), messages.toSorted())
     assert.equal((await run.ws('r1', '/socket', { timeoutMs: 200 })).upgradeStatus, 101)
-    assert.equal(run.broker.openRoundEgressJudge(RUN, 'r1').firstRefusal(), null)
+    assert.equal(run.broker.openRoundEgressJudge(RUN, 'r1')?.firstRefusal(), null)
 
     const unforkable = await openRun(t, refusedAtS0('fork_peers_unreachable'))
     await unforkable.attest()

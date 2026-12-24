@@ -5,7 +5,8 @@
  *
  * - The client's first block must be one RFC 6455 upgrade to the tunnel's own authority. Anything else (a plain request,
  *   a declared body, TLS bytes) is refused with no byte forwarded.
- * - `Sec-WebSocket-Extensions` is dropped from the upgrade, so no compressed frame can be negotiated.
+ * - `Sec-WebSocket-Extensions` is dropped from the upgrade, so no compressed frame can be negotiated; a `101` that names
+ *   one anyway, or a subprotocol nobody offered, is no upgrade.
  * - Client bytes sent early are held until the target answers `101` with the `Sec-WebSocket-Accept` of this key; a target
  *   that never upgraded gets no further client byte.
  * - A data message is judged whole, after its fragments are joined, and only then are its frames forwarded unchanged. A
@@ -17,6 +18,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { Duplex } from 'node:stream'
+import { assertNever } from '../../../shared/run-status.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
 import {
   selectedSubprotocolOf,
@@ -118,10 +120,14 @@ const accepts = (block: HeaderBlock, key: string): boolean => {
 
 /** The target's answer to the upgrade. */
 type UpgradeAnswer =
-  | { readonly kind: 'refused' }
+  | { readonly kind: 'refused'; readonly reason: string }
   | { readonly kind: 'upgraded'; readonly negotiatedSubprotocol: string | null }
 
-const REFUSED: UpgradeAnswer = { kind: 'refused' }
+const refusedAnswer = (reason: string): UpgradeAnswer => ({ kind: 'refused', reason })
+const REFUSED: UpgradeAnswer = {
+  kind: 'refused',
+  reason: 'the target did not accept the upgrade',
+}
 
 /** Whether the answer at the head of `bytes` upgrades the connection for the upgrade (`more`: its block is incomplete). */
 function upgradedBy(
@@ -136,9 +142,22 @@ function upgradedBy(
     const status = Number(STATUS_LINE.exec(block.requestLine)?.[1] ?? 0)
     if (status === 101) {
       if (!accepts(block, key)) return REFUSED
-      const answered = valuesOf(block, 'sec-websocket-protocol')
-      const negotiatedSubprotocol = selectedSubprotocolOf(offered, answered)
-      return { kind: 'upgraded', negotiatedSubprotocol }
+      if (valuesOf(block, 'sec-websocket-extensions').length > 0)
+        return refusedAnswer('the target answered an extension nobody offered')
+      const settled = selectedSubprotocolOf(offered, valuesOf(block, 'sec-websocket-protocol'))
+      switch (settled.kind) {
+        case 'selected':
+          return { kind: 'upgraded', negotiatedSubprotocol: settled.protocol }
+        case 'none':
+          return { kind: 'upgraded', negotiatedSubprotocol: null }
+        case 'unoffered':
+          // Its text stays out of the reason, which is logged: a page may offer a credential as a subprotocol.
+          return refusedAnswer(
+            `the target answered a subprotocol nobody offered (${settled.raw.length} characters)`,
+          )
+        default:
+          return assertNever(settled, 'SelectedSubprotocol')
+      }
     }
     // RFC 9110 §15.2: an interim answer precedes the final one.
     if (status < 100 || status >= 200) return REFUSED
@@ -242,7 +261,7 @@ export function openPlaintextWsTunnelGate(tunnel: PlaintextWsTunnel): void {
     }
     if (pending.byteLength === 0) return
     const handshake = await upgraded
-    if (handshake.kind === 'refused') return refuse('the target did not accept the upgrade')
+    if (handshake.kind === 'refused') return refuse(handshake.reason)
     const { negotiatedSubprotocol } = handshake
     const socket = { upgradeUrl: upgrade.url, negotiatedSubprotocol }
     for (let frame = clientFrameOf(pending); frame !== null; frame = clientFrameOf(pending)) {

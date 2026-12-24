@@ -243,9 +243,8 @@ function admitRefutation(
 }
 
 /**
- * A retest's round end on the broker that sent its hops: the round's jars go, and so does its egress judge. Session keys
- * are counted per host, so the next retest of the same run opens the same ones and must not inherit a refusal or a revert
- * exemption.
+ * A retest's round end on the broker that sent its hops: the round's jars go, and its egress judge closes. Session keys
+ * carry their host's namespace, so ending one never touches a round another retest of the run, or its live host, has open.
  */
 export const brokerRetestSessionEnd =
   (broker: Pick<RequestBroker, 'releaseRoundSessionJar'>, runId: string): ProveSessionEnd =>

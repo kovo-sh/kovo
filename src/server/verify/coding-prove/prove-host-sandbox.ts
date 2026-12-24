@@ -72,8 +72,6 @@ import {
   sendablePersonasOf,
 } from './prove-host-persona-sessions.ts'
 import { oracleReadsQuiesceWindow } from './prove-quiet-window.ts'
-import { oracleModeContractsOf } from './prove-oracle-routing.ts'
-import { upstreamLoginSessionKey } from '../../broker-session-isolation.ts'
 import {
   closeRoundSockets,
   newRoundExecLedgers,
@@ -83,7 +81,6 @@ import {
 import { roundSettlementIntentOf } from './prove-arm-plan.ts'
 import {
   roundPersonaSessions,
-  roundSessionLifecycleOf,
   type RoundSessionPlan,
   sessionEndingAutoReauth,
 } from './prove-session-lifecycle-custody.ts'
@@ -147,6 +144,7 @@ import {
   newRoundForkLedger,
   runInFork,
 } from './prove-fork-universe.ts'
+import { roundSessionPlan } from './prove-round-session-plan.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
 import { openRoundAuthJars } from './prove-auth-jar-transition.ts'
 
@@ -154,29 +152,6 @@ const EMPTY_STATE_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({}
 
 const AFTER_EACH_USAGE =
   'afterEach(async ({ mutatedUsers }) => { for (const u of mutatedUsers) await owner.fetch(url(u), { method: "DELETE" }) })'
-
-function roundSessionPlan(
-  round: 0 | 1 | 2,
-  sessionSeq: number,
-  input: Pick<ProofScriptInput, 'mode'> & Partial<Pick<ProofScriptInput, 'oracle'>>,
-): RoundSessionPlan {
-  const key = `${round === 0 ? 'explore' : `r${round}`}:${sessionSeq}`
-  if (round === 0 || input.oracle === undefined) return { kind: 'round_jar', session: key }
-  const lifecycle = roundSessionLifecycleOf(oracleModeContractsOf(input.oracle, input.mode))
-  switch (lifecycle.kind) {
-    case 'session_preserving':
-      return { kind: 'round_jar', session: key }
-    case 'session_ending':
-      return {
-        kind: 'session_ending',
-        session: upstreamLoginSessionKey(key),
-        roundJar: key,
-        lifecycle,
-      }
-    default:
-      return assertNever(lifecycle, 'RoundSessionLifecycle')
-  }
-}
 
 /**
  * The round's view of `core` whose sends key each persona's transport session through the round's one resolver
@@ -247,7 +222,7 @@ function openSessionEndingShield(core: ProveHostCore, state: RoundState): void {
  * One round's isolated sandbox (fresh state, `kovo.*` API, buffered `console`, VM realm, rejection scope, call
  * gate). Shared by proof rounds and explore rounds so both run under exactly the same capabilities and bounds;
  * explore `io` binds `kovo.state` (with a scratch dir), proof rounds a round-local view of the frozen explore snapshot.
- * `sessionSeq` is the host's run-unique session counter value for this round's transport jar key.
+ * `sessionSeq` is the host's session counter value; with the host's `roundNamespace` it keys this round's transport jar.
  */
 export function openRoundSandbox(
   core: ProveHostCore,
@@ -276,7 +251,7 @@ export function openRoundSandbox(
   const openedAtMs = crossSiteHostNow() // `kovo.targetLogs({ since: 'round' })` (same host clock as exchange spans)
   const cleanupWarnings: ProofCleanupWarning[] = []
   const diffCalls: DiffCallRecord[] = []
-  const plan = roundSessionPlan(round, sessionSeq, input)
+  const plan = roundSessionPlan(core.roundNamespace, round, sessionSeq, input)
   const personaSessions = roundPersonaSessions(plan, {
     exchanges: () => state.exchanges,
     boundRevocationKind: () => effectiveProveArgs(state.bindings)['revocationKind'],

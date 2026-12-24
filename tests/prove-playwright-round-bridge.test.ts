@@ -554,7 +554,11 @@ describe('round exchange ledger bridge', () => {
   test('JAR: the tap rides the round jar and re-mirrors on a committed Set-Cookie rotation', () => {
     const { core, state } = roundOf()
     const tapRound = openPlaywrightRoundRecorder(core, state)
-    assert.equal(tapRound.scopeRef, roundSessionBrokerHandle('r1:7'), 'the jar kovo.http rides')
+    assert.equal(
+      tapRound.scopeRef,
+      roundSessionBrokerHandle(state.session),
+      'the jar kovo.http rides',
+    )
     const rotated: string[] = []
     const off = tapRound.onJarRotated(origin => void rotated.push(origin))
     commitHttpHop(core, state, false)
@@ -588,7 +592,7 @@ describe('round exchange ledger bridge', () => {
     assert.equal(anon.actorTenant, null)
     assert.equal(anon.requestBody, undefined)
     assert.ok(
-      anon.exchangeId.startsWith('run-round-bridge:r1:7:'),
+      anon.exchangeId.startsWith(`run-round-bridge:${state.session}:`),
       'host-minted id when no run recorder',
     )
     tapRound.commit({
