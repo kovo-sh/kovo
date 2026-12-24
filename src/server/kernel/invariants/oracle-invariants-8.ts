@@ -516,15 +516,24 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     const ids = (a: Actor) => [a.handle?.toLowerCase() ?? '', ...actorTenants(a)].filter(Boolean)
     const mine = new Set(ids(mutatingProbe.actor))
     const personas = new Set(allSteps.flatMap(s => ids(s.actor)))
-    // c60-9cadf70954 (pmr-bb43d312fe7f): a keyed field binds the record; a scalar list item (a share list) only grants,
-    // so it never stands in for the probe's ownership either (recall-62d47746f7: no share-list fallback).
-    const leafValues = (b: ImpactStep, protectedOnly = false): string[] =>
+    // c60-9cadf70954 (pmr-bb43d312fe7f): a keyed field binds the record; a scalar list item (a share list) only grants.
+    const leafValues = (b: ImpactStep, scope: 'keyed' | 'protected' | 'all'): string[] =>
       [...flattenJson(probeReadView(b)).entries()]
-        .filter(([k]) => !k.endsWith(']') && (!protectedOnly || isProtectedField(k)))
+        .filter(([k]) => scope === 'all' || !k.endsWith(']'))
+        .filter(([k]) => scope !== 'protected' || isProtectedField(k))
         .map(([, v]) => v.trim().toLowerCase())
+    // recall-62d47746f7 / p0-2807e73a30: list items stand in for the record's identity only when no keyed field names
+    // a persona and no protected keyed field carries an opaque (non-persona, non-literal) value: a list naming only the
+    // probe beside an opaque owner is a grant on a foreign record, a lone list naming only the probe is the probe's own.
+    const literal = (v: string) => v === '' || v === 'null' || v === 'true' || v === 'false'
     const ownTenantBaseline = (b: ImpactStep): boolean => {
       const asProbe: ImpactStep = { ...b, actor: mutatingProbe.actor, json: probeReadView(b) }
-      const who = leafValues(b).filter(v => personas.has(v))
+      const keyedWho = leafValues(b, 'keyed').filter(v => personas.has(v))
+      const opaqueOwner = leafValues(b, 'protected').some(v => !literal(v) && !personas.has(v))
+      const who =
+        keyedWho.length > 0 || opaqueOwner
+          ? keyedWho
+          : leafValues(b, 'all').filter(v => personas.has(v))
       return (
         responseScopedToOwnTenant(asProbe, steps, resourceTenant) ||
         probeOwnsServedRecord(asProbe, steps) ||
@@ -539,8 +548,8 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     // only in-run creation binds.
     const removedRecordOwnedByPeer = (b: ImpactStep | null, cross: boolean): boolean => {
       if (!b) return false
-      const keyed = new Set(leafValues(b))
-      const owners = new Set(leafValues(b, true))
+      const keyed = new Set(leafValues(b, 'keyed'))
+      const owners = new Set(leafValues(b, 'protected'))
       const peer = (a: Actor): boolean =>
         isNamedNonAnonymousActor(a) &&
         !isUnknownDerivedPrincipal(a) &&
