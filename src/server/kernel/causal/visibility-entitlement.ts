@@ -238,7 +238,12 @@ function mayReServe(p: FactEvidenceProjection, twin: CustodyArm, x: CustodyArm):
       const decided = (d: SameAxis): boolean => !('kind' in on(d)) || contradicts(d)
       const otherTarget = 'kind' in on('object') && decided('origin') && decided('operation')
       // One contradicted twin axis (`origin`, `principal`, `object`) rules `x` out (`bind()` names unobserved first).
-      return !otherTarget && !contradicts('origin') && !contradicts('principal') && !contradicts('object')
+      return (
+        !otherTarget &&
+        !contradicts('origin') &&
+        !contradicts('principal') &&
+        !contradicts('object')
+      )
     }
     default: {
       const unreachable: never = c
