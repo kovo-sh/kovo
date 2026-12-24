@@ -342,7 +342,8 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
       GQL_CARRIER_KEYS.some(k => Object.hasOwn(form, k) && typeof form[k] !== 'string'))
   if (ambiguousForm) return { isBatch: false, pairs: [TRUNCATED_PAIR], overflow: false }
   const envs = raws.map(envelopeOf)
-  if (envs.length === 0 || envs.some(e => e === null)) return null
+  if (envs.length === 0) return null
+  const isBatch = Array.isArray(bodyJson)
   // Oversized batches (> MAX_BATCH) are never sliced as if complete: every slot fails closed.
   const overflow = Array.isArray(bodyJson) && bodyJson.length > MAX_BATCH
   // Body + differing URL carrier: every slot is truncated and no slot stays a read (a body mutation keeps its opId).
@@ -352,13 +353,22 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
   const conflict = bodyCarrier
     ? urlCarrierConflicts(req, raws, merged)
     : urlOnlyCarrierConflicts(req)
-  const pairs = (envs as GqlEnvelope[]).map(env => {
+  const slots = envs.map(env => {
+    if (env === null) return null
     const s = selectOperation(env)
+    // Judged before the conflict relabel: a URL conflict never turns a REST array item into the batch's GraphQL anchor.
+    const runsGraphql = s.op !== null || env.persisted.kind !== 'none'
     const op = conflict && (!s.op || s.op.type === 'query') ? TRUNCATED_OP : s.op
-    return { env, ...s, op, truncated: s.truncated || overflow || conflict }
+    const pair = { env, ...s, op, truncated: s.truncated || overflow || conflict }
+    return { pair, runsGraphql, decoded: op !== null || env.persisted.kind !== 'none' }
   })
-  if (pairs.some(p => p.op === null && p.env.persisted.kind === 'none')) return null
-  return { isBatch: Array.isArray(bodyJson), pairs, overflow }
+  if (slots.every(s => s?.decoded === true))
+    return { isBatch, pairs: slots.map(s => s!.pair), overflow }
+  // c60-0a57c490b7: a JSON batch beside >= 1 real GraphQL member is the GraphQL endpoint's batch, never a REST body; each
+  // non-envelope / undecodable member becomes a fail-closed truncated slot. A batch with no GraphQL member stays REST.
+  if (!isBatch || !slots.some(s => s?.runsGraphql === true)) return null
+  const pairs = slots.map(s => (s?.decoded === true ? s.pair : TRUNCATED_PAIR))
+  return { isBatch, pairs, overflow }
 }
 
 /** Per-slot GraphQL inspection for kernel binding (query/hash signature + resolved root fields). */
