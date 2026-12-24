@@ -36,6 +36,7 @@ import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import type { DecodedRequest, ProtocolRequestInput } from '../../protocol/operation-types.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { resolveOracleRoute, routeSettlesNonAuthz } from '../coding-prove/prove-oracle-routing.ts'
 import { anonBatchWithholdsProbedCalls } from './jsonrpc-batch-anon-withheld.ts'
 import type { ReviewedOperation } from './verdict-facts-shared.ts'
 import { isKisScenarioFamily, type KisScenarioFamily } from '../replay/kis-extended-capsules.ts'
@@ -176,13 +177,16 @@ function scenarioAnonVetoOf(family: KisScenarioFamily): AnonVetoScope {
       return assertNever(family, 'KisScenarioFamily')
   }
 }
-/** A host-rejected round claims what its route's kernel family would have (an unknown route stays vetoable). */
+/**
+ * A host-rejected round claims what its route's kernel family would have. A gap is sealed under its route's `sealedAs`
+ * (`prove-host-gap.ts`), so a sub-oracle alias (`mixed_op_race` -> `protocol_state`) reaches here as the route name: the
+ * route row's own `nonAuthz` declaration settles it. An unknown name stays vetoable.
+ */
 function hostGapAnonVetoOf(oracle: string): AnonVetoScope {
-  if (oracle === 'header_contract') return 'non_authz'
   if (isKisScenarioFamily(oracle)) return scenarioAnonVetoOf(oracle)
-  return Object.hasOwn(CAUSAL_ANON_VETO, oracle)
-    ? CAUSAL_ANON_VETO[oracle as CausalProofFamily]
-    : 'access_control_or_tenancy'
+  if (Object.hasOwn(CAUSAL_ANON_VETO, oracle)) return CAUSAL_ANON_VETO[oracle as CausalProofFamily]
+  const route = resolveOracleRoute(oracle)
+  return route !== null && routeSettlesNonAuthz(route) ? 'non_authz' : 'access_control_or_tenancy'
 }
 /** The capsule family's discriminant: an exchange-fact capsule (flow / tenancy / RBAC) is an authz claim. */
 export function anonVetoScopeOf(s: KernelInputSnapshotV1): AnonVetoScope {
