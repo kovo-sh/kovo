@@ -85,6 +85,9 @@ const credentialFree = (atoms: readonly object[] = []) =>
     negotiation: [],
   })
 
+/** The kernel's retired legacy marker (read by the unchanged kernel; arm-identity W1 R3 Part B retires it). */
+const KERNEL_LEGACY_MARKER = Object.freeze({ kind: 'unattested', reason: 'legacy_snapshot' } as const)
+
 describe('relateArms: one total relation over sealed host identities', () => {
   const ownerA = persona('owner_a', 'org-a', OWNER_A_TOKEN, [jarCookie(ORG_A_COOKIE)])
 
@@ -170,7 +173,9 @@ describe('relateArms: one total relation over sealed host identities', () => {
   })
 
   it('armIdentitiesAdmit: two legacy snapshots defer to the wire planes; a mixed or degraded pair never binds', () => {
-    const legacy = freezeHostArmIdentity({ kind: 'unattested', reason: 'legacy_snapshot' })
+    // The kernel's own (retired) legacy marker: the port codec never decodes a recorded one (systemic-7f3a7c1298).
+    const legacy = KERNEL_LEGACY_MARKER
+    assert.deepEqual(freezeHostArmIdentity(legacy), { kind: 'unattested', reason: 'malformed_record' })
     assert.equal(armIdentitiesAdmit(undefined, undefined, 'same_principal'), true)
     assert.equal(armIdentitiesAdmit(legacy, undefined, 'same_principal'), true)
     // systemic-727fe0d472: `null` is never a legacy record, and a stripped post-W1 fact (`fact_log_unbound`) never binds.
@@ -563,9 +568,17 @@ type ArmRelationPin = { readonly id: string; readonly side: 'fp' | 'tp' } & (
     }
 )
 
-/** A recorded identity re-sealed by the port codec; an omitted key stays a pre-W1 record and `null` stays `null`. */
+/**
+ * A recorded identity re-sealed by the port codec; an omitted key stays a pre-W1 record and `null` stays `null`. The
+ * kernel's retired legacy marker (`unattested` / `legacy_snapshot`) is the kernel's own reading, not a codec-decodable
+ * record (systemic-7f3a7c1298: the codec reads a recorded one `malformed_record`), so it reaches the kernel verbatim.
+ */
 const sealId = (raw: RecordedIdentity | undefined) =>
-  raw === undefined || raw === null ? raw : freezeHostArmIdentity(raw)
+  raw === undefined || raw === null
+    ? raw
+    : JSON.stringify(raw) === JSON.stringify(KERNEL_LEGACY_MARKER)
+      ? KERNEL_LEGACY_MARKER
+      : freezeHostArmIdentity(raw)
 const sealPlanes = (p: PinPlanes): SealedRequestPlanes => ({
   ...p,
   armIdentity: sealId(p.armIdentity),

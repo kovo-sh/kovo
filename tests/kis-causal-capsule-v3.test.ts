@@ -40,6 +40,18 @@ function capsule(request: KisCausalProofInput): Json {
   return inlineKernelInputSnapshot(captureCausalProofSnapshot(request, result)) as Json
 }
 const read = (record: Json) => readKernelInputSnapshot(JSON.stringify(record), KIS_INLINE_ONLY)
+/**
+ * The request as a post-W1 capsule records it (systemic-7f3a7c1298): every ledger arm carries an explicit identity, and
+ * a live arm that carried none reads `unattested` (`fact_log_unbound`), never legacy.
+ */
+const recordedAs = (req: KisCausalProofInput): KisCausalProofInput =>
+  ({
+    ...req,
+    ledger: req.ledger.map(e => ({
+      ...e,
+      armIdentity: e.armIdentity ?? { kind: 'unattested', reason: 'fact_log_unbound' },
+    })),
+  }) as KisCausalProofInput
 /** The TP request with one edit applied to a deep copy of its serialized form. */
 function edited(
   edit: (req: Json & { effect: Json; crossTenant: Json }) => void,
@@ -83,7 +95,7 @@ describe('causal KIS capsule v3 (CC-W1A)', () => {
     assert.equal(r.ok, true, r.ok ? '' : r.reason)
     if (!r.ok || r.snapshot.oracle !== 'causal_authz') throw new Error('unreachable')
     assert.equal(r.snapshot.schemaVersion, KIS_CAUSAL_SCHEMA_VERSION)
-    assert.deepEqual(r.snapshot.causal, TP)
+    assert.deepEqual(r.snapshot.causal, recordedAs(TP))
   })
 
   test('a v2 capsule upcasts losslessly to v3; any other version is refused', () => {
@@ -101,7 +113,7 @@ describe('causal KIS capsule v3 (CC-W1A)', () => {
       const r = read(capsule(req))
       assert.equal(r.ok, true, r.ok ? '' : r.reason)
       if (!r.ok || r.snapshot.oracle !== 'causal_authz') throw new Error('unreachable')
-      assert.deepEqual(r.snapshot.causal, req)
+      assert.deepEqual(r.snapshot.causal, recordedAs(req))
     })
 
   const link = {
