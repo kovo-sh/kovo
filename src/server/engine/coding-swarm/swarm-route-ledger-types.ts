@@ -14,16 +14,11 @@ import type {
 
 /**
  * How the run learned of a discovered operation: the repo's declared spec, a spec document served live, a browser frame,
- * a write form of a received HTML page, or a worker's reading of the source (precedence order, `route-provenance.ts`).
+ * or a write form of a received HTML page (precedence order, `route-provenance.ts`).
  */
-export type DiscoveredRouteOrigin =
-  | 'declared_spec'
-  | 'served_spec'
-  | 'wire_index'
-  | 'html_form'
-  | 'source_attested'
+export type DiscoveredRouteOrigin = 'declared_spec' | 'served_spec' | 'wire_index' | 'html_form'
 
-/** One route named by its method and path template (a declared-spec row or a source-read route). */
+/** One route named by its method and path template (a declared-spec row). */
 export interface NamedRoute {
   readonly method: string
   readonly pathTemplate: string
