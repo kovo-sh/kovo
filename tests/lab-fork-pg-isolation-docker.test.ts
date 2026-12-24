@@ -527,6 +527,26 @@ test(
       .filter(Boolean)
     assert.deepEqual(leftVolumes, [s0.volume])
 
+    // A config edit no reload has read yet: the clone starts with what the live server runs, not with the files.
+    await liveSql("ALTER SYSTEM SET work_mem = '5MB'")
+    await liveSql('SELECT pg_reload_conf()')
+    while ((await liveSql('SHOW work_mem')) !== '5MB') signal.throwIfAborted()
+    await liveSql('ALTER SYSTEM RESET work_mem')
+    await liveSql("ALTER SYSTEM SET max_wal_size = '77MB'")
+    const appConf = `COPY (SELECT 'app.region = eu') TO PROGRAM 'cat >> "$PGDATA/postgresql.auto.conf"'`
+    await liveSql(appConf)
+    const pending = await inspectPgServerSpec(exec, {
+      live,
+      networkName: liveNet,
+      fronts: () => [],
+      signal,
+    })
+    const pendingArgs = pending.passthroughArgs.filter(arg =>
+      /^(?:work_mem|max_wal_size|app\.region)=/.test(arg),
+    )
+    assert.deepEqual(pendingArgs, ['max_wal_size=1024', 'app.region=eu', 'work_mem=5120'])
+    await liveSql('ALTER SYSTEM RESET ALL')
+
     // 5. A live identity without `pg_authid` (settings readable, not a superuser): the dump carries no hashes, so only
     //    its own attested password is set; every other role admits no password on the clone (never wider than live).
     await liveSql("CREATE ROLE app_rw LOGIN PASSWORD 'rw_pw'; GRANT pg_read_all_settings TO app_rw")
