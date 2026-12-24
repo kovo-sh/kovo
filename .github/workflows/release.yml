@@ -444,16 +444,30 @@ jobs:
             echo "- \`kovo:release-candidate\` + \`kovo-worker:release-candidate\` booted cleanly (local build, nothing pushed, no tag created)."
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The lab's Google- and Microsoft-shaped sign-in must still match the vendors' live documents. Skipped only in
+  # promote mode: those images already passed it as promote_from.
+  idp-shape-drift:
+    name: Sign-in fake matches the live vendor documents
+    needs: [prepare]
+    if: needs.prepare.outputs.promote_mode != 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/idp-shape-drift.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+
   # Always requires the second-party `release` environment approval, including promote-by-digest.
   # candidate-smoke may only be `skipped` in promote mode (its images were already smoked as promote_from)
   # or when prepare reused a green candidate-smoke.yml run for this exact SHA. Fail closed on
   # failure/cancelled.
   approve-and-tag:
     name: Human release approval & push tag
-    needs: [prepare, candidate-smoke]
+    needs: [prepare, candidate-smoke, idp-shape-drift]
     if: >-
       always()
       && needs.prepare.result == 'success'
+      && (needs.idp-shape-drift.result == 'success'
+        || (needs.idp-shape-drift.result == 'skipped' && needs.prepare.outputs.promote_mode == 'true'))
       && (needs.candidate-smoke.result == 'success'
         || (needs.candidate-smoke.result == 'skipped'
           && (needs.prepare.outputs.promote_mode == 'true' || needs.prepare.outputs.candidate_smoke_passed == 'true')))
