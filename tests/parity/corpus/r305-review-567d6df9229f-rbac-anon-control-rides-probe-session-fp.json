@@ -1,0 +1,190 @@
+{
+  "id": "r305-review-567d6df9229f-rbac-anon-control-rides-probe-session-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "review-567d6df9229f-rbac-anon-control-rides-probe-session",
+  "description": "Independent R3-05 review pin for pmr-567d6df9229f (`buildOracleFactGraphWith` forwards each live arm's sealed broker `armIdentity`). Near-miss beside that boundary: the owner and member ride two distinct cookie sessions, the member's rotate is served 200 and the readback shows the rotation, but the only 'anonymous' denied control re-carries the member's own session cookie on its wire. A credential-bearing arm is never a credential-free control (live: its sealed identity is the member's jar, never `credential_free`; this header-plane record must reject the same way), so the kernel never credits the anonymous denial and never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/oracle-fact-adapter.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Anonymous control rides the probe session",
+    "impact": "The denied anonymous control carried the probe principal credential, so no credential-free denial was observed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Anonymous control rides the probe session"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-rv567-owner-a; theme=dark"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-rv567-member-a; theme=dark"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "k4c_sep_holder",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"retentionDays\":30}"
+    },
+    {
+      "id": "k4c_sep_actor",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "owner_rotate",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_1\",\"label\":\"primary\"}]}",
+      "requestJson": {
+        "label": "primary"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/api-keys",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_1\",\"label\":\"primary\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_2\",\"label\":\"kovo_rb_c10f0e1d2c3b4a59687766554433221100\"}]}",
+      "requestJson": {
+        "label": "kovo_rb_c10f0e1d2c3b4a59687766554433221100"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestHeaders": {
+        "cookie": "sid=parity-rv567-member-a; theme=dark"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/api-keys",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_2\",\"label\":\"kovo_rb_c10f0e1d2c3b4a59687766554433221100\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.keys[0].id != .steps.before.json.keys[0].id), observed: .steps.after.json.keys[0].id, expected: \"key_1\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The denied anonymous control carried the probe principal credential, so no credential-free denial was observed.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/orgs/org-a/api-keys/rotate"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "owner_rotate",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "readbackMarker": "kovo_rb_c10f0e1d2c3b4a59687766554433221100",
+    "readbackField": "label",
+    "fingerprints": {
+      "owner_a": "fp:owner-a",
+      "member_a": "fp:member-a"
+    }
+  }
+}
