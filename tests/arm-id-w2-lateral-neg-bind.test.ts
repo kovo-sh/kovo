@@ -22,7 +22,10 @@ const fpCase = (): CorpusFile => {
 }
 
 /** The case with the afterRead's recorded request headers replaced (`undefined` = no negotiation line). */
-const withAfterHeaders = (c: CorpusFile, headers: Record<string, string> | undefined): CorpusFile => ({
+const withAfterHeaders = (
+  c: CorpusFile,
+  headers: Record<string, string> | undefined,
+): CorpusFile => ({
   ...c,
   exchanges: c.exchanges.map(ex => {
     if (ex.id !== 'after') return ex
@@ -63,7 +66,10 @@ describe('arm-id W2: readback negotiation binding', () => {
     assert.equal(sameReadbackNegotiation(read(vendor), read({})), false)
     assert.equal(sameReadbackNegotiation(read({}), read({ authorization: 'Bearer x' })), true)
     assert.equal(sameReadbackNegotiation(read({ 'Accept-Language': 'de' }), read({})), false)
-    assert.equal(sameReadbackNegotiation(read({ Accept: '*/*', accept: '*/*' }), read({ accept: '*/*' })), false)
+    assert.equal(
+      sameReadbackNegotiation(read({ Accept: '*/*', accept: '*/*' }), read({ accept: '*/*' })),
+      false,
+    )
   })
 
   test('sameReadbackNegotiation: one unrecorded plane never binds; two unrecorded planes bind', () => {

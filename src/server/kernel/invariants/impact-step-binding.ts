@@ -112,7 +112,8 @@ export function sameImpactTarget(a: BindingStep, b: BindingStep): boolean {
  * beside an unrecorded one never binds (`negotiation_unobserved`).
  */
 export function sameReadbackNegotiation(a: BindingStep, b: BindingStep): boolean {
-  const unrecorded = (s: BindingStep): boolean => s.requestHeaders === null || s.requestHeaders === undefined
+  const unrecorded = (s: BindingStep): boolean =>
+    s.requestHeaders === null || s.requestHeaders === undefined
   if (unrecorded(a) && unrecorded(b)) return true
   return negotiationPlanesBind(
     negotiationLinesOf(a.requestHeaders && Object.entries(a.requestHeaders)),
