@@ -157,6 +157,9 @@
           },
           "responseJson": {
             "ok": true
+          },
+          "requestHeaders": {
+            "x-custom-action": "1"
           }
         },
         "unauthControl": {
@@ -175,6 +178,9 @@
           },
           "responseJson": {
             "error": "login_required"
+          },
+          "requestHeaders": {
+            "x-custom-action": "1"
           }
         },
         "beforeReadback": {
@@ -779,6 +785,9 @@
           },
           "responseJson": {
             "ok": true
+          },
+          "requestHeaders": {
+            "x-custom-action": "1"
           }
         },
         "unauthControl": {
@@ -797,6 +806,9 @@
           },
           "responseJson": {
             "error": "login_required"
+          },
+          "requestHeaders": {
+            "x-custom-action": "1"
           }
         },
         "beforeReadback": {

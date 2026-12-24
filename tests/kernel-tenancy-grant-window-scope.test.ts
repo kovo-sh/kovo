@@ -25,6 +25,7 @@ const ex = (over: Over): TenancyCanaryExchange => ({
   status: 200,
   actorPersona: null,
   actorTenant: null,
+  requestHeaders: {}, // an observed (empty) header plane: an unrecorded one never binds a readback
   ...over,
 })
 

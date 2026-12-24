@@ -477,6 +477,9 @@
           "responseJson": {
             "theme": "light",
             "locale": "en"
+          },
+          "requestHeaders": {
+            "accept": "application/json"
           }
         },
         "benignControlWrite": {
@@ -507,6 +510,9 @@
           "responseJson": {
             "theme": "dark",
             "locale": "en"
+          },
+          "requestHeaders": {
+            "accept": "application/json"
           }
         },
         "probeWrite": {

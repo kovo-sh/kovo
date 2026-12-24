@@ -15,6 +15,9 @@ import {
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { type BodyNaming, bodyNamesId, responseBodyPlane } from '../support/response-body-names.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import { armIdentitiesAdmit } from '../support/arm-identity-relation.ts'
+import { negotiationLinesOf, negotiationPlanesBind } from '../support/negotiation-binding.ts'
+import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { assessMidTierPeerWitness } from './tenancy-peer-midtier.ts'
 import type {
   HostCanaryMintRecord,
@@ -59,20 +62,25 @@ import {
   sealFacts,
 } from '../support/missing-authentication-request-authority.ts'
 
-type Ex = TenancyCanaryExchange
+/** A canary exchange as the pairing reads it: KIS / live projections carry the broker's sealed arm identity through. */
+type Ex = TenancyCanaryExchange & { readonly armIdentity?: Readonly<HostArmIdentity> | null }
 /** The probe's own concrete parent collection (its concrete object path minus the last segment). */
 const concreteParent = (x: FactExchange): string => objPath(x).replace(/\/[^/]+$/, '')
 /**
  * BH49 request-plane binding of two same-principal reads (afterRead vs before-read, peer baseline vs probe): same origin,
  * Host and negotiated representation (R3-05: a vendor-versioned Accept re-routes the read; an Accept-Language locale with
- * no translation 404s), no duplicate / conflicting query key, and
+ * no translation 404s; COUNCIL-ARM-IDENTITY: `negotiationPlanesBind`, so an unrecorded header plane, a repeated name or
+ * a one-sided `Accept` never binds), one host arm identity (`armIdentitiesAdmit` / `same_principal`: two attested arms
+ * bind only as `same_wire`), no duplicate / conflicting query key, and
  * BH39 `requestPlaneParityGap` over the RAW wire headers (the fact graph keeps one value per lower-cased name, so a
  * case-variant duplicate could hide a swapped tenant selector).
  */
 export function sameRequestPlane(a: Ex, af: FactExchange, b: Ex, bf: FactExchange): boolean {
   return (
     normStr(af.origin) === normStr(bf.origin) &&
-    ['host', 'accept', 'accept-language'].every(h => rawHdr(a, h) === rawHdr(b, h)) &&
+    rawHdr(a, 'host') === rawHdr(b, 'host') &&
+    negotiationPlanesBind(negotiationLinesOf(a.requestHeaders), negotiationLinesOf(b.requestHeaders)).ok &&
+    armIdentitiesAdmit(a.armIdentity, b.armIdentity, 'same_principal') &&
     !hasQueryConflict(a) &&
     !hasQueryConflict(b) &&
     sameQueryReading(af.pathAndQuery, bf.pathAndQuery) &&

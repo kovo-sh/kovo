@@ -309,7 +309,8 @@ function toOracleExchange(f: GoldenFixture, x: GoldenExchange): TenancyCanaryExc
   const p = x.persona ? f.personas.find(pp => pp.handle === x.persona) : undefined
   return {
     exchangeId: x.id, seq: x.seq, origin: f.origin, method: x.method, path: x.path,
-    ...(x.requestHeaders ? { requestHeaders: x.requestHeaders } : {}),
+    // The host always records the request header plane (empty when the fixture lists none): an unrecorded one never binds.
+    requestHeaders: x.requestHeaders ?? {},
     ...(x.requestBody !== undefined ? { requestBody: x.requestBody } : {}),
     status: x.status,
     ...(x.responseHeaders ? { responseHeaders: x.responseHeaders } : {}),
