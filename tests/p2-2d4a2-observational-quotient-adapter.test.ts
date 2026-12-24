@@ -7,7 +7,7 @@
  * unstamped arm and a truncated / contradicted request with typed misses. The producer's settled round is the one
  * authoritative `query_differential` verdict (one telemetry tag per settlement); a round that never repeated its baseline is
  * host-replayed as a full fresh six-arm window (`replayHostSixArmWindow`). HTTP boolean-pair operands (numeric, 64-bit
- * safe) clear the plane's 16-bit round floor (the 127-bit floor binds `db_wire_ast` digests), and a volatile request-id
+ * safe) clear the plane's 16-bit round floor (the 127-bit floor binds the snapshot plane), and a volatile request-id
  * / timestamp is projected out as repeat-drift Noise; a clean twin whose true / false arms differ only inside Noise
  * rejects `ambiguous_*`. All fixtures are synthetic (`app-a`).
  */
@@ -16,10 +16,7 @@ import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
-import type {
-  OrderEpochId,
-  SensorFactEnvelope,
-} from '../src/server/core/ports/kernel-host-ports.ts'
+import type { OrderEpochId } from '../src/server/core/ports/kernel-host-ports.ts'
 import {
   settleObservationalQuotientRound,
   type ObservationalQuotientRound,
@@ -220,26 +217,16 @@ describe('observational_quotient adapter: six-arm host round', () => {
     assert.equal(reason(settle(both)), 'request_contradicted')
   })
 
-  it('operand custody covers every plane: a model-supplied wire canary rejects operand_not_host_fresh', () => {
-    const envelope = {
-      orderEpochId: EPOCH,
-      status: 'complete',
-      records: [],
-    } as unknown as SensorFactEnvelope
-    const wire = edit(x => {
+  it('operand custody covers every plane: a model-supplied snapshot canary rejects operand_not_host_fresh', () => {
+    const snap = edit(x => {
       x.plane = {
-        kind: 'db_wire_ast_diff',
-        epoch: EPOCH,
-        envelope,
-        canaries: {
-          true_1: minted('a'.repeat(32)),
-          false_1: MODEL,
-          true_2: minted('b'.repeat(32)),
-          false_2: minted('c'.repeat(32)),
-        },
-      } as Round['plane']
+        kind: 'db_snapshot_diff',
+        originQuiesce: { kind: 'broker_origin_quiesced' },
+        snapshots: {},
+        operandCanaries: { round_1: minted('a'.repeat(32)), round_2: MODEL },
+      } as unknown as Round['plane']
     })
-    assert.equal(reason(settle(wire)), 'operand_not_host_fresh')
+    assert.equal(reason(settle(snap)), 'operand_not_host_fresh')
   })
 
   it('pure: the same round always settles to the same result', () => {
@@ -344,32 +331,6 @@ describe('observational_quotient adapter: HTTP boolean-pair operands and repeat-
       round_2: drawCanary('round_2'),
     })
     assert.equal(reason(settle(narrow)), 'canary_entropy_too_narrow')
-  })
-
-  it('(d) db_wire_ast digests keep the 127-bit floor: a narrower host-minted canary rejects', () => {
-    const envelope = {
-      orderEpochId: EPOCH,
-      status: 'complete',
-      records: [],
-    } as unknown as SensorFactEnvelope
-    for (const bits of [DRAW_BITS, 64, 126.9]) {
-      const wire = edit(x => {
-        x.plane = {
-          kind: 'db_wire_ast_diff',
-          epoch: EPOCH,
-          envelope,
-          canaries: {
-            true_1: { kind: 'host_minted', value: 'a'.repeat(32), entropyBits: bits },
-            false_1: minted('b'.repeat(32)),
-            true_2: minted('c'.repeat(32)),
-            false_2: minted('d'.repeat(32)),
-          },
-        } as Round['plane']
-      })
-      const out = settle(wire)
-      assert.equal(reason(out), 'canary_entropy_too_narrow')
-      assert.equal(out.ok ? 'confirmed' : out.rejectCode, 'causal_spec_malformed')
-    }
   })
 })
 

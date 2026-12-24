@@ -57,34 +57,43 @@ export function mapQueryDiffExchanges(
       },
     }
   }
+  if ('kind' in round) return { ...round, probe: f(round.probe), others: round.others.map(f) }
   const step = <S extends Step>(s: S): S => ({ ...s, store: f(s.store), trigger: f(s.trigger) })
   const [b1, b2] = round.baselines
   return { ...round, baselines: [step(b1), step(b2)], injected: round.injected.map(step) }
 }
 
-/** Every recorded exchange of the round, in window order (a stored round: each store, then its trigger). */
+/**
+ * Every recorded exchange of the round, in window order (a stored round: each store, then its trigger; a SQL
+ * containment round: its probe, then every other exchange the host dispatched in the mint-to-probe window).
+ */
 export const queryDiffExchangesOf = (round: QueryDiffRound): readonly QueryDiffExchange[] =>
   'arms' in round
     ? ARM_NAMES.map(n => round.arms[n])
-    : [...round.baselines, ...round.injected].flatMap(s => [s.store, s.trigger])
+    : 'kind' in round
+      ? [round.probe, ...round.others]
+      : [...round.baselines, ...round.injected].flatMap(s => [s.store, s.trigger])
 
 /** The round's host-minted operand words: each rides the wire on its own, so each is its own shielded canary. */
 function canariesOf(round: QueryDiffRound): KisCanary[] {
+  // A SQL containment round's breakout canary rides the wire whole (its host-placed quote included): one canary.
+  if ('kind' in round)
+    return round.canary.kind === 'host_minted' ? [operandCanary(round.canary.value)] : []
   const minted: readonly QuotientCanary[] =
     'arms' in round
       ? [round.roundCanaries.round_1, round.roundCanaries.round_2]
       : round.pairCanaries
   const words = minted.flatMap(c => (c.kind === 'host_minted' ? c.value.split(' ') : []))
-  return [...new Set(words)].map(value => ({
-    value,
-    purpose: 'query_differential_operand',
-    ownerPersona: 'host',
-    ownerTenant: null,
-    mintedInExchangeId: null,
-    mintedSeq: null,
-  }))
+  return [...new Set(words)].map(operandCanary)
 }
-
+const operandCanary = (value: string): KisCanary => ({
+  value,
+  purpose: 'query_differential_operand',
+  ownerPersona: 'host',
+  ownerTenant: null,
+  mintedInExchangeId: null,
+  mintedSeq: null,
+})
 const kernelResultOf = (v: QueryDiffVerdict): KisKernelResult => {
   const reasonCode = v.confirmed ? null : v.reasonCode
   return { confirmed: v.confirmed, reasonCode, rejectedBy: reasonCode, reason: v.reason }
@@ -96,6 +105,8 @@ function claimIdsOf(round: QueryDiffRound): { probe: string; controls: string[] 
     const { base_1, base_2, false_2 } = round.arms
     return { probe: false_2.exchangeId, controls: [base_1.exchangeId, base_2.exchangeId] }
   }
+  // A 1-request containment round has no baseline arm: its control is the statement journal itself.
+  if ('kind' in round) return { probe: round.probe.exchangeId, controls: [] }
   const controls = round.baselines.map(s => s.store.exchangeId)
   const probe = round.injected.findLast(s => s.polarity === 'false') ?? round.injected.at(-1)
   return { probe: probe?.store.exchangeId ?? controls[0]!, controls }
@@ -156,6 +167,7 @@ const isCanary = (c: unknown): boolean =>
 /** Whether a persisted `scenario.input` is one whole round of either order; a malformed one is refused, never coerced. */
 export function queryDiffRoundParses(v: Readonly<Record<string, unknown>>): boolean {
   if (!isVulnClass(v.vulnClass)) return false
+  if (v.kind !== undefined) return sqlContainmentRoundParses(v)
   if (v.order === undefined) {
     const { arms, roundCanaries: rc } = v
     return (
@@ -178,5 +190,29 @@ export function queryDiffRoundParses(v: Readonly<Record<string, unknown>>): bool
     v.injected.every(s => isStep(s) && (s.polarity === 'true' || s.polarity === 'false')) &&
     Array.isArray(v.pairCanaries) &&
     v.pairCanaries.every(isCanary)
+  )
+}
+
+/** A persisted `sql_containment` round: probe, other exchanges, breakout canary and statement journal all present. */
+function sqlContainmentRoundParses(v: Readonly<Record<string, unknown>>): boolean {
+  const { canary: c, journal: j } = v
+  return (
+    v.kind === 'sql_containment' &&
+    v.vulnClass === 'sqli_boolean' &&
+    v.arms === undefined &&
+    v.order === undefined &&
+    isExchange(v.probe) &&
+    Array.isArray(v.others) &&
+    v.others.every(isExchange) &&
+    isRec(c) &&
+    (c.kind === 'model_supplied' ||
+      (c.kind === 'host_minted' &&
+        typeof c.value === 'string' &&
+        typeof c.quoteOffset === 'number' &&
+        typeof c.entropyBits === 'number' &&
+        typeof c.mintedOrder === 'number')) &&
+    isRec(j) &&
+    (j.kind === 'truncated' ||
+      (j.kind === 'complete' && typeof j.orderEpochId === 'string' && Array.isArray(j.entries)))
   )
 }

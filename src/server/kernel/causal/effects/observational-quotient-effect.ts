@@ -8,14 +8,9 @@
  *  - `http_abba`: the response (status + Unicode tokens) modulo repeat drift `Noise = Drift(base_1, base_2) ∪
  *    Drift(t1, t2) ∪ Drift(f1, f2)` (`httpQuotient`); confirms `base ≈ true ≠ false` across both pairs only on a
  *    true / false difference outside Noise (every difference inside Noise is `ambiguous`). Its boolean-pair operands
- *    are numeric (they must fit a 64-bit integer), so the 127-bit canary floor binds the wire plane's digests and the
- *    snapshot plane only; the HTTP operands stay pairwise-fresh host-minted, token-symmetric and ABBA-ordered
+ *    are numeric (they must fit a 64-bit integer), so the 127-bit canary floor binds the snapshot plane only; the
+ *    HTTP operands stay pairwise-fresh host-minted, token-symmetric and ABBA-ordered
  *    (`OperandRule`);
- *  - `db_wire_ast_diff` (2A-1 sealed `db_wire_ast` envelope): the arm's correlated commands' normalized AST skeletons.
- *    Every injected arm's own host-minted canary rides the raw command text (`rawCommandCanaryDigests`: the host
- *    excludes bind parameters and string literals, so a bound slot is `baseline_is_bound_param`), every command in an
- *    arm's order window carries its `requestCorrelationId`, and the injected skeleton differs from the baseline's;
- *    a truncated envelope, an unread record or an `orderEpochId` mismatch fails closed;
  *  - `db_snapshot_diff`: the per-arm host-signed `(pre, post)` read pair bracketing that arm alone under broker origin
  *    quiescence; confirms the row delta homomorphism `Delta(base) = Delta(true) ≠ Delta(false)` strictly;
  *  - `stored_trigger_abba` (two-step `store -> trigger`, `storedScheduleQuotient`): NOT six arms but `2 + 2K` STORE
@@ -37,12 +32,12 @@
  * Ported `query-differential.ts` guards: causal ordering, `route_mismatch`, `operation_unbound`,
  * `request_contradicted`, `same_request_arms`, `true_arm_replays_baseline`, `false_arm_error` (plus fresh repeats and
  * all six arms `2xx`). The two observational planes (`http_abba`, `db_snapshot_diff`) credit `base ≈ true ≠ false`
- * only over controlled, host-fresh operands (`operandControl`); the wire plane's per-arm canaries are distinct by
- * design and its witness is the raw-command AST change itself. Every failure is a typed miss in the evaluator's
+ * only over controlled, host-fresh operands (`operandControl`). Council 2 M2 deleted the `db_wire_ast_diff` whole-window
+ * query-multiset plane (it diffed skeletons of unstripped literals); a statement-journal SQL breakout is the 1-request
+ * Token-Containment Law (`sql-containment.ts`). Every failure is a typed miss in the evaluator's
  * `CausalRejectCode`.
  */
-import { createHash } from 'node:crypto'
-import type { OrderEpochId, SensorFactEnvelope } from '../../../core/ports/kernel-host-ports.ts'
+import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
 import type { DbRowObservation, HostDbRowSnapshotFact } from '../../../host-db-snapshot-log.ts'
 import type { DbRowDiffOriginQuiesce } from '../db-row-diff-types.ts'
 import {
@@ -56,7 +51,7 @@ import { booleanCarrierRejection } from '../../support/boolean-pair.ts'
 import { foldStatus, outcomeIsOk } from '../../support/typed-outcome.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
 
-/** Uniform canary floor (bits): a coincidental raw-command hit occurs with probability <= 2^-127. */
+/** Uniform canary floor (bits) of the snapshot plane's exact canary words: a coincidental hit occurs w.p. <= 2^-127. */
 const CANARY_FLOOR_BITS = 127
 /**
  * Per-round floor of an `http_abba` boolean-pair canary (as `query-differential.ts`): the weakest host mint
@@ -66,7 +61,7 @@ const HTTP_ROUND_FLOOR_BITS = 16
 
 const ARM_NAMES = ['base_1', 'base_2', 'true_1', 'false_1', 'true_2', 'false_2'] as const
 export type QuotientArmName = (typeof ARM_NAMES)[number]
-export type InjectedArmName = Exclude<QuotientArmName, 'base_1' | 'base_2'>
+type InjectedArmName = Exclude<QuotientArmName, 'base_1' | 'base_2'>
 const INJECTED: readonly InjectedArmName[] = ['true_1', 'false_1', 'true_2', 'false_2']
 
 /** Send / completion stamps on the one shared host order counter (the plane's facts ride the same counter). */
@@ -113,12 +108,6 @@ export interface SnapshotPair {
 /** The six-arm planes (a stored schedule is `StoredSchedulePlane`). */
 export type ObservationPlane =
   | { readonly kind: 'http_abba'; readonly operandCanaries: RoundCanaries }
-  | {
-      readonly kind: 'db_wire_ast_diff'
-      readonly epoch: OrderEpochId
-      readonly envelope: SensorFactEnvelope
-      readonly canaries: Readonly<Record<InjectedArmName, QuotientCanary>>
-    }
   | {
       readonly kind: 'db_snapshot_diff'
       readonly originQuiesce: DbRowDiffOriginQuiesce
@@ -293,8 +282,6 @@ export function evaluateObservationalQuotientEffect(
   switch (p.kind) {
     case 'http_abba':
       return controlled(v, p.operandCanaries, 'http_boolean_pair', httpQuotient(a))
-    case 'db_wire_ast_diff':
-      return wireAstQuotient(p, a, v)
     case 'db_snapshot_diff':
       return controlled(v, p.operandCanaries, 'exact_canary_words', snapshotQuotient(p, a))
     default: {
@@ -604,74 +591,6 @@ function booleanQuotient(
   if (relate(o.true_1, o.false_1) !== 'differs' || relate(o.true_2, o.false_2) !== 'differs')
     return unwitnessed('false_arm_not_differs')
   return Object.freeze({ ok: true, entropyBits })
-}
-
-const sha = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
-
-/** The sealed `db_wire_ast` envelope: injected arms' canaries ride raw command text and change the AST skeleton. */
-function wireAstQuotient(
-  p: Extract<ObservationPlane, { kind: 'db_wire_ast_diff' }>,
-  a: Readonly<Record<QuotientArmName, QuotientArm>>,
-  v: Readonly<Record<QuotientArmName, string>>,
-): ObservationalQuotientResult {
-  const digests = new Map<InjectedArmName, string>()
-  let bits = Number.POSITIVE_INFINITY
-  for (const m of INJECTED) {
-    const c = p.canaries[m]
-    if (c.kind !== 'host_minted' || c.value.length === 0) return spec('canary_not_host_minted')
-    if (!(c.entropyBits >= CANARY_FLOOR_BITS)) return spec('canary_entropy_too_narrow')
-    // Each injected arm's slot carries its own canary and no other arm's; the baselines carry none.
-    if (ARM_NAMES.some(n => v[n].includes(c.value) !== (n === m))) return spec('canary_not_in_slot')
-    bits = Math.min(bits, c.entropyBits)
-    digests.set(m, sha(c.value))
-  }
-  const env = p.envelope
-  if (
-    env.orderEpochId !== p.epoch ||
-    env.records.some(r => r.orderEpochId !== p.epoch) ||
-    ARM_NAMES.some(n => a[n].span.orderEpochId !== p.epoch)
-  )
-    return unwitnessed('sensor_epoch_mismatch')
-  if (env.status !== 'complete') return unwitnessed('sensor_envelope_truncated')
-  for (let k = 1; k < env.records.length; k++)
-    if (!(env.records[k]!.hostOrder > env.records[k - 1]!.hostOrder))
-      return unwitnessed('sensor_order_not_monotonic')
-  const wire = env.records.flatMap(r => (r.kind === 'db_wire_ast' ? [r] : []))
-  const owner = new Map<string, QuotientArmName>(ARM_NAMES.map(n => [a[n].exchangeId, n]))
-  for (const r of wire) {
-    const n = owner.get(r.requestCorrelationId)
-    const inWindow = (m: QuotientArmName): boolean =>
-      r.hostOrder >= a[m].span.startOrder && r.hostOrder <= a[m].span.endOrder
-    // Every command in an arm's window is that arm's, every arm's command lies in its own window.
-    if (n === undefined || !inWindow(n) || ARM_NAMES.some(m => m !== n && inWindow(m)))
-      return unwitnessed('db_wire_uncorrelated')
-    if (r.content.kind === 'unread') return unwitnessed('sensor_record_unread')
-    if (INJECTED.some(m => m !== n && r.rawCommandCanaryDigests.includes(digests.get(m)!)))
-      return unwitnessed('canary_cross_talk')
-  }
-  const own = (n: QuotientArmName) => wire.filter(r => r.requestCorrelationId === a[n].exchangeId)
-  if (ARM_NAMES.some(n => own(n).length === 0)) return unwitnessed('db_wire_unobserved')
-  for (const n of INJECTED)
-    if (!own(n).some(r => r.rawCommandCanaryDigests.includes(digests.get(n)!)))
-      return unwitnessed('baseline_is_bound_param')
-  const o = (n: QuotientArmName): Obs =>
-    cls(
-      canon(
-        own(n)
-          .map(r => r.normalizedAstSkeletonHash)
-          .sort(),
-      ),
-    )
-  if (relate(o('base_1'), o('base_2')) !== 'equal')
-    return unwitnessed('ambiguous_baseline_volatile')
-  if (
-    relate(o('true_1'), o('true_2')) !== 'equal' ||
-    relate(o('false_1'), o('false_2')) !== 'equal'
-  )
-    return unwitnessed('ambiguous_repeat_volatile')
-  if (INJECTED.some(n => relate(o(n), o('base_1')) !== 'differs'))
-    return unwitnessed('wire_ast_unchanged')
-  return Object.freeze({ ok: true, entropyBits: bits })
 }
 
 /** Per-arm `(pre, post)` brackets under origin quiescence; the arm's class is its strict row delta. */

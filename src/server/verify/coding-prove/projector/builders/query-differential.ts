@@ -212,14 +212,16 @@ function sealStoredRound(
   }
 }
 
-/** Every exchange a round cites, in window order (a stored round: each store, then its trigger). */
+/** Every exchange a round cites, in window order (a stored round: each store, then its trigger; a containment: the probe). */
 const citedIdsOf = (round: QueryDiffRound): readonly string[] =>
   'arms' in round
     ? ARM_NAMES.map(n => round.arms[n].exchangeId)
-    : [...round.baselines, ...round.injected].flatMap(x => [
-        x.store.exchangeId,
-        x.trigger.exchangeId,
-      ])
+    : 'kind' in round
+      ? [round.probe.exchangeId]
+      : [...round.baselines, ...round.injected].flatMap(x => [
+          x.store.exchangeId,
+          x.trigger.exchangeId,
+        ])
 
 export const settle: ProjectorSettle = ({ core, state, input, prepared }) => {
   const vulnClass = queryDiffClassOf(input)

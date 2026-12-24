@@ -5,7 +5,7 @@
  * round's one counter, the host's single-pass `QuotientRequest` decode `decoded | contradicted | truncated`, the
  * whole-or-truncated response) plus either one citation per six-arm name (`base_1 < base_2 < t1 < f1 < f2 < t2`, or
  * the mirror; an arm the host never recorded is `missing`) and the round's observation plane (`http_abba |
- * db_wire_ast_diff | db_snapshot_diff`), or a `stored_trigger_abba` schedule citing every store and trigger read of its
+ * db_snapshot_diff`), or a `stored_trigger_abba` schedule citing every store and trigger read of its
  * `2 + 2K` host-randomized steps from the same ledger (`StoredQuotientRound`). Stored pairs are ADJACENT (Space 2,
  * `O_K`; sync with the effect's module doc): pair `k` is `[injected[2k], injected[2k + 1]]`, one true and one false
  * step in the orientation the host drew by CSPRNG after every pre-window exchange committed; the effect judges the
@@ -47,6 +47,11 @@ import {
   type StoredSchedule,
   type StoredStep,
 } from '../effects/observational-quotient-effect.ts'
+import {
+  evaluateSqlContainment,
+  type SqlBreakoutCanary,
+  type SqlStatementJournal,
+} from '../effects/sql-containment.ts'
 import { parseDecodedFormUrlEncodedPlane } from '../../../core/http/decoded-param-plane.ts'
 import { unicodeTokens } from '../../../core/text/unicode-tokens.ts'
 import { decodeMultipartEnvelope } from '../../../protocol/codecs/multipart-envelope.ts'
@@ -133,14 +138,12 @@ const fail = (rejectCode: Code, reason: string): Fail =>
     }),
   })
 
-/** Every operand canary the plane credits (the wire plane's per-arm canaries, else the two round canaries). */
+/** Every operand canary the plane credits (the two round canaries). */
 function planeCanaries(p: ObservationPlane): readonly QuotientCanary[] {
   switch (p.kind) {
     case 'http_abba':
     case 'db_snapshot_diff':
       return [p.operandCanaries.round_1, p.operandCanaries.round_2]
-    case 'db_wire_ast_diff':
-      return [p.canaries.true_1, p.canaries.false_1, p.canaries.true_2, p.canaries.false_2]
     default: {
       const unknown: never = p
       return unknown
@@ -252,9 +255,26 @@ export interface StoredQueryDiffRound extends StoredSchedule<QueryDiffExchange> 
   /** Pair `k`'s host-minted operand words (the adjacent `injected[2k]` / `injected[2k + 1]` true and false stores). */
   readonly pairCanaries: readonly QuotientCanary[]
 }
-export type QueryDiffRound = FirstOrderQueryDiffRound | StoredQueryDiffRound
+/**
+ * Council 2 M2: one 1-request SQL Token-Containment round (`sql-containment.ts`): the probe carrying the host's
+ * breakout canary, every other exchange the host dispatched from the mint through the probe's completion, and the
+ * cloned server's statement journal. The probe decodes over the whole request plane (every header a leaf), so a quote
+ * any request byte outside the slot carries is the client's own.
+ */
+export interface SqlContainmentRound {
+  readonly kind: 'sql_containment'
+  readonly vulnClass: 'sqli_boolean'
+  readonly probe: QueryDiffExchange
+  readonly others: readonly QueryDiffExchange[]
+  readonly canary: SqlBreakoutCanary
+  readonly journal: SqlStatementJournal
+}
+export type QueryDiffRound = FirstOrderQueryDiffRound | StoredQueryDiffRound | SqlContainmentRound
+type QuotientQueryDiffRound = Exclude<QueryDiffRound, SqlContainmentRound>
 const isStored = (r: QueryDiffRound): r is StoredQueryDiffRound =>
   'order' in r && r.order === 'store_then_trigger'
+const isContainment = (r: QueryDiffRound): r is SqlContainmentRound =>
+  'kind' in r && r.kind === 'sql_containment'
 export interface QueryDiffVerdict {
   readonly confirmed: boolean
   readonly oracleId: 'query_differential'
@@ -454,6 +474,7 @@ function sealedQuotientResponse(
 }
 
 const QD_EPOCH = Object.freeze({ id: 'query-differential-round' })
+const NO_UNSLOTTED_HEADERS: ReadonlySet<string> = new Set<string>()
 const UNREAD_RESPONSE: QuotientResponse = Object.freeze({ kind: 'truncated' })
 /** The effect's response-plane groups, judged in this order (`true_arm_error` before `false_arm_error`). */
 const OUTCOME_GROUPS: readonly (readonly [string, PolarExchange['group']])[] = [
@@ -470,7 +491,7 @@ const SIX_ARM_GROUP: Readonly<Record<QuotientArmName, PolarExchange['group']>> =
   false_2: 'false',
 })
 /** The round's store (or six-arm) requests and, for a stored round, its trigger reads, each in host send order. */
-function polarExchanges(input: QueryDiffRound): {
+function polarExchanges(input: QuotientQueryDiffRound): {
   readonly stores: readonly PolarExchange[]
   readonly triggers: readonly PolarExchange[]
 } {
@@ -489,11 +510,8 @@ function polarExchanges(input: QueryDiffRound): {
   }
 }
 
-/** Seals, decodes and settles one host-recorded six-arm or stored `query_differential` round (module doc); pure. */
-export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVerdict {
-  const { vulnClass } = input
-  const { stores, triggers } = polarExchanges(input)
-  const probe = (stores.findLast(a => a.group === 'false') ?? stores.at(-1))?.ex.exchangeId ?? ''
+/** The verdict / reject constructors of one round whose probe is `probe`. */
+function verdictsOf(vulnClass: QueryDiffVulnClass, probe: string) {
   const verdict = (reasonCode: string, reason: string, witness = probe): QueryDiffVerdict =>
     Object.freeze({
       confirmed: reasonCode === 'confirmed',
@@ -505,6 +523,52 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
     })
   const reject = (r: Fail, witness = probe): QueryDiffVerdict =>
     verdict(r.unsat.reason.split(':', 1)[0]!, `${r.rejectCode}: ${r.unsat.reason}`, witness)
+  return { verdict, reject }
+}
+
+/** Seals the probe's request plane once and settles one SQL Token-Containment round (`SqlContainmentRound`); pure. */
+function settleSqlContainmentRound(input: SqlContainmentRound): QueryDiffVerdict {
+  const probe = input.probe
+  const { verdict, reject } = verdictsOf(input.vulnClass, probe.exchangeId)
+  let view: EvidenceView
+  try {
+    view = sealLiveEvidenceView({
+      kind: 'outcome_oracle_exchanges',
+      epoch: QD_EPOCH,
+      custody: 'legacy_host_window',
+      exchanges: [{ ...probe, seq: 0 }],
+    })
+  } catch (err) {
+    if (err instanceof TypeError) return reject(fail('causal_spec_malformed', 'arm_unsealable'))
+    throw err
+  }
+  const spanOf = (e: QueryDiffExchange) => (e.stamp.kind === 'stamped' ? e.stamp.span : null)
+  const result = evaluateSqlContainment({
+    probe: {
+      exchangeId: probe.exchangeId,
+      span: spanOf(probe),
+      // Every header is a leaf (framing included: a digit-only value never carries a quote).
+      request: sealedQuotientRequest(view, probe, NO_UNSLOTTED_HEADERS),
+    },
+    others: input.others.map(e => ({ exchangeId: e.exchangeId, span: spanOf(e) })),
+    canary: input.canary,
+    journal: input.journal,
+  })
+  if (!result.ok) return reject(result)
+  return verdict(
+    'confirmed',
+    "the host canary's minted quote closed the application's SQL string literal in the server's own statement log",
+  )
+}
+
+/** Seals, decodes and settles one host-recorded six-arm, stored or SQL-containment round (module doc); pure. */
+export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVerdict {
+  if (isContainment(input)) return settleSqlContainmentRound(input)
+  const round: QuotientQueryDiffRound = input
+  const { vulnClass } = round
+  const { stores, triggers } = polarExchanges(round)
+  const probe = (stores.findLast(a => a.group === 'false') ?? stores.at(-1))?.ex.exchangeId ?? ''
+  const { verdict, reject } = verdictsOf(vulnClass, probe)
   const exchanges = [...stores, ...triggers].map(a => a.ex)
   if (new Set(exchanges.map(e => e.exchangeId)).size !== exchanges.length)
     return reject(fail('causal_spec_malformed', 'duplicate_exchange'))
@@ -564,30 +628,30 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
     arm: e.exchangeId,
   })
   const settle = (arms: readonly SealedQuotientArm[]) =>
-    isStored(input)
+    isStored(round)
       ? settleObservationalQuotientRound({
           ledger: arms,
           probe,
           slot: split[0] ?? '',
           plane: {
             kind: 'stored_trigger_abba',
-            scheduleCustody: input.scheduleCustody,
+            scheduleCustody: round.scheduleCustody,
             baselines: [
               {
-                store: observed(input.baselines[0].store),
-                trigger: observed(input.baselines[0].trigger),
+                store: observed(round.baselines[0].store),
+                trigger: observed(round.baselines[0].trigger),
               },
               {
-                store: observed(input.baselines[1].store),
-                trigger: observed(input.baselines[1].trigger),
+                store: observed(round.baselines[1].store),
+                trigger: observed(round.baselines[1].trigger),
               },
             ],
-            injected: input.injected.map(s => ({
+            injected: round.injected.map(s => ({
               polarity: s.polarity,
               store: observed(s.store),
               trigger: observed(s.trigger),
             })),
-            pairCanaries: input.pairCanaries,
+            pairCanaries: round.pairCanaries,
           },
         })
       : settleObservationalQuotientRound({
@@ -595,9 +659,9 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
           probe,
           slot: split[0] ?? '',
           arms: Object.fromEntries(
-            ARM_NAMES.map(n => [n, observed(input.arms[n])] as const),
+            ARM_NAMES.map(n => [n, observed(round.arms[n])] as const),
           ) as Record<QuotientArmName, CitedQuotientArm>,
-          plane: { kind: 'http_abba', operandCanaries: input.roundCanaries },
+          plane: { kind: 'http_abba', operandCanaries: round.roundCanaries },
         })
   // Custody, order and the request plane judge before any response (the effect's own precedence): the round settled
   // with every response unread stops at its first earlier miss, else at `response_truncated`. A response-plane error
@@ -627,8 +691,8 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
     return verdict('error_only_evidence', 'sqli_error is never confirmed by a boolean quotient')
   return verdict(
     'confirmed',
-    isStored(input)
-      ? `stored base ≈ true ≠ false on the trigger reads outside repeat-drift noise across ${input.pairCanaries.length} ` +
+    isStored(round)
+      ? `stored base ≈ true ≠ false on the trigger reads outside repeat-drift noise across ${round.pairCanaries.length} ` +
           'host-fresh pairs in a host-randomized schedule'
       : 'base ≈ true ≠ false outside repeat-drift noise across two host-fresh ABBA pairs',
   )
