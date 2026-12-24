@@ -47,13 +47,32 @@ const freshSetupOf = (batchId: string, seq: number, t: Span, body: SetupBody) =>
     body === 'unique'
       ? JSON.stringify({ token })
       : `{"token":"fresh-${batchId}-other-token","token":"${token}"}`
-  const exchange = ex(`${batchId}-fresh`, seq, 'POST', '/api/v1/fresh-state', 201, {}, { token }, t, raw)
+  const exchange = ex(
+    `${batchId}-fresh`,
+    seq,
+    'POST',
+    '/api/v1/fresh-state',
+    201,
+    {},
+    { token },
+    t,
+    raw,
+  )
   return { exchange, token }
 }
 const CP = ['kc-8e96-par-canary-01', 'kc-8e96-par-canary-02']
 const CS = ['kc-8e96-ser-canary-01', 'kc-8e96-ser-canary-02']
 const write = (id: string, seq: number, c: string, status: number, t: Span) =>
-  ex(id, seq, 'POST', '/api/v1/profile/nickname', status, { nickname: c }, status < 300 ? { ok: true } : { error: 'set' }, t)
+  ex(
+    id,
+    seq,
+    'POST',
+    '/api/v1/profile/nickname',
+    status,
+    { nickname: c },
+    status < 300 ? { ok: true } : { error: 'set' },
+    t,
+  )
 const audit = (id: string, seq: number, values: string[], t: Span) =>
   ex(id, seq, 'GET', '/api/v1/profile/activity', 200, undefined, { events: values }, t)
 
@@ -74,12 +93,23 @@ function setOnce(body: SetupBody): MixedOpRaceInput {
     freshStateId: 'fresh-ser',
     freshSetup: freshSetupOf('ser', 3, [1900, 1950], 'unique'),
     arms: [
-      { exchange: write('s1', 4, CS[0]!, 200, [2000, 2050]), witnessValue: CS[0]!, redemption: null },
-      { exchange: write('s2', 5, CS[1]!, 409, [2100, 2150]), witnessValue: CS[1]!, redemption: null },
+      {
+        exchange: write('s1', 4, CS[0]!, 200, [2000, 2050]),
+        witnessValue: CS[0]!,
+        redemption: null,
+      },
+      {
+        exchange: write('s2', 5, CS[1]!, 409, [2100, 2150]),
+        witnessValue: CS[1]!,
+        redemption: null,
+      },
     ],
     afterReadback: audit('s-rb', 6, [CS[0]!], [2200, 2210]),
   }
-  const transcript = [parallel, serial].flatMap(r => [...r.arms.map(a => a.exchange), r.afterReadback!])
+  const transcript = [parallel, serial].flatMap(r => [
+    ...r.arms.map(a => a.exchange),
+    r.afterReadback!,
+  ])
   return {
     invariant: 'count_exceeds_serial',
     allowedLimit: 1,
