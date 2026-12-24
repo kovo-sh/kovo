@@ -388,8 +388,7 @@ export async function browserLoginStrategy(
       step = 'identifier'
       const account = { email, password }
       const idpPage = page
-      const answer = () =>
-        answerLabIdp(idpPage, vendorRoutes, labRequest, account, deps.timeoutMs)
+      const answer = () => answerLabIdp(idpPage, vendorRoutes, labRequest, account, deps.timeoutMs)
       await submitStep(idpPage, answer, [{ selector: LAB_IDP_FORM, state: 'hidden' }])
     } else {
       await assertDeclaredFieldRendered(emailField, 'emailField')

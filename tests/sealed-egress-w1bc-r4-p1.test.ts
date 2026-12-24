@@ -206,10 +206,9 @@ describe('a form login in a page that writes in the background', () => {
     await policy.signInWrites?.withSubmit(async () => {
       assert.deepEqual(await route(formPost(`${app.origin}/login`)), ['abort:aborted'])
     })
-    assert.deepEqual(
-      await route({ url: () => `${app.origin}/login`, method: () => 'GET' }),
-      ['continue'],
-    )
+    assert.deepEqual(await route({ url: () => `${app.origin}/login`, method: () => 'GET' }), [
+      'continue',
+    ])
   })
 
   test("a sign-in refused because an earlier write ended its step is Kovo's doing, not a wrong password", async t => {

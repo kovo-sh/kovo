@@ -29,7 +29,13 @@ const hasContent = (status: number): boolean => status !== 204 && status !== 205
 
 /** A body that is one bare token, as text or as a JSON string: no JSON object to walk. */
 function isBareCredential(body: string): boolean {
-  return credentialShape(body.trim().replace(/^"(.*)"$/s, '$1')) !== null
+  let value: unknown
+  try {
+    value = JSON.parse(body)
+  } catch {
+    value = body // not JSON: the text itself
+  }
+  return typeof value === 'string' && credentialShape(value.trim()) !== null
 }
 
 async function mintsOf(response: SignInResponse): Promise<ResponseMints> {

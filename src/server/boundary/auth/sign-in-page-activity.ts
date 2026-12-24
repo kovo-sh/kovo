@@ -43,7 +43,8 @@ export class SignInPageActivity {
       this.#inFlight.clear()
       this.#submitted = true
     }
-    if (this.#typed !== null && request.postDataBuffer?.()?.includes(this.#typed)) this.#submitted = true
+    if (this.#typed !== null && request.postDataBuffer?.()?.includes(this.#typed))
+      this.#submitted = true
     this.#inFlight.add(request)
     this.#changed()
   }

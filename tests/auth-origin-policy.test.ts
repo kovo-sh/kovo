@@ -76,8 +76,15 @@ const answer =
   () =>
     readResponseMints({
       ...{ url: () => `${APP}/login`, status: () => status },
-      request: () => ({ url: () => `${APP}/login`, method: () => 'POST', resourceType: () => 'fetch' }),
-      ...{ allHeaders: async () => headers, text: async () => (typeof body === 'string' ? body : await body()) },
+      request: () => ({
+        url: () => `${APP}/login`,
+        method: () => 'POST',
+        resourceType: () => 'fetch',
+      }),
+      ...{
+        allHeaders: async () => headers,
+        text: async () => (typeof body === 'string' ? body : await body()),
+      },
     })
 
 describe('the writes of a scripted sign-in', () => {
@@ -297,7 +304,11 @@ describe('the writes of a scripted sign-in', () => {
     assert.equal(writes.redeem('POST', login), false)
     writes.release(second, 'POST', login)
     writes.abandon(first)
-    assert.equal(writes.redeem('POST', login), true, 'a spent request takes no other write its pass')
+    assert.equal(
+      writes.redeem('POST', login),
+      true,
+      'a spent request takes no other write its pass',
+    )
     writes.release(second, 'POST', login)
     writes.abandon(second)
     assert.equal(writes.redeem('POST', login), false, 'the browser gave the write up')

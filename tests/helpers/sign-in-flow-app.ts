@@ -29,7 +29,10 @@ export const ON_LOAD_WRITE = `<script>
     .then(how => fetch('/seen?landing=' + how))
 </script>`
 
-function send(res: ServerResponse, { status = 200, headers, body = '<p>ok</p>', json }: FlowAnswer) {
+function send(
+  res: ServerResponse,
+  { status = 200, headers, body = '<p>ok</p>', json }: FlowAnswer,
+) {
   const type = json === undefined ? 'text/html; charset=utf-8' : 'application/json'
   res.writeHead(status, { 'content-type': type, ...headers })
   res.end(json === undefined ? `<!doctype html>${body}` : JSON.stringify(json))
