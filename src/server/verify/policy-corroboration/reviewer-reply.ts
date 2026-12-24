@@ -9,11 +9,11 @@ import type { CitedSpan, SpanVerification } from './span-attestor.ts'
 import type { RoledCitation, SourceReviewFacts } from './verdict-facts-shared.ts'
 
 /** The three labels the Defense-Attorney chooses from (offered in a per-call host-drawn permutation). */
-export const DEFENSE_ATTORNEY_LABELS = Object.freeze([
+export const DEFENSE_ATTORNEY_LABELS = [
   'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
   'EXPLICIT_RESTRICTION_VIOLATED',
   'INSUFFICIENT_EVIDENCE',
-] as const)
+] as const
 export type DefenseAttorneyLabel = (typeof DEFENSE_ATTORNEY_LABELS)[number]
 /** One permutation of all three labels: exactly the order the `submit_verdict` schema offered them in. */
 export type LabelPermutation = readonly [

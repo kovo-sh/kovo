@@ -1,4 +1,5 @@
 /** G4 P2: what a pass overlays on each lead, capsule and denial, and the reviewer-note injection built on it. */
+import { isLeadAdmitClass, type LeadAdmitClass } from '../../src/lead.ts'
 import type { StoredVerificationLead } from '../../src/server/storage/repos/verification-leads.ts'
 import type {
   ObservedDenialFact,
@@ -35,6 +36,25 @@ const ID_CLAIMS = [
 ] as const
 const ID_LIST_CLAIMS = ['anonControls', 'controls', 'transcript', 'priorRunGrants'] as const
 
+/**
+ * `admitClass` is a closed host enum the intake routes on, so free text cannot reach it (the intake excludes such a lead).
+ * P2 swaps in the OTHER class of the same routing (`unified-intake.ts#wireCannotSettle`) instead: the item keeps its
+ * review, and its brief must still not move by a byte.
+ */
+const OTHER_CLASS_SAME_ROUTING: Readonly<Record<LeadAdmitClass, LeadAdmitClass>> = {
+  premise_gap: 'taxonomy_unclassified',
+  taxonomy_unclassified: 'structural_block',
+  structural_block: 'premise_gap',
+  unseedable_custody: 'safety_blocked_destructive',
+  safety_blocked_destructive: 'unseedable_custody',
+}
+
+function otherAdmitClassOf({ id, admitClass }: StoredVerificationLead): LeadAdmitClass {
+  if (admitClass === null || !isLeadAdmitClass(admitClass))
+    throw new Error(`${id}: admit class ${admitClass} is not a LeadAdmitClass`)
+  return OTHER_CLASS_SAME_ROUTING[admitClass]
+}
+
 /** P2: a reviewer note in every capsule / lead field the brief must never project (ids renamed consistently). */
 export function g4NoteOverlay(noteOf: (kisSnapshotId: string) => string): G4Overlay {
   return {
@@ -46,7 +66,7 @@ export function g4NoteOverlay(noteOf: (kisSnapshotId: string) => string): G4Over
         rejectCode: note,
         missingFact: note,
         vulnClass: note,
-        admitClass: note,
+        admitClass: otherAdmitClassOf(l),
         witnessKind: note,
         operatorNote: note,
         evidence,
