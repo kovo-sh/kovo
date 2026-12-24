@@ -87,10 +87,24 @@ function enclosed(segment: string, open: string, close: string): string | undefi
   return segment.length >= 2 && segment.startsWith(open) && segment.endsWith(close) ? segment.slice(1, -1) : undefined
 }
 
-/** OpenAPI `{id}`. */
+/** True when every `}` in `text` closes an earlier `{` and every `{` is closed (`[0-9]{4}`, not `x}-{y`). */
+function bracesBalanced(text: string): boolean {
+  let depth = 0
+  for (const ch of text) {
+    if (ch === '{') depth += 1
+    else if (ch === '}' && --depth < 0) return false
+  }
+  return depth === 0
+}
+
+/** OpenAPI `{id}` and the `{id:constraint}` spelling (ASP.NET / Symfony / FastAPI path converters, `{code:[0-9]{4}}`). */
 function openApiParamName(segment: string): string | undefined {
   const inner = enclosed(segment, '{', '}')
-  return inner !== undefined && isParamName(inner) ? inner : undefined
+  if (inner === undefined) return undefined
+  const colon = inner.indexOf(':')
+  const name = colon < 0 ? inner : inner.slice(0, colon)
+  if (colon >= 0 && !bracesBalanced(inner.slice(colon + 1))) return undefined
+  return isParamName(name) ? name : undefined
 }
 
 /** Django / Flask `<id>` / `<int:id>` (converter `[A-Za-z0-9_]+`). */
@@ -230,7 +244,7 @@ function frameworkParamName(segment: string): string | undefined {
 
 /**
  * THE named route-placeholder grammar: the parameter name of an Express / Next.js / OpenAPI / Django template
- * segment (`:orgId`, `[...slug]`, `{orgId}`, `<int:id>` -> `orgId` / `slug` / `orgId` / `id`); `undefined` otherwise.
+ * segment (`:orgId`, `[...slug]`, `{orgId}`, `{orgId:uuid}`, `<int:id>` -> `orgId` / `slug` / `orgId` / `id`); `undefined` otherwise.
  */
 export function placeholderName(segment: string): string | undefined {
   return expressParamName(segment) ?? frameworkParamName(segment)
