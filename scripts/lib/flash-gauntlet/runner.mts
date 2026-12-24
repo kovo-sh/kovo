@@ -301,7 +301,7 @@ type SeedProvider = {
 }
 
 /** Operator profile ROWS (never keys) plus the operator `credentials/` dir the scans read keys from in place. */
-interface ModelCustody {
+export interface ModelCustody {
   readonly credentialsDir: string
   readonly providers: readonly SeedProvider[]
   readonly profiles: readonly SeedProfile[]
@@ -311,7 +311,10 @@ interface ModelCustody {
  * Read the operator store's enabled profile rows through a read-only `VACUUM INTO` copy under `scratchRoot` (a live
  * server may hold the store lock), removed at once. Fails closed without credentials/ or any enabled profile.
  */
-async function operatorModelCustody(dataDir: string, scratchRoot: string): Promise<ModelCustody> {
+export async function operatorModelCustody(
+  dataDir: string,
+  scratchRoot: string,
+): Promise<ModelCustody> {
   const credentialsDir = join(dataDir, 'credentials')
   const db = join(dataDir, 'kovo.sqlite')
   if (!existsSync(credentialsDir) || !existsSync(db))
@@ -354,7 +357,7 @@ async function operatorModelCustody(dataDir: string, scratchRoot: string): Promi
   }
 }
 
-async function seedScanStore(custody: ModelCustody, storeDir: string): Promise<void> {
+export async function seedScanStore(custody: ModelCustody, storeDir: string): Promise<void> {
   mkdirSync(storeDir, { recursive: true, mode: 0o700 })
   const { Store } = await import('../../../src/server/store.ts')
   const store = new Store(storeDir, { autoRecover: false })
