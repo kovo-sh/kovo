@@ -1,0 +1,216 @@
+/**
+ * Council 2 M2: the 1-request SQL Token-Containment Law (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM, zero-regex,
+ * zero-wordlist). One probe request carries a host-minted breakout canary `V` (random text around ONE host-placed SQL
+ * quote at `quoteOffset`); the server's own statement log (Postgres `csvlog`, MySQL `general_log`) records the text it
+ * executed. The probe confirms only when ONE statement the probe alone could have caused shows, by SQL lexical grammar
+ * (`core/text/sql-tokens.ts`) and nothing else:
+ *  1. `V` verbatim and contiguous inside the statement, inside the whole contiguous slot value `S` the probe sent;
+ *  2. a string literal that opens strictly before `S` (the application's quote: never a byte the client sent) and
+ *     closes exactly at `V`'s host-minted quote;
+ *  3. the token right after that close starts inside `V` and is SQL syntax (`word` / `operator` / `comment`), never an
+ *     adjacent literal the server would concatenate back into one string;
+ *  4. the client sent no other SQL quote of `V`'s kind: none in `S` before `V`, none in any other request leaf.
+ * An escaped literal (`''` / `\'`), a bound parameter, a client-side-interpolated ORM query and a split-word search
+ * never carry `V` raw (`baseline_is_bound_param`); a literal or comment wholly holding `V`, a quote the client opened
+ * (a SQL console, a filter DSL) and a statement-log site other than the server's top-level client-statement logger (a
+ * stored function's `RAISE`, an internal / nested query, an absent `csvlog` location) never confirm.
+ * Attribution: the canary is minted on the shared host order counter strictly before the probe was sent, no other
+ * host exchange overlaps `[mint, probe done]`, every credited statement lies strictly inside the probe's span, and no
+ * statement carries `V` before the probe was sent. Fail closed: a truncated journal or statement text, an unreadable
+ * statement, an unstamped exchange or an epoch mismatch never confirms. Every failure is a typed miss in the
+ * evaluator's `CausalRejectCode`.
+ */
+import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
+import { lexSqlTokens, type SqlDialect, type SqlToken } from '../../../core/text/sql-tokens.ts'
+import type {
+  ObservationalQuotientResult,
+  OrderSpan,
+  QuotientRequest,
+} from './observational-quotient-effect.ts'
+
+/** Uniform canary floor (bits), as the quotient planes': a coincidental raw-statement hit occurs w.p. <= 2^-127. */
+const CANARY_FLOOR_BITS = 127
+
+/** The host-minted breakout canary `V`; `mintedOrder` stamps the mint on the shared host order counter. */
+export type SqlBreakoutCanary =
+  | {
+      readonly kind: 'host_minted'
+      readonly value: string
+      /** Index in `value` of the ONE SQL quote the host placed (`'` or `"`). */
+      readonly quoteOffset: number
+      readonly entropyBits: number
+      readonly mintedOrder: number
+    }
+  | { readonly kind: 'model_supplied' }
+
+/**
+ * Where the statement log's own site attests the entry: `client_statement` (the server's top-level statement logger:
+ * the Postgres `csvlog` `location` of the simple-query / execute-message logger, a MySQL `general_log` `Query` /
+ * `Execute` row), `other_site` (a user-logged message such as a stored function's `RAISE`, an internal or nested
+ * query) or `absent` (no location column was logged).
+ */
+export type SqlLogLocation = 'client_statement' | 'other_site' | 'absent'
+export type SqlStatementSource =
+  | { readonly engine: 'postgres'; readonly log: 'csvlog'; readonly location: SqlLogLocation }
+  | { readonly engine: 'mysql'; readonly log: 'general_log'; readonly location: SqlLogLocation }
+export interface SqlStatementEntry {
+  readonly orderEpochId: OrderEpochId
+  readonly hostOrder: number
+  readonly source: SqlStatementSource
+  readonly text: { readonly kind: 'whole'; readonly sql: string } | { readonly kind: 'truncated' }
+}
+/** The cloned server's statement journal over the round (`truncated`: any dropped or cut log row). */
+export type SqlStatementJournal =
+  | {
+      readonly kind: 'complete'
+      readonly orderEpochId: OrderEpochId
+      readonly entries: readonly SqlStatementEntry[]
+    }
+  | { readonly kind: 'truncated' }
+/** One host-dispatched exchange on the round's counter (`span: null`: the host never stamped it). */
+export interface SqlContainmentExchange {
+  readonly exchangeId: string
+  readonly span: OrderSpan | null
+}
+export interface SqlContainmentInput {
+  readonly probe: SqlContainmentExchange & { readonly request: QuotientRequest }
+  /** Every other exchange the round's host dispatched from the canary mint through the probe's completion. */
+  readonly others: readonly SqlContainmentExchange[]
+  readonly canary: SqlBreakoutCanary
+  readonly journal: SqlStatementJournal
+}
+
+type Fail = Extract<ObservationalQuotientResult, { readonly ok: false }>
+type Code = Fail['rejectCode']
+const NEXT_MOVE: Readonly<Record<Code, Fail['unsat']['nextMove']>> = Object.freeze({
+  causal_spec_malformed: 'cite_projected_arms',
+  causal_boundary_uncontrolled: 'witness_dimension_control',
+  causal_effect_unwitnessed: 'redraw_host_entropy',
+})
+const miss = (rejectCode: Code, reason: string): Fail =>
+  Object.freeze({
+    ok: false,
+    rejectCode,
+    unsat: Object.freeze({
+      ok: false,
+      kind: 'primitive',
+      primitive: 'observational_quotient',
+      reason,
+      nextMove: NEXT_MOVE[rejectCode],
+    }),
+  })
+const spec = (reason: string): Fail => miss('causal_spec_malformed', reason)
+const uncontrolled = (reason: string): Fail => miss('causal_boundary_uncontrolled', reason)
+const unwitnessed = (reason: string): Fail => miss('causal_effect_unwitnessed', reason)
+
+const isOrder = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0
+const stampedOn = (epoch: OrderEpochId, s: OrderSpan | null): s is OrderSpan =>
+  s !== null &&
+  s.orderEpochId === epoch &&
+  isOrder(s.startOrder) &&
+  isOrder(s.endOrder) &&
+  s.startOrder < s.endOrder
+const QUOTES: ReadonlySet<string> = new Set(["'", '"'])
+/** Literal delimiters a single quote character closes (a dollar-quoted body never closes at one). */
+const CLOSES_AT: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze({
+  "'": new Set(['single', 'escape_single']),
+  '"': new Set(['double']),
+})
+const BREAKOUT_KINDS: ReadonlySet<SqlToken['kind']> = new Set(['word', 'operator', 'comment'])
+const dialectOf = (s: SqlStatementSource): SqlDialect => s.engine
+
+/** Every index of `needle` in `hay` (overlaps included). */
+function occurrences(hay: string, needle: string): number[] {
+  const out: number[] = []
+  for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + 1)) out.push(at)
+  return out
+}
+
+/**
+ * Does the statement show the law at `V`'s occurrence `vAt` (module doc rules 1-3)? `slot` = `S`, `vInSlot` = `V`'s
+ * offset in `S`.
+ */
+function containedAt(
+  sql: string,
+  tokens: readonly SqlToken[],
+  vAt: number,
+  v: { readonly value: string; readonly quoteOffset: number },
+  slot: { readonly value: string; readonly vInSlot: number },
+): boolean {
+  const sAt = vAt - slot.vInSlot
+  if (sAt < 0 || !sql.startsWith(slot.value, sAt)) return false
+  const close = vAt + v.quoteOffset
+  const k = tokens.findIndex(t => t.end - 1 === close)
+  const lit = tokens[k]
+  if (lit === undefined || lit.kind !== 'string_literal' || !(lit.start < sAt)) return false
+  if (!CLOSES_AT[v.value.charAt(v.quoteOffset)]?.has(lit.delimiter)) return false
+  const next = tokens[k + 1]
+  return next !== undefined && next.start < vAt + v.value.length && BREAKOUT_KINDS.has(next.kind)
+}
+
+/** Judges one 1-request SQL Token-Containment round (module doc); pure: the same input always yields the same result. */
+export function evaluateSqlContainment(i: SqlContainmentInput): ObservationalQuotientResult {
+  const c = i.canary
+  if (c.kind !== 'host_minted' || c.value.length === 0) return spec('canary_not_host_minted')
+  if (!(c.entropyBits >= CANARY_FLOOR_BITS)) return spec('canary_entropy_too_narrow')
+  const quote = isOrder(c.quoteOffset) ? c.value.charAt(c.quoteOffset) : ''
+  if (!QUOTES.has(quote) || !isOrder(c.mintedOrder)) return spec('canary_not_host_minted')
+  const j = i.journal
+  if (j.kind !== 'complete') return unwitnessed('sensor_envelope_truncated')
+  const epoch = j.orderEpochId
+  const span = i.probe.span
+  if (!stampedOn(epoch, span)) return spec('arm_stamp_malformed')
+  if (!(c.mintedOrder < span.startOrder)) return uncontrolled('canary_not_fresh')
+  // Attribution: only the probe's bytes can carry `V` into the target between the mint and the probe's completion.
+  for (const o of i.others) {
+    if (o.exchangeId === i.probe.exchangeId) return spec('duplicate_exchange')
+    if (!stampedOn(epoch, o.span)) return uncontrolled('arm_unstamped')
+    if (o.span.endOrder >= c.mintedOrder && o.span.startOrder <= span.endOrder)
+      return uncontrolled('canary_cross_talk')
+  }
+  const req = i.probe.request
+  if (req.kind === 'contradicted') return spec('request_contradicted')
+  if (req.kind === 'truncated') return unwitnessed('request_truncated')
+  const carriers = req.leaves.filter(l => l.value.includes(c.value))
+  const slot = carriers[0]
+  const vInSlot = slot?.value.indexOf(c.value) ?? -1
+  if (carriers.length !== 1 || slot === undefined || occurrences(slot.value, c.value).length !== 1)
+    return spec('canary_not_in_slot')
+  // Rule 4: the client never sent the opening quote (a console / DSL slot, or a second leaf completing the literal).
+  if (
+    slot.value.slice(0, vInSlot).includes(quote) ||
+    req.leaves.some(l => l !== slot && l.value.includes(quote))
+  )
+    return uncontrolled('operand_not_host_fresh')
+  let prev = -1
+  let first: Fail | null = null
+  for (const e of j.entries) {
+    if (e.orderEpochId !== epoch) return unwitnessed('sensor_epoch_mismatch')
+    if (!isOrder(e.hostOrder) || !(e.hostOrder > prev)) return unwitnessed('sensor_order_not_monotonic')
+    prev = e.hostOrder
+    const inWindow = e.hostOrder > span.startOrder && e.hostOrder < span.endOrder
+    if (e.text.kind !== 'whole') {
+      if (inWindow) return unwitnessed('sensor_record_unread')
+      continue
+    }
+    const at = occurrences(e.text.sql, c.value)
+    if (at.length === 0) continue
+    if (e.hostOrder <= span.startOrder) return uncontrolled('canary_cross_talk')
+    if (!inWindow) continue
+    if (e.source.location !== 'client_statement') {
+      first ??= unwitnessed('statement_site_unattested')
+      continue
+    }
+    const lexed = lexSqlTokens(e.text.sql, dialectOf(e.source))
+    if (lexed.kind !== 'lexed') {
+      first ??= unwitnessed(`sql_unreadable:${lexed.reason}`)
+      continue
+    }
+    const sql = e.text.sql
+    const v = { value: c.value, quoteOffset: c.quoteOffset }
+    if (at.some(vAt => containedAt(sql, lexed.tokens, vAt, v, { value: slot.value, vInSlot })))
+      return Object.freeze({ ok: true, entropyBits: c.entropyBits })
+    first ??= unwitnessed('baseline_is_bound_param')
+  }
+  return first ?? unwitnessed('baseline_is_bound_param')
+}

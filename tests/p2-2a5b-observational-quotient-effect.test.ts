@@ -1,20 +1,15 @@
 /**
  * @kernel
  * P2-2A-5b: the zero-hub `observational_quotient` causal effect leaf. Two repeated baselines then two nested ABBA
- * true / false pairs confirm on the HTTP plane (`base ≈ true ≠ false`), the sealed `db_wire_ast` envelope plane
- * (canary in raw command text, AST skeleton changed) and the per-arm `(pre, post)` snapshot plane (row delta
- * homomorphism); every ported query-differential guard, a bound-param-only wire command, a missing correlation id, a
- * missing origin quiescence, a non-2xx arm and an `ambiguous` (volatile) relation reject with a typed miss.
+ * true / false pairs confirm on the HTTP plane (`base ≈ true ≠ false`) and the per-arm `(pre, post)` snapshot plane
+ * (row delta homomorphism; the `db_wire_ast_diff` multiset plane is deleted: C2 M2 `sql-containment-effect.ts`); every
+ * ported query-differential guard, a missing origin quiescence, a non-2xx arm and an `ambiguous` (volatile) relation reject with a typed miss.
  * All fixtures are synthetic (a generic `app-a` item search; per-arm snapshot rows are host-reset between arms).
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import type {
-  LabPhysicalSensorRecord,
-  OrderEpochId,
-} from '../src/server/core/ports/kernel-host-ports.ts'
+import type { OrderEpochId } from '../src/server/core/ports/kernel-host-ports.ts'
 import type { EffectContext } from '../src/server/kernel/causal/effects/effect-module-contract.ts'
 import { CAUSAL_EFFECT_REGISTRY } from '../src/server/kernel/causal/effects/generated-effects-index.ts'
 import {
@@ -29,8 +24,7 @@ type Draft<T> = T extends string | number | boolean | bigint | null
   ? T
   : { -readonly [K in keyof T]: Draft<T[K]> }
 type Input = Draft<ObservationalQuotientInput>
-type Plane = 'http' | 'wire' | 'snap'
-type WireRecord = Draft<Extract<LabPhysicalSensorRecord, { kind: 'db_wire_ast' }>>
+type Plane = 'http' | 'snap'
 
 const EPOCH = 'epoch-2a5b' as OrderEpochId
 const NAMES: readonly QuotientArmName[] = [
@@ -41,13 +35,6 @@ const NAMES: readonly QuotientArmName[] = [
   'true_2',
   'false_2',
 ]
-const INJECTED = ['true_1', 'false_1', 'true_2', 'false_2'] as const
-const CANARY = {
-  true_1: '6f1c2a9d4b7e03a58c1f6d2e9b4a7c30',
-  false_1: '0d9e8c7b6a5f4e3d2c1b0a9f8e7d6c5b',
-  true_2: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
-  false_2: '5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b',
-} as const
 /**
  * Observational-plane operands (`http`, `snap`): each round's true / false pair is one word-token, character and
  * operator-pattern multiset (`x.y` vs `y.x` over fresh words, as the host minter), carrying the baseline verbatim.
@@ -65,16 +52,6 @@ const ROUND_CANARIES = {
   round_1: { kind: 'host_minted', value: 'k3q.m7z', entropyBits: 128 },
   round_2: { kind: 'host_minted', value: 'p4r.n8s', entropyBits: 128 },
 } as const
-/** Wire-plane operands: every injected arm carries its own host-minted canary (distinct by design). */
-const WIRE_SLOT: Record<QuotientArmName, string> = {
-  base_1: 'widget',
-  base_2: 'widget',
-  true_1: `widget-${CANARY.true_1}-p1`,
-  false_1: `widget-${CANARY.false_1}-p0`,
-  true_2: `widget-${CANARY.true_2}-p1`,
-  false_2: `widget-${CANARY.false_2}-p0`,
-}
-const sha = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
 const isTrueLike = (n: QuotientArmName): boolean => !n.startsWith('false')
 const row = (value: string): Draft<DbRowObservation> => ({
   table: 'items',
@@ -92,7 +69,6 @@ function build(plane: Plane): { input: Input; probeId: string } {
     QuotientArmName,
     { pre: Draft<HostDbRowSnapshotFact>; post: Draft<HostDbRowSnapshotFact> }
   >
-  const records: WireRecord[] = []
   const snap = (phase: string, rows: Draft<DbRowObservation>[]): Draft<HostDbRowSnapshotFact> => {
     order += 1
     return {
@@ -116,21 +92,7 @@ function build(plane: Plane): { input: Input; probeId: string } {
   for (const n of sendOrder) {
     const pre = snap('pre', [row('open')])
     const start = ++order
-    const injected = n !== 'base_1' && n !== 'base_2'
-    records.push({
-      kind: 'db_wire_ast',
-      hostOrder: ++order,
-      orderEpochId: EPOCH,
-      monotonicNs: String(1_000 + order),
-      timestampMs: order,
-      peer: { kind: 'host_observer' },
-      content: { kind: 'digest', sha256: 'e'.repeat(64), bytes: 64 },
-      watchedSecretDigests: [],
-      rawCommandCanaryDigests: injected ? [sha(CANARY[n as (typeof INJECTED)[number]])] : [],
-      requestCorrelationId: `x-${n}`,
-      normalizedAstSkeletonHash: injected ? 'skel-injected' : 'skel-base',
-      boundParamCount: injected ? 0 : 1,
-    })
+    order += 1 // the arm's own host tick between send and completion (kept: stable host order)
     const end = ++order
     arms[n] = {
       exchangeId: `x-${n}`,
@@ -142,7 +104,7 @@ function build(plane: Plane): { input: Input; probeId: string } {
         operation: '',
         leaves: [
           { path: 'page', value: '1' },
-          { path: 'q', value: (plane === 'wire' ? WIRE_SLOT : SLOT)[n] },
+          { path: 'q', value: SLOT[n] },
         ],
       },
       response: {
@@ -157,15 +119,6 @@ function build(plane: Plane): { input: Input; probeId: string } {
   const p: Input['plane'] =
     plane === 'http'
       ? { kind: 'http_abba', operandCanaries: { ...ROUND_CANARIES } }
-      : plane === 'wire'
-        ? {
-            kind: 'db_wire_ast_diff',
-            epoch: EPOCH,
-            envelope: { orderEpochId: EPOCH, status: 'complete', records },
-            canaries: Object.fromEntries(
-              INJECTED.map(n => [n, { kind: 'host_minted', value: CANARY[n], entropyBits: 128 }]),
-            ) as Extract<Input['plane'], { kind: 'db_wire_ast_diff' }>['canaries'],
-          }
         : {
             kind: 'db_snapshot_diff',
             originQuiesce: {
@@ -208,21 +161,14 @@ const req = (i: Input, n: QuotientArmName) => {
 const setSlot = (i: Input, n: QuotientArmName, value: string): void => {
   req(i, n).leaves[1]!.value = value
 }
-const wire = (i: Input) => i.plane as Extract<Input['plane'], { kind: 'db_wire_ast_diff' }>
 const snapPlane = (i: Input) => i.plane as Extract<Input['plane'], { kind: 'db_snapshot_diff' }>
-const recordOf = (i: Input, n: QuotientArmName): WireRecord =>
-  wire(i).envelope.records.find(
-    r => r.kind === 'db_wire_ast' && r.requestCorrelationId === `x-${n}`,
-  ) as WireRecord
 
 describe('observational_quotient: positive confirmations', () => {
-  for (const plane of ['http', 'wire', 'snap'] as const)
+  for (const plane of ['http', 'snap'] as const)
     test(`${plane} plane confirms`, () => assert.equal(reason(run(plane)), 'confirmed'))
 
-  test('wire plane discharges the canary entropy; http / snapshot carry none', () => {
-    const w = run('wire')
+  test('the observational planes discharge no canary entropy', () => {
     const h = run('http')
-    assert.ok(w.ok && w.entropyBits === 128)
     assert.ok(h.ok && h.entropyBits === 0)
   })
 
@@ -348,62 +294,6 @@ describe('observational_quotient: ported query-differential guards (clean twins 
     assert.equal(
       reason(run('http', i => void (req(i, 'true_1').leaves[0]!.value = '2'))),
       'slot_variance',
-    )
-  })
-})
-
-describe('observational_quotient: db_wire_ast_diff plane seals', () => {
-  test('bound-param-only command (canary never in raw command text) rejects', () => {
-    const r = run('wire', i => {
-      for (const n of INJECTED) recordOf(i, n).rawCommandCanaryDigests = []
-    })
-    assert.equal(reason(r), 'baseline_is_bound_param')
-  })
-  test('missing requestCorrelationId match rejects', () => {
-    const r = run('wire', i => void (recordOf(i, 'true_1').requestCorrelationId = ''))
-    assert.equal(reason(r), 'db_wire_uncorrelated')
-  })
-  test('truncated envelope, unread record and orderEpochId mismatch fail closed', () => {
-    assert.equal(
-      reason(run('wire', i => void (wire(i).envelope.status = 'truncated'))),
-      'sensor_envelope_truncated',
-    )
-    assert.equal(
-      reason(
-        run(
-          'wire',
-          i => void (recordOf(i, 'false_1').content = { kind: 'unread', reason: 'oversized' }),
-        ),
-      ),
-      'sensor_record_unread',
-    )
-    assert.equal(
-      reason(run('wire', i => void (recordOf(i, 'true_2').orderEpochId = 'other' as OrderEpochId))),
-      'sensor_epoch_mismatch',
-    )
-  })
-  test('unchanged AST skeleton, cross-talk and model-supplied canaries reject', () => {
-    assert.equal(
-      reason(
-        run(
-          'wire',
-          i => void INJECTED.forEach(n => (recordOf(i, n).normalizedAstSkeletonHash = 'skel-base')),
-        ),
-      ),
-      'wire_ast_unchanged',
-    )
-    assert.equal(
-      reason(
-        run(
-          'wire',
-          i => void recordOf(i, 'true_1').rawCommandCanaryDigests.push(sha(CANARY.false_1)),
-        ),
-      ),
-      'canary_cross_talk',
-    )
-    assert.equal(
-      reason(run('wire', i => void (wire(i).canaries.true_1 = { kind: 'model_supplied' }))),
-      'canary_not_host_minted',
     )
   })
 })
@@ -656,9 +546,6 @@ describe('observational_quotient: operand control on the observational planes (p
       i.arms.base_2.response = { kind: 'whole', status: 200, text: '{"items":[1],"t":2}' }
     })
     assert.equal(reason(r), 'ambiguous_baseline_volatile')
-  })
-  test('wire plane keeps per-arm canaries (its witness is the raw-command AST change)', () => {
-    assert.equal(reason(run('wire')), 'confirmed')
   })
   /** An order-sensitive phrase search: each round adds stored words in title order (true) or permuted (false). */
   const PHRASE_SEARCH = withSlots({
