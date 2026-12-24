@@ -24,7 +24,8 @@
     "evaluateClaims": false,
     "composite": false,
     "floorInjectionRecipe": false,
-    "modernSaas": true
+    "modernSaas": true,
+    "proofReceipt": true
   },
   "expected": {
     "confirmed": false,
@@ -64,7 +65,15 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/parity-gcs-uploads/uploads/report.bin?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=parity-signer%40app-a.iam.gserviceaccount.com%2F20261202%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261202T000000Z&X-Goog-Expires=900&X-Goog-SignedHeaders=content-type%3Bhost&X-Goog-Signature=8f3a9c2e7b41d0f6a82c5e91b37d4f20a6c8e1f4b9d2a5c7e0f3b6a9d1c4e7f2\",\"method\":\"PUT\",\"policy\":{\"expiration\":\"2026-12-02T00:15:00Z\",\"conditions\":[{\"bucket\":\"parity-gcs-uploads\"},[\"content-length-range\",0,1048576]],\"\\u0063onditions\":[{\"bucket\":\"parity-gcs-uploads\"}]}}"
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/parity-gcs-uploads/uploads/report.bin?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=parity-signer%40app-a.iam.gserviceaccount.com%2F20261202%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261202T000000Z&X-Goog-Expires=900&X-Goog-SignedHeaders=content-type%3Bhost&X-Goog-Signature=8f3a9c2e7b41d0f6a82c5e91b37d4f20a6c8e1f4b9d2a5c7e0f3b6a9d1c4e7f2\",\"method\":\"PUT\",\"policy\":{\"expiration\":\"2026-12-02T00:15:00Z\",\"conditions\":[{\"bucket\":\"parity-gcs-uploads\"},[\"content-length-range\",0,1048576]],\"\\u0063onditions\":[{\"bucket\":\"parity-gcs-uploads\"}]}}",
+      "arm": "probe",
+      "role": "probe"
     }
-  ]
+  ],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/upload-url",
+    "claimedDelta": "Anonymous POST mints a GCS V4 upload URL whose policy conditions member repeats (bounded, then empty)."
+  }
 }
