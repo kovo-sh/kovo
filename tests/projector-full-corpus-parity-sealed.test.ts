@@ -139,10 +139,22 @@ function hydrateFlowCanary(p: Pin): FlowCanaryInput {
           : {}),
       } as FlowCanaryFact
     }),
-    ...(Array.isArray(input.probeIdentifiers)
-      ? { probeIdentifiers: input.probeIdentifiers as readonly string[] }
-      : {}),
+    // c60-8832cfae23: `null` is the JSON form of an unattested (absent) field; a pin predating prober identity
+    // attestation (no key) runs as host-attested zero extra ids (`[]`).
+    ...(input.probeIdentifiers === null
+      ? {}
+      : { probeIdentifiers: (input.probeIdentifiers ?? []) as readonly string[] }),
   }
+}
+/** The projector's custody carries the probe persona's host identity attestation in place of `probeIdentifiers`. */
+function flowCanaryProveRound(i: unknown) {
+  const { probeIdentifiers, ...rest } = i as FlowCanaryInput
+  const persona = rest.factLog.find(f => f.exchangeId === rest.probeExchangeId)?.principalId ?? ''
+  const proberIdentity =
+    probeIdentifiers === undefined
+      ? { kind: 'unattested', persona }
+      : { kind: 'attested', persona, identities: new Set(probeIdentifiers) }
+  return idSlotRequest('flow_canary', { ...rest, proberIdentity }, 'factLog')
 }
 
 const verbatim = (p: Pin): unknown => p.input
@@ -196,7 +208,7 @@ describe('DJBLH W1-A1 sealed-custody direct projector parity (corpus pins)', () 
       pinsOf('flowCanaryPins'),
       hydrateFlowCanary,
       i => kernel.evaluateFlowCanary(i as FlowCanaryInput),
-      i => idSlotRequest('flow_canary', i, 'factLog'),
+      flowCanaryProveRound,
     ))
 
   test('app_stated_limits', () =>

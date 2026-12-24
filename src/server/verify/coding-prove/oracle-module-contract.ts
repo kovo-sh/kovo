@@ -8,8 +8,10 @@
  * `oracles/generated-oracle-settlements.ts`; the merge train regenerates both on a conflict, so parallel oracle lanes
  * never contend on one file.
  *
- * Every resolved settlement arm (`auto-armer/types.ts` `SettlementArm`, a route row's settlement kind) settles one way:
- * one flat `oracles/<name>.settle.ts` (`export const settle: RouteSettle`; `<name>` is `[a-z][a-z0-9_-]*`, its arm key
+ * Every resolved settlement arm (`auto-armer/types.ts` `SettlementArm`, a route row's settlement kind) settles one way.
+ * A migrated arm has one custody builder `projector/builders/<name>.ts` (`export const settle: ProjectorSettle`): pure and
+ * synchronous, it settles through the family's `oracles/<family>.projector.ts` (`GENERATED_PROJECTOR_SETTLEMENTS`). Every
+ * other arm still has one flat `oracles/<name>.settle.ts` (`export const settle: RouteSettle`; `<name>` is `[a-z][a-z0-9_-]*`, its arm key
  * is `<name>` with `-` -> `_`), optionally beside `oracles/<name>.variant.ts` and a companion helper directory
  * `oracles/<name>/{*.obligation.ts,*.variant.ts,owner-binding.ts,reject-notes.ts}`. The generator lists it in
  * `GENERATED_ROUTE_SETTLEMENTS`; `route-settlement-dispatch.ts` settles the arm there (there is no built-in handler). A
@@ -48,10 +50,22 @@ export interface RouteSettlementContext {
 export type RouteSettle = (ctx: RouteSettlementContext) => Promise<RoundExecutionResult>
 
 /**
- * The generated route-settlement index: exactly one route settlement per snake_case settlement arm (a non-arm key or a
- * missing `oracles/<kind>.settle.ts` is a tsc error), so the prove host keeps no built-in arm table.
+ * The generated route-settlement index: the arms still settled by an `oracles/<kind>.settle.ts` (a non-arm key is a tsc
+ * error). An absent arm settles through its projector: {@link ArmSettlementTable} is where every arm must have one.
  */
-export type RouteSettlementIndex = Readonly<Record<SettlementArm, RouteSettle>>
+export type RouteSettlementIndex = Readonly<Partial<Record<SettlementArm, RouteSettle>>>
+
+/** What a projector settlement reads: the finished round alone (no prior confirmations, no plaintexts to consume). */
+export type ProjectorSettlementContext = Pick<RouteSettlementContext, 'core' | 'state' | 'input'>
+
+/** A migrated arm's settlement (`projector/builders/<name>.ts`): synchronous, so it can neither send nor drain. */
+export type ProjectorSettle = (ctx: ProjectorSettlementContext) => RoundExecutionResult
+
+/** The generated projector-settlement index: the arms whose custody builder settles through a pure projector. */
+export type ProjectorSettlementIndex = Readonly<Partial<Record<SettlementArm, ProjectorSettle>>>
+
+/** Every settlement arm's one settlement: an arm with neither a route nor a projector settlement is a tsc error. */
+export type ArmSettlementTable = Readonly<Record<SettlementArm, RouteSettle | ProjectorSettle>>
 
 /**
  * A route row's universal candidate predicate (`oracles/<canonical>.route.ts`, `export const canSettle`): whether a

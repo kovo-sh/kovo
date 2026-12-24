@@ -672,3 +672,32 @@ test('a vendor hop is refused before connecting when a secret hides behind a for
   assert.equal(code(await hop('/pay', 'note=fine', [PERSONA_PASSWORD])), 'gate_unreachable')
   assert.equal(code(await hop('/pay', malformed, [])), 'gate_unreachable')
 })
+
+test('a file upload with a stray `%` goes through; a persona secret inside it is still refused', async t => {
+  const lab = await labFixture(t)
+  const upload = async (contentType: string | null, body: Buffer) => {
+    const outcome = await new LabVendorSession().exchange(
+      vendorOf(lab.routes, `https://${CHECKOUT}/upload`),
+      {
+        method: 'PUT',
+        url: new URL(`https://${CHECKOUT}/upload`),
+        headers: asRawCallerHeaders(contentType === null ? {} : { 'content-type': contentType }),
+        body,
+      },
+      [PERSONA_PASSWORD],
+      signal(),
+    )
+    return outcome.kind === 'refused' ? outcome.code : outcome.kind
+  }
+  const file = Buffer.concat([Buffer.from([0x89, 0x50, 0xff, 0x00]), Buffer.from('100%zz %')])
+  assert.equal(await upload('image/png', file), 'answered')
+  assert.equal(await upload(null, file), 'answered')
+  assert.equal(lab.seen.length, 2)
+  const escaped = `%zz${encodeURIComponent(PERSONA_PASSWORD).replace('-', '%2D')}`
+  for (const secret of [PERSONA_PASSWORD, escaped])
+    assert.equal(
+      await upload('image/png', Buffer.concat([file, Buffer.from(secret)])),
+      'persona_secret_in_request',
+    )
+  assert.equal(lab.seen.length, 2, 'refused before it is sent')
+})

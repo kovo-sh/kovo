@@ -3,6 +3,7 @@
  * Dispatches single-hop ProofReceipts, 6 v8 multi-hop families, CompositeProofReceipt DAGs, and modern-SaaS oracles.
  */
 import { createHash } from 'node:crypto'
+import { parseWireJsonText } from './core/json/wire-json.ts'
 import {
   compositeProofReceiptSchema,
   registerDefaultCompositeOracleEvaluator,
@@ -1283,12 +1284,35 @@ const sha256Of = (s: string | null): string =>
   createHash('sha256')
     .update(s ?? '', 'utf8')
     .digest('hex')
-function responseJsonOf(f: CustodyFact): Record<string, unknown> | null {
-  try {
-    const v: unknown = JSON.parse(f.rawResponseBody ?? '')
-    return isRecord(v) ? v : null
-  } catch {
-    return null // unparseable recorded body: no custody JSON, so any pointer responseJson fails closed
+/** A custody projection the recorded wire cannot answer with one reading: binding the field fails closed. */
+class CustodyRefusal {
+  readonly rejectedBy: 'host_fact_log_json_duplicate_key'
+  readonly detail: Readonly<Record<string, unknown>>
+  constructor(rejectedBy: CustodyRefusal['rejectedBy'], detail: Readonly<Record<string, unknown>>) {
+    this.rejectedBy = rejectedBy
+    this.detail = detail
+  }
+}
+/**
+ * The recorded body read by the strict wire decoder, never `JSON.parse`: a repeated key (even escape-spelled) has no
+ * single reading (`JSON.parse` keeps the last copy), so it refuses custody; an unparseable or truncated body projects
+ * `null` (no custody JSON, so any pointer responseJson fails closed).
+ */
+function responseJsonOf(f: CustodyFact): Record<string, unknown> | null | CustodyRefusal {
+  const wire = parseWireJsonText(f.rawResponseBody ?? '')
+  switch (wire.kind) {
+    case 'unique':
+      return isRecord(wire.value) ? wire.value : null
+    case 'duplicate_key':
+      return new CustodyRefusal('host_fact_log_json_duplicate_key', {
+        duplicatePaths: wire.duplicatePaths,
+      })
+    case 'invalid_or_truncated':
+      return null
+    default: {
+      const unreachable: never = wire
+      return unreachable
+    }
   }
 }
 
@@ -1404,6 +1428,14 @@ function evaluateModernSaasPointerRef(
     >(MODERN_SAAS_CUSTODY[pointerRef.oracle])) {
       const value = read(fact),
         claimed = ex[field]
+      if (value instanceof CustodyRefusal)
+        return (
+          rejectCustody(
+            value.rejectedBy,
+            `HostFactLog custody for exchange "${id}" (${role}.${field}) has no single reading: repeated JSON key.`,
+            { role, exchangeId: id, field, ...value.detail },
+          ) ?? ex
+        )
       if (
         claimed != null &&
         !(agree ? agree(claimed, value) : canonJson(claimed) === canonJson(value))

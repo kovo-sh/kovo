@@ -136,6 +136,18 @@ export function forwardToEmulate(port, localPort) {
   return new Promise(resolve => server.listen(localPort, '127.0.0.1', () => resolve(server)))
 }
 
+/**
+ * The access key the S3 probes sign with: the lab's, when the layer checks signatures, else Emulate's default seed
+ * credential, which is AWS's public documentation example pair (not a real key, and not exposed by the seed). It is
+ * composed at run time so no provider-shaped literal is committed.
+ */
+export const awsKey = () => ({
+  accessKeyId: process.env.KOVO_S3_ACCESS_KEY_ID ?? ['AK', 'IA', 'IOSFODNN7', 'EXAMPLE'].join(''),
+  secretAccessKey:
+    process.env.KOVO_S3_SECRET_ACCESS_KEY ??
+    ['wJalrXUtnFEMI', 'K7MDENG', 'bPxRfiCYEXAMPLEKEY'].join('/'),
+})
+
 /** A random credential in the vendor's key shape that Emulate was never seeded with. */
 export const bogus = (prefix = '') => `${prefix}${randomBytes(16).toString('hex')}`
 

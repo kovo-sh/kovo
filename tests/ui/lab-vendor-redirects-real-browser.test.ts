@@ -43,10 +43,17 @@ import { asRawCallerHeaders } from '../../src/server/core/http/header-planes.ts'
 
 const ROOT = resolve(import.meta.dirname, '..', '..')
 const labCa = await import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', 'lab-ca.mjs')).href)
+const layer = (file: string) =>
+  import(pathToFileURL(join(ROOT, 'packages', 'cli', 'assets', 'emulate-compat', file)).href)
+const { loadFixes } = await layer('layer.mjs')
+const { createProxy } = await layer('proxy.mjs')
+const { signatureV4 } = await layer('s3/signature.mjs')
 
 const CHECKOUT = 'checkout.stripe.com'
 const PORTAL = 'billing.stripe.com'
-const VENDOR_HOSTS = [CHECKOUT, PORTAL]
+const S3_BUCKET_HOST = 'app-a-uploads.s3.us-east-1.amazonaws.com'
+const S3_KEY = { accessKeyId: 'KOVOFAKEBROWSER', secretAccessKey: 'kovofakebrowser' }
+const VENDOR_HOSTS = [CHECKOUT, PORTAL, S3_BUCKET_HOST]
 const PERSONA_TOKEN = 'persona-bearer-token-7Qz'
 const PERSONA_COOKIE = 'persona-session-cookie-0001'
 const PERSONA_PASSWORD = 'persona-password-Zx81'
@@ -60,12 +67,52 @@ interface SeenRequest {
   readonly body: string
 }
 
+/** The compatibility layer's real S3 fake, as the lab's HTTPS front hands it a connection. */
+async function startS3Fake(): Promise<http.Server> {
+  const seed = { aws: { s3: { buckets: [{ name: 'app-a-uploads' }] } } }
+  const env = {
+    KOVO_S3_ACCESS_KEY_ID: S3_KEY.accessKeyId,
+    KOVO_S3_SECRET_ACCESS_KEY: S3_KEY.secretAccessKey,
+  }
+  const fixes = await loadFixes(['aws'], seed, { env, log: () => {}, fronted: [] })
+  // Port 1 is Emulate: the S3 fake never forwards to it.
+  return createProxy({ service: 'aws', upstreamPort: 1, fixes: fixes.get('aws'), log: () => {} })
+}
+
+/** A presigned PUT the way an app's server hands one to its page. */
+function presignedPut(): string {
+  const amzDate = new Date().toISOString().replace(/[-:]|\.\d+/g, '')
+  const query = new URLSearchParams({
+    'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
+    'X-Amz-Credential': `${S3_KEY.accessKeyId}/${amzDate.slice(0, 8)}/us-east-1/s3/aws4_request`,
+    'X-Amz-Date': amzDate,
+    'X-Amz-Expires': '60',
+    'X-Amz-SignedHeaders': 'host',
+  })
+  const { signature } = signatureV4({
+    request: {
+      method: 'PUT',
+      path: '/a.png',
+      search: `?${query}`,
+      headers: new Headers({ host: S3_BUCKET_HOST }),
+    },
+    signedHeaders: ['host'],
+    payload: 'UNSIGNED-PAYLOAD',
+    amzDate,
+    region: 'us-east-1',
+    secret: S3_KEY.secretAccessKey,
+  })
+  return `https://${S3_BUCKET_HOST}/a.png?${query}&X-Amz-Signature=${signature}`
+}
+
 /** The fake vendor front (Emulate's HTTPS front, a lab-CA leaf) and the stand-in lab gate CONNECT proxy before it. */
 async function startLab() {
   const ca = labCa.createLabCa('app-a', Date.now())
   const leaf = labCa.issueLeaf(ca, VENDOR_HOSTS, Date.now())
   const seen: SeenRequest[] = []
+  const s3 = await startS3Fake()
   const front = https.createServer({ key: leaf.key, cert: leaf.cert }, (req, res) => {
+    if (req.headers.host === S3_BUCKET_HOST) return void s3.emit('request', req, res)
     const chunks: Buffer[] = []
     req.on('data', (c: Buffer) => chunks.push(c))
     req.on('end', () => {
@@ -176,6 +223,12 @@ async function startApp() {
         return html(
           `<img src="https://${CHECKOUT}/pixel.gif" onload="location.assign('https://${PORTAL}/p/session/bps_1')">`,
         )
+      case '/upload':
+        return html(`<script>
+          const file = new File([new Uint8Array([137, 80, 255, 0]), '100%zz'], 'a.png', { type: 'image/png' })
+          fetch(${JSON.stringify(presignedPut())}, { method: 'PUT', body: file })
+            .then(r => { document.title = 'upload ' + r.status }, e => { document.title = 'upload ' + e })
+        </script>`)
       default:
         res.writeHead(404)
         return res.end()
@@ -312,6 +365,19 @@ describe('redirects to faked vendor hosts never leave the lab (real Chromium)', 
     )
     assert.equal(lab.seen[2]?.headers.cookie, undefined, 'another vendor host never gets it')
     assertCredentialless(lab.seen)
+    assertNoVendorLookup()
+  })
+
+  test('a page uploads a file to a presigned S3 URL: preflight and PUT reach the lab S3 fake', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { lab, app, refusals, context } = await relayedLab()
+    const page = await context.newPage()
+    await page.goto(`${app.origin}/upload`, { timeout: NAV_TIMEOUT_MS })
+    await page.waitForFunction(() => document.title.startsWith('upload '), null, {
+      timeout: NAV_TIMEOUT_MS,
+    })
+    assert.equal(await page.title(), 'upload 200', JSON.stringify(refusals))
+    assert.ok(lab.connects.includes(`${S3_BUCKET_HOST}:443`))
     assertNoVendorLookup()
   })
 

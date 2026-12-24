@@ -1,0 +1,70 @@
+/**
+ * The live settlement of one oracle family through its pure projector (`layer: verify`, synchronous, zero sends): a
+ * custody builder (`projector/builders/<name>.ts`) seals the finished round's host records into the projector's custody,
+ * the family's `GENERATED_ORACLE_PROJECTORS` module hands it to the untouched kernel, and the builder relays the
+ * kernel's own verdict. It covers the graph projectors without witness pointers, whose whole kernel input is custody.
+ */
+import type { ProjectorSettle, ProjectorSettlementContext } from '../oracle-module-contract.ts'
+import {
+  GENERATED_ORACLE_PROJECTORS,
+  type OracleFamily,
+} from '../oracles/generated-oracle-projectors.ts'
+import type { RoundExecutionResult } from '../prove-round-state.ts'
+import type {
+  ExchangeRef,
+  ProjectionOutcome,
+  UniversalProjectionInput,
+  UniversalProjectorModule,
+} from './universal-fact-projector.ts'
+
+type Projectors = typeof GENERATED_ORACLE_PROJECTORS
+type PartsOf<M> =
+  M extends UniversalProjectorModule<string, infer E, infer C, infer V>
+    ? { readonly exchange: E; readonly custody: C; readonly verdict: V }
+    : never
+type LiveParts = { [F in OracleFamily]: PartsOf<Projectors[F]> }
+/** The families a builder may settle: a projector that reads its exchanges by id only (`defineGraphProjector`). */
+type LiveFamily = {
+  [F in OracleFamily]: ExchangeRef extends LiveParts[F]['exchange'] ? F : never
+}[OracleFamily]
+type LiveProjectors = {
+  [F in LiveFamily]: {
+    project(
+      input: UniversalProjectionInput<ExchangeRef, LiveParts[F]['custody']>,
+    ): ProjectionOutcome<LiveParts[F]['verdict']>
+  }
+}
+
+/** A builder's reading of the round: sealed custody plus its verdict relay, or the round settled before any kernel call. */
+export type LiveCustody<C, V> =
+  | {
+      readonly kind: 'sealed'
+      readonly custody: C
+      readonly relay: (verdict: V) => RoundExecutionResult
+    }
+  | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
+
+/** Settle a round through `family`'s projector over the custody `build` seals from the host's records. */
+export function settleThroughProjector<F extends LiveFamily>(
+  family: F,
+  build: (
+    ctx: ProjectorSettlementContext,
+  ) => LiveCustody<LiveParts[F]['custody'], LiveParts[F]['verdict']>,
+): ProjectorSettle {
+  return ctx => {
+    const built = build(ctx)
+    if (built.kind === 'settled') return built.result
+    const projectors: LiveProjectors = GENERATED_ORACLE_PROJECTORS
+    const out = projectors[family].project({
+      facts: [],
+      custody: built.custody,
+      anonControls: { kind: 'explicit' },
+      meta: { opId: null, failedStage: null, personas: [] },
+      kernel: ctx.core.kernel,
+    })
+    // A refusal means the builder sealed a required field empty: fail closed, no verdict.
+    if (out.kind === 'refused')
+      throw new Error(`${family} projector refused a live round: ${JSON.stringify(out.refusal)}`)
+    return built.relay(out.result.verdict)
+  }
+}

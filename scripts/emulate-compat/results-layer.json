@@ -16,6 +16,7 @@
     "@octokit/rest": "22.0.1",
     "@okta/okta-sdk-nodejs": "8.4.0",
     "@slack/web-api": "8.10.0",
+    "@smithy/signature-v4": "5.7.6",
     "@vercel/sdk": "1.28.79",
     "emulate": "0.15.0",
     "mongodb": "7.10.1",
@@ -26,6 +27,191 @@
     "twilio": "6.4.1"
   },
   "records": [
+    {
+      "service": "aws",
+      "call": "S3 HeadObject (length, type, metadata)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 streamed PutObject (aws-chunked body)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 GetObject with Range",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 CopyObject + DeleteObject + NoSuchKey",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 missing key answers NoSuchKey",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 DeleteObjects (batch)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 ListObjectsV2 pages list every key (mixed case, delimiter)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 multipart upload (create, two parts, complete, abort)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 presigned PUT and GET (content disposition override)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 expired presigned URL refused",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 presigned URL with a wrong secret refused",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 presigned GET reused for another object refused",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 unsigned GET of a private object refused",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 presigned POST (browser form) with a forged signature refused",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 virtual-hosted-style addressing (<bucket>.<endpoint>)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 CORS preflight for a browser upload",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "auth: made-up access key refused (S3 ListBuckets)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "auth: SigV4 signed with the wrong secret refused",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 PutObject + GetObject",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 ListObjectsV2 pagination (MaxKeys + ContinuationToken)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "SQS SendMessage + ReceiveMessage (JSON protocol)",
+      "result": {
+        "kind": "missing",
+        "route": "POST /sqs (AmazonSQS.SendMessage)",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "STS GetCallerIdentity",
+      "result": {
+        "kind": "missing",
+        "route": "POST /sts (GetCallerIdentity)",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "KMS Encrypt + Decrypt",
+      "result": {
+        "kind": "missing",
+        "route": "POST /kms (TrentService.Encrypt/Decrypt)",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "Cognito InitiateAuth USER_PASSWORD_AUTH",
+      "result": {
+        "kind": "missing",
+        "route": "POST /cognito-idp (InitiateAuth)",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "Cognito wrong password refused",
+      "result": {
+        "kind": "differs",
+        "detail": "InitiateAuth failed with HTTP 405 SyntaxError: Unexpected token '<', \"<?xml vers\"... is not valid JSON, not the vendor's 400",
+        "fixable": "yes"
+      }
+    },
     {
       "service": "clerk",
       "call": "auth: made-up secret key refused",

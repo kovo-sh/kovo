@@ -18,21 +18,24 @@ import {
   GetQueueUrlCommand,
 } from '@aws-sdk/client-sqs'
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts'
-import { bogus, differs, emulateUrl, expectOk, expectRefused, probe, works } from '../lib.js'
+import {
+  awsKey,
+  bogus,
+  differs,
+  emulateUrl,
+  expectOk,
+  expectRefused,
+  probe,
+  works,
+} from '../lib.js'
 
 export const service = 'aws'
-
-// Emulate's default seed credential is AWS's public documentation example pair (not a real key, and not
-// exposed by the seed). It is composed at run time so no provider-shaped literal is committed.
-const DEFAULT_KEY = {
-  accessKeyId: ['AK', 'IA', 'IOSFODNN7', 'EXAMPLE'].join(''),
-  secretAccessKey: ['wJalrXUtnFEMI', 'K7MDENG', 'bPxRfiCYEXAMPLEKEY'].join('/'),
-}
 
 /** @param {{ seed: any }} ctx */
 export async function run({ seed }) {
   const base = emulateUrl(seed.port)
   const region = seed.region
+  const key = awsKey()
   const s3 = credentials =>
     new S3Client({ endpoint: base, region, forcePathStyle: true, credentials, maxAttempts: 1 })
   const p = (call, fn) => probe(service, call, fn)
@@ -51,7 +54,7 @@ export async function run({ seed }) {
   out.push(
     await p('auth: SigV4 signed with the wrong secret refused', () =>
       expectRefused('S3 ListBuckets', () =>
-        s3({ accessKeyId: DEFAULT_KEY.accessKeyId, secretAccessKey: bogus() }).send(
+        s3({ accessKeyId: key.accessKeyId, secretAccessKey: bogus() }).send(
           new ListBucketsCommand({}),
         ),
       ),
@@ -62,7 +65,7 @@ export async function run({ seed }) {
       expectOk(
         'PUT/GET /:bucket/:key',
         async () => {
-          await s3(DEFAULT_KEY).send(
+          await s3(key).send(
             new PutObjectCommand({
               Bucket: bucket,
               Key: 'a/1.txt',
@@ -70,9 +73,7 @@ export async function run({ seed }) {
               ContentType: 'text/plain',
             }),
           )
-          const r = await s3(DEFAULT_KEY).send(
-            new GetObjectCommand({ Bucket: bucket, Key: 'a/1.txt' }),
-          )
+          const r = await s3(key).send(new GetObjectCommand({ Bucket: bucket, Key: 'a/1.txt' }))
           return r.Body.transformToString()
         },
         body =>
@@ -85,14 +86,12 @@ export async function run({ seed }) {
       expectOk(
         'GET /:bucket?list-type=2&max-keys=1',
         async () => {
-          await s3(DEFAULT_KEY).send(
-            new PutObjectCommand({ Bucket: bucket, Key: 'a/2.txt', Body: 'two' }),
-          )
-          const first = await s3(DEFAULT_KEY).send(
+          await s3(key).send(new PutObjectCommand({ Bucket: bucket, Key: 'a/2.txt', Body: 'two' }))
+          const first = await s3(key).send(
             new ListObjectsV2Command({ Bucket: bucket, Prefix: 'a/', MaxKeys: 1 }),
           )
           const second = first.NextContinuationToken
-            ? await s3(DEFAULT_KEY).send(
+            ? await s3(key).send(
                 new ListObjectsV2Command({
                   Bucket: bucket,
                   Prefix: 'a/',
@@ -118,7 +117,7 @@ export async function run({ seed }) {
   const sqs = new SQSClient({
     endpoint: `${base}/sqs`,
     region,
-    credentials: DEFAULT_KEY,
+    credentials: key,
     maxAttempts: 1,
   })
   out.push(
@@ -147,7 +146,7 @@ export async function run({ seed }) {
           new STSClient({
             endpoint: `${base}/sts`,
             region,
-            credentials: DEFAULT_KEY,
+            credentials: key,
             maxAttempts: 1,
           }).send(new GetCallerIdentityCommand({})),
         r =>
@@ -165,7 +164,7 @@ export async function run({ seed }) {
           const kms = new KMSClient({
             endpoint: `${base}/kms`,
             region,
-            credentials: DEFAULT_KEY,
+            credentials: key,
             maxAttempts: 1,
           })
           const enc = await kms.send(
@@ -191,7 +190,7 @@ export async function run({ seed }) {
           new CognitoIdentityProviderClient({
             endpoint: `${base}/cognito-idp`,
             region,
-            credentials: DEFAULT_KEY,
+            credentials: key,
             maxAttempts: 1,
           }).send(
             new InitiateAuthCommand({
@@ -212,7 +211,7 @@ export async function run({ seed }) {
           new CognitoIdentityProviderClient({
             endpoint: `${base}/cognito-idp`,
             region,
-            credentials: DEFAULT_KEY,
+            credentials: key,
             maxAttempts: 1,
           }).send(
             new InitiateAuthCommand({

@@ -9,6 +9,7 @@ import {
   carrierEchoesSignedUrlNeedles,
   normalizeRequestCarrier,
 } from '../../proof-kernel/reflection.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import {
   REDACTED_PLACEHOLDER_RE,
@@ -22,7 +23,7 @@ import {
   type SignedCloudStorageProvider,
   type SignedUrlWireProvenance,
 } from '../support/signed-url-parse.ts'
-import { PROTO_KEYS, hasDuplicateJsonKeyInRaw } from '../support/v8-family-evidence.ts'
+import { PROTO_KEYS } from '../support/v8-family-evidence.ts'
 import {
   CONTROL_CHAR_RE,
   CONTROL_OR_SPACE_RE,
@@ -265,28 +266,9 @@ function decodeBase64Strict(raw: string): string | null {
   }
 }
 
-/** `\uXXXX` and `\/` spell the same key as the literal char; decode them (never into `"`, `\`, or controls). */
-function decodeJsonKeySpellings(text: string): string {
-  let out = ''
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!
-    if (ch !== '\\') {
-      out += ch
-      continue
-    }
-    const next = text[i + 1] ?? ''
-    const code = next === 'u' ? Number.parseInt(text.slice(i + 2, i + 6), 16) : Number.NaN
-    if (next === '/') out += '/'
-    else if (code >= 0x20 && code !== 0x22 && code !== 0x5c) {
-      out += String.fromCharCode(code)
-      i += 4
-    } else out += ch + next
-    i += 1
-  }
-  return out
-}
-
 function parsePolicyDocument(raw: unknown): Record<string, unknown> | null {
+  // An object-valued policy is already decoded: its key uniqueness is the decoder's (the registry's custody projection
+  // reads the recorded mint body with the strict wire decoder and refuses a repeated key at any depth).
   if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
     const proto = Object.getPrototypeOf(raw)
     return proto === Object.prototype || proto === null ? (raw as Record<string, unknown>) : null
@@ -295,17 +277,15 @@ function parsePolicyDocument(raw: unknown): Record<string, unknown> | null {
   const trimmed = raw.trim()
   if (!trimmed) return null
   const jsonText = trimmed.startsWith('{') ? trimmed : decodeBase64Strict(trimmed)
-  // A repeated key (e.g. two `bucket`s in one condition, even escape-spelled) is parser-dependent: JSON.parse keeps the
-  // last, so fail closed.
-  if (!jsonText || hasDuplicateJsonKeyInRaw(decodeJsonKeySpellings(jsonText))) return null
-  try {
-    const parsed: unknown = JSON.parse(jsonText)
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
+  if (!jsonText) return null
+  // The strict wire decoder: a repeated key at any depth (e.g. two `bucket`s in one condition, even escape-spelled) is
+  // parser-dependent (JSON.parse keeps the last), so only a `unique` reading is a policy document.
+  const wire = parseWireJsonText(jsonText)
+  if (wire.kind !== 'unique') return null
+  const parsed = wire.value
+  return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : null
 }
 
 const policyField = (k: string): string => k.trim().toLowerCase().replace(/^\$/, '')

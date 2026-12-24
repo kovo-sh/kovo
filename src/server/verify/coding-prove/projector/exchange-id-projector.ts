@@ -14,6 +14,7 @@
  * empty (`missing_slot`). Every family-specific choice is data in the family's `oracles/<family>.projector.ts`.
  */
 import type { BoundKernel } from '../../../kernel/index.ts'
+import type { KernelRelayInput } from '../../inline/kernel-witness-relay.ts'
 import type { ProveBaseKey } from '../sdk-minimal-surface.ts'
 import { sealRequiredCustody } from './pure-fact-sealer.ts'
 import {
@@ -58,7 +59,11 @@ type IdRule =
   | { readonly kind: 'many' }
   | { readonly kind: 'one'; readonly required: boolean; readonly absent?: 'null' }
 
-type Settle<I> = (input: I, kernel: BoundKernel, meta: ProjectionMeta) => KernelSettlement
+type Settle<I, V extends KernelRelayInput = KernelRelayInput> = (
+  input: I,
+  kernel: BoundKernel,
+  meta: ProjectionMeta,
+) => KernelSettlement<V>
 
 export interface IdSlotProjectorSpec<
   F extends string,
@@ -82,14 +87,19 @@ export type InputTable<I, K extends keyof I> = {
     : 'optional'
 }
 
-export interface GraphProjectorSpec<F extends string, I, K extends IdKeysOf<I>> {
+export interface GraphProjectorSpec<
+  F extends string,
+  I,
+  K extends IdKeysOf<I>,
+  V extends KernelRelayInput,
+> {
   readonly family: F
   /** Every non-pointer kernel input field (fact graph, claim, fact log, policy ...): sealed host custody. */
   readonly inputs: InputTable<I, K>
   /** Witness pointers: kernel fields naming a host fact by exchange id, filled from the fact tagged with them. */
   readonly pointers: IdSlotTable<I, K>
   readonly sdkAliases: Readonly<Partial<Record<ProveBaseKey, K>>>
-  readonly settle: Settle<I>
+  readonly settle: Settle<I, V>
 }
 
 type IdValue = string | readonly string[] | null
@@ -164,11 +174,15 @@ export function defineIdSlotProjector<
 
 /**
  * Build one oracle's projector over a host-sealed fact graph / witness kernel input: custody carries every non-pointer
- * field (a `required` one absent fails closed as `missing_slot`), the pointer table carries the witness ids.
+ * field (a `required` one absent fails closed as `missing_slot`), the pointer table carries the witness ids. `V` keeps
+ * the family's own verdict type for a live relay (`live-settlement.ts`).
  */
-export function defineGraphProjector<F extends string, I, K extends IdKeysOf<I> = never>(
-  spec: GraphProjectorSpec<F, I, K>,
-): UniversalProjectorModule<F, ExchangeRef, Omit<I, K>> {
+export function defineGraphProjector<
+  F extends string,
+  I,
+  K extends IdKeysOf<I> = never,
+  V extends KernelRelayInput = KernelRelayInput,
+>(spec: GraphProjectorSpec<F, I, K, V>): UniversalProjectorModule<F, ExchangeRef, Omit<I, K>, V> {
   const rules = new Map<string, IdRule>(Object.entries(spec.pointers) as [string, IdRule][])
   const required = Object.entries(spec.inputs as Readonly<Record<string, 'required' | 'optional'>>)
     .filter(([, rule]) => rule === 'required')
@@ -177,7 +191,7 @@ export function defineGraphProjector<F extends string, I, K extends IdKeysOf<I> 
     family: spec.family,
     intentKeys: Object.freeze([...rules.keys()]),
     sdkAliases: Object.freeze({ ...spec.sdkAliases }),
-    project(input: UniversalProjectionInput<ExchangeRef, Omit<I, K>>): ProjectionOutcome {
+    project(input: UniversalProjectionInput<ExchangeRef, Omit<I, K>>): ProjectionOutcome<V> {
       const placed = placeIds(rules, input.facts)
       if (placed.kind === 'refused') return placed
       const sealed = sealRequiredCustody(input.custody, required)

@@ -38,10 +38,12 @@ export const vendor = {
   // mode); with `use: 'test'` the egress gate lets them out to the real vendor. `checkout.stripe.com` and
   // `billing.stripe.com` serve the hosted Checkout and portal pages a session's `url` opens in the app's browser.
   hosts: ['api.stripe.com', 'checkout.stripe.com', 'billing.stripe.com'],
+  seedHosts: () => [],
   assetHosts: [],
   testKey: { env: 'STRIPE_SECRET_KEY', prefixes: ['sk_test_', 'rk_test_'] },
   accountless: false,
   webhookSecret: { prefix: 'whsec_' },
+  fakeKeys: [],
   features: [
     { id: 'customers', fake: 'works' },
     { id: 'payment_intents', fake: 'works' },

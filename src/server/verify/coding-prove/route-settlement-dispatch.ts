@@ -1,9 +1,9 @@
 /**
- * Route-settlement dispatch (`layer: verify`; contract: `oracle-module-contract.ts` `RouteSettle`). The ONE reader of
- * `GENERATED_ROUTE_SETTLEMENTS` (flat `oracles/<name>.settle.ts` modules, keyed by snake_case settlement arm): every
- * resolved arm settles through its route module (the generated index claims every arm, so there is no built-in arm
- * table), and an unrouted plan through the caller's unrouted handler. A universal round (no declared oracle) settles
- * through {@link settleUniversalSet} over the candidates `GENERATED_ROUTE_CAN_SETTLE` admits.
+ * Route-settlement dispatch (`layer: verify`; contract: `oracle-module-contract.ts` `ArmSettlementTable`): every
+ * resolved arm settles through its one generated module, a pure projector builder (`projector/builders/<name>.ts`) or
+ * a flat `oracles/<name>.settle.ts` (every arm has one, so there is no built-in arm table), and an unrouted plan
+ * through the caller's unrouted handler. A universal round (no declared oracle) settles through {@link
+ * settleUniversalSet} over the candidates `GENERATED_ROUTE_CAN_SETTLE` admits.
  */
 import type { ArmedSettlementTable } from './auto-armer/engine.ts'
 import type {
@@ -11,7 +11,7 @@ import type {
   SettlementArm,
   UnroutedAutoArmerPlan,
 } from './auto-armer/types.ts'
-import type { RouteSettle, RouteSettlementIndex } from './oracle-module-contract.ts'
+import type { ArmSettlementTable } from './oracle-module-contract.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
 import type {
   OracleCitation,
@@ -20,13 +20,13 @@ import type {
 } from './prove-sealed-round-facts.ts'
 
 /**
- * The exhaustive auto-armer table over a route-settlement index: every arm settles through its route module (counted
+ * The exhaustive auto-armer table over the arm settlements: every arm settles through its generated module (counted
  * per arm); an unrouted plan through `unrouted`.
  */
 export function armRouteSettlements<R>(
-  index: RouteSettlementIndex,
+  index: ArmSettlementTable,
   unrouted: (plan: UnroutedAutoArmerPlan) => R,
-  settleRoute: (settle: RouteSettle, plan: ResolvedAutoArmerPlan) => R,
+  settleRoute: (settle: ArmSettlementTable[SettlementArm], plan: ResolvedAutoArmerPlan) => R,
   onCounter: (name: string) => void,
 ): ArmedSettlementTable<R> {
   const routed = (Object.keys(index) as SettlementArm[]).map(arm => {
@@ -37,7 +37,7 @@ export function armRouteSettlements<R>(
     }
     return [arm, handler] as const
   })
-  // Sound: `RouteSettlementIndex` holds a route settlement for every `SettlementArm` (a missing module is a tsc error).
+  // Sound: `ArmSettlementTable` holds a settlement for every `SettlementArm` (a missing module is a tsc error).
   return Object.freeze({ ...Object.fromEntries(routed), unrouted }) as ArmedSettlementTable<R>
 }
 

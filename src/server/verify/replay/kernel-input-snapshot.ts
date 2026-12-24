@@ -141,7 +141,7 @@ export interface KisClaims extends Pick<TenancyCanaryInput, 'peerIsolation' | 'o
   /** R305-GRANT-01 run-wide sibling exchanges (kernel `priorRunGrants`); absent on pre-capture legacy snapshots. */
   readonly priorRunGrants?: readonly string[]
   readonly victimCanary?: string
-  /** `flow_canary`: host-attested prober identities (replay parity for the seed share-grant exemption). */
+  /** `flow_canary`: host-attested prober identities; absent = unattested (every owner share grant vetoes), `[]` = none. */
   readonly probeIdentifiers?: readonly string[]
   readonly mutationCanary?: string
   readonly secondaryFkField?: string
