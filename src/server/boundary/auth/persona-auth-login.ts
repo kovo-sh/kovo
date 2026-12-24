@@ -79,6 +79,7 @@ import { blockedSignInReason, createSignInBlockRecorder } from './sign-in-blocke
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 import { navigationStatus, observeSignInPage, type SignInStep } from './sign-in-observation.ts'
 import { answerLabIdp, hasLabIdp, LAB_IDP_FORM, labIdpRequest } from './lab-idp-sign-in.ts'
+import { otherWayIn, reachSignInProvider } from './provider-control.ts'
 
 /**
  * Universal browser credential login through the persona's origin allowlist plus the lab sign-in identity providers
@@ -238,6 +239,19 @@ export async function browserLoginStrategy(
     })
   // One vendor session per sign-in context: routed vendor requests and the relay's redirect hops share its cookies.
   const vendorCustody = { session: new LabVendorSession(), secrets: () => vendorSecrets }
+  // The account belongs to the lab's sign-in provider: a password form on the same page is never filled in.
+  const viaProvider = config.signInVia === 'sso'
+  const refusedCode = viaProvider ? 'AUTH_FAILED' : 'INVALID_CREDENTIALS'
+  const providerSearch = {
+    loginUrl: validatedLoginUrl,
+    signIn: labSignIn,
+    timeoutMs: deps.timeoutMs,
+    blocks,
+    assertLive: () => {
+      deps.killSwitch.assertAllowed(tenantId)
+      signal?.throwIfAborted()
+    },
+  }
 
   try {
     vendorRelay = await openLabVendorRelay(labSignIn.vendorRoutes, {
@@ -318,21 +332,28 @@ export async function browserLoginStrategy(
       const only = await chooseSubmitControl(page!, LOGIN_AFFORDANCES.submitControls)
       return only.kind === 'click' ? only.control : null
     }
-    const started = firstReached(page, [...signInInputs, renders(SSO_HANDOFF_LINK)], deps.timeoutMs)
-    if (labIdp) {
-      // That page renders none of the inputs waited for: once it has loaded, its button is enough to go on.
-      const loaded = page.waitForLoadState?.('networkidle', { timeout: deps.timeoutMs })
-      await Promise.race([started, loaded?.catch(() => undefined) ?? started])
-    }
-    if ((await continueButton()) === null) await started
-    // A page with no credential inputs that links into an authorization endpoint is an SSO hand-off; a page
-    // that already renders a login form is never derailed into a side IdP link (e.g. a social sign-in button).
-    if (atLabIdp() === null && !(await hasCredentialInput())) {
-      const ssoLink = page.locator(SSO_HANDOFF_LINK).first()
-      const handOff = (await ssoLink.count()) > 0 ? ssoLink : await continueButton()
-      if (handOff !== null) {
-        await handOff.click({ timeout: 5_000 })
-        await firstReached(page, signInInputs, deps.timeoutMs)
+    if (viaProvider) {
+      step = 'provider_control'
+      await reachSignInProvider(page, providerSearch, signInInputs)
+    } else {
+      const reached = [...signInInputs, renders(SSO_HANDOFF_LINK)]
+      const started = firstReached(page, reached, deps.timeoutMs)
+      if (labIdp) {
+        // That page renders none of the inputs waited for: once it has loaded, its button is enough to go on.
+        const loaded = page.waitForLoadState?.('networkidle', { timeout: deps.timeoutMs })
+        await Promise.race([started, loaded?.catch(() => undefined) ?? started])
+      }
+      if ((await continueButton()) === null) await started
+      // A page with no credential inputs that links into an authorization endpoint is an SSO hand-off; a page that
+      // already renders a login form is never derailed into a side IdP link, such as a social sign-in button (an account
+      // that signs in there says so: `signInVia`).
+      if (atLabIdp() === null && !(await hasCredentialInput())) {
+        const ssoLink = page.locator(SSO_HANDOFF_LINK).first()
+        const handOff = (await ssoLink.count()) > 0 ? ssoLink : await continueButton()
+        if (handOff !== null) {
+          await handOff.click({ timeout: 5_000 })
+          await firstReached(page, signInInputs, deps.timeoutMs)
+        }
       }
     }
     const labRequest = atLabIdp()
@@ -423,10 +444,13 @@ export async function browserLoginStrategy(
     if (new URL(finalUrl).origin === loginTarget.url.origin && (await signInFormRendered(page))) {
       await assertNoDroppedSecureCookie()
       throw new PersonaAuthError(
-        'INVALID_CREDENTIALS',
-        `Browser login on ${validatedLoginUrl} did not complete (credentials rejected or an interactive challenge ` +
-          'blocked the submit; Kovo never bypasses CAPTCHA / anti-bot challenges — use a cookie-based or token-based ' +
-          'persona instead).',
+        refusedCode,
+        viaProvider
+          ? `The lab's sign-in provider signed the account in, but the app came back to its sign-in page ` +
+              `${validatedLoginUrl}: the app refused the provider's answer (its log says why).`
+          : `Browser login on ${validatedLoginUrl} did not complete (credentials rejected or an interactive challenge ` +
+              'blocked the submit; Kovo never bypasses CAPTCHA / anti-bot challenges — use a cookie-based or token-based ' +
+              'persona instead).',
       )
     }
 
@@ -483,7 +507,7 @@ export async function browserLoginStrategy(
           unprovenHeadersMessage(validatedLoginUrl, settled.unproven),
         )
       throw new PersonaAuthError(
-        'INVALID_CREDENTIALS',
+        refusedCode,
         `Browser login on ${validatedLoginUrl} produced no session cookies, token headers or Bearer JWT for allowlisted origins.`,
       )
     }
@@ -548,6 +572,10 @@ export async function browserLoginStrategy(
       secrets,
     })
     const blockedRequests = blocks.blockedRequests(secrets)
+    const failedPage = page
+    // The app refused what Kovo typed into its password form: the account may be one of the lab's sign-in provider.
+    const formRefused =
+      typed.length > 0 && error instanceof PersonaAuthError && error.code === 'INVALID_CREDENTIALS'
     const observation = await observeSignInPage(
       page,
       step,
@@ -560,6 +588,7 @@ export async function browserLoginStrategy(
       },
       errorResponses,
       blockedRequests,
+      async () => (formRefused ? await otherWayIn(failedPage, providerSearch) : null),
     )
     // A request Kovo itself refused is said first, and never reads as a refusal of the credentials.
     const blocked = blockedSignInReason(blockedRequests, errorResponses)

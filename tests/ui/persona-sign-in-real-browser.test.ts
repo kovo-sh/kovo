@@ -270,6 +270,7 @@ test('a form that never renders fails opening the sign-in page with what the bro
     inputs: { identifier: false, password: false, oneTimeCode: false, ssoLink: false },
     errorResponses: [],
     blockedRequests: [],
+    providerControl: null,
   })
 })
 

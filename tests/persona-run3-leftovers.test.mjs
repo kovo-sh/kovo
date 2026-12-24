@@ -224,7 +224,7 @@ test('a failed sign-in reports the check page as never opened, not with the sign
 
   const observation = {
     ...{ step: 'completion', url: `${origin}/login`, httpStatus: 200, inputs: null },
-    ...{ errorResponses: [], blockedRequests: [] },
+    ...{ errorResponses: [], blockedRequests: [], providerControl: null },
   }
   for (const [outcome, error] of [
     ['rejected', new PersonaAuthError('INVALID_CREDENTIALS', 'refused', observation)],

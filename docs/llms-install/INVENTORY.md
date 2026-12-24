@@ -246,6 +246,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - PA-27 [ref:test-accounts] A request Kovo blocked is a Kovo problem, not the URL or the secret. «says Kovo blocked a request the sign-in page needs»
 - PA-28 [ref:test-accounts] An account that repeats another needs a different user, not a fresh secret. «`data.duplicateOf`»
 - PA-31 [ref:test-accounts] Accounts of a Google, Microsoft or OIDC app come from `signIn.accounts`, with roles and groups, and sign in from the URL that starts it. «`signIn.accounts`» «with `--login-url` set to the app's own URL that starts that sign-in»
+- PA-32 [ref:test-accounts] A sign-in page with both a password form and a provider control: a listed account follows the control. «Kovo follows that control, whatever its label»
 - PA-29 [cli:persona.mjs] Signed in, but the API ignored the session: token accounts. «The API may not read the browser session»
 - PA-30 [cli:persona.mjs] `inconclusive` for a login account: an API that ignores the session needs a token account. «a token account works»
 

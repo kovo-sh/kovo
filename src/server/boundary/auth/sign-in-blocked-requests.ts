@@ -34,6 +34,8 @@ interface ProxyDenial {
 export interface SignInBlockRecorder {
   attach(page: PlaywrightPageLike): void
   onDenied(denial: ProxyDenial): void
+  /** Returns a call that forgets every refusal recorded since: those of a control the sign-in did not go through. */
+  checkpoint(): () => void
   blockedRequests(secrets: readonly string[]): SignInBlockedRequest[]
 }
 
@@ -101,6 +103,13 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
     onDenied({ url, origin, code, reason }) {
       if (code === 'proxy_auth_required') return
       denials.set(`${code} ${url}`, { url, origin, code, reason })
+    },
+    checkpoint() {
+      const kept = [...denials]
+      return () => {
+        denials.clear()
+        for (const [key, denial] of kept) denials.set(key, denial)
+      }
     },
     blockedRequests(secrets) {
       const present = secrets.filter(secret => secret.length > 0)

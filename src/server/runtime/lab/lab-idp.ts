@@ -26,6 +26,7 @@ import type {
   LabIdpVendorConfig,
 } from './lab-idp-config.ts'
 import {
+  googleTokenInfo,
   labIdpDiscovery,
   labIdpEndpoint,
   labIdpIssuer,
@@ -217,9 +218,33 @@ export class LabIdp {
         const claims = z.record(z.string(), z.unknown()).parse(JSON.parse(answer.body))
         return json(200, labIdpProfile(endpoint.profile, claims))
       }
+      case 'tokeninfo':
+        return this.#tokenInfo(provider, endpoint.version, req, url)
       case 'authorize':
         return this.#authorize(served, authorizeQuery(req, url))
     }
+  }
+
+  /** Google's token check: an ID token or an access token, each only under its own name (query, form or bearer header). */
+  #tokenInfo(
+    provider: MockOidcProvider,
+    version: Extract<LabIdpEndpoint, { kind: 'tokeninfo' }>['version'],
+    req: ExtHttpRequest,
+    url: URL,
+  ): ExtHttpReply {
+    const form = new URLSearchParams(req.method === 'POST' ? req.body.toString('utf8') : '')
+    const sent = (name: string) => url.searchParams.get(name) ?? form.get(name)
+    const header = req.headers.find(([name]) => name.toLowerCase() === 'authorization')?.[1] ?? ''
+    const bearer = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : null
+    const idToken = sent('id_token')
+    const token = idToken ?? sent('access_token') ?? bearer
+    const refused = (description: string) =>
+      json(400, { error: 'invalid_token', error_description: description })
+    if (token === null) return refused('either access_token, id_token, or token_handle required')
+    const checked = provider.checkToken(token)
+    if (checked?.kind !== (idToken === null ? 'access_token' : 'id_token'))
+      return refused('Invalid Value')
+    return json(200, googleTokenInfo(version, checked, this.#nowMs()))
   }
 
   #authorize(served: Served, asked: URLSearchParams): ExtHttpReply {

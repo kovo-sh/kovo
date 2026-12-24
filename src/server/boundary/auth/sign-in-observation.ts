@@ -12,10 +12,16 @@ import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 
 /**
  * The browser sign-in step a failure happened on, set when the step starts: opening the sign-in page and finding its
- * form, the identifier step (fill, submit, wait for what follows), the password step, the one-time-code step, or the
+ * form, following the page's control that leads to the lab's sign-in provider (`signInVia: 'sso'`), the identifier step (fill, submit, wait for what follows), the password step, the one-time-code step, or the
  * completion check.
  */
-export type SignInStep = 'open_sign_in' | 'identifier' | 'password' | 'one_time_code' | 'completion'
+export type SignInStep =
+  | 'open_sign_in'
+  | 'provider_control'
+  | 'identifier'
+  | 'password'
+  | 'one_time_code'
+  | 'completion'
 
 /** The sign-in inputs the page rendered (present in the DOM) when the step failed. */
 export interface SignInInputs {
@@ -37,6 +43,11 @@ export interface SignInObservation {
   readonly errorResponses: readonly SignInErrorResponse[]
   /** Requests of the sign-in browser that Kovo's egress proxy refused, in order (empty when there were none). */
   readonly blockedRequests: readonly SignInBlockedRequest[]
+  /**
+   * After a refused password form: the origin of the lab's sign-in provider when another control of that page leads there
+   * (the account may belong to the provider); null when none does or the failure was another one.
+   */
+  readonly providerControl: string | null
 }
 
 /** The selectors the sign-in strategy looks for, so the observation reports exactly what the strategy searched. */
@@ -55,7 +66,10 @@ export function navigationStatus(response: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) ? value : null
 }
 
-/** Read the page's current sign-in state for a failure at `step` (`inputs: null` when the page cannot be read). */
+/**
+ * Read the page's current sign-in state for a failure at `step` (`inputs: null` when the page cannot be read).
+ * `providerControl` may leave the page, so it runs last.
+ */
 export async function observeSignInPage(
   page: PlaywrightFormPage,
   step: SignInStep,
@@ -63,6 +77,7 @@ export async function observeSignInPage(
   selectors: SignInSelectors,
   errorResponses: readonly SignInErrorResponse[],
   blockedRequests: readonly SignInBlockedRequest[],
+  providerControl: () => Promise<string | null>,
 ): Promise<SignInObservation> {
   const present = async (selector: string): Promise<boolean> =>
     (await page.locator(selector).first().count()) > 0
@@ -82,12 +97,14 @@ export async function observeSignInPage(
     )
     return null
   })
+  const url = sanitizedOriginPath(page.url())
   return {
     step,
-    url: sanitizedOriginPath(page.url()),
+    url,
     httpStatus,
     inputs,
     errorResponses,
     blockedRequests,
+    providerControl: await providerControl(),
   }
 }

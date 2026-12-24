@@ -64,6 +64,11 @@ const SIGN_IN_PROVIDERS = Object.freeze({
     userinfo: [
       'https://openidconnect.googleapis.com/v1/userinfo', 'https://www.googleapis.com/oauth2/v3/userinfo',
       'https://www.googleapis.com/oauth2/v2/userinfo', 'https://www.googleapis.com/oauth2/v1/userinfo',
+      'https://www.googleapis.com/userinfo/v2/me',
+    ],
+    tokeninfo: [
+      'https://oauth2.googleapis.com/tokeninfo', 'https://www.googleapis.com/oauth2/v3/tokeninfo',
+      'https://www.googleapis.com/oauth2/v2/tokeninfo', 'https://www.googleapis.com/oauth2/v1/tokeninfo',
     ],
     clientId: () => `${randomInt(1e11, 1e12)}-${randomBytes(16).toString('hex')}.apps.googleusercontent.com`,
   },
@@ -75,6 +80,7 @@ const SIGN_IN_PROVIDERS = Object.freeze({
     authorize: ['common', TENANT].map(t => `https://login.microsoftonline.com/${t}/oauth2/v2.0/authorize`),
     token: ['common', TENANT].map(t => `https://login.microsoftonline.com/${t}/oauth2/v2.0/token`),
     userinfo: ['https://graph.microsoft.com/v1.0/me', 'https://graph.microsoft.com/oidc/userinfo'],
+    tokeninfo: [],
     clientId: () => randomUUID(),
   },
   oidc: {
@@ -85,6 +91,7 @@ const SIGN_IN_PROVIDERS = Object.freeze({
     authorize: [`${LAB_OIDC_ISSUER}/authorize`],
     token: [`${LAB_OIDC_ISSUER}/token`],
     userinfo: [`${LAB_OIDC_ISSUER}/userinfo`],
+    tokeninfo: [],
     clientId: () => `kovo-lab-${randomBytes(8).toString('hex')}`,
   },
 })
@@ -265,6 +272,8 @@ export function idpChecks(provider) {
   const token = forgedToken(at(spec.issuer).href.replace(/\/$/, ''), clientId)
   return [
     ...spec.userinfo.map(u => get('a forged token', at(u), { authorization: `Bearer ${token}` })),
+    ...spec.tokeninfo.flatMap(u => ['id_token', 'access_token'].map(name =>
+      get('a forged token', new URL(`?${new URLSearchParams({ [name]: token })}`, u), {}))),
     ...spec.token.flatMap(u => [
       redeem('a forged code', u, clientId, clientSecret),
       redeem('a wrong client secret', u, clientId, bogus),
