@@ -666,7 +666,7 @@
             },
             "requestBody": null,
             "responseHeaders": {},
-            "responseBody": "{\"note\":\"b4b5ecff737c7cb3f99d2923444490e00e6bf805\"}",
+            "responseBody": "{\"note\":\"draft\"}",
             "wireAuthCustody": {
               "kind": "projected",
               "custody": {
