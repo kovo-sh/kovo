@@ -53,8 +53,8 @@ printf '%s' 'lab-ada' | kovo persona add --handle ada --tenant org-a --privilege
   --email ada@app-a.test --login-url '<data.origin>/auth/google' --secret-stdin --json
 ```
 
-The URL may redirect to the provider, link to it, or show one button that does. A page that also has a password form
-does not work, because Kovo fills in that form; if the app has no other URL, use a cookie account (below). Kovo proves
+The URL may redirect to the provider or be a page with a control that leads there, also beside a password form: for an
+account `signIn.accounts` lists, Kovo follows that control, whatever its label, and never fills in the form. Kovo proves
 the password to the fake provider without sending it there.
 
 A lab that runs Clerk in test mode (see

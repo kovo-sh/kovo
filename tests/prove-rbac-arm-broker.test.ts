@@ -13,7 +13,6 @@ import { completeRbacCausalArms } from '../src/server/verify/coding-prove/tactic
 import {
   boundPrivilegedControlOf,
   missingPremiseHint,
-  settleProveIntraTenantRbac,
 } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import { settleResourceScopedRbac } from '../src/server/verify/coding-prove/prove-resource-rbac-settlement.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -25,6 +24,7 @@ import {
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 const TENANT = 'tenant-a'

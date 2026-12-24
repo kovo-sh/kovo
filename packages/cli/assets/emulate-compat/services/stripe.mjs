@@ -235,7 +235,7 @@ export function fixes({ seed, tokens, env, log, fronted }) {
     now,
   })
   const pages = billingPages({ ledger, subs, portals, now })
-  const flush = () => ledger.flush(e => webhooks.publish(e.type, e.object, e.previous))
+  const flush = () => ledger.flush(e => webhooks.publish(e.type, e.object, e.previous, e.customer))
 
   /** Emulate on loopback, as the ledger reads and writes it, with a seeded key. @param {import('../proxy.mjs').FixRequest} req */
   function port(req) {

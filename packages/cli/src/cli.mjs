@@ -12,6 +12,7 @@ import {
 import { cmdRunsExport, cmdRunsInspect, cmdRunsList, cmdScan } from './runs.mjs'
 import { cmdLabBoot, cmdLabDown, cmdSetup, cmdSetupStatus, cmdUninstall, onboardingCommand } from './setup.mjs'
 import { cmdDown, cmdLogin, cmdLogs, cmdStatus, cmdUp, cmdUpgrade } from './stack.mjs'
+import { cmdLabMail } from './lab-mail.mjs'
 import { cmdLabVendor } from './lab-vendors.mjs'
 import { CliError, createContext, redactSecrets } from './util.mjs'
 import { CLI_VERSION, DEFAULT_IMAGE_TAG, DEFAULT_KOVO_IMAGE, DEFAULT_WORKER_IMAGE, installSource, nodeRuntimeLabel, versionLabel } from './version.mjs'
@@ -29,7 +30,7 @@ Usage: kovo <command> [options]
 Setup:
   setup     Install the sandbox, connect OpenRouter, and choose an app
   status    Show setup progress (pass --url for stack health)
-  lab       Boot the selected app in its sandbox (boot | down)
+  lab       Boot the selected app in its sandbox (boot | down | mail | vendor)
   uninstall Remove Kovo (pass --purge to remove its data)
 
 Stack (Docker Compose: kovo + docker-proxy with EXEC=0):
@@ -143,12 +144,16 @@ With --json, the envelope holds only what comes next; add --full for every step'
   lab: {
     subcommands: {
       boot: {
-        options: { json: bool, repo: str, 'compose-file': str, service: str, port: str, plan: bool },
+        options: { json: bool, repo: str, 'compose-file': str, service: str, port: str, plan: bool, 'learn-build-hosts': bool },
         run: (ctx, flags, _positionals, overrides) => cmdLabBoot(ctx, flags, overrides.setup),
       },
       down: {
         options: { json: bool, repo: str, purge: bool },
         run: (ctx, flags, _positionals, overrides) => cmdLabDown(ctx, flags, overrides.setup),
+      },
+      mail: {
+        options: { json: bool, repo: str, to: str, latest: bool },
+        run: (ctx, flags, _positionals, overrides) => cmdLabMail(ctx, flags, overrides.setup),
       },
       vendor: {
         options: { json: bool, repo: str, use: str },
@@ -157,8 +162,10 @@ With --json, the envelope holds only what comes next; add --full for every step'
     },
     help: `Usage:
   kovo lab boot [--json] [--repo <path>] [--compose-file <path>] [--service <name> --port <n>]
+      [--learn-build-hosts]
   kovo lab boot --plan --service <name> --port <n> [--json] [--repo <path>]
   kovo lab down [--purge] [--json] [--repo <path>]
+  kovo lab mail [--to <address>] [--latest] [--json] [--repo <path>]
   kovo lab vendor <name> --use fake|test|off [--json] [--repo <path>]
 
 boot: validate the selected app's (or the current git repository's) .kovo/lab.compose.yml, refusing
@@ -168,8 +175,13 @@ copy the code to Kovo. --service/--port choose the entry when several services p
 Reports which line to change, or lab health and log tails when a service fails.
 --plan starts nothing: it prints the address Kovo will open the app at (data.origin), known before the first boot and
 before the lab file exists, so the app's own public URL variables can be set in one pass. Later boots keep the choice.
+--learn-build-hosts: let this boot's image build reach any public host again and add the hosts it uses to
+.kovo/lab.json buildHosts. The first build does this by itself; later builds reach only the recorded hosts.
 down: stop the lab and remove its containers, network and volumes. --purge also deletes the keys of the Clerk
 development app Kovo created for the lab (a plain down keeps them for the next boot).
+mail: list the email the lab's app sent (Kovo's mail catcher holds it, nobody receives it), newest first: sender,
+recipients, subject, time and the links in each body. --to keeps one recipient's; --latest shows only the newest one,
+with its text.
 vendor: record the user's choice for a vendor in .kovo/lab.json vendors: Kovo's fake, the vendor's test mode
 (the user types a test key at a hidden prompt; live keys are refused), or off. Clerk test mode needs no key
 typed: the lab uses the app's own development keys from its local env files, else a Clerk app Kovo creates.`,
@@ -297,7 +309,7 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
       add: {
         options: {
           ...DIR, ...CONN, project: str, handle: str, role: str, tenant: str, privilege: str, kind: str, email: str, username: str,
-          'login-url': str, adapter: str, 'header-name': str, origin: { type: 'string', multiple: true },
+          'login-url': str, 'sign-in-via': str, adapter: str, 'header-name': str, origin: { type: 'string', multiple: true },
           'verify-path': str, 'storage-state': str, 'secret-stdin': bool, 'secret-prompt': bool, json: bool,
           'create-in-clerk': bool,
         },
@@ -346,6 +358,8 @@ Options:
                         a username, cookie or token account)
   --username <name>     Account to sign in as, when the app signs in by username (--kind login, instead of --email)
   --login-url <url>     Sign-in page or login API URL (--kind login; optional)
+  --sign-in-via <v>     sso (the lab's sign-in provider) or form (the app's own form); default: sso when
+                        signIn.accounts lists the email
   --adapter <a>         browser_session (fill the sign-in form, default) or json (POST a JSON login API)
   --header-name <name>  Header that carries the secret (--kind header)
   --tenant <ref>        Tenant, organization or workspace the account belongs to
@@ -481,7 +495,7 @@ export async function runCli(argv, overrides = {}) {
   } catch (error) {
     if (onboardingJson && error instanceof CliError) {
       const subcommand = COMMANDS[command]?.subcommands?.[rest[0]] ? rest[0] : null
-      const namesSub = subcommand !== null && (command !== 'lab' || ['boot', 'down', 'vendor'].includes(subcommand))
+      const namesSub = subcommand !== null && (command !== 'lab' || ['boot', 'down', 'mail', 'vendor'].includes(subcommand))
       const named = namesSub ? `${command} ${subcommand}` : command
       return onboardingCommand(ctx, { json: true }, named, () => {
         throw new CliError(error.message, { exitCode: 8, hint: error.hint })

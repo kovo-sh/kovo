@@ -6,14 +6,17 @@
  *      redirect, never a `403`). When the cookie jar alone is answered `2xx` too, the cookies are the session;
  *   2. minted: a credential's value changes from one sign-in to the next. A value that repeats is a selector or a static
  *      key and is never admitted, except in `Authorization` (RFC 9110 §11.6.2), the one field that is a credential by
- *      definition. Only a second sign-in, or a stored session that already qualified the header, can tell;
- *   3. necessary: headers are left out one by one, repeated ones first, and stay out while the answer is `2xx`; a
- *      credential is one whose absence is then refused;
+ *      definition; the session is then stored only when no other persona holds the same value
+ *      (`assertPersonalCredentials`). Only a second sign-in, or a stored session that knows the header, can tell;
+ *   3. necessary: headers are left out one by one, a repeated `Authorization` before any minted header, and stay out
+ *      while the answer is `2xx`; a credential is one whose absence is then refused;
  *   4. verified: a made-up value in its place is refused, so the app checks the value and not just its presence;
  *   5. bound: several credentials are one session only if each one's earlier value is refused among the later others;
  *   6. alive: a closing replay of exactly what is kept is `2xx`, and the same without the credentials is refused.
- * The other required headers are companions: reported, never owned. A throttled replay stops the proof at once: nothing
- * was learned, and the typed error carries the wait. A witness that decides nothing hands over to the next one.
+ * The other required headers that repeated are companions: reported by a proven session alone, sent beside it, redacted
+ * like every issued value. A static key the app requires beside the session token answers exactly like a selector, so it
+ * is one too. A throttled replay stops the proof at once: nothing was learned, and the typed error carries the wait. A
+ * witness that decides nothing hands over to the next one.
  */
 import { randomInt, randomUUID } from 'node:crypto'
 import { credentialRemainder } from '../../core/http/auth-credentials.ts'
@@ -47,10 +50,12 @@ export type UnprovenReason =
   | 'replay_failed'
   /** The second sign-in did not complete (a CAPTCHA, a lockout, a one-time link), so there is nothing to compare. */
   | 'second_sign_in_failed'
+  /** Another persona's session holds the same value: a key of the whole organization, not this account's session. */
+  | 'shared_across_personas'
 
 declare const sessionHeaderBrand: unique symbol
 
-/** A header that may be a credential: built only by {@link classify}, from two sign-ins or the `Authorization` rule. */
+/** A header that may be a credential: built only from {@link classify}, which compared it with an earlier sign-in. */
 export interface SessionHeader {
   readonly name: string
   readonly value: string
@@ -64,23 +69,13 @@ export type SessionHeaderProof =
       readonly credential: readonly [SessionHeader, ...SessionHeader[]]
       /** A required header repeating the account's own sign-in identifier that the app verifies. */
       readonly identifier: ReadonlyMap<string, string>
-      /** Required headers that are no credential (a tenant selector): never owned by the vault, never needles. */
+      /** Required headers that repeated (a tenant selector): never owned by the vault, redacted all the same. */
       readonly companions: ReadonlyMap<string, string>
-      /** Values the kept headers made redundant although they sign the persona in on their own: secrets, not sent. */
-      readonly spare: readonly string[]
     }
-  | {
-      readonly kind: 'cookie_session'
-      readonly companions: ReadonlyMap<string, string>
-      readonly spare: readonly string[]
-    }
+  | { readonly kind: 'cookie_session' }
   /** A required header no earlier sign-in says anything about. `cookieStands`: the cookies are a session regardless. */
   | { readonly kind: 'needs_second_sign_in'; readonly cookieStands: boolean }
-  | {
-      readonly kind: 'unproven'
-      readonly reason: UnprovenReason
-      readonly companions: ReadonlyMap<string, string>
-    }
+  | { readonly kind: 'unproven'; readonly reason: UnprovenReason }
 
 /** What one sign-in was issued, in memory only: the first half of a pair. */
 export interface SignInGeneration {
@@ -98,7 +93,7 @@ export type HeaderComparison =
   | {
       readonly kind: 'held'
       readonly values: ReadonlyMap<string, string>
-      readonly companions: ReadonlySet<string>
+      readonly companions: ReadonlyMap<string, string>
     }
 
 /** `401`, or a redirect to a login challenge (never a step-up, denial or picker page). */
@@ -114,14 +109,21 @@ export function isAuthRefusal(status: number, headers: HeaderBag, url: string): 
 }
 
 type Entry = readonly [name: string, value: string]
-type HeaderClass = SessionHeader['basis'] | 'repeated' | 'unknown'
+type HeaderClass =
+  | SessionHeader['basis']
+  | 'repeated'
+  /** Only one sign-in of the pair issued it: neither a credential nor known to repeat. */
+  | 'unpaired'
+  /** The stored session says nothing about this value: a second sign-in has to. */
+  | 'unknown'
 
-/** The order headers are left out in: what is certainly no credential goes first, `Authorization` last. */
+/** The order headers are left out in: a shared key in `Authorization` never outlives a token that signs in alone. */
 const ABLATION_ORDER = [
   'unknown',
+  'unpaired',
   'repeated',
-  'minted_per_sign_in',
   'authorization_field',
+  'minted_per_sign_in',
 ] as const satisfies readonly HeaderClass[]
 
 const accountOf = (identifier: string): string => identifier.trim().toLowerCase()
@@ -131,13 +133,13 @@ function classify(
   { compared, identifier }: Pick<SessionHeaderProofInput, 'compared' | 'identifier'>,
 ): HeaderClass {
   const lower = name.toLowerCase()
-  if (lower === 'authorization') return 'authorization_field'
   // The identifier Kovo typed is not something the sign-in minted.
   if (accountOf(value) === accountOf(identifier)) return 'repeated'
   const earlier = compared.values.get(lower)
   if (earlier !== undefined && earlier !== value) return 'minted_per_sign_in'
-  if (compared.kind === 'pair' || compared.companions.has(lower)) return 'repeated'
-  return 'unknown'
+  if (lower === 'authorization' && earlier === value) return 'authorization_field'
+  if (compared.kind === 'pair') return earlier === value ? 'repeated' : 'unpaired'
+  return compared.companions.get(lower) === value ? 'repeated' : 'unknown'
 }
 
 /** Below this many bytes a random value of the same shape could be somebody's real one. */
@@ -264,9 +266,7 @@ type Decision =
 /** What one witness URL proves (rules 1 to 6 of the module doc). */
 async function decide(ask: Ask, url: string, input: SessionHeaderProofInput): Promise<Decision> {
   const { candidates, compared, cookieFor } = input
-  const undecided = (reason: UnprovenReason, companions: readonly Entry[] = []): Decision => ({
-    ...{ kind: 'unproven', reason, companions: new Map(companions) },
-  })
+  const undecided = (reason: UnprovenReason): Decision => ({ kind: 'unproven', reason })
   const classes = new Map([...candidates.headers].map(e => [e[0], classify(e, input)] as const))
   const classOf = ([name]: Entry): HeaderClass => classes.get(name) ?? 'unknown'
   const entries: readonly Entry[] = ABLATION_ORDER.flatMap(wanted =>
@@ -277,10 +277,7 @@ async function decide(ask: Ask, url: string, input: SessionHeaderProofInput): Pr
   const nothingKnown = entries.every(entry => classOf(entry) === 'unknown')
   if ((cookie !== null || nothingKnown) && !(await ask(url, [])).refused)
     return undecided('no_private_witness')
-  if (cookie !== null && (await ask(url, [], { cookie })).ok) {
-    // The headers sign in alone as well, so one of them is a live token whatever its name.
-    return { kind: 'cookie_session', companions: new Map(), spare: entries.map(([, v]) => v) }
-  }
+  if (cookie !== null && (await ask(url, [], { cookie })).ok) return { kind: 'cookie_session' }
   if (nothingKnown) return { kind: 'compare' }
 
   let kept = entries
@@ -293,13 +290,16 @@ async function decide(ask: Ask, url: string, input: SessionHeaderProofInput): Pr
   }
   const required = kept.filter(([name]) => gates.has(name))
   if (required.some(entry => classOf(entry) === 'unknown')) return { kind: 'compare' }
-  let credential = required.flatMap((entry): SessionHeader[] => {
+  const credential = required.flatMap((entry): SessionHeader[] => {
     const basis = classOf(entry)
     if (basis !== 'minted_per_sign_in' && basis !== 'authorization_field') return []
     return [{ name: entry[0], value: entry[1], basis } as SessionHeader]
   })
-  if (credential.length === 0)
-    return required.length > 0 ? undecided('repeated_value', kept) : undecided('no_private_witness')
+  const [head, ...tail] = credential
+  if (head === undefined)
+    return undecided(required.length > 0 ? 'repeated_value' : 'no_private_witness')
+  // The session is proven only with this header beside it, and nothing says yet what it is.
+  if (kept.some(entry => classOf(entry) === 'unknown')) return { kind: 'compare' }
 
   /** The kept headers with one of them replaced. */
   const keptWith = ([name, value]: Entry) =>
@@ -310,22 +310,13 @@ async function decide(ask: Ask, url: string, input: SessionHeaderProofInput): Pr
   for (const { name, value } of credential)
     if (!(await keptWith(forge([name, value]))).refused) return undecided('not_verified')
 
-  if (credential.length > 1) {
-    const earlier = credential.flatMap(({ name, value }): Entry[] => {
+  // A stored session qualified its headers together once already.
+  if (credential.length > 1 && compared.kind === 'pair')
+    for (const { name, value } of credential) {
       const before = compared.values.get(name.toLowerCase())
-      return before === undefined || before === value ? [] : [[name, before]]
-    })
-    // The stored session qualified these together once already; one it never held has to be compared first.
-    if (compared.kind === 'held') {
-      if (earlier.length < credential.length) return { kind: 'compare' }
-    } else {
-      let bound = true
-      for (const part of earlier) bound &&= (await keptWith(part)).refused
-      if (!bound) credential = credential.filter(({ basis }) => basis === 'authorization_field')
+      if (before === undefined || before === value) continue
+      if (!(await keptWith([name, before])).refused) return undecided('independent_parts')
     }
-  }
-  const [head, ...tail] = credential
-  if (head === undefined) return undecided('independent_parts')
 
   const isCredential = ([name]: Entry) => credential.some(header => header.name === name)
   const account = accountOf(input.identifier)
@@ -334,8 +325,6 @@ async function decide(ask: Ask, url: string, input: SessionHeaderProofInput): Pr
     if (classOf(entry) === 'repeated' && accountOf(entry[1]) === account)
       if ((await keptWith(forge(entry))).refused) identifier.push(entry)
   const others = kept.filter(entry => !isCredential(entry))
-  const dropped = entries.filter(e => !kept.includes(e) && classOf(e) !== 'repeated')
-  const spare = dropped.length > 0 && (await ask(url, [...others, ...dropped])).ok ? dropped : []
 
   const alive = await ask(url, kept, { fresh: true })
   if (!alive.ok || !(await ask(url, others)).refused) return undecided('unstable')
@@ -343,8 +332,9 @@ async function decide(ask: Ask, url: string, input: SessionHeaderProofInput): Pr
     kind: 'proven',
     credential: [head, ...tail],
     identifier: new Map(identifier),
-    companions: new Map(others.filter(entry => !identifier.includes(entry))),
-    spare: spare.map(([, value]) => value),
+    companions: new Map(
+      others.filter(entry => classOf(entry) === 'repeated' && !identifier.includes(entry)),
+    ),
   }
 }
 
@@ -367,7 +357,7 @@ export async function proveSessionHeaders(
   const entries = [...candidates.headers]
   const witnesses = new Set([...(verifyUrl === null ? [] : [verifyUrl]), ...candidates.witnesses])
   let unproven: Extract<Decision, { kind: 'unproven' }> = {
-    ...{ kind: 'unproven', reason: 'no_private_witness', companions: new Map() },
+    ...{ kind: 'unproven', reason: 'no_private_witness' },
   }
   /** `step`'s outcome; null when its replays failed. A stopped or throttled sign-in stays stopped. */
   const attempt = async <T>(step: () => Promise<T>): Promise<T | null> => {
@@ -400,7 +390,5 @@ export async function proveSessionHeaders(
     if (decided.kind !== 'unproven') return decided
     if (decided.reason !== 'no_private_witness') unproven = decided
   }
-  return (await cookieStands())
-    ? { kind: 'cookie_session', companions: unproven.companions, spare: [] }
-    : unproven
+  return (await cookieStands()) ? { kind: 'cookie_session' } : unproven
 }

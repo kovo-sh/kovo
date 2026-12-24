@@ -156,8 +156,22 @@ On `validate`, `message` names the line of the lab file to change.
   networking problem, not your lab file.
 - `data.fixBy` `build_hosts`: Kovo's sealed build blocked a download; the lab file is not wrong. Set `buildHosts` in
   `.kovo/lab.json` to the value `message` gives and boot again. If the log shows some other error, fix that instead.
+  See "Build hosts" below.
 - `data.fixBy` `network`: the connection to an image registry broke. Change nothing and boot again.
 - `data.fixBy` `sandbox_memory`: the build or the app ran out of memory in Kovo's sandbox; the lab file is not
   wrong. Follow the fixes in `message` in order.
 - `data.blockedHosts` and `data.blockedSummary`: hosts the lab tried to reach and was refused; see the
   external-services page.
+
+## Build hosts
+
+You do not need to work out which hosts the image build downloads from. While `.kovo/lab.json` has no `buildHosts`, the
+first image build may reach any public host, once (never a private address, this computer or another lab). Kovo writes
+the hosts it used into `buildHosts` and returns them in `data.buildHosts.learned`: show the user
+`data.buildHosts.message`. Commit the file with the rest of `.kovo/`.
+
+Every later build reaches only that list and the common package registries. To allow one more host, add it to
+`buildHosts`. Run `kovo lab boot --learn-build-hosts --json` only when the list is out of date in several places: the
+first build failed before it finished, or the Dockerfile or its dependencies changed a lot. It opens one more build and
+adds the hosts that build used. Remove a host the build does not need (such as telemetry) from the list yourself. The
+running lab never learns: hosts the app calls go in `externalServices`.

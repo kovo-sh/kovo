@@ -865,6 +865,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
       signal: undefined,
       tenantId: null,
       persist: false,
+      peerCredentials: () => new Set(),
     },
     { kind: 'no_run' },
   )

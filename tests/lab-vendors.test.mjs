@@ -301,6 +301,7 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
     externalServices: [],
     warnings: [],
     blockedHosts: [],
+    buildHosts: { kind: 'not_built' },
     baseImageRegistries: [],
     vendors: [report],
   }

@@ -289,7 +289,7 @@ const ROUND: ExploreScriptOutcome = {
   autoMatrix: [
     {
       owner: 'a',
-      replay: { trigger: 'canary_bytes' },
+      replay: { trigger: 'canary_bytes', headers: {} },
       url: `${TARGET}/api/docs/5`,
       endpoint: `GET ${TARGET}/api/docs/:id`,
       verdict: { kind: 'pending' },

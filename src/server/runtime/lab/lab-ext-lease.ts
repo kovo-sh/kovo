@@ -30,7 +30,7 @@ export type LabExtLease =
 const errnoOf = (err: unknown): string | undefined => (err as NodeJS.ErrnoException).code
 
 /** The lab's folder `kovo lab boot` linked to the project (`packages/cli/src/lab-ext-state.mjs`); null when none. */
-async function labExtDir(dataDir: string, projectId: string): Promise<string | null> {
+export async function labExtDir(dataDir: string, projectId: string): Promise<string | null> {
   const root = join(dataDir, 'lab-ext')
   try {
     const dir = await realpath(join(root, 'by-project', projectId))

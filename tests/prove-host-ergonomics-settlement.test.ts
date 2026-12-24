@@ -22,10 +22,7 @@ import {
   applyProveBindCall,
   newProveRoundBindings,
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import {
-  settleProveIntraTenantRbac,
-  type ProveRbacSettlementDeps,
-} from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { type ProveRbacSettlementDeps } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 import {
@@ -38,6 +35,7 @@ import {
   attestedPersonas,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const CANARY = 'kovo_tc_c46canaryAAAAAAAAAAAAAAAAAAAAA'

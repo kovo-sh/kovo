@@ -35,8 +35,8 @@
  *     no other builder and no route settlement claims;
  *   - every entry of `preparations/` is a `<name>.ts` declaring exactly one top-level `export const prepare`, whose key no
  *     other preparation claims and one builder settles;
- *   - a directory beside a flat `<name>.settle.ts` / `<name>.variant.ts` or its family's `<name>.projector.ts` is
- *     that name's companion helper directory: only `*.obligation.ts`, `*.variant.ts`, `owner-binding.ts` and
+ *   - a directory named after a flat `<name>.settle.ts` / `<name>.variant.ts`, its family's `<name>.projector.ts` or its
+ *     arm's custody builder `projector/builders/<name>.ts` is that name's companion helper directory: only `*.obligation.ts`, `*.variant.ts`, `owner-binding.ts` and
  *     `reject-notes.ts` files;
  *   - a route row declares exactly one top-level `export const spec` initialized by an object literal whose
  *     `menuRank` is a non-negative integer literal, unique across route rows (its canonical name is checked at load),
@@ -280,14 +280,15 @@ function scanSettlement(
   return { key: routeSettlementKey(name), file: entry }
 }
 
-/** Whether `oracles/<entry>/` is a companion helper directory (beside a flat settle / variant or its projector). */
-function isHelperDir(oraclesDir: string, entry: string): boolean {
+/** Whether `oracles/<entry>/` is a companion helper directory (of a flat settle / variant, a projector or a custody builder). */
+function isHelperDir(rootDir: string, entry: string): boolean {
   return [
-    `${entry}${ROUTE_SETTLE_SUFFIX}`,
-    `${entry}${VARIANT_SUFFIX}`,
-    `${routeSettlementKey(entry)}${PROJECTOR_SUFFIX}`,
+    `${ORACLES_DIR_REL}/${entry}${ROUTE_SETTLE_SUFFIX}`,
+    `${ORACLES_DIR_REL}/${entry}${VARIANT_SUFFIX}`,
+    `${ORACLES_DIR_REL}/${routeSettlementKey(entry)}${PROJECTOR_SUFFIX}`,
+    `${BUILDERS_DIR_REL}/${entry}.ts`,
   ].some(file => {
-    const companion = join(oraclesDir, file)
+    const companion = join(rootDir, file)
     return existsSync(companion) && statSync(companion).isFile()
   })
 }
@@ -396,7 +397,7 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
       if (typeof name !== 'string') errors.push(name.error)
       continue
     }
-    if (statSync(join(oraclesDir, entry)).isDirectory() && isHelperDir(oraclesDir, entry)) {
+    if (statSync(join(oraclesDir, entry)).isDirectory() && isHelperDir(rootDir, entry)) {
       errors.push(...scanHelperDir(oraclesDir, entry))
       continue
     }

@@ -19,10 +19,7 @@ import {
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import {
-  interveningRoleMutationNote,
-  settleProveIntraTenantRbac,
-} from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { interveningRoleMutationNote } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import {
@@ -31,6 +28,7 @@ import {
   preRoundFactLogTestSeq,
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
+import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const TENANT = 'tenant-a'

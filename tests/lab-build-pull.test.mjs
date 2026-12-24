@@ -121,7 +121,7 @@ const startBuild = engine =>
   build.startLabBuild({ now: () => 0, sleep: async () => {} }, engine, {
     project: 'kovo-lab-app-b1',
     externalServices: [],
-    buildHosts: [],
+    reach: { kind: 'locked', hosts: [] },
     fakedHosts: [],
     net: { subnet: '10.9.9.0/24', ipRange: '10.9.9.0/25', gateway: '10.9.9.1', gate: '10.9.9.254' },
     deadline: 0,

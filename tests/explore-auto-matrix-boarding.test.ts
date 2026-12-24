@@ -63,7 +63,7 @@ after(() => {
 
 const row = (path: string, verdict: ExploreAutoMatrixRow['verdict']): ExploreAutoMatrixRow => ({
   owner: 'a',
-  replay: { trigger: 'canary_bytes' },
+  replay: { trigger: 'canary_bytes', headers: {} },
   url: `${TARGET}${path.replace(':id', '5')}`,
   endpoint: `GET ${TARGET}${path}`,
   verdict,

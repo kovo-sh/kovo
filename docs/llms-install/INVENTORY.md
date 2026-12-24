@@ -195,6 +195,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-42 [ref:external-services] The made-up client id and secret come from `.kovo/.env`. «`GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}`»
 - EX-43 [ref:external-services] What the sign-in fake does not cover. «It does not cover Google One Tap»
 - EX-44 [ref:external-services] S3 object storage uses the `aws` fake: seeded buckets, one minted key, endpoint setting or real hosts. «Object storage is not one of them: use the `aws` fake.» «KOVO_S3_ACCESS_KEY_ID: ${KOVO_S3_ACCESS_KEY_ID}»
+- EX-45 [ref:external-services] Read the email the lab's app sent. «run `kovo lab mail --json`» «`--latest` for only the newest message with its text»
+- EX-46 [ref:external-services] Services get no proxy; the fakes' credential checks are in the boot data. «Services get no proxy settings» «`data.credentialChecks`»
 
 ## Lab boot
 
@@ -214,6 +216,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - BT-14 [cli:lab-commit-offer.mjs] Offer to commit `.kovo/`, only for a git repo; never commit for the user. «Do you want to commit it so anyone can boot the same lab? » «(and never commit for them)»
 - BT-15 [core] The commit offer comes from the `ok` message, only for a git repo. «Kovo asks only when the app is a git repo»
 - BT-16 [dropped:expectation prose with no agent action] Step 4 "what the user will see".
+- BT-17 [ref:lab-file] The first image build learns its hosts; later builds are locked. «first image build may reach any public host, once» «show the user `data.buildHosts.message`»
+- BT-18 [ref:lab-file] When to learn build hosts again. «Run `kovo lab boot --learn-build-hosts --json` only when»
 
 ## Test accounts (reference)
 
@@ -246,6 +250,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - PA-27 [ref:test-accounts] A request Kovo blocked is a Kovo problem, not the URL or the secret. «says Kovo blocked a request the sign-in page needs»
 - PA-28 [ref:test-accounts] An account that repeats another needs a different user, not a fresh secret. «`data.duplicateOf`»
 - PA-31 [ref:test-accounts] Accounts of a Google, Microsoft or OIDC app come from `signIn.accounts`, with roles and groups, and sign in from the URL that starts it. «`signIn.accounts`» «with `--login-url` set to the app's own URL that starts that sign-in»
+- PA-32 [ref:test-accounts] A sign-in page with both a password form and a provider control: a listed account follows the control. «Kovo follows that control, whatever its label»
 - PA-29 [cli:persona.mjs] Signed in, but the API ignored the session: token accounts. «The API may not read the browser session»
 - PA-30 [cli:persona.mjs] `inconclusive` for a login account: an API that ignores the session needs a token account. «a token account works»
 

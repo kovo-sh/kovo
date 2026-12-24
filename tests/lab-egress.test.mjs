@@ -42,7 +42,7 @@ async function realGate(t, config) {
       tls: null,
       http: null,
       fakes: [],
-      redirects: { kind: 'refuse' },
+      beyond: { kind: 'refuse' },
       ...config,
     },
     line => lines.push(JSON.parse(line)),
@@ -276,7 +276,7 @@ const parseOverride = text =>
 /** The gate config inside a `docker run` (build) or the compose override (runtime). */
 const runConfig = args => JSON.parse(args[args.indexOf('-e') + 1].replace(/^KOVO_EGRESS_GATE=/, ''))
 
-test('boot: internal lab networks on fixed subnets, proxy env and the gate as name server on every app service, and a runtime gate allowing lab names, Kovo fakes and listed hosts only', async t => {
+test('boot: internal lab networks on fixed subnets, the gate as name server and no proxy on every app service, and a runtime gate allowing lab names, Kovo fakes and listed hosts only', async t => {
   const f = fixture(t)
   const { engine, overrides } = baseEngine(f)
   const result = await boot(f, withEgressFakes(engine))
@@ -308,19 +308,8 @@ test('boot: internal lab networks on fixed subnets, proxy env and the gate as na
   assert.deepEqual(override.services.db.dns, { override: [nets.default, nets.internal] })
   for (const name of ['web', 'cache', 'db']) {
     const env = override.services[name].environment
-    assert.equal(env.HTTPS_PROXY, 'http://kovo-egress:3128', name)
-    assert.equal(env.http_proxy, 'http://kovo-egress:3128', name)
-    assert.equal(env.NODE_USE_ENV_PROXY, '1', name)
-    for (const internal of [
-      'localhost',
-      '127.0.0.1',
-      'db',
-      'cache',
-      'web',
-      'mock-idp',
-      'mock-smtp',
-    ])
-      assert.ok(env.NO_PROXY.split(',').includes(internal), `${name} NO_PROXY has ${internal}`)
+    for (const v of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'])
+      assert.equal(env[v], '', `${name} ${v}`)
     assert.deepEqual(override.services[name].depends_on, {
       'kovo-egress': { condition: 'service_healthy' },
       'kovo-ext': { condition: 'service_healthy' },
@@ -607,7 +596,7 @@ test('startBuildGate: a faked vendor host is never allowed out during the build,
   const started = await egress.startBuildGate({ now: () => 0, sleep: async () => {} }, engine, {
     project: f.project,
     externalServices: [MAPS, stripe],
-    buildHosts: [],
+    reach: { kind: 'locked', hosts: [] },
     fakedHosts: ['api.stripe.com'],
     network: `${f.project}_kovo-build`,
     net: { gate: '10.9.9.254' },

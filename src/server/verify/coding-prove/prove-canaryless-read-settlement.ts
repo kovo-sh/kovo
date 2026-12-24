@@ -3,7 +3,7 @@
  * `prove-canaryless-write-settlement.ts`. A `tenancy_canary` read round that binds no owner canary (no seed mint, no
  * adopted baseline) cannot reach the legacy tenancy kernel, but a prober read that serves a secret another tenant's
  * principal planted is still a causal disclosure claim. This module cites it as a `secret_mint` disclosure across the
- * `cross_tenant` boundary and settles it on `kernel.evaluateCausalProof` (`settleSensitiveDisclosureCausal`, the one
+ * `cross_tenant` boundary and settles it on `kernel.evaluateCausalProof` (`judgeDisclosure`, the one
  * disclosure producer), BEFORE the settlement's missing-canary exit. The host only cites recorded exchanges:
  *  - the probe is the script's ONE `role: 'probe'` exchange (the exposure);
  *  - the plant is the UNIQUE pre-probe non-read exchange of another persona whose request carries a host-drawn string
@@ -42,6 +42,7 @@ import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { CanarylessWriteSettlement } from './prove-canaryless-write-settlement.ts'
 import { positionedLeaves, type PositionedLeaf } from './prove-causal-codec-paths.ts'
 import {
+  bindSensitiveDisclosureSpec,
   latestRecorded,
   type DisclosureCodecPath,
   type DisclosureSitePaths,
@@ -54,9 +55,14 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { causalReadUnarmedOf } from './prove-custody-gap-facts.ts'
 import { withRejectFacts, type RoundRejectFacts } from './prove-reject-facts-types.ts'
 import { isHttp2xx, isTenantAttributedActor } from './prove-request-targets.ts'
-import type { RoundState } from './prove-round-state.ts'
-import { settleSensitiveDisclosureCausal } from './prove-sensitive-disclosure-route.ts'
-import { citedArmsOf, unarmedControlGapOf } from './projector/disclosure-settlement.ts'
+import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import {
+  citedArmsOf,
+  judgeDisclosure,
+  sealDisclosure,
+  unarmedControlGapOf,
+} from './projector/disclosure-settlement.ts'
+import { sealJudgment, type SettlementPlan } from './projector/sealed-settlement.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
 import type { AnonControlCall } from './auto-armer/plan.ts'
@@ -109,6 +115,7 @@ function leafPathsOf(doc: unknown, value: string): DisclosureCodecPath[] {
 
 /** Settles a canary-less read round's disclosure claim (module doc). */
 export async function settleCanarylessCausalRead(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   call: AnonControlCall,
@@ -124,7 +131,8 @@ export async function settleCanarylessCausalRead(
       mints.some(v => (e.requestBody ?? '').includes(v)),
   )
   const [plant] = plants
-  if (plant === undefined) return settlePreSeededProjection(core, state, call, probe, pathTemplate)
+  if (plant === undefined)
+    return settlePreSeededProjection(plan, core, state, call, probe, pathTemplate)
   if (plants.length > 1)
     return unarmedRead(core, state, pathTemplate, 'plant_ambiguous', {
       probe,
@@ -153,17 +161,17 @@ export async function settleCanarylessCausalRead(
     fieldPath,
     withheldPair: { kind: 'untagged' },
   }
-  return settleReadSpec(core, state, spec, pathTemplate, arms)
+  return settleReadSpec(plan, core, state, spec, pathTemplate, arms)
 }
 
 /** A `causal_disclosure_unarmed.<reason>` rejection carrying `facts`, else the `causal_read_unarmed` arms' steps. */
 function unarmedReadRejection(
-  state: RoundState,
+  exchanges: readonly RecordedProveExchange[],
   pathTemplate: string | undefined,
   reason: string,
   arms: ReadArms,
   facts: RoundRejectFacts | null,
-): CanarylessReadSettlement {
+): RoundExecutionResult {
   const rejected = rejectedSettlement(
     pathTemplate,
     'causal_disclosure_unarmed',
@@ -171,9 +179,8 @@ function unarmedReadRejection(
     `causal_disclosure_unarmed.${reason}`,
   )
   const witness =
-    facts ??
-    causalReadUnarmedOf(state.exchanges, arms.probe, reason, arms.plants, arms.viewerBaseline)
-  return { kind: 'settled', result: withRejectFacts(rejected, witness) }
+    facts ?? causalReadUnarmedOf(exchanges, arms.probe, reason, arms.plants, arms.viewerBaseline)
+  return withRejectFacts(rejected, witness)
 }
 
 const unarmedRead = (
@@ -184,11 +191,13 @@ const unarmedRead = (
   arms: ReadArms,
 ): CanarylessReadSettlement => {
   core.onCounter?.(`coding_prove.causal_read.unarmed.${reason}`)
-  return unarmedReadRejection(state, pathTemplate, reason, arms, null)
+  const result = unarmedReadRejection(state.exchanges, pathTemplate, reason, arms, null)
+  return { kind: 'settled', result }
 }
 
 /** The pre-seeded `projection_differential` arm (module doc): planned, then its exposures' anonymous replays, settled. */
 async function settlePreSeededProjection(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   call: AnonControlCall,
@@ -202,47 +211,41 @@ async function settlePreSeededProjection(
     return unarmedRead(core, state, pathTemplate, planned.reason, arms)
   core.onCounter?.('coding_prove.causal_read.pre_seeded_projection_armed')
   for (const exposure of planned.exposures) await armPlannedAnonReplay(core, state, call, exposure)
-  return settleReadSpec(core, state, planned.spec, pathTemplate, arms)
+  return settleReadSpec(plan, core, state, planned.spec, pathTemplate, arms)
 }
 
 /** Settles a host-derived disclosure citation on the one disclosure producer; the kernel's verdict is relayed. */
 async function settleReadSpec(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   spec: SensitiveDisclosureCausalSpec,
   pathTemplate: string | undefined,
   arms: ReadArms,
 ): Promise<CanarylessReadSettlement> {
-  const settled = await settleSensitiveDisclosureCausal(core, state, spec)
-  if (settled.kind === 'unarmed') {
-    const { kind } = settled.reason
-    return unarmedReadRejection(
-      state,
-      pathTemplate,
-      kind,
-      arms,
-      unarmedControlGapOf(settled.reason),
-    )
-  }
-  const { request, result } = settled
-  if (!result.ok) {
-    core.onCounter?.(`coding_prove.causal_read.vetoed.${result.rejectCode}`)
-    return { kind: 'settled', result: causalMissRejection(pathTemplate, result) }
-  }
-  core.onCounter?.('coding_prove.causal_read.confirmed')
-  const receipt = {
-    oracle: 'tenancy_canary',
-    mode: 'read',
-    causalFamily: result.family,
-    exchangeIds: citedArmsOf(request),
-  }
-  const confirmed = confirmedSettlement(
-    result.verdict,
-    pathTemplate,
-    result.verdict.reason,
-    receipt,
-  )
-  return { kind: 'settled', result: confirmed }
+  const sealed = sealDisclosure(core, state, await bindSensitiveDisclosureSpec(core, state, spec))
+  const exchanges = [...state.exchanges]
+  const result = sealJudgment(plan, port => {
+    const settled = judgeDisclosure(port, sealed)
+    if (settled.kind === 'unarmed') {
+      const { reason } = settled
+      const gap = unarmedControlGapOf(reason)
+      return unarmedReadRejection(exchanges, pathTemplate, reason.kind, arms, gap)
+    }
+    const { request, result: verdict } = settled
+    if (!verdict.ok) {
+      port.onCounter?.(`coding_prove.causal_read.vetoed.${verdict.rejectCode}`)
+      return causalMissRejection(pathTemplate, verdict)
+    }
+    port.onCounter?.('coding_prove.causal_read.confirmed')
+    return confirmedSettlement(verdict.verdict, pathTemplate, verdict.verdict.reason, {
+      oracle: 'tenancy_canary',
+      mode: 'read',
+      causalFamily: verdict.family,
+      exchangeIds: citedArmsOf(request),
+    })
+  })
+  return { kind: 'settled', result }
 }
 
 type ProjectionSpec = Extract<

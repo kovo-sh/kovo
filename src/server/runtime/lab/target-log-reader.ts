@@ -17,7 +17,7 @@
  * `read_timeout`, any other engine failure `read_error`; a caller abort propagates.
  */
 import ipaddr from 'ipaddr.js'
-import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
+import { isLoopbackLiteral, stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
 import type {
   LogSanitizerPort,
   TargetLogCursor,
@@ -281,10 +281,22 @@ export function assemble(input: AssembleInput): TargetLogReadResult {
 
 // ------------------------------------------------------------------------------------------------ attach resolver
 
-/** A published-port `HostIp` the host's loopback reaches: unset, the unspecified address, or a loopback address. */
-export function bindReachesLoopback(hostIp: string): boolean {
-  if (hostIp === '' || isLoopbackLiteral(hostIp)) return true
-  return ipaddr.isValid(hostIp) && ipaddr.process(hostIp).range() === 'unspecified'
+/**
+ * Whether a port published on `hostIp` answers at `origin`'s host: unset is every address, an unspecified address every
+ * one of its own family, and any other only itself. `localhost` may dial either loopback address.
+ */
+export function bindReachesOrigin(hostIp: string, origin: string): boolean {
+  if (hostIp === '') return true
+  const bound = stripBracketsAndZone(hostIp)
+  if (!ipaddr.isValid(bound)) return false
+  const bind = ipaddr.process(bound)
+  const host = stripBracketsAndZone(new URL(origin).hostname)
+  return (host === 'localhost' ? ['127.0.0.1', '::1'] : [host]).some(dialed => {
+    if (!ipaddr.isValid(dialed)) return false
+    const address = ipaddr.process(dialed)
+    if (address.kind() !== bind.kind()) return false
+    return bind.range() === 'unspecified' || address.toString() === bind.toString()
+  })
 }
 
 export type AttachResolution =
@@ -302,12 +314,13 @@ export function attachOriginPort(origin: string): string {
   return url.port || (url.protocol === 'https:' ? '443' : '80')
 }
 
-/** Every running container publishing host `port` where the host's loopback reaches it; an engine fault rejects. */
-export async function originPublishers(
+/** Every running container publishing `origin`'s port on an address `origin` dials; an engine fault rejects. */
+async function originPublishers(
   exec: DbPlantExecutor,
-  port: string,
+  origin: string,
   signal: AbortSignal,
 ): Promise<readonly { readonly id: string; readonly labels: Record<string, unknown> }[]> {
+  const port = attachOriginPort(origin)
   const ids = (await run(exec, ['ps', '-q', '--no-trunc'], signal))
     .split('\n')
     .map(id => id.trim())
@@ -325,7 +338,9 @@ export async function originPublishers(
     const bindings = Object.values((ports ?? {}) as Record<string, unknown>).flatMap(b =>
       Array.isArray(b) ? (b as { HostIp?: unknown; HostPort?: unknown }[]) : [],
     )
-    if (bindings.some(b => b.HostPort === port && bindReachesLoopback(String(b.HostIp ?? ''))))
+    if (
+      bindings.some(b => b.HostPort === port && bindReachesOrigin(String(b.HostIp ?? ''), origin))
+    )
       holders.push({ id, labels: (labels ?? {}) as Record<string, unknown> })
   }
   return holders
@@ -353,7 +368,7 @@ export async function resolveAttachContainersByOrigin(
   if (!isLoopbackLiteral(url.hostname))
     return { kind: 'unresolved', detail: 'origin host is not loopback' }
   const port = attachOriginPort(origin)
-  const [holder, ...others] = await originPublishers(exec, port, signal)
+  const [holder, ...others] = await originPublishers(exec, origin, signal)
   if (holder === undefined || others.length > 0) {
     const count = holder === undefined ? 0 : others.length + 1
     return { kind: 'unresolved', detail: `${count} running containers publish port ${port}` }

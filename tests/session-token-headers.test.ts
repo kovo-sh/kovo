@@ -240,7 +240,7 @@ test('only the header whose absence signs the persona out is captured, not the s
     assert.deepEqual(lab.header(), { 'x-session-token': session(2) }, String(missingTeam.status))
     assert.deepEqual(lab.companions(), missingTeam.status === 200 ? {} : { 'x-team-id': PROJECT })
     assert.deepEqual(result.wireCredentialProvenance?.vaultHeaderNames, ['x-session-token'])
-    assert.ok(!lab.needles().includes(PROJECT))
+    assert.ok(lab.needles().includes(PROJECT), 'issued, so redacted')
   }
 })
 

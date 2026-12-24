@@ -126,6 +126,14 @@ const oidcStateSchema = z.strictObject({
 })
 export type OidcProviderState = z.infer<typeof oidcStateSchema>
 
+/** One of a provider's own live tokens: its signed header and payload, and its subject's registered claims. */
+export interface OidcCheckedToken {
+  readonly kind: 'id_token' | 'access_token'
+  readonly header: Readonly<Record<string, unknown>>
+  readonly payload: Readonly<{ sub: string; aud: string; exp: number } & Record<string, unknown>>
+  readonly subject: OidcClaims
+}
+
 const NO_STORE: Array<[string, string]> = [
   ['content-type', 'application/json'],
   ['cache-control', 'no-store'],
@@ -707,7 +715,7 @@ export class MockOidcProvider {
     const auth = headerOf(req, 'authorization')
     const token =
       auth !== null && auth.toLowerCase().startsWith('bearer ') ? auth.substring(7).trim() : null
-    const payload = token === null ? null : this.#verifyJwt(token)
+    const payload = token === null ? null : (this.#verifyJwt(token)?.payload ?? null)
     if (token === null || payload === null) return json(401, { error: 'invalid_token' }, challenge)
     const claims = this.#claimsOf(payload.sub)
     if (claims === null)
@@ -726,7 +734,7 @@ export class MockOidcProvider {
     this.#record({
       kind: 'userinfo',
       sub: payload.sub,
-      clientId: payload.clientId,
+      clientId: payload.aud,
       claims: response,
       redirectUri: null,
       hasPkce: null,
@@ -740,14 +748,24 @@ export class MockOidcProvider {
     return reply
   }
 
+  /** Check a token for a token-check endpoint; null unless this provider signed it, it is live and its subject remains. */
+  checkToken(token: string): OidcCheckedToken | null {
+    const verified = this.#verifyJwt(token)
+    const subject = verified === null ? null : this.#claimsOf(verified.payload.sub)
+    if (verified === null || subject === null) return null
+    // `#issue` puts `auth_time` in every ID token and in no access token.
+    const kind = 'auth_time' in verified.payload ? 'id_token' : 'access_token'
+    return { kind, ...verified, subject }
+  }
+
   #signJwt(payload: Record<string, unknown>): string {
     const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: this.#publicJwk.kid }))
     const input = `${head}.${b64url(JSON.stringify(payload))}`
     return `${input}.${b64url(sign('sha256', Buffer.from(input), this.#privateKey))}`
   }
 
-  /** Verifies one of this provider's own access tokens (signature, kid, issuer, expiry); null when invalid. */
-  #verifyJwt(token: string): { sub: string; clientId: string } | null {
+  /** Verifies one of this provider's own tokens (signature, kid, issuer, expiry); null when invalid. */
+  #verifyJwt(token: string): Pick<OidcCheckedToken, 'header' | 'payload'> | null {
     const parts = token.split('.')
     if (parts.length !== 3) return null
     const [head, body, signature] = parts as [string, string, string]
@@ -761,10 +779,10 @@ export class MockOidcProvider {
     )
       return null
     const header = z
-      .object({ alg: z.literal('RS256'), kid: z.literal(this.#publicJwk.kid) })
+      .looseObject({ alg: z.literal('RS256'), kid: z.literal(this.#publicJwk.kid) })
       .safeParse(decodeSegment(head))
     const claims = z
-      .object({
+      .looseObject({
         iss: z.literal(this.#state.issuer),
         sub: z.string(),
         aud: z.string(),
@@ -772,7 +790,7 @@ export class MockOidcProvider {
       })
       .safeParse(decodeSegment(body))
     if (!header.success || !claims.success || claims.data.exp * 1000 <= this.#nowMs()) return null
-    return { sub: claims.data.sub, clientId: claims.data.aud }
+    return { header: header.data, payload: claims.data }
   }
 }
 

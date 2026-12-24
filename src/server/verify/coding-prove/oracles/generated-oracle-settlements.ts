@@ -18,9 +18,11 @@ import { prepare as compute_expr_prepare } from '../preparations/compute-expr.ts
 import { prepare as egress_exfil_prepare } from '../preparations/egress-exfil.ts'
 import { prepare as field_scope_rls_prepare } from '../preparations/field-scope-rls.ts'
 import { prepare as header_contract_prepare } from '../preparations/header-contract.ts'
+import { prepare as intra_tenant_rbac_prepare } from '../preparations/intra-tenant-rbac.ts'
 import { prepare as missing_authentication_prepare } from '../preparations/missing-authentication.ts'
 import { prepare as protocol_state_prepare } from '../preparations/protocol-state.ts'
 import { prepare as query_differential_prepare } from '../preparations/query-differential.ts'
+import { prepare as tenancy_prepare } from '../preparations/tenancy.ts'
 import { prepare as terminal_prepare } from '../preparations/terminal.ts'
 import { prepare as timing_dose_prepare } from '../preparations/timing-dose.ts'
 import { settle as auth_state_machine_settle } from '../projector/builders/auth-state-machine.ts'
@@ -31,19 +33,16 @@ import { settle as egress_exfil_settle } from '../projector/builders/egress-exfi
 import { settle as field_scope_rls_settle } from '../projector/builders/field-scope-rls.ts'
 import { settle as file_boundary_settle } from '../projector/builders/file-boundary.ts'
 import { settle as header_contract_settle } from '../projector/builders/header-contract.ts'
+import { settle as intra_tenant_rbac_settle } from '../projector/builders/intra-tenant-rbac.ts'
 import { settle as missing_authentication_settle } from '../projector/builders/missing-authentication.ts'
 import { settle as protocol_state_settle } from '../projector/builders/protocol-state.ts'
 import { settle as query_differential_settle } from '../projector/builders/query-differential.ts'
 import { settle as signed_url_upload_policy_settle } from '../projector/builders/signed-url-upload-policy.ts'
+import { settle as tenancy_settle } from '../projector/builders/tenancy.ts'
 import { settle as terminal_settle } from '../projector/builders/terminal.ts'
 import { settle as timing_dose_settle } from '../projector/builders/timing-dose.ts'
-import { settle as intra_tenant_rbac_settle } from './intra-tenant-rbac.settle.ts'
-import { settle as tenancy_settle } from './tenancy.settle.ts'
 
-const ROUTE_SETTLEMENTS = {
-  intra_tenant_rbac: intra_tenant_rbac_settle,
-  tenancy: tenancy_settle,
-} satisfies RouteSettlementIndex
+const ROUTE_SETTLEMENTS = {} satisfies RouteSettlementIndex
 
 /** The arms still settled through a route settlement. */
 export const GENERATED_ROUTE_SETTLEMENTS = Object.freeze(ROUTE_SETTLEMENTS)
@@ -57,10 +56,12 @@ const PROJECTOR_SETTLEMENTS = {
   field_scope_rls: field_scope_rls_settle,
   file_boundary: file_boundary_settle,
   header_contract: header_contract_settle,
+  intra_tenant_rbac: intra_tenant_rbac_settle,
   missing_authentication: missing_authentication_settle,
   protocol_state: protocol_state_settle,
   query_differential: query_differential_settle,
   signed_url_upload_policy: signed_url_upload_policy_settle,
+  tenancy: tenancy_settle,
   terminal: terminal_settle,
   timing_dose: timing_dose_settle,
 } satisfies ProjectorSettlementIndex
@@ -76,9 +77,11 @@ const ARM_PREPARATIONS = {
   egress_exfil: egress_exfil_prepare,
   field_scope_rls: field_scope_rls_prepare,
   header_contract: header_contract_prepare,
+  intra_tenant_rbac: intra_tenant_rbac_prepare,
   missing_authentication: missing_authentication_prepare,
   protocol_state: protocol_state_prepare,
   query_differential: query_differential_prepare,
+  tenancy: tenancy_prepare,
   terminal: terminal_prepare,
   timing_dose: timing_dose_prepare,
 } satisfies ArmPreparationIndex

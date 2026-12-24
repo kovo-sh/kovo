@@ -3,7 +3,8 @@
 //
 //   network  `<project>_kovo-build`, `internal: true` (no route out) on the lab's fixed build /24 (`lab-dns.mjs`)
 //   gate     Kovo's build egress gate at the network's fixed address (`lab-egress.mjs`): package registries,
-//            `buildHosts` and listed hosts only, both as a proxy and as the name server
+//            `buildHosts` and listed hosts only (any public host in a lab's one learning build,
+//            `lab-build-hosts.mjs`), both as a proxy and as the name server
 //   builder  `docker buildx create --driver docker-container` attached to that network, BuildKit pinned by digest:
 //            build steps share the builder's network (`--oci-worker-net=host`) and look names up at the gate
 //            (`[dns]` in its buildkitd config, a private temp file buildx reads at create and Kovo then removes: not
@@ -24,7 +25,7 @@ import { boundedLogTail, lastLine, PROJECT_LABEL } from './lab-network.mjs'
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {import('./lab-network.mjs').RunResult} RunResult
  * @typedef {import('./lab-dns.mjs').LabNet} LabNet
- * @typedef {import('./lab-egress.mjs').EgressReport} EgressReport
+ * @typedef {import('./lab-egress.mjs').BuildEgressReport} BuildEgressReport
  * @typedef {import('./lab-repo-config.mjs').ExternalService} ExternalService
  * @typedef {Extract<import('./lab-egress.mjs').BuildGate, { kind: 'started' }>} StartedBuildGate
  * @typedef {{ kind: 'started', builder: string, network: string, gate: StartedBuildGate, buildArgs: string[] }
@@ -73,12 +74,12 @@ const buildkitdConfig = net => `[dns]\n  nameservers = [${JSON.stringify(net.gat
 /**
  * Create the sealed build network, its gate and the builder. On failure nothing is left running.
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string }} ctx @param {LabEngine} engine
- * @param {{ project: string, externalServices: ExternalService[], buildHosts: string[], fakedHosts: string[],
- *   net: LabNet, deadline: number }} where `net`: the build /24 (`planLabSubnets`); `buildHosts`: `.kovo/lab.json`
- *   hosts only the build may reach; `fakedHosts`: hosts the build gate blocks (`startBuildGate`)
+ * @param {{ project: string, externalServices: ExternalService[], reach: import('./lab-build-hosts.mjs').BuildReach,
+ *   fakedHosts: string[], net: LabNet, deadline: number }} where `net`: the build /24 (`planLabSubnets`); `reach`: what
+ *   only the build may reach; `fakedHosts`: hosts the build gate blocks (`startBuildGate`)
  * @returns {Promise<LabBuild>}
  */
-export async function startLabBuild(ctx, engine, { project, externalServices, buildHosts, fakedHosts, net, deadline }) {
+export async function startLabBuild(ctx, engine, { project, externalServices, reach, fakedHosts, net, deadline }) {
   const network = buildNetwork(project)
   const builder = builderName(project)
   const buildx = await engine.docker(['buildx', 'version'])
@@ -98,7 +99,7 @@ export async function startLabBuild(ctx, engine, { project, externalServices, bu
     const reason = `Kovo could not create the sealed build network ${network}: ${dockerError(created)}`
     return { kind: 'failed', reason, logTail: dockerErrorLines(created) }
   }
-  const gate = await startBuildGate(ctx, engine, { project, externalServices, buildHosts, fakedHosts, network, net, deadline })
+  const gate = await startBuildGate(ctx, engine, { project, externalServices, reach, fakedHosts, network, net, deadline })
   if (gate.kind === 'failed') {
     await engine.docker(['network', 'rm', network])
     return { kind: 'failed', reason: gate.reason, logTail: [] }
@@ -156,8 +157,8 @@ export async function diagnoseBuilder(engine, build, service, built) {
 }
 
 /**
- * Remove the builder (keeping its cache), read what the build gate blocked, remove the gate and the build network.
- * @param {LabEngine} engine @param {Extract<LabBuild, { kind: 'started' }>} build @returns {Promise<EgressReport>}
+ * Remove the builder (keeping its cache), read what the build gate blocked and let out, remove the gate and the build network.
+ * @param {LabEngine} engine @param {Extract<LabBuild, { kind: 'started' }>} build @returns {Promise<BuildEgressReport>}
  */
 export async function stopLabBuild(engine, build) {
   await engine.docker(['buildx', 'rm', '--keep-state', build.builder])

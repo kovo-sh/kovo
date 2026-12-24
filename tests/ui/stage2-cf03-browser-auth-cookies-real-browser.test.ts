@@ -122,6 +122,7 @@ async function signIn(next: SignInAnswer) {
       signal: undefined,
       tenantId: null,
       persist: false,
+      peerCredentials: () => new Set(),
     },
     { kind: 'no_run' },
   )

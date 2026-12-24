@@ -171,7 +171,7 @@ describe('duplicate_of_confirmed host fact', () => {
         autoMatrix: [
           {
             owner: 'alice',
-            replay: { trigger: 'canary_bytes' },
+            replay: { trigger: 'canary_bytes', headers: {} },
             url: 'http://127.0.0.1:1/a/1',
             endpoint: 'GET http://127.0.0.1:1/a/{id}',
             verdict: { kind: 'confirmed', oracle: 'tenancy_canary', receiptId: 'row-auto' },

@@ -64,6 +64,11 @@ const SIGN_IN_PROVIDERS = Object.freeze({
     userinfo: [
       'https://openidconnect.googleapis.com/v1/userinfo', 'https://www.googleapis.com/oauth2/v3/userinfo',
       'https://www.googleapis.com/oauth2/v2/userinfo', 'https://www.googleapis.com/oauth2/v1/userinfo',
+      'https://www.googleapis.com/userinfo/v2/me',
+    ],
+    tokeninfo: [
+      'https://oauth2.googleapis.com/tokeninfo', 'https://www.googleapis.com/oauth2/v3/tokeninfo',
+      'https://www.googleapis.com/oauth2/v2/tokeninfo', 'https://www.googleapis.com/oauth2/v1/tokeninfo',
     ],
     clientId: () => `${randomInt(1e11, 1e12)}-${randomBytes(16).toString('hex')}.apps.googleusercontent.com`,
   },
@@ -75,6 +80,7 @@ const SIGN_IN_PROVIDERS = Object.freeze({
     authorize: ['common', TENANT].map(t => `https://login.microsoftonline.com/${t}/oauth2/v2.0/authorize`),
     token: ['common', TENANT].map(t => `https://login.microsoftonline.com/${t}/oauth2/v2.0/token`),
     userinfo: ['https://graph.microsoft.com/v1.0/me', 'https://graph.microsoft.com/oidc/userinfo'],
+    tokeninfo: [],
     clientId: () => randomUUID(),
   },
   oidc: {
@@ -85,6 +91,7 @@ const SIGN_IN_PROVIDERS = Object.freeze({
     authorize: [`${LAB_OIDC_ISSUER}/authorize`],
     token: [`${LAB_OIDC_ISSUER}/token`],
     userinfo: [`${LAB_OIDC_ISSUER}/userinfo`],
+    tokeninfo: [],
     clientId: () => `kovo-lab-${randomBytes(8).toString('hex')}`,
   },
 })
@@ -214,9 +221,16 @@ export function labIssuerHosts(signIn) {
   return [{ host: new URL(LAB_OIDC_ISSUER).hostname, vendor: IDP_VENDOR, label: SIGN_IN_PROVIDERS.oidc.label }]
 }
 
-/** One line per provider for the ready envelope. @param {LabSignIn} signIn @returns {import('./lab-vendors.mjs').VendorReport[]} */
+/**
+ * The sign-in fake every lab has, for the ready envelope: one line per provider the lab file turns on, else one that says
+ * how to. @param {LabSignIn} signIn @returns {import('./lab-vendors.mjs').VendorReport[]}
+ */
 export function signInReports(signIn) {
-  if (signIn.kind !== 'on') return []
+  if (signIn.kind !== 'on') {
+    const { label } = SIGN_IN_PROVIDERS.oidc
+    const note = `${label}: Kovo fake at ${LAB_OIDC_ISSUER}, off until \`signIn\` in .kovo/lab.json turns it on`
+    return [{ vendor: 'oidc', use: 'fake', decidedBy: 'kovo', untested: [], note, routes: [] }]
+  }
   return signIn.providers.map(({ kind }) => {
     const { label, hosts, issuer } = SIGN_IN_PROVIDERS[kind]
     const { clientId, clientSecret } = envNames(kind)
@@ -265,6 +279,8 @@ export function idpChecks(provider) {
   const token = forgedToken(at(spec.issuer).href.replace(/\/$/, ''), clientId)
   return [
     ...spec.userinfo.map(u => get('a forged token', at(u), { authorization: `Bearer ${token}` })),
+    ...spec.tokeninfo.flatMap(u => ['id_token', 'access_token'].map(name =>
+      get('a forged token', new URL(`?${new URLSearchParams({ [name]: token })}`, u), {}))),
     ...spec.token.flatMap(u => [
       redeem('a forged code', u, clientId, clientSecret),
       redeem('a wrong client secret', u, clientId, bogus),
@@ -305,18 +321,26 @@ export const IDP_PROBE_SCRIPT = [
 
 /** The statuses an OAuth endpoint refuses with (RFC 6749 5.2, RFC 6750 3.1). */
 const REFUSALS = Object.freeze([400, 401, 403])
+/** @param {number} status 0 for no answer @returns {import('./lab-emulate.mjs').CredentialCheck['result']} */
+const resultOf = status => {
+  if (REFUSALS.includes(status)) return 'refused'
+  return status >= 200 && status < 400 ? 'accepted' : 'unproven'
+}
 
 /**
  * Prove through the lab gate that no routed sign-in endpoint accepts anything forged. Any answer but a refusal, no
  * answer included, fails the boot: against a fake that accepts anything, every cross-account finding would be fabricated.
  * @param {LabEngine} engine @param {{ kovoId: string, config: LabIdpConfig, gateAddress: string, caPem: string | null,
- *   timeoutMs: number }} where @returns {Promise<{ kind: 'refuses_bogus' } | { kind: 'failed', reason: string }>}
+ *   timeoutMs: number }} where
+ * @returns {Promise<{ checks: import('./lab-emulate.mjs').CredentialCheck[] } & ({ kind: 'refuses_bogus' }
+ *   | { kind: 'failed', reason: string })>}
  */
 export async function probeLabIdp(engine, { kovoId, config, gateAddress, caPem, timeoutMs }) {
-  const checks = config.providers.flatMap(idpChecks)
+  const asked = config.providers.flatMap(p => idpChecks(p).map(check => ({ service: SIGN_IN_PROVIDERS[p.kind].label, check })))
+  const checks = asked.map(a => a.check)
   const input = Buffer.from(JSON.stringify({ proxy: { host: gateAddress, port: GATE_PORT }, ca: caPem, timeoutMs, checks }))
   const res = await engine.docker(['exec', '-i', kovoId, 'node', '-e', IDP_PROBE_SCRIPT], { input })
-  const unread = why => ({ kind: /** @type {const} */ ('failed'), reason: `Kovo could not check its fake sign-in provider: ${why}` })
+  const unread = why => ({ kind: /** @type {const} */ ('failed'), checks: [], reason: `Kovo could not check its fake sign-in provider: ${why}` })
   if (res.code !== 0) return unread(lastLine(res))
   let statuses
   try {
@@ -325,16 +349,20 @@ export async function probeLabIdp(engine, { kovoId, config, gateAddress, caPem, 
     return unread('the check printed no result')
   }
   if (!Array.isArray(statuses) || statuses.length !== checks.length) return unread('the check did not answer every request')
-  for (const [i, check] of checks.entries()) {
-    if (REFUSALS.includes(statuses[i])) continue
+  const shown = check => {
     const port = check.scheme === 'https' ? '' : `:${check.port}`
-    const asked = `${check.method} ${check.scheme}://${check.host}${port}${check.path.split('?')[0]}`
+    return `${check.method} ${check.scheme}://${check.host}${port}${check.path.split('?')[0]}`
+  }
+  const results = asked.map(({ service, check }, i) => ({ service, tried: `${check.name}: ${shown(check)}`, result: resultOf(statuses[i]) }))
+  for (const [i, check] of checks.entries()) {
+    if (results[i].result === 'refused') continue
     const answer = statuses[i] === 0 ? 'gave no answer' : `answered ${statuses[i]}`
     return {
       kind: 'failed',
-      reason: `Kovo's fake sign-in provider did not refuse ${check.name}: ${asked} ${answer}. Kovo stops here, because findings ` +
+      checks: results,
+      reason: `Kovo's fake sign-in provider did not refuse ${check.name}: ${shown(check)} ${answer}. Kovo stops here, because findings ` +
         'against a provider that accepts forged credentials would be fabricated. This is a Kovo problem, not your lab file.',
     }
   }
-  return { kind: 'refuses_bogus' }
+  return { kind: 'refuses_bogus', checks: results }
 }

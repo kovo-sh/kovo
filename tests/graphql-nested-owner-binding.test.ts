@@ -242,11 +242,13 @@ describe('nested GraphQL parent-scope read: read-round routing + clean-twin 0 FP
       assert.ok((counters.get('coding_prove.tenancy.protocol_read_round') ?? 0) > 0)
     })
   }
-  // No document on the wire: the codec cannot type the operation, so it stays a non-read POST (fail closed).
-  it('persisted operation-name wire (no document): vulnerable stays unbound, clean twin 0 FP', async t => {
+  // FL-PERSISTED-GQL-CODEC: `{ operationName, variables }` now decodes as a persisted named GraphQL operation, so the
+  // created id binds (no longer `victim_object_binding_missing`); a document-less POST is never typed a read, so bob's
+  // own read between anchor and probe stays an intervening mutation (fail closed). Clean twin: strict 0 FP.
+  it('persisted operation-name wire (no document): created id binds, non-read POST fails closed, clean twin 0 FP', async t => {
     const vulnerable = (await prove(t, 'vulnerable', 'operation_name', 'create')).out
     assert.equal(vulnerable.confirmed, false)
-    assert.equal(vulnerable.reasonCode, 'victim_object_binding_missing')
+    assert.equal(vulnerable.reasonCode, 'intervening_victim_mutation')
     const clean = (await prove(t, 'clean', 'operation_name', 'create')).out
     assert.equal(clean.confirmed, false)
     assert.equal(clean.reasonCode, 'canary_absent_from_probe_data')

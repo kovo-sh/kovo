@@ -1,5 +1,5 @@
 /**
- * `resource_scoped_rbac` variant of the `intra_tenant_rbac` route settlement (`layer: verify`, selection only; the
+ * `resource_scoped_rbac` variant of the `intra_tenant_rbac` host preparation (`layer: verify`, selection only; the
  * untouched C59 kernel judges): the wire-only asymmetric scoped order (`settleResourceScopedRbac`), fed the run's
  * prior-run grant epochs (host open order, each citing its grant exchange) and the script-bound privileged control
  * (`privilegedControl`, else `kovo.diff`'s `control` arm). `null` = not applicable: the caller falls through to the
@@ -26,6 +26,13 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from '../../prove-round-state.ts'
+import type { ProveQuiesceWindow } from '../../prove-prior-run-grants.ts'
+import {
+  planned,
+  sealExpected,
+  type JudgePort,
+  type SettlementPlan,
+} from '../../projector/sealed-settlement.ts'
 import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
 import { armPlannedAnonReplay } from '../../prove-neg-control-planner.ts'
 
@@ -46,6 +53,7 @@ export function liveWitnessesOf(core: ProveHostCore, probe: RecordedProveExchang
 
 /** `resource_scoped_rbac`: the scoped settlement fed the run's grant ledger; `null` = not applicable (tenant-wide). */
 export async function settleResourceScopedRound(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
@@ -72,25 +80,39 @@ export async function settleResourceScopedRound(
   if (privControl?.roleTag === 'control')
     core.onCounter?.('coding_prove.resource_rbac.diff_control')
   await armPlannedAnonReplay(core, state, input, probe)
-  const out = settleResourceScopedRbac({
-    kernel: core.kernel,
-    exchanges: [
-      ...exchanges,
-      ...state.exchanges.slice(exchanges.length).map(withAttestedCredential),
-    ],
+  const recorded = [
+    ...exchanges,
+    ...state.exchanges.slice(exchanges.length).map(withAttestedCredential),
+  ]
+  let held: ProveQuiesceWindow | undefined
+  const round = {
+    exchanges: recorded,
     probe,
     privControl,
     beforeRead: tag('beforeRead'),
     afterRead: tag('afterRead'),
     mutationMarker: state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext,
     tenantGlobalWitnesses: liveWitnessesOf(core, probe),
-    selfTokensOf: p => [personaInfoOf(core, p).id],
-    quiesce: window => roundQuiesceWindowOf(core, state, window, 'write', 'rbac', []),
+    selfTokensOf: (p: string) => [personaInfoOf(core, p).id],
+    // Read (and counted) once: the live judgment reuses the window its expected verdict was planned on.
+    quiesce: (window: readonly RecordedProveExchange[]) =>
+      (held ??= roundQuiesceWindowOf(core, state, window, 'write', 'rbac', [])),
     priorRunGrantEpochs: priorRunGrantEpochFacts(core, probe.origin),
-    hostOrder: id => roundHostOrder(state, id),
-    onCounter: (name, delta) => core.onCounter?.(name, delta),
-  })
-  if (out.kind === 'settled') return out.result
+    hostOrder: (id: string) => roundHostOrder(state, id),
+  }
+  const judge = (port: JudgePort) =>
+    settleResourceScopedRbac({
+      ...round,
+      kernel: port.kernel,
+      onCounter: (name, delta) => port.onCounter?.(name, delta),
+    })
+  const out = planned(plan, judge)
+  if (out.kind === 'settled')
+    return sealExpected(plan, out.result, port => {
+      const settled = judge(port)
+      if (settled.kind === 'settled') return settled.result
+      throw new Error(`resource_scoped_rbac judgment diverged: ${settled.reason}`)
+    })
   core.onCounter?.(`coding_prove.resource_rbac.not_applicable.${out.reason}`)
   return null
 }

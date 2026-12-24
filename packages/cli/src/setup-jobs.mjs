@@ -40,7 +40,7 @@ export const LAB_BOOT = 'kovo lab boot --json'
  *   `deadline` bounds its wait by the calling command's budget
  * @typedef {{ kind: 'lab_boot', repo: string, labRoot: string, source: 'host' | 'distro' | 'vm', composeFile: string,
  *   service: string | null,
- *   port: number | null, projectId: string | null }
+ *   port: number | null, projectId: string | null, learnBuildHosts: boolean }
  *   | { kind: 'lab_restore', repo: string }
  *   | { kind: 'start' } | { kind: 'runtime' }} JobTask `runtime`: the Windows sandbox install (UAC dialog, WSL)
  * @typedef {{ kind: 'ready', origin: string } | { kind: 'runtime_issue', result: object }
@@ -144,6 +144,7 @@ async function executeTask(ctx, home, task, deps, onProgress) {
         enableLocalLab: () => enableLocalLabAnswering(ctx, home, deps),
         onProgress,
         knownProjectId: task.projectId,
+        learnBuildHosts: task.learnBuildHosts,
         fetch: (url, init) => fetch(url, init),
       }))
     }
@@ -599,7 +600,7 @@ export const labOutcome = (result, data) =>
 export function labData(result) {
   switch (result.kind) {
     case 'needs_human':
-      return { candidates: result.candidates }
+      return { candidates: result.candidates, buildHosts: result.buildHosts }
     case 'lab_file_missing':
       return { labFile: { kind: 'missing' } }
     case 'vendor_choice':
@@ -624,7 +625,9 @@ export function labData(result) {
           blockedHosts: result.blockedHosts,
           blockedSummary: blockedHostsSummary(result.blockedHosts, { kind: 'ready' }),
           baseImageRegistries: result.baseImageRegistries,
+          credentialChecks: result.credentialChecks,
           vendors: result.vendors,
+          buildHosts: result.buildHosts,
         }
       return {
         health,
@@ -634,6 +637,8 @@ export function labData(result) {
         blockedHosts: result.blockedHosts,
         blockedSummary: blockedHostsSummary(result.blockedHosts, { kind: 'failed', stage: result.stage }),
         baseImageRegistries: result.baseImageRegistries,
+        credentialChecks: result.credentialChecks,
+        buildHosts: result.buildHosts,
       }
     }
     default:

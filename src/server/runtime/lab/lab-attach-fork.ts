@@ -91,6 +91,7 @@ import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state
 import type { LabForkLaunchOutcome } from './lab-fork-run-state.ts'
 import {
   ambiguousDbFinding,
+  canonicalOrigin,
   checkoutFaultOf,
   noLabDbFinding,
   standingOnPrimary,
@@ -334,8 +335,11 @@ export class LabAttachForkRouter {
   /** Pin the run to `origin` (its first caller's): a live run attached to another origin throws. */
   #pin(runId: string, origin: string): string {
     const pinned = this.#origins.get(runId)
-    if (this.#state.isLive(runId) && pinned !== undefined && pinned !== origin)
-      throw new Error(`lab attach fork: run ${runId} is already attached to another origin`)
+    if (this.#state.isLive(runId) && pinned !== undefined) {
+      if (canonicalOrigin(pinned) !== canonicalOrigin(origin))
+        throw new Error(`lab attach fork: run ${runId} is already attached to another origin`)
+      return runId
+    }
     this.#origins.set(runId, origin)
     return runId
   }

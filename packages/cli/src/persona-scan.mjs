@@ -326,7 +326,7 @@ export function accountGroups(personas, sent = {}) {
  * Which personas are one account: two that share an identity key (the normalized sign-in email, the exact username, the
  * credential Kovo sent or the user id the checked page answered, never a name) are one account however many handles or tenants it is added
  * under; only one of them counts, a working one first. A persona with no sign-in name and no attested user id
- * cannot be told apart, so a set holding one says so instead of claiming distinct accounts.
+ * cannot be told apart (two tokens may be one user's), so a set holding one says so instead of claiming distinct accounts.
  * @param {PersonaView[]} personas @param {SentKeys} sent
  * @returns {{ duplicates: string[][], unconfirmed: string[], distinct: PersonaView[], repeated: string[],
  *   unconfirmedNote: string }} `repeated`: one clause per account with several handles
@@ -343,7 +343,8 @@ function distinctAccounts(personas, sent) {
   const unconfirmedNote = unconfirmed.length === 0
     ? ''
     : `Coverage could not confirm that ${unconfirmed.join(', ')} ${unconfirmed.length > 1 ? 'are' : 'is a'} `
-      + `distinct account${unconfirmed.length > 1 ? 's' : ''} (no sign-in email, username or user id): make sure each persona is a different user.`
+      + `distinct account${unconfirmed.length > 1 ? 's' : ''} (no sign-in email, username or user id): make sure each persona is a different user. A check on the page or API that `
+      + `answers the signed-in user's own JSON record confirms it (kovo persona test <handle> --verify-path <path>).`
   return {
     duplicates: repeats.map(handles), unconfirmed, distinct: personas.filter(p => counted.has(p.id)), repeated, unconfirmedNote,
   }

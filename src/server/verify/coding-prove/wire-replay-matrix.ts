@@ -218,7 +218,12 @@ export function collectPhysicalEffectRows(
   const planted: MatrixListing[] = admitMatrixRows(core, state, swept, wire).map(r => ({
     sweepKey: r.sweepKey,
     cost: matrixRowCost(r.probes),
-    row: { owner: r.owner, url: r.url, endpoint: r.endpoint, replay: { trigger: 'canary_bytes' } },
+    row: {
+      owner: r.owner,
+      url: r.url,
+      endpoint: r.endpoint,
+      replay: { trigger: 'canary_bytes', headers: r.headers },
+    },
   }))
   const listed = new Set(planted.map(l => l.sweepKey))
   const rows: ExploreAutoMatrixRow[] = []

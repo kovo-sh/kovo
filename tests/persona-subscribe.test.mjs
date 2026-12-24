@@ -220,6 +220,27 @@ test('api mode links the customer and subscription with the given fields, pays b
   )
 })
 
+test('the report lists every webhook the app received, in both modes', async t => {
+  const { stripe, subscribe } = await setup(t, { pay: appCheckout(PRICE) })
+  const key = d => `${d.type} ${d.event ?? d.id}`
+  const api = await subscribe('ada', '--price', PRICE)
+  assert.ok(stripe.attempts.some(a => a.type === 'invoice_payment.paid'))
+  assert.deepEqual(api.data.webhooks.deliveries.map(key), stripe.attempts.map(key))
+
+  // An event whose object no longer names the customer is still about them.
+  const { customer } = api.data.persona.entitlement
+  const [card] = (await stripe.ok('GET', '/v1/payment_methods', { customer, type: 'card' })).data
+  await stripe.ok('POST', `/v1/payment_methods/${card.id}/detach`)
+  await stripe.delivered('payment_method.detached')
+  const { data } = await stripe.ok('GET', '/kovo/webhook_deliveries', { customer })
+  assert.deepEqual(data.map(key), stripe.attempts.map(key))
+
+  const before = stripe.attempts.length
+  const paid = await subscribe('bob', ...CHECKOUT)
+  assert.equal(paid.status, 'ok', JSON.stringify(paid))
+  assert.deepEqual(paid.data.webhooks.deliveries.map(key), stripe.attempts.slice(before).map(key))
+})
+
 test('--trial-days starts the plan as a trial', async t => {
   const { stripe, subscribe } = await setup(t)
   const r = await subscribe('ada', '--price', PRICE, '--trial-days', '14')
@@ -356,7 +377,12 @@ test('checkout mode says what went wrong: no Checkout, no sign-in, an app error 
         httpStatus: 405,
         reason: 'Timeout.',
       }),
-      /did not lead to the lab's fake Stripe Checkout: the browser ended on http:\/\/app-a-web:3000\/pricing \(HTTP 405\)/,
+      /did not lead to the lab's fake Stripe Checkout: the browser ended on http:\/\/app-a-web:3000\/pricing \(HTTP 405\)\. .*not a page the app serves to a plain GET/,
+    ],
+    [
+      async () => ({ kind: 'no_checkout', landedOn: null, httpStatus: 401, reason: 'Timeout.' }),
+      /Likely cause: \/api\/checkout\?plan=pro needs a signed-in session the browser did not send\..*Or use the api mode/,
+      `kovo persona subscribe ada --project ${PROJECT_ID} --price ${PRICE} --customer-metadata '<field>=<value>' --json`,
     ],
     [async () => ({ kind: 'sign_in_failed', reason: 'rejected' }), /ada did not sign in/],
     [
@@ -368,11 +394,12 @@ test('checkout mode says what went wrong: no Checkout, no sign-in, an app error 
       /sold price_\w+, not price_pro_monthly/,
     ],
   ]
-  for (const [pay, message] of outcomes) {
+  for (const [pay, message, command] of outcomes) {
     const { subscribe } = await setup(t, { pay })
     const r = await subscribe('ada', ...CHECKOUT)
     assert.equal(r.status, 'error')
     assert.match(r.data.message, message)
+    if (command !== undefined) assert.equal(r.remediation[0].command, command)
   }
 })
 

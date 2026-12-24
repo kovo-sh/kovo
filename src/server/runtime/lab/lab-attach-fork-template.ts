@@ -8,7 +8,7 @@ import { attachTmpfsMounts } from './lab-attach-fork-launch.ts'
 import type { AttachForkTemplate, AttachMount, PrimaryUser } from './lab-attach-fork-launch.ts'
 import { forkOriginBase } from './lab-fork-origin.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
-import { attachOriginPort } from './target-log-reader.ts'
+import { attachOriginPort, bindReachesOrigin } from './target-log-reader.ts'
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -54,7 +54,11 @@ export async function readAttachForkTemplate(
   let internalPort: number | undefined
   for (const [key, bindings] of Object.entries(asRecord(settings.Ports))) {
     if (!Array.isArray(bindings)) continue
-    if (!bindings.some(b => asString(asRecord(b).HostPort) === hostPort)) continue
+    const published = bindings.map(asRecord).some(b => {
+      const { HostPort, HostIp } = b
+      return asString(HostPort) === hostPort && bindReachesOrigin(asString(HostIp), origin)
+    })
+    if (!published) continue
     const [port, proto] = key.split('/')
     if (proto === 'tcp' && port !== undefined) internalPort = Number(port)
   }

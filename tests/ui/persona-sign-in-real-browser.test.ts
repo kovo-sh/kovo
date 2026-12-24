@@ -185,6 +185,7 @@ async function signIn(page: string) {
       signal: undefined,
       tenantId: null,
       persist: false,
+      peerCredentials: () => new Set(),
     },
     { kind: 'no_run' },
   )
@@ -274,6 +275,7 @@ test('a form that never renders fails opening the sign-in page with what the bro
     inputs: { identifier: false, password: false, oneTimeCode: false, ssoLink: false },
     errorResponses: [],
     blockedRequests: [],
+    providerControl: null,
   })
 })
 

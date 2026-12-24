@@ -67,6 +67,7 @@ import { evidenceFactLog } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import { sealJudgment, type JudgePort, type SettlementPlan } from './projector/sealed-settlement.ts'
 import { carriesMutationCanary } from './support/prove-exchange-custody-leaves.ts'
 import { selectOwnerReadbacks } from './support/settlement-probe.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
@@ -74,7 +75,7 @@ import { plantedWriteAnchorOf } from './prove-transition-target-derivation.ts'
 import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
 import type { AnonControlCall } from './auto-armer/plan.ts'
 
-/** The canary-less settlement of one write round: no causal claim exists, or the kernel-relayed result. */
+/** The canary-less settlement of one write round: no causal claim exists, or its (sealed) kernel-relayed result. */
 export type CanarylessWriteSettlement =
   | { readonly kind: 'not_applicable' }
   | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
@@ -86,6 +87,7 @@ export type CanarylessWriteMode = 'write' | 'delete'
 
 /** Settles a canary-less write / delete round's causal claim (module doc); `mode` stamps the readbacks and receipt. */
 export async function settleCanarylessCausalWrite(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   call: AnonControlCall,
@@ -114,7 +116,7 @@ export async function settleCanarylessCausalWrite(
   // Judged at most ONCE per round (DJ-DBOP G3b): the peer's own-row run is sent once, every later exit relays it.
   let judged: Promise<CanarylessWriteSettlement | null> | undefined
   const dbRowDiff = () =>
-    (judged ??= settleBracketedDbRowDiff(core, state, probe, pathTemplate, mode))
+    (judged ??= settleBracketedDbRowDiff(plan, core, state, probe, pathTemplate, mode))
   if ((canaryWrite || refusedSetup) && setups.length > 0) return NOT_APPLICABLE
   // S2-R7: the DB plane cites its own row custody, not the HTTP setup, so a named setup miss never shadows a bracket.
   const setupMiss = async (reason: string) => (await dbRowDiff()) ?? unarmed(reason)
@@ -205,27 +207,21 @@ export async function settleCanarylessCausalWrite(
       return (await dbRowDiff()) ?? unarmed(arming.reason)
     case 'armed':
     case 'armed_small_domain': {
-      const verdict = evaluateCausalProofWithKis(core, arming.request)
-      if (!verdict.ok) {
-        core.onCounter?.(`coding_prove.causal_write.vetoed.${verdict.rejectCode}`)
-        return { kind: 'settled', result: causalMissRejection(pathTemplate, verdict) }
-      }
-      core.onCounter?.('coding_prove.causal_write.confirmed')
-      const receipt = {
-        oracle: 'tenancy_canary',
-        mode,
-        causalFamily: verdict.family,
-        exchangeIds: [
-          arming.kind === 'armed' ? arming.request.create : arming.request.effect.create,
-          ...[baseline, probe, readback].map(e => e.exchangeId),
-        ],
-      }
-      const result = confirmedSettlement(
-        verdict.verdict,
-        pathTemplate,
-        verdict.verdict.reason,
-        receipt,
-      )
+      const exchangeIds = [
+        arming.kind === 'armed' ? arming.request.create : arming.request.effect.create,
+        ...[baseline, probe, readback].map(e => e.exchangeId),
+      ]
+      const result = sealJudgment(plan, port => {
+        const verdict = evaluateCausalProofWithKis(port, arming.request)
+        if (!verdict.ok) {
+          port.onCounter?.(`coding_prove.causal_write.vetoed.${verdict.rejectCode}`)
+          return causalMissRejection(pathTemplate, verdict)
+        }
+        port.onCounter?.('coding_prove.causal_write.confirmed')
+        const { verdict: witness, family } = verdict
+        const receipt = { oracle: 'tenancy_canary', mode, causalFamily: family, exchangeIds }
+        return confirmedSettlement(witness, pathTemplate, witness.reason, receipt)
+      })
       return { kind: 'settled', result }
     }
     default: {
@@ -269,6 +265,7 @@ function unarmedSettlement(
  * command-envelope write response (`isCommandEnvelopeWriteMiss`): the DB row, not the response body, witnesses it.
  */
 export async function settleBracketedDbRowDiff(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   probe: RecordedProveExchange,
@@ -282,13 +279,12 @@ export async function settleBracketedDbRowDiff(
   const dbRowDiff = buildDbRowDiffBracket(state, arming.bracket)
   if (dbRowDiff === null)
     return unarmedSettlement(core, state, probe, pathTemplate, 'db_bracket_incomplete')
-  return relayDbRowDiff(
-    core,
-    { ...arming.request, dbRowDiff },
-    arming.exchangeIds,
-    pathTemplate,
-    mode,
+  const request = { ...arming.request, dbRowDiff }
+  const { exchangeIds } = arming
+  const result = sealJudgment(plan, port =>
+    relayDbRowDiff(port, request, exchangeIds, pathTemplate, mode),
   )
+  return { kind: 'settled', result }
 }
 
 /**
@@ -300,18 +296,18 @@ export const isCommandEnvelopeWriteMiss = (rejectedBy: string | null | undefined
 
 /** The kernel's DB row-diff verdict on a sealed bracket, relayed (a miss verbatim; a confirm with its cited arms). */
 function relayDbRowDiff(
-  core: ProveHostCore,
+  port: JudgePort,
   request: Parameters<typeof evaluateCausalProofWithKis>[1],
   exchangeIds: readonly string[],
   pathTemplate: string | undefined,
   mode: CanarylessWriteMode,
-): CanarylessWriteSettlement {
-  const verdict = evaluateCausalProofWithKis(core, request)
+): RoundExecutionResult {
+  const verdict = evaluateCausalProofWithKis(port, request)
   if (!verdict.ok) {
-    core.onCounter?.(`coding_prove.causal_write.db_row_diff.vetoed.${verdict.rejectCode}`)
-    return { kind: 'settled', result: causalMissRejection(pathTemplate, verdict) }
+    port.onCounter?.(`coding_prove.causal_write.db_row_diff.vetoed.${verdict.rejectCode}`)
+    return causalMissRejection(pathTemplate, verdict)
   }
-  core.onCounter?.('coding_prove.causal_write.db_row_diff.confirmed')
+  port.onCounter?.('coding_prove.causal_write.db_row_diff.confirmed')
   const receipt = {
     oracle: 'tenancy_canary',
     mode,
@@ -320,10 +316,7 @@ function relayDbRowDiff(
     exchangeIds,
   }
   const { verdict: witness } = verdict
-  return {
-    kind: 'settled',
-    result: confirmedSettlement(witness, pathTemplate, witness.reason, receipt),
-  }
+  return confirmedSettlement(witness, pathTemplate, witness.reason, receipt)
 }
 
 /**

@@ -82,8 +82,8 @@ interface OwnPrincipal {
   readonly readBackTried: Set<string>
 }
 
-/** The top-level `id` + scalars of a JSON object body (`null` = no attested identifier). */
-export function readRecord(body: string, mediaType: string): RecordRead | null {
+/** The JSON object a body holds (`null` for any other body). */
+function jsonObject(body: string, mediaType: string): Record<string, unknown> | null {
   if (!/json/i.test(mediaType) || !body.trimStart().startsWith('{')) return null
   let parsed: unknown
   try {
@@ -92,8 +92,18 @@ export function readRecord(body: string, mediaType: string): RecordRead | null {
     // A truncated / non-JSON body attests no identifier; nothing is learned from it.
     return null
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-  const id = (parsed as Record<string, unknown>).id
+  return plainObject(parsed)
+}
+
+const plainObject = (value: unknown): Record<string, unknown> | null =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+
+/** The top-level `id` + scalars of a JSON object (`null` = no attested identifier). */
+function recordOf(parsed: Record<string, unknown> | null): RecordRead | null {
+  if (parsed === null) return null
+  const { id } = parsed
   const value =
     typeof id === 'string' ? id : typeof id === 'number' && Number.isFinite(id) ? String(id) : ''
   if (value.length === 0) return null
@@ -101,6 +111,19 @@ export function readRecord(body: string, mediaType: string): RecordRead | null {
   for (const [k, v] of Object.entries(parsed))
     if (v === null || typeof v !== 'object') scalars.set(k, JSON.stringify(v))
   return { id: value, scalars }
+}
+
+/**
+ * The record a JSON body answers: the object itself, or the one object it wraps when that is its only member
+ * (`{ "res": { "id": 1 } }`, `{ "data": { ... } }`). Beside other members an inner object may be anything the record
+ * refers to (the user's team), so its id is never read. The ledger below learns from top-level records only.
+ */
+export function readRecord(body: string, mediaType: string): RecordRead | null {
+  const parsed = jsonObject(body, mediaType)
+  const own = recordOf(parsed)
+  if (own !== null || parsed === null) return own
+  const members = Object.values(parsed)
+  return members.length === 1 ? recordOf(plainObject(members[0])) : null
 }
 
 /** The path prefix directly preceding every segment of `path` that names `id` (`/` = the root). */
@@ -270,7 +293,7 @@ export class PersonaSelfPrincipalLedger {
     const method = x.method.toUpperCase()
     const created = method === 'POST' && x.status === 201
     if ((method !== 'GET' && !created) || x.status < 200 || x.status >= 300) return
-    const record = readRecord(response.body, response.mediaType)
+    const record = recordOf(jsonObject(response.body, response.mediaType))
     if (record === null) return
     if (created) return this.observeCreated(x, record, host)
     if (namedValues(x.pathAndQuery).has(record.id)) return this.observeRecordRead(x, record)

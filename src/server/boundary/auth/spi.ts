@@ -49,6 +49,8 @@ export interface CredentialAuthRequest {
   readonly signal?: AbortSignal | undefined
   readonly tenantId: string | null
   readonly persist: boolean
+  /** The qualified header values the project's other personas hold right now (`peerHeaderCredentials`). */
+  readonly peerCredentials: () => ReadonlySet<string>
 }
 
 /** Operator-imported cookie/token custody request (`loginConfig.adapter === 'imported'`). */

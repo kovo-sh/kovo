@@ -43,7 +43,7 @@ import {
   settlementTacticTableOf,
 } from '../src/server/verify/coding-prove/opengoal-tactic-engine.ts'
 import type { CausalArm } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
-import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
+import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
 import { brokerControlFirstWriteArms } from '../src/server/verify/coding-prove/prove-control-first-arms.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { PreProbeHop } from '../src/server/verify/coding-prove/prove-pre-probe-arms.ts'

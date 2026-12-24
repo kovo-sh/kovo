@@ -607,7 +607,9 @@ describe('control synthesizer and minimal SDK surface', () => {
     const oracles = 'src/server/verify/coding-prove/oracles'
     const root = mkdtempSync(join(tmpdir(), 'w0d-projectors-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
-    cpSync(join(REPO, oracles), join(root, oracles), { recursive: true })
+    // The custody builders name their arms' companion helper directories under `oracles/`.
+    for (const dir of [oracles, 'src/server/verify/coding-prove/projector/builders'])
+      cpSync(join(REPO, dir), join(root, dir), { recursive: true })
     const file = (family: string) =>
       `export const projector = defineSlotProjector({ family: '${family}', slots: {} })\n`
     writeFileSync(join(root, oracles, 'fixture_family.projector.ts'), file('fixture_family'))

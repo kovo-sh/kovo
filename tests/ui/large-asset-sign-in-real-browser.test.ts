@@ -144,6 +144,7 @@ async function signIn(path: string, timeoutMs: number) {
       signal: undefined,
       tenantId: null,
       persist: false,
+      peerCredentials: () => new Set(),
     },
     { kind: 'no_run' },
   )

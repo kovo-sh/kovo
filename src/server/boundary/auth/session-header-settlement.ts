@@ -11,6 +11,7 @@ import {
   isTrustworthyCookieOrigin,
   orderCookiesByPathSpecificity,
 } from '../custody/vault-bundle.ts'
+import { heldHeaders } from '../custody/vault-header-custody.ts'
 import type { UnprovenReason } from './issued-session-header-proof.ts'
 import {
   proveIssuedSessionHeaders,
@@ -31,7 +32,7 @@ export interface SettledSessionHeaders {
   readonly provenOrigins: ReadonlySet<string>
   readonly provenValues: readonly string[]
   readonly custody: MintedPersonaSession['headerCustody']
-  /** Values that are secrets by what they did on the wire, though the session does not send them. */
+  /** Every value either sign-in was issued: a secret whatever its proof says, also when the session never sends it. */
   readonly scrub: readonly string[]
   readonly unproven: readonly UnprovenReason[]
   readonly cookieStands: boolean
@@ -63,6 +64,9 @@ const NEXT_STEP: Readonly<Record<UnprovenReason, string>> = {
   replay_failed: 'A replayed request failed: test the persona again.',
   second_sign_in_failed:
     'Let this account sign in twice in a row, or use a cookie-based or token-based persona.',
+  shared_across_personas:
+    'Another persona of this project holds the same header value, as a key of the whole organization has: ' +
+    'use a cookie-based or token-based persona that signs in as this account alone.',
 }
 
 /** Why the headers issued by a sign-in on `loginUrl` are no session, and what to do about it. */
@@ -75,6 +79,22 @@ export function unprovenHeadersMessage(
     `Browser login on ${loginUrl} issued request headers, but no replayed GET proved that they alone sign the persona ` +
     `in (${reasons.join(', ')}). ${next}`
   )
+}
+
+/**
+ * Refuse a session whose qualified header another persona of the project already holds: the app cannot tell the two
+ * apart by it. Nothing may be awaited between this and storing the session, or two sign-ins would miss each other.
+ */
+export function assertPersonalCredentials(
+  loginUrl: string,
+  session: MintedPersonaSession,
+  peerCredentials: ReadonlySet<string>,
+): void {
+  const own = [...heldHeaders(session).values()].flat()
+  if (own.some(([, value]) => peerCredentials.has(value)))
+    throw new UnprovenSessionHeadersError(
+      unprovenHeadersMessage(loginUrl, ['shared_across_personas']),
+    )
 }
 
 /** The `Cookie` header a browser holding `cookies` sends to `url` (RFC 6265 §5.4); null for none. */
@@ -150,11 +170,30 @@ export async function settleSessionHeaders(
     ...proofInput,
     cookieFor: url => cookieHeaderFor(cookies, url),
   })
+  const { pass } = input
+  const scrub = [
+    ...new Set([
+      ...candidateValues(issued),
+      ...(pass.kind === 'second' ? candidateValues(pass.first.byOrigin) : []),
+    ]),
+  ]
+  /** Every issued value stays a primary needle; storing the session drops the ones it still sends from `retired`. */
+  const custodyOf = (
+    minted: ReadonlyMap<string, readonly string[]>,
+    companions: ReadonlyMap<string, Record<string, string>>,
+  ): SettledSessionHeaders['custody'] =>
+    scrub.length === 0
+      ? undefined
+      : {
+          minted: Object.fromEntries(minted),
+          companions: Object.fromEntries(companions),
+          retired: scrub,
+        }
   if (proofs.kind === 'needs_second_sign_in')
     return {
-      ...{ headersByOrigin, provenOrigins: new Set(), provenValues: [], custody: undefined },
-      ...{ scrub: candidateValues(issued), unproven: [], cookieStands: proofs.cookieStands },
-      needsSecondSignIn: true,
+      ...{ headersByOrigin, provenOrigins: new Set(), provenValues: [], scrub },
+      ...{ custody: custodyOf(new Map(), new Map()), unproven: [] },
+      ...{ cookieStands: proofs.cookieStands, needsSecondSignIn: true },
     }
 
   const declaredNames = new Set(Object.keys(declared).map(name => name.toLowerCase()))
@@ -164,12 +203,11 @@ export async function settleSessionHeaders(
   const provenValues: string[] = []
   const minted = new Map<string, readonly string[]>()
   const companions = new Map<string, Record<string, string>>()
-  const retired = new Set<string>()
   for (const [origin, proof] of proofs.byOrigin) {
     logProof(persona, origin, [...(issued.get(origin)?.keys() ?? [])], proof)
+    if (proof.kind !== 'proven') continue
     const beside = undeclared(proof.companions)
     if (beside.length > 0) companions.set(origin, Object.fromEntries(beside))
-    if (proof.kind !== 'proven') continue
     provenOrigins.add(origin)
     const sent = undeclared(sentBy(proof))
     headersByOrigin.set(origin, { ...headersByOrigin.get(origin), ...Object.fromEntries(sent) })
@@ -179,27 +217,15 @@ export async function settleSessionHeaders(
         origin,
         names.map(([name]) => name),
       )
-    for (const { name, value } of proof.credential) {
-      provenValues.push(value)
-      const { pass } = input
-      const first = pass.kind === 'second' ? pass.first.byOrigin.get(origin)?.get(name) : undefined
-      if (first !== undefined && first !== value) retired.add(first)
-    }
+    provenValues.push(...proof.credential.map(({ value }) => value))
   }
   const settled = [...proofs.byOrigin.values()]
   return {
     headersByOrigin,
     provenOrigins,
     provenValues,
-    custody:
-      minted.size + companions.size === 0
-        ? undefined
-        : {
-            minted: Object.fromEntries(minted),
-            companions: Object.fromEntries(companions),
-            retired: [...retired],
-          },
-    scrub: [...retired, ...settled.flatMap(proof => ('spare' in proof ? proof.spare : []))],
+    custody: custodyOf(minted, companions),
+    scrub,
     unproven: [...new Set(settled.flatMap(p => (p.kind === 'unproven' ? [p.reason] : [])))],
     cookieStands: settled.some(proof => proof.kind === 'cookie_session'),
     needsSecondSignIn: false,

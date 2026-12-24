@@ -18,9 +18,9 @@ export const ISSUED_HEADERS = z.record(CUSTODY_ORIGIN, z.record(z.string(), z.st
 export const SIGN_IN_HEADER_CUSTODY = z.strictObject({
   /** Qualified header names per origin; their values live in the bundle's attachments. */
   minted: z.record(CUSTODY_ORIGIN, z.array(z.string().min(1)).readonly()).readonly(),
-  /** Required headers per origin that are no credential (a tenant selector): never vault-owned, never needles. */
+  /** Required headers per origin that are no credential (a tenant selector): never vault-owned, but primary needles. */
   companions: z.record(CUSTODY_ORIGIN, z.record(z.string(), z.string()).readonly()).readonly(),
-  /** Earlier values of qualified headers: always primary redaction needles. */
+  /** Every other issued value (replaced, left out or unproven): always primary redaction needles. */
   retired: z.array(z.string().min(1)).readonly(),
 })
 export type SignInHeaderCustody = z.output<typeof SIGN_IN_HEADER_CUSTODY>

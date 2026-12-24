@@ -1,7 +1,7 @@
 /**
  * Route-settlement dispatch (`layer: verify`; contract: `oracle-module-contract.ts` `ArmSettlementTable`): every
- * resolved arm settles through its one generated module, a pure projector builder (`projector/builders/<name>.ts`) or
- * a flat `oracles/<name>.settle.ts` (every arm has one, so there is no built-in arm table), and an unrouted plan
+ * resolved arm settles through its one generated module, a pure projector builder `projector/builders/<name>.ts`
+ * (every arm has one, so there is no built-in arm table), and an unrouted plan
  * through the caller's unrouted handler. A universal round (no declared oracle) settles through {@link
  * settleUniversalSet} over the candidates `GENERATED_ROUTE_CAN_SETTLE` admits.
  */

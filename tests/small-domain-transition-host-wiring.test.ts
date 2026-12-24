@@ -16,7 +16,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
 import { toCodecDocument } from '../src/server/verify/coding-prove/prove-causal-codec-paths.ts'
 import { selectMultiLeafJsonTarget } from '../src/server/verify/coding-prove/prove-transition-target-derivation.ts'
-import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
+import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
 import type {
   CodingProvePersonaInfo,
   ProveHostCore,

@@ -73,6 +73,7 @@ test('without a configured login URL the browser login opens the app root', asyn
           signal: undefined,
           tenantId: null,
           persist: false,
+          peerCredentials: () => new Set(),
         },
         { kind: 'no_run' },
       ),

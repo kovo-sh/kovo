@@ -132,6 +132,7 @@ export function harness(t: TestContext, platform = 'linux') {
         blockedHosts: [],
         baseImageRegistries: [],
         vendors: [],
+        buildHosts: { kind: 'not_built' },
       }
     },
     // Setup ends in the chat: it never opens a browser or spends a one-time sign-in link.

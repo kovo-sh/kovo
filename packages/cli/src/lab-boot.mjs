@@ -6,7 +6,7 @@
 //   build     the engine pulls the Dockerfiles' base images on its normal network (`lab-base-images.mjs`), then
 //             `docker compose build <service>` per built service (failures carry that service's build log), with
 //             Kovo's buildx builder on a sealed build network (`lab-build.mjs`: package registries and listed hosts
-//             only) reading those images as named build contexts
+//             only; the first build learns its hosts, `lab-build-hosts.mjs`) reading those images as named build contexts
 //   start     `docker compose up -d --wait` in the lab's own project networks, made internal on fixed subnets
 //             (`lab-dns.mjs`): Kovo's egress gate is the only way out and the lab's name server, to hosts listed in
 //             `.kovo/lab.json`; the result reports every blocked host
@@ -53,6 +53,7 @@ import {
   mergeEgressReports,
   runtimeEgressReport,
 } from './lab-egress.mjs'
+import { buildHostsNote, buildReach, settleBuildHosts } from './lab-build-hosts.mjs'
 import { planBaseImages, stageBaseImages } from './lab-base-images.mjs'
 import { diagnoseBuilder, removeLabBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
 import { planTransparentMode, removeLabCa } from './lab-ca.mjs'
@@ -60,7 +61,7 @@ import { clerkSignIn, KOVO_CLERK_KEYS, labClerkWiring, prepareLabClerk, register
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { buildLabel, buildSubject, labModelValues, valueMask, withBuildHeartbeat } from './lab-build-progress.mjs'
-import { LAB_EXT_SERVICE } from './lab-ext.mjs'
+import { LAB_EXT_SERVICE, LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, removeLabExt, withLabExt } from './lab-ext-state.mjs'
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
@@ -168,16 +169,22 @@ export const LAB_UP_ARGS = Object.freeze(['up', '-d', '--no-build', '--wait', '-
  * @typedef {import('./lab-repo-config.mjs').LabWarning} LabWarning
  * @typedef {import('./lab-egress.mjs').BlockedHost} BlockedHost
  * @typedef {import('./lab-egress.mjs').EgressReport} EgressReport
+ * @typedef {import('./lab-build-hosts.mjs').BuildHostsReport} BuildHostsReport
+ * @typedef {import('./lab-emulate.mjs').CredentialCheck} CredentialCheck
  * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[], externalServices: ExternalService[],
  *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning)[], blockedHosts: BlockedHost[],
- *     baseImageRegistries: string[], vendors: import('./lab-vendors.mjs').VendorReport[] }
- *   | { kind: 'needs_human', reason: string, candidates: LabEntryCandidate[] }
+ *     baseImageRegistries: string[], credentialChecks: CredentialCheck[], vendors: import('./lab-vendors.mjs').VendorReport[],
+ *     buildHosts: BuildHostsReport }
+ *   | { kind: 'needs_human', reason: string, candidates: LabEntryCandidate[], buildHosts: BuildHostsReport }
  *   | { kind: 'vendor_choice', reason: string, questions: import('./lab-vendors.mjs').VendorQuestion[] }
  *   | { kind: 'lab_file_missing', path: string }
  *   | { kind: 'failed', stage: LabBootStage, fixBy: LabBootFixBy, services: FailedLabService[], hint: string,
- *     blockedHosts: BlockedHost[], baseImageRegistries: string[] }
+ *     blockedHosts: BlockedHost[], baseImageRegistries: string[], credentialChecks: CredentialCheck[],
+ *     buildHosts: BuildHostsReport }
  * } LabBootResult `blockedHosts`: outside hosts the lab's egress gate refused (`lab-egress.mjs`); a block alone never
  *   fails a boot. `baseImageRegistries`: the registries the engine pulled the builds' base images from.
+ *   `credentialChecks`: every made-up credential Kovo sent the lab's fakes, and whether they refused it.
+ *   `buildHosts`: the hosts the image builds are locked to, and those this boot's build learned.
  *   `lab_file_missing`: nobody wrote the lab compose file (`path`) yet, the normal state right after the app is chosen.
  *   `vendor_choice`: a vendor the lab uses needs the user's fake/test/off choice (`lab-vendors.mjs`)
  * @typedef {(name: string, data: unknown) => Promise<any>} LabRpc
@@ -187,12 +194,13 @@ export const LAB_UP_ARGS = Object.freeze(['up', '-d', '--no-build', '--wait', '-
  * @typedef {{
  *   repo: string, labRoot: string, composeFile: string, service: string | null, port: number | null,
  *   engine: LabEngine, rpc: LabRpc, home: string, enableLocalLab: EnableLocalLab,
- *   onProgress: (progress: LabProgress) => void, knownProjectId: string | null,
+ *   onProgress: (progress: LabProgress) => void, knownProjectId: string | null, learnBuildHosts: boolean,
  *   fetch: import('./lab-clerk.mjs').ClerkFetch,
  * }} LabBootInput `repo` is the host path; `labRoot` is the same repo as the engine sees it (the distro copy on
  *   the `kovo` WSL distro); `composeFile` is relative to `repo` and must live under `<repo>/.kovo/`; `onProgress`
  *   receives each stage (the background job publishes it for `kovo lab boot --json`); `knownProjectId` is the
- *   project setup already registered for this repo (reused when the lab record is gone), null when none; `fetch`
+ *   project setup already registered for this repo (reused when the lab record is gone), null when none;
+ *   `learnBuildHosts`: `--learn-build-hosts`, learn the build hosts again (a lab with none recorded learns anyway); `fetch`
  *   reaches Clerk when the lab runs Clerk in test mode with no keys of the user's (`lab-clerk.mjs`)
  * @typedef {{ args: string[], override: string, service: string, network: string, alias: string, root: string,
  *   composeFile: string }} LabRestoreSpec how to bring the booted lab back with `compose up -d` (engine-view compose
@@ -314,7 +322,10 @@ export function labProjectName(repo) {
  * @returns {LabBootResult}
  */
 function failed(stage, fixBy, services, hint) {
-  return { kind: 'failed', stage, fixBy, services, hint, blockedHosts: [], baseImageRegistries: [] }
+  return {
+    kind: 'failed', stage, fixBy, services, hint, blockedHosts: [], baseImageRegistries: [], credentialChecks: [],
+    buildHosts: { kind: 'not_built' },
+  }
 }
 
 /** Join repo-relative segments onto the engine's view of the repo (POSIX unless a Windows drive path). */
@@ -405,8 +416,10 @@ export function unreachableHint(reach, what) {
 
 /**
  * @typedef {{ reports: EgressReport[], runtime: { lab: import('./lab-egress.mjs').LabCompose, override: string } | null,
- *   registries: string[] }} EgressSink filled with the build gate's report, the compose binding plus the `compose up`
- *   override (which defines the runtime gate service) once each gate ran, and the base images' registries once pulled
+ *   registries: string[], credentialChecks: CredentialCheck[], buildHosts: BuildHostsReport }} BootSink what a ready and
+ *   a failed boot both report, filled as the boot goes: the build gate's report, the compose binding plus the `compose up`
+ *   override (which defines the runtime gate service) once each gate ran, the base images' registries once pulled, the
+ *   fakes' credential checks, and the build hosts once the builds ended
  */
 
 /**
@@ -421,17 +434,22 @@ export function unreachableHint(reach, what) {
 export async function labBoot(ctx, input) {
   /** @type {LabBootSecrets} */
   const secrets = { lab: [], clerk: [], clerkFrom: KOVO_CLERK_KEYS }
-  /** @type {EgressSink} */
-  const egress = { reports: [], runtime: null, registries: [] }
+  /** @type {BootSink} */
+  const egress = { reports: [], runtime: null, registries: [], credentialChecks: [], buildHosts: { kind: 'not_built' } }
   const result = await bootLab(ctx, input, secrets, egress)
-  if (result.kind === 'needs_human' || result.kind === 'vendor_choice' || result.kind === 'lab_file_missing') return result
+  const { buildHosts } = egress
+  const note = buildHostsNote(buildHosts)
+  if (result.kind === 'needs_human') return { ...result, reason: result.reason + note, buildHosts }
+  if (result.kind === 'vendor_choice' || result.kind === 'lab_file_missing') return result
   if (egress.runtime !== null) egress.reports.push(await runtimeEgressReport(egress.runtime.lab, egress.runtime.override))
   const { attempts, warnings } = mergeEgressReports(egress.reports)
-  const egressed = { blockedHosts: groupBlockedHosts(attempts, result.kind), baseImageRegistries: egress.registries }
+  const { registries, credentialChecks } = egress
+  const blockedHosts = groupBlockedHosts(attempts, result.kind)
+  const egressed = { blockedHosts, baseImageRegistries: registries, credentialChecks, buildHosts }
   const reported =
     result.kind === 'ready'
       ? { ...result, ...egressed, warnings: [...result.warnings, ...warnings] }
-      : { ...result, ...egressed }
+      : { ...result, ...egressed, hint: result.hint + note }
   return scrubLabSecrets(scrubLabSecrets(reported, secrets.lab, LAB_ENV_FILE), secrets.clerk, secrets.clerkFrom)
 }
 
@@ -439,7 +457,7 @@ export async function labBoot(ctx, input) {
  * @param {LabCtx} ctx @param {LabBootInput} input
  * @param {LabBootSecrets} secrets
  *   filled with the `.kovo/.env` values once read (`lab`) and the Clerk keys compose gets as process env
- * @param {EgressSink} egress
+ * @param {BootSink} egress
  * @returns {Promise<LabBootResult>}
  */
 async function bootLab(ctx, input, secrets, egress) {
@@ -527,7 +545,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const entry = chooseLabEntry(model, wantedLabEntry(input.home, project, model, { service: input.service, port: input.port }))
   const chosen = input.service !== null || input.port !== null
   if (entry.kind === 'ambiguous')
-    return { kind: 'needs_human', reason: entry.reason, candidates: entry.candidates }
+    return { kind: 'needs_human', reason: entry.reason, candidates: entry.candidates, buildHosts: { kind: 'not_built' } }
   const reachable = entryTargets(model, entry.kind === 'entry' ? [entry] : entry.candidates, s => labAlias(project, s))
   if (reachable.kind === 'unreachable') {
     return failed(
@@ -572,8 +590,9 @@ async function bootLab(ctx, input, secrets, egress) {
     return failed('build', 'compose_file', services, pulled.reason)
   }
   egress.registries = baseImages.registries
+  const reach = buildReach(prepared.buildHosts, input.learnBuildHosts)
   const gate = builds.length === 0 ? null : await startLabBuild(ctx, engine, {
-    project, externalServices, buildHosts: prepared.buildHosts, fakedHosts: [...faked], net,
+    project, externalServices, reach, fakedHosts: [...faked], net,
     deadline: gateDeadline,
   })
   if (gate?.kind === 'failed') {
@@ -583,7 +602,16 @@ async function bootLab(ctx, input, secrets, egress) {
   }
   // The base images' layouts as named build contexts (`lab-base-images.mjs`), on stdin like the `up` override.
   const contexts = pulled.override === null ? null : Buffer.from(pulled.override)
-  let buildReport = /** @type {EgressReport | null} */ (null)
+  let ended = /** @type {{ report: EgressReport, hosts: BuildHostsReport } | null} */ (null)
+  /** Remove the builder and its gate and settle the build hosts, once. @param {boolean} completed every image was built */
+  const endBuild = async completed => {
+    if (gate === null || ended !== null) return ended
+    const report = await stopLabBuild(engine, gate)
+    const hosts = settleBuildHosts(repoDir, reach, { allow: gate.gate.allow, reached: report.reached, completed })
+    egress.reports.push(report)
+    egress.buildHosts = hosts
+    return (ended = { report, hosts })
+  }
   const given = [...secrets.lab, ...secrets.clerk].map(s => s.value)
   const mask = valueMask([...labModelValues(model), ...given, ...(gate === null ? [] : [gate.gate.proxy])])
   try {
@@ -603,11 +631,11 @@ async function bootLab(ctx, input, secrets, egress) {
         if (builder?.kind === 'builder_failed')
           return failed('build', 'kovo', [...services, { name: 'kovo-builder', healthy: false, logTail: builder.logTail }], builder.reason)
         // A download the gate blocked is not the lab file's fault: read what it blocked first.
-        buildReport = gate === null ? null : await stopLabBuild(engine, gate)
-        const { buildHosts } = prepared
-        const blocks = buildReport === null
+        const end = await endBuild(false)
+        const buildHosts = end?.hosts.kind === 'learned' ? end.hosts.hosts : reach.hosts
+        const blocks = end === null
           ? null
-          : diagnoseBuildBlocks(buildReport, { service: name, log: output(built), faked: fakedHosts, buildHosts })
+          : diagnoseBuildBlocks(end.report, { service: name, log: output(built), faked: fakedHosts, buildHosts })
         if (blocks !== null && blocks.kind !== 'none')
           return failed('build', blocks.kind === 'build_hosts_blocked' ? 'build_hosts' : 'compose_file', services, blocks.hint)
         const fault = diagnoseRegistryFault(`Building ${name}`, buildkitErrors(output(built)))
@@ -616,8 +644,9 @@ async function bootLab(ctx, input, secrets, egress) {
         return failed('build', 'compose_file', services, hint)
       }
     }
+    await endBuild(true)
   } finally {
-    if (gate !== null) egress.reports.push(buildReport ?? (await stopLabBuild(engine, gate)))
+    await endBuild(false)
     rmSync(pulled.dir, { recursive: true, force: true })
   }
 
@@ -695,7 +724,7 @@ async function bootLab(ctx, input, secrets, egress) {
     boundedLogTail(output(await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', service])))
   const settled = targets.length === 1 ? null : await settleEntry(ctx, engine, kovo.id, project, targets, deadline)
   if (settled?.kind === 'ambiguous')
-    return { kind: 'needs_human', reason: settled.reason, candidates: settled.candidates }
+    return { kind: 'needs_human', reason: settled.reason, candidates: settled.candidates, buildHosts: { kind: 'not_built' } }
   if (settled?.kind === 'silent') {
     const services = [...new Set(settled.candidates.map(c => c.service))]
     const tails = new Map()
@@ -737,6 +766,7 @@ async function bootLab(ctx, input, secrets, egress) {
   if (emulate.probes.length > 0) {
     stage('checking that Emulate refuses bogus credentials')
     const proof = await probeEmulateCredentials(ctx, engine, { kovoId: kovo.id, project, probes: emulate.probes, deadline })
+    egress.credentialChecks.push(...proof.checks)
     if (proof.kind === 'failed') {
       const name = proof.composeService
       return failed('health', proof.fixBy, [{ name, healthy: false, logTail: await logTail(name) }], proof.hint)
@@ -750,6 +780,7 @@ async function bootLab(ctx, input, secrets, egress) {
       kovoId: kovo.id, config: idp, gateAddress: entryGate, caPem: transparent.kind === 'on' ? transparent.caPem : null,
       timeoutMs: LAB_PROBE_ATTEMPT_TIMEOUT_MS,
     })
+    egress.credentialChecks.push(...proof.checks)
     if (proof.kind === 'failed') return failed('health', 'kovo', [], redactText(proof.reason))
   }
 
@@ -780,7 +811,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const warnings = withoutOverriddenVendorKeys(prepared.warnings, model)
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
-    baseImageRegistries: [], vendors: [...clerked.vendors, ...signInReports(signInFile)],
+    baseImageRegistries: [], credentialChecks: [], vendors: [...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile)],
+    buildHosts: { kind: 'not_built' },
   }
 }
 

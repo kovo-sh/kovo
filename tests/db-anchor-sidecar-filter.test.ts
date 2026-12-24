@@ -168,6 +168,15 @@ describe('dsnAliasAnchors', () => {
     assert.deepEqual((await anchorsOf([mailApp, stamped])).anchored, [RELAY])
   })
 
+  test('a value whose query names another host or socket anchors nothing', async () => {
+    for (const query of ['host=pg', 'socket=/run/mysqld/mysqld.sock', 'service=main']) {
+      const dsn = app(`DATABASE_URL=postgres://mail-relay/app?${query}`)
+      assert.deepEqual(await anchorsOf([dsn, relay()]), { anchored: [], gaps: [] }, query)
+    }
+    const plain = app('DATABASE_URL=postgres://mail-relay/app?sslmode=disable')
+    assert.deepEqual((await anchorsOf([plain, relay()])).anchored, [RELAY])
+  })
+
   test('attested sidecars never count towards alias_ambiguous; labelled or genuine holders do', async () => {
     const front: Ctr = { id: RELAY, aliases: ['db'], labels: KOVO }
     assert.deepEqual(await anchorsOf([fullApp, front, pg], attested), { anchored: [PG], gaps: [] })

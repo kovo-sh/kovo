@@ -221,6 +221,6 @@ test('kovo lab boot: an out-of-memory build fails as sandbox_memory; another bui
   assert.equal(other.fixBy, 'compose_file')
   assert.equal(
     other.hint,
-    'Building web failed. Fix .kovo/lab.compose.yml (or the Dockerfile it builds) using the log tail, then retry.',
+    `Building web failed. Fix .kovo/lab.compose.yml (or the Dockerfile it builds) using the log tail, then retry. ${other.buildHosts.message}`,
   )
 })

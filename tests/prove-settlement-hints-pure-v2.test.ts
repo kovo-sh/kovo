@@ -1,13 +1,14 @@
 /**
- * FCJ S3 (<1s, `$0`, pure): the slot-gap `hint:` lines `oracles/intra-tenant-rbac.settle.ts` (`resource_scoped_rbac`
+ * FCJ S3 (<1s, `$0`, pure): the slot-gap `hint:` lines `oracles/intra-tenant-rbac/resource-scoped-rbac.variant.ts` (`resource_scoped_rbac`
  * probe) and `projector/builders/field-scope-rls.ts` (`baseline` / `probe` arms, victim canary, the six membership arms)
  * render teach `kovo.prove` / `kovo.diff` of `user.fetch`: zero legacy `role:'<slot>'` tags and zero
  * `kovo.matrix`.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { settleAuthzRound } from '../src/server/verify/coding-prove/oracles/intra-tenant-rbac.settle.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import { settleResourceScopedRound } from '../src/server/verify/coding-prove/oracles/intra-tenant-rbac/resource-scoped-rbac.variant.ts'
+import { newSettlementPlan } from '../src/server/verify/coding-prove/projector/sealed-settlement.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -80,11 +81,10 @@ const codeOf = (hint: string): string => hint.slice(hint.search(/: (?:await )?ko
 
 describe('S3 settlement hints teach pure SDK v2', () => {
   it('resource_scoped_rbac: an untagged probe hints the kovo.diff probe arm', async () => {
-    const out = await settleAuthzRound(core, roundOf([ex(1, 'tenant_a_viewer')]), {
-      oracle: 'intra_tenant_rbac',
-      mode: 'resource_scoped_rbac',
-      script: '',
-    })
+    const round = roundOf([ex(1, 'tenant_a_viewer')])
+    const input = { oracle: 'intra_tenant_rbac', mode: 'resource_scoped_rbac', script: '' }
+    const out = await settleResourceScopedRound(newSettlementPlan(core), core, round, input)
+    assert.ok(out)
     assert.equal(out.confirmed, false)
     assert.match(
       String(out.hint),

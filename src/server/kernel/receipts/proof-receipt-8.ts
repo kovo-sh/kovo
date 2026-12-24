@@ -369,7 +369,9 @@ export function verifyReceipt(
       'terminal_impact_unproven: probe response is only an intermediate job/handle/ack stub without substantive post-probe terminal impact.',
     )
   }
-  // Target = mutating probe, not GET readback (no route substitution).
+  // Target = mutating probe, not GET readback (no route substitution). The bound probe is the FIRST cited 2xx mutating
+  // probe in host order: the very probe `assessImpactEvidence` and `primaryProbe` evaluate. Binding a later
+  // target-matching write instead would let a confirming write on route X vouch for a clean own write on route Y.
   const mutatingProbeEntry = citedEntries.find(
     entry =>
       entry.step.arm === 'probe' &&
