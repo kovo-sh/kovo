@@ -27,7 +27,7 @@ const TARGET = 'http://app.test'
 const witness = { deniedId: 'e1', replayId: 'e2', readbackId: 'e3' }
 const matrix = (path: string, verdict: ExploreAutoMatrixRow['verdict']): ExploreAutoMatrixRow => ({
   owner: 'alice',
-  replay: { trigger: 'canary_bytes' },
+  replay: { trigger: 'canary_bytes', headers: {} },
   url: `${TARGET}${path}/1`,
   endpoint: `GET ${TARGET}${path}/{id}`,
   verdict,

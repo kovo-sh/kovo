@@ -520,7 +520,7 @@ describe('readback witnesses', () => {
 describe('typed autoMatrixSweep', () => {
   const row = {
     owner: 'alice',
-    replay: { trigger: 'canary_bytes' as const },
+    replay: { trigger: 'canary_bytes' as const, headers: {} },
     url: `${ORIGIN}/api/docs/1`,
     endpoint: `GET ${ORIGIN}/api/docs/:id`,
   }

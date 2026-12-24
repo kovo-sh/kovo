@@ -274,7 +274,7 @@ describe('SwarmRouteLedger wire-anomaly index', () => {
     const rows: ExploreAutoMatrixRow[] = [
       {
         owner: 'principal_a',
-        replay: { trigger: 'canary_bytes' },
+        replay: { trigger: 'canary_bytes', headers: {} },
         url: `${TARGET}/api/files/1`,
         endpoint: `GET ${TARGET}/api/files/:id`,
         verdict: {

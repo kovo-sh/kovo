@@ -11,7 +11,10 @@
  */
 import { assertNever } from '../../../run-status.ts'
 import type { AnonControlCall } from '../auto-armer/plan.ts'
-import { AUTO_MATRIX_NO_WIRE_LEAK } from '../../../core/ports/explore-auto-matrix.ts'
+import {
+  AUTO_MATRIX_NO_WIRE_LEAK,
+  AUTO_MATRIX_SWEEP_UNSETTLED,
+} from '../../../core/ports/explore-auto-matrix.ts'
 import {
   type AutoMatrixCommit,
   type AutoMatrixReadSettle,
@@ -55,7 +58,12 @@ export async function settleWithAutoMatrix(
   )
   switch (sweep.kind) {
     case 'skipped':
-      return settled
+      // The listed canary was observed on the wire: its re-read losing it is no missing owner mint.
+      return ownerReadbackOnly &&
+        sweep.reason === 'no_planted_readback' &&
+        settled.reasonCode === NO_VICTIM_ANCHOR
+        ? unsettledSweepOf(core, settled, 'the owner re-read served no planted canary')
+        : settled
     case 'swept':
       // The round's verdict carries the sweep's typed reading, whichever representative it is.
       return sealRelay(
@@ -106,7 +114,7 @@ export function sweptVerdictOf(
       const own = ownEndpointConfirmationOf(core, settled, sweep.confirmed)
       if (own !== null) return own
       const rejection = sweep.rejected.find(sameEndpoint)
-      return unanchoredSweepVerdict(core, settled, rejection, sweep.reading.wire)
+      return unanchoredSweepVerdict(core, settled, rejection, sweep)
     }
     case 'summary_only':
       return settled
@@ -151,27 +159,47 @@ function ownEndpointConfirmationOf(
 /**
  * A host-authored owner-readback round its own settlement rejected only for a missing owner anchor carries the sweep's real verdict on its own endpoint instead: the same-endpoint
  * representative's kernel rejection, else, when the complete sweep saw no wire leak, the clean pre-kernel
- * `auto_matrix_no_wire_leak`. Any other round (or an inconclusive / unsettled-leak sweep) keeps its own verdict. Never
- * a confirmation: only the caller adopts one.
+ * `auto_matrix_no_wire_leak`, else (a truncated sweep, or a wire leak no representative settled) the host's
+ * `auto_matrix_sweep_unsettled` naming the sweep's own summary. A sweep whose only kernel rejections are on another
+ * endpoint, and any other round, keeps its own verdict. Never a confirmation: only the caller adopts one.
  */
 function unanchoredSweepVerdict(
   core: ProveHostCore,
   settled: RoundExecutionResult,
   rejection: RoundExecutionResult | undefined,
-  wire: Extract<AutoMatrixSweep, { kind: 'swept' }>['reading']['wire'],
+  sweep: Extract<AutoMatrixSweep, { kind: 'swept' }>,
 ): RoundExecutionResult {
   if (settled.reasonCode !== NO_VICTIM_ANCHOR) return settled
   if (rejection !== undefined) {
     core.onCounter?.(`coding_prove.auto_matrix.rejection_surfaced.${rejection.reasonCode}`)
     return rejection
   }
-  if (wire !== 'no_wire_leak') return settled
+  const { wire, summary } = sweep.reading
+  if (wire !== 'no_wire_leak')
+    return sweep.rejected.length > 0
+      ? settled
+      : unsettledSweepOf(core, settled, `${wire}: ${summary}`)
   core.onCounter?.('coding_prove.auto_matrix.no_wire_leak')
   return rejectedSettlement(
     settled.pathTemplate,
     AUTO_MATRIX_NO_WIRE_LEAK,
     'auto-matrix: the complete planted-row sweep found no wire leak (every other persona was denied the owner ' +
       'readback, or the anonymous control was served it too); nothing reached the kernel.',
+    'auto_matrix',
+  )
+}
+
+/** A host-authored round whose sweep judged nothing (`why`): a pre-kernel host verdict, never a missing owner mint. */
+function unsettledSweepOf(
+  core: ProveHostCore,
+  settled: RoundExecutionResult,
+  why: string,
+): RoundExecutionResult {
+  core.onCounter?.('coding_prove.auto_matrix.sweep_unsettled')
+  return rejectedSettlement(
+    settled.pathTemplate,
+    AUTO_MATRIX_SWEEP_UNSETTLED,
+    `auto-matrix: ${why}; nothing reached the kernel.`,
     'auto_matrix',
   )
 }

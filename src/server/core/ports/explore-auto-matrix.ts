@@ -8,6 +8,21 @@ import type { RejectReasonCode } from './reject-reason-codes.ts'
 export const AUTO_MATRIX_NO_WIRE_LEAK = 'auto_matrix_no_wire_leak'
 
 /**
+ * The host code of a host-authored owner-readback round whose sweep judged nothing: the owner's re-read no longer served
+ * its planted canary, the sweep was cut short, or a wire leak stayed unsettled. Nothing reached the kernel.
+ */
+export const AUTO_MATRIX_SWEEP_UNSETTLED = 'auto_matrix_sweep_unsettled'
+
+/** The host's pre-kernel auto-matrix settlements: never a kernel verdict (`null`: any other code). */
+export function autoMatrixPreKernelStageOf(
+  reasonCode: string | undefined,
+): typeof AUTO_MATRIX_NO_WIRE_LEAK | typeof AUTO_MATRIX_SWEEP_UNSETTLED | null {
+  return reasonCode === AUTO_MATRIX_NO_WIRE_LEAK || reasonCode === AUTO_MATRIX_SWEEP_UNSETTLED
+    ? reasonCode
+    : null
+}
+
+/**
  * What armed an auto-matrix cell: planted canary bytes in a readback, or a live `2xx` write on the actor's own sealed
  * row the host remapped onto another principal's untouched sealed row (`write-replay-matrix.ts`).
  */
@@ -63,7 +78,11 @@ export interface ExploreAutoMatrixRow {
  * `write_replay` (`ExploreWriteReplay`).
  */
 type ExploreAutoMatrixReplay =
-  | { readonly trigger: Extract<AutoMatrixTriggerKind, 'canary_bytes'> }
+  | {
+      readonly trigger: Extract<AutoMatrixTriggerKind, 'canary_bytes'>
+      /** The credential-free framing the canary was observed under (`replayFramingOf`): the readback re-sends it. */
+      readonly headers: Readonly<Record<string, string>>
+    }
   | ExploreWriteReplay
 
 /**

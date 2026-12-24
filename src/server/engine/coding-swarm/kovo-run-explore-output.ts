@@ -29,7 +29,7 @@ import { existsSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
 import {
-  AUTO_MATRIX_NO_WIRE_LEAK,
+  autoMatrixPreKernelStageOf,
   type ExploreAutoMatrixRow,
   type ExploreAutoMatrixWitness,
 } from '../../core/ports/explore-auto-matrix.ts'
@@ -86,7 +86,9 @@ const shellWord = (w: string): string =>
  */
 function rejectedLine(head: string, reasonCode: string, w: ExploreAutoMatrixWitness): string {
   const verdict =
-    reasonCode === AUTO_MATRIX_NO_WIRE_LEAK ? `host=${reasonCode}` : `kernel=rejected:${reasonCode}`
+    autoMatrixPreKernelStageOf(reasonCode) !== null
+      ? `host=${reasonCode}`
+      : `kernel=rejected:${reasonCode}`
   const line = `auto_matrix: ${head} ${verdict}`
   switch (w.kind) {
     case 'wire_leak_unconfirmed':

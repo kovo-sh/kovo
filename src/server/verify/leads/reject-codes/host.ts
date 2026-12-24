@@ -23,6 +23,8 @@ export const HOST_REJECT_CODES: OracleRejectCodes = {
     // The host's complete planted-row auto-matrix sweep of an owner readback read no wire leak: nothing reached the
     // kernel (a clean pre-kernel sweep), never a refutation and never a missing-owner-anchor glue failure.
     auto_matrix_no_wire_leak: 'inconclusive',
+    // The same round's sweep judged nothing (owner re-read lost the canary, truncated, leak never settled).
+    auto_matrix_sweep_unsettled: 'inconclusive',
     // A window-sensitive round's exclusive origin quiesce lease stayed contested past the barrier's wait ceiling: the round
     // never ran (no unleased setup), a host scheduling artifact like throttling — never a refutation.
     quiesce_lease_contested: 'glue',

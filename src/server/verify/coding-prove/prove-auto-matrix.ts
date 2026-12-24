@@ -136,7 +136,7 @@ type AutoMatrixStop = { readonly kind: 'complete' } | (SweepHalt & { readonly un
 
 /** A finished sweep: every settled group representative (group order) + its typed reading; the caller decides adoption. */
 export type AutoMatrixSweep =
-  | { readonly kind: 'skipped' }
+  | { readonly kind: 'skipped'; readonly reason: AutoMatrixSkipReason }
   | {
       readonly kind: 'swept'
       readonly confirmed: readonly RoundExecutionResult[]
@@ -242,14 +242,15 @@ async function brokerPeerIsolationHops(
   cell: SweepCell,
   plan: Extract<RepresentativePlan, { readonly kind: 'peer_isolation' }>,
 ): Promise<void> {
-  // The row's own custody-admitted safe read method (the probe replayed it): never a hand-typed sweep method.
-  const { actorPersona: persona, method } = cell.probe
+  // The row's own custody-admitted safe read method and framing (the probe replayed them): never hand-typed.
+  const { actorPersona: persona, method, requestHeaders: headers } = cell.probe
   await dispatchExchange(core, sub, persona, {
     method,
     url: plan.parentUrl,
+    headers,
     role: 'attackerBaseline',
   })
-  await dispatchExchange(core, sub, persona, { method, url: plan.probeUrl, role: 'probe' })
+  await dispatchExchange(core, sub, persona, { method, url: plan.probeUrl, headers, role: 'probe' })
   core.onCounter?.('coding_prove.auto_matrix.peer_baseline.brokered')
 }
 
@@ -548,7 +549,7 @@ function stopTailOf(stop: AutoMatrixStop): string {
 
 const skipped = (core: ProveHostCore, reason: AutoMatrixSkipReason): AutoMatrixSweep => {
   core.onCounter?.(`coding_prove.auto_matrix.skipped.${reason}`)
-  return { kind: 'skipped' }
+  return { kind: 'skipped', reason }
 }
 
 /** The tenancy reject a round gets when no owner anchor bound (`missingOwnerCanaryDiagnostic`); adoption reads it too. */
