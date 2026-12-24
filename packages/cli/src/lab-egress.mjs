@@ -195,6 +195,8 @@ const RUNTIME_PROXY_VARS = Object.freeze([...PROXY_VARS, 'ALL_PROXY', 'all_proxy
 /** Placeholders for compose's `!reset` and `!override` tags, which JSON cannot spell. */
 const RESET = '\u0000kovo-reset'
 const OVERRIDE = '\u0000kovo-override:'
+/** The names of the lab's own Supabase stack and its volumes (`lab-supabase.mjs`). */
+const SUPABASE_NAMES = /^(kovo-)?supabase(-.*)?$/i
 /** The gate's health check: its proxy port accepts a connection. */
 const GATE_HEALTH =
   "process.getBuiltinModule('node:net').connect(" +
@@ -205,6 +207,7 @@ const list = v => (Array.isArray(v) ? v : [])
 const services = model => (model?.services && typeof model.services === 'object' ? model.services : {})
 /** A compose value Kovo writes: `$` doubled so interpolation keeps it literal. @param {string} s */
 const literal = s => s.replaceAll('$', '$$$$')
+export { literal as composeLiteral }
 const sortedUnique = names => [...new Set(names)].sort()
 
 /**
@@ -247,6 +250,25 @@ export function egressViolations(model, text) {
       line: locateLine(text, ['services', name], [taken.dns]),
     })
   }
+  for (const [name, svc] of Object.entries(services(model))) {
+    const taken = labDnsNames(name, svc ?? {}).find(n => SUPABASE_NAMES.test(n.dns))
+    if (taken === undefined) continue
+    out.push({
+      service: name,
+      path: `services.${name}`,
+      problem: `answers as ${taken.dns}, a name Kovo gives the Supabase stack it runs`,
+      fix: 'Remove the service and turn on `supabase` in .kovo/lab.json if the app needs Supabase, or rename it.',
+      line: locateLine(text, ['services', name], [taken.dns]),
+    })
+  }
+  for (const key of Object.keys(model?.volumes ?? {}).filter(k => SUPABASE_NAMES.test(k)))
+    out.push({
+      service: null,
+      path: `volumes.${key}`,
+      problem: `uses the volume name ${key}, which Kovo gives the Supabase stack it runs`,
+      fix: 'Rename the volume.',
+      line: locateLine(text, ['volumes'], [key]),
+    })
   if (Object.hasOwn(model?.volumes ?? {}, LAB_EXT_VOLUME))
     out.push({
       service: null,
@@ -339,7 +361,8 @@ const dnsOverride = servers => `${OVERRIDE}${servers}`
  *   (`planTransparentMode`) @returns {string}
  *
  * `kovo-ext`, which Kovo added to `aliases` (`withLabExt`), joins every lab network under its names and gets its
- * certificate when it serves faked hosts; it has no proxy, no name server of Kovo's and no published port.
+ * certificate when it serves faked hosts; it has no proxy, no name server of Kovo's and no published port. The lab's
+ * Supabase services (`withLabSupabase`) are in `model` too, so they get what every app service gets.
  */
 export function egressOverride(aliases, model, externalServices, nets, transparent) {
   const parsed = JSON.parse(aliases)
@@ -364,7 +387,7 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
     const own = (out[name] ??= {})
     // A proxy the lab file itself sets is the app's own business.
     const unset = RUNTIME_PROXY_VARS.filter(v => !Object.hasOwn(svc.environment ?? {}, v))
-    own.environment = { ...Object.fromEntries(unset.map(v => [v, null])), ...(transparent.kind === 'on' ? CA_ENV : {}) }
+    own.environment = { ...own.environment, ...Object.fromEntries(unset.map(v => [v, null])), ...(transparent.kind === 'on' ? CA_ENV : {}) }
     own.depends_on = { ...own.depends_on, [EGRESS_SERVICE]: { condition: 'service_healthy' } }
     if (transparent.kind === 'on') mountTrust(own, name, leaves)
     // A service sharing another's network namespace (`network_mode: service:x`) takes that service's name server.

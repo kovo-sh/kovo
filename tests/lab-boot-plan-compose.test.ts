@@ -1,9 +1,12 @@
 /**
  * Lab boot intake: the byte-bounded `.kovo/lab-boot.json` spec, the legacy start-command contract for persisted
- * `LabConfig` rows, and the compose sanitizer's explicit rejection of directives the lab never honours.
+ * `LabConfig` rows, and the compose sanitizer's explicit rejection of directives the lab never honours. Also the
+ * addresses `kovo lab boot --plan` gives before the first boot.
  */
 import assert from 'node:assert/strict'
+import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { LAB_BOOT_SPEC_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
 import { parseAndSanitizeComposeYaml } from '../src/server/lab-proxy.ts'
 import {
@@ -74,4 +77,23 @@ describe('spec intake, legacy rows', () => {
       composeFile: 'compose.yaml',
     })
   })
+})
+
+test('kovo lab boot --plan gives the app and Supabase addresses from the repo folder alone', async () => {
+  const src = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
+  const cli = (file: string): Promise<any> => import(pathToFileURL(join(src, file)).href)
+  const { planLab } = await cli('lab-plan.mjs')
+  const { labAlias, labProjectName } = await cli('lab-boot.mjs')
+  const repo = resolve('no-such-folder', 'app-a')
+  const plan = planLab(repo, 'web', 3000)
+  const at = (service: string) => labAlias(labProjectName(repo), service)
+  assert.deepEqual(plan, {
+    kind: 'plan',
+    service: 'web',
+    port: 3000,
+    origin: `http://${at('web')}:3000`,
+    supabase: { url: `http://${at('supabase')}:8000` },
+  })
+  assert.deepEqual(planLab(repo, 'web', 3000), plan)
+  assert.notEqual(planLab(`${repo}-2`, 'web', 3000).supabase.url, plan.supabase.url)
 })

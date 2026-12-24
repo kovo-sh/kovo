@@ -79,7 +79,7 @@ clone:
 - `lab.compose.yml`: the lab file (committed).
 - Seed files the lab file runs, such as `seed.sql` or `seed.sh` for test data (committed).
 - `emulate.config.json`: the Emulate seed, if the app uses Emulate (committed). Kovo writes `emulate/` next to it.
-- `lab.json`: vendor choices and the real external services the app still needs (committed).
+- `lab.json`: vendor choices, the `supabase` block and the real external services the app still needs (committed).
 - `.env.example`: the variable names from `.env` with empty values, so the next person knows what to fill in
   (committed).
 - `.env`: secrets and test-mode keys for real services, and nothing else. **Never committed.**
@@ -115,6 +115,8 @@ Kovo checks the file before it starts anything, and refuses:
 - `external` volumes or networks (the lab gets its own);
 - a lab network that sets its own subnet in `ipam.config`, a service or volume named `kovo-trust`, and a service named
   `kovo-ext`, `mock-idp` or `mock-smtp` (Kovo's own mail catcher and sign-in provider, in every lab);
+- a service, alias or volume named `supabase` or `supabase-…`: Kovo runs Supabase itself (see
+  https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/supabase.md);
 - an `emulate` service that breaks the Emulate rules in the external-services page;
 - a dotted network alias, `hostname`, `container_name` or service name, unless it ends in `.test`, `.internal` or
   `.localhost`;

@@ -3,7 +3,8 @@
  * - `kovo lab boot` starts `kovo-ext`; a scan borrows the records that container wrote, so mail sent while seeding and a
  *   sign-in made by `kovo persona test` are in the inbox and the issuance ledger the scan's proofs read;
  * - the records come back to the lab after the scan, also when the scan dies, and one scan holds them at a time;
- * - benchmark seeding starts the same container definition, hardened and owned, and nothing else starts one.
+ * - benchmark seeding starts the same container definition, hardened and owned, and nothing else starts one;
+ * - a lab's Supabase stack starts the same one way (`packages/cli/src/lab-supabase.mjs`): only when the lab file asks.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -44,6 +45,7 @@ import {
   signInAt,
   startIdpLab,
 } from './helpers/lab-idp-lab.ts'
+import { DB_REFUSED, gatewayStdout } from './helpers/lab-supabase-gateway.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -313,13 +315,28 @@ test('the container program serves mail and sign-in, and a restart keeps the rec
   remove()
 })
 
-/** A repo with a one-service lab, and an engine for it; `calls` lists every `docker` call. */
-function bootWorld(t: TestContext, labFile: Record<string, unknown>) {
+/**
+ * A repo with a one-service lab, and an engine for it; `calls` lists every `docker` call and `rpcs` every server call.
+ * `manifest` is its `.kovo/lab.json`; `gateway` changes what the lab's Supabase answers the credential checks.
+ */
+function bootWorld(
+  t: TestContext,
+  labFile: Record<string, unknown>,
+  { manifest = {}, gateway = (answers: string) => answers } = {},
+) {
   const base = mkdtempSync(join(tmpdir(), 'kovo-one-path-'))
   t.after(() => rmSync(base, { recursive: true, force: true }))
   const repo = join(base, 'app-a')
   mkdirSync(join(repo, '.kovo'), { recursive: true })
   writeFileSync(join(repo, '.kovo', 'lab.compose.yml'), 'services:\n  web:\n    image: app-a\n')
+  writeFileSync(join(repo, '.kovo', 'lab.json'), JSON.stringify(manifest))
+  const secrets = () =>
+    Object.fromEntries(
+      readFileSync(join(repo, '.kovo', '.env'), 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
+    ) as Record<string, string>
   const project = labBootCli.labProjectName(repo)
   const model = {
     name: project,
@@ -331,6 +348,7 @@ function bootWorld(t: TestContext, labFile: Record<string, unknown>) {
   }
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
   const calls: string[] = []
+  const rpcs: [string, any][] = []
   let override = ''
   const engine = withEgressFakes({
     kovoProject: 'kovo',
@@ -341,9 +359,16 @@ function bootWorld(t: TestContext, labFile: Record<string, unknown>) {
         return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
       return ok()
     },
-    docker: async args => {
+    docker: async (args, options) => {
       const cmd = args.join(' ')
-      if (cmd.startsWith('ps -q --filter')) return ok('kovo0000c0ffee\n')
+      if (cmd.startsWith('ps -q --filter'))
+        return ok(cmd.endsWith('=supabase-db') ? 'db0000c0ffee\n' : 'kovo0000c0ffee\n')
+      if (args[2] === 'db0000c0ffee') return DB_REFUSED
+      if (args[1] === '-i' && options?.input?.includes('"requests"')) {
+        const jwtSecret = secrets()['KOVO_SUPABASE_JWT_SECRET'] ?? ''
+        const account = { ...ADA, id: '11111111-1111-4111-8111-111111111111' }
+        return ok(gateway(gatewayStdout({ jwtSecret, account, emailSignIn: true }, options.input)))
+      }
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.NetworkSettings.Networks')) return ok('{}\n')
       if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
@@ -374,12 +399,14 @@ function bootWorld(t: TestContext, labFile: Record<string, unknown>) {
         service: 'web',
         port: 3000,
         engine: watched,
-        rpc: async (name: string) =>
-          name === 'createProject'
+        rpc: async (name: string, data: unknown) => {
+          rpcs.push([name, data])
+          return name === 'createProject'
             ? { id: PROJECT_ID }
             : name === 'workspaceData'
               ? { projects: [] }
-              : { hosts: [] },
+              : { hosts: [] }
+        },
         home,
         env: {},
         onProgress: () => {},
@@ -387,7 +414,8 @@ function bootWorld(t: TestContext, labFile: Record<string, unknown>) {
     )
   const services = () =>
     JSON.parse(override.replaceAll('!reset []', '[]').replaceAll(/!override (\[[^\]]*\])/g, '$1'))
-  return { boot, services, calls, project, engine: watched, home, text: () => override }
+  const text = () => override
+  return { boot, services, calls, rpcs, secrets, project, engine: watched, home, text }
 }
 
 describe('kovo lab boot', () => {
@@ -475,6 +503,77 @@ describe('kovo lab boot', () => {
     }
     const refused = await labExtState.prepareLabExt(onHost, LAB_PROJECT)
     assert.match(refused.reason, /keeps \/data on no named volume/)
+  })
+})
+
+describe("a lab's Supabase stack", () => {
+  const STACK = ['auth', 'bootstrap', 'db', 'kong', 'migrate', 'rest', 'roles', 'seed'].map(
+    s => `supabase-${s}`,
+  )
+  const manifest = { supabase: { accounts: [ADA] } }
+  const started = (world: ReturnType<typeof bootWorld>) =>
+    Object.keys(world.services().services)
+      .filter(name => name.startsWith('supabase'))
+      .sort()
+
+  test('starts only when the lab file turns it on', async t => {
+    const world = bootWorld(t, {})
+    assert.equal((await world.boot()).kind, 'ready')
+    assert.deepEqual(started(world), [])
+    assert.ok(!world.text().includes('supabase'))
+  })
+
+  test('is proven, registered as first-party, and recorded without one minted value', async t => {
+    const world = bootWorld(t, {}, { manifest })
+    const ready = await world.boot()
+    assert.equal(ready.kind, 'ready', JSON.stringify(ready))
+    assert.deepEqual(started(world), STACK)
+    const doc = world.services()
+    for (const name of STACK)
+      assert.equal(doc.services[name].depends_on['kovo-ext'].condition, 'service_healthy', name)
+    assert.equal(doc.services.web.depends_on['supabase-kong'].condition, 'service_healthy')
+
+    const report = ready.vendors.find((v: any) => v.vendor === 'supabase')
+    const slug = world.project.slice('kovo-lab-'.length)
+    assert.equal(report.url, `http://${slug}-supabase:8000`)
+    const assets = world.rpcs.filter(([name]) => name === 'addProjectAsset').map(([, data]) => data)
+    assert.deepEqual(
+      assets.map(a => [a.projectId, a.origin, a.thirdParty]),
+      [[PROJECT_ID, report.url, false]],
+    )
+    const refused = ready.credentialChecks.filter((c: any) => c.service.startsWith('Supabase'))
+    assert.ok(refused.length > 0 && refused.every((c: any) => c.result === 'refused'))
+
+    const record = readFileSync(join(world.home, 'labs', `${world.project}.json`), 'utf8')
+    const minted = Object.entries(world.secrets()).filter(([name]) => name.startsWith('KOVO_SUPA'))
+    assert.equal(minted.length, 7)
+    for (const [name, value] of minted)
+      for (const [where, text] of Object.entries({
+        record,
+        envelope: JSON.stringify(ready),
+        override: world.text(),
+        argv: world.calls.join('\n'),
+      }))
+        assert.ok(!text.includes(value), `${name} is in the ${where}`)
+  })
+
+  test('fails the boot when it accepts a forged credential', async t => {
+    // The first request is a control; answering all of them 200 accepts every forgery.
+    const gateway = (answers: string) =>
+      JSON.stringify(JSON.parse(answers).map((a: object) => ({ ...a, status: 200 })))
+    const world = bootWorld(t, {}, { manifest, gateway })
+    const failed = await world.boot()
+    assert.equal(failed.kind, 'failed')
+    assert.deepEqual([failed.stage, failed.fixBy], ['health', 'kovo'])
+    assert.match(failed.hint, /did not refuse .*public secret/)
+    assert.ok(failed.credentialChecks.some((c: any) => c.result === 'accepted'))
+    assert.deepEqual(world.rpcs, [], 'a stack that failed the check is never registered')
+  })
+
+  test('refuses a lab service that would answer under one of its names', async t => {
+    const refused = await bootWorld(t, { 'supabase-db': { image: 'db' } }).boot()
+    assert.deepEqual([refused.kind, refused.stage], ['failed', 'validate'])
+    assert.match(refused.hint, /a name Kovo gives the Supabase stack/)
   })
 })
 
@@ -648,6 +747,8 @@ describe('no second start path', () => {
     ])
     assert.deepEqual(naming(/'mock-smtp'/), [
       'packages/cli/src/lab-ext.mjs',
+      // Not a second mail catcher: where the lab's Supabase Auth sends its mail.
+      'packages/cli/src/lab-supabase.mjs',
       'src/server/runtime/lab/lab-ext-resolver.ts',
     ])
     assert.deepEqual(uses('labExtService', 'packages/cli/src/lab-ext.'), [
@@ -666,6 +767,14 @@ describe('no second start path', () => {
     assert.deepEqual(naming(/\[LAB_LABELS\.role\]: LAB_RELAY_ROLES\.extSidecar/), [
       'src/server/app/cli/seed-lab-ext.ts',
     ])
+  })
+
+  test('one file defines the Supabase services, and only the boot adds them', () => {
+    assert.deepEqual(naming(/SUPABASE_IMAGES\b|supabase\/(postgres|gotrue):/), [
+      'packages/cli/src/lab-supabase.mjs',
+    ])
+    const callers = naming(/\bwithLabSupabase\(/).filter(p => !p.endsWith('/lab-supabase.mjs'))
+    assert.deepEqual(callers, ['packages/cli/src/lab-boot.mjs'])
   })
 
   test('the CLI and the server name one issuer', () => {

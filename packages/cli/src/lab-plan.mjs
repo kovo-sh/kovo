@@ -3,14 +3,17 @@
 // lab file. The caller saves the choice (`saveLabEntry`), as a boot with these flags does.
 import { labAlias, labProjectName } from './lab-boot.mjs'
 import { entryOrigin } from './lab-entry.mjs'
+import { SUPABASE_NAME } from './lab-supabase.mjs'
+import { supabaseOrigin } from './lab-supabase-config.mjs'
 import { CliError } from './util.mjs'
 
 /** The service names Compose accepts. */
 const COMPOSE_SERVICE = /^[A-Za-z0-9._-]+$/
 
 /**
- * @typedef {{ kind: 'plan', service: string, port: number, origin: string }} LabPlan `origin`: what the boot reports as
- *   `data.origin` when it tests this service and port
+ * @typedef {{ kind: 'plan', service: string, port: number, origin: string, supabase: { url: string } }} LabPlan
+ *   `origin`: what the boot reports as `data.origin` when it tests this service and port; `supabase.url`: where the lab's
+ *   Supabase answers when `.kovo/lab.json` turns it on (`lab-supabase.mjs`), for the app's browser and server code alike
  */
 
 /**
@@ -27,5 +30,7 @@ export function planLab(repo, service, port) {
     )
   if (!COMPOSE_SERVICE.test(service))
     throw new CliError('--service must be a Compose service name (letters, digits, ".", "_" and "-").', { exitCode: 8 })
-  return { kind: 'plan', service, port, origin: entryOrigin(labAlias(labProjectName(repo), service), port) }
+  const project = labProjectName(repo)
+  const supabase = { url: supabaseOrigin(labAlias(project, SUPABASE_NAME)) }
+  return { kind: 'plan', service, port, origin: entryOrigin(labAlias(project, service), port), supabase }
 }

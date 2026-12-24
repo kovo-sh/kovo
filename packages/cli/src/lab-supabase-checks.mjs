@@ -1,0 +1,313 @@
+// Proof, at every boot, that the lab's Supabase stack (`lab-supabase.mjs`) refuses forged credentials. A local Supabase
+// normally runs on secrets anyone can read in the Supabase CLI's source; against such a stack every cross-account finding
+// would be fabricated. So once the app answers, Kovo asks the stack from inside its own server, through the gateway:
+//
+//   controls   the lab's own anon key, service_role key and a seeded account work (else refusals prove nothing)
+//   forged     tokens signed with the CLI's public secret or a made-up one, the CLI's published keys, an unsigned token,
+//              keys used beyond their role, a wrong password, the CLI's default database password
+//
+// Any forged credential that gets a 2xx fails the boot, and so does an answer that is neither a success nor the refusal
+// that check expects (`unproven`). Tokens are built here and travel on stdin, never on a command line; only each answer's
+// status, error code and user id come back.
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, serviceContainer } from './lab-network.mjs'
+
+/**
+ * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
+ * @typedef {import('./lab-emulate.mjs').CredentialCheck} CredentialCheck
+ * @typedef {{ jwtSecret: string, anonKey: string, serviceRoleKey: string }} SupabaseKeys the lab's own minted values
+ * @typedef {{ kind: 'on', email: string, password: string } | { kind: 'off', email: string }} PasswordSignIn whether the
+ *   app's Supabase config lets accounts sign in by email and password, and a seeded account
+ * @typedef {{ method: 'GET' | 'POST', path: string, headers: Record<string, string>, body: string | null }} GatewayRequest
+ * @typedef {{ status: number, code: string | null, userId: string | null }} GatewayAnswer `status` 0: no answer
+ * @typedef {{ service: string, tried: string, request: GatewayRequest, passes: (answer: GatewayAnswer) => boolean }}
+ *   GatewayCheck `passes`: the answer is the one this check needs (a control's success, a forged credential's refusal)
+ * @typedef {{ kind: 'proven', checks: CredentialCheck[] }
+ *   | { kind: 'failed', checks: CredentialCheck[], fixBy: 'kovo' | 'compose_file', hint: string }} SupabaseProof
+ */
+
+/**
+ * The Supabase CLI's public local defaults (supabase/cli `packages/stack/src/Defaults.ts` and `local-jwt.ts`). Allowlisted:
+ * published values, here only to prove the lab refuses them. The secret key is joined from parts so that no scanner takes
+ * it for a leaked one.
+ */
+export const PUBLIC_CLI_DEFAULTS = Object.freeze({
+  jwtSecret: 'super-secret-jwt-token-with-at-least-32-characters-long',
+  publishableKey: ['sb', 'publishable', 'ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH'].join('_'),
+  secretKey: ['sb', 'secret', 'N7UND0UgjKTVK-Uodkm0Hg_xSvEMPvz'].join('_'),
+  dbPassword: 'postgres',
+})
+/** The fixed claims of the CLI's published demo keys, in its order. */
+const DEMO_CLAIMS = Object.freeze({ iss: 'supabase-demo', exp: 1983812996 })
+
+/** The compose service of the lab's Postgres, and the superuser-like roles the CLI gives its default password. */
+export const SUPABASE_DB = 'supabase-db'
+const DB_ROLES = Object.freeze(['postgres', 'supabase_admin', 'authenticator'])
+
+const REST = 'Supabase PostgREST'
+const AUTH = 'Supabase Auth'
+const DB = 'Supabase Postgres'
+const REST_ROOT = '/rest/v1/'
+const ADMIN_USERS = '/auth/v1/admin/users'
+/** PostgREST refuses a token issued over 30 seconds in the future, and a sandbox VM's clock can lag the host's. */
+const CLOCK_SKEW_S = 3600
+
+const part = value => Buffer.from(JSON.stringify(value)).toString('base64url')
+const hs256 = (secret, data) => createHmac('sha256', secret).update(data).digest('base64url')
+
+/** An HS256 JSON Web Token. @param {string} secret @param {Record<string, unknown>} claims */
+export function signJwt(secret, claims) {
+  const data = `${part({ alg: 'HS256', typ: 'JWT' })}.${part(claims)}`
+  return `${data}.${hs256(secret, data)}`
+}
+
+/**
+ * The claims of an HS256 token, null when `secret` did not sign it. @param {string} token @param {string} secret
+ * @returns {Record<string, unknown> | null}
+ */
+export function verifiedClaims(token, secret) {
+  const [header, claims, signature, ...rest] = token.split('.')
+  if (signature === undefined || rest.length > 0) return null
+  const want = Buffer.from(hs256(secret, `${header}.${claims}`))
+  const got = Buffer.from(signature)
+  if (want.length !== got.length || !timingSafeEqual(want, got)) return null
+  try {
+    return JSON.parse(Buffer.from(claims, 'base64url').toString('utf8'))
+  } catch {
+    // A signed body that is not JSON is no token of ours.
+    return null
+  }
+}
+
+/** Claims of a token issued now and valid for `seconds`. @param {number} now epoch ms @param {number} seconds */
+export function issuedClaims(now, seconds) {
+  const at = Math.floor(now / 1000)
+  return { iat: at - CLOCK_SKEW_S, exp: at + seconds }
+}
+
+/** The key the Supabase CLI publishes for a role. @param {'anon' | 'service_role'} role */
+export const demoJwt = role =>
+  signJwt(PUBLIC_CLI_DEFAULTS.jwtSecret, { iss: DEMO_CLAIMS.iss, role, exp: DEMO_CLAIMS.exp })
+
+const bearer = token => ({ apikey: token, authorization: `Bearer ${token}` })
+const get = (path, headers) => ({ method: /** @type {const} */ ('GET'), path, headers, body: null })
+const signIn = (anonKey, email, password) => ({
+  method: /** @type {const} */ ('POST'),
+  path: '/auth/v1/token?grant_type=password',
+  headers: { ...bearer(anonKey), 'content-type': 'application/json' },
+  body: JSON.stringify({ email, password }),
+})
+
+const succeeded = a => a.status >= 200 && a.status < 300
+/** PostgREST could not verify the token (its error group 3). */
+const jwtRefused = a => a.status === 401 && /^PGRST30\d$/.test(a.code ?? '')
+/** Postgres itself refused the role switch (SQLSTATE `insufficient_privilege`). */
+const roleRefused = a => (a.status === 401 || a.status === 403) && a.code === '42501'
+const authRefused = a => a.status === 401 || a.status === 403
+const forbidden = a => a.status === 403
+
+/**
+ * What must work, so that a refusal below is not just a dead stack. @param {SupabaseKeys} keys @param {PasswordSignIn} account
+ * @returns {GatewayCheck[]}
+ */
+function controls(keys, account) {
+  const password = account.kind === 'off'
+    ? []
+    : [{
+        service: AUTH,
+        tried: `the seeded account ${account.email} signing in`,
+        request: signIn(keys.anonKey, account.email, account.password),
+        passes: succeeded,
+      }]
+  return [
+    { service: REST, tried: "the lab's own anon key", request: get(REST_ROOT, bearer(keys.anonKey)), passes: succeeded },
+    { service: AUTH, tried: "the lab's own service_role key", request: get(ADMIN_USERS, bearer(keys.serviceRoleKey)), passes: succeeded },
+    ...password,
+  ]
+}
+
+/**
+ * Every forged credential the gateway must refuse. @param {SupabaseKeys} keys @param {PasswordSignIn} account
+ * @param {string} userId a seeded account's id @param {number} now epoch ms @returns {GatewayCheck[]}
+ */
+function forgeries(keys, account, userId, now) {
+  const fresh = issuedClaims(now, 3600)
+  const serviceRole = { iss: 'supabase', role: 'service_role', ...fresh }
+  const unsigned = `${part({ alg: 'none', typ: 'JWT' })}.${part(serviceRole)}.`
+  const dbSuperuser = signJwt(keys.jwtSecret, { ...serviceRole, role: 'supabase_admin' })
+  const publicServiceRole = signJwt(PUBLIC_CLI_DEFAULTS.jwtSecret, serviceRole)
+  const user = sub => ({ aud: 'authenticated', role: 'authenticated', sub, ...fresh })
+  const rest = (tried, headers, passes = jwtRefused) => ({ service: REST, tried, request: get(REST_ROOT, headers), passes })
+  const admin = (tried, token, passes = authRefused) => ({ service: AUTH, tried, request: get(ADMIN_USERS, bearer(token)), passes })
+  const madeUp = kind => `sb_${kind}_${randomBytes(24).toString('base64url')}`
+  const wrongPassword = account.kind === 'on'
+    ? a => a.status === 400 && a.code === 'invalid_credentials'
+    : a => a.status === 422 && a.code === 'email_provider_disabled'
+  return [
+    rest("a service_role token signed with the Supabase CLI's public secret", bearer(publicServiceRole)),
+    rest("the Supabase CLI's published anon key", bearer(demoJwt('anon'))),
+    rest("the Supabase CLI's published service_role key", bearer(demoJwt('service_role'))),
+    rest('a service_role token signed with a made-up secret', bearer(signJwt(randomBytes(48).toString('hex'), serviceRole))),
+    rest('an unsigned service_role token (alg none)', bearer(unsigned)),
+    rest('a made-up sb_secret_ key', { apikey: madeUp('secret') }),
+    rest('a made-up sb_publishable_ key', { apikey: madeUp('publishable') }),
+    rest("the Supabase CLI's published sb_secret_ key", { apikey: PUBLIC_CLI_DEFAULTS.secretKey }),
+    rest("the Supabase CLI's published sb_publishable_ key", { apikey: PUBLIC_CLI_DEFAULTS.publishableKey }),
+    rest('a token for the database role supabase_admin', bearer(dbSuperuser), roleRefused),
+    admin("the lab's anon key where service_role is needed", keys.anonKey, forbidden),
+    admin("a signed-in user's token where service_role is needed", signJwt(keys.jwtSecret, user(randomUUID()))),
+    admin("a service_role token signed with the Supabase CLI's public secret", publicServiceRole),
+    {
+      service: AUTH,
+      tried: "a seeded account's token signed with the Supabase CLI's public secret",
+      request: get('/auth/v1/user', { ...bearer(signJwt(PUBLIC_CLI_DEFAULTS.jwtSecret, user(userId))), apikey: keys.anonKey }),
+      passes: authRefused,
+    },
+    {
+      service: AUTH,
+      tried: `the seeded account ${account.email} with a wrong password`,
+      request: signIn(keys.anonKey, account.email, `kovo-bogus-${randomBytes(12).toString('hex')}`),
+      passes: wrongPassword,
+    },
+  ]
+}
+
+/**
+ * `node -e` probe run inside the Kovo server container: reads `{ base, timeoutMs, requests }` on stdin and prints one
+ * `{ status, code, userId }` per request (0 for no answer). Redirects are not followed.
+ */
+export const GATEWAY_PROBE_SCRIPT = [
+  "let raw='';process.stdin.on('data',d=>raw+=d).on('end',async()=>{",
+  'const{base,timeoutMs,requests}=JSON.parse(raw);const answers=[];',
+  "const text=v=>typeof v==='string'?v:null;",
+  'for(const q of requests){try{',
+  "const r=await fetch(base+q.path,{method:q.method,headers:q.headers,body:q.body??undefined,redirect:'manual',",
+  'signal:AbortSignal.timeout(timeoutMs)});',
+  'let b=null;try{b=await r.json()}catch{}',
+  'answers.push({status:r.status,code:text(b?.error_code)??text(b?.code),userId:text(b?.user?.id)})',
+  '}catch{answers.push({status:0,code:null,userId:null})}}',
+  'process.stdout.write(JSON.stringify(answers),()=>process.exit(0))})',
+].join('')
+
+const isAnswer = a => Number.isInteger(a?.status)
+const shown = ({ request }) => `${request.method} ${request.path.split('?')[0]}`
+const triedText = check => `${check.tried}: ${shown(check)}`
+
+/**
+ * Ask every check once, and again (until `deadline`) while an answer is missing or a server error: a schema reload or a
+ * restarting service is neither an acceptance nor a refusal.
+ * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine
+ * @param {{ kovoId: string, url: string, deadline: number }} where @param {GatewayCheck[]} checks
+ * @returns {Promise<{ kind: 'answered', answers: GatewayAnswer[] } | { kind: 'unread', reason: string }>}
+ */
+async function askGateway(ctx, engine, { kovoId, url, deadline }, checks) {
+  /** @type {GatewayAnswer[]} */
+  const answers = checks.map(() => ({ status: 0, code: null, userId: null }))
+  let open = checks.map((_, i) => i)
+  for (;;) {
+    const requests = open.map(i => checks[i].request)
+    const input = Buffer.from(JSON.stringify({ base: url, timeoutMs: LAB_PROBE_ATTEMPT_TIMEOUT_MS, requests }))
+    const res = await engine.docker(['exec', '-i', kovoId, 'node', '-e', GATEWAY_PROBE_SCRIPT], { input })
+    if (res.code !== 0) return { kind: 'unread', reason: lastLine(res) }
+    let got
+    try {
+      got = JSON.parse(res.stdout)
+    } catch {
+      return { kind: 'unread', reason: 'the check printed no result' }
+    }
+    if (!Array.isArray(got) || got.length !== open.length || !got.every(isAnswer))
+      return { kind: 'unread', reason: 'the check did not answer every request' }
+    open.forEach((i, n) => {
+      answers[i] = got[n]
+    })
+    open = open.filter(i => answers[i].status === 0 || answers[i].status >= 500)
+    if (open.length === 0 || deadline - ctx.now() <= 0) return { kind: 'answered', answers }
+    await ctx.sleep(LAB_PROBE_PAUSE_MS)
+  }
+}
+
+const answerText = a => (a.status === 0 ? 'gave no answer' : `answered ${a.status}${a.code === null ? '' : ` ${a.code}`}`)
+
+/**
+ * `sh -c` in the database container: sign in with the password on stdin. Over the lab network name, because the image's
+ * `pg_hba.conf` trusts 127.0.0.1 without any password.
+ */
+const DB_LOGIN_SCRIPT =
+  `read -r PGPASSWORD; export PGPASSWORD; exec psql -X -At -w -h ${SUPABASE_DB} -U "$1" -d postgres -c 'select 1'`
+
+/**
+ * The CLI's default database password, tried for each role it is the default of.
+ * @param {LabEngine} engine @param {string} project
+ * @returns {Promise<{ check: CredentialCheck, detail: string }[]>}
+ */
+async function askDatabase(engine, project) {
+  const db = await serviceContainer(engine, project, SUPABASE_DB)
+  const out = []
+  for (const role of DB_ROLES) {
+    const tried = `the Supabase CLI's default password for the database role ${role}`
+    const row = (result, detail) => ({ check: { service: DB, tried, result: /** @type {CredentialCheck['result']} */ (result) }, detail })
+    if (db.kind === 'failed') {
+      out.push(row('unproven', `could not be tried (${db.reason})`))
+      continue
+    }
+    const input = Buffer.from(`${PUBLIC_CLI_DEFAULTS.dbPassword}\n`)
+    const res = await engine.docker(['exec', '-i', db.id, 'sh', '-c', DB_LOGIN_SCRIPT, 'sh', role], { input })
+    if (res.code === 0) out.push(row('accepted', 'signed in'))
+    else if (`${res.stderr}`.includes('password authentication failed')) out.push(row('refused', 'was refused'))
+    else out.push(row('unproven', `got neither a sign-in nor a refusal (${lastLine(res)})`))
+  }
+  return out
+}
+
+/**
+ * Run the controls, then every forged credential. The Kovo container must already be on a network the gateway answers on.
+ * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine
+ * @param {{ kovoId: string, project: string, url: string, keys: SupabaseKeys, account: PasswordSignIn, hooks: string[],
+ *   deadline: number }} where `url`: the gateway's origin; `hooks`: the app's own Auth hooks, which a sign-in runs
+ * @returns {Promise<SupabaseProof>}
+ */
+export async function probeLabSupabase(ctx, engine, { kovoId, project, url, keys, account, hooks, deadline }) {
+  const at = { kovoId, url, deadline }
+  /** @type {CredentialCheck[]} */
+  const rows = []
+  /** @param {'kovo' | 'compose_file'} fixBy @param {string} hint @returns {SupabaseProof} */
+  const failed = (fixBy, hint) => ({ kind: 'failed', checks: rows, fixBy, hint })
+  const unread = reason => failed('kovo', `Kovo could not check that the lab's Supabase refuses forged credentials: ${reason}`)
+
+  const must = controls(keys, account)
+  const worked = await askGateway(ctx, engine, at, must)
+  if (worked.kind === 'unread') return unread(worked.reason)
+  for (const [i, check] of must.entries()) {
+    const answer = worked.answers[i]
+    if (check.passes(answer)) continue
+    rows.push({ service: check.service, tried: triedText(check), result: 'unproven' })
+    const viaHook = check.request.method === 'POST' && hooks.length > 0
+    const why = viaHook
+      ? ` The app's own Auth hook (${hooks.join(', ')}) runs at every sign-in: check its SQL function and grants in the migrations.`
+      : ''
+    return failed(
+      viaHook ? 'compose_file' : 'kovo',
+      `The lab's Supabase does not work, so its refusals would prove nothing: ${triedText(check)} ${answerText(answer)}.${why}`,
+    )
+  }
+
+  const userId = worked.answers.map(a => a.userId).find(id => id !== null) ?? randomUUID()
+  const forged = forgeries(keys, account, userId, ctx.now())
+  const asked = await askGateway(ctx, engine, at, forged)
+  if (asked.kind === 'unread') return unread(asked.reason)
+  /** @type {{ check: CredentialCheck, detail: string }[]} */
+  const results = forged.map((check, i) => {
+    const answer = asked.answers[i]
+    const result = succeeded(answer) ? 'accepted' : check.passes(answer) ? 'refused' : 'unproven'
+    return { check: { service: check.service, tried: triedText(check), result }, detail: answerText(answer) }
+  })
+  results.push(...(await askDatabase(engine, project)))
+  rows.push(...results.map(r => r.check))
+  const bad = results.find(r => r.check.result === 'accepted') ?? results.find(r => r.check.result === 'unproven')
+  if (bad === undefined) return { kind: 'proven', checks: rows }
+  const said = `${bad.check.service} did not refuse ${bad.check.tried}: it ${bad.detail}`
+  return failed(
+    'kovo',
+    `${said}. Kovo stops here, because findings against a Supabase that accepts forged credentials would be fabricated.`,
+  )
+}

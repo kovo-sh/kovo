@@ -68,6 +68,19 @@ give the account a `provider`, one of those `signIn` turns on (`google`, `micros
 it again. Google sends no roles or groups: `kovo lab boot` warns (`google_sends_no_roles`) about an account that lists some
 but can only sign in through Google. Set those in the app's own data instead.
 
+An app that signs in through Supabase Auth gets its accounts from `supabase.accounts` in `.kovo/lab.json` (see
+https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/supabase.md). Kovo creates them when the lab boots, so add
+each one with the same email and password and the app's own sign-in page:
+
+```sh
+printf '%s' 'lab-ada' | kovo persona add --handle ada --tenant org-a --privilege admin --kind login \
+  --email ada@app-a.test --login-url '<data.origin>/login' --secret-stdin --json
+```
+
+A tenant or role comes from the app's own data: its seed (give the account a fixed `id` there), or the account's
+`appMetadata`. An app that offers only an emailed link or code cannot sign an account in this way yet: use its Google or
+Microsoft sign-in if it has one, else a cookie account (below).
+
 A lab that runs Clerk in test mode (see
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md) creates its accounts in
 Clerk with no secret from anyone: add `--create-in-clerk` instead of a secret source, and Kovo creates the user (or gives

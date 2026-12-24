@@ -171,6 +171,7 @@ dependencies. Secrets go only in `.kovo/.env`.
 - **Before writing the lab file, read** https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/lab-file.md
 - Before pointing the app at any third-party service (sign-in, email, payments, other vendor APIs), read
   https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md
+- When the app uses Supabase, also read https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/supabase.md
 - When the app has sign-in, also read the test-accounts page (step 5) first, so the lab seed creates the test
   accounts.
 

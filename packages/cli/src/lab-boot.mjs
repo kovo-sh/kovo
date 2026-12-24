@@ -10,7 +10,8 @@
 //   start     `docker compose up -d --wait` in the lab's own project networks, made internal on fixed subnets
 //             (`lab-dns.mjs`): Kovo's egress gate is the only way out and the lab's name server, to hosts listed in
 //             `.kovo/lab.json`; the result reports every blocked host
-//             every lab also gets `kovo-ext`, Kovo's mail catcher and sign-in provider (`lab-ext.mjs`)
+//             every lab also gets `kovo-ext`, Kovo's mail catcher and sign-in provider (`lab-ext.mjs`), and Kovo's
+//             Supabase stack when `.kovo/lab.json` turns it on (`lab-supabase.mjs`)
 //   consent   the running Kovo server must carry KOVO_ALLOW_LOCAL_LAB=1 (else enable it once via the CLI overlay)
 //   health    attach the Kovo server to the entry service's network (no alias), give the entry service a lab-unique
 //             alias through a compose override on stdin, and probe the origin from inside the Kovo server
@@ -101,6 +102,12 @@ import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-route
 import {
   labIssuerHosts, mintSignInClients, planLabIdp, probeLabIdp, readLabSignIn, signInReports, signInRoutes, signInWarnings,
 } from './lab-idp.mjs'
+import {
+  diagnoseSupabaseStart, mintLabSupabase, pullSupabaseImages, supabaseProbe, supabaseReports, SUPABASE_NAME, withLabSupabase,
+  withSupabaseCallback,
+} from './lab-supabase.mjs'
+import { readLabSupabase } from './lab-supabase-config.mjs'
+import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes, settleLabVendors } from './lab-vendors.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
 import { parseComposePs, resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
@@ -490,6 +497,10 @@ async function bootLab(ctx, input, secrets, egress) {
   const signInFile = readLabSignIn(repoDir)
   if (signInFile.kind === 'invalid') return failed('validate', 'compose_file', [], signInFile.reason)
   mintSignInClients(repoDir, signInFile)
+  const project = labProjectName(repoDir)
+  const supabase = readLabSupabase(repoDir, signInFile, labAlias(project, SUPABASE_NAME))
+  if (supabase.kind === 'invalid') return failed('validate', 'compose_file', [], supabase.reason)
+  mintLabSupabase(repoDir, supabase, ctx.now())
   const prepared = await prepareLabRepo(repoDir, git)
   if (prepared.kind === 'refused') return failed('validate', 'compose_file', [], redactText(prepared.hint))
   secrets.lab.push(...prepared.secrets)
@@ -497,7 +508,6 @@ async function bootLab(ctx, input, secrets, egress) {
   if (vendors.kind === 'invalid') return failed('validate', 'compose_file', [], vendors.reason)
   if (vendors.kind === 'ask') return { kind: 'vendor_choice', reason: vendors.reason, questions: vendors.questions }
   const shown = rel.split(sep).join('/')
-  const project = labProjectName(repoDir)
   const clerk = await prepareLabClerk({ fetch: input.fetch, now: ctx.now, git }, { home: input.home, project, repo: repoDir, vendors: vendors.vendors })
   if (clerk.kind === 'failed') return failed('validate', 'kovo', [], clerk.reason)
   const clerked = labClerkWiring(clerk, vendors.vendors, prepared.externalServices)
@@ -557,6 +567,11 @@ async function bootLab(ctx, input, secrets, egress) {
     )
   }
   const { targets } = reachable
+  if (supabase.kind === 'on' && targets.length > 1) {
+    const reason = "The lab's Supabase needs the app's address before it starts. Say which service and port Kovo should test."
+    const candidates = targets.map(({ service, port }) => ({ service, port }))
+    return { kind: 'needs_human', reason, candidates, buildHosts: { kind: 'not_built' } }
+  }
   if (chosen && entry.kind === 'entry') saveLabEntry(input.home, project, entry)
   const baseImages = planBaseImages(model, { root: input.labRoot, hostRoot: repoDir, secrets: [...secrets.lab, ...secrets.clerk] })
   if (baseImages.kind === 'refused') return failed('validate', 'compose_file', [], baseImages.reason)
@@ -565,7 +580,8 @@ async function bootLab(ctx, input, secrets, egress) {
     .sort()
     .filter(name => model.services[name]?.build)
   const pulls = baseImages.refs.length > 0 ? 1 : 0
-  const total = builds.length + pulls + 5 + (emulate.probes.length > 0 ? 1 : 0) + (signInFile.kind === 'on' ? 1 : 0)
+  const checks = (emulate.probes.length > 0 ? 1 : 0) + (signInFile.kind === 'on' ? 1 : 0)
+  const total = builds.length + pulls + 5 + checks + (supabase.kind === 'on' ? 2 : 0)
   let step = 1
   const stage = label => {
     const progress = { label, step: ++step, total }
@@ -651,19 +667,28 @@ async function bootLab(ctx, input, secrets, egress) {
     rmSync(pulled.dir, { recursive: true, force: true })
   }
 
+  if (supabase.kind === 'on') {
+    stage('pulling the Supabase images')
+    const ready = await pullSupabaseImages(engine, supabase)
+    if (ready.kind === 'failed')
+      return failed('start', ready.fixBy, [{ name: 'supabase images', healthy: false, logTail: ready.logTail }], ready.hint)
+  }
   stage('starting the lab')
   // Transparent mode: faked vendor hosts resolve inside the lab to the sidecar faking them, over lab-CA HTTPS.
-  const idp = signInFile.kind === 'on' ? planLabIdp(repoDir, signInFile, targets.map(t => t.origin)) : null
+  const idp = signInFile.kind === 'on' ? planLabIdp(repoDir, withSupabaseCallback(signInFile, supabase), targets.map(t => t.origin)) : null
   const ext = await prepareLabExt(engine, project)
   if (ext.kind === 'failed') return failed('start', 'kovo', [], ext.reason)
   const routes = [...(await fakeVendorRoutes(repoDir, vendors.vendors, emulate.probes)), ...idpRoutes]
   const transparent = planTransparentMode(input.home, project, routes, ctx.now())
-  const aliases = withLabExt(withSeedHash(aliasesOverride(targets), repoDir, sidecars), model, ext.place, idp)
-  const override = egressOverride(aliases, model, externalServices, plan.subnets.lab, transparent)
+  const mount = supabase.kind === 'on' && supabase.folder.kind === 'folder' ? engineJoin(input.labRoot, supabase.folder.dir.split('/')) : ''
+  const own = { origin: targets[0].origin, mount }
+  const full = withLabSupabase(withSeedHash(aliasesOverride(targets), repoDir, sidecars), model, supabase, own)
+  const aliases = withLabExt(full.aliases, full.model, ext.place, idp)
+  const override = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
   const volumes = await existingLabVolumes(engine, project)
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   egress.runtime = { lab, override }
-  const oneShots = oneShotServices(model)
+  const oneShots = oneShotServices(full.model)
   const labelled = labelledOneShots(model)
   let up = await lab(['-f', '-', ...LAB_UP_ARGS, '--remove-orphans'], { input: Buffer.from(override) })
   // A seed that exited 0 can fail `--wait`: then wait for the long-running services alone (`--no-deps` reruns no seed).
@@ -677,18 +702,23 @@ async function bootLab(ctx, input, secrets, egress) {
   if (up.code !== 0) {
     const states = await serviceStates(lab)
     const services = await failedServices(lab, model, states, up, oneShots)
+    /** The log of a service only Kovo's override defines. */
+    const ownLogTail = async name => {
+      const logs = ['-f', '-', 'logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', name]
+      return boundedLogTail(output(await lab(logs, { input: Buffer.from(override) })))
+    }
     if (states.some(s => s.service === LAB_EXT_SERVICE && !(s.state === 'running' && s.health === 'healthy'))) {
-      const logs = await lab(['-f', '-', 'logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', LAB_EXT_SERVICE], {
-        input: Buffer.from(override),
-      })
       const hint = "Kovo's mail catcher and sign-in provider did not start. If its log tail names a value of `signIn` in " +
         '.kovo/lab.json, fix that, then retry; if not, update Kovo with `kovo setup --json`.'
-      const down = [{ name: LAB_EXT_SERVICE, healthy: false, logTail: boundedLogTail(output(logs)) }]
+      const down = [{ name: LAB_EXT_SERVICE, healthy: false, logTail: await ownLogTail(LAB_EXT_SERVICE) }]
       return failed('start', idp === null ? 'kovo' : 'compose_file', down, hint)
     }
     const unhealthy = states.some(s => s.health === 'unhealthy')
     const oom = await outOfMemory('The lab', [output(up), ...services.map(s => s.logTail.join('\n'))], true)
     if (oom.kind === 'out_of_memory') return failed(unhealthy ? 'health' : 'start', oom.fixBy, services, oom.hint)
+    const stack = await diagnoseSupabaseStart(states, ownLogTail)
+    if (stack.kind === 'failed')
+      return failed('start', stack.fixBy, [{ name: stack.service, healthy: false, logTail: stack.logTail }], stack.hint, stack.fixes)
     // Images without a `build:` are pulled by `compose up` itself.
     const fault = unhealthy ? null : diagnoseRegistryFault('Starting the lab', up.stderr)
     if (fault?.kind === 'network') return failed('start', 'network', services, fault.hint)
@@ -785,11 +815,18 @@ async function bootLab(ctx, input, secrets, egress) {
     if (proof.kind === 'failed') return failed('health', 'kovo', [], redactText(proof.reason))
   }
 
+  if (supabase.kind === 'on') {
+    stage("checking that the lab's Supabase refuses forged credentials")
+    const proof = await probeLabSupabase(ctx, engine, { kovoId: kovo.id, project, deadline, ...supabaseProbe(repoDir, supabase) })
+    egress.credentialChecks.push(...proof.checks)
+    if (proof.kind === 'failed') return failed('health', proof.fixBy, [], redactText(proof.hint))
+  }
+
   stage('registering the lab with Kovo')
   // The lab record, else the project setup registered (the record is gone after `kovo lab down` or a lost write), else
   // the server's project already seeded with this origin.
   const knownId = readLabRecord(input.home, project)?.projectId ?? input.knownProjectId
-  const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir))
+  const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir), supabase.kind === 'on' ? [supabase.url] : [])
   if (registered.kind === 'failed') return failed('register', 'kovo', [], registered.reason)
   // The lab's Clerk Frontend API is the project's sign-in provider: personas sign in there, Kovo never scans it.
   const signIn = clerkSignIn(clerk)
@@ -812,7 +849,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const warnings = [...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile)]
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
-    baseImageRegistries: [], credentialChecks: [], vendors: [...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile)],
+    baseImageRegistries: [], credentialChecks: [],
+    vendors: [...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase)],
     buildHosts: { kind: 'not_built' },
   }
 }

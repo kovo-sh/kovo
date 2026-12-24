@@ -109,13 +109,21 @@ const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isRedirect = v =>
   isText(v) && ((v.startsWith('/') && !v.startsWith('//')) || (URL.canParse(v) && /^https?:$/.test(new URL(v).protocol)))
 
+/** The providers this fake serves to the lab's Supabase Auth, by Supabase's name for each (`supabase.auth.external`). */
+export const SUPABASE_PROVIDERS = Object.freeze(/** @type {const} */ ({ google: 'google', azure: 'microsoft' }))
+/** @param {any} supabase the lab file's `supabase` block, not checked yet @param {SignInKind} kind */
+const signsInThrough = (supabase, kind) => {
+  const external = supabase?.auth?.external
+  return Array.isArray(external) && external.some(name => Object.hasOwn(SUPABASE_PROVIDERS, name) && SUPABASE_PROVIDERS[name] === kind)
+}
+
 /**
  * `signIn` of `.kovo/lab.json`, checked. @param {string} repo @returns {LabSignIn}
  */
 export function readLabSignIn(repo) {
   const read = readManifestObject(repo)
   if (read.kind === 'invalid') return read
-  const { signIn, externalServices } = read.value
+  const { signIn, externalServices, supabase } = read.value
   if (signIn === undefined) return { kind: 'off' }
   const invalid = why => ({ kind: /** @type {const} */ ('invalid'), reason: `.kovo/lab.json signIn${why}. Fix it, then retry.` })
   if (!isObject(signIn)) return invalid(' must be an object')
@@ -124,8 +132,10 @@ export function readLabSignIn(repo) {
   /** @type {SignInProvider[]} */
   const providers = []
   for (const kind of KINDS.filter(k => signIn[k] !== undefined)) {
-    const redirectUris = signIn[kind]?.redirectUris
-    if (!Array.isArray(redirectUris) || redirectUris.length === 0 || !redirectUris.every(isRedirect))
+    // An app that signs in through the lab's Supabase has no callback of its own: boot adds the gateway's.
+    const viaSupabase = signsInThrough(supabase, kind)
+    const { redirectUris = viaSupabase ? [] : null } = signIn[kind] ?? {}
+    if (!Array.isArray(redirectUris) || (redirectUris.length === 0 && !viaSupabase) || !redirectUris.every(isRedirect))
       return invalid(`.${kind}.redirectUris must list the app's callback paths (such as /auth/${kind}/callback) or full URLs`)
     providers.push({ kind, redirectUris })
   }

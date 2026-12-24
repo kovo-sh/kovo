@@ -1,0 +1,130 @@
+# An app that uses Supabase (Kovo install guide reference)
+
+Read this before you write the lab file when the app uses Supabase (`@supabase/supabase-js`, `@supabase/ssr`, a
+`supabase/` folder, or `SUPABASE_URL`-like variables). The core guide is
+https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md (step 4); the lab file rules are in
+https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/lab-file.md.
+
+Kovo runs Supabase's own Postgres, Auth and PostgREST in the lab, behind one gateway, with secrets this lab alone has. You
+only turn it on: never write Supabase services in the lab file, never run `supabase start` for it, and never point the lab
+at the user's hosted Supabase project.
+
+## Turn it on in `.kovo/lab.json`
+
+```json
+{
+  "supabase": {
+    "auth": { "redirectPaths": ["/auth/callback"] },
+    "accounts": [
+      { "email": "ada@app-a.test", "password": "lab-ada", "id": "11111111-1111-4111-8111-111111111111" },
+      { "email": "bob@app-a.test", "password": "lab-bob", "appMetadata": { "role": "admin" } }
+    ]
+  }
+}
+```
+
+`accounts` needs at least one entry. Kovo creates each one with its email confirmed, on every boot, before the seed runs.
+The passwords are made up and committed, like any seeded lab password. Give an account a fixed `id` when `seed.sql` has
+rows that belong to it. `appMetadata` is for an app that keeps roles in `app_metadata`; one that keeps them in its own
+tables gets them from its seed.
+
+## Copy the app's own settings
+
+Read `supabase/config.toml` and copy what it sets. A setting you leave out is the Supabase CLI's default, and the ready
+result lists each setting with `from` (`app` or `cli-default`) in the `supabase` entry of `data.vendors`. Without a
+`config.toml`, leave them all out.
+
+| `config.toml` | `supabase` in `.kovo/lab.json` |
+|---|---|
+| `db.major_version` | `postgres`: 17 (the default) or 15 |
+| `db.seed.sql_paths` | `seed`: the files themselves, relative to the `supabase` folder, no patterns (default `["seed.sql"]` when it exists) |
+| `api.schemas`, `extra_search_path`, `max_rows`, `auto_expose_new_tables` | `api.schemas`, `extraSearchPath`, `maxRows`, `autoExposeNewTables` |
+| `auth.additional_redirect_urls` | `auth.redirectPaths`: only the paths on the app; drop `localhost` |
+| `auth.jwt_expiry`, `enable_signup`, `enable_anonymous_sign_ins`, `enable_manual_linking` | `auth.jwtExpiry`, `enableSignup`, `anonymousSignIns`, `manualLinking` |
+| `auth.enable_refresh_token_rotation`, `refresh_token_reuse_interval` | `auth.refreshTokenRotation`, `refreshTokenReuseInterval` |
+| `auth.minimum_password_length`, `password_requirements` | `auth.minimumPasswordLength`, `passwordRequirements` |
+| `auth.email.enable_signup`, `enable_confirmations`, `double_confirm_changes`, `secure_password_change`, `max_frequency`, `otp_length`, `otp_expiry` | `auth.email.enableSignup`, `confirm`, `doubleConfirmChanges`, `securePasswordChange`, `maxFrequency`, `otpLength`, `otpExpiry` |
+| `auth.email.smtp.admin_email` | `auth.email.adminEmail` (the rest of `smtp` is replaced by Kovo's mail catcher) |
+| `auth.mfa.max_enrolled_factors`, `auth.mfa.totp.enroll_enabled`, `verify_enabled` | `auth.mfa.maxEnrolledFactors`, `totpEnroll`, `totpVerify` |
+| `auth.rate_limit.anonymous_users`, `token_refresh`, `sign_in_sign_ups`, `token_verifications` | `auth.rateLimit.anonymousUsers`, `tokenRefresh`, `signInSignUps`, `tokenVerifications` |
+| `auth.hook.<name>.uri` that starts with `pg-functions://` | `auth.hooks`: `customAccessToken`, `beforeUserCreated`, `passwordVerificationAttempt` or `mfaVerificationAttempt` |
+| `auth.external.google`, `auth.external.azure` | `auth.external`: `["google", "azure"]`, see below |
+
+If the folder is not `supabase` at the repo root (a monorepo), set `dir`, such as `"dir": "packages/db/supabase"`.
+
+List every other setting the app turns on in `unmapped`, by its `config.toml` name (`["auth.sms.twilio"]`). The lab runs
+without it and Kovo reports it as untested: tell the user. **Not in the lab yet:** Storage, Realtime, Edge Functions, HTTP
+Auth hooks and GitHub sign-in through Supabase.
+
+## Point the app at it
+
+Ask for the addresses before the first boot (see "The app's own public URL" in the lab-file page):
+
+```sh
+kovo lab boot --plan --service web --port 3000 --json
+```
+
+`data.supabase.url` is the one Supabase URL, for the browser and the server alike. Put it directly in the lab file; the
+keys come from `.kovo/.env`, where Kovo writes them on the first boot. Use the app's own variable names:
+
+```yaml
+services:
+  web:
+    build:
+      context: ..
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: http://app-a-0123abcd-supabase:8000 # data.supabase.url
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${KOVO_SUPABASE_ANON_KEY}
+    environment:
+      NEXT_PUBLIC_SUPABASE_URL: http://app-a-0123abcd-supabase:8000
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${KOVO_SUPABASE_ANON_KEY}
+      SUPABASE_SERVICE_ROLE_KEY: ${KOVO_SUPABASE_SERVICE_ROLE_KEY}
+    expose: ['3000']
+```
+
+- `KOVO_SUPABASE_PUBLISHABLE_KEY` and `KOVO_SUPABASE_SECRET_KEY` are the new-style `sb_publishable_` and `sb_secret_` keys.
+- `KOVO_SUPABASE_DB_URL` is the Postgres address, for an app that also connects directly, and `KOVO_SUPABASE_JWT_SECRET`
+  is for one that verifies tokens itself.
+- Set every Supabase variable the app reads: a committed `.env` may name the hosted project, which the lab blocks.
+- Pass only the public values as `build.args`. The stack does not run while images build, so a page that queries Supabase
+  at build time must be rendered at run time.
+- Never paste the Supabase CLI's local keys: every lab has its own, and Kovo replaces those.
+- Do not add `depends_on` for Supabase. Kovo makes every service of the lab file wait for it.
+
+## Migrations and seed
+
+Kovo applies `supabase/migrations/<digits>_<name>.sql` in order, once each, then `supabase.seed` once. A later boot applies
+only new migrations. To run a changed seed, or a migration you edited, run `kovo lab down --json` first (it deletes the
+lab's data). An app that creates its tables another way (Drizzle, Prisma) runs its own migration in a one-shot service with
+`DATABASE_URL: ${KOVO_SUPABASE_DB_URL}`, and seeds there too.
+
+When a migration fails, `message` names it and `data.logs` has the SQL error. Do not edit the app's SQL. If it needs a part
+the lab does not run (such as `storage.buckets`), add its version to `supabase.skipMigrations` (`["005"]`). Kovo lists each
+skipped migration as untested: tell the user.
+
+## Sign-in and email
+
+Supabase Auth sends its mail to Kovo's mail catcher: `kovo lab mail --json` lists the links and codes.
+
+For Google or Microsoft sign-in through Supabase, name the provider in both places. Leave `redirectUris` out unless the app
+also signs in with that provider by itself:
+
+```json
+{
+  "signIn": { "google": {}, "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada" }] },
+  "supabase": {
+    "auth": { "external": ["google"], "redirectPaths": ["/auth/callback"] },
+    "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada" }]
+  }
+}
+```
+
+Supabase's name for Microsoft is `azure`; its `signIn` name is `microsoft`. Add the test accounts to Kovo as the
+test-accounts page says: https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md.
+
+## What Kovo checks at every boot
+
+Before the lab counts as ready, Kovo sends the stack forged credentials (tokens signed with the Supabase CLI's public
+secret, made-up and published keys, an unsigned token, the anon key where `service_role` is needed, a wrong password, the
+default database password). Any that is accepted fails the boot. `data.credentialChecks` lists them. The gateway is part of
+the scan, like the app: a table anyone can read with the anon key is a real finding, because that key is in every browser.
