@@ -10,7 +10,7 @@
  *
  * Never source-reviewed (counted): an operation Tier 1 proved, or one an earlier close already corroborated or
  * source-reviewed; a class the source review does not cover; a lead with an unreadable witness; a board lead whose exact
- * operation and class a sealed lead carries, or on an operation whose live effect is argued here. A polluted capsule, a
+ * operation and class a sealed lead carries, or on an operation whose live effect is argued here under the same contract. A polluted capsule, a
  * publicly served object and a sensor-confirmed no-op are refused for every review.
  *
  * Blindness firewall: `SealedEffectCase` is the reviewer's whole view of a lead, and it cannot carry what any earlier
@@ -47,6 +47,7 @@ import {
   type ThinWireSettlement,
 } from './thin-wire-effect.ts'
 import type { SourceEvidenceWireWitness } from './tier3-verdict-mint.ts'
+import { resolveOracleRoute } from '../coding-prove/prove-oracle-routing.ts'
 import { factScopeOf, type ReviewPremise } from './verdict-facts-shared.ts'
 import { reviewedOperationOf } from './wire-facts.ts'
 
@@ -312,6 +313,20 @@ export const coversOperation = (a: ReviewedOperationRef, b: ReviewedOperationRef
   (leadOperationKeyCovers(a.operationKey, b.operationKey) ||
     leadOperationKeyCovers(b.operationKey, a.operationKey))
 
+/**
+ * The contract one review of `vulnClass` argues: every access-control class is the one question of who may run the
+ * operation (`bola` and `intra_tenant_rbac` are one review), any other class is its own route's oracle.
+ */
+function reviewedContractOf(vulnClass: string): string {
+  if (factScopeOf(vulnClass) === 'access_control') return 'access_control'
+  return resolveOracleRoute(vulnClass)?.canonical ?? vulnClass.trim().toLowerCase()
+}
+
+/** An operation whose sealed live effect this pass argues, and the contract that review argues on it. */
+interface LiveEffectRef extends ReviewedOperationRef {
+  readonly contract: string
+}
+
 type SourceDecision = Extract<ReviewIntake, { kind: 'source_review' | 'excluded' }>
 
 const excluded = (sourceLeadRef: string, reason: SourceReviewExclusion): SourceDecision => ({
@@ -401,7 +416,7 @@ function boardSubjectOf(
 function sourceCaseOfPosts(
   source: SourceReviewFactsOfRun,
   posts: PostGroup,
-  liveEffects: readonly ReviewedOperationRef[],
+  liveEffects: readonly LiveEffectRef[],
 ): SourceDecision {
   const [first] = posts
   const subject = boardSubjectOf(source, first)
@@ -409,7 +424,9 @@ function sourceCaseOfPosts(
   const vulnClass = first.oracle ?? UNSPECIFIED_CLASS
   const settled = settledExclusionOf(source, subject, vulnClass)
   if (settled !== null) return excluded(first.id, settled)
-  if (liveEffects.some(o => coversOperation(o, subject)))
+  // Only a sealed review of the same contract argues the post's claim: another class on the operation is its own case.
+  const contract = reviewedContractOf(vulnClass)
+  if (liveEffects.some(o => o.contract === contract && coversOperation(o, subject)))
     return excluded(first.id, 'covered_by_live_effect')
   const routed = first.route !== null
   return {
@@ -454,7 +471,11 @@ export function selectUnifiedReviewCandidates(
 ): readonly ReviewIntake[] {
   const { source } = input
   const decided = input.leads.map(lead => decideLead(input, lead, draw))
-  const liveEffects = decided.flatMap(d => (d.kind === 'review' ? [d.lead] : []))
+  const liveEffects = decided.flatMap((d): LiveEffectRef[] =>
+    d.kind === 'review'
+      ? [{ origin: d.lead.origin, operationKey: d.lead.operationKey, contract: reviewedContractOf(d.lead.vulnClass) }]
+      : [],
+  )
   const leads = decided.map((d): ReviewIntake =>
     d.kind === 'unproved' ? sourceCaseOfLead(source, d) : d,
   )
