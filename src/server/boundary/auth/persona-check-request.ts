@@ -24,10 +24,10 @@ export function namedCheckRequest(input: {
     : { method: 'GET', path: normalizeVerifyPath(input.path) }
 }
 
-/** The broker's method, path, headers and body of a check; a `POST` carries what a page's own `fetch` would. */
+/** The broker's method, path, headers and body of a check on `app`; a `POST` carries what a page's own `fetch` would. */
 export function checkWire(
   request: PersonaCheckRequest,
-  origin: string,
+  app: URL,
   companions: Readonly<Record<string, string>>,
 ) {
   return request.method === 'GET'
@@ -35,7 +35,7 @@ export function checkWire(
     : {
         method: request.method,
         pathAndQuery: request.path,
-        headers: { ...companions, 'content-type': 'application/json', origin },
+        headers: { ...companions, 'content-type': 'application/json', origin: app.origin },
         body: request.body,
       }
 }
@@ -53,7 +53,7 @@ function bodyValues(json: unknown): string[] {
  * page, an `id` in the body) is the resource asked for, never who asked.
  */
 export function accountKeysOf(
-  origin: string,
+  app: URL,
   request: PersonaCheckRequest,
   exchange: BrokerExchangeResult,
   raw: RawCheckBody | null,
@@ -61,12 +61,12 @@ export function accountKeysOf(
   const credential = exchange.principalCredentialFingerprint
   const body = raw === null ? null : readCompleteBrokerBody(raw)
   const record = body?.kind === 'complete' ? readRecord(body.text, exchange.mediaType) : null
-  const { pathname, search, href } = new URL(request.path, origin)
+  const { pathname, search } = new URL(request.path, app)
   const named = namedValues(`${pathname}${search}`)
   if (request.method === 'POST')
     for (const value of bodyValues(JSON.parse(request.body))) named.add(value)
-  const asked =
-    request.method === 'GET' ? `${origin}${request.path}` : `POST ${href}\0${request.body}`
+  const page = `${app.origin}${request.path}`
+  const asked = request.method === 'GET' ? page : `POST ${page}\0${request.body}`
   return [
     ...(credential !== undefined && credential !== 'anon' ? [`credential:${credential}`] : []),
     ...(record !== null && !named.has(record.id)

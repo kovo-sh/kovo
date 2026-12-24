@@ -89,9 +89,15 @@ export const personaVerifyRequestSchema = z.object({
   method: z.literal('POST'),
   path: personaVerifyPathSchema
     .unwrap()
-    .refine(value => value.length > 0 && !/[\t\r\n\\]/.test(value), 'Verify path must start with "/".'),
+    .refine(
+      value => value.length > 0 && !/[\t\r\n\\]/.test(value),
+      'Verify path must start with "/".',
+    ),
   body: z.string().refine(isJson, 'The verify body must be JSON.'),
-  readOnly: z.literal(true, 'A POST sign-in check must be marked read-only: Kovo sends it several times.'),
+  readOnly: z.literal(
+    true,
+    'A POST sign-in check must be marked read-only: Kovo sends it several times.',
+  ),
 })
 export type PersonaVerifyRequest = z.output<typeof personaVerifyRequestSchema>
 

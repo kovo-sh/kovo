@@ -424,7 +424,7 @@ async function checkOnPageGet(
     const request: PersonaCheckRequest = { method: 'GET', path }
     try {
       const signedOut = await broker.executeHttp(
-        { origin, ...checkWire(request, origin, companions(scope)), ...CHECK_REQUEST },
+        { origin, ...checkWire(request, new URL(origin), companions(scope)), ...CHECK_REQUEST },
         grant,
         signal,
       )
@@ -464,7 +464,7 @@ async function checkSession(
 ): Promise<PersonaAuthTestResult> {
   const { storage, broker, project, persona, origin, request, signal, check } = scope
   const { method, path: initialPath } = request
-  const sent = checkWire(request, origin, companions(scope))
+  const sent = checkWire(request, new URL(origin), companions(scope))
   const tenantId = project.tenantId ?? null
   const ks = broker.getKillSwitch()
   ks.assertAllowed(tenantId)
@@ -525,7 +525,7 @@ async function checkSession(
       const hopped = await broker.executeHttp(
         {
           origin,
-          ...checkWire({ method, path: sameOriginNext }, origin, companions(scope)),
+          ...checkWire({ method, path: sameOriginNext }, new URL(origin), companions(scope)),
           persona: persona.handle,
           ...CHECK_REQUEST,
           onRawResponse,
@@ -539,7 +539,12 @@ async function checkSession(
     }
   }
 
-  check.accountKeys = accountKeysOf(origin, { ...request, path: effectivePath }, res, raw.body)
+  check.accountKeys = accountKeysOf(
+    new URL(origin),
+    { ...request, path: effectivePath },
+    res,
+    raw.body,
+  )
 
   const finalExpiry =
     res === firstAuthRes
@@ -626,7 +631,11 @@ async function checkSession(
             anonRes = await broker.executeHttp(
               {
                 origin,
-                ...checkWire({ method, path: anonSameOriginNext }, origin, companions(scope)),
+                ...checkWire(
+                  { method, path: anonSameOriginNext },
+                  new URL(origin),
+                  companions(scope),
+                ),
                 ...CHECK_REQUEST,
               },
               grant,

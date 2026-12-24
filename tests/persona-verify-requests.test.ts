@@ -14,9 +14,7 @@ import type { IncomingHttpHeaders } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { runCli } from '../packages/cli/src/cli.mjs'
-import { coverageFixes, personaCoverage, personaView } from '../packages/cli/src/persona-scan.mjs'
-import * as wire from '../packages/cli/src/wire.mjs'
+import { pathToFileURL } from 'node:url'
 import { personaVerifyRequestSchema, type PersonaVerifyRequest } from '../src/domain.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
@@ -27,6 +25,12 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { repeatedFacts } from './helpers/envelope-repeats.ts'
 import { scriptedSignInBrowser } from './helpers/scripted-sign-in-browser.ts'
 import { withEnv } from './helpers/with-env.ts'
+
+const load = (file: string) =>
+  import(pathToFileURL(join(import.meta.dirname, '..', 'packages', 'cli', 'src', file)).href)
+const { runCli } = await load('cli.mjs')
+const { coverageFixes, personaCoverage, personaView } = await load('persona-scan.mjs')
+const wire = await load('wire.mjs')
 
 const PROJECT = '11111111-1111-4111-8111-111111111111'
 const post = (path: string, body = '{}'): PersonaVerifyRequest => ({
@@ -212,7 +216,7 @@ async function kovo(t: TestContext, people: Row[], argv: string[], answer: objec
       const name = names.get(new URL(req.url!, 'http://x').pathname.split('/').at(-1)!)
       let result: unknown = { personas: people }
       if (name === 'testPersonaAuthAction') {
-        sent.push((wire.decodePayload(JSON.parse(text)) as { data: Record<string, unknown> }).data)
+        sent.push(wire.decodePayload(JSON.parse(text)).data)
         const base = { origin: 'http://app-a-web:3000', path: '/', method: 'GET', status: 200 }
         result = { ...base, signIn: null, ...answer }
       }
@@ -343,7 +347,7 @@ test('accounts Kovo cannot tell apart are named in the command that would', () =
   assert.deepEqual(coverage.accounts.unconfirmed, ['a', 'b'])
   assert.doesNotMatch(coverage.hint, /<handle>/)
   assert.deepEqual(
-    coverageFixes(coverage, PROJECT).map(fix => `${fix.command} --json`),
+    coverageFixes(coverage, PROJECT).map((fix: { command: string }) => `${fix.command} --json`),
     otherRequest(['a', 'b']),
   )
 })
