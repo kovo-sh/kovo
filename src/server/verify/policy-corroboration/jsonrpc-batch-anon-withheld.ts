@@ -10,9 +10,9 @@
  * veto (`jsonRpcBatchVetoScopedOut`: sealed custody readings, canonicalization fixpoints, exchange-level link sources,
  * every leaking probe identity typed-refused and none served) over the facts as the kernel builds them
  * (`buildOracleFactGraph` over the replay hydrator's `toOracleExchange`). A capsule names no host target object, so
- * every argument value of a call the probe was served is a candidate target, and the anonymous serve is scoped out
- * only when the kernel scopes it out for EVERY candidate (more candidates only keep the veto). A probe with no
- * candidate, or any fact the graph cannot read, keeps the exchange-wide reading.
+ * every string argument of a call the probe was served is a candidate target (a numeric one keeps the veto), and the
+ * anonymous serve is scoped out only when the kernel scopes it out for EVERY candidate (more candidates only keep the
+ * veto). A probe with no candidate, or any fact the graph cannot read, keeps the exchange-wide reading.
  */
 import { correlateJsonRpcBatch } from '../../protocol/codecs/jsonrpc-reply-ids.ts'
 import { jsonRpcBatchVetoScopedOut } from '../../kernel/fact-graph/jsonrpc-batch-veto-scope.ts'
@@ -21,13 +21,17 @@ import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import type { KisFact } from '../replay/kernel-input-snapshot.ts'
 
-/** Every scalar leaf of a JSON value (iterative: no recursion depth). */
-function scalarLeavesOf(root: unknown): string[] {
+/**
+ * Every string leaf of a JSON value (iterative: no recursion depth); `null` when a leaf is a parsed number (a lossy
+ * identity reading: no exact candidate, so the veto stays).
+ */
+function stringLeavesOf(root: unknown): string[] | null {
   const out: string[] = []
   const stack: unknown[] = [root]
   while (stack.length > 0) {
     const v = stack.pop()
-    if (typeof v === 'string' || typeof v === 'number') out.push(String(v))
+    if (typeof v === 'string') out.push(v)
+    else if (typeof v === 'number' || typeof v === 'bigint') return null
     else if (Array.isArray(v)) stack.push(...(v as unknown[]))
     else if (v !== null && typeof v === 'object') stack.push(...Object.values(v))
   }
@@ -39,10 +43,10 @@ function probeCandidateTargets(probe: KisFact): string[] | null {
   if (typeof probe.requestBody !== 'string' || probe.responseBody === undefined) return null
   const batch = correlateJsonRpcBatch(probe.requestBody, probe.responseBody)
   if (batch === null) return null
-  const served = batch.calls.filter(c => c.reply.kind === 'served')
-  return [...new Set(served.flatMap(c => scalarLeavesOf(c.call.slice(1))))].filter(
-    t => t.trim() !== '',
+  const leaves = stringLeavesOf(
+    batch.calls.filter(c => c.reply.kind === 'served').map(c => c.call.slice(1)),
   )
+  return leaves === null ? null : [...new Set(leaves)].filter(t => t.trim() !== '')
 }
 
 /**

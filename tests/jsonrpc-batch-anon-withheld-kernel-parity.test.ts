@@ -19,7 +19,11 @@ const REQ = JSON.stringify([
 const RECORD = { id: 'rec-7f3a', title: 'tenant-a settings' }
 const NOTICES = [{ id: 'n-1', text: 'maintenance window' }]
 const served = (id: number, result: unknown) => ({ jsonrpc: '2.0', id, result })
-const refused = (id: number) => ({ jsonrpc: '2.0', id, error: { code: -32001, message: 'Forbidden' } })
+const refused = (id: number) => ({
+  jsonrpc: '2.0',
+  id,
+  error: { code: -32001, message: 'Forbidden' },
+})
 
 const fact = (
   id: string,
@@ -67,7 +71,22 @@ describe('anonymous JSON-RPC batch scope reads the kernel veto (one path)', () =
   })
 
   test('a host mint in an anonymous error keeps the veto', () => {
-    const anon = fact('anon', null, [{ ...refused(1), error: { code: -32001, message: 'mint-9q2z' } }, served(2, NOTICES)], 1)
+    const anon = fact(
+      'anon',
+      null,
+      [{ ...refused(1), error: { code: -32001, message: 'mint-9q2z' } }, served(2, NOTICES)],
+      1,
+    )
     assert.equal(anonBatchWithholdsProbedCalls(anon, PROBE, ['mint-9q2z']), false)
   })
+})
+
+test('a numeric probe argument is no exact candidate target: the veto stays', () => {
+  const req = JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'record.get', params: { id: 7 } }])
+  const at = (id: string, persona: string | null, reply: unknown[], seq: number): KisFact => ({
+    ...fact(id, persona, reply, seq),
+    requestBody: req,
+  })
+  const probe = at('prb', 'member_a', [served(1, { id: 7 })], 0)
+  assert.equal(anonBatchWithholdsProbedCalls(at('anon', null, [refused(1)], 1), probe, []), false)
 })
