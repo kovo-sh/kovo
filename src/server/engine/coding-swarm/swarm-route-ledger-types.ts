@@ -12,6 +12,23 @@ import type {
   WriteFootholdJoin,
 } from './route-write-siblings.ts'
 
+/**
+ * How the run learned of a discovered operation: the repo's declared spec, a spec document served live, a browser frame,
+ * a write form of a received HTML page, or a worker's reading of the source (precedence order, `route-provenance.ts`).
+ */
+export type DiscoveredRouteOrigin =
+  | 'declared_spec'
+  | 'served_spec'
+  | 'wire_index'
+  | 'html_form'
+  | 'source_attested'
+
+/** One route named by its method and path template (a declared-spec row or a source-read route). */
+export interface NamedRoute {
+  readonly method: string
+  readonly pathTemplate: string
+}
+
 /** One first-seen `(persona, status, redirect target)` sighting of a route: who sent it and which worker round showed it. */
 export interface RouteSighting {
   readonly persona: string
@@ -57,7 +74,7 @@ export type RouteStrataGap =
 
 /** Raw operation counts of the run's route ledger (the footer's `route_ledger=<discovered>d/<wire_sent>s`). */
 export interface RouteLedgerTally {
-  /** Distinct operations a declared spec, served spec, browser wire index or received HTML form named. */
+  /** Distinct operations any `DiscoveredRouteOrigin` named. */
   readonly discovered: number
   /** Distinct operations a brokered hop or folded explore round sent. */
   readonly wireSent: number
