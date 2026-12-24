@@ -14,6 +14,7 @@ import type {
   LabExtPlaneCapturePort,
   LabRunExtServicesBinding,
 } from '../src/server/runtime/lab/lab-run-ext-services.ts'
+import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 
@@ -45,7 +46,7 @@ function binding(): { binding: LabRunExtServicesBinding; closes: () => number } 
       endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
       canonical: [],
       planeCaptures,
-      attachSensors: async () => undefined,
+      sensorJournal: testRunSensorJournal(),
       close: async () => {
         closes += 1
       },

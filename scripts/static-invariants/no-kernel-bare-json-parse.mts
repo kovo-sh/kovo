@@ -43,7 +43,6 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/invariants/impact-step-custody.ts': 1,
   'src/server/kernel/invariants/readback-record-binding.ts': 1,
   'src/server/kernel/invariants/state-witness.ts': 6,
-  'src/server/kernel/invariants/victim-setup-idor-response.ts': 1,
   'src/server/kernel/oracles/anti-abuse-parity.ts': 1,
   'src/server/kernel/oracles/protocol-state-helpers.ts': 2,
   'src/server/kernel/oracles/protocol-state-reauth.ts': 1,
@@ -60,7 +59,7 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/support/signed-url-exchange.ts': 1,
   'src/server/kernel/support/tenant-nouns.ts': 1,
   'src/server/kernel/support/text-export-evidence.ts': 1,
-  'src/server/kernel/support/v8-family-evidence.ts': 3,
+  'src/server/kernel/support/v8-family-evidence.ts': 2,
 }
 
 /** Shrink-only body-field re-parse debt (file -> exact `JSON.parse(<x>.body)` count), each a follow-up stream. */

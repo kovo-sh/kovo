@@ -457,6 +457,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
 
     it('every workspace shell reads $KOVO_SHARED/kovo-sdk/kovo.d.ts (read-only plane, host-written)', async () => {
       const sandbox = createSeamSandbox({
+        leaseMode: 'sticky_workspace',
         // Loopback "container": a real bash with the shared plane where the worker backend mounts it (`KOVO_SHARED`).
         pool: {
           acquire: async (_signal, mounts) => ({

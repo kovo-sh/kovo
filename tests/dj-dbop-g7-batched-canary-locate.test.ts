@@ -35,6 +35,7 @@ import {
   locatedTargetsOf,
 } from '../src/server/verify/coding-prove/prove-db-bracket-scope.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'dj-dbop-g7-'))
@@ -251,7 +252,12 @@ describe('G7: locatedTargetsOf gated when_disclosed_by a replayed probe', () => 
       evidence: { kind: 'recorded', factLog: new HostFactLog({}), recordedIds: new Set() },
       onCounter: (name: string) => void counters.push(name),
     } as unknown as ProveHostCore
-    const state = { exchanges: [], canaries: [], notes: [] } as unknown as RoundState
+    const state = {
+      exchanges: [],
+      canaries: [],
+      notes: [],
+      fork: newSharedRoundForkLedger(),
+    } as unknown as RoundState
     return { core, state, located, counters }
   }
 

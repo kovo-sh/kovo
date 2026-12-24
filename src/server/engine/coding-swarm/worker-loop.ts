@@ -240,7 +240,8 @@ class MinimalCodingWorker {
       this.scratch.stageKovoRun(await this.kovoRun(argv, stdin, origin), n => this.counter(n)),
     kovoBoard: (argv, stdin) => this.refuseAfterStop('kovo-board') ?? this.kovoBoard(argv, stdin),
     kovoGraph: (argv, stdin) =>
-      this.refuseAfterStop('kovo-graph') ?? runKovoGraphBuiltin(this.scratch.shared, argv, stdin),
+      this.refuseAfterStop('kovo-graph') ??
+      runKovoGraphBuiltin(this.scratch.shared, argv, stdin, this.swarmCounter),
     shell: async (...call) => this.refuseAfterStop('bash') ?? this.shell(...call),
     counter: name => this.counter(name),
   }

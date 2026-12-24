@@ -56,6 +56,8 @@ import {
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { boundForkUniverse } from './helpers/fork-db-ports.ts'
+import { activeDialOf } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 type Twin = 'vulnerable' | 'clean'
 
@@ -246,7 +248,7 @@ describe("P5C kovo.prove({ twins: 'race' }) through a real seam + broker (kernel
       const rt = await createSeamScanRuntime({
         target: live.origin,
         personas: MEMBER,
-        forkUniverse: { kind: 'bound', port: forks.port },
+        forkUniverse: boundForkUniverse(forks.port),
       })
       t.after(() => rt.dispose())
       const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script: RACE_TWINS })
@@ -303,7 +305,7 @@ describe("P5C kovo.prove({ twins: 'race' }) through a real seam + broker (kernel
       const rt = await createSeamScanRuntime({
         target: live.origin,
         personas: MEMBER,
-        forkUniverse: { kind: 'bound', port: flaky },
+        forkUniverse: boundForkUniverse(flaky),
       })
       t.after(() => rt.dispose())
       const prove = () =>
@@ -427,7 +429,7 @@ function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bou
   const ports = proveHostTestPorts(recording.evidence)
   const universePort: ProveForkUniversePort =
     forkUniverse === 'bound'
-      ? { kind: 'bound', port }
+      ? boundForkUniverse(port)
       : { kind: 'unavailable', reason: 'test_no_lab_fork' }
   const core = buildProveHostCore({
     ...ports,
@@ -603,7 +605,7 @@ describe('P5C fail-closed fork scope', () => {
     assert.equal(inner, 'done')
     assert.equal(h.forks.checkouts.length, 1)
     assert.deepEqual(h.forks.disposed, [], 'held for the settlement')
-    assert.equal(h.state.fork.active.kind, 'canonical')
+    assert.equal(activeDialOf(h.state.fork).kind, 'canonical')
     assert.throws(() => assertCanonicalUniverse(h.state, 'kovo.ws'), /fork_scope_unsupported/)
     await assert.rejects(hop(h, '/issue', 'anonymous'), /fork_scope_unsupported/)
     await assert.rejects(

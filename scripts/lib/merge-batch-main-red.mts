@@ -7,8 +7,8 @@
  *   - rerunTestsOnBase(): re-runs exactly those files present on the base SHA (`git cat-file -e`; none present =
  *     conclusive clean, nothing run) through the base's own scoped runner (`bash scripts/run-fast-tests.sh --files
  *     a,b`, per-file wall cap SCOPED_FILE_TIMEOUT_SEC): in a detached worktree here, or, when the pool registry
- *     disables `local`, on one pool node (post-job-remote-offload `runOnPoolNodeAtRef`, `--base-ref <base>`); an
- *     unplaced / unreachable pool is inconclusive `remote`, never a local run.
+ *     disables `local`, on one merge-gate-class pool node (merge-batch-base-rerun-place, `--base-ref <base>`); a pool
+ *     with no online node (or no gate slot within the budget) is inconclusive `remote`, never a local run.
  *     Only a `TEST_FAIL` verdict counts as reproduced (with the case names it lists). An errored / timed-out /
  *     killed re-run, a per-file TEST_TIMEOUT / OPEN_HANDLE_HANG / INCONCLUSIVE, or a non-zero exit that names no
  *     per-file verdict for some file, is `inconclusive`
@@ -42,6 +42,11 @@ import {
   spawnGit,
 } from './merge-batch-base-rerun-io.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import {
+  type BaseRerunGate,
+  gatePlacement,
+  loadBaseRerunGate,
+} from './merge-batch-base-rerun-place.mts'
 import { stampRedLock } from './main-red-lock-ownership.mts'
 import { type InfraVerdict, assertNever, conclusive, inconclusive } from './merge-infra-verdict.mts'
 import { gateFailFile, redLockFields } from './merge-train-red-lock.mts'
@@ -212,41 +217,38 @@ export interface BaseRerunPoolIo {
   /** Every base-side `git` call (the commit check, the per-file base probe, the worktree add/remove). */
   readonly git: GitRun
   readonly scheduler: () => Promise<SchedulerSpawn>
+  /** The re-run's merge-gate-class placement (merge-batch-base-rerun-place: the sharded gate's one-node rule). */
+  readonly gate: () => Promise<BaseRerunGate>
   readonly say: (line: string) => void
 }
 const LOCAL_DISABLED = 'local node disabled in the pool registry'
 
 /**
- * The scoped re-run of `present` on one pool node at `baseSha` through post-job-remote-offload `runOnPoolNodeAtRef`
- * (job kind `worker-gate`), with merge-batch-remote-rerun's wall-capped, sentinel-terminated command and parser.
- * Unplaced (pool saturated / unreachable), a faulted remote-exec or no completion sentinel is inconclusive; never a
- * local run.
+ * The scoped re-run of `present` on one pool node at `baseSha`, placed merge-gate-class (merge-batch-base-rerun-place:
+ * worker saturation waits for a gate slot, never refuses) and run through post-job-remote-offload
+ * `runOnPlacedPoolNodeAtRef`, with merge-batch-remote-rerun's wall-capped, sentinel-terminated command and parser.
+ * Unplaced (no online node, or no slot within the budget), a faulted remote-exec or no completion sentinel is
+ * inconclusive; never a local run.
  */
 async function rerunOnPoolNode(
   req: { readonly repo: string; readonly baseSha: string; readonly ranOn: (host: string) => void },
   present: readonly string[],
   io: BaseRerunPoolIo,
 ): Promise<BaseRerun> {
-  const { runOnPoolNodeAtRef } = await import('./post-job-remote-offload.mts')
+  const { runOnPlacedPoolNodeAtRef } = await import('./post-job-remote-offload.mts')
   const { parseRemoteRerun, remoteRerunBudgetMs, remoteRerunCmd } =
     await import('./merge-batch-remote-rerun.mts')
   const { LANDING_GIT_TIMEOUT_MS } = await import('./merge-batch-publish.mts')
-  const scheduler = await io.scheduler()
   let out: PoolOutcome
   try {
-    out = runOnPoolNodeAtRef({
-      label: 'base-rerun',
-      cwd: req.repo,
-      baseRef: req.baseSha,
-      argv: ['bash', '-c', remoteRerunCmd(present)],
-      writes: [],
-      jobKind: 'worker-gate',
-      // The runner's wall cap + one landing-git bound of ship time: the remote-exec spawn and its held lease.
-      timeoutMs: remoteRerunBudgetMs(present, LANDING_GIT_TIMEOUT_MS),
-      env: ensureKovoTmpEnv(),
-      scheduler,
-      say: io.say,
-    })
+    // The runner's wall cap + one landing-git bound of ship time: the remote-exec spawn, its held lease, slot wait.
+    const timeoutMs = remoteRerunBudgetMs(present, LANDING_GIT_TIMEOUT_MS)
+    const [scheduler, gate] = [await io.scheduler(), await io.gate()]
+    const place = gatePlacement(gate, { label: 'base-rerun', budgetMs: timeoutMs, say: io.say })
+    const run = { label: 'base-rerun', cwd: req.repo, baseRef: req.baseSha, jobKind: 'merge-gate' }
+    const argv = ['bash', '-c', remoteRerunCmd(present)]
+    const via = { scheduler, env: ensureKovoTmpEnv(), say: io.say }
+    out = await runOnPlacedPoolNodeAtRef({ ...run, ...via, argv, writes: [], timeoutMs }, place)
   } catch (err) {
     return inconclusive(
       'remote',
@@ -318,6 +320,7 @@ export function makeRerunTestsOnBase(io: BaseRerunPoolIo): RerunOnBase {
 export const rerunTestsOnBase: RerunOnBase = makeRerunTestsOnBase({
   git: spawnGit,
   scheduler: async () => (await import('./post-job-remote-offload.mts')).spawnPoolScheduler,
+  gate: loadBaseRerunGate,
   say: line => process.stderr.write(`${line}\n`),
 })
 

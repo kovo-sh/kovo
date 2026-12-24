@@ -149,7 +149,6 @@ const LEGACY_STEP_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
   'src/server/kernel/invariants/oracle-invariants-6.ts',
   'src/server/kernel/invariants/oracle-invariants-7.ts',
   'src/server/kernel/invariants/readback-record-binding.ts',
-  'src/server/kernel/invariants/victim-setup-idor-response.ts',
   'src/server/kernel/invariants/victim-setup-idor.ts',
   'src/server/kernel/oracles/family-4.ts',
   'src/server/kernel/receipts/composite-receipt-1.ts',

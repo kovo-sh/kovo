@@ -23,8 +23,8 @@
  *                           every committed assistant turn also reaches `seam.onTurn` (live `turnsUsed`).
  *   - `sandbox`          -> `seam.swarmRuntime.workerShellPool` leases (`<assignmentId>-shell-<slot>` sessions),
  *                           `execBash` forwarded to the worker session's `shellExec` (`docker-proxy EXEC=0` safe);
- *                           `openWorkspace` gives each swarm worker ONE dedicated container with its private scratch
- *                           mounted read/write at `/kovo-scratch` (`seam-workspace.ts`).
+ *                           `openWorkspace` runs each swarm worker over those leases and, once it needs private state, in ONE
+ *                           dedicated container with its scratch at `/kovo-scratch` (`seam-workspace.ts`).
  *   - `repo`             -> jailed `readSlice` / `listFiles` (`seam-repo-port.ts`).
  *   - `surface`          -> `seam-surface.ts`: live wire templates + role denials, and (white-box) the `$0` repo topology
  *                           digest seeded into the read-only run-shared `/kovo-shared` plane (the app projector's
@@ -132,7 +132,7 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime {
         listFiles(prefix?: string): Promise<readonly string[]>
       })
     | null
-  /** One dedicated workspace container per swarm worker (absent iff the `RunWorkspacePort` is `unavailable`). */
+  /** One workspace per swarm worker (absent iff the `RunWorkspacePort` is `unavailable`). */
   readonly openWorkspace?: MinimalSwarmRuntime['openWorkspace']
   /** The run's persistent scratch root (workspaces + host-only worker scratch land under it). */
   readonly runScratchDir: string | null

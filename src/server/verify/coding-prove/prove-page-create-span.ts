@@ -15,7 +15,7 @@ import {
   bracketDbCreatePreWindow,
   sealDbCreateBracketOnArrival,
 } from './prove-db-create-bracket.ts'
-import { boundSnapshotPort, snapshotPortOn } from './prove-db-bracket-scope.ts'
+import { boundSnapshotPort, snapshotPortOn } from './prove-db-universe-port.ts'
 import type { HopDial } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { PreProbeHop } from './prove-pre-probe-arms.ts'
@@ -37,7 +37,7 @@ export async function openPageCreateSpan(
   dial: HopDial,
 ): Promise<void> {
   // An unbound round holds no DB ledger reads; a landed span reads a page hop nothing (module doc).
-  if (snapshotPortOn(core, dial) === null) return
+  if (snapshotPortOn(core, state, dial) === null) return
   if (state.dbRowSnapshots.createBracket?.kind === 'created') return
   await bracketDbCreatePreWindow(core, state, hop, signal, plant, dial)
 }
@@ -48,7 +48,7 @@ export function queuePageCreateLanding(
   state: RoundState,
   recorded: RecordedProveExchange,
 ): void {
-  if (boundSnapshotPort(core) === null) return
+  if (boundSnapshotPort(core, state) === null) return
   if (state.dbRowSnapshots.createBracket?.kind !== 'awaiting_create') return
   const signal = effectiveRoundSignal(state.signal)
   const hop = { role: undefined, leg: { kind: 'none' } } as const

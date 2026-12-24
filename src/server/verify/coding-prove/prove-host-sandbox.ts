@@ -142,12 +142,8 @@ import { openPlaywrightRoundRecorder } from './prove-playwright-round-recorder.t
 import { assertNoStringifiedPathSegment } from './prove-url-literal-segments.ts'
 import { appendChainHop, bindChainValueFromHop, declareRoundChain } from './prove-chain-ledger.ts'
 import { chainPlaneBindPortsOf } from './prove-chain-plane-capture.ts'
-import {
-  assertCanonicalUniverse,
-  exploreForkStateOf,
-  newRoundForkLedger,
-  runInFork,
-} from './prove-fork-universe.ts'
+import { assertCanonicalUniverse, exploreForkStateOf, runInFork } from './prove-fork-universe.ts'
+import { newRoundForkLedger } from './prove-fork-round-ledger.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
 import { openRoundAuthJars } from './prove-auth-jar-transition.ts'
 

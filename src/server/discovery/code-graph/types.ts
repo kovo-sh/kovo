@@ -3,6 +3,8 @@
  * the worker-thread parser, the call-resolution tiers, and the build / query result envelopes.
  */
 
+import type { ChildProcess } from 'node:child_process'
+import type { TeardownHost } from '../../core/fx/run-scope.ts'
 import type { RepoWalkSkipReason } from '../repo-walk.ts'
 
 /** Grammar file shipped by `@vscode/tree-sitter-wasm` (`tree-sitter-<grammar>.wasm`). */
@@ -172,6 +174,14 @@ export type WalkDepth =
   | { readonly kind: 'all' }
   | { readonly kind: 'command_default' }
 
+/** Starts the `sql` child under `host`'s teardown: the runtime's `spawnDisposable` (discovery owns no processes). */
+export type SpawnSqlChild = (
+  host: TeardownHost,
+  cmd: string,
+  args: readonly string[],
+  opts: { readonly stdio: 'pipe' },
+) => { readonly child: ChildProcess }
+
 export interface QueryOptions {
   readonly json: boolean
   readonly tier: TierFilter
@@ -180,6 +190,7 @@ export interface QueryOptions {
   readonly without: string | null
   /** Text piped on stdin (`symbols -`), read by the CLI before dispatch. */
   readonly stdin: string
+  readonly spawnChild: SpawnSqlChild
 }
 
 export interface QueryOutput {

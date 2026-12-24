@@ -22,6 +22,8 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
+import { roundUniverseUseOf } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
 
 const PERSONAS = attestedPersonas([
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
@@ -74,6 +76,7 @@ async function harness(t: TestContext, gate: Gate) {
           fork: {
             ...{ forkId, origin: fork.origin, dispose: async () => {} },
             fsSentinel: { kind: 'not_mounted' },
+            dbSnapshots: NO_FORK_DB,
           },
         }
       },
@@ -120,7 +123,7 @@ describe('a live dial closes the fork scope before its response lands', () => {
       FORK_REFUSED,
     )
     assert.equal(h.forks.length, 0)
-    assert.equal(h.state.fork.used, 'live')
+    assert.equal(roundUniverseUseOf(h.state.fork), 'live')
     slow.release()
     assert.equal((await hop).status, 200)
     assert.deepEqual(h.live.log, ['GET /slow'])
@@ -143,7 +146,7 @@ describe('a live dial closes the fork scope before its response lands', () => {
   it('clean twin: a round with no live hop enters its fork and never dials the live target', async t => {
     const h = await harness(t, async () => {})
     await enterFork(h, () => dispatchExchange(h.core, h.state, 'alice', { url: '/x' }))
-    assert.equal(h.state.fork.used, 'fork')
+    assert.equal(roundUniverseUseOf(h.state.fork), 'fork')
     assert.deepEqual(h.forks[0]?.log, ['GET /x'])
     assert.deepEqual(h.live.log, [])
   })

@@ -24,9 +24,9 @@ import {
   exploreForkStateOf,
   exploreRoundCustodyOf,
   hopCustodyOf,
-  newRoundForkLedger,
   roundHopDialOf,
 } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
+import { newRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { refusedAtS0 } from './helpers/forkable-at-s0.ts'
 

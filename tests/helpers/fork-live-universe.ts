@@ -30,6 +30,7 @@ import {
   type MetaRound,
   type MetaScenario,
 } from './wire-codec-fuzz-cases.ts'
+import { boundForkUniverse } from './fork-db-ports.ts'
 
 /** Field values every encoding must carry verbatim: form / JSON / RFC 2046 delimiters and multi-byte text. */
 const NOTE_VALUES = ['a&b=c', '100%25 +1', '"q"\\n', '--boundary--', 'é–漢🔒', '{"k":[1]}', '']
@@ -129,7 +130,7 @@ export async function universeProve(
   const { host, factLog } = loopbackProveHost(t, origin, MATRIX_PERSONAS, {
     browserPort: browserBinding(origin),
     sendWebsocket: 'loopback_broker',
-    forkUniverse: { kind: 'bound', port },
+    forkUniverse: boundForkUniverse(port),
   })
   const script =
     protocol.prelude + (universe === 'live' ? body : `await kovo.fork(async () => {${body}})`)

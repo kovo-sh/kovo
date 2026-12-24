@@ -599,6 +599,7 @@ export function bindSeamWorkspace(
       const { signal } = st.seam
       const sandbox = createSeamSandbox({
         pool: port.pool,
+        leaseMode: st.seam.v9RepoDir ? 'lazy_shared_pool' : 'sticky_workspace',
         runScratchDir: port.runScratchDir,
         ...(signal ? { runSignal: signal } : {}),
         bump: st.bump,

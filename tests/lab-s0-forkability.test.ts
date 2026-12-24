@@ -61,6 +61,7 @@ import {
   S0Ledger,
   unsettled,
 } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { boundForkUniverse } from './helpers/fork-db-ports.ts'
 
 // One opt-in for the whole file: its tests run concurrently.
 const optIn = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -622,7 +623,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     const events: { readonly kind: string; readonly detail: unknown }[] = []
     await startRunForkPrewarm({
       runId: RUN,
-      forkUniverse: { kind: 'bound', port: h.port },
+      forkUniverse: boundForkUniverse(h.port),
       sourceKind: 'llm',
       runSignal: t.signal,
       now: () => 0,
@@ -674,6 +675,7 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     const shim = dockerShim(t, stack(['web']))
     let asked = 0
     const router = new LabForkRouter({
+      watchForkSensors: async () => async () => undefined,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
       exec: { run: shim.run },
@@ -706,6 +708,7 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
   ) {
     const shim = dockerShim(t, topology)
     const router = new LabAttachForkRouter({
+      watchForkSensors: async () => async () => undefined,
       s0: new S0Ledger(),
       exec: { run: shim.run },
       discover: async () => {
@@ -941,6 +944,7 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     const [{ name, id }] = topology.containers as [ShimContainer]
     let discoveries = 0
     const router = new LabForkRouter({
+      watchForkSensors: async () => async () => undefined,
       s0: new S0Ledger(),
       docker: dockerOf(t, shim),
       exec: { run: shim.run },

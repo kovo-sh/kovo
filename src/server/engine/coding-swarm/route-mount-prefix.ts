@@ -195,6 +195,28 @@ export function discoveredWriteShapeMatcher(
 }
 
 /**
+ * Whether the declared or served spec itself declares a path (any method): spelled the same (`specShapes`), or a
+ * declared-spec one the path covers once its mount prefix is stripped.
+ */
+export function declaredPathMatcher(
+  specShapes: ReadonlySet<string>,
+  mapShapes: ReadonlySet<string>,
+): (pathTemplate: string) => boolean {
+  const specPaths = new Set(opPathsOf(specShapes))
+  const mapPaths = new Set(opPathsOf(mapShapes))
+  const mapPrefixes = mapSpelledPrefixesOf(mapShapes, false)
+  return pathTemplate => {
+    const key = routeShapeKeyOf(`GET ${pathTemplate}`)
+    return (
+      opPathsOf([key]).some(path => specPaths.has(path)) ||
+      mountSplitsOf(key, mapPrefixes).some(({ suffix }) =>
+        opPathsOf([suffix]).some(path => mapPaths.has(path)),
+      )
+    )
+  }
+}
+
+/**
  * Discovered routes (declared-spec, browser wire-index, served-spec spellings) the run's probes have not retired
  * (`coveredShapes`, `operationShapeKeyOf` keys plus their bare transports; `wireShapes` is every shape sent or proved, the live mount evidence, retired or not), one
  * row per `METHOD /shape[operation]` in first-seen order. Shape-keyed (`normalizeRouteShape`): a declared `/x/{xId}` and a wire

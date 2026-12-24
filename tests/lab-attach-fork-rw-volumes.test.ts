@@ -138,6 +138,7 @@ function harness(t: TestContext, engine: ReturnType<typeof fakeEngine>, healthTi
     ownerPid: process.pid,
   })
   const router = new LabAttachForkRouter({
+    watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     exec: { run: (argv, signal) => engine.docker([...argv], signal) },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),

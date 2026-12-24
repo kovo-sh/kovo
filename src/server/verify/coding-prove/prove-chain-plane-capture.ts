@@ -49,7 +49,12 @@ import type {
 import { chainAblationActorOf } from './prove-chain-ablation.ts'
 import { evidenceFactLog, type ProvePlaneCapturePort } from './prove-host-ports.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
-import { roundHostOrder, type HostOrderFields } from './prove-host-order.ts'
+import {
+  roundHostNsSpan,
+  roundHostOrder,
+  type HostOrderFields,
+  type RoundHostNsSpan,
+} from './prove-host-order.ts'
 import { declaredPersonaPrivilege } from './prove-persona-privilege.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundChainState, RoundState } from './prove-round-state.ts'
@@ -116,6 +121,8 @@ export interface ChainPlaneBindPorts {
   readonly orderStampOf: (exchangeId: string) => HostExchangeOrderStamp | undefined
   /** The round's own send / done host order of a recorded exchange (`null` stamps: not dispatched by this round). */
   readonly roundOrderOf: (exchangeId: string) => HostOrderFields
+  /** The round's own process-clock send / done instants of a recorded exchange (`null`: not stamped by this round). */
+  readonly roundNsOf: (exchangeId: string) => RoundHostNsSpan | null
   /** Whether `persona` is a declared anonymous / low persona (never privileged or undeclared). */
   readonly nonPrivileged: (persona: string) => boolean
 }
@@ -125,6 +132,7 @@ export function chainPlaneBindPortsOf(core: ProveHostCore, state: RoundState): C
     captures: core.planeCaptures,
     orderStampOf: id => evidenceFactLog(core.evidence)?.getExchangeOrderStamp(id),
     roundOrderOf: id => roundHostOrder(state, id),
+    roundNsOf: id => roundHostNsSpan(state, id),
     nonPrivileged: persona => {
       const privilege = declaredPersonaPrivilege(personaInfoOf(core, persona))
       return privilege === 'anon' || privilege === 'low'
@@ -317,6 +325,16 @@ function sendFloorOf(
   return floor
 }
 
+/** The producer's round send instant on the process clock of `epoch` (`null`: unstamped, or another epoch). */
+function producerSendNsOf(
+  exchangeId: string,
+  epoch: string,
+  ports: Pick<ChainPlaneBindPorts, 'roundNsOf'>,
+): bigint | null {
+  const span = ports.roundNsOf(exchangeId)
+  return span === null || span.orderEpochId !== epoch ? null : BigInt(span.sentNs)
+}
+
 /**
  * Why a delivery at process instant `at` (epoch `epoch`) to `address` is NOT attributable to `producer` (`null`: it
  * is): see the module doc. Reads the round's exchanges as recorded so far (bind) or in full (settlement).
@@ -337,7 +355,11 @@ export function planeAttributionRefusalOf(
   const floor = sendFloorOf(state, producer.exchangeId, epoch, ports)
   if (floor === 'unordered' || processNsOf(ports.orderStampOf(producer.exchangeId), epoch) === null)
     return `${producer.exchangeId} carries no process host-order send floor`
-  if (floor !== null && !processBefore(floor, at))
+  // The producer's own send instant on the same clock only RAISES its floor (a record before the send has another
+  // cause); the in-flight checks below keep the lower floor, so this never admits a delivery the floor refuses.
+  const sent = producerSendNsOf(producer.exchangeId, epoch, ports)
+  const producerFloor = sent !== null && (floor === null || sent > floor) ? sent : floor
+  if (producerFloor !== null && !processBefore(producerFloor, at))
     return `the delivery landed before ${producer.exchangeId} was sent`
   const admitted = chainActorAdmission(state, state.chain, ports)
   for (const ex of state.exchanges) {

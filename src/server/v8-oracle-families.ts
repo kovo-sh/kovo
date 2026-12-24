@@ -49,9 +49,9 @@ export {
   hostKnownTenants,
   deniedControlBindsAction,
   hasDeniedControlFor,
-  readbackStateFingerprint,
   compareChronoAsc,
 } from './kernel/oracles/family-3.ts'
+export { readbackStateFingerprint } from './kernel/support/json-leaves.ts'
 export type { OwnScopeGuardParams } from './kernel/oracles/family-3.ts'
 export {
   checkPrincipalScope,

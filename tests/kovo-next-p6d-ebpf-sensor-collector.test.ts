@@ -19,6 +19,7 @@ import {
 } from '../src/server/runtime/lab/lab-ebpf-sensor-collector.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
+import { openRunSensorJournal } from '../src/server/runtime/lab/lab-runner-sensors.ts'
 import {
   LAB_PHYSICAL_SENSOR_KINDS,
   LabPhysicalSensorJournal,
@@ -334,21 +335,34 @@ test('no daemon socket is bpf_daemon_absent; an unmappable container is cgroup_u
   )
 })
 
-test('LabExternalServicesHost attaches the collector to its shared journal and closes it on close()', async t => {
+test("a run's sensors attach the collector to the ext host's shared journal and close it on close()", async t => {
   const dir = scratch(t)
   const daemon = await mockDaemon(t)
   const host = await LabExternalServicesHost.create(
     { issuer: 'http://mock-idp:8080', tokenLifetimeSec: 300, captureBudgetBytes: BUDGET },
     { statePath: join(dir, 'state.json'), socketDir: dir, loopback: 'disabled', nowMs: () => 1 },
   )
-  assert.deepEqual(host.ebpfSensorStatus(), { kind: 'detached' })
-  await host.attachEbpfSensors({
-    containers: ['app-a'],
-    docker,
-    socketPath: daemon.socketPath,
-    fsSentinelRoots: [],
-    signal: AbortSignal.timeout(60_000),
-  })
+  let dbTapsAttached = 0
+  const sensors = await openRunSensorJournal(
+    {
+      journal: host.sensors,
+      frameBudgetBytes: host.captureBudgetBytes,
+      socketPath: daemon.socketPath,
+      signal: AbortSignal.timeout(60_000),
+    },
+    {
+      containers: ['app-a'],
+      docker,
+      fsSentinelRoots: [],
+      attachDbWireJournal: journal => {
+        assert.equal(journal, host.sensors, 'DB taps record on the same journal')
+        dbTapsAttached += 1
+        return () => void (dbTapsAttached -= 1)
+      },
+    },
+  )
+  assert.equal(dbTapsAttached, 1)
+  assert.equal(sensors.status().kind, 'streaming')
   const secret = 'h'.repeat(40)
   const digest = host.sensors.watchSecret(secret)
   const { socket, watchAdd: subscribe } = await daemon.client
@@ -364,19 +378,11 @@ test('LabExternalServicesHost attaches the collector to its shared journal and c
   )
   await until(() => host.sensors.records('host_exec_observer').length === 1)
   assert.equal(host.sensors.records('host_exec_observer')[0]?.canaryDigest, digest)
-  await assert.rejects(
-    host.attachEbpfSensors({
-      containers: [],
-      docker,
-      socketPath: daemon.socketPath,
-      fsSentinelRoots: [],
-      signal: AbortSignal.abort(),
-    }),
-    /already attached/,
-  )
+  const report = await sensors.close()
+  assert.equal(report.ebpf.kind, 'closed')
+  assert.equal(dbTapsAttached, 0, 'close detaches the DB taps')
+  assert.equal(await sensors.close(), report, 'close is idempotent')
   await host.close()
-  const closed = host.ebpfSensorStatus()
-  assert.equal(closed.kind, 'closed')
   assert.deepEqual(
     LAB_PHYSICAL_SENSOR_KINDS.filter(kind => host.sensors.status(kind) !== 'complete'),
     [],

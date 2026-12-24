@@ -270,7 +270,7 @@ describe('wired workspace over the production seam bridge', () => {
 
     // (4) Every workspace of the run mounts the SAME run-shared plane, never nested in any private scratch.
     const ws2 = await rt.openWorkspace!('w2', controller.signal)
-    await ws2.sandbox.execBash({ command: 'true' })
+    await ws2.sandbox.execBash({ command: 'ls /kovo-scratch' })
     assert.deepEqual(ws2.shared, ws.shared)
     assert.deepEqual(mounts[1], { scratchDir: ws2.scratchDir, sharedDir: ws.shared.hostDir })
     const nested = (dir: string, root: string) => {
@@ -302,7 +302,7 @@ describe('wired workspace over the production seam bridge', () => {
     const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-c41' })
     const ws = await bridge.runtime.openWorkspace!('w3', new AbortController().signal)
     await assert.rejects(
-      ws.sandbox.execBash({ command: 'true' }),
+      ws.sandbox.execBash({ command: 'ls /kovo-scratch' }),
       /simulated container start failure/,
     )
     const ok = await ws.sandbox.execBash({

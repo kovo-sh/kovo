@@ -44,7 +44,6 @@ import { causalMissRejection } from './prove-causal-veto.ts'
 import { peerControlArm } from './prove-control-first-arms.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
-  boundSnapshotPort,
   buildLiveDbBracketScope,
   dbBracketRequestOf,
   exchangesBetween,
@@ -59,14 +58,13 @@ import {
   openDbBracketCursor,
   signRoundDbRead,
   sealedRoundLedgerOf,
-  snapshotPortOfRound,
-  snapshotPortOn,
   swapTargetSlot,
   type DbBracketQuiesceCursor,
   type DbPeerReplay,
   type LocatedTarget,
   type SignedBracketRead,
 } from './prove-db-bracket-scope.ts'
+import { boundSnapshotPort, snapshotPortOfRound, snapshotPortOn } from './prove-db-universe-port.ts'
 import { isWireAttestedGraphqlRead } from './graphql-read-wire-attestation.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import { ROUND_DIAL, type HopDial } from './prove-fork-universe.ts'
@@ -224,7 +222,7 @@ async function captureRead(
   phase: ReadPhase,
   signal: AbortSignal,
 ): Promise<HostDbRowSnapshotFact | null> {
-  const port = boundSnapshotPort(core)
+  const port = boundSnapshotPort(core, state)
   if (port === null || b.reads.has(phase) || (phase === 'sPost' && !b.reads.has('sPre')))
     return null
   const signed = await signRoundDbRead(core, state, { kind: 'phase', phase }, 'round_tick', () =>
@@ -302,7 +300,7 @@ export async function bracketDbRowReadPreWindow(
     state.dbRowSnapshots.read === null &&
     intent.kind === 'tenancy' &&
     intent.mode === 'read' &&
-    snapshotPortOn(core, legs.dial) !== null
+    snapshotPortOn(core, state, legs.dial) !== null
   const found: PreWindowLocated = eligible
     ? await preWindowLocated(core, state, hop, signal)
     : { kind: 'fresh', located: [] }

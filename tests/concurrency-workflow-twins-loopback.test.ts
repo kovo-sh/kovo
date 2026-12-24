@@ -25,6 +25,7 @@ import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
+import { boundForkUniverse } from './helpers/fork-db-ports.ts'
 
 type Handler = (
   req: IncomingMessage,
@@ -115,7 +116,7 @@ async function proveOn(
   const rt = await createSeamScanRuntime({
     target: live.origin,
     personas,
-    forkUniverse: { kind: 'bound', port: forks.port },
+    forkUniverse: boundForkUniverse(forks.port),
   })
   t.after(() => rt.dispose())
   const out = await rt.kernel.runProofScript({ oracle: 'universal', script })

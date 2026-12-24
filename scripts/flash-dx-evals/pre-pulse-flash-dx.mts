@@ -42,6 +42,7 @@ import {
   parseCodeGraphArgv,
   runCodeGraphQuery,
 } from '../../src/server/discovery/code-graph/index.ts'
+import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import {
   REPO_FILES_DOC,
   REPO_TREE_DOC,
@@ -296,6 +297,7 @@ const QUERY_DEFAULTS = {
   up: false,
   without: null,
   stdin: '',
+  spawnChild: spawnDisposable,
 } as const
 
 let graphDb: Promise<string> | null = null
@@ -636,7 +638,7 @@ async function gradeGraph(text: string): Promise<GraderVerdict> {
         'graph_usage_error',
         `${shown}: the host serves the prebuilt graph (no build / --db)`,
       )
-    const out = runCodeGraphQuery(db, parsed.argv, {
+    const out = await runCodeGraphQuery(db, parsed.argv, {
       ...QUERY_DEFAULTS,
       ...parsed.options,
       stdin: '',

@@ -354,8 +354,12 @@ for (const [source, live] of [
     const kept = ['--replica_parallel_workers=4', '--report_host=db-0', '--server_id=4021']
     const own = command.args.indexOf(STANDALONE)
     assert.deepEqual(command.args.slice(0, own), ['--no-defaults', ...kept])
-    // The clone boots writable too, then its init file sets what the live server runs.
-    assert.equal(command.args[own + 1], '--init-file=/var/lib/mysql/kovo-running.sql')
+    // The clone's statement journal, then (writable boot) its init file sets what the live server runs.
+    assert.deepEqual(command.args.slice(own + 1, own + 4), [
+      '--general-log=ON',
+      '--log-output=TABLE',
+      '--init-file=/var/lib/mysql/kovo-running.sql',
+    ])
     for (const name of ['offline_mode', 'read_only', 'super_read_only'])
       assert.ok(initEnv.includes(`SET GLOBAL ${name} = 'ON';`), name)
     // The last value of an option wins: every refusal is lifted after the live settings.

@@ -204,18 +204,16 @@ export class LabRunner extends LabRunnerBase {
     const labRunId = this.labLogRunIdFor(runId) ?? runId
     const booted = this.supervisor.getActiveRun(labRunId)?.containerIds ?? []
     const engineSignal = AbortSignal.any([signal, AbortSignal.timeout(probeTimeoutMs)])
-    const containers = await labSensorContainers(this.forkExec, scope, booted, engineSignal)
-      .catch(async (err: unknown) => {
-        await binding.close() // fail closed: nothing left listening for a binding that never bound
-        throw err
-      })
+    const containers = await labSensorContainers(this.forkExec, scope, booted, engineSignal).catch(async (err: unknown) => {
+      await binding.close() // fail closed: nothing left listening for a binding that never bound
+      throw err
+    })
     const attachDbWireJournal = this.wireSensors.attachDbWireJournal.bind(this.wireSensors, labRunId)
-    const sentinel = this.fsSentinelMountFor(runId)
-    const fsSentinelRoots = sentinel === undefined ? [] : [sentinel.hostDir]
+    const fsSentinelRoots = [this.fsSentinelMountFor(runId)?.hostDir ?? []].flat()
     return this.extServices.bind(runId, binding, { containers, docker: this.docker, fsSentinelRoots, attachDbWireJournal })
   }
-  /** Close the run's bound external services before the run's own stop (a no-op when none are bound). */
-  releaseExternalServices(runId: string): Promise<void> {
+  /** Close the run's bound sensors + external services before its own stop; the final sensor report (`null`: none). */
+  releaseExternalServices(runId: string): ReturnType<LabRunExtServices['release']> {
     return this.extServices.release(runId)
   }
   /** The run's split-horizon resolver map (`LiveRunSession.labExtResolverMap`); empty when none is bound. */
@@ -284,6 +282,7 @@ export class LabRunner extends LabRunnerBase {
       healthTimeoutMs: this.supervisor.getActiveRun(runId)?.labConfig.healthTimeoutMs ?? LAB_COLD_BOOT_DISCOVERY_MAX_MS,
     }), relayImage: labForkRelayImage(this.env), fsSentinelFor: id => this.fsSentinelMountFor(id),
     dbFronts: runId => dbNames => this.wireSensors.frontsOf(runId, dbNames), forkResolverFor: id => this.wireSensors.forkResolverFor(id),
+    watchForkSensors: (runId, container, signal) => this.extServices.watchFork(runId, container, signal),
   })
   /** Attach-mode fork universes (`--local-lab --origin`): the template is read from the running stack itself. */
   private readonly attachForks = new LabAttachForkRouter({
@@ -293,6 +292,7 @@ export class LabRunner extends LabRunnerBase {
     fsSentinelFor: id => this.fsSentinelMountFor(id),
     env: this.env,
     discover: (origin, signal, peers) => discoverAttachLiveDbs(this.forkExec, origin, signal, peers),
+    watchForkSensors: (runId, container, signal) => this.extServices.watchFork(runId, container, signal),
   })
   /** The run's fork port: its booted / adopted lab's router, else (attach scope, no lab booted) the attach router. */
   forkPortFor(runId: string, scope: LabRunAttachScope): LabForkPort {

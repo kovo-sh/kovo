@@ -68,7 +68,12 @@ function pool(
 }
 
 const signal = () => AbortSignal.timeout(3_000)
-const mounts = { scratchDir: '/host/scratch/w1', sharedDir: '/host/run/shared' }
+const mounts = {
+  kind: 'sticky',
+  scratchDir: '/host/scratch/w1',
+  sharedDir: '/host/run/shared',
+} as const
+const plane = { kind: 'shared_plane', sharedDir: mounts.sharedDir } as const
 
 describe('worker shell pool', () => {
   it('container contract: --network none --read-only, all caps dropped', () => {
@@ -174,6 +179,75 @@ describe('worker shell pool', () => {
     assert.equal(p.stats().dedicated, 0)
     assert.equal(p.stats().idle, 0, 'a dedicated session never returns to the idle pool')
     await shared.release()
+    await p.close()
+  })
+
+  it('plane leases multiplex over capacity: a warm /kovo-shared session, no scratch mount, never dedicated', async () => {
+    const { backend, opened } = fakeBackend()
+    const p = pool(backend)
+    const a = await p.acquire(signal(), plane)
+    const waiting = p.acquire(signal(), plane)
+    await new Promise(r => setImmediate(r))
+    assert.deepEqual(p.stats(), { live: 1, idle: 0, waiting: 1, created: 1, dedicated: 0 })
+    await a.release()
+    const b = await waiting
+    assert.equal(b.session, a.session)
+    await b.release()
+    const plain = await p.acquire(signal())
+    assert.equal(plain.session, a.session, 'a plane session also serves a plain lease')
+    await plain.release()
+    assert.deepEqual(
+      opened.map(o => o.options),
+      [{ runId: 'run-pool', reposDir: '/host/repos', sharedDir: plane.sharedDir }],
+    )
+    await p.close()
+  })
+
+  it('a session without the plane is replaced within capacity, idle or handed back to a plane waiter', async () => {
+    const { backend, opened } = fakeBackend()
+    const p = pool(backend)
+    await (await p.acquire(signal())).release()
+    const first = await p.acquire(signal(), plane)
+    assert.equal(opened[0]!.closed, 1, 'the idle /repos-only session gave its slot up')
+    await first.release(true)
+    const plain = await p.acquire(signal())
+    const waiting = p.acquire(signal(), plane)
+    await new Promise(r => setImmediate(r))
+    await plain.release()
+    const second = await waiting
+    assert.equal(opened[2]!.closed, 1)
+    assert.equal(opened[3]!.options.sharedDir, plane.sharedDir)
+    assert.equal(p.stats().live, 1)
+    await second.release()
+    await p.close()
+  })
+
+  it('a pooled session outlives the lane that opened it; a failed open wakes the next waiter', async () => {
+    const { backend } = fakeBackend()
+    const openSignals: AbortSignal[] = []
+    let failNext = false
+    const p = pool({
+      async openSession(id, s, options) {
+        openSignals.push(s)
+        await new Promise(r => setImmediate(r))
+        if (failNext) {
+          failNext = false
+          throw new Error('container start failed')
+        }
+        return backend.openSession(id, s, options)
+      },
+    })
+    const lane = new AbortController()
+    const a = await p.acquire(lane.signal, plane)
+    lane.abort(new Error('lane done'))
+    assert.equal(openSignals[0]!.aborted, false)
+    await a.release(true)
+    failNext = true
+    const failing = p.acquire(signal(), plane)
+    const parked = p.acquire(signal(), plane)
+    await assert.rejects(failing, /container start failed/)
+    await (await parked).release()
+    assert.equal(p.stats().live, 1)
     await p.close()
   })
 

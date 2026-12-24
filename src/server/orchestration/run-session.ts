@@ -333,7 +333,14 @@ export function openRunSession(
     primaryOrigin,
   )
   const forkSource = runForkSourceOf(graph.config.forkSource, labRunner ?? null)
-  const forkUniverse = runForkUniverseBinding(forkSource, run.id, forkScope)
+  // CF-01: each checked-out fork's snapshot port reads that fork's OWN clones (index-aligned with the live DBs they
+  // redirect), never the live lab's; its read sessions end with the fork's lifetime.
+  const forkUniverse = runForkUniverseBinding(forkSource, run.id, forkScope, (conns, lifetime) =>
+    bindLabDbSnapshotPort({
+      exec: createLabDbExecutor(runtimeConfigEnv(), lifetime),
+      connections: async () => conns,
+    }),
+  )
   // W0-C: the run's signing key + lab physical sensors (lab / attach + a bound ext host only; else typed absence).
   const labSensors = bindRunLabSensors(graph, labRunner, {
     runId: run.id,

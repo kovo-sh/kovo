@@ -17,7 +17,7 @@ import {
   type AnonControlSend,
 } from '../src/server/verify/coding-prove/tactics/anon-control.tactic.ts'
 import type { AnonControlPlan } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
-import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { ProveHttpRequest } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'

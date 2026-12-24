@@ -26,7 +26,13 @@ import type { DbPlantExecutor } from './db-plant.ts'
 import { authEnv } from './db-plant-read-session.ts'
 import { snapshotLivePrimary } from './lab-fork-live-primary.ts'
 import { pgConfigArgs } from './lab-fork-pg-config.ts'
-import { clonePgServerArgs, pgCtlOptions, restorePgServerArgs } from './lab-fork-pg-flags.ts'
+import {
+  clonePgServerArgs,
+  pgCtlOptions,
+  pgJournalRoleFenceSql,
+  pgStatementJournalArgs,
+  restorePgServerArgs,
+} from './lab-fork-pg-flags.ts'
 import { assertNetworkIndependentHba } from './lab-fork-pg-hba.ts'
 import { PACKAGED_PG_SOCKET_DIRS } from './lab-fork-pg-mounts.ts'
 import {
@@ -126,8 +132,8 @@ function withoutBootstrapCreate(dump: string, bootstrapRole: string): string {
 }
 
 /**
- * The SQL the restore runs after the dump: each attested identity's password on its role (`attested_identities`:
- * the dump carries none). Two identities of one role with different passwords cannot both be the live one: it throws.
+ * The SQL the restore runs after the dump: the statement journal's role-override fence (`pgJournalRoleFenceSql`), then
+ * each attested identity's password on its role (`attested_identities`: the dump carries none). Two identities of one role with different passwords cannot both be the live one: it throws.
  */
 function s0EpilogueSql(spec: PgServerSpec, identities: readonly PgLiveConnection[]): string {
   const passwords = new Map<string, string>()
@@ -149,7 +155,7 @@ function s0EpilogueSql(spec: PgServerSpec, identities: readonly PgLiveConnection
         assertNever(identity.auth)
     }
   }
-  const statements = ['SET standard_conforming_strings = on;']
+  const statements = ['SET standard_conforming_strings = on;', pgJournalRoleFenceSql()]
   switch (spec.rolePasswords.kind) {
     case 'dumped_hashes':
       break
@@ -277,6 +283,7 @@ export const PG_ADAPTER: ClonedServerAdapter<PgLiveConnection, PgEngineFacts> = 
     entrypoint: spec.serverBin,
     args: [
       ...spec.passthroughArgs,
+      ...pgStatementJournalArgs(),
       ...['-D', spec.dataDirectory, '-p', String(spec.port), '-c', 'listen_addresses=*'],
     ],
   }),

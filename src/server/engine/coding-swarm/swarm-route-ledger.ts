@@ -47,7 +47,9 @@ import {
 } from './route-ledger-settlement.ts'
 import { dispatchQueryOf } from '../../core/http/request-dispatch-identity.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
+import { declaredTemplateIndexOf } from './declared-template-index.ts'
 import {
+  declaredPathMatcher,
   discoveredWriteShapeMatcher,
   routeShapeKeyOf,
   unprobedRoutesOf,
@@ -62,7 +64,7 @@ import { RoundRepeats } from './route-ledger-repeats.ts'
 import { hopFactsOf, type RouteHop, RoutePriorIndex } from './swarm-hop-tap.ts'
 import { isLiveWriteFoothold, wireRetiresRoute } from './route-write-siblings.ts'
 import { methodFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-siblings.ts'
-import { unsentWriteSiblingsOf } from './route-write-siblings.ts'
+import { isStateChangingOp, liveExemplarOf, writeFootholdJoinOf } from './route-write-siblings.ts'
 import { redirectDestinationSplitOf, redirectedWritesOf } from './route-write-siblings.ts'
 import { HtmlAffordanceIndex, type HtmlAffordanceFold } from './html-affordance-indexer.ts'
 import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
@@ -127,6 +129,8 @@ interface RouteEntry {
   readonly pathTemplate: string
   /** First sighting per `persona status redirect-target`, insertion-ordered. */
   readonly sightings: Map<string, RouteSighting>
+  /** The first concrete path that answered `2xx` (`liveExemplarOf`). */
+  liveExemplar: string | null
 }
 
 /** Run-scoped `(method, pathTemplate)` ledger shared by every worker of one run (disposed with the run). */
@@ -140,6 +144,10 @@ export class SwarmRouteLedger {
   private readonly discovered = new Set<string>()
   /** Shape keys (`routeShapeKeyOf`) of the seeded repo declared-spec routes: the only possibly mount-stripped ones. */
   private readonly declaredShapes = new Set<string>()
+  /** Shape keys of every spec-declared route, repo or served: a path among them is a route, never a slug. */
+  private readonly specShapes = new Set<string>()
+  /** `<read op> <write op>` pairs already counted by `route_ledger.template_joined_write_siblings`. */
+  private readonly templateJoins = new Set<string>()
   /** Served OpenAPI / Swagger scan state: folded document digests + in-scope wire origins (`servedSpecOpsOf`). */
   private readonly servedSpecs: ServedSpecScan
   /** The forms and links of every received HTML page (`/kovo-shared/html-affordances.jsonl`). */
@@ -250,6 +258,7 @@ export class SwarmRouteLedger {
       const op = `${canonicalMethod(r.method)} ${normalizePathTemplate(r.pathTemplate)}`
       this.discovered.add(op)
       this.declaredShapes.add(routeShapeKeyOf(op))
+      this.specShapes.add(routeShapeKeyOf(op))
     }
     this.counter('route_ledger.declared_routes_seeded', rows.length)
   }
@@ -301,6 +310,7 @@ export class SwarmRouteLedger {
   private admitServedOps(ops: readonly { op: string; row: OpenapiRouteRow }[], dir: string): void {
     const rows: OpenapiRouteRow[] = []
     for (const { op, row } of ops) {
+      this.specShapes.add(routeShapeKeyOf(op))
       // A served op is a live mounted spelling, never a map shape: it drives the declared-mount projection.
       if (this.discovered.has(op)) continue
       this.discovered.add(op)
@@ -453,6 +463,10 @@ export class SwarmRouteLedger {
       ),
     ]
     const out: RouteStrataGap[] = []
+    const declares = declaredPathMatcher(this.specShapes, this.declaredShapes)
+    const index = declaredTemplateIndexOf(unprobedRoutes, declares)
+    const sentWrites = [...this.routes.keys()].filter(isStateChangingOp)
+    const joinedReads = new Set<RouteEntry>()
     for (const [op, entry] of this.routes) {
       const seen = new Set(
         [...entry.sightings.values()].map(s => stratumOf(this.roster.get(s.persona), s.persona)),
@@ -463,14 +477,25 @@ export class SwarmRouteLedger {
       if (entry.method !== 'GET') continue
       // Only a GET the wire answered `2xx` is live: an only-404 / only-denied GET has no write sibling to miss.
       if (![...entry.sightings.values()].some(s => statusBucketOf(s.status) === '2xx')) continue
-      const unsentWriteSiblings = unsentWriteSiblingsOf(entry.pathTemplate, unprobedRoutes)
-      if (unsentWriteSiblings.length > 0)
-        out.push({ kind: 'no_write_sibling', op, unsentWriteSiblings })
+      const foothold = writeFootholdJoinOf(entry, unprobedRoutes, index, sentWrites)
+      if (foothold.join.unsentWriteSiblings.length > 0)
+        out.push({ kind: 'no_write_sibling', op, ...foothold.join })
+      if (foothold.templateJoined.length > 0) joinedReads.add(entry)
+      for (const write of foothold.templateJoined) this.countTemplateJoin(`${op} ${write}`)
     }
     // Per shape: a write discovered on a GET's own shape is the join above; one on another shape says nothing about it.
     const joined = discoveredWriteShapeMatcher(this.discovered, this.declaredShapes)
-    const specless = [...this.routes.values()].filter(e => !joined(e.pathTemplate))
+    const specless = [...this.routes.values()].filter(
+      e => !joinedReads.has(e) && !joined(e.pathTemplate),
+    )
     return [...out, ...observedReadOnlyIdRoutesOf(specless, this.settlement.ops())]
+  }
+
+  /** Count one template join once per run, however often the coverage is read. */
+  private countTemplateJoin(pair: string): void {
+    if (this.templateJoins.has(pair)) return
+    this.templateJoins.add(pair)
+    this.counter('route_ledger.template_joined_write_siblings')
   }
 
   /** Unprobed discovered routes, `404`-only explored routes (+ strata) and the live base prefix: never a gate. */
@@ -562,7 +587,8 @@ export class SwarmRouteLedger {
       )
       this.openExchangeAnomalies(ex, method, pathTemplate, fold)
       const sighting = { persona, status, locationTemplate, workerId, roundId, exchangeId }
-      const first = this.sight(method, pathTemplate, sighting)
+      const exemplar = hop === undefined ? null : liveExemplarOf(hop, targetOrigin)
+      const first = this.sight(method, pathTemplate, sighting, exemplar)
       if (first === null) touched.add(`${method} ${pathTemplate}`)
       else repeats.note(`${method} ${pathTemplate}`, first)
     }
@@ -614,7 +640,7 @@ export class SwarmRouteLedger {
       const template = hopTemplateOf(r.pathTemplate, hop)
       const locationTemplate = hop.redirectLocationTemplate
       const by = { persona, status, locationTemplate, workerId, roundId, exchangeId }
-      this.sight(r.method, template, by)
+      this.sight(r.method, template, by, liveExemplarOf(hop, new URL(this.target).origin))
     }
   }
 
@@ -623,9 +649,16 @@ export class SwarmRouteLedger {
     method: string,
     template: string,
     s: Omit<RouteSighting, 'authenticated'>,
+    liveExemplar: string | null,
   ): RouteSighting | null {
     const key = `${method} ${template}`
-    const entry = this.routes.get(key) ?? { method, pathTemplate: template, sightings: new Map() }
+    const entry: RouteEntry = this.routes.get(key) ?? {
+      method,
+      pathTemplate: template,
+      sightings: new Map(),
+      liveExemplar,
+    }
+    entry.liveExemplar ??= liveExemplar
     this.routes.set(key, entry)
     const at = `${s.persona} ${s.status} ${s.locationTemplate ?? ''}`
     const first = entry.sightings.get(at)

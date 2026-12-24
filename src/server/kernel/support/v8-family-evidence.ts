@@ -18,7 +18,7 @@
  *   and state come from that record's own fields; conflicting fields resolve toward rejection (highest charge against
  *   lowest settled total), and a settled total that is not a decimal is unknown (no operand, fail closed).
  * - `requestBodiesAgree` (BH56): two requests carry the same body (bytes or structured decoded fields); shared by the
- *   parser differential and the balance-minting denied-control binding. `credHeaderPairs` and `parseJsonPayload` are
+ *   parser differential and the balance-minting denied-control binding. `credHeaderPairs` and `recordedJsonPayload` are
  *   the families' / hydration's principal and wire-body reads.
  *
  * - `evaluateOriginParity` / `originsAgree`: control vs. variant exchange-origin parity.
@@ -38,7 +38,7 @@ import {
 } from '../../core/http/credential-headers.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import { KERNEL_JSON_WALK_MAX_DEPTH, KERNEL_JSON_WALK_MAX_NODES } from './bounded-json-walk.ts'
-import { canonicalJson, repeatsJsonKey } from './json-leaves.ts'
+import { canonicalJson, readBodyJson, type StepJsonSource } from './json-leaves.ts'
 import { parserReadings } from './observed-operation.ts'
 import { exchangeAuthHeaderPredicate, isVolatileTransportHeader } from './request-credentials.ts'
 
@@ -725,19 +725,13 @@ interface CredentialBearing {
   readonly capabilityHandle?: string | null
 }
 
-/** A recorded JSON payload: the decoded `json` when present, else the body text when it parses as an object/array. */
-export function parseJsonPayload(json: unknown, body: string | undefined): unknown {
-  if (json !== undefined) return json
-  const t = typeof body === 'string' ? body.trim() : ''
-  if (t.startsWith('{') || t.startsWith('[')) {
-    try {
-      return JSON.parse(t)
-    } catch {
-      // Not one JSON value: no payload (fail closed).
-      return undefined
-    }
-  }
-  return undefined
+/**
+ * c60-2ad13e4832: a recorded JSON payload through the sealed reading (`readBodyJson`, headers included so a broker cut
+ * reads `unread`): the parsed value, else `undefined` (absent, or `unread`: a repeated key, a cut, a refused body).
+ */
+export function recordedJsonPayload(rec: StepJsonSource): unknown {
+  const reading = readBodyJson(rec)
+  return reading.kind === 'parsed' ? reading.value : undefined
 }
 
 const ABSOLUTE_URL_RE = /^[a-z][a-z0-9+.-]*:\/\//i,
@@ -973,11 +967,13 @@ export function transferAccountsRead(
   after: object,
 ): boolean {
   const raw = stepRequestBody(e) // null: no lossless wire text, so the folded record still vetoes
+  const wire = raw === null ? null : readBodyJson({ body: raw })
+  // c60-2ad13e4832: an unread wire body (a repeated key, malformed) names no legs of its own: no read (fail closed).
+  if (wire?.kind === 'unread') return false
   const forms = [
-    raw === null ? (e.step.requestBody ?? e.step.requestJson) : parseJsonPayload(undefined, raw),
+    wire === null ? (e.step.requestBody ?? e.step.requestJson) : recordedJsonPayload({ body: raw }),
     decoded,
   ]
-  if (forms.some(isInternalTransferRequest) && repeatsJsonKey(raw)) return false
   return forms.every(r => legsRead(r, before, after))
 }
 /** A row's own string id under the first matching key (case-insensitive); an id nested in the row names another entity. */

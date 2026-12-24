@@ -212,7 +212,9 @@ describe('declared-spec routes are projected onto the inferred live mount', () =
     assert.deepEqual(gap, {
       kind: 'no_write_sibling',
       op: 'GET /ctx/api/v1/items/:id',
+      liveExemplar: '/ctx/api/v1/items/9',
       unsentWriteSiblings: ['DELETE /ctx/api/v1/items/{id}'],
+      sentAs: [],
     })
   })
 })

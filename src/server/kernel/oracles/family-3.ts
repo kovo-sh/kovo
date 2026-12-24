@@ -9,8 +9,7 @@ import {
   type RoleName,
 } from '../../oracle-invariants.ts'
 import { isHttpAuthDenied as isDenied } from '../fact-graph/index.ts'
-import { isVolatileStateKey } from '../support/volatile-state-keys.ts'
-import { readBodyJson, repeatsJsonKey } from '../support/json-leaves.ts'
+import { readBodyJson, readbackStateFingerprint, repeatsJsonKey } from '../support/json-leaves.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import {
@@ -75,7 +74,6 @@ import {
   entryFam,
   ownStr,
   type StrMap,
-  cmpStr,
 } from './family-1.ts'
 import {
   opMismatch,
@@ -186,10 +184,12 @@ export function evaluateStateDeltaAndConservation(input: StateDeltaConservationI
     tol = input.tolerance ?? DEFAULT_TOL
   if (input.structuralOnly) {
     if (stubRec(f)) return pDeny(P_STATE, 'terminal_impact_unproven_intermediate_stub')
-    // c60-f7910c6032: a repeated-key side has no fingerprint, so a null-vs-state mismatch is never a persisted delta.
-    if (repeatsJsonKey(b.body) || repeatsJsonKey(f.body))
+    // c60-f7910c6032 / c60-7ffe3e1256: a repeated-key or `unread` (null) side is never a persisted delta.
+    const bFp = readbackStateFingerprint(b),
+      fFp = readbackStateFingerprint(f)
+    if (repeatsJsonKey(b.body) || repeatsJsonKey(f.body) || (bFp === null) !== (fFp === null))
       return pDeny(P_STATE, 'unread_state_readback', 'structural_delta')
-    return readbackStateFingerprint(b.json, b.body) === readbackStateFingerprint(f.json, f.body)
+    return bFp === fFp
       ? pDeny(P_STATE, 'zero_state_delta', 'structural_delta')
       : pOk(P_STATE, 'structural_delta', 'persisted_state_delta_observed', {
           baselineId: b.id,
@@ -803,29 +803,6 @@ export interface OwnScopeGuardParams {
   verifiedAnonSentinelDiff?: boolean
 }
 
-function canonicalReadbackState(node: unknown, d = 0): unknown {
-  if (node === null || typeof node !== 'object') return node
-  if (d >= 32) return '[max_depth]'
-  if (Array.isArray(node)) return node.map(x => canonicalReadbackState(x, d + 1))
-  const es = ownEntries(node)
-    .filter(([k]) => !isVolatileStateKey(k))
-    .sort(([a], [b]) => cmpStr(a, b))
-  return Object.fromEntries(es.map(([k, v]) => [k, canonicalReadbackState(v, d + 1)]))
-}
-export function readbackStateFingerprint(json: unknown, body?: string): string | null {
-  // c60-f7910c6032: a repeated key has no one state (null, never last-wins); other unread text keeps its raw text.
-  if (typeof body === 'string' && repeatsJsonKey(body)) return null
-  const reading = readBodyJson({ json, body })
-  const parsed = reading.kind === 'parsed' ? reading.value : undefined
-  if (parsed !== undefined) {
-    try {
-      return `json:${JSON.stringify(canonicalReadbackState(parsed))}`
-    } catch {
-      return null
-    }
-  }
-  return normStr(body) ? `text:${normStr(body)}` : null
-}
 export const GUARD_ANON_RE = /^(?:anon(?:ymous)?|unauth(?:enticated)?|guest)$/i
 export const PRIV_MUT_KEY_RE =
   /^(?:roles?|permissions?|privileges?|admin|is_admin|isAdmin|acl|entitlements?|memberships?|tier)$/i

@@ -7,6 +7,11 @@
  */
 import { extractRouteFamily, normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import {
+  type DeclaredTemplateIndex,
+  matchDeclaredWriteSiblings,
+  sentAsOf,
+} from './declared-template-index.ts'
 
 /** The method of one `METHOD /template[ oracle]` op. */
 const methodOf = (op: string): string => op.slice(0, Math.max(0, op.indexOf(' ')))
@@ -45,6 +50,58 @@ export function unsentWriteSiblingsOf(
 ): string[] {
   const shapes = new Set(writeSiblingShapesOf(readTemplate))
   return unprobedRoutes.filter(op => isStateChangingOp(op) && shapes.has(opShapeOf(op)))
+}
+
+/** The live foothold a read's unsent write siblings inherit. */
+export interface WriteFootholdJoin {
+  /** The first concrete, scrubbed canonical-target path of the read that answered `2xx` (`null`: none recorded). */
+  readonly liveExemplar: string | null
+  readonly unsentWriteSiblings: readonly string[]
+  /** Concrete writes already sent that a template-joined sibling matches: the template stays unprobed all the same. */
+  readonly sentAs: readonly string[]
+}
+
+/**
+ * Join one live read with its unsent write siblings, ledger order: the exact-shape ones and those whose declared
+ * template its concrete path instantiates (`templateJoined`, `matchDeclaredWriteSiblings`).
+ */
+export function writeFootholdJoinOf(
+  read: { readonly pathTemplate: string; readonly liveExemplar: string | null },
+  unprobedRoutes: readonly string[],
+  index: DeclaredTemplateIndex,
+  sentOps: readonly string[],
+): { readonly join: WriteFootholdJoin; readonly templateJoined: readonly string[] } {
+  const exact = new Set(unsentWriteSiblingsOf(read.pathTemplate, unprobedRoutes))
+  const templateJoined = matchDeclaredWriteSiblings(read.pathTemplate, index).filter(
+    op => !exact.has(op),
+  )
+  const all = new Set([...exact, ...templateJoined])
+  return {
+    join: {
+      liveExemplar: read.liveExemplar,
+      unsentWriteSiblings: unprobedRoutes.filter(op => all.has(op)),
+      sentAs: sentAsOf(templateJoined, sentOps, index),
+    },
+    templateJoined,
+  }
+}
+
+/**
+ * The concrete path a tapped hop proves live (`null`: not a `2xx`, answered by a lab fork, or a host-owned value was
+ * scrubbed out of it, so the path is no longer sendable).
+ */
+export function liveExemplarOf(
+  hop: {
+    readonly origin: string
+    readonly wireRoute: string
+    readonly status: number
+    readonly fork: { readonly kind: 'canonical' | 'fork' }
+  },
+  targetOrigin: string,
+): string | null {
+  if (hop.status < 200 || hop.status >= 300 || hop.fork.kind !== 'canonical') return null
+  if (hop.wireRoute.split('/').includes(':id')) return null
+  return hop.origin === targetOrigin ? hop.wireRoute : `${hop.origin}${hop.wireRoute}`
 }
 
 /** Live wire statuses that attest a route exists (`2xx`, RFC 9110 `401` / `403`); a `404` never does. */

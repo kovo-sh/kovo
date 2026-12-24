@@ -662,7 +662,7 @@ function hasLossyFramedJson(
 const observedStateFp = (e: HydratableEntry): string | null => {
   const res = wireResponse(e)
   if (res === UNREAD) return null
-  return readbackStateFingerprint(res.json, res.body)
+  return readbackStateFingerprint({ ...res, responseHeaders: e.step.responseHeaders ?? null })
 }
 /**
  * QA-03AAD72E4 Ask 2a: the readback's persisted delta against every earlier same-route/method/actor 2xx baseline (any
@@ -706,14 +706,14 @@ export function isZeroDeltaPostMutationReadback(
  */
 function readingStateFps(e: HydratableEntry): string[] {
   const { json, body } = e.step
-  const fp = readbackStateFingerprint(json, body)
+  const fp = readbackStateFingerprint(e.step)
   if (fp !== null) return [fp]
-  if (typeof body !== 'string' || readBodyJson({ json, body }).kind !== 'unread') return []
+  if (typeof body !== 'string' || readBodyJson(e.step).kind !== 'unread') return []
   const wj = parseWireJsonText(body.trim())
   return [
     ...(json !== undefined ? [json] : []),
     ...(wj.kind === 'duplicate_key' ? [wj.lastWins, wj.firstWins] : []),
-  ].flatMap(v => readbackStateFingerprint(v) ?? [])
+  ].flatMap(v => readbackStateFingerprint({ json: v }) ?? [])
 }
 const resourcePathOf = (e: HydratableEntry): string =>
   normalizeGuardPath(e.step.pathAndQuery ?? e.step.route)

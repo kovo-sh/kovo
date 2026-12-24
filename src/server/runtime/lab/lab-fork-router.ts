@@ -350,6 +350,12 @@ export interface LabForkRouterDeps {
   readonly fsSentinelFor: (runId: string) => LabFsSentinelMount | undefined
   /** The runner's one frozen `S_0` per run, shared with the attach router. */
   readonly s0: S0Ledger
+  /** Join a fork's app container to the run's eBPF sensor watch (`lab-runner-sensors.ts`); resolves its release. */
+  readonly watchForkSensors: (
+    runId: string,
+    container: string,
+    signal: AbortSignal,
+  ) => Promise<() => Promise<void>>
 }
 
 /** Run-scoped fork universes over the runner's DB universe pool; disposed on stop / stopAll. */
@@ -762,6 +768,7 @@ export class LabForkRouter {
       )
       const set = [containerName, targetHost, ...isolation.clones.map(c => c.container)]
       this.#rss.sample(runId, () => measureForkSetRss(docker, set, signal))
+      const unwatch = await this.#deps.watchForkSensors(runId, containerName, signal) // last step: nothing throws after
       const fork: LabForkUniverse = {
         forkId,
         backend: db.kind === 'pool' ? db.handle.backend : 'cloned_server',
@@ -769,7 +776,10 @@ export class LabForkRouter {
         containerName,
         connections,
         fsSentinel: forkFsSentinelOf(sentinelDir),
-        dispose,
+        dispose: () => {
+          void unwatch() // `watch_remove` goes out first, never awaited (`lab-runner-sensors.ts`)
+          return dispose()
+        },
       }
       return { kind: 'forked', fork, readmit: db.readmit }
     } catch (err) {
