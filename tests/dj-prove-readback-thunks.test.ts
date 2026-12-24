@@ -25,13 +25,15 @@ const PERSONAS: readonly LoopbackPersona[] = [
 
 /**
  * Records; `vulnerable`: no tenant check on the read (the flaw), `clean`: a foreign read is a 404. `wire` logs
- * `<actor> <method> <phase | path>` in wire order.
+ * `<actor> <method> <phase | path>` in wire order, a read of the whole collection as `listing:<phase>`.
  */
 function recordsApp(wire: string[], twin: 'vulnerable' | 'clean') {
   const records = new Map<string, { id: string; note: string; tenant: string }>()
   let nextId = 500
   return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
-    wire.push(`${actor ?? 'anonymous'} ${method} ${url.searchParams.get('phase') ?? url.pathname}`)
+    const phase = url.searchParams.get('phase')
+    const at = url.pathname === '/api/records' ? `listing:${phase}` : phase
+    wire.push(`${actor ?? 'anonymous'} ${method} ${phase === null ? url.pathname : at}`)
     if (actor === null) return [401, { error: 'unauthorized' }]
     if (method === 'POST' && url.pathname === '/api/records') {
       const tenant = PERSONAS.find(p => p.handle === actor)!.tenant
@@ -74,6 +76,8 @@ async function prove(
 
 /** The host's own owner replay of the probe request, sent after every script arm settled. */
 const HOST_OWNER_REPLAY = 'owner GET probe'
+/** The host's refuter after it: the prober's own read of the probe's parent collection, the probe's query kept. */
+const HOST_PROBER_LISTING = 'peer GET listing:probe'
 
 /** One round's script-phase wire order (each script runs twice: both rounds share it). */
 const oneRound = (phases: readonly string[]): readonly string[] =>
@@ -93,6 +97,7 @@ describe('kovo.prove before / after: a thunk or a recorded response, host order 
       'owner GET before',
       'peer GET probe',
       HOST_OWNER_REPLAY,
+      HOST_PROBER_LISTING,
     ])
   })
 
@@ -110,6 +115,7 @@ describe('kovo.prove before / after: a thunk or a recorded response, host order 
       'peer GET probe',
       'owner GET after',
       HOST_OWNER_REPLAY,
+      HOST_PROBER_LISTING,
     ])
   })
 
@@ -127,6 +133,7 @@ describe('kovo.prove before / after: a thunk or a recorded response, host order 
       'peer GET probe',
       'owner GET after',
       HOST_OWNER_REPLAY,
+      HOST_PROBER_LISTING,
     ])
   })
 
