@@ -15,6 +15,7 @@ import { boundPrivilegedControlOf } from '../src/server/verify/coding-prove/prov
 import { settleResourceScopedRbac } from '../src/server/verify/coding-prove/prove-resource-rbac-settlement.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
+  NO_ARM_IDENTITY,
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
   boundRoleWitnessTestPort,
@@ -213,6 +214,7 @@ async function settleTagged(round: RecordedProveExchange[]) {
       },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
+      armIdentityOf: NO_ARM_IDENTITY,
       originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
     },
     round,

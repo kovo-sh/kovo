@@ -35,6 +35,7 @@ import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration
 import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
+  NO_ARM_IDENTITY,
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
   preRoundFactLogTestSeq,
@@ -355,6 +356,7 @@ async function collectionGateScenario(ownerReplayStatus: 200 | 403) {
         memberAlive,
         smallDomainK6: NO_SMALL_DOMAIN_K6,
         wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
+        armIdentityOf: NO_ARM_IDENTITY,
         originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
       },
       round,

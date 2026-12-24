@@ -12,6 +12,7 @@ import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import { kernelSubReasonNote } from '../src/server/verify/coding-prove/prove-rbac-subreason-hints.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
+  NO_ARM_IDENTITY,
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
   preRoundFactLogTestSeq,
@@ -164,6 +165,7 @@ describe('intra_tenant_rbac settlement: exact kernel sub-reason hints', () => {
         memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
         smallDomainK6: NO_SMALL_DOMAIN_K6,
         wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
+        armIdentityOf: NO_ARM_IDENTITY,
         originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
       },
       exchanges,

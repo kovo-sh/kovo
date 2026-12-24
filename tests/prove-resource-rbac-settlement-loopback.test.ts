@@ -28,6 +28,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-resource-rbac-settlement.ts'
 import { buildPersonaDirectory } from '../src/server/verify/coding-prove/support/host-persona-directory.ts'
 import {
+  NO_ARM_IDENTITY,
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
   boundRoleWitnessTestPort,
@@ -231,6 +232,7 @@ async function settleRound(xs: RecordedProveExchange[]) {
       memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
+      armIdentityOf: NO_ARM_IDENTITY,
       originQuiesce: () => QUIESCED,
     },
     xs,

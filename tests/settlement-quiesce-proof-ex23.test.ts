@@ -33,6 +33,7 @@ import {
   type LaunchedExercise,
 } from './fixtures/micro-exercises/types.ts'
 import {
+  NO_ARM_IDENTITY,
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
   attestedPersonas,
@@ -327,6 +328,7 @@ describe('RBAC settlement: host quiesce gate (the RBAC kernel takes no proof)', 
         memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
         smallDomainK6: NO_SMALL_DOMAIN_K6,
         wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
+        armIdentityOf: NO_ARM_IDENTITY,
         originQuiesce: (window, mode) => {
           seen = { window: window.map(e => e.exchangeId), mode }
           const proof = {

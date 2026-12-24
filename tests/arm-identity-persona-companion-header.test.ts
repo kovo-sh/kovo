@@ -96,10 +96,13 @@ test('a broker-injected persona companion header is persona custody, not a calle
   )
   assert.ok(withCompanion?.kind === 'attested', JSON.stringify(withCompanion))
   assert.equal(withCompanion.principal.kind, 'persona')
+  // systemic-419433a6de: the companion is custody-injected, never principal-bearing, so only the vault credential is
+  // an atom (and the principal's whole vault set): the companion never joins two personas' vaults.
   assert.deepEqual(withCompanion.atoms.map(a => [a.name, a.source.kind]).sort(), [
     ['authorization', 'persona_vault'],
-    ['x-api-key', 'persona_vault'],
   ])
+  assert.ok(withCompanion.principal.kind === 'persona')
+  assert.equal(withCompanion.principal.vaultAtomHmacs.length, 1)
 
   // A caller's own value under the companion's name is a caller credential: fail closed.
   const callerKey = (await send(true, { 'x-api-key': 'caller-key-3d1a' })).armIdentity

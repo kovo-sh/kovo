@@ -24,7 +24,11 @@ import type { ProveQuiesceWindow } from '../src/server/verify/coding-prove/prove
 import { type ProveRbacPersona } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
-import { NO_SMALL_DOMAIN_K6, NO_WIRE_AUTH_CUSTODY } from './helpers/prove-host-test-ports.ts'
+import {
+  NO_ARM_IDENTITY,
+  NO_SMALL_DOMAIN_K6,
+  NO_WIRE_AUTH_CUSTODY,
+} from './helpers/prove-host-test-ports.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 
 const ORIGIN = 'http://127.0.0.1:4520'
@@ -918,6 +922,7 @@ async function settle(
       memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
+      armIdentityOf: NO_ARM_IDENTITY,
       originQuiesce: w => {
         windows.push(w.map(e => e.exchangeId))
         return window
