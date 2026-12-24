@@ -329,13 +329,12 @@ const SOCKET_DENY_SCRIPT = `(() => {
 })();`
 
 /**
- * Disables Workers in every document of a context whose `wss:` dials are the relay's to grant: no route sees a Worker's
- * socket and the proxy cannot read its tunnel. The page's own scheme settles nothing: an `http:` page's Worker may dial
- * `wss:` too.
+ * Takes `Worker` away in every document of a context whose `wss:` dials are the relay's to grant: no route sees a
+ * Worker's socket and the proxy cannot read its tunnel. The page's own scheme settles nothing: an `http:` page's Worker
+ * may dial `wss:` too. Like `SharedWorker`, it reads as absent, so a page that asks whether it exists falls back.
  */
 const SECURE_WORKER_DENY_SCRIPT = `(() => {
-  const deny = function () { throw new DOMException('Workers are disabled inside Kovo browser sessions.', 'SecurityError'); };
-  if ('Worker' in window) Object.defineProperty(window, 'Worker', { configurable: false, writable: false, value: deny });
+  if ('Worker' in window) Object.defineProperty(window, 'Worker', { configurable: false, writable: false, value: undefined });
 })();`
 
 export interface BrowserGuardWebSocketRoute {
