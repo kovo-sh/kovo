@@ -26,7 +26,7 @@ import { after, before, describe, it, type TestContext } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -41,6 +41,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const TENANT = 'tenant-a'
 type Who = 'founder' | 'steward' | 'curator'
@@ -200,7 +201,7 @@ function liveHost(origin: string, secretOf: Record<Who, string>) {
   const counters = new Map<string, number>()
   const bump = (name: string, delta = 1) =>
     void counters.set(name, (counters.get(name) ?? 0) + delta)
-  const broker = new RequestBroker({ rejectUnauthorized: false })
+  const broker = new SealedRunBroker({ rejectUnauthorized: false })
   const factLog = new HostFactLog()
   const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
   let n = 0

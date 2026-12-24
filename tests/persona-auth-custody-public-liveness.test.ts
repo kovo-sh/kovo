@@ -9,10 +9,10 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.public-liveness.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -63,7 +63,7 @@ function harness() {
     personas: new Map([['m', persona]]),
   }
   const json = { 'content-type': 'application/json' }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
     mintIsolatedSession: async () => {
@@ -86,6 +86,7 @@ function harness() {
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery,

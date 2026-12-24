@@ -17,13 +17,13 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, describe, it, type TestContext } from 'node:test'
 import type { HttpMethod } from '../src/domain.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { custodySeedsOf } from './helpers/planted-seed-custody.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -129,7 +129,7 @@ async function replayHost(t: Pick<TestContext, 'after'>, twin: Twin) {
     personas: new Map(IDS.map(id => [id, resolvedPersona(id, origin)])),
     secrets: IDS.map(id => ({ value: PERSONAS[id].token, placeholder: `[redacted:${id}]` })),
   }
-  const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  const broker = new SealedRunBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   disposers.push(() => broker.closeTransport())
   const factLog = new HostFactLog()
   const recordedIds = new Set<string>()
@@ -175,6 +175,7 @@ async function replayHost(t: Pick<TestContext, 'after'>, twin: Twin) {
         'asg-prove',
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: url.origin,
           method: req.method.toUpperCase() as HttpMethod,
           pathAndQuery: `${url.pathname}${url.search}`,
@@ -219,6 +220,7 @@ async function replayHost(t: Pick<TestContext, 'after'>, twin: Twin) {
           'asg-sibling',
           {
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin,
             method: 'PATCH',
             pathAndQuery: SIBLING_PATH,

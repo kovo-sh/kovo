@@ -172,6 +172,7 @@ describe('grant-scoped loopback origin remap on the broker', () => {
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: logical,
           method: 'POST',
           pathAndQuery: '/login',
@@ -215,6 +216,7 @@ describe('grant-scoped loopback origin remap on the broker', () => {
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: logical,
           method: 'GET',
           pathAndQuery: '/login',
@@ -236,7 +238,7 @@ describe('grant-scoped loopback origin remap on the broker', () => {
     const before = lab.upgrades.length
     const res = await withLocalLab(() =>
       broker.probeWebsocket(
-        { origin: logical, pathAndQuery: '/socket', timeoutMs: 1_500 },
+        { custody: { kind: 'grant' }, origin: logical, pathAndQuery: '/socket', timeoutMs: 1_500 },
         grantFor(logical, remap),
         AbortSignal.timeout(5_000),
       ),
@@ -261,6 +263,7 @@ describe('grant-scoped loopback origin remap on the broker', () => {
         broker.executeHttp(
           {
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin: lab.origin,
             method: 'GET',
             pathAndQuery: '/direct',
@@ -286,6 +289,7 @@ describe('grant-scoped loopback origin remap on the broker', () => {
         broker.executeHttp(
           {
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin: logical,
             method: 'GET',
             pathAndQuery: '/retest',
@@ -297,6 +301,7 @@ describe('grant-scoped loopback origin remap on the broker', () => {
         broker.executeHttp(
           {
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin: otherLab.origin,
             method: 'GET',
             pathAndQuery: '/live',
@@ -309,6 +314,7 @@ describe('grant-scoped loopback origin remap on the broker', () => {
         broker.executeHttp(
           {
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin: logical,
             method: 'GET',
             pathAndQuery: '/bare',

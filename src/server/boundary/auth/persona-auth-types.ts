@@ -23,6 +23,8 @@ import type {
 import type { PersonaLoginAdapter } from '../../../domain.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { SignInObservation } from './sign-in-observation.ts'
+import type { SignInResponse } from './sign-in-page-activity.ts'
+import type { PlaywrightCdpSession } from '../browser/launch.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 export type PersonaAuthErrorCode =
@@ -134,6 +136,8 @@ export interface PlaywrightFormLocator {
     timeout: number
   }): Promise<void>
   fill(value: string, options?: { timeout?: number }): Promise<void>
+  /** Playwright `locator.hover`: waits, like a click, until the control is there, still and uncovered. */
+  hover?(options?: { timeout?: number }): Promise<void>
   click(options?: { timeout?: number }): Promise<void>
   press(key: string, options?: { timeout?: number }): Promise<void>
 }
@@ -170,13 +174,17 @@ export type AfterSignIn =
 
 export const CLOSE_AFTER_SIGN_IN: AfterSignIn = Object.freeze({ kind: 'close' })
 
-interface PlaywrightFormRoute {
+export interface PlaywrightFormRoute {
   request(): {
     url(): string
     method?(): string
     resourceType?(): string
     headers?(): Record<string, string>
     postDataBuffer?(): Buffer | null
+    isNavigationRequest?(): boolean
+    /** Playwright `request.frame()`: throws while the navigating page has no frame yet. */
+    frame?(): { parentFrame(): unknown; page?(): unknown }
+    allHeaders?(): Promise<Record<string, string>>
   }
   abort(errorCode?: string): Promise<void>
   continue(): Promise<void>
@@ -200,6 +208,19 @@ export interface PlaywrightFormContext {
     }) => Promise<void> | void,
   ): Promise<void>
   newPage(): Promise<PlaywrightFormPage>
+  /** The browser-wide and the page's own CDP sessions the sign-in gate judges writes by (`sign-in-cdp-gate.ts`). */
+  browser?(): {
+    newBrowserCDPSession(): Promise<Pick<PlaywrightCdpSession, 'send' | 'on' | 'detach'>>
+  } | null
+  newCDPSession?(page: PlaywrightFormPage): Promise<Pick<PlaywrightCdpSession, 'send' | 'on'>>
+  /** Playwright context events: how the driver knows what its page is still doing (`sign-in-page-activity.ts`). */
+  on?: {
+    (
+      event: 'request' | 'requestfinished' | 'requestfailed',
+      listener: (request: ReturnType<PlaywrightFormRoute['request']>) => void,
+    ): void
+    (event: 'response', listener: (response: SignInResponse) => void): void
+  }
   cookies(urls?: string | string[]): Promise<PlaywrightFormCookie[]>
   close(): Promise<void>
 }

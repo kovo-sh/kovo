@@ -32,13 +32,14 @@ import { sessionEndRouteOf, sessionEndWireOf } from '../../core/http/session-end
 import type { SessionExpirySignal } from '../auth/session-liveness.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-auth-custody.ts'
 import { vaultCarried } from './persona-caller-carrier.ts'
+import type { EgressPlane } from '../../core/ports/egress-judge.ts'
 import { PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
 import { sharedPrincipalAddressedAmong } from './persona-principal-vetoes.ts'
 import { runPersonaSessionSentinel } from './persona-session-sentinel.ts'
 import { runForkSessionSentinel } from './broker-fork-session.ts'
 import { PersonaSessionKeeper } from '../auth/session-liveness.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
-import type { ExchangeCtx } from './spi.ts'
+import type { ExchangeCtx, WireRequest } from './spi.ts'
 import { bodyPreviewLimit } from './wire-helpers.ts'
 import {
   brokerTrailerProjection,
@@ -108,7 +109,7 @@ const JAR_LINEAGE_UNATTESTED_EVENT = 'broker.jar_lineage.unattested'
 export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyBase {
   /**
    * Route-scope, target-class and run telemetry for the hop, then the admission-bounded slot lease
-   * (`ctx.hop.release`). The wire deadline restarts after admission. Returns the pinned address.
+   * (`ctx.hop.release`). The wire deadline restarts after admission. Returns the pinned address and its dial ticket.
    */
   protected async leaseExchangeSlot(
     s: ExchangeHopState,
@@ -122,10 +123,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       signal: AbortSignal
       /** The caller's `executePreparedHttp` concurrency option. */
       slot: Pick<Parameters<RequestBroker['executePreparedHttp']>[4], 'bypassConcurrency'>
+      plane: EgressPlane
       /** The hop's broker-injected CSRF header (excluded from the jar-lineage context digest). */
       injectedCsrfHeaderName: string | undefined
     },
-  ): Promise<PublicAddress> {
+  ): Promise<Pick<WireRequest, 'address' | 'admitted'>> {
     s.hopRouteTemplate = routeScopeForHop(lease.method, s.url.pathname, s.outboundHeaders)
     const chosenAddress = preferredPinnedAddress(s.addresses)
     const targetClassOverride = this.resolveTargetClassOverride(grant)
@@ -174,6 +176,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       const code = reasonCode === PERSONA_DEGRADED_REASON ? reasonCode : 'persona_custody_shield'
       this.denyExchangeHop(s, req, grant, lease.method, message, code)
     }
+    const admitted = await this.judgeExchangeHop(s, req, grant, {
+      ...lease,
+      runKey: scopeRunKey,
+      address: chosenAddress,
+    })
     const quiesce = await this.enterOriginQuiesceHop(req, grant, s, lease.method, lease.signal)
     const waited = (s.quiesceStamp?.lockWaitMs ?? 0) + quiesce.stamp.lockWaitMs
     s.quiesceStamp = { ...quiesce.stamp, lockWaitMs: waited }
@@ -206,7 +213,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     this.stampHopJarLineage(s, ctx, req, grant, lease.injectedCsrfHeaderName)
     s.signal ??= lease.signal
     s.deadline = s.wireDeadline.arm(lease.signal, s.timeoutMs) // wire clock starts after admission
-    return chosenAddress
+    return { address: chosenAddress, admitted }
   }
 
   /**
@@ -232,12 +239,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     )
     if (pathAndQuery === null) return
     const readBack: BrokerHttpRequest = {
-      origin: url.origin,
-      method: 'GET',
-      pathAndQuery,
-      personaHandle: handle,
-      followRedirects: false,
-      hopCustody: req.hopCustody,
+      ...{ origin: url.origin, method: 'GET', pathAndQuery, personaHandle: handle },
+      ...{ followRedirects: false, hopCustody: req.hopCustody },
+      egress: { plane: 'auth_handshake', roundId: req.egress.roundId },
       ...(req.runId !== undefined ? { runId: req.runId } : {}),
       ...(req.assignmentId !== undefined ? { assignmentId: req.assignmentId } : {}),
       ...(req.scopeRevision !== undefined ? { scopeRevision: req.scopeRevision } : {}),
@@ -325,9 +329,10 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     return sharedPrincipalAddressedAmong(this.authCustody, runKey, pathname, sharedHandles)
   }
 
-  /** Round end also releases every persona round lease of that round session label. */
+  /** Round end also releases every persona round lease and the egress judge of that round session label. */
   override releaseRoundSessionJar(runId: string, session: string): number {
     this.authCustody.leases.release(normalizeRunKey(runId), session.trim())
+    this.authCustody.liveEgress.releaseRound(normalizeRunKey(runId), session.trim())
     return super.releaseRoundSessionJar(runId, session)
   }
 

@@ -24,7 +24,7 @@ test('each planted guard shape is a violation of its own file; the clean tree ha
   assert.deepEqual(violationsOf(clean), [])
   const found = violationsOf(violating)
   const planted = Object.keys(violating).filter(file => file.includes('planted'))
-  assert.equal(planted.length, 6)
+  assert.equal(planted.length, 7)
   for (const file of planted)
     assert.equal(
       found.filter(v => v.startsWith(`${file}:`)).length,

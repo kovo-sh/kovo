@@ -15,7 +15,14 @@
  * the body or through another record's id. A target that cannot fork keeps its live rounds, and so does an origin the
  * fork does not serve.
  */
+import type { PageClientMessage } from '../../boundary/browser/wire-tap-request-guard.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import {
+  liveHopConcern,
+  liveHopRefusalMessage,
+  type LiveHop,
+  type LiveHopConcern,
+} from '../../protocol/live-hop-concern.ts'
 import { targetIsForkable } from './prove-fork-checkout.ts'
 import { KOVO_FORK_USAGE, type HopDial } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -23,31 +30,20 @@ import type { RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { addressesSharedRunPrincipal } from './prove-temporal-subject-custody.ts'
 
-const LIVE_PRINCIPAL_WRITE =
-  'fork_scope_unsupported — this write addresses the account of a persona every other round shares, and this round ' +
-  'runs on the live target: the change would outlive the round, and a revert in an explore round reaches only a ' +
-  'disposable fork. Wrap the whole script (setup, probe, revert) in kovo.fork and send it with user.fetch'
-
 const CROSS_SITE_USAGE =
   "const page = await xs.newPage(owner) // the page's form / fetch acts on a record this round created"
 
-const CROSS_SITE_PRINCIPAL_WRITE =
-  'fork_scope_unsupported — this cross-site request changes the account of a persona every other round shares, on the ' +
-  'live target (kovo.crossSite never runs on a fork). It was not sent. Aim the page at a record this round created, or ' +
-  'at a kovo.users.disposableUser account'
-
-const PAGE_TUNNEL =
-  'fork_scope_unsupported — this page opened a WebSocket or TLS tunnel to the live target, and this target can fork: ' +
-  'the host cannot judge what such a connection writes, so it cannot keep the page off the accounts other rounds ' +
-  'share. It was not opened. Send the request with user.fetch inside kovo.fork instead'
-
-const CROSS_SITE_TLS_TUNNEL =
-  'fork_scope_unsupported — this lab target is https and can fork: the host cannot read a cross-site request inside ' +
-  'its TLS tunnel, so it cannot keep the page off the accounts other rounds share. It was not sent. Send the ' +
-  'request with user.fetch inside kovo.fork instead'
+const CROSS_SITE_SOCKET_USAGE =
+  "const page = await xs.newPage(owner) // the page's script opens the socket and only reads what arrives"
 
 /** The plane a guarded hop rides: one a script can move into `kovo.fork`, or a cross-site page, which never forks. */
 type LiveWritePlane = 'forkable' | 'cross_site'
+
+/** The broker plane each guarded hop kind rides, so the refusal reads as the broker's would. */
+const PLANES = {
+  forkable: { http: 'script_http', tunnel: 'page_http', ws: 'page_ws' },
+  cross_site: { http: 'cross_site_http', tunnel: 'cross_site_tunnel', ws: 'cross_site_ws' },
+} as const satisfies Record<LiveWritePlane, Record<'http' | 'tunnel' | 'ws', LiveHop['plane']>>
 
 /** Whether the round already recorded a state-changing hop to `url`'s path on the live target. */
 const wroteLive = ({ exchanges, fork }: Pick<RoundState, 'exchanges' | 'fork'>, url: URL) =>
@@ -59,22 +55,40 @@ const wroteLive = ({ exchanges, fork }: Pick<RoundState, 'exchanges' | 'fork'>, 
       !fork.scopes.some(s => s.exchangeId === e.exchangeId),
   )
 
-const refuseLiveWrite = (
-  core: Pick<ProveHostCore, 'onCounter'>,
-  problem: string,
+/** The concern of `hop` (`null`: none), read by the one rule every live-target guard applies. */
+const concernOf = (core: ProveHostCore, hop: LiveHop) =>
+  liveHopConcern(hop, path => addressesSharedRunPrincipal(core, path))
+
+/** Refuse `hop`, whose `concern` keeps it off the live target, when the target can fork. */
+async function refuseOnForkable(
+  core: ProveHostCore,
+  state: Pick<RoundState, 'signal' | 'clock'>,
+  hop: LiveHop,
+  concern: LiveHopConcern | null,
   usage: string,
-): never => {
+): Promise<void> {
+  if (concern === null || !(await targetIsForkable(core, state))) return
   core.onCounter?.('coding_prove.fork.live_principal_write_refused')
-  throw new ProveSandboxApiMisuseError(problem, usage, 'fork_scope_unsupported')
+  // The misuse error appends `. Usage: …`, so the sentence's own full stop goes.
+  const sentence = liveHopRefusalMessage(concern, hop.plane)
+  const message = sentence.endsWith('.') ? sentence.slice(0, -1) : sentence
+  throw new ProveSandboxApiMisuseError(
+    `fork_scope_unsupported — ${message}`,
+    usage,
+    'fork_scope_unsupported',
+  )
 }
 
 /** The host and port `url` dials: a tunnel's scheme says nothing about what it carries (`ws:` rides a CONNECT too). */
 const authorityOf = (url: URL): string =>
   `${url.hostname}:${url.port || (url.protocol === 'https:' ? '443' : '80')}`
 
+const dialsTarget = (core: ProveHostCore, url: URL): boolean =>
+  authorityOf(url) === authorityOf(new URL(core.targetOrigin))
+
 /**
- * Refuse a tunnel (a page's WebSocket, or a CONNECT) to a forkable live target: what it carries is unreadable, so no
- * principal write inside it could be refused one by one. A tunnel to any other host and port is not the target's.
+ * Refuse a CONNECT tunnel to a forkable live target when no relayed socket dialed it: what it carries is unreadable, so
+ * no principal write inside it could be refused one by one. A tunnel to any other host and port is not the target's.
  */
 export async function assertNoOpaqueLiveTunnel(
   core: ProveHostCore,
@@ -82,13 +96,28 @@ export async function assertNoOpaqueLiveTunnel(
   url: URL,
   plane: LiveWritePlane,
 ): Promise<void> {
-  if (authorityOf(url) !== authorityOf(new URL(core.targetOrigin))) return
-  if (!(await targetIsForkable(core, state))) return
-  refuseLiveWrite(
-    core,
-    plane === 'cross_site' ? CROSS_SITE_TLS_TUNNEL : PAGE_TUNNEL,
-    KOVO_FORK_USAGE,
-  )
+  if (!dialsTarget(core, url)) return
+  const hop: LiveHop = {
+    ...{ kind: 'opaque_tunnel', plane: PLANES[plane].tunnel },
+    ...{ authority: authorityOf(url), wsPermit: null },
+  }
+  await refuseOnForkable(core, state, hop, concernOf(core, hop), KOVO_FORK_USAGE)
+}
+
+/**
+ * Refuse a WebSocket message to a forkable live target unless it is proven read-only. Naming no principal proves
+ * nothing: the socket's own session is the subject of a form submit.
+ */
+export async function assertNoUnprovenLiveMessage(
+  core: ProveHostCore,
+  state: Pick<RoundState, 'signal' | 'clock'>,
+  message: PageClientMessage,
+  plane: LiveWritePlane,
+): Promise<void> {
+  if (!dialsTarget(core, message.upgradeUrl)) return
+  const hop: LiveHop = { ...message, kind: 'ws_c2s_frame', plane: PLANES[plane].ws }
+  const usage = plane === 'cross_site' ? CROSS_SITE_SOCKET_USAGE : KOVO_FORK_USAGE
+  await refuseOnForkable(core, state, hop, concernOf(core, hop), usage)
 }
 
 /** Refuse `hop` when it would change a shared persona's own principal on the live side of a forkable target. */
@@ -98,11 +127,12 @@ export async function assertNoLivePrincipalWrite(
   hop: { readonly dial: HopDial; readonly method: string; readonly url: URL },
   plane: LiveWritePlane = 'forkable',
 ): Promise<void> {
-  if (hop.dial.kind === 'fork' || isReplaySafeReadMethod(hop.method)) return
-  if (hop.url.origin !== new URL(core.targetOrigin).origin) return
-  if (!addressesSharedRunPrincipal(core, hop.url.pathname)) return
-  if (wroteLive(state, hop.url)) return
-  if (!(await targetIsForkable(core, state))) return
-  if (plane === 'cross_site') refuseLiveWrite(core, CROSS_SITE_PRINCIPAL_WRITE, CROSS_SITE_USAGE)
-  refuseLiveWrite(core, LIVE_PRINCIPAL_WRITE, KOVO_FORK_USAGE)
+  if (hop.dial.kind === 'fork' || hop.url.origin !== new URL(core.targetOrigin).origin) return
+  const { method, url } = hop
+  const live: LiveHop = { kind: 'http_request', plane: PLANES[plane].http, method, url }
+  const concern = concernOf(core, live)
+  // The round's own admitted live write to the path: its revert must reach the universe the write changed.
+  if (concern === null || wroteLive(state, url)) return
+  const usage = plane === 'cross_site' ? CROSS_SITE_USAGE : KOVO_FORK_USAGE
+  await refuseOnForkable(core, state, live, concern, usage)
 }

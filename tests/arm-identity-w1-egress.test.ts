@@ -65,6 +65,7 @@ import {
 } from '../src/server/verify/replay/kis-extended-capsules.ts'
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -134,7 +135,7 @@ test('the broker mints one host-attested arm identity per exchange; the fact log
     },
   }
   const newBroker = () => {
-    const b = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+    const b = new SealedRunBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
     t.after(() => b.closeTransport())
     return b
   }
@@ -147,6 +148,7 @@ test('the broker mints one host-attested arm identity per exchange; the fact log
     via.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method: 'GET',
         pathAndQuery: path,
@@ -330,7 +332,7 @@ async function brokerRig(
     personas: new Map([['owner_a', owner]]),
     secrets: [{ value: OWNER_KEY, placeholder: '[redacted:owner_a]' }],
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     ...(opts.transportConfig ? { transportConfig: opts.transportConfig } : {}),
   })
@@ -339,6 +341,7 @@ async function brokerRig(
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method: 'GET',
         pathAndQuery: path,

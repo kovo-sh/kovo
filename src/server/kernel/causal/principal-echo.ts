@@ -48,6 +48,7 @@ import {
 } from '../support/host-csrf-placeholder.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import type { EvidenceBindingDimension } from '../support/evidence-binding-types.ts'
+import { normalizedReadTarget } from '../support/impact-target.ts'
 import { exchangeAuthHeaderPredicate, nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
   foldSealedOutcome,
@@ -182,9 +183,42 @@ const bound = (
   b: CustodyArm,
   axis: readonly ('origin' | 'principal')[],
 ): boolean => !('kind' in p.view.bind(a.ref, b.ref, axis, { baseline: null }))
+/** With these bound, a REST object miss can only lie in the request line: the origin, decoded operation and header plane. */
+const OBJECT_PREMISES = [
+  'origin',
+  'operation',
+  'requestPlane',
+] as const satisfies readonly EvidenceBindingDimension[]
+type DimensionFact = 'bound' | 'contradicted' | 'unobserved'
+/**
+ * The request path a server may resolve to one object: query excluded, repeated and trailing slashes merged,
+ * case-folded (`''`: none recorded). Each step only merges spellings, so two distinct keys are two distinct paths under
+ * any of them. An origin-form path merges its slashes before URL parsing, so `//a/b` never reads as an authority.
+ */
+function objectPathKey(pathAndQuery: string): string {
+  const mergeSlashes = (path: string): string =>
+    path
+      .split('/')
+      .filter((seg, i) => i === 0 || seg !== '')
+      .join('/') || '/'
+  const path = pathAndQuery.split('?', 1)[0] ?? ''
+  const key = normalizedReadTarget({
+    pathAndQuery: path.startsWith('/') ? mergeSlashes(path) : path,
+  })
+  return key === '' ? '' : mergeSlashes(key.split('?', 1)[0] ?? '').toLowerCase()
+}
+/** pmr-25b35bc49c23: the wire shows two concrete paths (a query-only or spelling-only difference never does). */
+function distinctObjectPaths(a: CustodyArm, b: CustodyArm): boolean {
+  const [ka, kb] = [objectPathKey(a.fact.pathAndQuery), objectPathKey(b.fact.pathAndQuery)]
+  return ka !== '' && kb !== '' && ka !== kb
+}
 /**
  * Veto polarity of `bound`: `a` may share `b`'s `axis` unless the wire contradicts it. An unobserved bind (an anonymous
  * or shared-value principal, an unrecorded plane) is undecidable, and an undecidable relation vetoes, never clears.
+ * Each dimension is judged on its own, so a contradiction on one is never hidden by another's missing fact (the shared
+ * fold lets missing evidence win). `object_not_exact` is missing evidence: a query pair, body, args or path spelling
+ * the operation key excludes may differ on one object. It is a contradiction only beside a bound origin, operation and
+ * request plane AND two distinct request paths: under one operation template the path itself names another object.
  */
 function mayShare(
   p: FactEvidenceProjection,
@@ -192,18 +226,26 @@ function mayShare(
   b: CustodyArm,
   axis: readonly EvidenceBindingDimension[],
 ): boolean {
-  const r = p.view.bind(a.ref, b.ref, axis, { baseline: null })
-  if (!('kind' in r)) return true
-  switch (r.fact.kind) {
-    case 'contradicted':
-      return false
-    case 'unobserved':
-      return true
-    default: {
-      const unreachable: never = r.fact
-      throw new TypeError(`unknown bind fact ${JSON.stringify(unreachable)}`)
+  const factOf = (d: EvidenceBindingDimension): DimensionFact => {
+    const r = p.view.bind(a.ref, b.ref, [d], { baseline: null })
+    if (!('kind' in r)) return 'bound'
+    switch (r.fact.kind) {
+      case 'contradicted':
+      case 'unobserved':
+        return r.fact.kind
+      default: {
+        const unreachable: never = r.fact
+        throw new TypeError(`unknown bind fact ${JSON.stringify(unreachable)}`)
+      }
     }
   }
+  const facts = new Map(axis.map(d => [d, factOf(d)]))
+  if ([...facts.values()].includes('contradicted')) return false
+  const otherObject =
+    facts.get('object') === 'unobserved' &&
+    OBJECT_PREMISES.every(d => facts.get(d) === 'bound') &&
+    distinctObjectPaths(a, b)
+  return !otherObject
 }
 
 /** Every sealed arm of the projection other than `skip`. */
@@ -526,7 +568,8 @@ export function postControlReReadMiss(
 
 /**
  * H3 (module doc): `role_control_committed_before_probe` when an owner read that may bind to `round.baseline` (no wire
- * contradiction), not surely before every unsafe arm of `controls` nor surely after the probe, reads the readback's
+ * contradiction on any dimension: another principal or another concrete request path clears it, a query-only
+ * difference never does), not surely before every unsafe arm of `controls` nor surely after the probe, reads the readback's
  * leaf at `field` (the minted value committed before the probe); `null` otherwise, or when the readback's leaf is unread
  * or the baseline's (the delta stage judges both). Concurrent, unordered and unobserved relations veto.
  */

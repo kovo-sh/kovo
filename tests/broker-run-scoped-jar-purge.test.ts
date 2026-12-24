@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerHttpRequest,
   Grant,
@@ -13,6 +13,7 @@ import type {
 } from '../src/server/boundary/transport/broker.ts'
 import { runScopeKey } from '../src/server/boundary/transport/broker-jar-scope.ts'
 import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.run-scoped-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -53,7 +54,7 @@ function harness() {
     isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
   })
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: transport as never,
     storage: {
@@ -64,6 +65,7 @@ function harness() {
   const send = (run: string | undefined, path: string) => {
     const req: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: ORIGIN,
       method: 'GET',
       pathAndQuery: path,

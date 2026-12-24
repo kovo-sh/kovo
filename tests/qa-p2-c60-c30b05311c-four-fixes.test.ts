@@ -32,6 +32,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-causal-oob-producer.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 import type { ProveOobCallback } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { brokerArmIdentityOf } from './helpers/broker-arm-identity.ts'
 
 // ---------------------------------------------------------------------------------------------------------------
 // 1. sameJar: every credential-bearing request header binds the 304 to its 200 issuer.
@@ -219,6 +220,7 @@ function factsOf(exs: readonly Ex[]) {
       rawResponseBody: e.res ?? '{"ok":true}',
       startedAt: e.at,
       durationMs: 10,
+      armIdentity: brokerArmIdentityOf(e.who),
     })
   return log.orderedExchanges()
 }

@@ -15,28 +15,26 @@ export async function isRenderedInput(locator: PlaywrightFormLocator): Promise<b
 }
 
 /** One state a sign-in step waits for: Playwright `locator.waitFor` on the selector's first match. */
-interface StepWait {
+export interface StepWait {
   readonly selector: string
   readonly state: 'visible' | 'hidden'
 }
 
 /**
- * Wait until the first of `waits` holds (Playwright `locator.waitFor`), within `timeoutMs`; false when none does.
+ * Wait until the first of `waits` holds (Playwright `locator.waitFor`), within `timeoutMs`; null when none does.
  * Not reaching any of them is no error here: the step's own structural check right after names the failure.
  */
 export async function firstReached(
   page: PlaywrightFormPage,
   waits: readonly StepWait[],
   timeoutMs: number,
-): Promise<boolean> {
+): Promise<StepWait | null> {
   return await Promise.any(
-    waits.map(w =>
-      page.locator(w.selector).first().waitFor({ state: w.state, timeout: timeoutMs }),
-    ),
-  ).then(
-    () => true,
-    () => false,
-  )
+    waits.map(async w => {
+      await page.locator(w.selector).first().waitFor({ state: w.state, timeout: timeoutMs })
+      return w
+    }),
+  ).catch(() => null)
 }
 
 /**

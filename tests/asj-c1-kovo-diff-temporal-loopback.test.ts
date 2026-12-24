@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { responseCredentialAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
@@ -27,6 +27,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.asj-c1-temporal.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -200,7 +201,7 @@ async function runTwin(revokedStillAccepted: boolean, script: string, label: str
     audit: () => {},
     personas: new Map([[PERSONA, persona]]),
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     reauth: async () => {
       token = relogin('reauth')

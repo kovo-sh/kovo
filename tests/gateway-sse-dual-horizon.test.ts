@@ -85,6 +85,7 @@ async function fetchStream(origin: string, seen: SeenEvent[] | null) {
       return await broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin,
           method: 'GET',
           pathAndQuery: '/stream',

@@ -44,7 +44,7 @@ import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { extractTlsMetadata, type TransportConfig } from './transport.ts'
 import { requireExchangeResult } from './pipeline.ts'
 import type { BrokerPort, ExchangeCtx, ExchangeHooks, ExchangeRequest, PipelineTrace, Protocol } from './spi.ts'
-import { type GrantLoopbackOriginRemap, exchangeOriginRemapOf, remapExchangeHooks } from './broker-origin-remap.ts'
+import { type GrantLoopbackOriginRemap, remapExchangeHooks, requestOriginRemapOf } from './broker-origin-remap.ts'
 import { underDeadline } from './broker-wire-deadline.ts'
 import { acquireOriginWirePermit, type OriginBudgetBreakerConfig } from './origin-budget-breaker.ts'
 import { computeTokenWaitMs, refillTokenBucket } from './broker-admission-helpers.ts'
@@ -84,7 +84,7 @@ export type {
 export { resolveJarKey } from './broker-jar.ts'
 export type { BrowserMirrorCookie, ResolvedJarKey } from './broker-jar.ts'
 export type {
-  BrokerWebsocketFrame, BrokerWebsocketRequest, BrokerWebsocketResult, WebsocketTransport,
+  BrokerWebsocketFrame, BrokerWebsocketRequest, BrokerWebsocketResult, BrokerWebsocketSend, WebsocketTransport,
 } from './broker-ws.ts'
 
 export type { IsolatedPersonaSession, MintIsolatedSessionHandler, MintIsolatedSessionInput }
@@ -389,9 +389,9 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
 
   /** The single exchange chokepoint (H1 / WS): a grant-scoped origin remap rewrites only its own wire hops. */
   protected override runPipeline(request: ExchangeRequest, hooks: ExchangeHooks, hopLimit: number): Promise<ExchangeCtx> {
-    let remap: GrantLoopbackOriginRemap | undefined // P5C: an h1 hop's own fork dial, else the grant's remap
+    let remap: GrantLoopbackOriginRemap | undefined // P5C: the hop's own fork dial, else the grant's remap
     try {
-      remap = request.protocol === 'ws' ? request.grant.originRemap : exchangeOriginRemapOf(request.grant.originRemap, request.http)
+      remap = requestOriginRemapOf(request)
     } catch (err) {
       return Promise.reject(err)
     }

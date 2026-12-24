@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { withRecordedNegotiation } from '../src/server/boundary/transport/broker-request-send.ts'
 import type { WireCredentialProvenance } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -32,6 +32,7 @@ import { probeAnonReplayHeaders } from '../src/server/verify/coding-prove/prove-
 import { listenDisposable } from './helpers/disposable.ts'
 import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ANY_MEDIA = '*/*'
 const BROWSER_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
@@ -246,7 +247,9 @@ describe('broker wire Accept parity (c60-54db0bb06b)', () => {
       seen.push(req.headers.accept)
       res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
     })
-    const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+    const broker = new SealedRunBroker({
+      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    })
     t.after(() => broker.closeTransport())
     const grant: Grant = {
       origin: server.origin,
@@ -262,6 +265,7 @@ describe('broker wire Accept parity (c60-54db0bb06b)', () => {
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: server.origin,
           method: 'GET',
           pathAndQuery: '/api/notes/1',

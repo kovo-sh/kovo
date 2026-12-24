@@ -111,7 +111,7 @@ export function buildMountedSpecProbePlan(prefixes: readonly string[]): MountedS
   return { directPaths: [...direct], linksetPaths: [API_CATALOG_WELL_KNOWN_PATH] }
 }
 
-/** The plan's locations under `prefixes` themselves: no root location, no ancestor the caller did not name. */
+/** The plan's locations under `prefixes` themselves: no ancestor the caller did not name, the root only as `''`. */
 export function mountedOnlySpecProbePlan(prefixes: readonly string[]): MountedSpecProbePlan {
   const full = buildMountedSpecProbePlan(prefixes)
   const mounted = (path: string): boolean => prefixes.some(p => path.startsWith(`${p}/`))
@@ -293,8 +293,10 @@ function linkedPaths(origin: string, fetched: FetchedBody, kind: LinkedBodyKind)
  * through the same-origin locations it links (`Link: rel="service-desc"`, a catalog's RFC 9264 linkset, an empty
  * OpenAPI stub's `<pathname>/swagger-config` and that configuration's JSON `url` / `urls[].url` / `configUrl`), down to
  * `MAX_SPEC_DISCOVERY_HOP_DEPTH`. Every location is fetched at most once (the `probed` visited set ends link cycles).
- * The first non-null projection wins; a fetch `stop` ends the walk at once. The caller's `fetch` adapter owns egress,
- * ceilings and the complete-body check (a clipped body is a `skip`, never projected or followed).
+ * The first non-null projection ends the walk: a caller that wants every document repeats the walk until `absent`, its
+ * `fetch` re-reading settled bodies and its `project` returning `null` for a projected one. A fetch `stop` ends
+ * the walk at once. The caller's `fetch` adapter owns egress, ceilings and the complete-body check (a clipped body is a
+ * `skip`, never projected or followed).
  */
 export async function walkMountedSpecPlan<Hit, Stop>(
   plan: MountedSpecProbePlan,
@@ -381,6 +383,7 @@ async function probeOrigin(
           pathAndQuery: path,
           followRedirects: true,
           hopCustody: 'shared_explore',
+          egress: { plane: 'script_http', roundId: null },
           disableAutoReauth: true,
           runId: params.runId,
           assignmentId: params.assignmentId,

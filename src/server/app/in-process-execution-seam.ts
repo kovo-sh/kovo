@@ -52,6 +52,7 @@ import { buildV9LiveSeam } from '../engine/live-adapters.ts'
 import { splitV9PrincipalScope } from '../engine/live-bootstrap.ts'
 import type { GridPersonaPrincipal, GridPrincipal, GridRoute } from '../engine/proxy-grid.ts'
 import { wireTemplateIdentity } from '../protocol/operation-key.ts'
+import { sealRunEgress } from '../orchestration/run-egress-seal.ts'
 import { openRunSession, type RunSession } from '../orchestration/run-session.ts'
 import {
   createLlmTurnSource,
@@ -625,6 +626,14 @@ export async function createInProcessExecutionSeam(
   try {
     session = openRunSession(graph, source.prepare(graph, run), source)
     const declared = declaredPrincipals(opts.personas, session.approvedOrigins)
+    // The cell attests its own target (a declared lab off loopback included), so its seal reads that, not the session's.
+    const forkUniverse = cellForkUniverse(opts, fsSentinel)
+    const { primaryOrigin, approvedOrigins, personas } = session
+    sealRunEgress(services.broker, run.id, {
+      authority: 'run_session',
+      approvedOrigins: [primaryOrigin, ...approvedOrigins],
+      ...{ personas, forkUniverse: () => forkUniverse },
+    })
     const bound = Object.create(session, {
       principals: { value: declared.principals },
       scopePolicy: { value: declared.scopePolicy },
@@ -638,7 +647,7 @@ export async function createInProcessExecutionSeam(
       v9FsSentinel: fsSentinel,
       // DJ-DBDIFF: an in-process cell holds no lab DB custody of its own (a live session binds the run's lab DBs).
       v9DbSnapshot: { kind: 'unavailable', reason: 'in_process_cell_no_lab_db' },
-      v9ForkUniverse: cellForkUniverse(opts, fsSentinel),
+      v9ForkUniverse: forkUniverse,
       ...(seedRoutes.length > 0 ? { routes: [...(live.routes ?? []), ...seedRoutes] } : {}),
     }
     // Fail closed: the seam must resolve exactly the declared source mode (a white-box cell never runs black-box).

@@ -21,7 +21,6 @@ import { test } from 'node:test'
 import {
   BrokerDenied,
   RedactionCapacityError,
-  RequestBroker,
   resolveJarKey,
 } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
@@ -33,6 +32,7 @@ import { Store } from '../src/server/store.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { setupApprovedRun, stopExecution } from './v4-tier-helpers.ts'
 import { brokerRunStateCounts, brokerPersonaScopeMismatches } from './helpers/broker-run-state.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP_ORIGIN = 'https://app.example.test'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -133,7 +133,7 @@ test('13a.1: per-run redactedSecrets isolates runs, fails closed on cap overflow
     return { status: 200, headers, body, bodyBytes: Buffer.byteLength(body) }
   }
 
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport,
     storage: store,
@@ -147,6 +147,7 @@ test('13a.1: per-run redactedSecrets isolates runs, fails closed on cap overflow
   for (const path of ['/a1', '/a2', '/a3']) {
     const res = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: APP_ORIGIN, method: 'GET', pathAndQuery: path, runId: 'run-A', session: 's1' }, grantA, signal)
     assert.ok(!res.body.includes('secret-runA-'), `response on ${path} must scrub newly registered secret`)
   }
@@ -156,6 +157,7 @@ test('13a.1: per-run redactedSecrets isolates runs, fails closed on cap overflow
   for (const path of ['/b1', '/b2', '/b3']) {
     const res = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: APP_ORIGIN, method: 'GET', pathAndQuery: path, runId: 'run-B', session: 's1' }, grantB, signal)
     assert.ok(!res.body.includes('secret-runB-'), `response on ${path} must scrub Run B secret`)
   }
@@ -168,7 +170,8 @@ test('13a.1: per-run redactedSecrets isolates runs, fails closed on cap overflow
 
   // Re-observing an existing secret at cap is idempotent and must succeed while redacting live secrets
   const dupRes = await broker.executeHttp(
-    { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a3-dup', runId: 'run-A', session: 's1' },
+    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a3-dup', runId: 'run-A', session: 's1' },
     grantA,
     signal,
   )
@@ -178,7 +181,8 @@ test('13a.1: per-run redactedSecrets isolates runs, fails closed on cap overflow
   // 4th distinct secret in Run A MUST fail closed with typed RedactionCapacityError + degradation event
   await assert.rejects(
     () => broker.executeHttp(
-      { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a4-overflow', runId: 'run-A', session: 's1' },
+      { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+        origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a4-overflow', runId: 'run-A', session: 's1' },
       grantA,
       signal,
     ),
@@ -202,7 +206,8 @@ test('13a.1: per-run redactedSecrets isolates runs, fails closed on cap overflow
   const aSecrets = broker.getRegisteredSecrets('run-A').map(s => s.value)
   assert.deepEqual(aSecrets.sort(), ['secret-runA-0001', 'secret-runA-0002', 'secret-runA-0003'])
   const checkRes = await broker.executeHttp(
-    { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a-check', runId: 'run-A', session: 's1' },
+    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a-check', runId: 'run-A', session: 's1' },
     grantA,
     signal,
   )
@@ -215,7 +220,8 @@ test('13a.1: per-run redactedSecrets isolates runs, fails closed on cap overflow
 
   // After disposal, Run A can cleanly register new secrets again
   const postDispose = await broker.executeHttp(
-    { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a4-overflow', runId: 'run-A', session: 's1' },
+    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a4-overflow', runId: 'run-A', session: 's1' },
     grantA,
     signal,
   )
@@ -236,7 +242,7 @@ test('13a.2: unified resolveJarKey keeps HTTP session jars and sessionCookiesFor
     body: JSON.stringify({ ok: true }),
     bodyBytes: 11,
   })
-  const broker = new RequestBroker({ resolve: async () => [PUBLIC_ADDR], transport })
+  const broker = new SealedRunBroker({ resolve: async () => [PUBLIC_ADDR], transport })
   const alicePersona = makePersona('alice', 'alice_vault_tok_42')
   const grantRun42 = makeGrant({ runId: 'run-policy-42', personas: [alicePersona] })
   const grantOther = makeGrant({ runId: 'run-policy-99', personas: [alicePersona] })
@@ -250,7 +256,8 @@ test('13a.2: unified resolveJarKey keeps HTTP session jars and sessionCookiesFor
     sessionGroupRole: 'probe' as const,
   }
   await broker.executeHttp(
-    { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/bootstrap', ...reqScope },
+    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/bootstrap', ...reqScope },
     grantRun42,
     signal,
   )
@@ -302,7 +309,7 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps to empty while 
     }
   }
 
-  const broker = new RequestBroker({ resolve: async () => [PUBLIC_ADDR], transport })
+  const broker = new SealedRunBroker({ resolve: async () => [PUBLIC_ADDR], transport })
   const engine = new Execution(storage, { backend: stubBackend(), broker })
   t.after(() => stopExecution(engine as never))
 
@@ -317,6 +324,7 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps to empty while 
     await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: APP_ORIGIN, method: 'GET', pathAndQuery: `/api/me?run=${runId}`, runId, session: 's1', persona: 'alice' },
       grant,
       signal,
@@ -326,6 +334,7 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps to empty while 
       () => broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: APP_ORIGIN, method: 'GET', pathAndQuery: `/api/me?run=${runId}`, runId, session: 's2', persona: 'bob' },
         grant,
         signal,
@@ -337,6 +346,7 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps to empty while 
     await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: APP_ORIGIN, method: 'GET', pathAndQuery: `/api/me?run=${runId}`, runId, session: 's1', persona: 'alice', scopeRevision: 2 },
       grant,
       signal,

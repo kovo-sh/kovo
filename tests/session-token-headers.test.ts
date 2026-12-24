@@ -22,6 +22,7 @@ import { test, type TestContext } from 'node:test'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
 import { issuedSessionHeaders } from '../src/server/boundary/auth/issued-session-headers.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import { createCustodyExchangeRecorder } from '../src/server/boundary/auth/observed-custody-manifest.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
 import {
   buildPersonaHeader,
@@ -37,6 +38,8 @@ import {
 } from '../src/server/engine/exchange-custody-helpers.ts'
 import { toBrokerRequest } from '../src/server/engine/live-egress.ts'
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
+import { toLosslessHeaderList } from '../src/server/core/http/header-planes.ts'
+import { CREDENTIAL_PROVENANCE_BUDGET } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { issuedHeaderLab, type IssuedHeaderApp } from './helpers/issued-header-lab.ts'
@@ -195,7 +198,11 @@ test('captured headers are attested persona custody, redacted, and never reach a
     broker.executeHttp(
       {
         ...{ origin: app.origin, method: 'GET', pathAndQuery, followRedirects: true },
-        ...{ hopCustody: 'shared_explore', ...(persona ? { persona } : {}) },
+        ...{
+          hopCustody: 'shared_explore',
+          egress: { plane: 'script_http', roundId: null } as const,
+          ...(persona ? { persona } : {}),
+        },
       },
       grant,
       AbortSignal.timeout(5_000),
@@ -306,7 +313,9 @@ test('a proven vault header is persona-owned: a caller copy never reaches the br
     {
       ...{ origin: lab.origin, method: 'GET', path: '/api/me', principalId: 'ada' },
       headers: sent,
-    } as never,
+      hopCustody: 'isolated_prove',
+      round: { kind: 'no_round', reason: 'test' },
+    },
     () => {},
   )
   assert.deepEqual(brokerReq.headers, { 'x-project-id': PROJECT })
@@ -430,6 +439,15 @@ test('every value the sign-in issued is a candidate, whatever its name or shape:
     [APP]: { Authorization: `Token ${token}` },
   })
   assert.deepEqual(captured([signIn({}, body), page({ authorization: `Bearer ${token}` })]), {})
+  // Q2c: wrapped the same way in a header of the app's own; but never the typed pair itself, though the app repeats the
+  // account name.
+  const pair = (text: string) => Buffer.from(text).toString('base64')
+  for (const value of [`Token ${token}`, `Token token="${token}"`, pair(`${EMAIL}:${token}`)])
+    assert.deepEqual(captured([signIn({}, body), page({ 'x-custom-auth': value })]), {
+      [APP]: { 'x-custom-auth': value },
+    })
+  const typedPair = { 'x-custom-auth': `Basic ${pair(`${EMAIL}:${PASSWORD}`)}` }
+  assert.deepEqual(captured([signIn({}, { ...body, email: EMAIL }), page(typedPair)]), {})
   // Framing names, whatever they carry.
   for (const name of ['x-csrf-token', 'x-forwarded-user', 'accept-language', 'proxy-connection'])
     assert.deepEqual(captured([signIn({ [name]: token }, body), page({ [name]: token })]), {}, name)
@@ -442,4 +460,24 @@ test('every value the sign-in issued is a candidate, whatever its name or shape:
   // No sign-in request in the capture, or an origin the persona's credentials may not go to.
   assert.deepEqual(captured([page({ 'x-user-token': token })]), {})
   assert.deepEqual(captured([signIn({}, body), page({ 'x-user-token': token })], false), {})
+})
+
+test('a page that retries a refused write for as long as it is open leaves room for the next session header', async () => {
+  const recorder = createCustodyExchangeRecorder()
+  const refuse = (url: string, headers: Record<string, string>) =>
+    recorder.onRefused({ method: 'POST', url }, toLosslessHeaderList(headers))
+  for (let i = 0; i <= CREDENTIAL_PROVENANCE_BUDGET.maxExchanges; i += 1)
+    refuse(`${APP}/poll?t=${i}`, { 'x-session': 'one' })
+  refuse(`${APP}/poll`, { 'x-session': 'two' })
+  refuse('http://api.app-a.test:3000/poll', { 'x-session': 'one' })
+  const { exchanges, truncated } = await recorder.settle()
+  assert.equal(truncated, false)
+  assert.deepEqual(
+    exchanges.map(({ url, requestHeaders }) => [new URL(url).host, requestHeaders['x-session']]),
+    [
+      ['app-a.test:3000', 'one'],
+      ['app-a.test:3000', 'two'],
+      ['api.app-a.test:3000', 'one'],
+    ],
+  )
 })

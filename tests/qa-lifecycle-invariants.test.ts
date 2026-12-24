@@ -1067,6 +1067,7 @@ describe('Matrix 4: Real loopback network-edge fixtures (308 apex->www, uniform 
 
     const brokerRes = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: apexLoopbackOrigin,
       method: 'GET',
       pathAndQuery: '/pricing?plan=pro',
@@ -1083,6 +1084,7 @@ describe('Matrix 4: Real loopback network-edge fixtures (308 apex->www, uniform 
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: apexLoopbackOrigin,
         method: 'GET',
         pathAndQuery: '/pricing',
@@ -1129,6 +1131,7 @@ describe('Matrix 4: Real loopback network-edge fixtures (308 apex->www, uniform 
     for (const p of paths) {
       const r = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: wallSrv.origin, method: 'GET', pathAndQuery: p }, grant, signal)
       assert.equal(r.status, 401)
       assert.equal(broker.isCircuitOpen(wallSrv.origin), false, `Uniform 401 on ${p} must never open circuit breaker`)
@@ -1160,6 +1163,7 @@ describe('Matrix 4: Real loopback network-edge fixtures (308 apex->www, uniform 
     })
     const personaRes = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: wallSrv.origin,
       method: 'GET',
       pathAndQuery: '/api/v1/private',
@@ -1216,6 +1220,7 @@ describe('Matrix 4: Real loopback network-edge fixtures (308 apex->www, uniform 
     // Hit 1 on /route-a -> observed 525, threshold (2) not reached yet
     const r1 = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: cfSrv.origin, method: 'GET', pathAndQuery: '/route-a' }, grant, signal)
     assert.equal(r1.status, 525)
     assert.equal(broker.isCircuitOpen(cfSrv.origin), false)
@@ -1223,7 +1228,8 @@ describe('Matrix 4: Real loopback network-edge fixtures (308 apex->www, uniform 
 
     // Hit 2 on /route-b (different path!) -> trips origin-wide circuit breaker
     await assert.rejects(
-      broker.executeHttp({ hopCustody: 'host_choreography', origin: cfSrv.origin, method: 'GET', pathAndQuery: '/route-b' }, grant, signal),
+      broker.executeHttp({ hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+        origin: cfSrv.origin, method: 'GET', pathAndQuery: '/route-b' }, grant, signal),
       (err: unknown) => err instanceof BrokerCircuitOpen,
       'Second Cloudflare 525 across distinct paths must open origin-wide circuit breaker',
     )
@@ -1237,7 +1243,8 @@ describe('Matrix 4: Real loopback network-edge fixtures (308 apex->www, uniform 
 
     // Hit 3 on /route-c while breaker is open -> short-circuits locally WITHOUT touching server!
     await assert.rejects(
-      broker.executeHttp({ hopCustody: 'host_choreography', origin: cfSrv.origin, method: 'GET', pathAndQuery: '/route-c' }, grant, signal),
+      broker.executeHttp({ hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+        origin: cfSrv.origin, method: 'GET', pathAndQuery: '/route-c' }, grant, signal),
       (err: unknown) => err instanceof BrokerCircuitOpen,
     )
     assert.equal(
@@ -1252,6 +1259,7 @@ describe('Matrix 4: Real loopback network-edge fixtures (308 apex->www, uniform 
     mode = '200'
     const recovered = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: cfSrv.origin, method: 'GET', pathAndQuery: '/route-d' }, grant, signal)
     assert.equal(recovered.status, 200)
     const closedState = broker.getCircuitState(cfSrv.origin)

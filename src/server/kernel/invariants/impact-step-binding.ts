@@ -220,6 +220,15 @@ export function chainHostOrder<S extends object>(chain: readonly S[]): ChainOrde
   })
 }
 
+/**
+ * a51932b468b7: two pre-probe reads served one view: the same 2xx status and byte-identical observed response bodies
+ * (`observedCustodyText`; an unread or digest-only body binds nothing, so any doubt keeps the latest baseline).
+ */
+function sameServedView(a: BindingStep, b: BindingStep): boolean {
+  const [x, y] = [custodyBody(a.body ?? null), custodyBody(b.body ?? null)]
+  return x !== null && y !== null && x === y && a.status === b.status
+}
+
 /** A post-mutation readback is a 2xx read; a 404/410 counts only after a DELETE (an error envelope is no record). */
 function isAdmissibleReadback(read: BindingStep, probeIsDelete: boolean): boolean {
   const outcome = foldStatus(read.status)
@@ -254,16 +263,26 @@ export function readbackPairInOrder<S extends BindingStep>(
   probe: S,
   opts: { readonly probeIsDelete: boolean; readonly anyBaseline: (after: S) => boolean },
 ): { before: S | null; after: S | null } {
-  const pairBy = (oneReader: (r: S, t: S) => boolean) => {
-    const baselineOf = (t: S | null): S | null =>
-      [...reads]
+  const pairBy = (oneReader: (r: S, t: S) => boolean, negotiated: boolean) => {
+    // recall-373d5e0562: a one-reader baseline negotiating the readback's own Accept wins over a later drifted read
+    // (which W2 `sameReadbackNegotiation` vetoes); with none, the last candidate stays the pick, so the veto still runs.
+    // a51932b468b7: only when every skipped later candidate served that baseline's exact body (`sameServedView`): a
+    // skipped read already showing another state (the probe value, unrecorded drift) keeps the last pick, so W2 vetoes.
+    const baselineOf = (t: S | null): S | null => {
+      const candidates = [...reads]
         .reverse()
-        .find(
+        .filter(
           r =>
             order.citedBefore(r, probe) &&
             outcomeIsOk(foldStatus(r.status)) &&
             (!t || (oneReader(r, t) && (opts.anyBaseline(t) || sameImpactTarget(r, t)))),
-        ) ?? null
+        )
+      const at = t && negotiated ? candidates.findIndex(r => sameReadbackNegotiation(r, t)) : -1
+      const bound = at < 0 ? undefined : candidates[at]
+      const skippedAgree =
+        bound !== undefined && candidates.slice(0, at).every(r => sameServedView(r, bound))
+      return (skippedAgree ? bound : candidates[0]) ?? null
+    }
     const after =
       reads.find(
         r =>
@@ -273,9 +292,9 @@ export function readbackPairInOrder<S extends BindingStep>(
       ) ?? null
     return { before: baselineOf(after), after }
   }
-  const own = pairBy(sameReadbackReader)
+  const own = pairBy(sameReadbackReader, true)
   if (own.after) return own
-  const base = pairBy(() => true)
+  const base = pairBy(() => true, false)
   return base.before && base.after && sameImpactPrincipal(base.before, base.after)
     ? { before: null, after: base.after }
     : base

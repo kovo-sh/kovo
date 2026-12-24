@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { newRun, type HttpMethod } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker, type BrokerHttpRequest, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import { captureV9ExchangeCustody } from '../src/server/engine/exchange-custody-helpers.ts'
 import { evaluateModernSaasKernelCase, type CustodyExchange, type ModernSaasParityRequest, type ParityScaCorrelationResult } from './helpers/modern-saas-kernel-inputs.ts'
@@ -73,6 +73,7 @@ import type { V8OracleFamily } from '../src/server/v8-oracle-families.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -996,7 +997,7 @@ test('path parity [verifyReplaySpec]: retired declarative jq VM fails closed and
       const spec = buildReplaySpec(c, origin, label)
       const res = await verifyReplaySpec({
         spec,
-        broker: new RequestBroker({ rejectUnauthorized: false }),
+        broker: new SealedRunBroker({ rejectUnauthorized: false }),
         backend,
         grant,
         // The case's own signal is the only clock: a fixed per-call timer can fire on a still-progressing loopback
@@ -1573,7 +1574,7 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
 
     let cursor = 0
     const effectiveEgressIp = egressIpOverride !== undefined ? egressIpOverride : (ms.brokerEgressIp ?? null)
-    const broker = new RequestBroker({
+    const broker = new SealedRunBroker({
       resolve: async () => [{ address: '127.0.0.1', family: 4 }],
       storage: store,
       // A reset-less 429 arms a route cooldown (default 1s real sleep before the next exchange); verdicts come
@@ -1607,6 +1608,7 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
       const res = await broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin, method: ex.method as HttpMethod, pathAndQuery: ex.pathAndQuery,
           headers: { ...(ex.requestHeaders ?? {}) },
           ...(usePersona && ex.persona ? { persona: ex.persona } : {}),

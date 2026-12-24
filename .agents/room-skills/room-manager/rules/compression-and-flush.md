@@ -31,12 +31,11 @@ Hard if/then operating triggers. Complements [`test-ladder.md`](../../../rules/t
   1. **Stream mid-run confirmations** as they occur instead of waiting for end-of-batch scorecards, and run continuous DeepSeek Flash SaaS sweeps across `w2`/`w3` without hoarding fixes.
   2. **Early-exit seeded-defect (true-positive) twins on first confirm** (never burn extra turns/minutes after first confirmation).
   3. **Auto-diagnose the first completed `FN`** immediately via read-only forensics (`file:line` + failure class) without waiting for a wave barrier.
-- **If** selecting a model/provider tier for verification, **then** prefer healthy free endpoints first and fail over immediately onto cheap OpenRouter DeepSeek Flash rather than burning wall-clock on stalled free endpoints (preserving `0.0%` clean-twin FP, R3-05, Bitter-Lesson, and off-`local` benchmarks):
+- **If** selecting a model/provider tier for verification, **then** climb this order (preserving `0.0%` clean-twin FP, R3-05, Bitter-Lesson, and off-`local` benchmarks):
   1. `$0` (Rung 1 kernel fuzzer, Rung 2 web-quirk matrix, cassette playback) — for `<20s` wall-clock speed
   2. Healthy free-tier priority pool (`Azure -> OpenScale -> ...`, DeepSeek Flash)
-  3. Immediate failover to cheap OpenRouter DeepSeek Flash (never stall waiting on degraded free endpoints)
+  3. Cheap OpenRouter DeepSeek Flash: on any stall or timeout, also mid-run, fail over at once (another healthy free endpoint, else this tier) with deadline credit, so stall wait never consumes execution budget
   4. Hold frontier/paid models (`ergo`) until DeepSeek is consistently confirming on the target class.
-- **If** a provider stalls or times out mid-run, **then** trigger fast provider stall failover onto healthy free endpoints → OpenRouter DeepSeek Flash and apply deadline credit so upstream stall wait never consumes execution budget.
 - **If** launching micro-apps or benchmark sweeps, **then** **never run them on `local`** — always schedule off-`local` onto headless remote pool workers (`kovo-worker-1..3` via `scripts/run-micro-exercises.ts --remote auto` / `scripts/pool-scheduler.mjs`).
 
 ## 6. Spin Off Deep Design Debates Early

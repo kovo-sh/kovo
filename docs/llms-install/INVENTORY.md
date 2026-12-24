@@ -80,7 +80,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-11 [core] Exit 8 `usage`. «You typed the command wrong.»
 - S2-12 [core] Exit 1 `error`: show, retry once, then stop. «Re-run once. If it fails again, stop.»
 - S2-13 [core] Work in progress: `ok` with a running job; do not ask the user; wait 30 seconds and re-run. «`data.job.kind` = `running`» «do not ask the user anything» «Wait about 30 seconds and run the same command again»
-- S2-14 [cli:setup.mjs] The running message carries the progress and when to check back. «Check again in about 30 seconds.»
+- S2-14 [cli:setup-lab-commands.mjs] The running message carries the progress and when to check back. «Check again in about 30 seconds.»
 - S2-15 [dropped:same rule as GR-08] No call blocks for longer than about 30 seconds.
 - S2-16 [ref:lab-file] One boot of a lab at a time, shared by setup and lab boot. «Only one boot of a lab runs at a time»
 - S2-17 [core] Windows updates label: tell the user once. «"Windows is installing updates first; this can take a while"» «tell the user once, in plain words» «do not repeat it on every check»
@@ -236,11 +236,11 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - PA-13 [ref:test-accounts] Never run `--secret-prompt`; stdin only for lab passwords or a named file. «Never run `--secret-prompt` yourself.»
 - PA-14 [cli:persona.mjs] The missing-secret message tells the agent to relay the line. «The user (not the agent) runs the line below in their own terminal»
 - PA-15 [ref:test-accounts] Test each account. «kovo persona test alice --json»
-- PA-16 [cli:persona.mjs] `inconclusive`: retry with a signed-in page. «Retry with a page only signed-in users can open»
+- PA-16 [cli:persona-sign-in-check.mjs] `inconclusive`: retry with a signed-in page. «Retry with a page only signed-in users can open»
 - PA-17 [ref:test-accounts] `refused`: the secret is fine; keep the account. «do not remove the account»
-- PA-18 [cli:persona.mjs] `refused`: which origins plain HTTP sign-in works on. «Sign in through the lab origin (http://<service>:<port> on a local-lab project) or an HTTPS origin, »
-- PA-19 [cli:persona.mjs] `rejected`: fix, remove and add again. «The app refused these credentials: if the secret is wrong or expired, remove the persona and add it »
-- PA-20 [cli:persona.mjs] Other outcomes: check the sign-in page first. «--verify-path is a page only signed-in users can open»
+- PA-18 [cli:persona-sign-in-check.mjs] `refused`: which origins plain HTTP sign-in works on. «Sign in through the lab origin (http://<service>:<port> on a local-lab project) or an HTTPS origin, »
+- PA-19 [cli:persona-sign-in-check.mjs] `rejected`: fix, remove and add again. «The app refused these credentials: if the secret is wrong or expired, remove the persona and add it »
+- PA-20 [cli:persona-sign-in-check.mjs] Other outcomes: check the sign-in page first. «--verify-path is a page only signed-in users can open»
 - PA-21 [ref:test-accounts] Scan with personas; the scan envelope's persona fields. «`data.personas.approved`» «A scan without `--persona` runs signed out.»
 - PA-22 [ref:test-accounts] Apps with paid plans: subscribe one account, keep one free. «**Keep one account free**» «`data.personas[].entitlement`»
 - PA-23 [ref:test-accounts] Read how the app links a Stripe customer to a user, then pick api or checkout mode. «read the app's code first» «--customer-metadata userId=user_ada» «--checkout-path '/api/checkout?plan=pro'»
@@ -252,8 +252,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - PA-31 [ref:test-accounts] Accounts of a Google, Microsoft or OIDC app come from `signIn.accounts`, with roles and groups, and sign in from the URL that starts it. «`signIn.accounts`» «with `--login-url` set to the app's own URL that starts that sign-in»
 - PA-32 [ref:test-accounts] A sign-in page with both a password form and a provider control: a listed account follows the control. «Kovo follows that control, whatever its label»
 - PA-33 [ref:test-accounts] With several providers on the page, an account's `provider` picks one; Google sends no roles. «give the account a `provider`» «`google_sends_no_roles`»
-- PA-29 [cli:persona.mjs] Signed in, but the API ignored the session: token accounts. «The API may not read the browser session»
-- PA-30 [cli:persona.mjs] `inconclusive` for a login account: an API that ignores the session needs a token account. «a token account works»
+- PA-29 [cli:persona-sign-in-check.mjs] Signed in, but the API ignored the session: token accounts. «The API may not read the browser session»
+- PA-30 [cli:persona-sign-in-check.mjs] `inconclusive` for a login account: an API that ignores the session needs a token account. «a token account works»
 
 ## Live app (reference)
 

@@ -104,6 +104,8 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     board,
     host,
     rootId: 'root',
+    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    leadPacket: () => null,
     now: () => NOW,
   })
   return { board, root, launched, counters, clock }

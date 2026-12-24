@@ -52,7 +52,13 @@ test('broker address validation throws BrokerDenied carrying the typed egress co
     const grant: Grant = { tier: 3, canRead: () => true, audit: () => {} }
     await assert.rejects(
       broker.executeHttp(
-        { hopCustody: 'host_choreography', origin: ORIGIN, method: 'GET', pathAndQuery: '/health' },
+        {
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
+          origin: ORIGIN,
+          method: 'GET',
+          pathAndQuery: '/health',
+        },
         grant,
         AbortSignal.timeout(3_000),
       ),

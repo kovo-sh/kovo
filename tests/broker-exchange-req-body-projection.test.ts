@@ -100,6 +100,7 @@ describe('broker request-body projection', () => {
         const res = await broker.executeHttp(
           {
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin: h1Origin,
             method,
             pathAndQuery: '/items',
@@ -118,7 +119,13 @@ describe('broker request-body projection', () => {
       }
       for (const method of ['GET', 'DELETE', 'HEAD'] as const) {
         const res = await broker.executeHttp(
-          { hopCustody: 'host_choreography', origin: h1Origin, method, pathAndQuery: '/items' },
+          {
+            hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
+            origin: h1Origin,
+            method,
+            pathAndQuery: '/items',
+          },
           grant,
           sig,
         )
@@ -136,6 +143,7 @@ describe('broker request-body projection', () => {
       const seeOther = await broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: h1Origin,
           method: 'POST',
           pathAndQuery: '/see-other',
@@ -160,6 +168,7 @@ describe('broker request-body projection', () => {
       const temp = await broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: h1Origin,
           method: 'PUT',
           pathAndQuery: '/temp-redirect',
@@ -190,6 +199,7 @@ describe('broker request-body projection', () => {
       const res = await broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: h1Origin,
           method: 'POST',
           pathAndQuery: '/items',

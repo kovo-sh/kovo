@@ -12,7 +12,6 @@ import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import {
   BrokerDenied,
@@ -21,6 +20,7 @@ import {
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { NON_DESTRUCTIVE_SAFETY_RULES } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.bearer-death.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -75,7 +75,7 @@ function harness(
     personas: new Map(personas.map(p => [p.handle, p])),
   }
   const json = { 'content-type': 'application/json' }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
     mintIsolatedSession: async ({ personaHandle }) => ({
@@ -108,6 +108,7 @@ function harness(
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null } as const,
         origin: ORIGIN,
         persona,
         runId,

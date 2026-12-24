@@ -9,7 +9,7 @@ import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { REDEEMED_TOKEN_ADMITTED_EVENT } from '../src/server/boundary/transport/broker-redeemed-tokens.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
-import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
 import {
   disposePrincipalCustodyStore,
   getOrCreatePrincipalCustodyStore,
@@ -23,6 +23,7 @@ import type {
   Grant,
   PublicAddress,
 } from '../src/server/boundary/transport/broker.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
 
@@ -47,7 +48,7 @@ function harness() {
     },
     event: (_r: string | null, kind: string) => void events.push({ kind }),
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
     transport: async (_url, _addr, _signal, req) => {
@@ -81,6 +82,7 @@ function harness() {
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null } as const,
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/api/me',

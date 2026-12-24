@@ -28,11 +28,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import {
-  type BrokerExchangeResult,
-  type Grant,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
+import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
@@ -57,6 +53,7 @@ import {
 } from '../src/server/verify/fact-credential-custody.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const CANARY = 'kovo_tc_7c4e1a9b3d5f4e2a8b6c0d1e3f5a7b9c'
 const UNISSUED_TEAM = 9137
@@ -288,7 +285,7 @@ let runSeq = 0
 async function drive(twin: Twin, steps: readonly Step[]): Promise<Hop[]> {
   resetApp(twin)
   const runId = `run-dj-rcp-s4-${twin}-${(runSeq += 1)}`
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     transportConfig: { http2: false },
   })
@@ -310,6 +307,7 @@ async function drive(twin: Twin, steps: readonly Step[]): Promise<Hop[]> {
       const res = await broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin,
           method: step.method,
           pathAndQuery: step.path,

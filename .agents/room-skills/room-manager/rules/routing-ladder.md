@@ -26,7 +26,7 @@ Claude-hosted rooms and scripts can call Gemini directly through the same dispat
 node scripts/kovo-dispatch.mjs --stream <slug> --model neon-low|neon-medium|neon|neon-xhigh|carbon --mode research|ops|implement --prompt-file <f>
 ```
 
-- **Supported `--model` values:** `neon-low` (`gemini-4-neon`, effort `low`), `neon-medium` (`gemini-4-neon`, effort `medium`), `neon` (`gemini-4-neon`, effort `high`), `neon-xhigh` (`gemini-4-neon`, effort `xhigh`), `carbon` (`gemini-4-carbon`, effort `high`), exact IDs `gemini-4-neon` / `gemini-4-carbon` (`high`), or any `gemini-<ver>-<name>` ID (passthrough at effort `high`).
+- **Effort per alias:** `neon-low|neon-medium|neon|neon-xhigh` = `gemini-4-neon` at `low|medium|high|xhigh`; `carbon` = `gemini-4-carbon` `high`; any `gemini-*` ID passes through at `high`.
 - **Claude-hosted agent-docs delegation:** Neon `implement` `--dag` jobs per [`agent-docs-authorship.md`](agent-docs-authorship.md).
 - **`agy` execution:** `agy … --print=<prompt>` (`research`: default mode + read-only `--settings`; `ops`/`implement`/`review`: `--mode auto --dangerously-skip-permissions`), placed by `scripts/lib/agy-node-registry.mts` (session pin → signed-in remote node with most Gemini quota → local); no Claude quota lane; Claude-only `--effort` is rejected.
 - **Mode rules & implement guardrail:** see [`gemini-workers.md`](gemini-workers.md).

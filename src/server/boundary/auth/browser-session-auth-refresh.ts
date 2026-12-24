@@ -19,11 +19,8 @@ import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import { canonicalPathAndQuery, normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { buildPlaywrightChromiumLaunchOptions } from '../browser/launch.ts'
 import { admitBrowserHttpUrl, livenessEvidenceOrigin } from './auth-origin-policy.ts'
-import type {
-  AuthOriginPolicy,
-  AuthPolicyCell,
-  resolveAuthOriginPolicy,
-} from './auth-origin-policy.ts'
+import type { AuthPolicyCell } from './auth-loopback-proxy.ts'
+import type { AuthOriginPolicy, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
 import { createAuthWireObserver, mergeRefreshObservedHeaders } from './auth-wire-observer.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,

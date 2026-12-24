@@ -133,8 +133,16 @@ describe('target surface collapse watchdog', () => {
       },
     } as unknown as KovoScanRuntime)
     for (const p of ['/a', '/b', '/c'])
-      await rt.broker.send('admin', { method: 'GET', url: `${TARGET}${p}` })
-    await rt.broker.send('admin', { method: 'POST', url: `${TARGET}/config` })
+      await rt.broker.send('admin', {
+        method: 'GET',
+        url: `${TARGET}${p}`,
+        round: { kind: 'no_round', reason: 'test' },
+      })
+    await rt.broker.send('admin', {
+      method: 'POST',
+      url: `${TARGET}/config`,
+      round: { kind: 'no_round', reason: 'test' },
+    })
     assert.equal(
       targetSurfaceCollapseFact(board, () => {}),
       '',

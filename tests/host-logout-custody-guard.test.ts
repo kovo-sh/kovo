@@ -86,7 +86,11 @@ async function assertAllPersonasLive(
   rt: Awaited<ReturnType<typeof sessionRuntime>>,
 ): Promise<void> {
   for (const p of PERSONAS) {
-    const me = await rt.broker.send(p, { method: 'GET', url: '/api/me' })
+    const me = await rt.broker.send(p, {
+      method: 'GET',
+      url: '/api/me',
+      round: { kind: 'no_round', reason: 'test' },
+    })
     assert.equal(me.status, 200, `${p} session must survive`)
     assert.equal(JSON.parse(me.body).user, p, 'the persona jar still carries its own credential')
   }
@@ -97,7 +101,16 @@ describe('host logout custody guard', () => {
     const app = await startSessionApp()
     const rt = await sessionRuntime(app.origin)
     for (const p of PERSONAS) {
-      assert.equal((await rt.broker.send(p, { method: 'GET', url: '/api/clear' })).status, 401)
+      assert.equal(
+        (
+          await rt.broker.send(p, {
+            method: 'GET',
+            url: '/api/clear',
+            round: { kind: 'no_round', reason: 'test' },
+          })
+        ).status,
+        401,
+      )
     }
     await assertAllPersonasLive(rt)
     await assertAllPersonasLive(rt)

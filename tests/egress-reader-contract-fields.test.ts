@@ -165,7 +165,13 @@ test('RequestBroker consumes reader custody on the H1 exchange path', async t =>
     try {
       const sig = AbortSignal.timeout(5_000)
       const viaH1 = await broker.executeHttp(
-        { hopCustody: 'host_choreography', origin: h1, method: 'GET', pathAndQuery: '/x' },
+        {
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
+          origin: h1,
+          method: 'GET',
+          pathAndQuery: '/x',
+        },
         grantFor(h1),
         sig,
       )

@@ -113,6 +113,25 @@ export interface BrowserRequestInitiator {
 /** DJ-AFL S2.5: one jar cookie's host-minted stand-in value, sent in that cookie's own `Cookie` pair slot. */
 export type HostCookieSlotSwap = RuntimeHostCookieSlotSwap
 
+/**
+ * How the live egress judge (`live-egress-judge.ts`) reads one request. `roundId` scopes its refusals and its revert
+ * exemption (`null`: a hop outside any round). A page's own request guard is asked, beside the judge, before a followed
+ * 307 / 308 repeats the request's method and body at `url`; a rejection denies the exchange and nothing is sent there.
+ */
+export type HttpEgressAdmission =
+  | {
+      readonly plane: 'script_http' | 'auth_handshake' | 'retest_replay' | 'non_run_bootstrap'
+      readonly roundId: string | null
+    }
+  | {
+      readonly plane: 'page_http'
+      readonly roundId: string | null
+      readonly admitRepeatedWrite: (hop: {
+        readonly method: string
+        readonly url: string
+      }) => Promise<void>
+    }
+
 export interface BrokerHttpRequest {
   origin: string
   method: HttpMethod
@@ -185,11 +204,8 @@ export interface BrokerHttpRequest {
   assignmentId?: string
   scopeRevision?: number
   followRedirects?: boolean
-  /**
-   * Host-only (a browser page's live-write seal): asked before a followed 307 / 308 repeats this request's method and body
-   * at `url`; a rejection denies the exchange and nothing is sent there. Absent: the redirect's own scope admission alone.
-   */
-  admitRepeatedWrite?: (hop: { readonly method: string; readonly url: string }) => Promise<void>
+  /** Host-stamped egress admission, required: which plane sent the hop, in which round, and who judges its repeats. */
+  readonly egress: HttpEgressAdmission
   /** Host-only local-lab opt-in to preserve un-normalized path segments on the HTTP wire (`prove.fileBoundary`). */
   rawWirePath?: boolean
   /** v6: explicit staging setup/cleanup hook context (scope-policy). */

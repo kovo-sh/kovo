@@ -16,6 +16,7 @@ import type { LoopbackProxyPolicy } from './gateway.ts'
 import type { VirtualUpstreamMap } from './gateway-virtual-upstream.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { isProvenReadOnlyClientMessage } from '../../protocol/ws-client-message-proof.ts'
 import { defaultEgressBoundary } from './spi.ts'
 import { createWsHandshakeWireObserver } from './ws-handshake-wire-observer.ts'
 
@@ -61,22 +62,19 @@ export type CrossSiteTargetCustody =
   | { readonly kind: 'guarded'; readonly admit: (hop: LoopbackForwardHop) => Promise<void> }
   | { readonly kind: 'read_only' }
 
-/**
- * The proxy hook of `custody`. A plaintext target's only tunnels are `ws://` upgrades (a `GET`), so just an `https:`
- * target's tunnel, whose requests the proxy cannot read, is judged.
- */
-function targetAdmissionOf(target: URL, custody: CrossSiteTargetCustody): ForwardAdmission {
+/** The proxy hook of `custody`: `guarded` judges every hop, a plaintext socket's upgrade and client messages included. */
+function targetAdmissionOf(custody: CrossSiteTargetCustody): ForwardAdmission {
   switch (custody.kind) {
     case 'read_only':
       return async hop => {
-        // A tunnel carries the same fixed script's reads (https), or a `ws://` upgrade.
+        // An `https:` target's tunnel carries the same fixed script's reads.
         if (hop.kind === 'request' && !isReplaySafeReadMethod(hop.method))
           throw new Error(`read-only session refused a ${hop.method} request`)
+        if (hop.kind === 'ws_c2s_frame' && !isProvenReadOnlyClientMessage(hop))
+          throw new Error('read-only session refused a WebSocket message')
       }
     case 'guarded':
-      return async hop => {
-        if (hop.kind === 'request' || target.protocol === 'https:') await custody.admit(hop)
-      }
+      return custody.admit
     default:
       return assertNever(custody, 'CrossSiteTargetCustody')
   }
@@ -90,7 +88,7 @@ export async function createCrossSiteLoopbackProxy(
   custody: CrossSiteTargetCustody,
 ): Promise<CrossSiteLoopbackProxy> {
   const policy = {
-    ...exactOriginPolicy(target, targetAdmissionOf(target, custody)),
+    ...exactOriginPolicy(target, targetAdmissionOf(custody)),
     virtualUpstreams,
   }
   if (wsCookies.kind === 'unobserved') {

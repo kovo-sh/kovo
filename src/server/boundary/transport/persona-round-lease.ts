@@ -188,7 +188,7 @@ export function principalAddressedBy(
   runKey: string,
   pathname: string,
 ): SharedPrincipalAddress {
-  const shared = ledgers.selfPrincipals.sharedPrincipalAddressedBy(runKey, pathname)
+  const shared = ledgers.selfPrincipals.sharedPrincipalAddressedBy(runKey, pathname, 'any_persona')
   return shared.kind === 'addressed'
     ? shared
     : ledgers.isolatedPrincipals.principalAddressedBy(runKey, pathname)

@@ -10,6 +10,7 @@
  * for backward compatibility with single-map bundles.
  */
 import { CREDENTIAL_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
+import type { LosslessHeaderList } from '../../core/http/header-planes.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { earliestJwtExpMs } from './auth-credential-codec.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
@@ -50,6 +51,11 @@ export interface AuthWireObservation {
 export interface AuthWireObserver {
   attach(page: PlaywrightPageLike): void
   observeRouted(req: AuthPwRequest): void
+  /** The gate refused a write the signed-in page sent (`sign-in-cdp-gate.ts`): its headers show how the page signs. */
+  observeRefusedWrite(
+    request: { readonly method: string; readonly url: string },
+    headers: LosslessHeaderList,
+  ): void
   snapshot(): AuthWireObservation
   settleCustody(): Promise<{ readonly exchanges: CapturedExchange[]; readonly truncated: boolean }>
 }
@@ -137,6 +143,7 @@ export function createAuthWireObserver(p: {
       })
     },
     observeRouted: observe,
+    observeRefusedWrite: (request, headers) => custody?.onRefused(request, headers),
     snapshot: () => ({
       requestOrigins,
       headersByOrigin,

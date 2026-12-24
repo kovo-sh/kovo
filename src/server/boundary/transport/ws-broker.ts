@@ -327,6 +327,7 @@ export async function runGraphqlWsExchange(
       egress: options.egress,
       maxBufferedBytes: options.maxBytes,
       headers: options.headers,
+      logicalHost: options.logicalHost,
       subprotocols: [subprotocol],
       rejectUnauthorized: options.rejectUnauthorized,
       timeoutMs: options.timeoutMs,

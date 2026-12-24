@@ -18,6 +18,20 @@ export function hasMediaType(headers: HeaderBag, type: string): boolean {
   return (headerCI(headers, 'content-type').split(';')[0] ?? '').trim().toLowerCase() === type
 }
 
+/**
+ * RFC 9110 §12.5.1: an `Accept` value naming only generic media ranges (the any-media range, `application/*`,
+ * `application/json`), each with at most `q` weights: no vendor type or media-type parameter that could select a
+ * representation. An empty value or an empty list element is not generic.
+ */
+export const isGenericAccept = (value: string): boolean =>
+  value.split(',').every(range => {
+    const [type, ...params] = range.split(';').map(x => x.trim().toLowerCase())
+    const generic = type === '*/*' || type === 'application/*' || type === 'application/json'
+    const weight = (w: string): boolean =>
+      w !== '' && [...w].every(c => '0123456789.'.includes(c)) && +w <= 1
+    return generic && params.every(p => p.startsWith('q=') && weight(p.slice(2)))
+  })
+
 /** Per-exchange transport framing the client stack rewrites (body length, connection reuse, transfer coding). */
 // @syntactic-regex: wire-grammar RFC 9112 §6 / §9 — message framing and connection field names
 export const TRANSPORT_FRAMING_REQUEST_HEADERS: readonly string[] = Object.freeze([

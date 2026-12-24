@@ -22,6 +22,8 @@ import {
   installScopedBrowserEgressGuards,
   resolvePersonaForBrowserRequest,
 } from '../src/server/boundary/browser/scoped-browser.ts'
+import { UNRECORDED_WS_TAP } from '../src/server/boundary/browser/scoped-browser-ws-tap.ts'
+import { WsConnectPermits } from '../src/server/boundary/browser/ws-connect-permits.ts'
 import {
   HOP_LEASE_ONLY,
   interceptBrowserRequest,
@@ -29,7 +31,7 @@ import {
   type WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
 import {
-  admitProxiedHop,
+  admitVisitHop,
   type BrowserRequestGuard,
 } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import {
@@ -37,7 +39,7 @@ import {
   createExactOriginLoopbackProxy,
 } from '../src/server/boundary/egress/exact-origin-proxy.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import { PersonaAuthCustody } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
@@ -72,6 +74,7 @@ import {
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const RUN = 'fork-transient-refusal'
 const ADMIN_ID = '6f0c1b52-3f0e-4c1a-9a55-0d2f3a7b1c01'
@@ -230,7 +233,7 @@ function writingBrowser(write: string) {
   const answers: (number | null)[] = []
   const pageWrites = async (guard: BrowserRequestGuard, origin: string): Promise<void> => {
     const proxy = await createExactOriginLoopbackProxy(new URL(origin), hop =>
-      admitProxiedHop(guard, hop),
+      admitVisitHop(guard, new WsConnectPermits(), hop),
     )
     try {
       answers.push(await sendVia(proxy, 'PATCH', `${origin}${write}`))
@@ -526,8 +529,8 @@ describe('a page the script drives never hides what the seal withheld', () => {
   })
 })
 
-/** One page socket through the context guard a scoped page installs; Playwright's route is the scripted edge. */
-async function openSocket(requestGuard: BrowserRequestGuard, url: string) {
+/** One page socket that sends `message`, through the context guard a scoped page installs; Playwright's route is scripted. */
+async function openSocket(requestGuard: BrowserRequestGuard, url: string, message: string) {
   type Guarded = Parameters<typeof installScopedBrowserEgressGuards>
   type SocketHandler = Parameters<NonNullable<Guarded[0]['routeWebSocket']>>[1]
   const routed: SocketHandler[] = []
@@ -538,22 +541,36 @@ async function openSocket(requestGuard: BrowserRequestGuard, url: string) {
       routeWebSocket: async (_pattern, handler) => void routed.push(handler),
     },
     () => ({ grant, allowLocalLab: true, assetScope: undefined, requestGuard }),
-    { kind: 'auto_forward', reason: 'test: socket admission only' },
+    { tap: UNRECORDED_WS_TAP, permits: new WsConnectPermits() },
   )
-  const socket = { connected: false, closed: false }
+  const socket = { connected: false, closed: false, sent: [] as string[] }
+  const pageMessages: ((message: string) => unknown)[] = []
+  const server = {
+    send: (text: string) => void socket.sent.push(text),
+    onMessage: () => undefined,
+    onClose: () => undefined,
+    close: () => undefined,
+  }
   const route = {
     url: () => url,
-    connectToServer: () => void (socket.connected = true),
+    protocols: () => [],
+    connectToServer: () => ((socket.connected = true), server),
+    send: () => undefined,
+    onMessage: (handler: (message: string) => unknown) => void pageMessages.push(handler),
+    onClose: () => undefined,
     close: async () => void (socket.closed = true),
   }
   await routed[0]!(route as unknown as Parameters<SocketHandler>[0])
+  await pageMessages[0]?.(message)
   return socket
 }
 
-/** One CONNECT over a real proxy behind `guard`: whether the tunnel opened. */
+/** One CONNECT to `origin`'s host and port, as an `https:` target, over a real proxy behind `guard`: whether it opened. */
 async function openTunnel(guard: BrowserRequestGuard, origin: string): Promise<boolean> {
-  const target = new URL(origin)
-  const proxy = await createExactOriginLoopbackProxy(target, hop => admitProxiedHop(guard, hop))
+  const target = new URL(origin.replace('http:', 'https:'))
+  const proxy = await createExactOriginLoopbackProxy(target, hop =>
+    admitVisitHop(guard, new WsConnectPermits(), hop),
+  )
   try {
     return await new Promise<boolean>(resolve => {
       const headers = { 'proxy-authorization': proxy.authorizationHeader }
@@ -573,7 +590,7 @@ async function openTunnel(guard: BrowserRequestGuard, origin: string): Promise<b
 
 /** One page `fetch` write through the real WireTap and broker; the broker's transport dials the live target. */
 async function pageFetch(requestGuard: BrowserRequestGuard, origin: string, path: string) {
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     transport: async (at, _address, signal, options) => {
       const method = options?.method ?? 'GET'
@@ -617,6 +634,9 @@ async function pageFetch(requestGuard: BrowserRequestGuard, origin: string, path
   return out
 }
 
+/** A write whose subject is the socket's own session. */
+const WS_WRITE = '[null,"2","lv:1","event",{"type":"form","event":"save"}]'
+
 describe('the live-write seal judges every way out of a page', () => {
   const sealOf = async (t: TestContext, reason: ProveForkRefusal) => {
     const lab = await labOf(t, reason)
@@ -624,25 +644,30 @@ describe('the live-write seal judges every way out of a page', () => {
     return { lab, state, seal: openLivePageWriteSeal(lab.core, state) }
   }
 
-  it('a WebSocket to a forkable target is closed unopened, and the refusal is kept', async t => {
+  it('a WebSocket message to a forkable target that names nobody is not sent, and the refusal is kept', async t => {
     const { lab, state, seal } = await sealOf(t, 'pool_exhausted')
     const url = `${lab.live.origin.replace('http:', 'ws:')}/socket`
-    assert.deepEqual(await openSocket(seal.requestGuard, url), { connected: false, closed: true })
+    const ping = await openSocket(seal.requestGuard, url, '{"type":"ping"}')
+    assert.deepEqual(ping, { connected: true, closed: false, sent: ['{"type":"ping"}'] })
+    assert.equal(withheldPageWriteOf(state), null)
+    const write = await openSocket(seal.requestGuard, url, WS_WRITE)
+    assert.deepEqual(write, { connected: true, closed: true, sent: [] })
     assert.match(String(seal.refused()), /fork_scope_unsupported/)
     assert.equal(withheldPageWriteOf(state), seal.refused())
   })
 
-  it('a socket to another host, or to a target that cannot fork, connects', async t => {
+  it('a socket to another host, or to a target that cannot fork, sends', async t => {
     const forkable = await sealOf(t, 'pool_exhausted')
-    const elsewhere = await openSocket(forkable.seal.requestGuard, 'wss://push.example/socket')
-    assert.deepEqual(elsewhere, { connected: true, closed: false })
+    const passed = { connected: true, closed: false, sent: [WS_WRITE] }
+    const push = 'wss://push.example/socket'
+    assert.deepEqual(await openSocket(forkable.seal.requestGuard, push, WS_WRITE), passed)
     assert.equal(forkable.seal.refused(), null)
     const { lab, seal } = await sealOf(t, 'fork_peers_unreachable')
     const url = `${lab.live.origin.replace('http:', 'ws:')}/socket`
-    assert.deepEqual(await openSocket(seal.requestGuard, url), { connected: true, closed: false })
+    assert.deepEqual(await openSocket(seal.requestGuard, url, WS_WRITE), passed)
   })
 
-  it('a CONNECT tunnel to a forkable target is severed at the page proxy', async t => {
+  it('an unread CONNECT tunnel to a forkable target is refused at the page proxy', async t => {
     const { lab, seal } = await sealOf(t, 'pool_exhausted')
     assert.equal(await openTunnel(seal.requestGuard, lab.live.origin), false)
     assert.match(String(seal.refused()), /fork_scope_unsupported/)

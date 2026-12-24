@@ -32,7 +32,13 @@ const EMPTY_SUMMARY: RuntimeCoverageSummary = {
 
 export function inertScanRuntimePorts(): Pick<
   MinimalSwarmRuntime,
-  'hostRuntime' | 'coverage' | 'getCoverageSummary' | 'hopTap' | 'transcript'
+  | 'hostRuntime'
+  | 'coverage'
+  | 'getCoverageSummary'
+  | 'hopTap'
+  | 'transcript'
+  | 'vaultSecrets'
+  | 'hostMemory'
 > {
   const unused = (op: string): never => {
     throw new Error(`inert test coverage ledger: ${op} is not supported`)
@@ -47,6 +53,8 @@ export function inertScanRuntimePorts(): Pick<
     },
     getCoverageSummary: () => EMPTY_SUMMARY,
     hopTap: { subscribe: () => () => {} },
+    vaultSecrets: () => [],
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     transcript: { recordTurn: () => {}, flush: async () => {} },
   }
 }

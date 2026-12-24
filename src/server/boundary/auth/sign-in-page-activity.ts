@@ -1,0 +1,137 @@
+/**
+ * What the sign-in browser sends while its driver performs one step (`layer: boundary`): how the driver knows that a step
+ * went out, or that nothing more is coming. It admits and refuses nothing (`form-login-write-guard.ts` does).
+ */
+import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import type { PlaywrightFormContext, PlaywrightFormPage } from './persona-auth-types.ts'
+
+/** The Playwright `Request` surface this follows. */
+export interface RoutedSignInRequest {
+  url(): string
+  resourceType?(): string
+  isNavigationRequest?(): boolean
+  postDataBuffer?(): Buffer | null
+  /** Throws while a navigating popup has no frame yet. */
+  frame?(): { parentFrame(): unknown; page?(): unknown }
+  redirectedFrom?(): RoutedSignInRequest | null
+}
+
+/** The head of an answer. */
+export interface SignInResponse {
+  request(): RoutedSignInRequest
+  status(): number
+  headers(): Record<string, string>
+}
+
+/** The page whose main frame `request` navigates; null for a frame's navigation or a popup that has no frame yet. */
+export function navigatedPage(request: RoutedSignInRequest): { readonly page: unknown } | null {
+  if (request.isNavigationRequest?.() !== true) return null
+  try {
+    const frame = request.frame?.()
+    return frame?.parentFrame() === null ? { page: frame.page?.() } : null
+  } catch {
+    return null
+  }
+}
+
+/** An answer that opens no document (RFC 9110 §15.3.5, §15.3.6; RFC 6266): the page stays, and never says `load`. */
+function opensNoDocument(response: SignInResponse): boolean {
+  const status = response.status()
+  if (status === 204 || status === 205) return true
+  const disposition = headerCI(response.headers(), 'content-disposition')
+  return disposition.split(';')[0]?.trim().toLowerCase() === 'attachment'
+}
+
+export class SignInPageActivity {
+  readonly #inFlight = new Set<object>()
+  #page: PlaywrightFormPage | null = null
+  /** The page's own navigation, until its document has loaded: a script yet to run may still send something. */
+  #loading: object | null = null
+  #typed: string | null = null
+  #submitted = false
+  #changed: () => void = () => undefined
+
+  attach(context: PlaywrightFormContext): void {
+    context.on?.('request', request => this.#started(request))
+    for (const event of ['requestfinished', 'requestfailed'] as const)
+      context.on?.(event, request => {
+        this.#inFlight.delete(request)
+        if (event === 'requestfailed' && this.#loading === request) this.#loading = null
+        this.#changed()
+      })
+    context.on?.('response', response => {
+      if (opensNoDocument(response) && this.#isLoading(response.request())) this.#loaded()
+    })
+  }
+
+  /** Whether `request` is the page's navigation, or a later hop of it. */
+  #isLoading(request: RoutedSignInRequest): boolean {
+    for (let hop: RoutedSignInRequest | null = request; hop; hop = hop.redirectedFrom?.() ?? null)
+      if (hop === this.#loading) return true
+    return false
+  }
+
+  #loaded(): void {
+    this.#loading = null
+    this.#changed()
+  }
+
+  /** The sign-in's own page: a popup's navigations say nothing about its steps. */
+  attachPage(page: PlaywrightFormPage): void {
+    this.#page = page
+    for (const event of ['load', 'download'] as const) page.on?.(event, () => this.#loaded())
+  }
+
+  /** A step starts: what was under way before is not its own. `typed`: the value whose sending means it submitted. */
+  begin(typed: string | null): void {
+    this.#inFlight.clear()
+    this.#loading = null
+    this.#typed = typed
+    this.#submitted = false
+  }
+
+  /** The page went elsewhere, or sent the typed value: the step submitted, whoever pressed the button. */
+  submitted(): boolean {
+    return this.#submitted
+  }
+
+  #started(request: RoutedSignInRequest): void {
+    const at = navigatedPage(request)
+    if (at !== null && at.page === this.#page) {
+      // The document that asked for these is going away, and may never say how they ended.
+      this.#inFlight.clear()
+      this.#submitted = true
+      this.#loading = request
+    }
+    if (this.#typed !== null && request.postDataBuffer?.()?.includes(this.#typed))
+      this.#submitted = true
+    // An event stream stays open for as long as its page does.
+    if (request.resourceType?.() !== 'eventsource') this.#inFlight.add(request)
+    this.#changed()
+  }
+
+  /** Resolves when `over` aborts, when the loaded page has sent nothing for `quietSettleMs`, or at `timeoutMs`. */
+  async quiet(over: AbortSignal, timeoutMs: number): Promise<void> {
+    if (over.aborted) return
+    const done = Promise.withResolvers<void>()
+    const stop = (): void => done.resolve()
+    over.addEventListener('abort', stop, { once: true })
+    const deadline = setTimeout(done.resolve, timeoutMs)
+    let still: ReturnType<typeof setTimeout> | undefined
+    this.#changed = () => {
+      clearTimeout(still)
+      if (this.#inFlight.size === 0 && this.#loading === null)
+        still = setTimeout(done.resolve, SIGN_IN_STEP_BUDGET.quietSettleMs)
+    }
+    this.#changed()
+    try {
+      await done.promise
+    } finally {
+      over.removeEventListener('abort', stop)
+      this.#changed = () => undefined
+      clearTimeout(still)
+      clearTimeout(deadline)
+    }
+  }
+}

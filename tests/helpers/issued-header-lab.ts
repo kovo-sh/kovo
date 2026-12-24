@@ -160,6 +160,7 @@ export async function issuedHeaderLab(t: TestContext, app: IssuedHeaderApp) {
         {
           ...{ origin, method: 'GET', pathAndQuery: path, headers, persona: 'ada' },
           ...{ followRedirects, hopCustody: 'shared_explore' },
+          egress: { plane: 'script_http', roundId: null },
         },
         {
           ...{ origin, tier: 2, maxRpsPerOrigin: 50, allowLocalLab: true, personas: granted },

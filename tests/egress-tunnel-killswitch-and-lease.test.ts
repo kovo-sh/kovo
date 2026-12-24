@@ -21,6 +21,15 @@ import { DEFAULT_MAX_TUNNEL_LIFETIME_MS } from '../src/server/run-safety-budgets
 
 type EgressDenialEvent = Parameters<NonNullable<EgressPolicy['onDenied']>>[0]
 
+/**
+ * Grants only the `https:` origin, so a CONNECT tunnel is relayed opaque. With its `http:` twin granted too, a non-TLS
+ * first byte would be read as a plaintext WebSocket upgrade instead (`connect-tunnel-cargo.ts`). Each client therefore
+ * opens with {@link TLS}: an opaque tunnel that opens with anything else is refused.
+ */
+const tlsOnly = (origin: string): boolean => origin.startsWith('https:')
+/** The content type of a TLS handshake record, which every tunnel client sends first. */
+const TLS = '\x16'
+
 async function listen(t: TestContext, server: NetServer): Promise<number> {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -98,6 +107,7 @@ describe('loopback proxy kill-switch teardown of open flows', () => {
       admitForward: admitAnyForward,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
+      allowOrigin: tlsOnly,
       allowConnectPort: port => port === echo.port,
       resolveHost: async () => ['127.0.0.1'],
       killSwitch: ks,
@@ -106,15 +116,19 @@ describe('loopback proxy kill-switch teardown of open flows', () => {
     t.after(() => proxy.close())
 
     const tunnel = await openTunnel(proxy.port, `app.local:${echo.port}`, proxy.authorizationHeader)
-    tunnel.socket.write('before')
-    assert.equal(await tunnel.next(), 'ECHO:before')
+    tunnel.socket.write(`${TLS}before`)
+    assert.equal(await tunnel.next(), `ECHO:${TLS}before`)
     assert.equal(ks.activeControllerCount(), 1, 'open tunnel registers one kill-switch binding')
 
     ks.trip({ reason: 'operator stop' })
     tunnel.socket.write('after')
     await within(200, tunnel.closed, 'client tunnel close')
     await new Promise(r => setTimeout(r, 20))
-    assert.deepEqual(echo.received, ['before'], 'upstream must receive zero bytes after the trip')
+    assert.deepEqual(
+      echo.received,
+      [`${TLS}before`],
+      'upstream must receive zero bytes after the trip',
+    )
     assert.ok(
       denials.some(d => d.code === 'kill_switch_active'),
       'trip recorded as kill_switch_active',
@@ -177,6 +191,7 @@ describe('loopback proxy tunnel lifetime ceiling', () => {
       admitForward: admitAnyForward,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
+      allowOrigin: tlsOnly,
       allowConnectPort: port => port === echo.port,
       resolveHost: async () => ['127.0.0.1'],
       killSwitch: ks,
@@ -191,8 +206,8 @@ describe('loopback proxy tunnel lifetime ceiling', () => {
     void tunnel.closed.then(() => {
       clientClosed = true
     })
-    tunnel.socket.write('ping')
-    assert.equal(await tunnel.next(), 'ECHO:ping')
+    tunnel.socket.write(`${TLS}ping`)
+    assert.equal(await tunnel.next(), `ECHO:${TLS}ping`)
     assert.equal(ks.activeControllerCount(), 1)
 
     t.mock.timers.tick(DEFAULT_MAX_TUNNEL_LIFETIME_MS - 1)
@@ -216,6 +231,7 @@ describe('loopback proxy per-binding socket isolation', () => {
       admitForward: admitAnyForward,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
+      allowOrigin: tlsOnly,
       allowConnectPort: (port: number) => port === echo.port,
       resolveHost: async () => ['127.0.0.1'],
     }
@@ -224,20 +240,24 @@ describe('loopback proxy per-binding socket isolation', () => {
 
     const tunnelA = await openTunnel(proxy.port, `app.local:${echo.port}`, a.authorizationHeader)
     const tunnelB = await openTunnel(proxy.port, `app.local:${echo.port}`, b.authorizationHeader)
-    tunnelA.socket.write('a1')
-    assert.equal(await tunnelA.next(), 'ECHO:a1')
+    tunnelA.socket.write(`${TLS}a1`)
+    assert.equal(await tunnelA.next(), `ECHO:${TLS}a1`)
 
     a.severAll()
     await within(100, tunnelA.closed, 'binding A tunnel close')
-    tunnelB.socket.write('b1')
-    assert.equal(await tunnelB.next(), 'ECHO:b1', 'binding B tunnel unaffected by A.severAll()')
+    tunnelB.socket.write(`${TLS}b1`)
+    assert.equal(
+      await tunnelB.next(),
+      `ECHO:${TLS}b1`,
+      'binding B tunnel unaffected by A.severAll()',
+    )
 
     // A stays registered after severAll(): a fresh tunnel still authenticates.
     const tunnelA2 = await openTunnel(proxy.port, `app.local:${echo.port}`, a.authorizationHeader)
     b.unregister()
     await within(100, tunnelB.closed, 'binding B tunnel close on unregister')
-    tunnelA2.socket.write('a2')
-    assert.equal(await tunnelA2.next(), 'ECHO:a2')
+    tunnelA2.socket.write(`${TLS}a2`)
+    assert.equal(await tunnelA2.next(), `ECHO:${TLS}a2`)
     tunnelA2.socket.destroy()
   })
 })

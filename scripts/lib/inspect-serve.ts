@@ -5,7 +5,9 @@
  * - Binds `127.0.0.1` only; any other host is refused before a socket opens, and a request whose `Host` header is not
  *   that loopback address is refused (DNS-rebinding guard). Only `GET` / `HEAD` are served: there is no mutation,
  *   login, or cookie route.
- * - Every other `GET` route (`/`, `/runs/<runId>`, `/_serverFn` reads, `build/client` assets) is the built read-only
+ * - `GET /` is the run picker (`inspect-run-picker.ts`): every run with a one-click link into its autopsy view.
+ * - `/api/inspect/runs/<runId>/overlay-coverage` matches the `--overlay` expected targets over the whole run DB.
+ * - Every other `GET` route (`/runs/<runId>`, `/_serverFn` reads, `build/client` assets) is the built read-only
  *   React UI (`inspect-ui-host.ts`) on this same origin. Its inspect dev mode turns on solely through the same-origin
  *   `/api/inspect/capabilities` probe (`devMode: true`) — the route normal `kovo serve` does not have.
  * - Every query is the read-only `SessionQuery` core (`src/server/session-query/`); `/api/inspect/workspace` reads a
@@ -26,6 +28,7 @@ import { initializeInspect } from '../../src/server.ts'
 import { parseSessionId } from '../../src/server/core/ids/custody-ids.ts'
 import {
   createSessionQuery,
+  type OverlayCoverage,
   type ScratchScope,
   type SessionQuery,
   type TimelineFilter,
@@ -37,6 +40,7 @@ import {
   type InspectEnvelope,
   type InspectOverlay,
 } from './inspect-overlay.ts'
+import { renderRunPicker } from './inspect-run-picker.ts'
 import { mountInspectUi, type InspectUiHost, type InspectUiStatus } from './inspect-ui-host.ts'
 
 /** The only address `kovo inspect serve` binds. */
@@ -190,11 +194,28 @@ function whyFilterOf(params: URLSearchParams): WhyFilter {
   }
 }
 
+function overlayCoverageOf(
+  sq: SessionQuery,
+  runId: string,
+  overlay: InspectOverlay,
+): OverlayCoverage {
+  if (overlay.kind === 'none') return { kind: 'none' }
+  const targets = overlay.annotation.expectedTargets.map(t => ({
+    method: t.method,
+    pathAndQuery: t.pathAndQuery,
+    origin: t.origin ?? null,
+    note: t.note ?? null,
+  }))
+  const labels = Object.entries(overlay.annotation.findingLabels ?? {})
+  return sq.overlayCoverage(runId, targets, new Map(labels.map(([id, l]) => [id, l.verdict])))
+}
+
 function querySegments(
   sq: SessionQuery,
   segs: readonly string[],
   params: URLSearchParams,
   scratch: ScratchScope,
+  overlay: InspectOverlay,
 ): QueryResult {
   const [root, id, leaf, ...rest] = segs
   if (root === 'runs' && id === undefined) {
@@ -207,6 +228,8 @@ function querySegments(
     if (leaf === 'why' && rest.length === 0) return ok(sq.why(id, whyFilterOf(params)))
     routeParams(params, [])
     if (leaf === 'summary' && rest.length === 0) return ok(sq.summary(id))
+    if (leaf === 'overlay-coverage' && rest.length === 0)
+      return ok(overlayCoverageOf(sq, id, overlay))
     if (leaf === 'exchanges' && rest.length === 1) return ok(sq.exchange(id, rest[0]!, scratch))
     if (leaf === 'diff' && rest.length === 2) return ok(sq.diff(id, rest[0]!, rest[1]!))
     return { kind: 'no_route' }
@@ -256,7 +279,7 @@ export function answerInspectPath(
   }
   let resolved: QueryResult
   try {
-    resolved = querySegments(sq, segs, searchParams, scratch)
+    resolved = querySegments(sq, segs, searchParams, scratch, overlay)
   } catch (error) {
     if (error instanceof InspectQueryParamError)
       return { kind: 'bad_request', reason: error.message }
@@ -296,13 +319,15 @@ interface InspectServer {
 }
 
 const ROUTES = [
-  'GET / (read-only React UI: /runs/:runId, /_serverFn reads, build/client assets)',
+  'GET / (run picker)',
+  'GET /runs/:runId (read-only React UI, with its /_serverFn reads and build/client assets)',
   'GET /api/inspect/capabilities',
   'GET /api/inspect/workspace',
   'GET /api/inspect/runs',
   'GET /api/inspect/runs/:runId/summary',
   'GET /api/inspect/runs/:runId/timeline?kind=&after=&limit=',
   'GET /api/inspect/runs/:runId/why?oracle=&op=&limit=',
+  'GET /api/inspect/runs/:runId/overlay-coverage',
   'GET /api/inspect/runs/:runId/exchanges/:exchangeId',
   'GET /api/inspect/runs/:runId/diff/:a/:b',
   'GET /api/inspect/sessions/:sessionId',
@@ -332,14 +357,26 @@ function overlayInfo(overlay: InspectOverlay) {
 export async function startInspectServer(options: InspectServeOptions): Promise<InspectServer> {
   assertInspectLoopbackHost(options.host)
   const runtime = initializeInspect(options.dataDir)
+  const sq = createSessionQuery(options.dataDir)
+  const runPicker = (): string => {
+    const summaries = sq.runs().map(r => sq.summary(r.runId))
+    return renderRunPicker(
+      summaries.flatMap(s => (s.kind === 'found' ? [s.value] : [])),
+      options.overlay,
+    )
+  }
   let ui: InspectUiHost
   try {
-    ui = await mountInspectUi({ buildDir: options.uiBuildDir, dataDir: options.dataDir, runtime })
+    ui = await mountInspectUi({
+      buildDir: options.uiBuildDir,
+      dataDir: options.dataDir,
+      runtime,
+      runPicker,
+    })
   } catch (error) {
     await runtime.dispose()
     throw error
   }
-  const sq = createSessionQuery(options.dataDir)
   let allowedHosts: ReadonlySet<string> = new Set()
   const capabilities = {
     devMode: true,

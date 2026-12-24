@@ -62,10 +62,17 @@ const PROVIDERS = {
 } as const
 type Provider = keyof typeof PROVIDERS
 
+/** The signed-in page writes as soon as it loads, and then says what became of it. */
+const LANDING_WRITE = `<script>
+  fetch('/graphql', { method: 'POST', body: '{}' }).then(() => 'sent', () => 'refused')
+    .then(outcome => fetch('/seen?' + outcome))
+</script>`
+
 /** The app: a page with one "continue" button per provider path, the provider redirect, and the callback. */
 async function startApp(t: TestContext) {
   let lab: IdpLab | null = null
   const signedIn: string[] = []
+  const landingWrites: string[] = []
   const clientOf = (kind: Provider) => lab!.config.providers.find(p => p.kind === kind)!.client
   const answer = async (req: http.IncomingMessage, res: http.ServerResponse) => {
     const url = new URL(req.url ?? '/', origin)
@@ -74,9 +81,13 @@ async function startApp(t: TestContext) {
       res
         .writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers })
         .end(`<!doctype html>${text}`)
+    if (url.pathname === '/graphql' || url.pathname === '/seen') {
+      landingWrites.push(`${req.method} ${url.pathname}${url.search}`)
+      return html(200, '')
+    }
     if (url.pathname === '/me') {
       const user = /sid=user-([^;]+)-0123456789abcdef/.exec(String(req.headers.cookie ?? ''))?.[1]
-      return html(user === undefined ? 401 : 200, `<p>${user ?? 'signed out'}</p>`)
+      return html(user === undefined ? 401 : 200, `<p>${user ?? 'signed out'}</p>${LANDING_WRITE}`)
     }
     if (name !== 'google' && name !== 'microsoft' && name !== 'oidc')
       return html(404, '<p>not found</p>')
@@ -129,7 +140,7 @@ async function startApp(t: TestContext) {
     server.closeAllConnections()
     await new Promise(r => server.close(r))
   })
-  return { origin, signedIn, serve: (started: IdpLab) => (lab = started) }
+  return { origin, signedIn, landingWrites, serve: (started: IdpLab) => (lab = started) }
 }
 
 test('personas sign in to the app through Google, Microsoft and the lab issuer on the lab fake', async t => {
@@ -196,6 +207,11 @@ test('personas sign in to the app through Google, Microsoft and the lab issuer o
     `google ${ADA.email}`,
     `microsoft ${MALLORY.email}`,
     `oidc ${ADA.email}`,
+  ])
+  assert.deepEqual(app.landingWrites, [
+    'GET /seen?refused',
+    'GET /seen?refused',
+    'GET /seen?refused',
   ])
 
   await assert.rejects(

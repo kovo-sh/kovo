@@ -153,7 +153,8 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
     `End the scan with an explicit disposition (${ROOT_TERMINAL_DISPOSITIONS.join(' | ')}). ` +
     'A valid call ends the scan, except while budget and time remain and sub-worker results are still undelivered ' +
     '(active_children running or uncollected reports) or an earlier call in the same turn returned results you have ' +
-    'not read yet (bash output, new reports or leads): then it returns raw [host facts] and the scan stays open. Once budget or time is spent, in-flight workers are ' +
+    'not read yet (bash output, new reports or leads): then it returns raw [host facts], with undelivered results joined ' +
+    'as wait_for_workers does, and the scan stays open. Once budget or time is spent, in-flight workers are ' +
     'awaited. A text-only reply keeps the scan open. The host ends the scan at the wall deadline itself: never ' +
     'call it early while wall time and budget remain.',
   parameters: {

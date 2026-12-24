@@ -128,6 +128,7 @@ async function brokeredRound(t: TestContext, keying: Keying, stamped: boolean) {
     const headers = { 'x-forwarded-for': arm.ip }
     const brokerRequest: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin,
       method: 'GET',
       pathAndQuery: PATH,
@@ -140,7 +141,12 @@ async function brokeredRound(t: TestContext, keying: Keying, stamped: boolean) {
       ? await sendBrokerProveHop({
           factLog,
           exchangeIdOf: () => exchangeId,
-          scriptRequest: { method: 'GET', url: `${origin}${PATH}`, headers },
+          scriptRequest: {
+            method: 'GET',
+            url: `${origin}${PATH}`,
+            headers,
+            round: { kind: 'no_round', reason: 'test' },
+          },
           brokerRequest,
           execute: req => broker.executeHttp(req, grant, signal),
           grant,

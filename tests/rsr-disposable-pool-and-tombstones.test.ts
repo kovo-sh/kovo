@@ -100,7 +100,12 @@ describe('RSR-W0 round-end tombstones', () => {
     const g0 = await r1.api.loginAs(ALICE, r1.state.signal)
     assert.equal(g0.id, 'alice#g0')
     const before = sent.length
-    const me = { method: 'GET', url: `${ORIGIN}/me`, hopCustody: 'isolated_prove' as const }
+    const me = {
+      method: 'GET',
+      url: `${ORIGIN}/me`,
+      hopCustody: 'isolated_prove' as const,
+      round: { kind: 'no_round', reason: 'test' } as const,
+    }
     await core.sendFn(g0.id, me, r1.state.signal)
     assert.equal(sent.length, before + 1, 'live in its own round')
     r1.teardown()
@@ -110,7 +115,12 @@ describe('RSR-W0 round-end tombstones', () => {
     assert.ok(!core.personaMap.has(g0.id))
 
     const r2 = openRound()
-    const stale = { method: 'GET', url: `${ORIGIN}/me`, hopCustody: 'isolated_prove' as const }
+    const stale = {
+      method: 'GET',
+      url: `${ORIGIN}/me`,
+      hopCustody: 'isolated_prove' as const,
+      round: { kind: 'no_round', reason: 'test' } as const,
+    }
     await assert.rejects(core.sendFn(g0.id, stale, r2.state.signal), /never sendable again/)
     assert.equal(sent.length, before + 1, 'the stale generation never reached the transport')
     assert.throws(() => dispatchPersonaOf(core, r2.state, g0.id, 'round_dial'))

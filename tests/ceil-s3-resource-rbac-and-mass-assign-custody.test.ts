@@ -17,6 +17,7 @@ import {
   type CodingProveHostOptions,
   createCodingProveHost,
 } from '../src/server/verify/coding-prove/prove-host.ts'
+import { brokerArmIdentityOf } from './helpers/broker-arm-identity.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -81,6 +82,8 @@ async function runOver(t: TestContext, route: Route, personas: CodingProveHostOp
       endedAt: Date.now(),
       actor: anon ? null : actor,
       actorTenant: anon ? null : TENANT,
+      // pmr-194d47296ff5: the broker's sealed egress identity (an unprojected live fact never binds).
+      armIdentity: brokerArmIdentityOf(anon ? null : actor),
     })
     return {
       status: res.status,

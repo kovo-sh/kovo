@@ -569,6 +569,7 @@ export class SwarmWorkerPool {
     }
     try {
       if (abortedAtLaunch()) return
+      // Opens no container: a white-box workspace runs over the shared pool until a command needs private state.
       workspace = o.rt.openWorkspace ? await o.rt.openWorkspace(workerId, w.signal) : undefined
       if (abortedAtLaunch()) return
       const scratchDir = workspace?.scratchDir ?? join(o.scratchRoot, workerId)

@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import test, { type TestContext } from 'node:test'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type {
   CompositeProofReceipt,
@@ -29,6 +29,7 @@ import {
   OOB_CUSTODY_GRACE_DEFAULT_MS,
   PROVE_SETTLE_POLL_INTERVAL_MS,
 } from '../src/server/run-safety-budgets.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const runId = 'run-oob-drain'
 const recordedToken = 'kovo-canary-recorded-1'
@@ -114,7 +115,7 @@ async function harness(t: TestContext, script: DrainScript, signal: AbortSignal)
   } as unknown as CompositeProofReceipt
   const sleeps = watchDrainSleeps(t)
   const s = createBrokerReplayRunnerState(
-    { broker: new RequestBroker(), grant, canaryBroker: canary, runId },
+    { broker: new SealedRunBroker(), grant, canaryBroker: canary, runId },
     'proof-signing-key',
     () => 1_800_000_000_000,
   )

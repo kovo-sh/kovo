@@ -223,6 +223,7 @@ describe('local-lab shared explore/recon hops never destroy seeded world state',
         headers: body !== undefined ? { 'content-type': 'application/json' } : {},
         ...(body !== undefined ? { body } : {}),
         hopCustody,
+        egress: { plane: 'script_http', roundId: null },
       }
       return broker.executeHttp(req, grant, AbortSignal.timeout(4_000))
     }
@@ -330,9 +331,10 @@ describe('local-lab shared explore/recon hops never destroy seeded world state',
     for (const hopCustody of ['shared_explore', 'isolated_prove'] as const) {
       const { brokerReq } = toBrokerRequest(
         egress,
-        { origin: LAB_ORIGIN, method: 'DELETE', path: '/api/entries/7', hopCustody } as Parameters<
-          typeof toBrokerRequest
-        >[1],
+        {
+          ...{ origin: LAB_ORIGIN, method: 'DELETE', path: '/api/entries/7', headers: {} },
+          ...{ round: { kind: 'no_round', reason: 'test' }, hopCustody },
+        },
         () => undefined,
       )
       assert.equal(brokerReq.hopCustody, hopCustody)

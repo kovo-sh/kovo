@@ -276,14 +276,12 @@ function rpcResponseMember(item: unknown): WsMemberOutcome {
 }
 
 /**
- * THE fold of one JSON-RPC reply (HTTP body or WS frame): every item through {@link rpcResponseMember}; a refused request
- * batch or a reply over the batch bound adds an `error` member, so no sibling's data is credited.
+ * THE fold of one JSON-RPC reply (HTTP body or WS frame): every item through {@link rpcResponseMember}; a refused or
+ * over-bound batch adds an `error` member (no success credit); a served item stays veto substance (c60-0a80a4e2f2).
  */
 function foldRpcReply(items: readonly unknown[], refused: boolean): WsMemberOutcome {
-  return foldWsMemberOutcomes([
-    ...items.map(rpcResponseMember),
-    ...(refused || items.length > MAX_BATCH ? [UNRECOGNIZED_RPC_MEMBER] : []),
-  ])
+  const overBound = refused || items.length > MAX_BATCH ? [UNRECOGNIZED_RPC_MEMBER] : []
+  return foldWsMemberOutcomes([...items.map(rpcResponseMember), ...overBound], 'any_member')
 }
 
 /** 3xx to a login / IdP page -> `denied` (`auth_redirect`); `null` for every other status. */
@@ -642,13 +640,16 @@ function classifyWsReply(
   const frameOutcome = (frame: unknown): WsMemberOutcome =>
     rpcBatch && Array.isArray(frame) ? foldRpcReply(frame, false) : decodeWsFrameOutcome(frame)
   // A multi-frame reply folds every frame's reduction: a refused subscription `error` frame after an `ack` is never `ok`.
+  // A JSON-RPC batch keeps any served item as (veto) substance, exactly as the HTTP reply fold does.
+  const substance = rpcBatch ? 'any_member' : 'ok_fold'
   if (frames !== null) {
-    const fold = foldWsMemberOutcomes([...frames.map(frameOutcome), ...refusal])
+    const fold = foldWsMemberOutcomes([...frames.map(frameOutcome), ...refusal], substance)
     return { ...toCodecDecode(fold, 'ws_error'), dataPayload: res.json ?? { frames } }
   }
   if (res.status === 101 && res.json === undefined && !res.bodyText)
     return { outcome: refusal.length > 0 ? 'error' : 'ok', hasSubstantiveData: false }
-  const one = toCodecDecode(foldWsMemberOutcomes([frameOutcome(res.json), ...refusal]), 'ws_error')
+  const fold = foldWsMemberOutcomes([frameOutcome(res.json), ...refusal], substance)
+  const one = toCodecDecode(fold, 'ws_error')
   return one.outcome === 'ok' ? { ...one, dataPayload: res.json } : one
 }
 

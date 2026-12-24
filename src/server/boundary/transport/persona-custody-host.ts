@@ -194,6 +194,7 @@ export function createCustodyHost(io: {
       disableAutoReauth: true,
       followRedirects: false,
       hopCustody: request.hopCustody,
+      egress: { plane: 'auth_handshake', roundId: null },
       probeClass: PERSONA_LIVENESS_PROBE_CLASS,
       ...(persona ? { personaHandle: io.personaHandle } : {}),
       ...(request.runId !== undefined ? { runId: request.runId } : {}),

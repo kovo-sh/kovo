@@ -28,7 +28,6 @@ import { bothRoles, offerOf, WIRE_ONLY } from '../helpers/review-offer.ts'
 import type { HttpMethod } from '../../src/domain.ts'
 import { sealedBodyCompleteText } from '../../src/server/core/http/sealed-stored-body.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, Grant } from '../../src/server/boundary/transport/broker.ts'
 import { maxRedirects } from '../../src/server/boundary/transport/broker-types.ts'
 import { recordBrokerExchange } from '../../src/server/orchestration/exec-exchange.ts'
@@ -67,6 +66,7 @@ import {
   createSeamScanSharedHost,
 } from '../helpers/seam-scan-runtime.ts'
 import type { SeamScanRuntime, SeamScanSharedHost } from '../helpers/seam-scan-runtime.ts'
+import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -192,7 +192,7 @@ function buildRealTransport(
   origins: readonly string[],
   ports: readonly number[],
 ) {
-  const broker = new RequestBroker({ transportConfig: { http2: false } })
+  const broker = new SealedRunBroker({ transportConfig: { http2: false } })
   const grant = makeMultiOriginGrant(origins, ports)
   const asset = run.candidates[0]!
   const step = storage.addChainStep(run, {
@@ -217,6 +217,7 @@ function buildRealTransport(
     const res = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method,
         pathAndQuery,
@@ -1279,13 +1280,14 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
         ['org_b', persona('org_b', 'org-b', secretB)],
       ]),
     }
-    const broker = new RequestBroker({ transportConfig: { http2: false } })
+    const broker = new SealedRunBroker({ transportConfig: { http2: false } })
     const denials: string[] = []
     for (const pathAndQuery of ['/v1/loop/0', '/v1/metadata', '/v1/internal']) {
       await assert.rejects(
         broker.executeHttp(
           {
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin: target.origin,
             method: 'GET',
             pathAndQuery,

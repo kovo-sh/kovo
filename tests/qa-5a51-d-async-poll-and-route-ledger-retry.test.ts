@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type {
   CausalEdgeBinding,
   CompositeProofReceipt,
@@ -34,6 +34,7 @@ import '../src/server/remediation/patch-workflow.ts'
 import { replayBrokerCompositeHop } from '../src/server/remediation/patch-workflow-generate.ts'
 import { createBrokerReplayRunnerState } from '../src/server/remediation/patch-workflow-replay-state.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 // ---- 1. patch retest async poll records ----
 
@@ -91,7 +92,7 @@ const receipt = {
 
 async function replayPollHop(status: number, triggerTs: number | undefined) {
   jobStatus = status
-  const broker = new RequestBroker({})
+  const broker = new SealedRunBroker({})
   let clock = 1_800_000_000_000
   const s = createBrokerReplayRunnerState(
     { broker, grant, runId: 'run-qa-5a51-d' },
@@ -274,14 +275,14 @@ describe('mount-spec probe retry hygiene (unsettled walks stay open)', () => {
       target: h.target,
       wireOrigins: new Set([new URL(h.target).origin]),
       digests: new Set<string>(),
-      mountProbed: new Set<string>(),
+      mountProbed: new Map<string, string>(),
       counter: () => {},
     })
     const found = await probeObservedMountSpecs(h.port, ['/app-ctx'], scan() as never)
     assert.equal(found.kind, 'found')
     h.setMode(path => (path === SPEC_PATH ? 'fail' : 'serve'))
     const failed = await probeObservedMountSpecs(h.port, ['/app-ctx'], scan() as never)
-    assert.deepEqual(failed, { kind: 'unsettled', reason: 'send_failed' })
+    assert.deepEqual(failed, { kind: 'unsettled', reason: 'send_failed', rows: [] })
     h.setMode(() => 'serve')
     const absent = await probeObservedMountSpecs(h.port, ['/other-ctx'], scan() as never)
     assert.deepEqual(absent, { kind: 'absent' })

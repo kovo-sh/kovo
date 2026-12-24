@@ -21,7 +21,7 @@ import { forkLoginEgress } from '../src/server/boundary/auth/fork-login-egress.t
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
-import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { DB_ROW_SNAPSHOT_MAX_ROWS } from '../src/server/core/budgets/run-safety-budgets-lab.ts'
@@ -37,6 +37,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 const LIVE_ROUND = { fork: newSharedRoundForkLedger() }
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -264,7 +265,7 @@ async function forkedRun(t: Pick<TestContext, 'after'>) {
   }
   const { broker } = composeExecutionServices(
     ...([store, runtime, { personaAuth }] as const),
-    ({ storage }) => new RequestBroker({ storage }),
+    ({ storage }) => new SealedRunBroker({ storage }),
   )
   t.after(async () => {
     broker.disposeRun(runId)
@@ -286,12 +287,13 @@ async function forkedRun(t: Pick<TestContext, 'after'>) {
     persona: Handle,
     method: 'GET' | 'POST',
     pathAndQuery: string,
-    extras: Partial<BrokerHttpRequest> = {},
+    extras: Partial<Omit<BrokerHttpRequest, 'egress'>> = {},
   ) =>
     broker.executeHttp(
       {
         ...{ origin: live.origin, persona, runId, assignmentId: 'a1', method, pathAndQuery },
         ...{ hopCustody: 'host_choreography' as const, session: 'jar-r1' },
+        egress: { plane: 'script_http', roundId: null },
         ...(method === 'POST'
           ? { body: '{"text":"x"}', headers: { 'content-type': 'application/json' } }
           : {}),

@@ -335,6 +335,22 @@ const hasFoldedJsonString = (raw: string, requireObject: boolean): boolean => {
   }
   return isJsonContainerText(t) && jsonText(t) === undefined
 }
+/** QA aa3fda0a53: a JSON / JSON5 reader recovers a member only once a `[`-led text's first inner lexeme opens a value
+ * (or the text ends: truncated), so bracket-led prose (`[Draft] Q3 plan`) is an ordinary scalar. `{` always opens one
+ * (JSON5 admits bare keys). Keywords compare case-insensitively: a lenient reader never narrows the fail-closed side. */
+const JSON_VALUE_KEYWORDS = ['true', 'false', 'null', 'infinity', 'nan'] as const
+function opensJsonDocument(text: string): boolean {
+  const t = text.trim()
+  if (t.startsWith('{')) return true
+  if (!t.startsWith('[')) return false
+  const rest = t.slice(1).trimStart().toLowerCase()
+  if (rest === '' || '"\'[{]-+./'.includes(rest[0]!) || (rest[0]! >= '0' && rest[0]! <= '9'))
+    return true
+  return JSON_VALUE_KEYWORDS.some(k => rest.startsWith(k) || k.startsWith(rest))
+}
+/** A query / form value whose JSON-in-value reading is unproven: a repeated key, or a refused JSON-opening document. */
+const isFoldedJsonParam = (raw: string): boolean =>
+  hasFoldedJsonString(raw, false) && (repeatsJsonKey(raw.trim()) || opensJsonDocument(raw))
 function hasFoldedGqlEnvelope(raw: unknown): boolean {
   if (Array.isArray(raw)) return raw.some(hasFoldedGqlEnvelope)
   if (!raw || typeof raw !== 'object') return false
@@ -879,11 +895,12 @@ function requestValueSink(
   }
   // pmr-a3ca59f3b06e: a JSON-container value the sealed codec refuses (repeated key, malformed) may still be read by a
   // lenient server, so its members are unproven: the walk is exhausted, never a complete walk of the raw text alone.
+  // QA aa3fda0a53: bracket-led prose no JSON reader opens (`[Draft] Q3 plan`) stays one ordinary scalar value.
   const addParams = (params: URLSearchParams): void => {
     for (const [k, v] of params.entries())
       if (!skipKey(k.trim()) && v.trim()) {
         add(v)
-        if (foldedParam === 'exhaust' && hasFoldedJsonString(v, false)) walk = 'budget_exhausted'
+        if (foldedParam === 'exhaust' && isFoldedJsonParam(v)) walk = 'budget_exhausted'
         else walkVal(jsonText(v))
       }
   }

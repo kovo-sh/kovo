@@ -14,6 +14,7 @@ import type { GuardedCrossSitePort } from './prove-host-port-seams.ts'
 import {
   assertNoLivePrincipalWrite,
   assertNoOpaqueLiveTunnel,
+  assertNoUnprovenLiveMessage,
 } from './prove-live-principal-seal.ts'
 import type { RoundState } from './prove-round-state.ts'
 
@@ -47,6 +48,11 @@ async function assertLiveHopAdmitted(
       )
     case 'tunnel':
       return assertNoOpaqueLiveTunnel(core, state, hop.url, 'cross_site')
+    case 'ws_upgrade':
+      // The handshake alone is a read; the proxy judges every message the page then sends.
+      return
+    case 'ws_c2s_frame':
+      return assertNoUnprovenLiveMessage(core, state, hop, 'cross_site')
     default:
       return assertNever(hop, 'LoopbackForwardHop')
   }

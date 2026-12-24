@@ -52,27 +52,27 @@ export interface WsHandshakeWireObserver {
 }
 
 // kovo-cap: physical:WS_HANDSHAKE_HEADER_BLOCK — header bytes buffered per tunnel direction (over-ceiling = truncated / unanswered).
-const WS_HANDSHAKE_HEADER_MAX_BYTES = 64 * 1024
+export const WS_HANDSHAKE_HEADER_MAX_BYTES = 64 * 1024
 // @syntactic-regex: rfc RFC 9112 §3 request-line — the GET form RFC 6455 §4.1 requires of an upgrade
-const UPGRADE_REQUEST_LINE = /^GET \S+ HTTP\/1\.1$/
+export const UPGRADE_REQUEST_LINE = /^GET \S+ HTTP\/1\.1$/
 // @syntactic-regex: rfc RFC 9110 §5.5 field-value — SP and visible US-ASCII only
 const ASCII_FIELD_VALUE = /^[\x20-\x7e]*$/
 // @syntactic-regex: rfc RFC 9112 §4 status-line — HTTP-version SP 3DIGIT, then SP reason-phrase (or a bare line end)
-const STATUS_LINE = /^HTTP\/1\.[01] ([1-5][0-9]{2})(?: .*)?$/
+export const STATUS_LINE = /^HTTP\/1\.[01] ([1-5][0-9]{2})(?: .*)?$/
 const LINE_END = '\r\n'
-const BLOCK_END = '\r\n\r\n'
+export const BLOCK_END = '\r\n\r\n'
 const GET_PREFIX = 'GET '
 const TRUNCATED: ObservedWsHandshakeCookies = { kind: 'truncated' }
 const UNANSWERED: ObservedWsHandshakeResponse = { kind: 'unanswered' }
 
-interface HeaderBlock {
+export interface HeaderBlock {
   readonly requestLine: string
   readonly fields: readonly { readonly name: string; readonly value: string }[]
   /** Every line parsed as one `name: value` field (no folding, no stray CR / LF). */
   readonly wellFormed: boolean
 }
 
-function parseBlock(text: string): HeaderBlock {
+export function parseBlock(text: string): HeaderBlock {
   const [requestLine = '', ...lines] = text.split('\r\n')
   const fields: { name: string; value: string }[] = []
   let wellFormed = true
@@ -85,15 +85,15 @@ function parseBlock(text: string): HeaderBlock {
   return { requestLine, fields, wellFormed }
 }
 
-const valuesOf = (block: HeaderBlock, name: string): string[] =>
+export const valuesOf = (block: HeaderBlock, name: string): string[] =>
   block.fields.filter(f => f.name === name).map(f => f.value)
 
 /** Whether a comma-separated field lists `token` (ASCII case-insensitive). */
-const listsToken = (block: HeaderBlock, name: string, token: string): boolean =>
+export const listsToken = (block: HeaderBlock, name: string, token: string): boolean =>
   valuesOf(block, name).some(v => v.split(',').some(t => t.trim().toLowerCase() === token))
 
 /** RFC 6455 §4.1: the canonical base64 of exactly 16 bytes. */
-function isWebSocketKey(value: string): boolean {
+export function isWebSocketKey(value: string): boolean {
   const bytes = Buffer.from(value, 'base64')
   return bytes.byteLength === 16 && bytes.toString('base64') === value
 }

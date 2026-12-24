@@ -16,7 +16,7 @@ import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
 import { deriveVaultProberIdentities } from '../../boundary/auth/vault-auth-custody-facts.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
-import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
+import { brokerRoundIdOf, roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { resolveWhiteBoxRepoRoot } from '../../core/fs/white-box-repo-root.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
@@ -31,9 +31,9 @@ import {
   createProveHostFactLog,
   createProveHostKernel,
   NO_ROLE_DENIAL_WITNESSES,
-  NO_SESSION_JARS,
 } from '../coding-prove/prove-host-ports.ts'
 import {
+  brokerRetestSessionEnd,
   brokerRetestWebsocketPort,
   retestProveScript,
   type RetestProveScriptDeps,
@@ -155,6 +155,7 @@ function brokerProveSend(
         ...(credentialed ? { persona } : {}),
         followRedirects: false,
         hopCustody: 'host_choreography',
+        egress: { plane: 'retest_replay', roundId: brokerRoundIdOf(req.round) },
         ...(params.runId ? { runId: params.runId } : {}),
         ...(params.assignmentId ? { assignmentId: params.assignmentId } : {}),
       }
@@ -299,7 +300,7 @@ export async function retestPersistedProveArtifact(
     factLog,
     brokerProveSend(params, factLog, tenantOf, exchanges, exchangeIds),
   )
-  // The retest owns a fresh fact log + kernel; RBAC settles on the persisted role premise; the broker owns session jars.
+  // The retest owns a fresh fact log + kernel; RBAC settles on the persisted role premise; the broker drops its jars per round.
   const settled = await retestProveScript(raw, {
     runId: loaded.runId,
     send: recording.send,
@@ -307,10 +308,13 @@ export async function retestPersistedProveArtifact(
     evidence: recording.evidence,
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     kernel: createProveHostKernel(),
-    endSession: NO_SESSION_JARS,
+    endSession: brokerRetestSessionEnd(params.broker, loaded.runId),
     sourceRepo: replaySourceRepo(params.reposDir),
     sendWebsocket: recording.websocket(
-      brokerRetestWebsocketPort({ broker: params.broker, grant: params.grant, factLog, tenantOf }),
+      brokerRetestWebsocketPort({
+        ...{ runId: loaded.runId, broker: params.broker, grant: params.grant },
+        ...{ factLog, tenantOf },
+      }),
     ),
     positiveControl: { kind: 'none', reason: 'replay_retest_no_unpatched_baseline' },
   })

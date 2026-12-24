@@ -14,6 +14,7 @@ const ADMIT_ALL: LivePageWriteSeal['requestGuard'] = {
   kind: 'admitted',
   admit: async () => undefined,
   admitTunnel: async () => undefined,
+  admitClientMessage: async () => undefined,
 }
 
 /** A seal that admits every request (no fork, no attested principal). */

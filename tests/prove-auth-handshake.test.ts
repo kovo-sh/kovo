@@ -10,7 +10,7 @@ import { createHmac } from 'node:crypto'
 import { describe, it } from 'node:test'
 import type { HeaderBag } from '../src/server/core/http/header-read.ts'
 import type {
-  RuntimeHttpRequest,
+  RoundlessHttpRequest,
   RuntimeHttpResponse,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { WireBindingHmac } from '../src/server/boundary/transport/wire-auth-atoms.ts'
@@ -35,7 +35,7 @@ const IDP = 'http://127.0.0.1:41002'
 const ROGUE = 'http://127.0.0.1:41999'
 const PASSWORD = 'vault-pw-0f3a9c1e7b'
 
-type Route = (req: RuntimeHttpRequest, url: URL) => RuntimeHttpResponse
+type Route = (req: RoundlessHttpRequest, url: URL) => RuntimeHttpResponse
 
 const res = (
   status: number,
@@ -57,7 +57,7 @@ function idToken(claims: object, alg = 'RS256'): string {
 interface Harness {
   readonly port: AuthHandshakePort
   readonly counters: Map<string, number>
-  readonly sent: { jarKey: string; req: RuntimeHttpRequest }[]
+  readonly sent: { jarKey: string; req: RoundlessHttpRequest }[]
   readonly loginCalls: Map<string, number>
   /** The run-scoped generation ordinal allocator's state (`ProveHostCore.nextHandshakeGenerationOrdinal`). */
   readonly ordinals: Map<string, number>
@@ -78,7 +78,7 @@ function harness(opts: {
   jarNamespace?: string
 }): Harness {
   const counters = new Map<string, number>()
-  const sent: { jarKey: string; req: RuntimeHttpRequest }[] = []
+  const sent: { jarKey: string; req: RoundlessHttpRequest }[] = []
   const loginCalls = new Map<string, number>()
   const jarKeys: string[] = []
   const ordinals = opts.ordinals ?? new Map<string, number>()

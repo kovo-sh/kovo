@@ -9,7 +9,7 @@ import { connect as netConnect } from 'node:net'
 import type { Socket as NetSocket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { DEFAULT_MAX_TUNNEL_LIFETIME_MS } from '../../core/budgets/run-safety-budgets-bounds.ts'
-import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
+import { CONNECTION_SPECIFIC, connectionNominated } from '../../core/http/hop-by-hop.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
@@ -19,6 +19,11 @@ import {
   matchesOriginList,
   resolveAndValidateHost,
 } from './gateway-address.ts'
+import {
+  relayConnectedTunnel,
+  tunnelCargoOf,
+  type TunnelCargoKind,
+} from './connect-tunnel-cargo.ts'
 import { bindEgressKillSwitchSignal, parseRawHeadersNullProto } from './gateway-headers.ts'
 import { announcePinnedDial, requestPinnedHttp1, resolveEgressDialFloors } from './gateway-http1.ts'
 import { EgressDeniedError } from './gateway-types.ts'
@@ -193,13 +198,19 @@ function armLoopbackFlowGuards(flow: {
 
 type ValidatedDial = { url: URL; hostname: string; addresses: PinnedAddress[] }
 
-/** Request headers forwarded upstream: connection-specific fields (incl. `Proxy-Authorization`) never leave the proxy. */
+/**
+ * Request headers forwarded upstream: connection-specific fields (incl. `Proxy-Authorization` and whatever `Connection`
+ * nominates, RFC 9110 §7.6.1) never leave the proxy.
+ */
 function strippedForwardHeaders(rawHeaders: readonly string[]): Record<string, string> {
   const out = Object.create(null) as Record<string, string>
-  for (const [k, v] of Object.entries(parseRawHeadersNullProto(rawHeaders as string[]))) {
+  const headers = parseRawHeadersNullProto(rawHeaders as string[])
+  const nominated = connectionNominated(headers)
+  for (const [k, v] of Object.entries(headers)) {
     if (v === undefined) continue
     const lower = k.toLowerCase()
-    if (CONNECTION_SPECIFIC.has(lower) || RESERVED_PROTO_KEYS.has(lower)) continue
+    if (CONNECTION_SPECIFIC.has(lower) || nominated.has(lower)) continue
+    if (RESERVED_PROTO_KEYS.has(lower)) continue
     out[lower] = Array.isArray(v) ? v.join(', ') : v
   }
   return out
@@ -210,7 +221,10 @@ function virtualDialTarget(url: URL, upstream: VirtualUpstream): ValidatedDial {
   return { url, hostname: url.hostname, addresses: [{ address: upstream.host, family: 4 }] }
 }
 
-/** Whether `hop` may dial now: the policy admitted it and its client is still there. A refusal severs the client. */
+/**
+ * Whether `hop` may dial now: the policy admitted it and its client is still there. A refused tunnel is answered `403`,
+ * as every other denied CONNECT is; a refused request severs the client, so no status reads as the target's.
+ */
 async function forwardAdmitted(
   state: LoopbackProxyPolicy,
   hop: LoopbackForwardHop,
@@ -222,7 +236,8 @@ async function forwardAdmitted(
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err)
     const { href: url, origin } = dial.url
-    client.destroy()
+    if (hop.kind === 'tunnel') writeConnectError(client, 403, 'Forbidden', 'scope_denied')
+    else client.destroy()
     state.onDenied?.({ url, origin, code: 'scope_denied', reason })
     return false
   }
@@ -455,7 +470,8 @@ function relayLoopbackUpstreamResponse(flow: {
   }
   try {
     let respHeaders: IncomingHttpHeaders = parseRawHeadersNullProto(upRes.rawHeaders)
-    for (const h of CONNECTION_SPECIFIC) delete respHeaders[h]
+    for (const h of [...CONNECTION_SPECIFIC, ...connectionNominated(respHeaders)])
+      delete respHeaders[h]
     if (state.transformResponseHeaders) {
       respHeaders = state.transformResponseHeaders(validated.url, respHeaders)
     }
@@ -668,10 +684,16 @@ export async function handleLoopbackConnect(
     return
   }
 
+  // Where a plaintext origin is granted, the tunnel may carry a `ws://` socket the gate must read.
+  const kind = tunnelCargoOf(policy, new URL(candidateOrigin))
   const hop = { kind: 'tunnel', url: validated.url } as const
-  if (!(await forwardAdmitted(state, hop, validated, clientSocket))) return
+  if (kind === 'opaque' && !(await forwardAdmitted(state, hop, validated, clientSocket))) return
   const tap = state.tapConnectTunnel?.(parsed.hostHeader) ?? null
-  openLoopbackConnectTunnel(tunnel, validated, parsed.port, tap)
+  openLoopbackConnectTunnel(tunnel, validated, parsed.port, {
+    kind,
+    authority: parsed.hostHeader,
+    tap,
+  })
 }
 
 /** The authenticated CONNECT flow a tunnel is spliced for (client leg, policy, kill-switch scope). */
@@ -685,12 +707,18 @@ interface ConnectTunnelContext {
   readonly head: Buffer
 }
 
+interface TunnelCargo {
+  readonly kind: TunnelCargoKind
+  readonly authority: string
+  readonly tap: ConnectTunnelTap | null
+}
+
 /** Dial the validated pinned address (or a registered virtual upstream's loopback port) and splice the tunnel. */
 function openLoopbackConnectTunnel(
   flow: ConnectTunnelContext,
   validated: ValidatedDial,
   port: number,
-  tap: ConnectTunnelTap | null,
+  { kind, authority, tap }: TunnelCargo,
 ): void {
   const { runtime, state, ks, tenantId, policy, clientSocket, head } = flow
   const pinned = validated.addresses[0]!
@@ -731,14 +759,14 @@ function openLoopbackConnectTunnel(
       return
     }
     clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
-    if (tap !== null) {
-      tap.fromClient(head)
-      clientSocket.on('data', tap.fromClient)
-      upstream.on('data', tap.fromTarget)
+    const onRefused = (reason: string): void => {
+      upstream.destroy()
+      clientSocket.destroy()
+      state.onDenied?.({ ...flowTarget, code: 'scope_denied', reason })
     }
-    if (head && head.length > 0) upstream.write(head)
-    upstream.pipe(clientSocket)
-    clientSocket.pipe(upstream)
+    const legs = { client: clientSocket, target: upstream, head, authority, tap }
+    const judged = { url: validated.url, admit: state.admitForward, onRefused }
+    relayConnectedTunnel(kind, { ...legs, ...judged })
   })
   upstream.on('error', () => {
     if (!established) writeConnectError(clientSocket, 502, 'Bad Gateway', 'upstream_error')
@@ -768,5 +796,9 @@ function openVirtualConnectTunnel(
     return
   }
   const { upstream } = virtual
-  openLoopbackConnectTunnel(flow, virtualDialTarget(url, upstream), upstream.port, null)
+  openLoopbackConnectTunnel(flow, virtualDialTarget(url, upstream), upstream.port, {
+    kind: 'opaque',
+    authority: parsed.hostHeader,
+    tap: null,
+  })
 }

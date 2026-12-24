@@ -22,7 +22,8 @@ import type { CsrfBind } from '../../../replay-spec.ts'
 import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard } from '../../core/scope/policy.ts'
 import type { OperationDisposition } from '../../core/discovery/operation-ledger-types.ts'
 import { headerCI } from '../../core/http/header-read.ts'
-import type { HopCustody } from '../../core/ports/kovo-scan-runtime-http.ts'
+import { brokerRoundIdOf } from '../../broker-session-isolation.ts'
+import type { HopCustody, RuntimeHopRound } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
 import { redact, SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
@@ -39,7 +40,7 @@ import type {
 } from './scoped-browser.ts'
 import type { BrowserHarvestMode } from './scoped-browser-types.ts'
 import { isFrameworkRpcPost } from './scoped-browser-request-policy.ts'
-import { redirectAdmissionOf, redirectedWriteRefused, wireGuardRefuses, type BrowserRequestGuard } from './wire-tap-request-guard.ts'
+import { redirectedWriteRefused, wireGuardRefuses, type BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import { answerLabVendorRequest } from './wire-tap-lab-vendor.ts'
 import {
   brokerBodyFieldsOf, browserForwardedHeaders, isImmutableCacheControl, isStaticResourceType, tappedBodyOf, tappedBodyText,
@@ -196,14 +197,22 @@ export interface BrowserQuiesceHold {
 export type BrowserHopQuiesce = (
   | { readonly kind: 'hop_lease' }
   | { readonly kind: 'round_lease'; readonly hold: BrowserQuiesceHold }
-) & { readonly hopCustody: HopCustody }
+) & {
+  readonly hopCustody: HopCustody
+  /** The proof round the page belongs to: the hop is judged, and latched, with every other hop of that round. */
+  readonly round: RuntimeHopRound
+}
 
 /** Resolves the admission of a subrequest to `origin` (a proof round's lease there, else a broker hop lease). */
 export type BrowserQuiesceOf = (origin: string) => Promise<BrowserHopQuiesce>
 
 /** A visit made on behalf of no proof round: every subrequest enters on a broker hop lease as a shared explore hop. */
 export const HOP_LEASE_ONLY: BrowserQuiesceOf = () =>
-  Promise.resolve({ kind: 'hop_lease', hopCustody: 'shared_explore' })
+  Promise.resolve({
+    kind: 'hop_lease',
+    hopCustody: 'shared_explore',
+    round: { kind: 'no_round', reason: 'visit_outside_round' },
+  })
 
 /** Broker request fields of an admission: a round lease rides its worker (the barrier refuses any other) and token. */
 function brokerLeaseOf(quiesce: BrowserHopQuiesce): { readonly assignmentId?: string; readonly leaseToken?: string } {
@@ -608,7 +617,16 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       ...scope,
       ...lease, hopCustody: admission.hopCustody, onQuiesceAdmitted: hop.onQuiesceAdmitted,
       // Documents keep their 3xx so Chromium follows natively and SPA routers hydrate at the real URL.
-      followRedirects: resourceType !== 'document', ...redirectAdmissionOf(site.requestGuard),
+      followRedirects: resourceType !== 'document',
+      egress: {
+        plane: 'page_http',
+        // The admission's round, never the jar's: a page on its own fork of the round's jar is still a hop of that round.
+        roundId: brokerRoundIdOf(admission.round),
+        admitRepeatedWrite: async repeated => {
+          if (await wireGuardRefuses(site.requestGuard, repeated))
+            throw new Error('request_guard_refused: the visit guard refused a repeated write')
+        },
+      },
       // Pages need whole bodies: capture up to the registered ceiling, and read a larger body to its end for the page.
       maxBodyBytes: BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
       wholeBodyMaxBytes: BROWSER_FULFILL_BODY_MAX_BYTES,

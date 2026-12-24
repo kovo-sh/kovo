@@ -41,6 +41,31 @@ import type { AdmissionGrant } from '../src/server/boundary/transport/request-ad
 import { tenantTagForRun } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { brokerPersonaScopeMismatches } from './helpers/broker-run-state.ts'
+import { authWsRelayOf, SIGN_IN_WS_RELAY } from '../src/server/boundary/auth/auth-loopback-proxy.ts'
+import {
+  installBrowserContextEgressGuards,
+  type BrowserGuardWebSocketRoute,
+} from '../src/server/boundary/browser/launch.ts'
+import type { TappablePageWebSocketRoute } from '../src/server/boundary/browser/scoped-browser-ws-tap.ts'
+import { WebSocketSession } from '../src/server/boundary/transport/transport-websocket.ts'
+import type { AuthOriginPolicy } from '../src/server/boundary/auth/auth-origin-policy.ts'
+import type { LoopbackForwardHop } from '../src/server/boundary/egress/gateway-types.ts'
+import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
+import {
+  authProxy,
+  formPolicy,
+  interactivePolicy,
+  refreshPolicy,
+  refreshProxy,
+} from './helpers/auth-origin-policy-helpers.ts'
+import {
+  GRAPHQL_PATH,
+  GRAPHQL_SUBPROTOCOL,
+  LIVEVIEW_JOIN,
+  LIVEVIEW_PATH,
+  liveViewSubmit,
+  startLiveApp,
+} from './helpers/sealed-egress-lab.ts'
 
 // Consolidated from tests/r2-01-fail-closed.test.ts.
 describe('fail-closed approval judge, breaker, and admission', () => {
@@ -259,7 +284,8 @@ describe('fail-closed approval judge, breaker, and admission', () => {
       const signal = AbortSignal.timeout(5_000)
 
       const first = await broker.executeHttp(
-        { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/probe/1', probeClass: tc.probeClass },
+        { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+          origin, method: 'GET', pathAndQuery: '/probe/1', probeClass: tc.probeClass },
         grant,
         signal,
       )
@@ -268,7 +294,8 @@ describe('fail-closed approval judge, breaker, and admission', () => {
 
       await assert.rejects(
         broker.executeHttp(
-          { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/probe/2', probeClass: tc.probeClass },
+          { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+            origin, method: 'GET', pathAndQuery: '/probe/2', probeClass: tc.probeClass },
           grant,
           signal,
         ),
@@ -310,6 +337,7 @@ describe('fail-closed approval judge, breaker, and admission', () => {
       const res = await broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin, method: 'GET', pathAndQuery: `/search/${i}`, ...(i % 3 === 0 ? {} : { probeClass: 'sqli_boolean' }) },
         grant,
         signal,
@@ -324,20 +352,23 @@ describe('fail-closed approval judge, breaker, and admission', () => {
     // Sibling healthy route continues to succeed.
     const sibling = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin, method: 'GET', pathAndQuery: '/healthy' }, grant, signal)
     assert.equal(sibling.status, 200)
 
     // Non-500/501 5xx (e.g. 507) under an injection probeClass is NOT exempt and trips at threshold5xx=2.
     statusToReturn = 507
     const first507 = await broker.executeHttp(
-      { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/storage/1', probeClass: 'sqli_boolean' },
+      { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+        origin, method: 'GET', pathAndQuery: '/storage/1', probeClass: 'sqli_boolean' },
       grant,
       signal,
     )
     assert.equal(first507.status, 507)
     await assert.rejects(
       broker.executeHttp(
-        { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/storage/2', probeClass: 'sqli_boolean' },
+        { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+          origin, method: 'GET', pathAndQuery: '/storage/2', probeClass: 'sqli_boolean' },
         grant,
         signal,
       ),
@@ -528,6 +559,7 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: PUBLIC_ORIGIN,
         method: 'POST',
         pathAndQuery: '/safe-update',
@@ -566,6 +598,7 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
 
     const res = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: PUBLIC_ORIGIN,
       method: 'POST',
       pathAndQuery: '/safe-update',
@@ -604,6 +637,7 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
 
     const res = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: PUBLIC_ORIGIN,
       method: 'GET',
       pathAndQuery: '/start',
@@ -649,6 +683,7 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
       await assert.rejects(
         broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: PUBLIC_ORIGIN,
           method: c.method,
           pathAndQuery: c.pathAndQuery,
@@ -676,6 +711,7 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: PUBLIC_ORIGIN,
         method: 'POST',
         pathAndQuery: '/api/query',
@@ -705,6 +741,7 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
 
     const res = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: PUBLIC_ORIGIN,
       method: 'POST',
       pathAndQuery: '/api/query',
@@ -1042,7 +1079,7 @@ describe('persona-scoped request binding', () => {
       pathAndQuery: '/api/v1/settings',
       persona: handle,
       session: 'shared-label',
-      hopCustody: 'host_choreography' as const,
+      hopCustody: 'host_choreography' as const, egress: { plane: 'script_http', roundId: null } as const,
     })
 
     await broker.executeHttp(request('persona_a'), grant, signal)
@@ -1086,7 +1123,8 @@ describe('persona-scoped request binding', () => {
     const signal = AbortSignal.timeout(30_000)
     const read = async (handle: string) => {
       const exchange = await broker.executeHttp(
-        { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: handle },
+        { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+          origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: handle },
         grant,
         signal,
       )
@@ -1129,6 +1167,7 @@ describe('persona-scoped request binding', () => {
     // persona_b legitimately establishes ownership of session_b first.
     await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: 'persona_b' }, grant, signal)
 
     // Now the same login session is presented for persona_a. The broker fails closed, so the wrong
@@ -1136,6 +1175,7 @@ describe('persona-scoped request binding', () => {
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: 'persona_a' }, grant, signal),
       /Persona scope mismatch/,
     )
@@ -1159,7 +1199,8 @@ describe('persona-scoped request binding', () => {
     ], storage)
     const signal = AbortSignal.timeout(30_000)
     const request = (handle: string) => ({
-      origin, method: 'GET' as const, pathAndQuery: '/api/v1/settings', persona: handle, hopCustody: 'host_choreography' as const,
+      origin, method: 'GET' as const, pathAndQuery: '/api/v1/settings', persona: handle,
+      hopCustody: 'host_choreography' as const, egress: { plane: 'script_http', roundId: null } as const,
     })
 
     const first = await broker.executeHttp(request('persona_a'), grant, signal)
@@ -1191,8 +1232,149 @@ describe('persona-scoped request binding', () => {
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: 'ghost' }, grant, AbortSignal.timeout(5_000)),
       BrokerDenied,
     )
+  })
+})
+
+describe('sockets of an unattended sign-in browser', () => {
+  const APP = 'https://app.northstar.example'
+  const target = { targetUrl: new URL(APP), allowLocalLab: false }
+
+  /** What the guard of `policy`'s browser does with one page socket. */
+  async function pageSocket(url: string, policy: AuthOriginPolicy) {
+    const scripts: string[] = []
+    const routed: ((ws: BrowserGuardWebSocketRoute) => Promise<void> | void)[] = []
+    await installBrowserContextEgressGuards(
+      {
+        addInitScript: async script => void scripts.push(script),
+        routeWebSocket: async (_pattern, handler) => void routed.push(handler),
+      },
+      {
+        blockedReason: 'blocked',
+        allowWebSocket: () => true,
+        wsRelay: authWsRelayOf({ current: policy }),
+      },
+    )
+    const seen = { connected: false, code: 0 }
+    const side = {
+      url: () => url,
+      send: () => undefined,
+      onMessage: () => undefined,
+      onClose: () => undefined,
+      close: (options?: { code?: number }) => void (seen.code = options?.code ?? 0),
+    }
+    const page: TappablePageWebSocketRoute = {
+      ...side,
+      protocols: () => [],
+      connectToServer: () => ((seen.connected = true), side),
+    }
+    await routed[0]!(page)
+    return { ...seen, scripts }
+  }
+
+  test('a live wss: socket is closed unconnected, and no Worker may dial one instead', async () => {
+    for (const policy of [refreshPolicy(target), formPolicy({ origin: APP, allowLocalLab: false })]) {
+      const socket = await pageSocket(`${APP.replace('https', 'wss')}/live`, policy)
+      assert.deepEqual([socket.connected, socket.code], [false, 1008], policy.profile)
+      assert.ok(socket.scripts.some(script => script.includes('SharedWorker')))
+    }
+  })
+
+  test('only a proven read or an exact custody-manifest tuple is relayed; an operator sign-in relays all', async () => {
+    const message = (text: string) => ({
+      opcode: 'text' as const,
+      payload: Buffer.from(text),
+      upgradeUrl: new URL('/session', APP),
+      negotiatedSubprotocol: null,
+    })
+    const relay = authWsRelayOf({ current: refreshPolicy(target) })
+    await relay.admitClientMessage(message('ping'))
+    await assert.rejects(relay.admitClientMessage(message('rotate')), /blocked non-GET/)
+    const custodyManifest = {
+      ...{ v: 1 as const, capturedAt: 0, loginEntryRoutes: [], sessionEndRoutes: [] },
+      ...{ refreshTuples: [{ origin: APP, method: 'WS', path: '/session' }], truncated: false },
+    }
+    const minted = authWsRelayOf({ current: refreshPolicy({ ...target, custodyManifest }) })
+    await minted.admitClientMessage(message('rotate'))
+    const elsewhere = { ...message('rotate'), upgradeUrl: new URL('/other', APP) }
+    await assert.rejects(minted.admitClientMessage(elsewhere), /blocked non-GET/)
+    const signIn = interactivePolicy({ ...target, targetOrigins: [APP], scopePolicy: undefined })
+    assert.equal(authWsRelayOf({ current: signIn }), SIGN_IN_WS_RELAY)
+  })
+
+  test('a form login is a script: its relay judges every message and dials no wss: socket', async () => {
+    const relay = authWsRelayOf({ current: formPolicy({ origin: APP, allowLocalLab: false }) })
+    assert.notEqual(relay, SIGN_IN_WS_RELAY)
+    assert.equal(relay.dial.kind, 'refused')
+    const socket = { upgradeUrl: new URL('/session', APP), negotiatedSubprotocol: null }
+    const message = (text: string) => ({ ...socket, opcode: 'text' as const, payload: Buffer.from(text) })
+    await relay.admitClientMessage(message('ping'))
+    await assert.rejects(relay.admitClientMessage(message('rotate')), /unproven WebSocket message/)
+  })
+
+  test('a tunnel is admitted by the port its scheme dials: http: is 80, https: is 443', async t => {
+    /** The admission the real proxy of `policy` was opened with. */
+    const admissionOf = async (policy: AuthOriginPolicy) => {
+      const opened: ((hop: LoopbackForwardHop) => Promise<void>)[] = []
+      const proxy = await authProxy(policy, undefined, {
+        ...defaultEgressBoundary,
+        createLoopbackProxy: async proxyPolicy => {
+          opened.push(async hop => void (await proxyPolicy.admitForward(hop)))
+          return await defaultEgressBoundary.createLoopbackProxy(proxyPolicy)
+        },
+      })
+      t.after(() => proxy.close())
+      return (url: string) => opened[0]!({ kind: 'tunnel', url: new URL(url) })
+    }
+    const plain = await admissionOf(refreshPolicy({ targetUrl: new URL('http://app.lab'), allowLocalLab: true }))
+    await plain('http://app.lab:80')
+    await assert.rejects(plain('https://app.lab'), /refused a tunnel/)
+    const secure = await admissionOf(formPolicy({ origin: APP, allowLocalLab: false }))
+    await secure(APP)
+    await assert.rejects(secure(APP.replace('https:', 'http:')), /refused a tunnel/)
+  })
+
+  test('its proxy judges each ws:// message by the socket protocol: 0 bytes of a write reach the app', async t => {
+    const app = await startLiveApp(t, { kind: 'http' })
+    const proxy = await refreshProxy({ targetUrl: new URL(app.origin), allowLocalLab: true })
+    t.after(() => proxy.close())
+    const { host, port, authorizationHeader: authorization } = proxy
+    const dial = async (path: string, subprotocols: string[]) => {
+      const session = await WebSocketSession.connect(
+        new URL(path, app.origin),
+        { address: '127.0.0.1', family: 4 },
+        {
+          egress: {
+            proxy: { protocol: 'http:', host, port, authorization },
+            mtls: null,
+          },
+          maxBufferedBytes: 64 * 1024,
+          cookie: app.users.bob.cookie,
+          subprotocols,
+        },
+      )
+      t.after(() => session.close())
+      assert.equal(session.handshake.accepted, true)
+      return session
+    }
+    const live = await dial(`${LIVEVIEW_PATH}?vsn=2.0.0`, [])
+    await live.sendText(LIVEVIEW_JOIN)
+    assert.notEqual(await live.nextMessage(2_000), null)
+    await live.sendText(liveViewSubmit('Renamed'))
+    assert.equal(await live.nextMessage(2_000), null)
+    const generic = await dial(LIVEVIEW_PATH, [])
+    await generic.sendText('{"type":"stop","id":"vm-7"}')
+    assert.equal(await generic.nextMessage(2_000), null)
+    const graphql = await dial(GRAPHQL_PATH, [GRAPHQL_SUBPROTOCOL])
+    await graphql.sendText('{"type":"connection_init"}')
+    assert.match((await graphql.nextMessage(2_000))?.text ?? '', /connection_ack/)
+    assert.deepEqual(
+      app.upgrades.map(u => u.c2s),
+      [[LIVEVIEW_JOIN], [], ['{"type":"connection_init"}']],
+    )
+    assert.deepEqual(app.mutations, [])
   })
 })

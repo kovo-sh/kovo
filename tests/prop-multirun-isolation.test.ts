@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { createPersona, runCommand } from '../src/domain.ts'
 import type { Finding } from '../src/domain.ts'
-import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { Execution } from '../src/server/execution.ts'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth.ts'
@@ -23,6 +23,7 @@ import type { MintedPersonaSession, ResolvedPersona } from '../src/server/bounda
 import { cloneWorkerPersona } from '../src/server/session-isolation.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 /** Log out one worker's tracked persona clones (siblings untouched), mirroring production per-worker clone custody. */
 function logoutWorkerClones(execution: Execution, assignmentId: string): number {
@@ -197,11 +198,12 @@ test('Prop 1: per-run latestScopeRevision isolation — revokeScope(runA, 3) den
   const runC = createLocalLabRun(store, project.id, { maxRpsPerOrigin: 80 })
 
   // Single shared RequestBroker bound to the shared Store
-  const broker = new RequestBroker({ storage: store })
+  const broker = new SealedRunBroker({ storage: store })
 
   // Seed per-run session jars at scopeRevision 1 for both runA and runB
   const seedA = await broker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin,
     method: 'GET',
     pathAndQuery: '/seed-jar?run=runA',
@@ -214,6 +216,7 @@ test('Prop 1: per-run latestScopeRevision isolation — revokeScope(runA, 3) den
 
   const seedB = await broker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin,
     method: 'GET',
     pathAndQuery: '/seed-jar?run=runB',
@@ -233,6 +236,7 @@ test('Prop 1: per-run latestScopeRevision isolation — revokeScope(runA, 3) den
   const runBPromises = Array.from({ length: 8 }, (_, i) =>
     broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin,
       method: 'GET',
       pathAndQuery: `/runB/ok-${i}`,
@@ -246,6 +250,7 @@ test('Prop 1: per-run latestScopeRevision isolation — revokeScope(runA, 3) den
   const runAStalePromises = Array.from({ length: 6 }, (_, i) =>
     broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin,
       method: 'GET',
       pathAndQuery: `/runA/stale-${i}`,
@@ -261,6 +266,7 @@ test('Prop 1: per-run latestScopeRevision isolation — revokeScope(runA, 3) den
   const runAFreshPromises = Array.from({ length: 4 }, (_, i) =>
     broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin,
       method: 'GET',
       pathAndQuery: `/runA/fresh-${i}`,
@@ -273,6 +279,7 @@ test('Prop 1: per-run latestScopeRevision isolation — revokeScope(runA, 3) den
 
   const runCStalePromise = broker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin,
     method: 'GET',
     pathAndQuery: '/runC/stale-rev2',
@@ -285,6 +292,7 @@ test('Prop 1: per-run latestScopeRevision isolation — revokeScope(runA, 3) den
 
   const runCFreshPromise = broker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin,
     method: 'GET',
     pathAndQuery: '/runC/fresh-rev5',
@@ -453,6 +461,7 @@ test('Prop 2: sessionPool.rotate() reaches already-cloned workers immediately; s
   const hit = (worker: { grant: Grant }, runId: string, persona: string, pathAndQuery: string) =>
     execution.broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin, method: 'GET', pathAndQuery, runId, persona }, worker.grant, AbortSignal.timeout(5_000))
 
   // Initial baseline requests verify v1 tokens on the wire
@@ -691,6 +700,7 @@ test('Prop 3: broker 401 invokes single-flight reauth exactly once across concur
     const worker = i % 2 === 0 ? workerA1 : workerA2
     return execution.broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin,
       method: 'GET',
       pathAndQuery: `/runA/protected-${i}?probe=${i}`,
@@ -702,6 +712,7 @@ test('Prop 3: broker 401 invokes single-flight reauth exactly once across concur
   const runBCalls = Array.from({ length: 4 }, (_, i) =>
     execution.broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin,
       method: 'GET',
       pathAndQuery: `/runB/healthy-${i}`,
@@ -857,6 +868,7 @@ test('Prop 4: updating run.maxRpsPerOrigin mid-run changes the live rate observe
     for (let i = 0; i < count; i += 1) {
       const res = await execution.broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method: 'GET',
         pathAndQuery: `/${tag}/${i}`,
@@ -960,7 +972,7 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
   const runA = createLocalLabRun(store, project.id, { maxRpsPerOrigin: 80, goal: 'Run A to be deleted mid-flight' })
   const runB = createLocalLabRun(store, project.id, { maxRpsPerOrigin: 80, goal: 'Run B active writer' })
 
-  const broker = new RequestBroker({ storage: store })
+  const broker = new SealedRunBroker({ storage: store })
   const assetA = runA.candidates[0]!
   const assetB = runB.candidates[0]!
 
@@ -1032,6 +1044,7 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
       // Interleave real broker HTTP I/O + synchronous Store writes across event loop turns
       const httpRes = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method: 'GET',
         pathAndQuery: `/runB/live-${i}`,
@@ -1156,6 +1169,7 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
   // Post-deletion sanity: runB can still execute broker HTTP requests and write new facts cleanly
   const postDeleteHttp = await broker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin,
     method: 'GET',
     pathAndQuery: '/runB/post-delete-ok',

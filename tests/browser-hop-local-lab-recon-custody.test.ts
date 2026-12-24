@@ -16,13 +16,13 @@ import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scope
 import { HOP_LEASE_ONLY, type WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { authorizeStateChange } from '../src/server/boundary/transport/approval-judge.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   STATE_CHANGE_APPROVED,
   tier3ApprovalRequired,
 } from '../src/server/boundary/transport/request-admission.ts'
 import type { StateChangeApprovalContext } from '../src/server/boundary/transport/approval-judge-state-change.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 /** A `127.0.0.1` loopback target recording `METHOD path` of every request that actually reaches its socket. */
 async function startTarget(t: TestContext, hits: string[]): Promise<string> {
@@ -109,7 +109,9 @@ describe('kovo.browser page hops carry their shared explore round custody', () =
   test('a shared S_0 explore round page XHR DELETE is refused as local_lab_recon_refused', async t => {
     const hits: string[] = []
     const TARGET = await startTarget(t, hits)
-    const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+    const broker = new SealedRunBroker({
+      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    })
     const scoped = new ScopedBrowser(broker, { launchBrowser: async () => deletingPage(TARGET) })
     t.after(() => scoped.close())
     // The broker's Tier-3 judge (as `execution-grants.ts` wires it): the shared local-lab judge over the exact

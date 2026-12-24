@@ -225,7 +225,7 @@ describe('anonymous conversations are blanked of attested credential bytes by by
       {},
       secrets,
     )
-    await send(persona, req, { kind: 'hop_lease' }, 'ev-1')
+    await send(persona, req, { kind: 'hop_lease' }, 'ev-1', 'r1:1')
     return seen[0]!
   }
 
@@ -319,6 +319,7 @@ describe('kovo.ws event ids join the recorded evidence', () => {
       { origin: ORIGIN, pathAndQuery: '/socket' },
       { kind: 'hop_lease' },
       'never-recorded',
+      'r1:1',
     )
     assert.ok(
       bound.evidence.kind === 'recorded' && !bound.evidence.recordedIds.has('never-recorded'),

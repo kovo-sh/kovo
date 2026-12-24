@@ -9,11 +9,12 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const RPS = 5
 const WORKER = 'burst-worker'
@@ -58,7 +59,7 @@ const spreadMs = (xs: readonly number[]): number => Math.max(...xs) - Math.min(.
 async function harness(t: TestContext) {
   const { origin, arrivals } = await startServer(t)
   const runId = `burst-bucket-${randomUUID()}`
-  const broker = new RequestBroker({})
+  const broker = new SealedRunBroker({})
   t.after(() => (broker.disposeRun(runId), broker.closeTransport()))
   const grant = grantFor(origin)
   const brokerReq = (url: string, extra: Partial<BrokerHttpRequest> = {}): BrokerHttpRequest => {
@@ -70,6 +71,7 @@ async function harness(t: TestContext) {
       runId,
       assignmentId: WORKER,
       hopCustody: 'isolated_prove',
+      egress: { plane: 'script_http', roundId: null } as const,
       ...extra,
     }
   }

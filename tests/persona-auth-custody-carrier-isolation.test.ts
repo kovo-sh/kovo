@@ -11,7 +11,6 @@ import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import {
   BrokerDenied,
@@ -19,6 +18,7 @@ import {
 } from '../src/server/boundary/transport/broker-types.ts'
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import type { PersonaReauth } from '../src/server/boundary/transport/persona-auth-custody.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.carrier-isolation.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -69,7 +69,7 @@ function harness(opts: { remint: boolean }) {
     ]),
   }
   const json = { 'content-type': 'application/json' }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
     reauth: async () => {
@@ -116,6 +116,7 @@ function harness(opts: { remint: boolean }) {
       {
         ...{
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null } as const,
           origin: ORIGIN,
           persona,
           runId,

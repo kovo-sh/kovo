@@ -15,7 +15,7 @@ const ORIGIN = 'https://app.example.test'
 const JSON_HDR = { 'content-type': 'application/json' }
 const T0 = Date.UTC(2026, 5, 1, 12, 0, 0)
 
-const fact = (
+const factOf = (
   seq: number,
   method: string,
   pathAndQuery: string,
@@ -24,6 +24,7 @@ const fact = (
   span: readonly [number, number],
   body: string | null,
   response: unknown,
+  identity: Identity = 'pre_w1',
 ): HostExchangeFact =>
   ({
     exchangeId: `su-${seq}`,
@@ -41,15 +42,24 @@ const fact = (
     startedAt: T0 + span[0],
     endedAt: T0 + span[1],
     durationMs: span[1] - span[0],
-    // No broker on this synthetic wire: every fact is an explicit pre-W1 record (arm-identity W1 R3 Part B).
-    armIdentity: PRE_W1_ARM_IDENTITY,
+    // No broker on this synthetic wire: every fact is an explicit pre-W1 record (arm-identity W1 R3 Part B), or (the
+    // pmr-6c03eb069b3d twin) a live fact the broker projected no identity onto.
+    ...(identity === 'pre_w1' ? { armIdentity: PRE_W1_ARM_IDENTITY } : {}),
   }) as unknown as HostExchangeFact
+type Identity = 'pre_w1' | 'unprojected'
 
 const ITEM = '/api/items/42'
 const DEL = `${ITEM}/delete`
 
 /** Clean app: the factor-less probe is answered `mfa_required` and deletes nothing. */
-function choreography(straySeq: number, stray: readonly [number, number]) {
+function choreography(
+  straySeq: number,
+  stray: readonly [number, number],
+  identity: Identity = 'pre_w1',
+  onRequest: (req: unknown) => void = () => {},
+) {
+  const fact = (...a: Parameters<typeof factOf>) =>
+    factOf(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], identity)
   const refused = fact(10, 'POST', DEL, 'alice', 403, [0, 10], '{"confirm":true,"otp":"000000"}', {
     error: 'bad_factor',
   })
@@ -75,6 +85,7 @@ function choreography(straySeq: number, stray: readonly [number, number]) {
     credentialFingerprintOf: p => (p === null ? null : `fp-${p}`),
   })
   assert.ok(req, 'factor twin attested')
+  onRequest(req)
   return dispatchNonAuthzCustody(req)
 }
 
@@ -94,5 +105,16 @@ describe('step-up straddle veto via host timing (@kernel)', () => {
   it('clean twin: a stray write entirely after the window does not veto', () => {
     const v = choreography(60, [110, 120])
     assert.equal(v.confirmed, true, v.reasonCode)
+  })
+
+  it('pmr-6c03eb069b3d: live arms the broker projected no identity onto read fact_log_unbound and never bind', () => {
+    const identities: unknown[] = []
+    const v = choreography(60, [110, 120], 'unprojected', req =>
+      JSON.stringify(req, (k, val: unknown) => (k === 'armIdentity' && identities.push(val), val)),
+    )
+    assert.ok(identities.length >= 5, 'every step-up arm stamps an explicit identity')
+    for (const id of identities)
+      assert.deepEqual(id, { kind: 'unattested', reason: 'fact_log_unbound' })
+    assert.equal(v.confirmed, false)
   })
 })

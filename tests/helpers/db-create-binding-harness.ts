@@ -20,7 +20,7 @@ import type { HttpMethod } from '../../src/domain.ts'
 import { withBrowserQuiesce } from '../../src/server/boundary/browser/scoped-browser-grant.ts'
 import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../../src/server/boundary/transport/broker.ts'
 import {
   responseCredentialAttestationOf,
@@ -51,6 +51,7 @@ import type { captureTenancyCanarySnapshot } from '../../src/server/verify/repla
 import { listenDisposable } from './disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
 import { runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
+import { SealedRunBroker } from './sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -486,10 +487,10 @@ function chromiumPort(
     kind: 'bound',
     // The round's lease lives on the test barrier, not on the broker: a page hop enters per hop (as the host's `send` does).
     forRound: quiesceOf =>
-      withBrowserQuiesce(runtime, async origin => ({
-        kind: 'hop_lease',
-        hopCustody: (await quiesceOf(origin)).hopCustody,
-      })),
+      withBrowserQuiesce(runtime, async origin => {
+        const { hopCustody, round } = await quiesceOf(origin)
+        return { kind: 'hop_lease', hopCustody, round }
+      }),
     crossOriginRead: unavailable,
     crossSite: unavailable,
   }
@@ -510,7 +511,7 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     personas: new Map(IDS.map(id => [id, resolvedPersona(id, origin)])),
     secrets: IDS.map(id => ({ value: PERSONAS[id].token, placeholder: `[redacted:${id}]` })),
   }
-  const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  const broker = new SealedRunBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   t.after(() => broker.closeTransport())
   const factLog = new HostFactLog()
   const attestedIds = IDS.filter(id => id !== s.unattested)
@@ -544,6 +545,7 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
       const url = new URL(req.url)
       const brokerReq: BrokerHttpRequest = {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: url.origin,
         method: req.method.toUpperCase() as HttpMethod,
         pathAndQuery: `${url.pathname}${url.search}`,

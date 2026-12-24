@@ -131,10 +131,18 @@ function round(origin: string, factLog: HostFactLog | null) {
       kind: 'bound',
       send: factLog
         ? recordingWsSend(factLog, (_persona, req) =>
-            broker.probeWebsocket(req, labGrant(origin), AbortSignal.timeout(4_000)),
+            broker.probeWebsocket(
+              { ...req, custody: { kind: 'grant' } },
+              labGrant(origin),
+              AbortSignal.timeout(4_000),
+            ),
           )
         : (_persona, req) =>
-            broker.probeWebsocket(req, labGrant(origin), AbortSignal.timeout(4_000)),
+            broker.probeWebsocket(
+              { ...req, custody: { kind: 'grant' } },
+              labGrant(origin),
+              AbortSignal.timeout(4_000),
+            ),
     },
   })
   const { state } = openRoundSandbox(

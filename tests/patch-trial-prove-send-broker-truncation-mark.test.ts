@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker, Grant } from '../src/server/boundary/transport/broker.ts'
 import { defaultMaxBodyBytes } from '../src/server/boundary/transport/broker-types.ts'
 import {
   assessHostFactCredit,
@@ -22,6 +22,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const EVIDENCE_PAST_CUT = 'victim-record-marker-7f3a'
 
@@ -95,7 +96,7 @@ function artifactFor(origin: string, grant: Grant): PersistedProveArtifact {
 
 async function gate6Send(origin: string, path: string) {
   const grant = grantFor(origin)
-  const broker = new RequestBroker({ rejectUnauthorized: false })
+  const broker = new SealedRunBroker({ rejectUnauthorized: false })
   const brokerCuts: boolean[] = []
   const realExecute = broker.executeHttp.bind(broker)
   broker.executeHttp = async (...args: Parameters<RequestBroker['executeHttp']>) => {
@@ -114,7 +115,12 @@ async function gate6Send(origin: string, path: string) {
   if (deps.evidence.kind !== 'recorded') throw new Error('unreachable')
   const res = await deps.send(
     'bob',
-    { method: 'GET', url: `${origin}${path}`, hopCustody: 'isolated_prove' },
+    {
+      method: 'GET',
+      url: `${origin}${path}`,
+      hopCustody: 'isolated_prove',
+      round: { kind: 'no_round', reason: 'test' },
+    },
     AbortSignal.timeout(4_000),
   )
   const exchangeId = res.headers['x-kovo-exchange-id']

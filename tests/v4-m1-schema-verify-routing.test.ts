@@ -26,7 +26,7 @@ import {
   defaultThinkingForRole,
 } from '../src/server/runtime/agent/agent-prompts.ts'
 import { agentTurn } from '../src/server/runtime/agent/agent-session.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import { Execution } from '../src/server/execution.ts'
 import {
@@ -46,6 +46,7 @@ import type { ScopedBrowser } from '../src/server/boundary/browser/scoped-browse
 import { findings as findingsTable, messages as messagesTable } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const exec = promisify(execFile)
 const repoRootDir = new URL('..', import.meta.url).pathname
@@ -80,7 +81,7 @@ function makeGrant(overrides: Partial<Grant> = {}): Grant {
 
 function makeFixtureBroker(fixturePort: number, resolveHost = appOrigin): RequestBroker {
   const host = new URL(resolveHost).hostname
-  return new RequestBroker({
+  return new SealedRunBroker({
     resolve: async h => (h === host ? [publicAddr] : []),
     transport: async (url, _addr, signal, opts) => {
       const target = `http://127.0.0.1:${fixturePort}${url.pathname}${url.search}`

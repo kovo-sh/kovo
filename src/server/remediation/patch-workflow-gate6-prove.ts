@@ -9,13 +9,13 @@
  *
  * Every retest hop is recorded into the trial's own `HostFactLog` (bound as `recorded` evidence), so terminal oracles
  * settle through the kernel exactly as at confirmation instead of failing as an unbound fact log. The trial binds its
- * own confirmation kernel, no live role-denial ledger (RBAC settles on the persisted role premise), and leaves session
- * jars to the broker's per-run state.
+ * own confirmation kernel, no live role-denial ledger (RBAC settles on the persisted role premise), and releases
+ * each round's jars and egress judge at round end.
  */
 import type { HttpMethod } from '../../domain.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../boundary/transport/broker-types.ts'
-import { roundSessionBrokerHandle } from '../broker-session-isolation.ts'
+import { brokerRoundIdOf, roundSessionBrokerHandle } from '../broker-session-isolation.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../core/ports/kovo-scan-runtime.ts'
 import type { Store } from '../store.ts'
@@ -28,9 +28,9 @@ import {
   bindRecordedEvidence,
   createProveHostKernel,
   NO_ROLE_DENIAL_WITNESSES,
-  NO_SESSION_JARS,
 } from '../verify/coding-prove/prove-host-ports.ts'
 import {
+  brokerRetestSessionEnd,
   brokerRetestWebsocketPort,
   type RetestProveScriptDeps,
 } from '../verify/coding-prove/retest-prove-script.ts'
@@ -83,6 +83,7 @@ function brokerProveSend(
       ...(scope.assignmentId ? { assignmentId: scope.assignmentId } : {}),
       followRedirects: false,
       hopCustody: 'host_choreography',
+      egress: { plane: 'retest_replay', roundId: brokerRoundIdOf(req.round) },
     }
     return sendBrokerProveHop({
       factLog,
@@ -131,12 +132,15 @@ export function gate6ProveRetestDeps(input: {
     evidence: recording.evidence,
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     kernel: createProveHostKernel(),
-    endSession: NO_SESSION_JARS,
+    endSession: brokerRetestSessionEnd(input.broker, input.runId),
     sourceRepo: input.sanitizedRepoDir
       ? { kind: 'mounted', repoRoot: input.sanitizedRepoDir }
       : { kind: 'unavailable', reason: 'gate6_lab_no_sanitized_repo' },
     sendWebsocket: recording.websocket(
-      brokerRetestWebsocketPort({ broker: input.broker, grant: input.grant, factLog, tenantOf }),
+      brokerRetestWebsocketPort({
+        ...{ runId: input.runId, broker: input.broker, grant: input.grant },
+        ...{ factLog, tenantOf },
+      }),
     ),
     // The unpatched control round itself; the patched round binds its reproduction (`runProveScriptGate6Trial`).
     positiveControl: { kind: 'none', reason: 'gate6_unpatched_control_round' },

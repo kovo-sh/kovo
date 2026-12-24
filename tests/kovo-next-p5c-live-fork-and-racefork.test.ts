@@ -91,6 +91,8 @@ describe('P5C canonical-origin fork dial on the broker', () => {
     address: { address: '127.0.0.1', family: 4 },
     deadline: new AbortController().signal,
     auditOrigin: logical,
+    // Never dialed here: only the remap reads this wire.
+    admitted: { hop: { dial: { kind: 'fork' } } } as unknown as WireRequest['admitted'],
     options: headers ? { method: 'POST', headers } : { method: 'GET' },
   })
   const dial = {

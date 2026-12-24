@@ -82,7 +82,7 @@ JS
 - `unwiredBaselineDelta` (`scripts/unwired-baseline.json` entries vs `main` `RETRO_HOURS` ago): **green** `<= 0`; lens: Playbook B (`scripts/skills` + owning slice).
 - `unjustified_gemini_spawns` (room-transcript `swarm` `add` with `model` `gemini-*` excluding read-only `c*-carbon`/`c*-neon` seats, agent-docs workers carrying `Agent-docs-author: gemini-4-neon`, and briefs citing `exit=42` + `worker-logs/…log` + `.kovo-handoff.json`; `null` = no transcript): **green** `0` (`> 0` trips the morning anomaly card); lens: `coord` + card lists `unjustifiedGeminiWorkers`.
 
-Static `FAIL-FAST` guards are deterministic worker errors, not flakes: count them in `staticFails`; recurring guards go to `coord`. `unjustified_gemini_spawns` enforces [`gemini-workers.md`](../room-manager/rules/gemini-workers.md): agent-docs-only Gemini Neon spawns ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)) and read-only `consult-neon` stay uncounted.
+Static `FAIL-FAST` guards are deterministic worker errors, not flakes: count them in `staticFails`; recurring guards go to `coord`.
 
 ### A2b. `$0` 5-tripwire velocity gate (daily 06:00 retro + 6h Velocity Kaizen cron)
 
@@ -99,7 +99,7 @@ Run `node scripts/velocity-gate.mjs --json` (default `--window-hours 6`; `--wind
 
 ### A2c. R305GAP: kernel P0 mutator coverage (daily)
 
-The hygiene runner checks every merged `fix-p0-kernel-r305-*` branch: each needs a clean-twin mutator citing its P0 id ([R3-05 rule 8](../../rules/r3-05-kernel-review.md)). File uncovered P0s to coord-backlog as infra p2 items, batched 5 per row. Owner: `@qa-bug-hunt-hygiene-ops`.
+The hygiene runner checks every merged `fix-p0-kernel-*` branch: each needs a clean-twin mutator citing its P0 id ([R3-05 rule 8](../../rules/r3-05-kernel-review.md)). File uncovered P0s to coord-backlog as infra p2 items, batched 5 per row. Owner: `@qa-bug-hunt-hygiene-ops`.
 
 ### A3. Green night (ALL of A–G green): silent
 

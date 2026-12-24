@@ -19,7 +19,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -31,6 +31,7 @@ import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { transportReasonCodeOf } from '../src/server/verify/coding-prove/prove-transport-error.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('adjudicator-post-timeout-egress', after)
 
@@ -72,7 +73,7 @@ function phase1TimedOut(): Fixture {
     audit: () => {},
     personas: new Map(),
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     rejectUnauthorized: false,
     storage: brokerStore,
   })
@@ -154,6 +155,7 @@ describe('post-worker adjudicator egress after Phase 1 timed out', () => {
     hits.length = 0
     const phase1 = createV9BrokerTransport(f.egress)
     const err: unknown = await phase1({
+      round: { kind: 'no_round', reason: 'test' },
       hopCustody: 'isolated_prove',
       origin,
       method: 'GET',

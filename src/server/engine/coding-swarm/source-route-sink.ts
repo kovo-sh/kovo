@@ -6,7 +6,8 @@
  *   - `registerRoutes` takes a whole batch or nothing: rows go to `/kovo-shared/source-routes.jsonl` and to the route
  *     ledger as `source_attested` (raw coverage telemetry). Never a board note, never a lead: `board_messages` stays
  *     the evidenced-lead queue.
- *   - `readAnchor` returns the verbatim lines around an anchor; `cacheLeadPacket` keeps them by board lead seq.
+ *   - `readAnchor` verifies one anchor and returns its repo-relative `path:line`.
+ *   - `followLead` keeps a posted lead's anchor; `leadPacket` reads the lines around it for the worker spawned on it.
  *   - `areaOfRoute` names the handler file of a registered route, which scopes a wire-fact lead's delivery.
  *
  * Like the board's planes it starts unbound and refuses until the coordinator binds the run (`dispose` unbinds it).
@@ -24,17 +25,27 @@ import { leadRouteOf } from './swarm-board.ts'
 import type { SwarmRouteLedger } from './swarm-route-ledger.ts'
 import { freezeAppPrelude, type AppPreludeFreeze } from './worker-prelude.ts'
 
-/** Lines of context kept on each side of a verified anchor. */
+/** Lines of context read on each side of a followed lead's anchor. */
 const SOURCE_ANCHOR_CONTEXT_LINES = 12
 
-/** Verbatim source around one host-verified `path:line` (1-based, inclusive `startLine..endLine`). */
+/** One host-verified `path:line` (repo-relative, 1-based) that exists in the run's checkout. */
 export interface SourceAnchorPacket {
   readonly path: string
   readonly line: number
+}
+
+/** Verbatim source around a lead's anchor (1-based, inclusive `startLine..endLine`). */
+export interface LeadSourcePacket extends SourceAnchorPacket {
   readonly startLine: number
   readonly endLine: number
   readonly text: string
 }
+
+/** A lead's source lines: `unanchored` (it named no `--at`), or `refused` when its file no longer reads. */
+export type LeadPacketRead =
+  | { readonly kind: 'read'; readonly packet: LeadSourcePacket }
+  | { readonly kind: 'unanchored' }
+  | { readonly kind: 'refused'; readonly reason: string }
 
 type AnchorRead =
   | { readonly kind: 'verified'; readonly packet: SourceAnchorPacket }
@@ -79,8 +90,8 @@ const UNBOUND = 'no run is bound to the source-route sink'
 
 const refused = (reason: string) => ({ kind: 'refused', reason }) as const
 
-/** Verify `[/repos/]path:line` against the checkout and read its context lines. */
-function anchorPacketOf(load: SourceLoader, raw: string): AnchorRead {
+/** Verify `[/repos/]path:line` against the checkout; `lines` is its whole file. */
+function anchoredFileOf(load: SourceLoader, raw: string) {
   const text = raw.trim()
   const colon = text.lastIndexOf(':')
   const line = Number(text.slice(colon + 1))
@@ -93,10 +104,13 @@ function anchorPacketOf(load: SourceLoader, raw: string): AnchorRead {
   // A final newline ends the last line; it does not open another one.
   const total = lines.at(-1) === '' ? lines.length - 1 : lines.length
   if (line > total) return refused(`${text}: line out of range (${relPath} has ${total} lines)`)
-  const startLine = Math.max(1, line - SOURCE_ANCHOR_CONTEXT_LINES)
-  const endLine = Math.min(total, line + SOURCE_ANCHOR_CONTEXT_LINES)
-  const excerpt = lines.slice(startLine - 1, endLine).join('\n')
-  return { kind: 'verified', packet: { path: relPath, line, startLine, endLine, text: excerpt } }
+  return { kind: 'verified', path: relPath, line, lines: lines.slice(0, total) } as const
+}
+
+function anchorPacketOf(load: SourceLoader, raw: string): AnchorRead {
+  const read = anchoredFileOf(load, raw)
+  if (read.kind === 'refused') return read
+  return { kind: 'verified', packet: { path: read.path, line: read.line } }
 }
 
 /** One `METHOD /path file:line [guard note]` row, tab- or blank-separated (`string`: why it is refused). */
@@ -126,7 +140,8 @@ export class SourceRouteSink {
   private readonly rows = new Set<string>()
   /** Route shape -> the handler file its first registration named. */
   private readonly handlers = new Map<string, string>()
-  private readonly leadPackets = new Map<number, SourceAnchorPacket>()
+  /** Board lead seq -> its verified anchor. */
+  private readonly leadAnchors = new Map<number, SourceAnchorPacket>()
 
   /** Bind the run once its shared plane exists; a second binding is a caller bug. */
   bind(run: SourceRouteRun): void {
@@ -138,10 +153,10 @@ export class SourceRouteSink {
     this.state = { kind: 'unbound' }
     this.rows.clear()
     this.handlers.clear()
-    this.leadPackets.clear()
+    this.leadAnchors.clear()
   }
 
-  /** Verify one `file:line` and read the lines around it. */
+  /** Verify one `file:line` against the checkout. */
   readAnchor(raw: string): AnchorRead {
     const load = this.loader()
     return typeof load === 'string' ? refused(load) : anchorPacketOf(load, raw)
@@ -193,13 +208,24 @@ export class SourceRouteSink {
     return route === null ? null : (this.handlers.get(routeShapeKeyOf(route)) ?? null)
   }
 
-  /** Keep a posted lead's verified source lines for the worker that follows it up. */
-  cacheLeadPacket(leadSeq: number, packet: SourceAnchorPacket): void {
-    this.leadPackets.set(leadSeq, packet)
+  /** Keep a posted lead's verified anchor for the worker that follows it up. */
+  followLead(leadSeq: number, anchor: SourceAnchorPacket): void {
+    this.leadAnchors.set(leadSeq, anchor)
   }
 
-  leadPacket(leadSeq: number): SourceAnchorPacket | null {
-    return this.leadPackets.get(leadSeq) ?? null
+  /** Read the source lines around a posted lead's anchor. */
+  leadPacket(leadSeq: number): LeadPacketRead {
+    const anchor = this.leadAnchors.get(leadSeq)
+    if (anchor === undefined) return { kind: 'unanchored' }
+    const load = this.loader()
+    if (typeof load === 'string') return refused(load)
+    const read = anchoredFileOf(load, `${anchor.path}:${anchor.line}`)
+    if (read.kind === 'refused') return read
+    const { path, line, lines } = read
+    const startLine = Math.max(1, line - SOURCE_ANCHOR_CONTEXT_LINES)
+    const endLine = Math.min(lines.length, line + SOURCE_ANCHOR_CONTEXT_LINES)
+    const text = lines.slice(startLine - 1, endLine).join('\n')
+    return { kind: 'read', packet: { path, line, startLine, endLine, text } }
   }
 
   /** Offer `note` to the write-once `/kovo-shared/app-prelude.md` (`null`: no run plane is bound). */

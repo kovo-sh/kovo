@@ -35,13 +35,16 @@ import {
   type CodingProveHostOptions,
   type CodingProvePersonaInfo,
 } from './prove-host.ts'
+import { roundEphemeralJarSessionKeys } from '../../boundary/transport/broker-jar-csrf-preflight.ts'
 import type { Grant, RequestBroker } from '../../boundary/transport/broker.ts'
 import type { BrokerWebsocketResult } from '../../boundary/transport/broker-ws.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { carriesBrokerCutMark, type StreamCaptureExtent } from '../../core/http/stream-horizon.ts'
+import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type { ProveWebsocketPort } from './prove-host-core.ts'
+import type { ProveSessionEnd } from './prove-host-ports.ts'
 import { DISPOSABLE_VAULT_EMPTY_COUNTER } from './prove-disposable-pool.ts'
 import { ProveWsRequestError, type CodingProveWsSend } from './prove-ws-external.ts'
 import { sendRecordedWsConversation } from './prove-ws-fact.ts'
@@ -171,8 +174,8 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
     switch (ws.kind) {
       case 'bound': {
         const inner = ws.send
-        const tap: CodingProveWsSend = async (persona, req, quiesce, eventId) => {
-          const res = await inner(persona, req, quiesce, eventId)
+        const tap: CodingProveWsSend = async (persona, req, quiesce, eventId, round) => {
+          const res = await inner(persona, req, quiesce, eventId, round)
           const extent = wsStreamExtent(res)
           if (extent.kind === 'cut') open.push(extent)
           answered(persona, res.upgradeStatus, res.connected)
@@ -240,19 +243,31 @@ function admitRefutation(
 }
 
 /**
+ * A retest's round end on the broker that sent its hops: the round's jars go, and its egress judge closes. Session keys
+ * carry their host's namespace, so ending one never touches a round another retest of the run, or its live host, has open.
+ */
+export const brokerRetestSessionEnd =
+  (broker: Pick<RequestBroker, 'releaseRoundSessionJar'>, runId: string): ProveSessionEnd =>
+  session => {
+    for (const key of [session, ...roundEphemeralJarSessionKeys(session)])
+      broker.releaseRoundSessionJar(runId, roundSessionBrokerHandle(key))
+  }
+
+/**
  * The Gate-6 / replay retest's live `kovo.ws` port: one brokered conversation per call through the lab broker's
  * `probeWebsocket` under the grant (persona credentials host-injected), recorded into `factLog` by the shared
  * `sendRecordedWsConversation` primitive under the host-minted event id (anonymous frames blanked of the grant's
  * attested credential bytes), inside the registered `RUNTIME_PROVE_WS_BUDGETS` envelope. The retest host holds no round
- * lease, so a round-lease admission fails closed.
+ * lease, so a round-lease admission fails closed. The conversation is judged, and latched, with its round's HTTP hops.
  */
 export function brokerRetestWebsocketPort(input: {
+  readonly runId: string
   readonly broker: Pick<RequestBroker, 'probeWebsocket'>
   readonly grant: Grant
   readonly factLog: HostFactLog
   readonly tenantOf: (persona: string) => string | null
 }): ProveWebsocketPort {
-  const { broker, grant, factLog, tenantOf } = input
+  const { runId, broker, grant, factLog, tenantOf } = input
   const secrets = grant.secrets ?? []
   const clean = (text: string): string => {
     let out = text
@@ -260,7 +275,7 @@ export function brokerRetestWebsocketPort(input: {
     return out
   }
   const B = RUNTIME_PROVE_WS_BUDGETS
-  const send: CodingProveWsSend = async (persona, req, quiesce, exchangeId) => {
+  const send: CodingProveWsSend = async (persona, req, quiesce, exchangeId, round) => {
     if (quiesce.kind === 'round_lease') {
       throw new ProveWsRequestError(
         'unavailable',
@@ -285,6 +300,11 @@ export function brokerRetestWebsocketPort(input: {
       broker.probeWebsocket(
         {
           ...sent,
+          custody: {
+            kind: 'run',
+            ...{ runId, roundId: roundSessionBrokerHandle(round), lane: null },
+            ...{ allowSessionDestructive: false, forkDial: null },
+          },
           ...(actor ? { persona: actor } : {}),
           maxFrames: B.maxFrames,
           maxBytes: B.maxBytes,

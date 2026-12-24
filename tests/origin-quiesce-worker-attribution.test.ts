@@ -15,7 +15,6 @@
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { resolveJarKey } from '../src/server/boundary/transport/broker-jar.ts'
@@ -43,6 +42,7 @@ import {
   barrierQuiescePort,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 /** Direct kernel explore calls with no engine stop gate (auto-matrix proofs always admitted). */
 const UNGATED_AUTO_MATRIX = { kind: 'ungated', reason: 'no_engine_stop_gate' } as const
@@ -77,7 +77,7 @@ const grant: Grant = {
 function seamHarness() {
   const events: string[] = []
   let served = 0
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: async () => ({
       status: 200,
@@ -130,6 +130,7 @@ function exploreHops(
       method: 'GET',
       url: `${ORIGIN}/api/items?i=${i}`,
       session: `explore:${tag}-${i}`,
+      round: { kind: 'round', session: `explore:${tag}-${i}` },
       ...(caller ? { caller } : {}),
     }
     return h.rounds.send(
@@ -167,7 +168,11 @@ describe('C93 M1 per-worker assignment identity', () => {
       withWorkerIdentity(rt, 'w-2', LIVE, LIVE, NO_REFUSED_WRITES),
     ]
     await Promise.all([
-      a.broker.send('anonymous', { method: 'GET', url: `${ORIGIN}/` }),
+      a.broker.send('anonymous', {
+        method: 'GET',
+        url: `${ORIGIN}/`,
+        round: { kind: 'no_round', reason: 'test' },
+      }),
       b.kernel.runProofScript({ oracle: 'x', script: '', caller: worker('forged') }),
       a.kernel.runExploreScript({ autoMatrix: UNGATED_AUTO_MATRIX, script: '' }),
     ])
@@ -298,7 +303,12 @@ describe('C93 M1 per-worker assignment identity', () => {
         const post = { method: 'POST', url: `${ORIGIN}/api/items`, body: '{}', session: `r1:${w}` }
         await h.rounds.send(
           'anonymous',
-          { ...post, leaseToken, hopCustody: 'isolated_prove' },
+          {
+            ...post,
+            leaseToken,
+            hopCustody: 'isolated_prove',
+            round: { kind: 'no_round', reason: 'test' },
+          },
           signal,
         )
         assert.equal(
@@ -314,7 +324,13 @@ describe('C93 M1 per-worker assignment identity', () => {
       await assert.rejects(
         h.rounds.send(
           'anonymous',
-          { method: 'GET', url: `${ORIGIN}/x`, leaseToken: 'forged', hopCustody: 'isolated_prove' },
+          {
+            method: 'GET',
+            url: `${ORIGIN}/x`,
+            leaseToken: 'forged',
+            hopCustody: 'isolated_prove',
+            round: { kind: 'no_round', reason: 'test' },
+          },
           signal,
         ),
       )

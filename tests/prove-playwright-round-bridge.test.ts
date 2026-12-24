@@ -46,7 +46,6 @@ import type { DeniedRequest } from '../src/server/boundary/browser/wire-tap-nav-
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import {
-  RequestBroker,
   type BrokerExchangeResult,
   type BrokerHttpRequest,
   type Grant,
@@ -80,6 +79,7 @@ import { createTestCodingSwarmSeam, seamFieldsFor } from './helpers/seam-test-fa
 import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -128,7 +128,7 @@ const OWNER: ResolvedPersona = {
 }
 
 /** The real run broker; it records each request the tap forwards (the jar key / broker-owned headers it carries). */
-class TappedRequestBroker extends RequestBroker {
+class TappedRequestBroker extends SealedRunBroker {
   readonly forwarded: BrokerHttpRequest[] = []
   override executeHttp(
     req: BrokerHttpRequest,
@@ -554,7 +554,11 @@ describe('round exchange ledger bridge', () => {
   test('JAR: the tap rides the round jar and re-mirrors on a committed Set-Cookie rotation', () => {
     const { core, state } = roundOf()
     const tapRound = openPlaywrightRoundRecorder(core, state)
-    assert.equal(tapRound.scopeRef, roundSessionBrokerHandle('r1:7'), 'the jar kovo.http rides')
+    assert.equal(
+      tapRound.scopeRef,
+      roundSessionBrokerHandle(state.session),
+      'the jar kovo.http rides',
+    )
     const rotated: string[] = []
     const off = tapRound.onJarRotated(origin => void rotated.push(origin))
     commitHttpHop(core, state, false)
@@ -588,7 +592,7 @@ describe('round exchange ledger bridge', () => {
     assert.equal(anon.actorTenant, null)
     assert.equal(anon.requestBody, undefined)
     assert.ok(
-      anon.exchangeId.startsWith('run-round-bridge:r1:7:'),
+      anon.exchangeId.startsWith(`run-round-bridge:${state.session}:`),
       'host-minted id when no run recorder',
     )
     tapRound.commit({
@@ -651,7 +655,7 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
   /** The run's real broker and Store under the seam (the custody's lease release reports through its storage). */
   const storeDir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-round-bridge-'))
   const storage = openPrimedStore(storeDir)
-  const roundBroker = new RequestBroker({})
+  const roundBroker = new SealedRunBroker({})
   after(async () => {
     await roundBroker.closeTransport()
     storage.close()
@@ -705,7 +709,8 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
       })
       assert.deepEqual(await tap(h.site, { method: 'POST', postData: '{}' }), ['fulfill:200'])
       // `HOP_LEASE_ONLY` stamps the page hop's host custody: a non-round page hop is a shared explore hop.
-      assert.deepEqual(h.admissions, [{ kind: 'hop_lease', hopCustody: 'shared_explore' }])
+      const round = { kind: 'no_round', reason: 'visit_outside_round' }
+      assert.deepEqual(h.admissions, [{ kind: 'hop_lease', hopCustody: 'shared_explore', round }])
       // The jar a round `kovo.http` hop rides (`live-egress` broker request) and `user.loginAs` mints into.
       const httpJar = resolveJarKey({
         runId: core.runId,

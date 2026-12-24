@@ -21,13 +21,13 @@ import type {
   WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
   Grant,
   PublicAddress,
   RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP = 'https://app.redirect.example'
 const deps: WireTapDeps = {
@@ -100,7 +100,7 @@ function tapSite(respond: (pathAndQuery: string) => Served, runId?: string) {
     hits.push(path)
     return served(respond(path))
   }
-  const broker = new RequestBroker({ resolve: async () => [publicAddr], transport })
+  const broker = new SealedRunBroker({ resolve: async () => [publicAddr], transport })
   const grant: Grant = {
     origin: APP,
     tier: 2,

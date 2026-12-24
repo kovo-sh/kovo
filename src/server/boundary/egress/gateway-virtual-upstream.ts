@@ -29,6 +29,14 @@ export type VirtualUpstreamDecision =
       readonly reason: string
     }
 
+/** The names of the host's own cross-site documents: `.invalid` (RFC 6761) never resolves, so only a proxy's map serves one. */
+export const CROSS_SITE_VIRTUAL_HOST = { prefix: 'kovo-xs-', suffix: '.invalid' } as const
+
+/** Whether `hostname` (normalized) is such a name: the host answers it itself, on a loopback port that is no target. */
+export const isCrossSiteVirtualHost = (hostname: string): boolean =>
+  hostname.startsWith(CROSS_SITE_VIRTUAL_HOST.prefix) &&
+  hostname.endsWith(CROSS_SITE_VIRTUAL_HOST.suffix)
+
 function bracketed(hostname: string): string {
   const bare = stripBracketsAndZone(hostname)
   return bare.includes(':') ? `[${bare}]` : bare

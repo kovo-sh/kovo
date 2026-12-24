@@ -131,7 +131,9 @@ export async function startLoopbackProxy(
     return null
   }
 
-  const runtime: LoopbackProxyRuntime = { host, defaultState, authenticate, trackSocket }
+  const runtime: LoopbackProxyRuntime = {
+    ...{ host, defaultState, authenticate, trackSocket },
+  }
   const server: HttpServer = createHttpServer((req: IncomingMessage, res: ServerResponse) => {
     void handleLoopbackHttpRequest(runtime, req, res)
   })

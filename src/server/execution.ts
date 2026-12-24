@@ -123,6 +123,7 @@ import type { DerivedCapabilityVault } from './boundary/custody/derived.ts'
 import type { LabTargetHandle } from './lab-runner.ts'
 import { isExecutionRunTrackedActive } from './orchestration/run-actor-helpers.ts'
 import { ExecutionPersonaCustody } from './orchestration/execution-persona-custody.ts'
+import { sealGrantEgress } from './orchestration/run-egress-seal.ts'
 import { lookupRunTokenTelemetry, type RunTelemetryLookup } from './runtime/llm/token-telemetry.ts'
 
 type Active = ExecActiveJob
@@ -575,6 +576,7 @@ export class Execution {
     const project = this.storage.project(run.projectId)
     const resolvedPersonas = resolveRunPersonas(this.storage, run.projectId, run.approvedPersonaIds)
     this.personaCustody.bind(run.id)
+    sealGrantEgress(this.broker, this.labRunner, run, resolvedPersonas) // before the grant's first hop (Phase 0 included)
     const custody = getOrCreatePrincipalCustodyStore(run.id, { persistDir: this.storage.directory })
     custody.registerPersonas(resolvedPersonas)
     if (!this.capabilityVaults.has(run.id)) this.capabilityVaults.set(run.id, custody.vault)

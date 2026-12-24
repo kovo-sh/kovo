@@ -18,7 +18,7 @@
  */
 import { ANTI_FORGERY_HEADER_NAMES } from '../../core/http/credential-headers.ts'
 import { canonicalMethod, isBodilessReadMethod } from '../../core/http/method-semantics.ts'
-import { hasMediaType } from '../../core/http/header-read.ts'
+import { hasMediaType, isGenericAccept } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { stepRequestBody } from './v8-family-evidence.ts'
 import { isBrowserAmbientHeader } from './viewer-planes.ts'
@@ -379,9 +379,10 @@ function bodyValueDiffs(probe: SealedRequestPlanes, control: SealedRequestPlanes
  * Target-selecting header parity: every non-credential, non-volatile header ({@link nonCredHeadersMatch}). rk2 G9: RFC
  * 9110 §12 proactive negotiation (`Accept`, `Accept-Language`) binds too: a vendor media type
  * (`application/vnd.org-b+json`) can select another tenant's representation behind one route. COUNCIL-ARM-IDENTITY
- * W1-KERNEL: every pairing, a read pairing included, binds it exactly through {@link negotiationPlanesBind} (raw
- * header-name repeats first, then absent binds only absent): a one-sided `Accept` never binds, since host controls
- * carry the probe's recorded wire negotiation (`withRecordedNegotiation`). Only `content-type`,
+ * W1-KERNEL: every pairing binds it exactly through {@link negotiationPlanesBind} (raw header-name repeats first, then
+ * absent binds only absent; host controls carry the probe's recorded negotiation, `withRecordedNegotiation`). A
+ * readback alone (a script's own read, never aligned) may omit one side's lone generic `Accept` ({@link isGenericAccept}:
+ * JSON / any-media ranges, `q` only): it names no representation a tenant selects. Only `content-type`,
  * which frames the request body, drops with a body-free variation (a compared body's `content-type` binds). A readback
  * (`initiatorFree`: `any_operation` / `body: 'free'`, the read of a cross-origin or CSRF-protected write) also drops
  * request-initiator context and the anti-forgery token carrier: a safe-method read never carries the write's token,
@@ -396,9 +397,12 @@ function targetHeadersMatch(
   const framed = bodyBound && (Boolean(a.body) || Boolean(b.body))
   const isInitiator = (lk: string): boolean =>
     isInitiatorContextHeader(lk) || isAntiForgeryCarrierHeader(lk)
-  if (!negotiationBinds(a.headers!, b.headers!)) return false
+  const lone = initiator === 'free' && loneGenericAccept(a.headers!, b.headers!)
+  if (!negotiationBinds(a.headers!, b.headers!, lone)) return false
   const skip = (lk: string): boolean =>
-    (initiator !== 'bound' && isInitiator(lk)) || (!framed && isBodyFramingHeader(lk))
+    (initiator !== 'bound' && isInitiator(lk)) ||
+    (!framed && isBodyFramingHeader(lk)) ||
+    (lone && lk === 'accept')
   if (!nonCredHeadersMatch(withoutHeaders(a.headers!, skip), withoutHeaders(b.headers!, skip)))
     return false
   if (initiator !== 'drop_only') return true
@@ -421,14 +425,22 @@ const withoutHeaders = (h: HeaderPlane, skip: (lowerName: string) => boolean): H
 })
 
 /**
- * The two arms' proactive negotiation binds ({@link negotiationPlanesBind} over the raw recorded negotiation lines: a
- * repeated `Accept` never binds; any other repeated name is {@link nonCredHeadersMatch}'s raw-identical rule).
+ * The two arms' negotiation binds ({@link negotiationPlanesBind} over the raw lines: a repeated `Accept` never binds;
+ * other repeats are {@link nonCredHeadersMatch}'s), `dropAccept`: apart from a {@link loneGenericAccept}.
  */
-const negotiationBinds = (a: HeaderPlane, b: HeaderPlane): boolean =>
-  negotiationPlanesBind(
-    negotiationLinesOf(Object.entries(a.requestHeaders)),
-    negotiationLinesOf(Object.entries(b.requestHeaders)),
-  ).ok
+const negotiationBinds = (a: HeaderPlane, b: HeaderPlane, dropAccept: boolean): boolean => {
+  const lines = (h: HeaderPlane) => negotiationLinesOf(Object.entries(h.requestHeaders))
+  const kept = (h: HeaderPlane) => (dropAccept ? lines(h)?.filter(x => !isAcceptLine(x)) : lines(h))
+  return negotiationPlanesBind(kept(a), kept(b)).ok
+}
+const isAcceptLine = ([k]: readonly [string, string]): boolean =>
+  k.trim().toLowerCase() === 'accept'
+
+/** recall-0e2d272afe: one arm carries one generic `Accept` line ({@link isGenericAccept}), the other none at all. */
+const loneGenericAccept = (a: HeaderPlane, b: HeaderPlane): boolean => {
+  const lines = [a, b].flatMap(h => Object.entries(h.requestHeaders).filter(isAcceptLine))
+  return lines.length === 1 && isGenericAccept(lines[0]![1])
+}
 
 /**
  * COUNCIL-ARM-IDENTITY W1-KERNEL (no control selector drop): a denied / CSRF-valid control carries every non-credential
@@ -442,7 +454,7 @@ const deniedSelectorsBind = (
   control: HeaderPlane,
   skip: (lowerName: string) => boolean,
 ): boolean =>
-  negotiationBinds(probe, control) &&
+  negotiationBinds(probe, control, false) &&
   // Mutual cover: each side covers the other, so a one-way cover's credential-free drop never applies either way.
   nonCredHeadersCover(probe, control, skip) &&
   nonCredHeadersCover(control, probe, skip)

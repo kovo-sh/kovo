@@ -355,17 +355,17 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
   private readonly proofs = new Map<string, HostConfirmedProof>()
   /** Every confirmed row's calibration this run (board order): the capsules' `unescalatedFootholds` input. */
   private readonly confirmed: CapsuleCalibration[] = []
-  private readonly secrets: readonly NamedSecret[]
+  private readonly secrets: () => readonly NamedSecret[]
   private readonly count: (name: string, delta?: number) => void
   private readonly unsubscribe: () => void
 
   constructor(deps: {
     /** Run whose seam publishes host proofs; `null` = this runtime has no run id (no host proof feed). */
     readonly runId: string | null
-    readonly secrets: readonly NamedSecret[]
+    readonly secrets: () => readonly NamedSecret[]
     readonly count: (name: string, delta?: number) => void
   }) {
-    this.secrets = [...deps.secrets]
+    this.secrets = deps.secrets
     this.count = deps.count
     this.unsubscribe =
       deps.runId === null
@@ -395,7 +395,7 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
    * capsule; a line still holding a host canary marker is refused (counted), never written.
    */
   recordReject(row: SwarmRejectedProve): void {
-    const indexLine = JSON.stringify(scrubLeaves({ outcome: 'rejected', ...row }, this.secrets))
+    const indexLine = JSON.stringify(scrubLeaves({ outcome: 'rejected', ...row }, this.secrets()))
     if (countHostMarkers(indexLine) > 0) {
       this.count('shared_plane.reject_fact_refused.host_marker_survived')
       return
@@ -447,7 +447,7 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
     | { readonly kind: 'ready'; readonly capsule: PreparedCapsule; readonly label: string }
     | { readonly kind: 'withheld'; readonly reason: CapsuleWithheldReason } {
     const { input, seq } = row
-    const scrub = (s: string): string => redact(redactHostMarkers(s), this.secrets)
+    const scrub = (s: string): string => redact(redactHostMarkers(s), this.secrets())
     // The receipt id names the file: an id the scrub would alter could leak through the path itself.
     if (input.receiptId.length === 0 || scrub(input.receiptId) !== input.receiptId)
       return { kind: 'withheld', reason: 'receipt_id_unsafe' }
@@ -468,11 +468,11 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
     // A sibling reading this capsule sees which confirmed primitives are still footholds below Critical.
     const footholds = unescalatedFootholds(this.confirmed)
     const capsuleBody = { ...head, unescalatedFootholds: footholds, proof: proofOf(input) }
-    const capsuleJson = `${JSON.stringify(scrubLeaves(capsuleBody, this.secrets), null, 2)}\n`
+    const capsuleJson = `${JSON.stringify(scrubLeaves(capsuleBody, this.secrets()), null, 2)}\n`
     const indexLine = JSON.stringify(
       scrubLeaves(
         { outcome: 'confirmed', ...head, capsule: `${KOVO_SHARED_DIR}/${file}` },
-        this.secrets,
+        this.secrets(),
       ),
     )
     const label = calibrationLabel(calibration, scrub)

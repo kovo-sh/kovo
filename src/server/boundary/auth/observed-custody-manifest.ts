@@ -20,6 +20,7 @@ import {
   type ObservedAuthCustodyFacts,
 } from '../../core/http/auth-custody-facts.ts'
 import { canonicalMethod, isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import type { LosslessHeaderList } from '../../core/http/header-planes.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { setCookieLines } from '../../core/http/html-wire-codec.ts'
 import {
@@ -466,9 +467,18 @@ const SETTLE_CUTOFF: unique symbol = Symbol('custody-settle-cutoff')
  */
 export function createCustodyExchangeRecorder(): {
   onResponse: (value: unknown) => void
+  /**
+   * A request the host refused: it has headers and no answer. Its body is never kept, and one that repeats only header
+   * lines already recorded for its origin is no news: a page that retries for as long as it is open takes no more room.
+   */
+  onRefused: (
+    request: { readonly method: string; readonly url: string },
+    headers: LosslessHeaderList,
+  ) => void
   settle: () => Promise<{ exchanges: CapturedExchange[]; truncated: boolean }>
 } {
   const pending: Array<Promise<CapturedExchange | null>> = []
+  const refusedLines = new Set<string>()
   let truncated = false
   let cutOff: () => void = () => {}
   const cutoff = new Promise<typeof SETTLE_CUTOFF>(resolve => {
@@ -516,13 +526,26 @@ export function createCustodyExchangeRecorder(): {
       requestBody,
     }
   }
+  const hasRoom = (): boolean => {
+    if (pending.length < CREDENTIAL_PROVENANCE_BUDGET.maxExchanges) return true
+    truncated = true
+    return false
+  }
   return {
+    onRefused({ method, url }, headers) {
+      const origin = URL.parse(url)?.origin ?? url
+      const news = headers
+        .map(([name, value]) => JSON.stringify([origin, name.toLowerCase(), value]))
+        .filter(line => !refusedLines.has(line))
+      if (news.length === 0 || !hasRoom()) return
+      for (const line of news) refusedLines.add(line)
+      const requestHeaders = Object.fromEntries(headers)
+      pending.push(
+        Promise.resolve({ method, url, requestHeaders, status: undefined, responseHeaders: {} }),
+      )
+    },
     onResponse(value) {
-      if (!isResponseShape(value)) return
-      if (pending.length >= CREDENTIAL_PROVENANCE_BUDGET.maxExchanges) {
-        truncated = true
-        return
-      }
+      if (!isResponseShape(value) || !hasRoom()) return
       // A page torn down mid-read yields no exchange: the manifest reports it as `truncated`.
       pending.push(
         read(value).catch(() => {

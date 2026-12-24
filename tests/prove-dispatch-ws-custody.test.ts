@@ -129,7 +129,8 @@ describe('kovo.ws custody parity', () => {
     const ex = h.state.exchanges.at(-1)!
     assert.equal(ex.method, 'WS')
     assert.deepEqual(ex.usedHandles, [handle])
-    assert.equal(ex.exchangeId, 'run-ws-custody:r1:1:ws1', 'host-minted id, target header dropped')
+    const minted = `run-ws-custody:${h.state.session}:ws1`
+    assert.equal(ex.exchangeId, minted, 'host-minted id, target header dropped')
     assert.equal(ex.responseHeaders['x-kovo-exchange-id'], undefined)
     assert.deepEqual(ex.responseJson, { frames: [{ type: 'ack' }, { type: 'saved' }] })
     const canary = h.state.canaries.find(c => c.handle === handle)!

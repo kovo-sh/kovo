@@ -36,6 +36,7 @@ import {
   mountSpecProbePortOf,
   type MountSpecProbePort,
 } from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
+import { mountedOnlySpecProbePlan } from '../src/server/discovery/providers/runtime-spec-discovery.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import type {
   MinimalSwarmRuntime,
@@ -443,10 +444,12 @@ async function walkServiceDescChainFromBootFacts(
     `chain order: ${order}`,
   )
   assert.ok(chain[2]! < llmAt, `spec fetched before Turn 0: ${order}`)
+  const rootPlan = mountedOnlySpecProbePlan([''])
+  const rootSends = [...rootPlan.directPaths, ...rootPlan.linksetPaths].map(path => `send ${path}`)
   const offMount = order.filter(
     s => s !== 'llm turn0' && s !== 'send /' && !s.startsWith('send /app-ctx/'),
   )
-  assert.deepEqual(offMount, [], 'the boot probe stays under the health-derived mount')
+  assert.deepEqual(offMount, rootSends, 'off the mount: only the root plan, Phase-0 read no spec')
   assert.equal(turn0?.openapiRows, 2)
   assert.equal(turn0?.counters.get('coding_swarm.route_ledger.served_spec_ops'), 2)
 }

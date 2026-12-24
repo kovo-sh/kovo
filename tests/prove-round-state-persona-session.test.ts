@@ -46,11 +46,6 @@ test('a revoker keyed first by a host replay rides the same session on its later
   )
   // The script hop of the same persona (`scopeSessionEndingLogins` send) reuses that exact binding.
   assert.equal(sessions.sessionOf('owner'), replay)
-  assert.equal(
-    sessions.keyed.get('owner'),
-    replay,
-    'the replay registered the jar for the round-end release',
-  )
   // The subject always rides its own upstream login.
   assert.equal(sessions.sessionOf('sub'), 'upstream:r1:1')
 })
@@ -74,5 +69,4 @@ test('a session-preserving round keys every persona on the round session', () =>
   )
   assert.equal(sessions.sessionOf('owner'), 'r1:2')
   assert.equal(sessions.sessionOf('sub'), 'r1:2')
-  assert.equal(sessions.keyed.size, 0)
 })
