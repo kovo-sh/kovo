@@ -13,6 +13,11 @@ import type { WireBindingHmac } from '../src/server/core/ports/kernel-host-ports
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import type { SealInput } from '../src/server/kernel/evidence-view/types.ts'
 import { searchDecodedPlane } from '../src/server/kernel/support/plane-decode.ts'
+import {
+  credentialAtomContrast,
+  credentialValueAtoms,
+  isMaskedWireValue,
+} from '../src/server/kernel/support/request-credentials.ts'
 import { firstSight, type ValueProvenance } from '../src/server/kernel/support/first-sight.ts'
 import {
   foldRequestHeaders,
@@ -29,8 +34,8 @@ const stampOf = (atoms: readonly WireBindingHmac[]): string => {
 }
 const PREFIX = 'kovo-credential:vault:'
 
-const INERT = '!#$()*.?@[]^{|}~'
-const TAG_RE = /^[!#$()*.?@[\]^{|}~]{64}$/
+const INERT = '!#$()<.?@[]^{|}~'
+const TAG_RE = /^[!#$()<.?@[\]^{|}~]{64}$/
 const decodedHasId = (plane: string, id: number): boolean =>
   searchDecodedPlane(plane, v => v.toLowerCase().includes(String(id))).kind !== 'absent'
 
@@ -70,6 +75,20 @@ test('failure class pin: a letter-only (a-p) nibble tag still decodes to digit b
   }
   assert.ok(hits > 0, 'base64 decoding of an a-p tag yields digit bytes')
   assert.equal(decodedHasId(stampOf([hmac]), 8), false)
+})
+
+test('failure class pin: no HMAC nibble run stamps a kernel mask, so distinct credentials stay disjoint', () => {
+  // `*` once encoded nibble 5: a `555` run (~1.5% of run-keyed HMACs) stamped `***`, the kernel read the credential as
+  // masked and the principal unobserved, so a real cross-tenant control flaked to `third_tenant_not_contrasted`.
+  const atomsOf = (nibble: string) =>
+    credentialValueAtoms([['persona-vault', stampOf([nibble.repeat(64) as WireBindingHmac])]])
+  for (const nibble of '0123456789abcdef') {
+    const stamp = stampOf([nibble.repeat(64) as WireBindingHmac])
+    assert.equal(isMaskedWireValue(stamp), false, `${nibble}: ${stamp}`)
+    const other = nibble === 'a' ? 'b' : 'a'
+    assert.equal(credentialAtomContrast(atomsOf(nibble), atomsOf(other)), 'disjoint', nibble)
+    assert.equal(credentialAtomContrast(atomsOf(nibble), atomsOf(nibble)), 'same', nibble)
+  }
 })
 
 test('a non-hex vault atom fails closed (throws), never passes through', () => {
