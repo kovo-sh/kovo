@@ -177,7 +177,10 @@ describe('deleteHeld: the one predicate (unit)', () => {
       assert.equal(heldUnder([], always, gone), true)
       assert.equal(heldUnder([get('owner', 404, NOT_FOUND)], always, gone), true)
       assert.equal(heldUnder([get('owner', 200, goneList)], always, gone), false)
-      assert.equal(heldUnder([get('owner', 200, { id: '42', title: 'untitled' })], always, gone), false)
+      assert.equal(
+        heldUnder([get('owner', 200, { id: '42', title: 'untitled' })], always, gone),
+        false,
+      )
     }
   })
   test('whole_ok_gone fails closed on a 207, a denial, a truncated body even when the caller check passes', () => {
