@@ -16,8 +16,9 @@
  * Every read of one capture rides ONE `REPEATABLE READ READ ONLY` transaction (`DbPlant.readSnapshot`), so a concurrent
  * write is seen by all of its reads or by none.
  * `locateDbCanaries` names the ONE row holding each host canary across every reachable database (`CanaryLocation`).
- * The registered ceilings (`DB_ROW_SNAPSHOT_MAX_ROWS`, `DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW`) and every read / walk
- * error fail closed to a row-free `truncated` / `refused` capture; a partial read is never `complete`.
+ * The cell ceiling (`DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW`), a sealed whole-scope read past `DB_ROW_SNAPSHOT_MAX_ROWS` and
+ * every read / walk error fail closed to a row-free `truncated` / `refused` capture; a partial read is never `complete`.
+ * A keyed capture has no row ceiling: its targets' frontier grows with their owner's rows, not with the bracket.
  */
 import {
   DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW,
@@ -243,8 +244,7 @@ async function readTargets(
   for (const [i, s] of specs.entries()) {
     const out = outcomes[i]!
     if (out.kind === 'refused') return refused(`${out.reason}:${s.target.table}`)
-    // A composite key's first-column read may return its siblings: bounded before they are narrowed.
-    if (out.rows.length > DB_ROW_SNAPSHOT_MAX_ROWS) return truncated('row_ceiling')
+    // A composite key's first-column read returns every sibling under that column: narrowed here, never counted.
     const rows = out.rows.filter(values => s.matches(s.columns, values))
     if (rows.length > 1) return refused(`key_not_unique:${s.target.table}`)
     const values = rows[0] ?? null
@@ -306,8 +306,6 @@ export async function captureDbRowSnapshot(
     ownerProofs,
     unresolvedParties,
   })
-  if (keyed.length > DB_ROW_SNAPSHOT_MAX_ROWS)
-    return outcome('', { kind: 'truncated', cause: 'row_ceiling' })
   // The owner plane, the target rows and their grant frontier are several statements: one transaction, one instant.
   const readKeyed = async (view: DbPlant): Promise<DbSnapshotReadOutcome> => {
     let resolution: LiveOwnershipResolution

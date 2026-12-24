@@ -84,8 +84,9 @@ export const TARGET_SQL_LOG_MAX_ROWS = 200
 
 // ---- DJ-DBDIFF lab DB row snapshots (`runtime/lab/db-row-snapshot.ts`: a breach is a typed `truncated` capture) ----
 /**
- * Keyed rows of one host DB row snapshot: four signed snapshots of every row ride each sealed causal request and its
- * KIS capsule, so the read is bounded; past it the capture is `truncated` (`row_ceiling`), never a partial `complete`.
+ * Rows of one sealed WHOLE-SCOPE read (`captureDbScopeSnapshot`: every row of every keyed table) and of one grant
+ * closure (`grantClosureOf`): signed snapshots of every row ride each sealed causal request and its KIS capsule, so past
+ * it the read is `truncated` (`row_ceiling`), never a partial `complete`. A keyed capture is never bounded by it.
  */
 // kovo-cap: physical:DB_ROW_SNAPSHOT_ROWS (sealed causal request / KIS capsule size bound)
 export const DB_ROW_SNAPSHOT_MAX_ROWS = 512

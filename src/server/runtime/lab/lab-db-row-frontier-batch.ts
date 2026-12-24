@@ -11,7 +11,6 @@
  * always observed. Results are merged in located order exactly as the sequential walk did (the first thrown read error
  * or ceiling breach in located order wins), so the rows, links, custody and owner proofs are identical.
  */
-import { DB_ROW_SNAPSHOT_MAX_ROWS } from '../../core/budgets/run-safety-budgets-lab.ts'
 import type {
   DbOmittedTable,
   DbRowObservation,
@@ -21,6 +20,7 @@ import type { DbPlant, DbRowSelect, DbRowSelectOutcome, DbSchemaGraph } from './
 import { singlePkOf } from './db-plant-reads.ts'
 import {
   canonicalOmitted,
+  capturedCustodyWalk,
   classifyRowWithFrontier,
   type FrontierClassification,
 } from './lab-db-row-frontier.ts'
@@ -48,7 +48,7 @@ export type Classified =
       /** Every walk's uncovered tables (`FrontierClassification.omitted`), deduplicated and sorted. */
       readonly omitted: readonly DbOmittedTable[]
     }
-  | { readonly kind: 'truncated'; readonly cause: 'row_ceiling' | 'cell_ceiling' }
+  | { readonly kind: 'truncated'; readonly cause: 'cell_ceiling' }
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 const selectKey = (r: DbRowSelect): string =>
@@ -187,11 +187,12 @@ export async function classifyLocated(
   signal: AbortSignal,
 ): Promise<Classified> {
   const reads = coalescingPlant(plant, seedsOf(resolution.graph, located))
+  const custodyOf = capturedCustodyWalk()
   const settled = await Promise.allSettled(
     located.map((l): Promise<FrontierClassification | null> =>
       l.values === null
         ? Promise.resolve(null)
-        : classifyRowWithFrontier(reads, l.target, resolution, signal),
+        : classifyRowWithFrontier(reads, l.target, resolution, signal, custodyOf),
     ),
   )
   const custody: (RowOwnerCustody | null)[] = located.map(() => null)
@@ -211,7 +212,6 @@ export async function classifyLocated(
   const links = new Map([...joins].map(([k, j]) => [k, settledLink(j)] as const))
   // A frontier row is never also a bracket row (the kernel refuses one row read twice).
   for (const l of located) links.delete(rowKey(l.target))
-  if (links.size > DB_ROW_SNAPSHOT_MAX_ROWS) return { kind: 'truncated', cause: 'row_ceiling' }
   const sorted = [...links.values()].sort((a, b) => byText(a.table, b.table) || byText(a.pk, b.pk))
   return {
     kind: 'classified',
