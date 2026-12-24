@@ -69,9 +69,29 @@ const FAIL_BLOCK_RE =
 const CASE_ROW_RE = /^\s*- \[[^\]]+\] (.*)$/
 /** run-fast-tests.sh's synthetic wall-cap case (`<timeout>`, error `TIMEOUT (>Ns)`). */
 const WALL_CAP_CASE = '<timeout>'
-/** A timeout / load failure: the runner's wall-cap kill, a node:test case timeout, a child spawn timeout. */
-const TIMEOUT_SIGNAL_RE =
-  /\bTIMEOUT \(>\s*\d+|\btest timed out after \d+\s*ms\b|\bspawnSync\b.*\bETIMEDOUT\b/
+/** tests/helpers/shard-cpu-budget.ts `checkShardBudget` overrun verdict (`cpu <n>ms > <n>ms budget`): a calibrated
+ *  timing check, so a loaded host misses it and an idle one passes (timing evidence, never an assertion). */
+const CPU_BUDGET_VERDICT_RE = /\bcpu \d+ms > \d+ms budget\b/
+/** A timeout / load failure: the runner's wall-cap kill, a node:test case timeout, a child spawn timeout, a shard
+ *  CPU-budget overrun. */
+const TIMEOUT_SIGNAL_RE = new RegExp(
+  String.raw`\bTIMEOUT \(>\s*\d+|\btest timed out after \d+\s*ms\b|\bspawnSync\b.*\bETIMEDOUT\b|` +
+    CPU_BUDGET_VERDICT_RE.source,
+)
+/** Runner substrings of timing / CPU evidence on a log line (run-fast-tests.sh + fast-test-hang-classifier.mts). */
+const TIMING_TOKENS: readonly string[] = [
+  'TEST_TIMEOUT',
+  'OPEN_HANDLE_HANG',
+  'FLAKY_PASS:',
+  WALL_CAP_CASE,
+  'TIMEOUT (>',
+  'timed out after',
+]
+/** THE timing-evidence line test (merge-train-head-refusal.mts starved shards): a runner timing token or a shard
+ *  CPU-budget overrun verdict. Pure. */
+export function isGateTimingLine(line: string): boolean {
+  return TIMING_TOKENS.some(t => line.includes(t)) || CPU_BUDGET_VERDICT_RE.test(line)
+}
 /** node:test cascade of a timed-out parent: counts only beside >= 1 timeout case of the same FAIL row. */
 const CANCELLED_BY_PARENT_RE = /\btest did not finish before its parent\b/
 /** Any of these anywhere in the log is a real failure: no timeout evidence counts (FLAKY_PASS still does). */
