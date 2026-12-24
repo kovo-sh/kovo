@@ -117,6 +117,9 @@ function proofInputOf(row: ExploreAutoMatrixRow): ProofScriptInput {
   return {
     ...(replay.trigger === 'canary_bytes' ? AUTO_MATRIX_PROOF : WRITE_REPLAY_PROOF),
     settlementSource: 'explore_auto_matrix',
+    ...(replay.trigger === 'write_replay' && replay.controlPeer !== null
+      ? { bracketPeer: replay.controlPeer }
+      : {}),
     script: PROVE_REQUEST_SCRIPTS[request.kind],
     args: { request },
     hypothesis:

@@ -105,6 +105,7 @@ const plan = (over: Partial<WriteReplayPlanInput>) =>
   planWriteReplays({
     personas: [ALICE, BOB],
     wire: [],
+    run: [],
     canaries: [CANARY],
     sessionVeto: ADMITTED,
     ...over,
@@ -125,6 +126,7 @@ describe('P5A WriteReplayCandidate capture, dedup and pk remap', () => {
       trigger: 'write_replay',
       remap: 'sibling_replay',
       prober: 'alice',
+      controlPeer: null,
       method: 'PATCH',
       body: {
         kind: 'canary_swap',
@@ -133,6 +135,32 @@ describe('P5A WriteReplayCandidate capture, dedup and pk remap', () => {
         after: '"}',
       },
     })
+  })
+
+  it('clean seats: two equal-rank personas that wrote nothing send the replay and its control', () => {
+    const carol = persona('carol', 'tenant-c', [sealed('pool')])
+    const dave = persona('dave', 'tenant-d', [])
+    const seats = (
+      extra: readonly CodingProvePersonaInfo[],
+      over: Partial<WriteReplayPlanInput> = {},
+    ) => {
+      const { replay } = plan({ personas: [ALICE, BOB, ...extra], wire: [PATCH_OWN], ...over })
+        .rows[0]!
+      return [replay.prober, replay.controlPeer]
+    }
+    const wrote = (actor: string, actorTenant: string, status = 200) => ({
+      run: [{ actor, actorTenant, method: 'POST', status }],
+    })
+    const fallback = ['alice', null]
+    assert.deepEqual(seats([carol, dave]), ['dave', 'carol'])
+    assert.deepEqual(seats([carol]), fallback, 'the control seat needs the only clean persona')
+    assert.deepEqual(seats([carol, dave], wrote('dave', 'tenant-d')), fallback)
+    assert.deepEqual(seats([carol, dave], wrote('erin', 'tenant-d')), fallback, 'a co-tenant wrote')
+    assert.deepEqual(seats([carol, dave], wrote('dave', 'tenant-d', 403)), ['dave', 'carol'])
+    const as = (over: Partial<CodingProvePersonaInfo>) => persona('dave', 'tenant-d', [], over)
+    assert.deepEqual(seats([carol, as({ role: 'admin', privilege: 'admin' })]), fallback)
+    assert.deepEqual(seats([carol, as({ tenant: 'tenant-a' })]), fallback, 'the writer`s tenant')
+    assert.deepEqual(seats([carol, as({ lifecycle: 'round_owned_disposable' })]), fallback)
   })
 
   it('dedup: the same (actor, METHOD, template, address) captured twice is ONE candidate', () => {

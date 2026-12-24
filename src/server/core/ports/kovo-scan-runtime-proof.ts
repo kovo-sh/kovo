@@ -116,6 +116,11 @@ export interface ProofScriptInput {
    * explore row's owner readback the host authored itself. Absent: a caller-authored script (`--prove`, floor).
    */
   readonly settlementSource?: ProofSettlementSource
+  /**
+   * Host-nominated third-tenant control peer of a host-authored write proof's DB row bracket, the same in both rounds
+   * (`ExploreWriteReplay.controlPeer`). Absent: the bracket picks its own. An inadmissible nominee is never seated.
+   */
+  readonly bracketPeer?: string
 }
 
 /** A host-authored proof's provenance: today only the explore auto-matrix row proof (`ProofScriptInput`). */
