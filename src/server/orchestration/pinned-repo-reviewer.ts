@@ -261,6 +261,8 @@ export interface AttorneyKovoRunCall {
   readonly signal: AbortSignal
   /** The review pass wall's epoch deadline: the round's wall clock and the adjudicator egress run limit. */
   readonly passDeadlineMs: number
+  /** The review pass wall's own signal: the adjudicator egress aborts on it (`signal` is this conversation's). */
+  readonly passSignal: AbortSignal
   readonly nowMs: () => number
 }
 
@@ -296,6 +298,7 @@ export async function liveReadOnlyKovoRun(
       signal: call.signal,
       timeoutMs: Math.max(1, call.passDeadlineMs - call.nowMs()),
       passDeadlineMs: call.passDeadlineMs,
+      passSignal: call.passSignal,
     })
     switch (res.kind) {
       case 'ran':
@@ -503,6 +506,7 @@ export function bindPinnedRepoReviewer(
                     leadId: brief.leadId,
                     signal: callSignal,
                     passDeadlineMs: input.deadlineMs,
+                    passSignal: signal,
                     nowMs: hostRuntime.wallNow,
                   })
                 : `unknown tool ${name}: use bash or ${verdictTool.name}`

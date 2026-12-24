@@ -374,6 +374,7 @@ async function explore(adjudicator: PostWorkerAdjudicator): Promise<string> {
     leadId: 'lead-1',
     signal: new AbortController().signal,
     passDeadlineMs: Date.now() + 5_000,
+    passSignal: new AbortController().signal,
   })
 }
 
