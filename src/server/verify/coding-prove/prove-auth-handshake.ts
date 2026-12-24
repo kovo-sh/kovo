@@ -68,7 +68,7 @@ import {
   type SecretRefusal,
 } from './prove-secret-placeholders.ts'
 import { headerOf } from './prove-wire-diff.ts'
-import type { AuthHandshakeFailureReason } from './sdk-surface-spec.ts'
+import type { AuthHandshakeFailureReason } from './sdk-surface-types.ts'
 
 /** Live counter: one persona login generation minted. */
 export const AUTH_HANDSHAKE_MINTED_GENERATION_COUNTER =

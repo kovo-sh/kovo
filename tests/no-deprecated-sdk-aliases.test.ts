@@ -66,6 +66,7 @@ const DELETED_ALIAS = new RegExp(
 
 const sourceFiles = (): readonly string[] => [
   'sdk-surface-spec.ts',
+  'sdk-support-declarations.ts',
   'prove-host-sandbox.ts',
   'kovo-sdk-examples.ts',
   ...readdirSync(PROVE_DIR).filter(f => f.startsWith('oracle-spec-') && f.endsWith('.ts')),

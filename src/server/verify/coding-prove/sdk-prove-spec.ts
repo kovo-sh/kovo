@@ -2,7 +2,7 @@
  * `kovo.prove` SDK surface (`layer: verify`, documentation only): the universal proof marker's member doc and type
  * rendered into `kovo.d.ts` (`prove-prove-api.ts`; its `twins` host custody is `prove-twin-race.ts`).
  */
-import type { SdkMemberSpec } from './sdk-surface-spec.ts'
+import type { SdkMemberSpec } from './sdk-surface-types.ts'
 
 /**
  * The minimal agent-facing surface beside the Web Platform (`user.fetch`, `URL`, `FormData`, `user.newPage()`): the
