@@ -382,14 +382,12 @@ export function isReadMethod(method: string | null | undefined): boolean {
  * Read-only GraphQL `POST`: the shared protocol verdict over the whole wire request (`isReadOnlyGraphqlPost`: the codec
  * reads path + URL carriers + headers + body, AND the SL2-04 token parser holds the body). A read-only body beside a
  * conflicting URL `?query=` / `?extensions=` / `?operationName=` carrier is never a read (c60-79ae91156f). A body with
- * no single reading (`UNREAD_BODY`) or a step with no recorded request target (its URL carriers are unknown,
- * c60-c0c7d377c8) never classifies.
+ * no single reading (`UNREAD_BODY`) never classifies.
  */
 export function isReadOnlyGraphqlRequest(step: GraphqlStepView): boolean {
   if ((step.method ?? '').toUpperCase() !== 'POST' || stepBodyJson(step) === UNREAD) return false
-  if (step.pathAndQuery === undefined) return false
   return isReadOnlyGraphqlPost({
-    path: step.pathAndQuery,
+    path: step.pathAndQuery ?? '/',
     ...(step.requestHeaders ? { headers: step.requestHeaders } : {}),
     body: stepBodyText(step),
   })

@@ -6,8 +6,7 @@
  * whose read-only JSON body rides beside a conflicting URL `?query=` / `?extensions=` / `?operationName=` carrier (or a
  * repeated URL `query` key) is never a read: a URL-first server may run the URL document. Clean twins (no URL carrier,
  * an unrelated URL parameter, or a URL `?query=` repeating the body document byte-for-byte) stay reads.
- * c60-c0c7d377c8: a step with no recorded request target is never a GraphQL read (its URL carriers are unknown), a read
- * verb whose URL carries a GraphQL mutation (`GET /graphql?query=mutation{...}`) is no read, and a raw
+ * c60-c0c7d377c8: a read verb whose URL carries a GraphQL mutation (`GET /graphql?query=mutation{...}`) is no read, and a raw
  * `application/graphql` body beside a URL `?extensions=` / `?operationName=` carrier is a carrier conflict.
  * Defensive QA framing: pure in-memory differential verification fixtures only.
  */
@@ -87,8 +86,11 @@ test('every conflicting URL GraphQL carrier beside a read-only body fails closed
   )
 })
 
-test('c60-c0c7d377c8: a step with no recorded request target fails closed (never a GraphQL read)', () => {
-  assertRead(post(undefined), false, 'no recorded request target')
+// c60-c0c7d377c8 (kept): a step with no recorded target stays classified by its body. `stepReadsState` has callers of
+// BOTH polarities (e.g. the export-readback veto, where a read is the strict reading), so `false` is no universal
+// fail-closed answer; `tests/hos-restore.test.ts` pins the same body-only reads.
+test('a step with no recorded request target is classified by its body alone', () => {
+  assertRead(post(undefined), true, 'no recorded request target')
 })
 
 test('c60-c0c7d377c8: a read verb carrying a URL GraphQL mutation is no read', () => {
