@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto'
 import { roleGroupClaims } from '../../../domain/lab-idp-claims.ts'
 import type { LabClaimNames } from '../../../domain/lab-idp-claims.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { LAB_IDP_ORIGINS } from '../../core/auth/lab-idp-challenge.ts'
 import type { OidcCheckedToken, OidcClaims } from './ext-mock-oidc.ts'
 import type { LabIdpAccount, LabIdpProviderConfig, LabIdpVendorConfig } from './lab-idp-config.ts'
 
@@ -27,8 +28,8 @@ export type LabIdpEndpoint =
   | { readonly kind: 'tokeninfo'; readonly version: GoogleTokenInfoVersion }
   | { readonly kind: 'userinfo'; readonly profile: 'openid' | 'google_v2' | 'graph_me' }
 
-const GOOGLE_ISSUER = 'https://accounts.google.com'
-const MICROSOFT_LOGIN = 'https://login.microsoftonline.com'
+const GOOGLE_ISSUER = LAB_IDP_ORIGINS.google
+const MICROSOFT_LOGIN = LAB_IDP_ORIGINS.microsoft
 
 /** The `iss` of every token the provider signs. */
 export function labIdpIssuer(provider: LabIdpVendorConfig): string {

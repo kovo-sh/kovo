@@ -99,7 +99,7 @@ import {
 import { saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
 import {
-  labIssuerHosts, mintSignInClients, planLabIdp, probeLabIdp, readLabSignIn, signInReports, signInRoutes,
+  labIssuerHosts, mintSignInClients, planLabIdp, probeLabIdp, readLabSignIn, signInReports, signInRoutes, signInWarnings,
 } from './lab-idp.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes, settleLabVendors } from './lab-vendors.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
@@ -172,7 +172,7 @@ export const LAB_UP_ARGS = Object.freeze(['up', '-d', '--no-build', '--wait', '-
  * @typedef {import('./lab-build-hosts.mjs').BuildHostsReport} BuildHostsReport
  * @typedef {import('./lab-emulate.mjs').CredentialCheck} CredentialCheck
  * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[], externalServices: ExternalService[],
- *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning)[], blockedHosts: BlockedHost[],
+ *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning | import('./lab-idp.mjs').SignInWarning)[], blockedHosts: BlockedHost[],
  *     baseImageRegistries: string[], credentialChecks: CredentialCheck[], vendors: import('./lab-vendors.mjs').VendorReport[],
  *     buildHosts: BuildHostsReport }
  *   | { kind: 'needs_human', reason: string, candidates: LabEntryCandidate[], buildHosts: BuildHostsReport }
@@ -809,7 +809,7 @@ async function bootLab(ctx, input, secrets, egress) {
   if (copied.kind === 'failed') return failed('register', 'kovo', [], copied.reason)
 
   const services = readyServices(await serviceStates(lab))
-  const warnings = withoutOverriddenVendorKeys(prepared.warnings, model)
+  const warnings = [...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile)]
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
     baseImageRegistries: [], credentialChecks: [], vendors: [...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile)],

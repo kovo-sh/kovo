@@ -3,9 +3,10 @@
  * "Google", "Microsoft" or its OpenID Connect provider, and the lab gate answers for that host. The persona's password
  * never goes there: the browser submits the persona's email and {@link labIdpProof}, computed here for that one page.
  */
-import type { LabVendorRoutes } from '../../../domain.ts'
+import type { LabVendorRoutes, PersonaLoginConfig } from '../../../domain.ts'
 import {
   LAB_IDP_FIELDS,
+  LAB_IDP_ORIGINS,
   LAB_IDP_SIGN_IN_PATH,
   LAB_IDP_VENDOR,
   labIdpProof,
@@ -37,6 +38,26 @@ export function labIdpRequest(routes: LabVendorRoutes, raw: string): string | nu
   const url = URL.parse(raw)
   if (url === null || url.pathname !== LAB_IDP_SIGN_IN_PATH) return null
   return onLabIdp(routes, url) ? url.searchParams.get('request') : null
+}
+
+/**
+ * The providers an account may be sent to: every one of its lab, or only the one it names (`signInVia`), so a control that
+ * leads to another one does not count. None is left when the lab does not run the named one.
+ */
+export function signInThrough(
+  signIn: PersonaSignIn,
+  via: PersonaLoginConfig['signInVia'],
+): PersonaSignIn {
+  if (via === undefined || via === 'sso') return signIn
+  const { vendorRoutes: routes } = signIn
+  const { hostname } = new URL(LAB_IDP_ORIGINS[via])
+  const own = (h: { host: string; vendor: string }): boolean =>
+    h.host === hostname && h.vendor === LAB_IDP_VENDOR
+  return {
+    ...signIn,
+    idpOrigins: [],
+    vendorRoutes: routes.kind === 'gate' ? { ...routes, hosts: routes.hosts.filter(own) } : routes,
+  }
 }
 
 /** The sign-in providers of a persona's lab, in words: the fake's own labels and the registered origins; empty for none. */

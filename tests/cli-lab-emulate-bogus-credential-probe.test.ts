@@ -471,7 +471,9 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
   const hosts = lab.routes.kind === 'gate' ? lab.routes.hosts.map(h => h.host).sort() : []
   assert.deepEqual([...new Set(asked.map((c: any) => c.host))].sort(), hosts)
   assert.deepEqual([...new Set(asked.map((c: any) => c.name))].sort(), [
+    'a forged access_token',
     'a forged code',
+    'a forged id_token',
     'a forged token',
     'a wrong client secret',
     'an unknown client id',
@@ -548,7 +550,11 @@ async function tamperedFront(
 
 test('a boot with signIn adds the provider, routes its hosts, and stops when it accepts a forged token', async t => {
   const f = fixture(t, 'github')
-  writeFileSync(join(f.repo, '.kovo', 'lab.json'), JSON.stringify({ signIn: SIGN_IN }))
+  const accounts = SIGN_IN.accounts.map(a => ({ ...a, roles: ['admin'], provider: 'google' }))
+  writeFileSync(
+    join(f.repo, '.kovo', 'lab.json'),
+    JSON.stringify({ signIn: { ...SIGN_IN, accounts } }),
+  )
   let override = ''
   let routes: any = null
   const run = async (status: (check: any) => number) => {
@@ -586,6 +592,10 @@ test('a boot with signIn adds the provider, routes its hosts, and stops when it 
 
   const ready = await run(() => 401)
   assert.equal(ready.kind, 'ready', JSON.stringify(ready))
+  assert.deepEqual(
+    ready.warnings.map((w: any) => w.code),
+    ['google_sends_no_roles'],
+  )
   assert.deepEqual(
     ready.vendors.map((v: any) => [v.vendor, v.use]),
     [
