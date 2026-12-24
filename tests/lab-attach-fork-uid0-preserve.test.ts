@@ -76,6 +76,7 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
       return JSON.stringify({
         Id: PRIMARY_ID,
         Name: '/app-a-web-1',
+        State: { Status: 'running', Running: true },
         Image: `sha256:${'c'.repeat(64)}`,
         Config: {
           Env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb'],

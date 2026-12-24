@@ -21,7 +21,7 @@ import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
-import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
+import { forkableAtS0, remoteForkUniverse } from './helpers/forkable-at-s0.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
@@ -483,9 +483,10 @@ describe('kovo.prove({ twins }) fails closed', () => {
       assert.match(JSON.stringify(out), hint)
     })
 
-  it('conservation twins without a lab fork universe run live but never confirm (isolation unattested)', async t => {
+  it('conservation twins of a run bound to no lab run live but never confirm (isolation unattested)', async t => {
     const live = await listen(t, walletApp('lost_update')())
-    const rt = await createSeamScanRuntime({ target: live.origin, personas: MEMBER })
+    const forkUniverse = remoteForkUniverse()
+    const rt = await createSeamScanRuntime({ target: live.origin, personas: MEMBER, forkUniverse })
     t.after(() => rt.dispose())
     const out = await rt.kernel.runProofScript({ oracle: 'universal', script: WALLET_TWINS })
     assert.equal(out.confirmed, false)

@@ -78,7 +78,7 @@ const documentOf = (c: Ctr): Record<string, unknown> => ({
   Id: c.id,
   Name: `/ctr-${c.id.slice(0, 4)}`,
   Image: `sha256:${'e'.repeat(64)}`,
-  State: { StartedAt: '2026-01-01T00:00:00Z' },
+  State: { Running: true, StartedAt: '2026-01-01T00:00:00Z' },
   Config: {
     Env: c.env ?? [],
     WorkingDir: '/srv',

@@ -37,6 +37,7 @@ function harness(t: TestContext) {
   const droppedWith: string[][] = []
   const state = new LabForkRunState<LabForkStarted, { readonly id: string }>({
     s0: new S0Ledger(),
+    originOf: () => 'http://127.0.0.1:3000',
     label: 'lab fork',
     now: () => clock,
     start: async () => ({ kind: 'ready' }),
