@@ -26,7 +26,6 @@ import type {
   LabIdpVendorConfig,
 } from './lab-idp-config.ts'
 import {
-  LAB_IDP_VENDOR_HOSTS,
   labIdpDiscovery,
   labIdpEndpoint,
   labIdpIssuer,
@@ -70,7 +69,10 @@ export interface LabIdpOptions {
   readonly nowMs: () => number
 }
 
-const basePath = (issuer: string): string => new URL(issuer).pathname.replace(/\/+$/, '')
+const basePath = (issuer: string): string => {
+  const { pathname } = new URL(issuer)
+  return pathname.endsWith('/') ? pathname.slice(0, -1) : pathname
+}
 
 const reply = (status: number, type: string, body: string): ExtHttpReply => ({
   status,
@@ -170,12 +172,12 @@ export class LabIdp {
     }
   }
 
-  /** Answer one request (`host`: the Host header without a port); any host that is no vendor's is the lab's own issuer. */
+  /** Answer one request (`host`: the Host header without a port): the lab's own issuer's name, or a vendor's host. */
   handle(host: string, req: ExtHttpRequest): ExtHttpReply {
     if (!req.path.startsWith('/')) return json(404, { error: 'not_found' })
     const url = new URL(`https://lab.invalid${req.path}`)
     if (url.pathname === LAB_IDP_SIGN_IN_PATH) return this.#signIn(req, url)
-    if (!LAB_IDP_VENDOR_HOSTS.has(host)) {
+    if (host === new URL(this.#primary.provider.issuer).hostname) {
       return url.pathname === `${this.#primary.base}/authorize`
         ? this.#authorize(this.#primary, authorizeQuery(req, url))
         : this.#primary.provider.handle(req)

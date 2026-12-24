@@ -24,15 +24,6 @@ export type LabIdpEndpoint =
 
 const GOOGLE_ISSUER = 'https://accounts.google.com'
 const MICROSOFT_LOGIN = 'https://login.microsoftonline.com'
-/** Every host the Google and Microsoft shapes answer on; any other `Host` means the lab's own issuer. */
-export const LAB_IDP_VENDOR_HOSTS: ReadonlySet<string> = new Set([
-  'accounts.google.com',
-  'oauth2.googleapis.com',
-  'openidconnect.googleapis.com',
-  'www.googleapis.com',
-  'login.microsoftonline.com',
-  'graph.microsoft.com',
-])
 
 /** The `iss` of every token the provider signs. */
 export function labIdpIssuer(provider: LabIdpVendorConfig): string {

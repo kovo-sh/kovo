@@ -152,8 +152,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 ## External services (reference)
 
 - EX-01 [ref:external-services] Never call a real service when a fake can answer. «Never let the lab call a real third-party service when a fake can answer.»
-- EX-02 [ref:external-services] Kovo's own OIDC and mail fakes; one fake per service. «issuer `http://mock-idp:8080`» «SMTP `mock-smtp:2525`» «one fake per service»
-- EX-03 [ref:external-services] The fakes exist only during a scan; the app must start without them. «These two names answer only while a Kovo scan runs» «must start without contacting them»
+- EX-02 [ref:external-services] Kovo's own OIDC and mail fakes; one fake per service. «issuer `http://mock-idp:8080`» «SMTP `mock-smtp:2525`» «no TLS and no login» «one fake per service»
+- EX-03 [ref:external-services] The fakes run in every lab, from before the app starts. «inside every lab» «They are up before the app starts and stay up with the lab»
 - EX-04 [ref:external-services] Emulate covers only five vendors; config only, never patch code. «`github` (REST API and OAuth apps), `stripe`, `slack`, `clerk` and `aws`» «never patch app code»
 - EX-05 [ref:external-services] A stand-in container for other local services. «**Anything else local: a stand-in container**»
 - EX-06 [ref:external-services] Last resort: the real service in test mode. «**Last resort: the real service in test mode.**»
@@ -191,7 +191,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-38 [ref:external-services] Seed a recurring price; paid test accounts only through the fake. «`kovo persona subscribe`» «It works only with Kovo's fake»
 - EX-39 [ref:external-services] Every vendor feature id, what it covers and whether the fake has it (`tests/llms-install-vendor-ids.test.mjs` compares the table with the code). «| Vendor | Feature id» «with the ids in the table below»
 - EX-40 [ref:external-services] Seed Slack; how the app reaches the fake. «"token": "xoxb-lab-bot"» «`http://emulate:4003/api/` works too» «`hooks.slack.com`, which Kovo does not route»
-- EX-41 [ref:external-services] Google, Microsoft and OIDC sign-in: `signIn` in the lab file with callback paths and test accounts. «turn on `signIn` in the lab file» «"google": { "redirectUris": ["/auth/google/callback"] }» «set the app's issuer to `https://mock-idp.test`»
+- EX-41 [ref:external-services] Google, Microsoft and OIDC sign-in: `signIn` in the lab file with callback paths and test accounts. «turn on `signIn` in the lab file» «"google": { "redirectUris": ["/auth/google/callback"] }» «set the app's issuer to `http://mock-idp:8080`» «needs its own setting that allows one»
 - EX-42 [ref:external-services] The made-up client id and secret come from `.kovo/.env`. «`GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}`»
 - EX-43 [ref:external-services] What the sign-in fake does not cover. «It does not cover Google One Tap»
 - EX-44 [ref:external-services] S3 object storage uses the `aws` fake: seeded buckets, one minted key, endpoint setting or real hosts. «Object storage is not one of them: use the `aws` fake.» «KOVO_S3_ACCESS_KEY_ID: ${KOVO_S3_ACCESS_KEY_ID}»

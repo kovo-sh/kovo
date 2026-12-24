@@ -21,7 +21,7 @@ export type SeedLabExtSupervisor = Pick<
   'docker' | 'ownerExtraLabels' | 'removeContainerOutcome'
 >
 
-// @syntactic-regex: wire-grammar Docker object name — argv syntax, never a classifier
+// @syntactic-regex: wire-grammar OCI engine CLI object name in argv — Docker / Podman
 const DOCKER_OBJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/
 
 /** Start it on `network`; returns its teardown. A failed start leaves no container. */

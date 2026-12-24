@@ -541,7 +541,7 @@ test('only a local-lab project registers routes, the CLI request is the server c
     environment: 'local-lab',
   })
   const request = registerLabVendorRoutesSchema.parse(
-    vendorRoutesCli.vendorRoutesRequest(lab.id, transparent, '172.30.7.254'),
+    vendorRoutesCli.vendorRoutesRequest(lab.id, transparent, '172.30.7.254', []),
   )
   assert.equal(request.routes.kind, 'gate')
   if (request.routes.kind === 'gate') {
@@ -589,10 +589,24 @@ test('only a local-lab project registers routes, the CLI request is the server c
   registerLabVendorRoutes(
     store,
     registerLabVendorRoutesSchema.parse(
-      vendorRoutesCli.vendorRoutesRequest(lab.id, { kind: 'off' }, '172.30.7.254'),
+      vendorRoutesCli.vendorRoutesRequest(lab.id, { kind: 'off' }, '172.30.7.254', []),
     ),
   )
   assert.deepEqual(projectLabVendorRoutes(store, lab.id), { kind: 'none' })
+
+  // The lab's own issuer needs no certificate, so a lab routing nothing else has no CA; any other host needs one.
+  const own = { host: 'mock-idp', vendor: 'mock-idp', label: 'OpenID Connect sign-in' }
+  const plain = vendorRoutesCli.vendorRoutesRequest(lab.id, { kind: 'off' }, '172.30.7.254', [own])
+  assert.equal(plain.routes.caPem, null)
+  assert.deepEqual(
+    registerLabVendorRoutes(store, registerLabVendorRoutesSchema.parse(plain)).hosts,
+    ['mock-idp'],
+  )
+  const uncertified = { ...plain.routes, hosts: [own, { ...own, host: CHECKOUT }] }
+  assert.equal(
+    registerLabVendorRoutesSchema.safeParse({ ...plain, routes: uncertified }).success,
+    false,
+  )
 
   const pub = store.createProject({
     requestId: randomUUID(),

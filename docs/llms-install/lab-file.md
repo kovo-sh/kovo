@@ -113,7 +113,8 @@ Kovo checks the file before it starts anything, and refuses:
 - any mount of the Docker socket (`docker.sock`);
 - bind mounts, build contexts and env files outside the repo;
 - `external` volumes or networks (the lab gets its own);
-- a lab network that sets its own subnet in `ipam.config`, and a service or volume named `kovo-trust`;
+- a lab network that sets its own subnet in `ipam.config`, a service or volume named `kovo-trust`, and a service named
+  `kovo-ext`, `mock-idp` or `mock-smtp` (Kovo's own mail catcher and sign-in provider, in every lab);
 - an `emulate` service that breaks the Emulate rules in the external-services page;
 - a dotted network alias, `hostname`, `container_name` or service name, unless it ends in `.test`, `.internal` or
   `.localhost`;

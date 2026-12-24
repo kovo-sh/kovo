@@ -224,6 +224,7 @@ const FROZEN: Record<string, FrozenSurface> = {
         'services: { oidc: MockOidcProvider; smtp: MockSmtpInbox; http: MockHttpSink; sensors: LabPhysicalSensorJournal; }); ' +
         'static async create(seed: LabExternalHostSeed, runtime: LabExternalHostRuntime): Promise<LabExternalServicesHost>; ' +
         'static async load(runtime: LabExternalHostRuntime): Promise<LabExternalServicesHost>; ' +
+        'applySignIn(config: LabIdpConfig | null): void; persistOnChange(onError: (err: unknown) => void): void; disown(): void; ' +
         'faults(): LabExternalListenerFaults; async start(): Promise<LabExternalEndpoints>; ' +
         'async persist(): Promise<void>; ' +
         "async attachEbpfSensors(target: Omit<LabEbpfSensorTarget, 'frameBudgetBytes'>): Promise<void>; " +

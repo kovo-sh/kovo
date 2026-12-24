@@ -1,10 +1,11 @@
 /**
- * A lab's fake sign-in provider on loopback, wired as `kovo lab boot` wires it: the lab file and `.kovo/.env` go through
- * the CLI's real `lab-idp.mjs`, its plan is parsed by the server's own schema, the real provider serves it with a real
- * lab-CA leaf, and a CONNECT proxy stands in for the lab gate (it routes exactly the plan's hosts and refuses the rest).
+ * A lab's own `kovo-ext` service on loopback, wired as `kovo lab boot` wires it: the lab file and `.kovo/.env` go through
+ * the CLI's real `lab-idp.mjs`, its config is parsed by the server's own schema, the real service serves it with a real
+ * lab-CA leaf, and a CONNECT proxy stands in for the lab gate (it routes exactly the lab's hosts and refuses the rest).
  */
 import assert from 'node:assert/strict'
 import { createPublicKey, verify } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
@@ -16,28 +17,18 @@ import tls from 'node:tls'
 import { pathToFileURL } from 'node:url'
 import type { LabVendorRoutes } from '../../src/domain.ts'
 import { labIdpProof } from '../../src/server/core/auth/lab-idp-challenge.ts'
-import { labIdpConfigSchema } from '../../src/server/runtime/lab/lab-idp-config.ts'
+import {
+  labExtConfigSchema,
+  startLabExtService,
+} from '../../src/server/runtime/lab/lab-ext-service.ts'
 import type { LabIdpConfig } from '../../src/server/runtime/lab/lab-idp-config.ts'
-import { startLabIdp } from '../../src/server/runtime/lab/lab-idp-server.ts'
 
 const PKG_SRC = resolve(import.meta.dirname, '..', '..', 'packages', 'cli', 'src')
 const cli = (rel: string) => import(pathToFileURL(join(PKG_SRC, rel)).href)
 export const labIdpCli: any = await cli('lab-idp.mjs')
 const labCa: any = await cli('lab-ca.mjs')
-
-export const KOVO_ID = 'kovo0000c0ffee'
-const IMAGE = `sha256:${'a'.repeat(64)}`
-
-/** The engine calls `planLabIdp` makes: find the Kovo server container and its image. */
-export const imageEngine = {
-  kovoProject: 'kovo',
-  docker: async (args: string[]) => ({
-    code: 0,
-    stdout: args[0] === 'ps' ? `${KOVO_ID}\n` : `${IMAGE}\n`,
-    stderr: '',
-  }),
-  compose: async () => assert.fail('planning never runs compose'),
-}
+const labExt: any = await cli('lab-ext.mjs')
+export const labExtState: any = await cli('lab-ext-state.mjs')
 
 export function labRepo(t: TestContext, manifest: unknown): string {
   const repo = mkdtempSync(join(tmpdir(), 'kovo-lab-idp-'))
@@ -47,14 +38,13 @@ export function labRepo(t: TestContext, manifest: unknown): string {
   return repo
 }
 
-/** A CONNECT proxy sending `hosts` on 443 to `port`, refusing every other name. */
-export async function connectGate(t: TestContext, hosts: readonly string[], port: number) {
+/** A CONNECT proxy sending each `host:port` of `routes` to its loopback port, refusing every other one. */
+export async function connectGate(t: TestContext, routes: ReadonlyMap<string, number>) {
   const sockets = new Set<net.Socket>()
   const gate = http.createServer((_req, res) => res.writeHead(400).end())
   gate.on('connect', (req, socket: net.Socket) => {
-    const [host, wanted] = String(req.url).split(':')
-    if (!hosts.includes(host ?? '') || wanted !== '443')
-      return socket.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n')
+    const port = routes.get(String(req.url))
+    if (port === undefined) return socket.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n')
     const upstream = net.connect(port, '127.0.0.1', () => {
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
       upstream.pipe(socket).pipe(upstream)
@@ -80,35 +70,36 @@ export interface LabAnswer {
   readonly body: string
 }
 
-/** One HTTPS request to a routed host the way an app's container sends it: CONNECT, then TLS against the lab CA. */
+/** One request to a routed host the way an app's container sends it: CONNECT, then TLS against the lab CA for `https`. */
 function askThroughGate(
-  lab: { proxy: { host: string; port: number }; caPem: string },
+  lab: { proxy: { host: string; port: number }; caPem: string | null },
   href: string,
   init: { method?: string; headers?: Record<string, string>; body?: string } = {},
 ): Promise<LabAnswer> {
   const url = new URL(href)
+  const at = `${url.hostname}:${url.port || '443'}`
   return new Promise((ok, fail) => {
     const tunnel = http.request({
       ...lab.proxy,
       method: 'CONNECT',
-      path: `${url.hostname}:443`,
+      path: at,
       agent: false,
     })
     tunnel.on('error', fail)
     tunnel.on('connect', (res, socket) => {
       if (res.statusCode !== 200) {
         socket.destroy()
-        return fail(new Error(`gate refused ${url.hostname}`))
+        return fail(new Error(`gate refused ${at}`))
       }
-      const secure = tls.connect({ socket, servername: url.hostname, ca: [lab.caPem] }, () => {
+      const send = (stream: net.Socket) => {
         const body = init.body ?? ''
         const req = http.request(
           {
-            createConnection: () => secure,
+            createConnection: () => stream,
             method: init.method ?? 'GET',
             path: url.pathname + url.search,
             headers: {
-              host: url.hostname,
+              host: url.host,
               connection: 'close',
               'content-length': Buffer.byteLength(body),
               ...init.headers,
@@ -128,11 +119,62 @@ function askThroughGate(
         )
         req.on('error', fail)
         req.end(body)
-      })
+      }
+      if (url.protocol === 'http:') return send(socket.on('error', fail) as net.Socket)
+      const ca = [lab.caPem ?? assert.fail(`no lab CA for ${href}`)]
+      const secure = tls.connect({ socket, servername: url.hostname, ca }, () => send(secure))
       secure.on('error', fail)
     })
     tunnel.end()
   })
+}
+
+const KOVO_ID = 'kovo0000c0ffee'
+export const PROJECT_ID = '5e1f3c1a-0b1d-4f5e-9a55-2f6f7b1c9d10'
+export const LAB_PROJECT = 'kovo-lab-app-a-0a1b2c3d'
+
+/** An engine whose Kovo server has `dataDir` as its `/data` volume: `docker exec` runs the file command there. */
+export const dataVolumeEngine = (dataDir: string, image = 'sha256:kovo') => ({
+  docker: async (args: string[]) => {
+    const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
+    if (args[0] === 'ps') return ok(`${KOVO_ID}\n`)
+    if (args[0] === 'inspect')
+      return ok(
+        JSON.stringify({
+          image,
+          mounts: [{ Type: 'volume', Name: 'kovo_data', Destination: '/data' }],
+        }),
+      )
+    assert.deepEqual(args.slice(0, 2), ['exec', KOVO_ID], args.join(' '))
+    const [file = '', ...rest] = args.slice(2)
+    return ok(
+      execFileSync(
+        file,
+        rest.map(a => (a.startsWith('/data/') ? dataDir + a.slice(5) : a)),
+        {
+          encoding: 'utf8',
+        },
+      ),
+    )
+  },
+})
+
+/** The folder a lab's boot makes for its fakes in the server's data folder, linked to its project. `remove` it last. */
+export async function labExtFolder() {
+  const dataDir = mkdtempSync(join(tmpdir(), 'kx-'))
+  const engine = dataVolumeEngine(dataDir)
+  const prepared = await labExtState.prepareLabExt(engine, LAB_PROJECT)
+  assert.equal(prepared.kind, 'ready', JSON.stringify(prepared))
+  const linked = await labExtState.linkLabExt(engine, KOVO_ID, LAB_PROJECT, PROJECT_ID)
+  assert.deepEqual(linked, { kind: 'done' })
+  const remove = () => rmSync(dataDir, { recursive: true, force: true })
+  return { dataDir, engine, dir: join(dataDir, prepared.place.subpath as string), remove }
+}
+
+interface HostRow {
+  readonly host: string
+  readonly vendor: string
+  readonly label: string
 }
 
 export async function startIdpLab(t: TestContext, signIn: unknown, origins: string[]) {
@@ -140,27 +182,56 @@ export async function startIdpLab(t: TestContext, signIn: unknown, origins: stri
   const file = labIdpCli.readLabSignIn(repo)
   assert.equal(file.kind, 'on', JSON.stringify(file))
   labIdpCli.mintSignInClients(repo, file)
-  const plan = await labIdpCli.planLabIdp(imageEngine, repo, file, origins)
-  assert.equal(plan.kind, 'on', JSON.stringify(plan))
-  const config: LabIdpConfig = labIdpConfigSchema.parse(plan.config)
-  const vendorRoutes: Array<{ host: string; vendor: string; label: string }> =
-    labIdpCli.signInRoutes(file)
-  const hosts = vendorRoutes.map(r => r.host)
-  const ca = labCa.createLabCa('app-a', Date.now())
-  const leaf = labCa.issueLeaf(ca, hosts, Date.now())
-  let nowMs = Date.now()
-  const idp = await startLabIdp(config, { port: 0, hosts, cert: leaf.cert, key: leaf.key }, () => {
-    return nowMs
+  const plan = labIdpCli.planLabIdp(repo, file, origins)
+  const { image, environment } = labExt.labExtService({
+    image: 'i',
+    volume: 'v',
+    subpath: 's',
+    signIn: plan,
   })
-  t.after(() => idp.close())
-  const proxy = await connectGate(t, hosts, idp.port)
-  const edge = { proxy, caPem: ca.cert as string }
+  assert.equal(image, 'i')
+  // Compose turns `$$` back into `$`.
+  const settings = labExtConfigSchema.parse(
+    JSON.parse(environment.KOVO_LAB_EXT.replaceAll('$$', '$')),
+  )
+  const config: LabIdpConfig = settings.signIn ?? assert.fail('the lab file turns sign-in on')
+  const faked: HostRow[] = labIdpCli.signInRoutes(file)
+  const issuers: HostRow[] = labIdpCli.labIssuerHosts(file)
+  const vendorRoutes = [...faked, ...issuers]
+  const hosts = faked.map(r => r.host)
+  const ca = hosts.length === 0 ? null : labCa.createLabCa('app-a', Date.now())
+  const leaf = ca && labCa.issueLeaf(ca, hosts, Date.now())
+  let nowMs = Date.now()
+  const { dataDir, dir, remove } = await labExtFolder()
+  const problems: unknown[] = []
+  const service = await startLabExtService({
+    dir,
+    config: settings,
+    tls: leaf && { port: 0, hosts, cert: leaf.cert, key: leaf.key },
+    pipes: labExt.LAB_EXT_PIPES.map((p: { socket: string }) => ({ socket: p.socket, port: 0 })),
+    bind: '127.0.0.1',
+    nowMs: () => nowMs,
+    onFailure: err => problems.push(err),
+    onSaveError: err => problems.push(err),
+  })
+  t.after(async () => {
+    await service.close()
+    remove()
+    assert.deepEqual(problems, [])
+  })
+  const at = new Map<string, number>(hosts.map(host => [`${host}:443`, service.tlsPort ?? 0]))
+  for (const { host } of issuers) at.set(`${host}:8080`, service.ports[0] ?? 0)
+  const proxy = await connectGate(t, at)
+  const edge = { proxy, caPem: (ca?.cert ?? null) as string | null }
   const routes: LabVendorRoutes = {
     kind: 'gate',
     ...edge,
     hosts: vendorRoutes.map(({ host, vendor, label }) => ({ host, vendor, label })),
   }
   return {
+    dataDir,
+    dir,
+    ports: service.ports,
     plan,
     config,
     routes,

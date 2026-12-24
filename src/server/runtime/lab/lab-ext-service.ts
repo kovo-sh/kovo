@@ -10,8 +10,9 @@
  * Lending: a scan's proofs read the records synchronously and need them stamped by the scan's own clock, so one process
  * holds them at a time. A scan connects to `lease.sock`; the service saves and closes its host and answers `granted`; the
  * scan loads the same file and serves the same sockets. When the scan ends its side, or dies, the service loads the file,
- * serves again and only then ends the connection, so the next scan never finds the records in transit. A second scan is answered `busy`. The front keeps every name and port open throughout, and holds
- * a new connection while the sockets change hands.
+ * serves again and only then ends the connection, so the next scan never finds the records in transit. A second scan is
+ * answered `busy`. The front keeps every name and port open throughout, and holds a new connection while the sockets
+ * change hands.
  */
 import { existsSync } from 'node:fs'
 import { chmod, rm } from 'node:fs/promises'
