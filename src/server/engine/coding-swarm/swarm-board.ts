@@ -68,7 +68,9 @@ export function boundBoardEntryText(
 /**
  * Who a `note` is for — the explicit discriminant scoped deltas switch on (never inferred from text or key presence):
  *   - `board`       — an untargeted note (`kovo-board note`, floor summaries): full-board readers (the Root) only;
- *   - `fact`        — a vault-scrubbed shared fact (`kovo-board fact`): delivered to every sibling worker (no area);
+ *   - `fact`        — a vault-scrubbed shared fact (`kovo-board fact`): delivered to every sibling worker (no area),
+ *                     optionally scoped to one exact `route` / `oracle` ({@link LeadAnchor}): a scoped rule-out holds
+ *                     for that `(route, oracle)` pair only, never for another oracle on the same route;
  *   - `worker`      — addressed to one worker (`postMessage`): delivered to `toWorkerId` only;
  *   - `lead`        — a `kovo-board lead` hand-off for the canonical `targetArea` (optionally anchored to one exact
  *                     `route` / `oracle`, {@link LeadAnchor}): delivered ONLY to other workers whose own
@@ -79,7 +81,7 @@ export function boundBoardEntryText(
  */
 export type SwarmNoteAudience =
   | { readonly audience: 'board' }
-  | { readonly audience: 'fact' }
+  | ({ readonly audience: 'fact' } & LeadAnchor)
   | { readonly audience: 'worker'; readonly toWorkerId: string }
   | ({ readonly audience: 'lead'; readonly targetArea: string } & LeadAnchor)
   | { readonly audience: 'all_workers' }
@@ -189,7 +191,7 @@ type EventInput = SwarmBoardEvent extends infer E
   : never
 
 /** One posted shared fact as the durable mirror receives it (already exact-scrubbed and bounded by the board). */
-export interface SwarmSharedFact {
+export interface SwarmSharedFact extends LeadAnchor {
   readonly seq: number
   readonly workerId: string
   readonly text: string
@@ -265,6 +267,20 @@ export function leaseAreasOverlap(a: string, b: string): boolean {
   return true
 }
 
+/** ` [METHOD /path oracle]`: the exact operation a lead / scoped fact names (`''` when it names none). */
+function anchorTagOf(a: LeadAnchor): string {
+  const anchor = [a.route, a.oracle].filter(v => v !== null).join(' ')
+  return anchor === '' ? '' : ` [${anchor}]`
+}
+
+/** A {@link LeadAnchor} in canonical form (`route` via {@link leadRouteOf}, trimmed `oracle`); throws on a bad route. */
+function canonicalAnchorOf(caller: string, anchor: LeadAnchor): LeadAnchor {
+  const route = anchor.route === null ? null : leadRouteOf(anchor.route)
+  if (anchor.route !== null && route === null)
+    throw new Error(`SwarmBoard.${caller}: route '${anchor.route}' is not 'METHOD /path'`)
+  return { route, oracle: anchor.oracle?.trim() || null }
+}
+
 /**
  * One raw board event as a single deterministic line (worker deltas, Coordinator footers, handoff seeds). The lines a
  * worker can post name the `kovo-board` verb that posts them (`#N note`, `#N fact`, `#N lead`; `KOVO_BOARD_USAGE`).
@@ -276,12 +292,11 @@ export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
         case 'board':
           return `#${e.seq} note (${e.workerId}) ${e.text}`
         case 'fact':
-          return `#${e.seq} fact (${e.workerId}) ${e.text}`
+          return `#${e.seq} fact (${e.workerId})${anchorTagOf(e)} ${e.text}`
         case 'worker':
           return `#${e.seq} note (${e.workerId} -> ${e.toWorkerId}) ${e.text}`
         case 'lead': {
-          const anchor = [e.route, e.oracle].filter(v => v !== null).join(' ')
-          const at = anchor === '' ? '' : ` [${anchor}]`
+          const at = anchorTagOf(e)
           return `#${e.seq} lead (${e.workerId}) -> ${e.targetArea}${at}: ${e.text}`
         }
         case 'all_workers':
@@ -387,7 +402,7 @@ export class SwarmBoard {
   private readonly spawnAreas = new Map<string, string>()
   /** Lead dedup keys (`area route textHash`) -> the first such lead: a repeat post appends nothing. */
   private readonly leadKeys = new Map<string, SwarmBoardEvent>()
-  /** Exact (scrubbed, bounded) text of every fact on the board: a repeat post is a no-op. */
+  /** Anchor + exact (scrubbed, bounded) text of every fact on the board: a repeat post is a no-op. */
   private readonly factTexts = new Set<string>()
   private factPlane: FactPlaneState = { kind: 'unbound' }
   private receiptPlane: ReceiptPlaneState = { kind: 'unbound' }
@@ -502,10 +517,7 @@ export class SwarmBoard {
     this.assertLive()
     const raw = targetArea.trim()
     if (raw.length === 0) throw new Error('SwarmBoard.postLead: target area is required')
-    const route = anchor.route === null ? null : leadRouteOf(anchor.route)
-    if (anchor.route !== null && route === null)
-      throw new Error(`SwarmBoard.postLead: route '${anchor.route}' is not 'METHOD /path'`)
-    const oracle = anchor.oracle?.trim() || null
+    const { route, oracle } = canonicalAnchorOf('postLead', anchor)
     const area = this.leadAreaOf(workerId, raw)
     const body = boundBoardEntryText(text, this.onTruncated)
     if (body.length === 0) throw new Error('SwarmBoard.postLead: text must be non-empty')
@@ -554,23 +566,28 @@ export class SwarmBoard {
 
   /**
    * A cross-worker shared fact: vault-scrubbed (exact values) before it lands in memory, delivered to every sibling
-   * worker, mirrored to the durable plane. `null` when the identical (scrubbed) text is already on the board.
+   * worker, mirrored to the durable plane. A `(route, oracle)` anchor scopes it to that exact pair (a rule-out of one
+   * oracle on a route never reads as one for the route's other oracles). `null` when the identical (scrubbed) text is
+   * already on the board under the same anchor.
    */
-  postFact(workerId: string, text: string): SwarmBoardEvent | null {
+  postFact(workerId: string, text: string, anchor: LeadAnchor): SwarmBoardEvent | null {
     this.assertLive()
     if (this.factPlane.kind === 'unbound')
       throw new Error('SwarmBoard.postFact: no vault scrubber bound (fail closed)')
     const { plane } = this.factPlane
+    const scope = canonicalAnchorOf('postFact', anchor)
     const body = boundBoardEntryText(plane.scrubber.scrub(text), this.onTruncated)
     if (body.length === 0) throw new Error('SwarmBoard.postFact: text must be non-empty')
-    if (this.factTexts.has(body)) {
+    const key = `${scope.route ?? ''}\u0000${scope.oracle ?? ''}\u0000${body}`
+    if (this.factTexts.has(key)) {
       plane.count('board.fact_duplicate')
       return null
     }
-    this.factTexts.add(body)
-    const event = this.append({ kind: 'note', workerId, text: body, audience: 'fact' })
+    this.factTexts.add(key)
+    const event = this.append({ kind: 'note', workerId, text: body, audience: 'fact', ...scope })
     plane.count('board.fact_posted')
-    plane.mirror({ seq: event.seq, workerId, text: body })
+    if (scope.route !== null || scope.oracle !== null) plane.count('board.fact_scoped')
+    plane.mirror({ seq: event.seq, workerId, text: body, ...scope })
     return event
   }
 

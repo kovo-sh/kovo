@@ -11,7 +11,9 @@
  *     (discovered siblings and the spec-less `observedReadOnlyIdRoutes`). Nothing to name while busy is `null`;
  *   - `slots: 'solo'` (`max_children` 0 and no worker running): the full idle surface, the Root itself being its worker.
  *
- * Every variant carries `repeatedRejectClasses`: the reject codes more than one prove of the run ended on.
+ * Every variant carries `repeatedRejectClasses`: the reject codes more than one prove of the run ended on. The idle /
+ * solo variant also names every source directory no module read touched (`untouchedDirs`) and the live kernel prove
+ * split (`provesRun { authz, nonAuthz }`), so an untouched directory or an authz-only prove skew stays visible.
  */
 import type { UnprovedLive2xxOp } from './swarm-route-ledger.ts'
 import {
@@ -19,6 +21,7 @@ import {
   observedReadOnlyIdRoutesOf,
   unprobedWriteRoutesOf,
   type NoWriteSiblingRow,
+  type OracleClassSplit,
   type RejectClassCount,
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
@@ -81,6 +84,10 @@ export interface RootIdleSlotSurface {
   readonly routeCoverageFile: string | null
   readonly notFoundOnlyRoutes: readonly NotFoundOnlyRoute[]
   readonly thrashRoutes: readonly ThrashSiblingRow[]
+  /** Source directories no session read a module in (`RouteCoverageFacts.untouchedDirs`, complete). */
+  readonly untouchedDirs: readonly string[]
+  /** Every non-dry-run kernel prove of the run so far, split by oracle class (the footer's `proves_run`). */
+  readonly provesRun: OracleClassSplit
   /** Reject codes more than one settled prove ended on, most frequent first (any worker). */
   readonly repeatedRejectClasses: readonly RejectClassCount[]
 }
@@ -107,6 +114,8 @@ export interface RootIdleSurfaceInput {
   readonly routeCoverageFile: string | null
   /** Advanced by every idle / solo read; a busy read names no write route and leaves it alone. */
   readonly writeRouteDeltas: UnprobedWriteRouteDeltas
+  /** The live kernel prove split (`RunRoundLedger` folds every settled prove into it). */
+  readonly provesRun: OracleClassSplit
   readonly repeatedRejectClasses: readonly RejectClassCount[]
 }
 
@@ -143,6 +152,8 @@ export function rootIdleSurfaceOf(i: RootIdleSurfaceInput): RootIdleSurfaceFacts
         ? []
         : unsentWriteSiblingsOf(templateOf(t.op), routes.unprobedRoutes),
     })),
+    untouchedDirs: routes.untouchedDirs,
+    provesRun: { authz: i.provesRun.authz, nonAuthz: i.provesRun.nonAuthz },
     repeatedRejectClasses,
   }
 }

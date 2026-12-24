@@ -5,6 +5,7 @@
  * through the caller's unrouted handler. A universal round (no declared oracle) settles through {@link
  * settleUniversalSet} over the candidates `GENERATED_ROUTE_CAN_SETTLE` admits.
  */
+import { isVerdictBearingReject } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { ArmedSettlementTable } from './auto-armer/engine.ts'
 import type {
   ResolvedAutoArmerPlan,
@@ -99,9 +100,10 @@ function ambiguousResult(
  * Confirmations dedupe by their underlying kernel identity ({@link confirmedKernelIdentityOf}): two wrappers confirming
  * through the same kernel oracle are ONE confirmation, settled under the first in menu order.
  * Confirmed iff exactly one unique kernel identity confirms; `>= 2` rejects `ambiguous_multi_oracle` with each confirming
- * `{ oracle, citedExchangeIds }`; `0` returns the first candidate's raw rejection (its facts and `obligationUnsat`
- * verbatim) with every candidate's reason prepended to the hint and every candidate's raw facts on the `unconfirmed`
- * witness (`rejects`: the verdict renders the non-first ones too); no candidate (or no `kovo.prove` call) rejects
+ * `{ oracle, citedExchangeIds }`; `0` returns the attributed candidate's raw rejection (its facts and `obligationUnsat`
+ * verbatim; {@link attributedRejectOf}) with every candidate's reason prepended to the hint and every candidate's raw
+ * facts on the `unconfirmed` witness (`rejects`: the attributed one first, then the rest in menu order; the verdict
+ * renders the non-first ones too); no candidate (or no `kovo.prove` call) rejects
  * `universal_no_candidate` with the sealed facts.
  */
 export async function settleUniversalSet(
@@ -158,15 +160,30 @@ export async function settleUniversalSet(
     }
   }
   onCounter('coding_prove.universal.unconfirmed')
-  const first = settled[0]!.result
+  const primary = attributedRejectOf(settled)
+  if (primary !== settled[0])
+    onCounter(`coding_prove.universal.reject_attributed.${primary.oracle}`)
+  const head = primary.result
   const reasons = settled.map(s => `${s.oracle}: ${s.result.reasonCode}`).join('; ')
+  const rejects = [primary, ...settled.filter(s => s !== primary)].map(candidateRejectOf)
   return {
-    ...first,
-    hint: [`universal candidates rejected (${reasons})`, ...(first.hint ? [first.hint] : [])].join(
+    ...head,
+    hint: [`universal candidates rejected (${reasons})`, ...(head.hint ? [head.hint] : [])].join(
       '\n',
     ),
-    witness: { kind: 'unconfirmed', candidates: names, rejects: settled.map(candidateRejectOf) },
+    witness: { kind: 'unconfirmed', candidates: names, rejects },
   }
+}
+
+/**
+ * The candidate an unconfirmed set's rejection is attributed to: the first whose reject is the kernel's verdict on the
+ * round's own claim ({@link isVerdictBearingReject}), else the first in menu order. A cross-tenant round thus reports its
+ * `tenancy_canary` kernel reject, never the `missing_role_restriction_premise` of an inapplicable RBAC twin.
+ */
+function attributedRejectOf<
+  S extends { readonly oracle: string; readonly result: RoundExecutionResult },
+>(settled: readonly S[]): S {
+  return settled.find(s => isVerdictBearingReject(s.result)) ?? settled[0]!
 }
 
 /** A rejected candidate's raw settlement facts (verbatim; the rejection boundary scrubs, redacts and clips them). */

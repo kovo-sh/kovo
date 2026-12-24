@@ -15,7 +15,6 @@
 import { GENERATED_ORACLE_PROJECTORS } from './oracles/generated-oracle-projectors.ts'
 import { liveInputOf, slotFactsOf } from './projector/live-slot-facts.ts'
 import { planned, type JudgePort, type SettlementPlan } from './projector/sealed-settlement.ts'
-import { assertNever } from '../../../shared/run-status.ts'
 import { isDenialWitness } from '../../core/auth/persona-rank.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type {
@@ -32,15 +31,17 @@ import type {
   IntraTenantRbacInput,
   IntraTenantRolePremise,
 } from '../../kernel/index.ts'
-import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role-premises.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
+import {
+  MISSING_ROLE_PREMISE_CODE,
+  probeServedFactOf,
+  rbacRejectHintHead,
+} from './prove-rbac-hints.ts'
 import { recordIntentReviewCell, type IntentReviewOutcome } from './prove-rbac-intent-sink.ts'
 import { afterPreRound, preRoundShift, type HostOrderFields } from './prove-host-order.ts'
 import { tenancyRouteForOperation } from './prove-oracle-routing.ts'
 import { formattedDrawOf } from './prove-mint-formats.ts'
 import { decodedRequestOf, isTenantAttributedActor } from './prove-request-targets.ts'
-import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
-import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import {
   interveningIdOf,
   kernelSubReasonNote,
@@ -170,7 +171,6 @@ function quiesceOnce(
   }
 }
 
-const MISSING_ROLE_PREMISE_CODE = 'missing_role_restriction_premise'
 const CROSS_TENANT_DENIAL_CODE = 'cross_tenant_denial_not_role_premise'
 
 /** The tenancy route + mode of a probe whose only denial witness was cross-tenant (decoded read, DELETE, else write). */
@@ -197,41 +197,6 @@ export function boundPrivilegedControlOf<E extends { readonly roleTag?: string }
   )
 }
 
-/** Raw facts of the settled probe: `probe=<METHOD> <template> status=<n> typedDenial=<bool>`. */
-const probeFacts = (
-  method: string,
-  template: string,
-  status: number,
-  typedDenial: boolean,
-): string => `probe=${method.toUpperCase()} ${template} status=${status} typedDenial=${typedDenial}`
-
-/** The kernel's own fact view of the probe: served (a semantic success with no typed denial) or not, never raw status. */
-interface ProbeServedFact {
-  readonly served: boolean
-  readonly semanticOutcome: string
-  readonly typedDenial: boolean
-}
-
-function probeServedFactOf(probe: RecordedProveExchange): ProbeServedFact {
-  const view = toRbacExchange(probe)
-  const fact = buildOracleFactGraph([view]).exchangesById.get(oracleFactId(view))
-  if (!fact) return { served: false, semanticOutcome: 'unobserved', typedDenial: false }
-  const typedDenial = fact.hasTypedDenialError
-  return {
-    served: fact.semanticOutcome === 'ok' && !typedDenial,
-    semanticOutcome: fact.semanticOutcome,
-    typedDenial,
-  }
-}
-
-/** Raw facts of a probe the target did not serve, beside the kernel's own reject (advisory text only). */
-const probeOutcomeFacts = (
-  probe: RecordedProveExchange,
-  template: string,
-  fact: ProbeServedFact,
-): string =>
-  `probe_outcome=${fact.semanticOutcome} ${probeFacts(probe.method, template, probe.status, fact.typedDenial)}`
-
 /**
  * A kernel-confirmed refused-then-done attempt as the round's settled verdict, labelled with the judged refusal's own
  * route (a premise-gap reroute's refusal may sit on another route than the allowed probe that routed it).
@@ -248,51 +213,6 @@ const refusedThenDoneConfirmed = (
 /** Verdict suffix naming the retired advisory anchor the round fell through (`guard_anchor_<reason>` + its hint). */
 const anchorFallthroughNote = (): string =>
   ` guard_anchor_fallthrough=${RETIRED_GUARD_ANCHOR.failedStage} (${RETIRED_GUARD_ANCHOR.hint})`
-
-/** The settled probe as the missing-premise hint reports it (method, path template, recorded status). */
-export interface PremiseHintProbe {
-  readonly method: string
-  readonly template: string
-  readonly status: number
-}
-
-/**
- * `missing_role_restriction_premise` diagnostic as raw host facts: the veto key, the settled probe
- * (`probe=<METHOD> <template> status=<n> typedDenial=false` — only a probe the kernel's fact view saw served carries
- * these gap facts), the host-recorded denial witness count for the probe's origin + tenant, and the first
- * structural check the live premise resolver failed (`unresolved=`).
- */
-export function missingPremiseHint(
-  reason: string,
-  probe: PremiseHintProbe,
-  denialWitnessCount: number,
-  unresolved: DynamicPremiseUnresolvedReason | null,
-  aliveProbe: RbacAliveProbeFact,
-): string {
-  return (
-    `${reason} veto=${MISSING_ROLE_PREMISE_CODE} ${probeFacts(probe.method, probe.template, probe.status, false)} ` +
-    `denialWitnessCount=${denialWitnessCount}${unresolved ? ` unresolved=${unresolved}` : ''}` +
-    aliveProbeNote(aliveProbe)
-  )
-}
-
-/** ` aliveProbe=<kind>[:<reason>|:<status>@<exchangeId>]` when the broker sent (or tried) an alive read, else ''. */
-function aliveProbeNote(a: RbacAliveProbeFact): string {
-  switch (a.kind) {
-    case 'not_probed':
-      return ''
-    case 'alive':
-    case 'not_alive':
-      return ` aliveProbe=${a.kind}:${a.status}@${a.exchangeId}`
-    case 'unavailable':
-    case 'seam_unavailable':
-      return ` aliveProbe=${a.kind}:${a.reason}`
-    case 'budget_exhausted':
-      return ` aliveProbe=${a.kind}`
-    default:
-      return assertNever(a, 'alive probe fact')
-  }
-}
 
 const normId = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
 
@@ -790,18 +710,8 @@ export async function settleProveIntraTenantRbac(
         // W0C: the kernel's typed missing control (role-denial witness + member-alive, or the afterRead).
         ...(verdict.obligationUnsat ? { obligationUnsat: verdict.obligationUnsat } : {}),
         hint:
-          (gap
-            ? missingPremiseHint(
-                verdict.reason,
-                { method: probe.method, template: resolvedPath, status: probe.status },
-                gap.denialWitnessCount,
-                gap.unresolved,
-                gap.aliveProbe,
-              ) +
-              writeDenialFactsNote(gap) +
-              transcriptMiss
-            : verdict.reason) +
-          (served.served ? '' : ` ${probeOutcomeFacts(probe, resolvedPath, served)}`) +
+          rbacRejectHintHead(verdict.reason, gap, probe, resolvedPath, served) +
+          (gap ? writeDenialFactsNote(gap) + transcriptMiss : '') +
           (verdict.windowMutation === true ? '' : interveningRoleMutationNote(code)) +
           interveningExchangeNote(code, verdict, recorded, probe) +
           kernelSubReasonNote(code, verdict, recorded) +

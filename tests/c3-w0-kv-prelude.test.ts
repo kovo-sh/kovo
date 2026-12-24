@@ -204,6 +204,7 @@ describe('idle wakes carry the unprobed write routes as a delta', () => {
       routes: routes(rows),
       routeCoverageFile: FILE,
       writeRouteDeltas,
+      provesRun: { authz: 0, nonAuthz: 0 },
       repeatedRejectClasses: [],
     })
   const deltaOf = (s: ReturnType<typeof wake>) => {

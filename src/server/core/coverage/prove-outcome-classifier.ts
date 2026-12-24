@@ -383,6 +383,21 @@ export function proveGapKindOf(evidence: ProveOutcomeEvidence): ProveGapKind {
   return unarmed ? 'host_unarmed' : 'kernel_open'
 }
 
+/**
+ * Whether a reject is the kernel's verdict on the round's own claim (attribution only, never a settlement input): the
+ * kernel judged it (`kernel_open`), the oracle applied (not `not_applicable`) and its role premise was not the gap. Of a
+ * universal set's rejected candidates, the first verdict-bearing one is the one the rejection is attributed to (a
+ * cross-tenant round's `tenancy_canary` reject, not an inapplicable `intra_tenant_rbac` twin's premise gap).
+ */
+export function isVerdictBearingReject(evidence: ProveOutcomeEvidence): boolean {
+  return (
+    evidence.confirmed === false &&
+    proveGapKindOf(evidence) === 'kernel_open' &&
+    rolePremiseGapOf(evidence) === null &&
+    classifyProveOutcome(evidence) !== 'not_applicable'
+  )
+}
+
 /** One verdict's ledger settlement: outcome, recorded machine reason, and the receipt only when confirmed. */
 export interface ProveSettlement {
   readonly outcome: ObligationOutcome

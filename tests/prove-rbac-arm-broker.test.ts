@@ -10,10 +10,8 @@ import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-
 import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises-helpers.ts'
 import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { completeRbacCausalArms } from '../src/server/verify/coding-prove/tactics/role-dominance.tactic.ts'
-import {
-  boundPrivilegedControlOf,
-  missingPremiseHint,
-} from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { missingPremiseHint } from '../src/server/verify/coding-prove/prove-rbac-hints.ts'
+import { boundPrivilegedControlOf } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import { settleResourceScopedRbac } from '../src/server/verify/coding-prove/prove-resource-rbac-settlement.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {

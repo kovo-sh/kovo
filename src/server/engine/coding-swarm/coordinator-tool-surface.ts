@@ -92,7 +92,8 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     'result, live-2xx siblings first, file = route-coverage.json with every unprobed route), noWriteSiblingOps ' +
     '(live-2xx GETs with their unsentWriteSiblings, liveExemplar = a concrete path that answered 2xx, sentAs = ' +
     'concrete writes sent on a matching path), unprobedRouteFamilies, unprobedRouteCount, routeCoverageFile, ' +
-    'notFoundOnlyRoutes, thrashRoutes (with unsentWriteSiblings) and repeatedRejectClasses (reject codes 2+ proves ' +
+    'notFoundOnlyRoutes, thrashRoutes (with unsentWriteSiblings), untouchedDirs (source directories no module read ' +
+    'touched), provesRun ({authz, nonAuthz} kernel proves so far) and repeatedRejectClasses (reject codes 2+ proves ' +
     'ended on, {code, count}); while every slot is busy only noWriteSiblingOps, observedReadOnlyIdRoutes and ' +
     'repeatedRejectClasses (slots busy; null when all are empty). ' +
     'waitSec requests an earlier heartbeat.',

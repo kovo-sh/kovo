@@ -458,6 +458,7 @@ export class RootOrchestrator {
       routes: host.routeCoverage(),
       routeCoverageFile: this.routeCoverageFile,
       writeRouteDeltas: this.writeRouteDeltas,
+      provesRun: host.provesRun(),
       repeatedRejectClasses: host.repeatedRejectClasses(),
     })
   }

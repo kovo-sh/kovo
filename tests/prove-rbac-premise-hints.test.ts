@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { ambiguousProbeTagOf } from '../src/server/verify/coding-prove/prove-probe-tag.ts'
-import { missingPremiseHint } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { missingPremiseHint } from '../src/server/verify/coding-prove/prove-rbac-hints.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { selectSettlementProbe } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 

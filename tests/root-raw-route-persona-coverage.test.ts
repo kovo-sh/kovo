@@ -248,6 +248,8 @@ describe('Root dynamic observation: raw probe coverage, remaining wall time, fre
       routeCoverageFile: null,
       notFoundOnlyRoutes: OPEN.notFoundOnlyRoutes,
       thrashRoutes: OPEN.thrashRoutes.map(t => ({ ...t, unsentWriteSiblings: [] })),
+      untouchedDirs: [],
+      provesRun: { authz: 5, nonAuthz: 0 },
       repeatedRejectClasses: [],
     })
   })
