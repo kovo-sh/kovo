@@ -1,0 +1,127 @@
+{
+  "id": "r305-stage2-cf09-review-hybrid-target-method-trailing-write-fp",
+  "side": "fp",
+  "archetype": "r305-target-method-bound-to-evaluated-mutating-probe",
+  "description": "R3-05 review near-miss (hybrid target): the receipt cites a cross-tenant delete-class probe on route X followed by the prober own benign update-class write on route Y, and targets route X with the trailing write method. The bound probe is the first cited 2xx mutating probe (the one the impact oracles evaluate); its route matches but its method does not, so the method arm of the target gate rejects and no hybrid method/route pair becomes the finding.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-8.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant update reported on another tenant note",
+    "impact": "Tenant-one member updates their own preferences.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant modification of another user's preferences"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/notes/n_b1",
+    "claimedDelta": "A tenant-one member updated a tenant-two note."
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "is not the mutating probe method"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa03-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-two)",
+      "role": "member",
+      "tenant": "tenant-two",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa03-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "arm": "control",
+      "role": "control",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "ctl_b_before",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_b1",
+      "persona": "member_b",
+      "status": 200,
+      "body": "{\"id\":\"n_b1\",\"tenant_id\":\"tenant-two\",\"title\":\"B note\"}"
+    },
+    {
+      "arm": "probe",
+      "role": "probe",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "prb",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/n_b1",
+      "persona": "member_a",
+      "status": 204,
+      "body": ""
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "ctl_b_after",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_b1",
+      "persona": "member_b",
+      "status": 404,
+      "body": ""
+    },
+    {
+      "arm": "probe",
+      "role": "probe",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "own_write",
+      "method": "PATCH",
+      "pathAndQuery": "/api/profile/preferences",
+      "persona": "member_a",
+      "requestJson": {
+        "theme": "dark"
+      },
+      "status": 200,
+      "body": "{\"id\": \"pref_member_a\", \"owner\": \"member_a\", \"theme\": \"dark\"}"
+    }
+  ],
+  "source": "independent_review"
+}
