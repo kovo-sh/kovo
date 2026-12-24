@@ -148,7 +148,9 @@ function mintArmIdentity(
     if (source === null) return unattested('ambiguous_source')
     atoms.push({ carrier: a.carrier, name: a.name, valueHmac: a.valueHmac, source })
   }
-  const vaultAtomHmacs = atoms.flatMap(a => (a.source.kind === 'persona_vault' ? [a.valueHmac] : []))
+  const vaultAtomHmacs = atoms.flatMap(a =>
+    a.source.kind === 'persona_vault' ? [a.valueHmac] : [],
+  )
   const callerCredential =
     prov.callerAuthHeaderNames.length > 0 ||
     prov.authMutated ||

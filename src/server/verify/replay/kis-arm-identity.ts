@@ -10,7 +10,9 @@
 import { freezeHostArmIdentity, type HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 
 /** The exchange's arm identity re-sealed for a KIS fact or a hydrated kernel exchange (`{}`: none recorded). */
-export function kisArmIdentityOf(exchange: object): { readonly armIdentity?: Readonly<HostArmIdentity> } {
+export function kisArmIdentityOf(exchange: object): {
+  readonly armIdentity?: Readonly<HostArmIdentity>
+} {
   if (!('armIdentity' in exchange)) return {}
   const raw = exchange.armIdentity
   return raw === undefined || raw === null ? {} : { armIdentity: freezeHostArmIdentity(raw) }

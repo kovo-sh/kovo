@@ -188,7 +188,10 @@ test('the broker mints one host-attested arm identity per exchange; the fact log
     'ex-owner',
     { origin, method: 'GET', pathAndQuery: '/api/me', persona: 'owner_a' },
     { ...ownerRes, bodyTruncated: false },
-    { actorTenant: 'tenant-a', ...(ownerRes.armIdentity ? { armIdentity: ownerRes.armIdentity } : {}) },
+    {
+      actorTenant: 'tenant-a',
+      ...(ownerRes.armIdentity ? { armIdentity: ownerRes.armIdentity } : {}),
+    },
   )
   assert.deepEqual(fact.armIdentity, ownerId)
   assert.ok(Object.isFrozen(fact.armIdentity))
