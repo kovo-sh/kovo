@@ -10,6 +10,7 @@ import type { CsrfBind } from '../../../replay-spec.ts'
 import type { ReauthOutcome } from '../auth/session-liveness.ts'
 import type { BrokerWireCustody } from './broker-wire-custody.ts'
 import type { WireAuthCustody } from './wire-auth-atoms.ts'
+import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
   RuntimeForkDial,
@@ -249,6 +250,11 @@ export {
 export interface BrokerExchangeResult extends Partial<BrokerWireCustody> {
   /** C92 M1 pre-redaction credential atoms + Set-Cookie transitions under the run's broker HMAC (`wire-auth-atoms.ts`). */
   wireAuth?: WireAuthCustody
+  /**
+   * COUNCIL-ARM-IDENTITY W1 (E1): the arm identity the broker minted at egress from `wireAuth` (`broker-arm-identity.ts`);
+   * absent exactly when `wireAuth` is (no H1/H2 projection).
+   */
+  armIdentity?: Readonly<HostArmIdentity>
   origin: string
   finalOrigin: string
   redirectOrigins: string[]

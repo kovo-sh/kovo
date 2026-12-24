@@ -7,7 +7,6 @@
  */
 import { randomUUID } from 'node:crypto'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
-import { headerCI } from '../../core/http/header-read.ts'
 import {
   attestVaultCookieSameSite,
   personaSessionKeeperKey,
@@ -47,8 +46,7 @@ import {
   responseBodyCaptureProjection,
 } from './broker-response-custody.ts'
 import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
-import { projectWireAuthCustody, vaultCredentialValuesOf } from './wire-auth-atoms.ts'
-import { isRoundEphemeralJarSessionKey } from './broker-jar-csrf-preflight.ts'
+import { projectHopWireAuth } from './broker-arm-identity.ts'
 import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
 import { rawRequestCookieCustodyOf } from './broker-exact-wire-view.ts'
 import { projectBrokerSseCapture } from './broker-sse-projection.ts'
@@ -618,26 +616,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       rawResponseHeaders: response.headers,
       rawBody,
     })
-    const wireAuth = projectWireAuthCustody(this.wireAuthCustody, store, runKey, {
-      outboundHeaders,
-      attestedHeaderNames: s.wireCredentialProvenance.vaultHeaderNames,
-      url,
-      secrets: effectiveSecrets,
-      rawResponseHeaders: response.headers,
+    // COUNCIL-ARM-IDENTITY W1 (E1): the pre-redaction wire-auth atoms + the arm identity minted from them.
+    const { wireAuth, armIdentity } = projectHopWireAuth(this.wireAuthCustody, store, runKey, {
+      ...{ s, req, secrets: effectiveSecrets, rawResponseHeaders: response.headers },
       nowMs: this.now(),
-      vault: vaultCredentialValuesOf({
-        ...{ includePersona: s.includePersona, personaHandle },
-        personaHeaderValue: name => headerCI(s.personaHeaders, name),
-        ...{ vaultCookies: s.vaultCookies, provenance: s.wireCredentialProvenance },
-      }),
-      // DJ-7 S2: a host-minted round control / closure jar stamps guest cookies by provenance (never by name).
-      jar:
-        req.session !== undefined && isRoundEphemeralJarSessionKey(req.session)
-          ? { kind: 'round_ephemeral', session: req.session }
-          : { kind: 'other' },
-      callerAuthHeaderNames: s.wireCredentialProvenance.callerAuthHeaderNames,
-      authMutated: s.wireCredentialProvenance.authMutated,
-      hostCookieSlotSwapped: req.hostCookieSlotSwap !== undefined,
+      tenant: personaHandle ? (grant.personas?.get(personaHandle)?.tenantRef ?? null) : null,
     })
     // C100 M2 (E1): every projected exchange lands on the run's ONE HMAC-sealed wire-event axis (secret-free payload).
     const principalCredentialFingerprint = computeCredentialFingerprint(
@@ -716,6 +699,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       ...projectBrokerSseCapture(store, runKey, response.sseCapture, effectiveSecrets, sseOpen),
       ...wire,
       wireAuth,
+      armIdentity,
     }
     // DJ-RCP S2: a persona exchange the broker could not attest names its gap on the run log (truncation telemetry).
     const lineage = result.jarLineage

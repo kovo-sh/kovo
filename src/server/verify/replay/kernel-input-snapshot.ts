@@ -18,6 +18,8 @@ import type {
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../../store.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { JarLineage, WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
+import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
+import { kisArmIdentityOf } from './kis-arm-identity.ts'
 import { credKey } from '../../kernel/support/request-credentials.ts'
 import { sanitizeKernelInputSnapshotWith } from './kis-sanitize.ts'
 import { decodeCustodyPlane, encodeCustodyPlane, type KisRunGrantCustody } from './kernel-input-custody-codec.ts'
@@ -99,6 +101,8 @@ export interface KisFact extends KisWindowStamps {
   readonly credentialFingerprint?: string | null
   /** Broker wire-auth custody plane (run-scoped HMACs + names only): the RBAC principal key replay must keep. */
   readonly wireAuthCustody?: WireAuthCustodyPlane | null
+  /** COUNCIL-ARM-IDENTITY W1 (E2): the broker's sealed egress arm identity (`kis-arm-identity.ts`); absent = legacy. */
+  readonly armIdentity?: Readonly<HostArmIdentity>
   readonly isShareOrGrantMutation?: boolean
   readonly shareGrant?: { readonly target: string | null }
   /** BH83: prove-host event-order stamps; replay keeps the kernel's window / chronology vetoes. */
@@ -277,6 +281,7 @@ function oracleExchangeToFact(ex: OracleExchange): KisFact {
     ...('credentialFingerprint' in ex && ex.credentialFingerprint !== undefined
       ? { credentialFingerprint: ex.credentialFingerprint } : {}),
     ...('wireAuthCustody' in ex && ex.wireAuthCustody !== undefined ? { wireAuthCustody: ex.wireAuthCustody } : {}),
+    ...kisArmIdentityOf(ex),
     ...('isShareOrGrantMutation' in ex && ex.isShareOrGrantMutation !== undefined ? { isShareOrGrantMutation: ex.isShareOrGrantMutation } : {}),
     ...(typeof ex.sentOrder === 'number' ? { sentOrder: ex.sentOrder } : {}),
     ...(typeof ex.doneOrder === 'number' ? { doneOrder: ex.doneOrder } : {}), ...windowStamps(ex),

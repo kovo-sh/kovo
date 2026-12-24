@@ -37,6 +37,7 @@ import {
 import type { NamedSecret } from '../../redact.ts'
 import { joinedHeaderValue } from './broker-response-custody.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
+import type { HmacDomainId } from '../../core/ports/arm-identity-port.ts'
 
 import type {
   HostPersonaBinding,
@@ -147,6 +148,8 @@ export const WIRE_AUTH_ATOMS_PROJECTED_EVENT = 'broker.wire_auth_atoms.projected
 export const DERIVED_JWT_HANDLE_ADMITTED_EVENT = 'broker.admission.derived_jwt_handle_admitted'
 
 const HMAC_DOMAIN = 'kovo-wire-auth-atom:v1\0'
+/** Separation tag of the {@link HmacDomainId} commitment (distinct from every value HMAC's tag). */
+const ARM_DOMAIN = 'kovo-arm-identity-hmac-domain:v1\0'
 
 /**
  * Run-scoped broker custody: per-run HMAC keys, the host JWS derivation ledger, and the DJ-7 S2 guest / principal
@@ -160,17 +163,65 @@ export class BrokerWireAuthCustody {
   /** run -> value HMACs that rode or were minted on any principal-bearing (non-guest-only) request. */
   readonly #principal = new Map<string, Set<WireBindingHmac>>()
 
-  /** HMAC of one wire value under the run's key (minted on first use; never exported). */
-  bind(runKey: string, value: string): WireBindingHmac {
+  /**
+   * COUNCIL-ARM-IDENTITY W1: run -> observation clock + value HMAC -> the clock tick it first rode or was minted on
+   * this run's wire (`observedBefore`).
+   */
+  readonly #seen = new Map<string, { tick: number; readonly first: Map<WireBindingHmac, number> }>()
+
+  #keyOf(runKey: string): Buffer {
     let key = this.#keys.get(runKey)
     if (!key) {
       key = randomBytes(32)
       this.#keys.set(runKey, key)
     }
-    return createHmac('sha256', key)
+    return key
+  }
+
+  /** HMAC of one wire value under the run's key (minted on first use; never exported). */
+  bind(runKey: string, value: string): WireBindingHmac {
+    return createHmac('sha256', this.#keyOf(runKey))
       .update(HMAC_DOMAIN)
       .update(value, 'utf8')
       .digest('hex') as WireBindingHmac
+  }
+
+  /**
+   * COUNCIL-ARM-IDENTITY W1: the run key's {@link HmacDomainId}, a one-way commitment to the key (never the key): two
+   * atoms' HMACs compare only when their domains are equal, so atoms of two broker instances never read as distinct.
+   */
+  domain(runKey: string): HmacDomainId {
+    return createHash('sha256')
+      .update(ARM_DOMAIN)
+      .update(this.#keyOf(runKey))
+      .digest('hex') as HmacDomainId
+  }
+
+  #seenOf(runKey: string): { tick: number; readonly first: Map<WireBindingHmac, number> } {
+    let seen = this.#seen.get(runKey)
+    if (!seen) {
+      seen = { tick: 0, first: new Map() }
+      this.#seen.set(runKey, seen)
+    }
+    return seen
+  }
+
+  /** Open one exchange's observation tick (before it projects): `observedBefore` reads atoms noted at earlier ticks. */
+  openObservation(runKey: string): number {
+    const seen = this.#seenOf(runKey)
+    seen.tick += 1
+    return seen.tick
+  }
+
+  /** Whether `hmac` rode or was minted on this run's wire before the exchange that opened `tick`. */
+  observedBefore(runKey: string, hmac: WireBindingHmac, tick: number): boolean {
+    const at = this.#seen.get(runKey)?.first.get(hmac)
+    return at !== undefined && at < tick
+  }
+
+  #noteSeen(runKey: string, hmacs: readonly WireBindingHmac[]): void {
+    const seen = this.#seenOf(runKey)
+    for (const h of hmacs) if (!seen.first.has(h)) seen.first.set(h, seen.tick)
   }
 
   /**
@@ -204,6 +255,7 @@ export class BrokerWireAuthCustody {
   /** Record value HMACs a guest-only request of the round-ephemeral jar `session` was minted. */
   noteGuestMinted(runKey: string, session: string, hmacs: readonly WireBindingHmac[]): void {
     if (hmacs.length === 0) return
+    this.#noteSeen(runKey, hmacs)
     let jars = this.#guest.get(runKey)
     if (!jars) {
       jars = new Map()
@@ -217,6 +269,7 @@ export class BrokerWireAuthCustody {
   /** Record value HMACs that rode or were minted on a principal-bearing request (never a guest value again). */
   notePrincipal(runKey: string, hmacs: readonly WireBindingHmac[]): void {
     if (hmacs.length === 0) return
+    this.#noteSeen(runKey, hmacs)
     const set = this.#principal.get(runKey) ?? new Set<WireBindingHmac>()
     for (const h of hmacs) set.add(h)
     this.#principal.set(runKey, set)
@@ -227,6 +280,7 @@ export class BrokerWireAuthCustody {
     this.#derived.delete(runKey)
     this.#guest.delete(runKey)
     this.#principal.delete(runKey)
+    this.#seen.delete(runKey)
   }
 }
 

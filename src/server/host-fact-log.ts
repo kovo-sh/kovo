@@ -8,6 +8,7 @@
  * `EgressSanitizer` without ever mutating the host fact plane.
  */
 import * as Ports from './core/ports/kernel-host-ports.ts'
+import type { HostArmIdentity } from './core/ports/arm-identity-port.ts'
 import type { WireCredentialProvenance } from './core/ports/kernel-host-ports.ts'
 import { mintExchangeId, parseExchangeId } from './core/ids/custody-ids.ts'
 import type { ExchangeId } from '../shared/brands.ts'
@@ -103,6 +104,18 @@ const freezeStringList = (values: readonly string[] | undefined): readonly strin
   values ? Object.freeze([...values]) : undefined
 const freezeArr = <T>(values: readonly T[] | undefined): T[] =>
   Object.freeze([...(values ?? [])]) as T[]
+/**
+ * COUNCIL-ARM-IDENTITY W1: deep-frozen copy of a sealed plain-data record (the fact never aliases the caller's objects).
+ * The shape decode stays with its producers (`freezeHostArmIdentity` at broker egress and KIS hydrate), off the kernel.
+ */
+const freezeDeep = <T>(v: T): T =>
+  v === null || typeof v !== 'object'
+    ? v
+    : (Object.freeze(
+        Array.isArray(v)
+          ? v.map(freezeDeep)
+          : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, freezeDeep(x)])),
+      ) as T)
 const cloneList = (values: readonly string[] | undefined): string[] | undefined =>
   values ? [...values] : undefined
 const cloneValues = <T extends object>(items: Iterable<T>): T[] => [...items].map(v => ({ ...v }))
@@ -257,6 +270,8 @@ interface HostExchangeCommonFields {
   wireAuthCustody?: Readonly<Ports.HostWireAuthCustody>
   /** ABN R6: the broker CSRF binder's pre-redaction wire binding (names only); absent when it bound nothing. */
   csrfWireBinding?: Readonly<Ports.WireCsrfBinding>
+  /** COUNCIL-ARM-IDENTITY W1 (E1): the broker's egress arm identity (codec-sealed at mint); absent = unprojected. */
+  armIdentity?: Readonly<HostArmIdentity>
   /** DJ-RCP S0: the hop's session-jar lineage, sealed by `Ports.freezeJarLineage` on record; absent = none stamped. */
   jarLineage?: Readonly<Ports.JarLineage>
   /** DJ-RCP S0 (CE-21): the broker cut a raw response `Set-Cookie` line; only `true` is recorded. */
@@ -442,7 +457,7 @@ const COMMON_EXCHANGE_KEYS = [
 ] as const
 
 /** ABN R6: broker wire custody projected onto every entry (the fact copies are frozen in `recordExchange`). */
-const HOST_WIRE_BINDING_KEYS = ['wireAuthCustody', 'csrfWireBinding'] as const
+const HOST_WIRE_BINDING_KEYS = ['wireAuthCustody', 'csrfWireBinding', 'armIdentity'] as const
 type HostWireBindingKey = (typeof HOST_WIRE_BINDING_KEYS)[number]
 
 const FACT_SCALAR_KEYS = [
@@ -1435,6 +1450,7 @@ export class HostFactLog {
       artifact: input.artifact ? Object.freeze({ ...input.artifact }) : input.artifact,
       wireAuthCustody: Ports.freezeHostWireAuthCustody(input.wireAuthCustody),
       csrfWireBinding: Ports.freezeWireCsrfBinding(input.csrfWireBinding),
+      armIdentity: freezeDeep(input.armIdentity),
       jarLineage:
         input.jarLineage === undefined ? undefined : Ports.freezeJarLineage(input.jarLineage),
       responseSetCookieHeaderTruncated:
@@ -1909,6 +1925,7 @@ export class HostFactLog {
       startedAt?: number
       wireAuthCustody?: Ports.HostWireAuthCustody
       csrfWireBinding?: Ports.WireCsrfBinding
+      armIdentity?: HostArmIdentity
     },
   ): Readonly<HostExchangeFact> {
     return this.recordExchange(
