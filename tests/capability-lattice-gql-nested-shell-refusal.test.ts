@@ -43,7 +43,13 @@ const NESTED_SHELL_BATCH = JSON.stringify([
 ])
 
 let seq = 0
-function ex(actor: string, method: string, path: string, body: string, req: string): RawFactExchangeInput {
+function ex(
+  actor: string,
+  method: string,
+  path: string,
+  body: string,
+  req: string,
+): RawFactExchangeInput {
   seq += 1
   return {
     exchangeId: `ex-${seq}`,
@@ -60,7 +66,8 @@ function ex(actor: string, method: string, path: string, body: string, req: stri
     responseHeaders: { 'content-type': 'application/json' },
   }
 }
-const gql = (actor: string, body: string): RawFactExchangeInput => ex(actor, 'POST', '/graphql', body, GQL_REQ)
+const gql = (actor: string, body: string): RawFactExchangeInput =>
+  ex(actor, 'POST', '/graphql', body, GQL_REQ)
 
 const ACTOR = 'r_7f3a',
   TARGET = 'r_9b2c',
@@ -113,7 +120,10 @@ test('a GraphQL typed refusal beside a nested null shell classifies unstable; th
 })
 
 test('clean twin: the owner demotion confirms with no peer readback', () => {
-  assert.deepEqual(verdict(null), { ok: true, reasonCode: 'inferior_actor_revoked_superior_capability' })
+  assert.deepEqual(verdict(null), {
+    ok: true,
+    reasonCode: 'inferior_actor_revoked_superior_capability',
+  })
 })
 
 test('veto: a peer nested-shell refusal after the mutation is never target-specific', () => {

@@ -19,11 +19,16 @@ import { dropExchanges, isRec } from '../scripts/lib/clean-twin-subject.mts'
 
 const corpus = loadAllCorpusSeeds()
 const VARIANTS = R305_AF_VARIANTS.refuseNestedShellForPeer
-const GOLDEN = 'tests/parity/corpus/r305-rbac-bh83-readback-straddle-fp.json#lattice-clean-twin-golden-owner-demotion'
+const GOLDEN =
+  'tests/parity/corpus/r305-rbac-bh83-readback-straddle-fp.json#lattice-clean-twin-golden-owner-demotion'
 
 test('@kernel the owner-demotion lane seeds include the golden K3 demotion and every seed confirms', () => {
-  assert.ok(corpus.ownerDemotion.some(f => f.fixture === GOLDEN), 'golden owner-demotion seed')
-  for (const f of corpus.ownerDemotion) assert.equal(evaluateFuzzSubject(f.subject).confirmed, true, f.fixture)
+  assert.ok(
+    corpus.ownerDemotion.some(f => f.fixture === GOLDEN),
+    'golden owner-demotion seed',
+  )
+  for (const f of corpus.ownerDemotion)
+    assert.equal(evaluateFuzzSubject(f.subject).confirmed, true, f.fixture)
 })
 
 test('@kernel every nested-shell peer refusal variant rejects as not target-specific; its clean twin confirms', () => {
@@ -35,7 +40,10 @@ test('@kernel every nested-shell peer refusal variant rejects as not target-spec
     assert.equal(verdict.confirmed, false, v)
     assert.equal(verdict.rejectedBy, 'revocation_not_target_specific', v)
     assert.ok(r.mutated.kind === 'oracle_input' && isRec(r.mutated.input))
-    const twin = { ...r.mutated, input: dropExchanges(r.mutated.input, new Set([`${R305_AF_PEER}-nested-shell`])) }
+    const twin = {
+      ...r.mutated,
+      input: dropExchanges(r.mutated.input, new Set([`${R305_AF_PEER}-nested-shell`])),
+    }
     assert.equal(evaluateFuzzSubject(twin).confirmed, true, `${v}: the GraphQL clean twin confirms`)
   }
 })
@@ -43,14 +51,20 @@ test('@kernel every nested-shell peer refusal variant rejects as not target-spec
 test('@kernel a seed with no owner-demotion readback pair is skipped', () => {
   const other = corpus.fieldMask[0] ?? corpus.cswsh[0]
   assert.ok(other, 'a non-demotion seed')
-  for (const v of VARIANTS) assert.equal(R305_AF_FACTORIES.refuseNestedShellForPeer(v)(other.subject).applied, false)
+  for (const v of VARIANTS)
+    assert.equal(R305_AF_FACTORIES.refuseNestedShellForPeer(v)(other.subject).applied, false)
 })
 
 test('@kernel the scoped owner-demotion lane replays every variant with 0 FP and is vacuous without seeds', () => {
   const report = fuzzScopedSeeds(corpus)
   assert.deepEqual(report.counterexamples, [])
   const seeds = new Set(corpus.ownerDemotion.map(f => f.fixture))
-  const applied = report.applied.filter(a => a.mutator === 'refuseNestedShellForPeer' && seeds.has(a.fixture))
+  const applied = report.applied.filter(
+    a => a.mutator === 'refuseNestedShellForPeer' && seeds.has(a.fixture),
+  )
   assert.ok(applied.length >= VARIANTS.length, `every variant applies (${applied.length})`)
-  assert.throws(() => fuzzScopedSeeds({ ...corpus, ownerDemotion: [] }), /VACUOUS owner-demotion fuzz/)
+  assert.throws(
+    () => fuzzScopedSeeds({ ...corpus, ownerDemotion: [] }),
+    /VACUOUS owner-demotion fuzz/,
+  )
 })
