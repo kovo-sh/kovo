@@ -17,12 +17,6 @@ import type { LabBridgeIpv4 } from './sandbox-rule-dns.ts'
 
 export type LabDatabaseKind = 'postgres' | 'mysql' | 'mariadb' | 'redis' | 'mongo' | 'sqlite'
 
-/** A database service of a booted run's own launch plan: Kovo launched it as that engine, whatever its env says. */
-export interface PlannedLabDb {
-  readonly service: string
-  readonly kind: LabDatabaseKind
-}
-
 const DB_DEFAULT_PORTS: Record<Exclude<LabDatabaseKind, 'sqlite'>, number> = {
   postgres: 5432,
   mysql: 3306,

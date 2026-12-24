@@ -169,9 +169,8 @@ function dialsByQuery(value: string): boolean {
   return DIAL_PARAMS.some(name => keys.has(name))
 }
 
-/** Every hostname-grammar run of an `unread` value in URL or `key=value` form, as the engine's DNS compares it. */
+/** Every hostname-grammar run of an `unread` value of any form (`u:p@tcp(db:3306)/app`), as the engine's DNS compares it. */
 function hostRunsOf(value: string): ReadonlySet<string> {
-  if (!value.includes('://') && !value.includes('=')) return new Set()
   const runs = [...value].map(ch => (isHostnameChar(ch) ? ch : ' ')).join('')
   return new Set(runs.split(' ').flatMap(host => (host === '' ? [] : [engineDnsName(host)])))
 }

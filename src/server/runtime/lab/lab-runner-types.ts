@@ -2,6 +2,7 @@ import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import type { LabContainerStore } from '../sandbox/container-supervisor.ts'
 import type { DockerRunner, LabConfig, LabServiceSpec } from '../../lab-proxy.ts'
 import type { Store } from '../../store.ts'
+import type { LabDatabaseKind } from './lab-proxy-container-args.ts'
 import type { PersonaAuthKind, PersonaPrivilege } from '../../../domain.ts'
 import type { FsSentinelSnapshot } from './fs-sentinel-snapshot.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
@@ -118,6 +119,8 @@ export interface LaunchedLabService {
   imageName: string
   builtImage: boolean
   volumes: string[]
+  /** The database engine it was launched as (`null`: none), from its resolved image and boot env. */
+  dbKind: LabDatabaseKind | null
 }
 
 /**

@@ -187,6 +187,9 @@ describe('dsnAliasAnchors', () => {
       'Server=mail-relay;Port=3306',
       '-Dspring.datasource.url=jdbc:postgresql://mail-relay/app',
       'http://localhost:1,http://mail-relay:2',
+      // No form is exempt: a client may read any of these as an address.
+      'app:pw@tcp(mail-relay:3306)/app',
+      '/srv/mail-relay',
     ])
       assert.deepEqual(
         await anchorsOf([app(`X=${value}`), relay()]),
@@ -195,7 +198,6 @@ describe('dsnAliasAnchors', () => {
       )
     for (const value of [
       '/usr/local/bin:/usr/bin',
-      '/srv/mail-relay',
       '--max-old-space-size=4096',
       'https://a.example https://b.example',
     ])

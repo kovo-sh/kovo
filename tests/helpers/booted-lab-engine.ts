@@ -15,6 +15,8 @@ interface Launched {
   readonly env: readonly string[]
   /** `null` while it runs. */
   exitCode: number | null
+  /** What `inspect .Mounts` lists: nothing until a test adds one (an image `VOLUME` no launch argv shows). */
+  readonly mounts: { readonly Destination: string; readonly RW: boolean }[]
 }
 
 export interface BootedLabEngine {
@@ -40,7 +42,7 @@ const documentOf = (c: Launched): Record<string, unknown> => ({
     StartedAt: '2026-01-01T00:00:00Z',
   },
   Config: { Env: c.env, WorkingDir: '/', Labels: c.labels },
-  Mounts: [],
+  Mounts: c.mounts,
   NetworkSettings: { Networks: {} },
 })
 
@@ -63,7 +65,7 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
         l.slice(l.indexOf('=') + 1),
       ]),
     )
-    containers.set(name, { id, name, labels, env: flagValues(argv, '-e'), exitCode: null })
+    containers.set(name, { id, name, labels, env: flagValues(argv, '-e'), exitCode: null, mounts: [] })
     if (labels['dev.kovo.role'] === 'proxy') {
       const mount = argv.find(arg => arg.startsWith(PROXY_SOURCE)) ?? ''
       const dir = mount.slice(PROXY_SOURCE.length, mount.indexOf(',target='))
