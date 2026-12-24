@@ -148,7 +148,6 @@ function refusalMayPass(reason: ProveForkRefusal): boolean {
     case 'run_disposed':
     case 'disposed':
     case 'run_has_no_lab':
-    case 'attach_target_unresolvable':
     case 'engine_unforkable':
     case 'no_lab_db':
     case 'db_connections_ambiguous':

@@ -92,10 +92,7 @@ function describeForkability(value: TargetForkability): string {
       const { topology } = value
       switch (topology.kind) {
         case 'no_lab_bound':
-        case 'host_native_loopback':
           return `${value.standingReason}:${topology.kind}`
-        case 'several_compose_projects':
-          return `${value.standingReason}:${topology.projects.map(p => p.project).join('+')}`
         case 'primary':
           return `${value.standingReason}:${topology.primary.containerId.slice(0, 4)}`
         case 'primary_with_peers':
@@ -169,10 +166,5 @@ test('a one-off compose container is never standing topology', () => {
     primary: { containerId: 'd'.repeat(64), composeOneOff: false },
   }
   assert.ok(unlabelled && noService && strayPrimary && booted)
-
-  type Unresolvable = StandingTopologyByReason['attach_target_unresolvable']
-  const project = { project: 'app-a', container: standing }
-  // @ts-expect-error one compose project resolves
-  const oneProject: Unresolvable = { kind: 'several_compose_projects', projects: [project] }
-  assert.ok(unchecked && noPeers && primaryOnly && oneProject)
+  assert.ok(unchecked && noPeers && primaryOnly)
 })

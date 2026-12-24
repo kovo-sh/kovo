@@ -281,22 +281,60 @@ export function assemble(input: AssembleInput): TargetLogReadResult {
 
 // ------------------------------------------------------------------------------------------------ attach resolver
 
+/** The addresses a client may dial for `origin`'s host: `localhost` is either loopback address. */
+function dialedAddresses(origin: string): readonly string[] {
+  const host = stripBracketsAndZone(new URL(origin).hostname)
+  return host === 'localhost' ? ['127.0.0.1', '::1'] : [host]
+}
+
 /**
- * Whether a port published on `hostIp` answers at `origin`'s host: unset is every address, an unspecified address every
- * one of its own family, and any other only itself. `localhost` may dial either loopback address.
+ * Whether a port published on `hostIp` answers at `dialed`: unset is every address, an unspecified address every one of
+ * its own family, and any other only itself.
  */
-export function bindReachesOrigin(hostIp: string, origin: string): boolean {
+function bindAnswersAt(hostIp: string, dialed: string): boolean {
   if (hostIp === '') return true
   const bound = stripBracketsAndZone(hostIp)
-  if (!ipaddr.isValid(bound)) return false
-  const bind = ipaddr.process(bound)
-  const host = stripBracketsAndZone(new URL(origin).hostname)
-  return (host === 'localhost' ? ['127.0.0.1', '::1'] : [host]).some(dialed => {
-    if (!ipaddr.isValid(dialed)) return false
-    const address = ipaddr.process(dialed)
-    if (address.kind() !== bind.kind()) return false
-    return bind.range() === 'unspecified' || address.toString() === bind.toString()
-  })
+  if (!ipaddr.isValid(bound) || !ipaddr.isValid(dialed)) return false
+  const [bind, address] = [ipaddr.process(bound), ipaddr.process(dialed)]
+  if (address.kind() !== bind.kind()) return false
+  return bind.range() === 'unspecified' || address.toString() === bind.toString()
+}
+
+/** Whether a port published on `hostIp` may answer `origin`: at one address it dials, though not at every one. */
+export const bindReachesOrigin = (hostIp: string, origin: string): boolean =>
+  dialedAddresses(origin).some(dialed => bindAnswersAt(hostIp, dialed))
+
+/**
+ * Whether bindings on `hostIps` answer at EVERY address `origin` dials. A container bound to `127.0.0.1` alone does not
+ * own `localhost`: another process can listen on `[::1]` at the same port.
+ */
+export const bindingsCoverOrigin = (hostIps: readonly string[], origin: string): boolean =>
+  dialedAddresses(origin).every(dialed => hostIps.some(ip => bindAnswersAt(ip, dialed)))
+
+/**
+ * How a container's `NetworkSettings.Ports` answers `origin`: `owns` it by one tcp container port bound at every address
+ * the origin dials, only `reaches` it at some address, or `none`.
+ */
+export type OriginPublication =
+  | { readonly kind: 'owns'; readonly containerPort: number }
+  | { readonly kind: 'reaches' }
+  | { readonly kind: 'none' }
+
+export function originPublicationOf(portMap: unknown, origin: string): OriginPublication {
+  const hostPort = attachOriginPort(origin)
+  let reaches = false
+  for (const [key, bindings] of Object.entries((portMap ?? {}) as Record<string, unknown>)) {
+    const [port, proto] = key.split('/')
+    if (proto !== 'tcp' || !Array.isArray(bindings)) continue
+    const hostIps = (bindings as { HostIp?: unknown; HostPort?: unknown }[])
+      .filter(b => b.HostPort === hostPort)
+      .map(b => (typeof b.HostIp === 'string' ? b.HostIp : ''))
+    const containerPort = Number(port)
+    if (containerPort > 0 && bindingsCoverOrigin(hostIps, origin))
+      return { kind: 'owns', containerPort }
+    reaches ||= hostIps.some(ip => bindReachesOrigin(ip, origin))
+  }
+  return { kind: reaches ? 'reaches' : 'none' }
 }
 
 export type AttachResolution =
@@ -314,20 +352,27 @@ export function attachOriginPort(origin: string): string {
   return url.port || (url.protocol === 'https:' ? '443' : '80')
 }
 
-/** Every running container publishing `origin`'s port on an address `origin` dials; an engine fault rejects. */
+/** A running container that publishes `origin`'s port on an address `origin` dials. */
+interface OriginPublisher {
+  readonly id: string
+  readonly labels: Record<string, unknown>
+  /** Whether it answers at every address `origin` dials. */
+  readonly owns: boolean
+}
+
+/** Every {@link OriginPublisher} of `origin`; an engine fault rejects. */
 async function originPublishers(
   exec: DbPlantExecutor,
   origin: string,
   signal: AbortSignal,
-): Promise<readonly { readonly id: string; readonly labels: Record<string, unknown> }[]> {
-  const port = attachOriginPort(origin)
+): Promise<readonly OriginPublisher[]> {
   const ids = (await run(exec, ['ps', '-q', '--no-trunc'], signal))
     .split('\n')
     .map(id => id.trim())
     .filter(id => id.length > 0)
   if (ids.length === 0) return []
   const format = '[{{json .Id}},{{json .NetworkSettings.Ports}},{{json .Config.Labels}}]'
-  const holders: { readonly id: string; readonly labels: Record<string, unknown> }[] = []
+  const holders: OriginPublisher[] = []
   for (const line of (
     await run(exec, ['inspect', '--type', 'container', '--format', format, ...ids], signal)
   ).split('\n')) {
@@ -335,13 +380,9 @@ async function originPublishers(
     const [id, ports, labels] = JSON.parse(line) as [unknown, unknown, unknown]
     if (typeof id !== 'string')
       throw new Error('container engine: an inspected container has no Id')
-    const bindings = Object.values((ports ?? {}) as Record<string, unknown>).flatMap(b =>
-      Array.isArray(b) ? (b as { HostIp?: unknown; HostPort?: unknown }[]) : [],
-    )
-    if (
-      bindings.some(b => b.HostPort === port && bindReachesOrigin(String(b.HostIp ?? ''), origin))
-    )
-      holders.push({ id, labels: (labels ?? {}) as Record<string, unknown> })
+    const { kind } = originPublicationOf(ports, origin)
+    if (kind !== 'none')
+      holders.push({ id, labels: (labels ?? {}) as Record<string, unknown>, owns: kind === 'owns' })
   }
   return holders
 }
@@ -356,7 +397,8 @@ export function composeProjectsOf(labels: Readonly<Record<string, unknown>>): st
  * The ONE running container publishing a loopback `origin`'s port, and its compose project (`com.docker.compose.project`
  * or podman's `io.podman.compose.project`). Podman-safe: lists every running container and matches the published
  * port bindings host-side (`inspect`), never through an engine `ps --filter publish=` that a compat API may ignore.
- * No holder, several holders, or a holder in several projects is `unresolved` (fail closed, never guessed).
+ * No holder, several holders, one that answers at only some of the addresses `origin` dials (`localhost` is both loopback
+ * families), or a holder in several projects is `unresolved` (fail closed, never guessed).
  */
 export async function resolveAttachContainersByOrigin(
   exec: DbPlantExecutor,
@@ -373,6 +415,11 @@ export async function resolveAttachContainersByOrigin(
     const count = holder === undefined ? 0 : others.length + 1
     return { kind: 'unresolved', detail: `${count} running containers publish port ${port}` }
   }
+  if (!holder.owns)
+    return {
+      kind: 'unresolved',
+      detail: `port ${port} is published on only some addresses the origin dials`,
+    }
   const [project, ...rest] = composeProjectsOf(holder.labels)
   if (rest.length > 0)
     return { kind: 'unresolved', detail: 'the port holder names several compose projects' }
