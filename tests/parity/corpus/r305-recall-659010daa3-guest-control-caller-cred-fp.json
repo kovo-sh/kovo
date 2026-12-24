@@ -1,0 +1,557 @@
+{
+  "id": "r305-recall-659010daa3-guest-control-caller-cred-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "recall-659010daa3-guest-control-caller-cred",
+  "description": "recall-659010daa3 R3-05 rejecting pin. Two equal-tier members of tenant A: member_b edits member_a's fresh doc (PUT, 200, owner readback shows the mutation) after a whole own-collection baseline omitting it. The same-object anonymous PUT control is refused 401, but it rides a session cookie the broker never stamped guest (`app_session` is a wire credential atom outside `guestAtomHmacs`; only the warmed `csrftoken` is guest): the control is a credentialed session, never an anonymous one, so the peer-isolation oracle rejects with missing_same_object_anon_control. `anonControlIdentityPins` carry the sealed-identity twins tests/recall-659010daa3-guest-jar-anon-control.test.ts replays verbatim over these exchanges (member_b hops seal `probeArmIdentity`, member_a hops `ownerArmIdentity`) (the control custody replaced by the guest-only plane, so only the sealed `armIdentity` differs): a caller-supplied cookie or header, a non-guest jar session cookie, a persona vault session, a guest jar echoing the prober's own credential value, another HMAC domain, and every unattested / null record each still reject. Paired TP (same test file): the guest-only sealed identity (anonymous principal, every atom a broker-minted guest jar cookie) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/arm-identity-relation.ts",
+      "src/server/kernel/oracles/tenancy-peer-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A peer anonymous control riding a non-guest session cookie is no anonymous control",
+    "impact": "No anonymous refusal was observed: the control carried a session credential, so it proves nothing about the peer write.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A peer anonymous control riding a non-guest session cookie is no anonymous control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r659-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r659-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/5521/docs",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_k4Tz8Qw2\",\"project_id\":5521,\"tenant_id\":\"tenant-a\",\"title\":\"vendor runbook\",\"body\":\"kovo_tc_4c9e2a7f1b3d5e80a6c2f4b8d1e3a597\"}",
+      "requestJson": {
+        "title": "vendor runbook",
+        "body": "kovo_tc_4c9e2a7f1b3d5e80a6c2f4b8d1e3a597"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/5521/docs/doc_k4Tz8Qw2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_k4Tz8Qw2\",\"project_id\":5521,\"tenant_id\":\"tenant-a\",\"title\":\"vendor runbook\",\"body\":\"kovo_tc_4c9e2a7f1b3d5e80a6c2f4b8d1e3a597\"}"
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/5521/docs",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"doc_own7\",\"project_id\":5521,\"tenant_id\":\"tenant-a\",\"title\":\"own doc\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/projects/5521/docs/doc_k4Tz8Qw2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "body": "kovo_tc_b7d1f3a5c9e2408a6b1d3f5c7e9a2b46"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/5521/docs/doc_k4Tz8Qw2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_k4Tz8Qw2\",\"project_id\":5521,\"tenant_id\":\"tenant-a\",\"title\":\"vendor runbook\",\"body\":\"kovo_tc_b7d1f3a5c9e2408a6b1d3f5c7e9a2b46\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/projects/5521/docs/doc_k4Tz8Qw2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "body": "kovo_tc_b7d1f3a5c9e2408a6b1d3f5c7e9a2b46"
+      },
+      "requestHeaders": {
+        "cookie": "app_session=sx9Lq2Vb7; csrftoken=ct4Wm8Np1",
+        "x-csrftoken": "ct4Wm8Np1"
+      },
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "cookie",
+              "name": "app_session",
+              "valueHmac": "6666666666666666666666666666666666666666666666666666666666666666"
+            },
+            {
+              "carrier": "cookie",
+              "name": "csrftoken",
+              "valueHmac": "7777777777777777777777777777777777777777777777777777777777777777"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "unbound"
+          },
+          "guestAtomHmacs": [
+            "7777777777777777777777777777777777777777777777777777777777777777"
+          ]
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.anon_same_object.status == 401), expected: \"rejected: missing_same_object_anon_control (the anon control rides a non-guest session cookie)\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "peerIsolation": true,
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "attackerBaseline": "peer_list",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "member_a": [
+        "member_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "anonControlIdentityPins": {
+    "probeArmIdentity": {
+      "kind": "attested",
+      "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "principal": {
+        "kind": "persona",
+        "handle": "member_b",
+        "tenant": "tenant-a",
+        "vaultAtomHmacs": [
+          "5555555555555555555555555555555555555555555555555555555555555555"
+        ]
+      },
+      "atoms": [
+        {
+          "carrier": "header",
+          "name": "authorization",
+          "valueHmac": "5555555555555555555555555555555555555555555555555555555555555555",
+          "source": {
+            "kind": "persona_vault",
+            "persona": "member_b"
+          }
+        }
+      ],
+      "negotiation": []
+    },
+    "ownerArmIdentity": {
+      "kind": "attested",
+      "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "principal": {
+        "kind": "persona",
+        "handle": "member_a",
+        "tenant": "tenant-a",
+        "vaultAtomHmacs": [
+          "4444444444444444444444444444444444444444444444444444444444444444"
+        ]
+      },
+      "atoms": [
+        {
+          "carrier": "header",
+          "name": "authorization",
+          "valueHmac": "4444444444444444444444444444444444444444444444444444444444444444",
+          "source": {
+            "kind": "persona_vault",
+            "persona": "member_a"
+          }
+        }
+      ],
+      "negotiation": []
+    },
+    "guestOnlyWireAuthCustody": {
+      "kind": "projected",
+      "custody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "cookie",
+            "name": "app_session",
+            "valueHmac": "6666666666666666666666666666666666666666666666666666666666666666"
+          },
+          {
+            "carrier": "cookie",
+            "name": "csrftoken",
+            "valueHmac": "7777777777777777777777777777777777777777777777777777777777777777"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        },
+        "guestAtomHmacs": [
+          "6666666666666666666666666666666666666666666666666666666666666666",
+          "7777777777777777777777777777777777777777777777777777777777777777"
+        ]
+      }
+    },
+    "cases": [
+      {
+        "id": "caller-supplied-session-cookie",
+        "side": "fp",
+        "description": "The anon control rides a caller-supplied session cookie beside the guest csrftoken (broker principal `caller_principal`).",
+        "anonArmIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "caller_principal"
+          },
+          "atoms": [
+            {
+              "carrier": "cookie",
+              "name": "app_session",
+              "valueHmac": "6666666666666666666666666666666666666666666666666666666666666666",
+              "source": {
+                "kind": "caller_supplied",
+                "observedInRun": true
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "csrftoken",
+              "valueHmac": "7777777777777777777777777777777777777777777777777777777777777777",
+              "source": {
+                "kind": "jar_entry",
+                "guest": true
+              }
+            }
+          ],
+          "negotiation": []
+        },
+        "expected": {
+          "confirmed": false
+        }
+      },
+      {
+        "id": "anonymous-caller-supplied-atom",
+        "side": "fp",
+        "description": "An anonymous-labelled identity still carrying a caller-supplied cookie atom.",
+        "anonArmIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "anonymous"
+          },
+          "atoms": [
+            {
+              "carrier": "cookie",
+              "name": "app_session",
+              "valueHmac": "6666666666666666666666666666666666666666666666666666666666666666",
+              "source": {
+                "kind": "caller_supplied",
+                "observedInRun": false
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "csrftoken",
+              "valueHmac": "7777777777777777777777777777777777777777777777777777777777777777",
+              "source": {
+                "kind": "jar_entry",
+                "guest": true
+              }
+            }
+          ],
+          "negotiation": []
+        },
+        "expected": {
+          "confirmed": false
+        }
+      },
+      {
+        "id": "caller-supplied-header-credential",
+        "side": "fp",
+        "description": "A caller-supplied authorization header beside the guest jar.",
+        "anonArmIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "caller_principal"
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "6666666666666666666666666666666666666666666666666666666666666666",
+              "source": {
+                "kind": "caller_supplied",
+                "observedInRun": true
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "csrftoken",
+              "valueHmac": "7777777777777777777777777777777777777777777777777777777777777777",
+              "source": {
+                "kind": "jar_entry",
+                "guest": true
+              }
+            }
+          ],
+          "negotiation": []
+        },
+        "expected": {
+          "confirmed": false
+        }
+      },
+      {
+        "id": "non-guest-jar-session-cookie",
+        "side": "fp",
+        "description": "The session cookie came from a persona (non-guest) jar: `jar_entry` with `guest: false`.",
+        "anonArmIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "anonymous"
+          },
+          "atoms": [
+            {
+              "carrier": "cookie",
+              "name": "app_session",
+              "valueHmac": "6666666666666666666666666666666666666666666666666666666666666666",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "csrftoken",
+              "valueHmac": "7777777777777777777777777777777777777777777777777777777777777777",
+              "source": {
+                "kind": "jar_entry",
+                "guest": true
+              }
+            }
+          ],
+          "negotiation": []
+        },
+        "expected": {
+          "confirmed": false
+        }
+      },
+      {
+        "id": "persona-vault-session",
+        "side": "fp",
+        "description": "The control is a persona session (owner member_a vault custody).",
+        "anonArmIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "member_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "4444444444444444444444444444444444444444444444444444444444444444"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "4444444444444444444444444444444444444444444444444444444444444444",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "member_a"
+              }
+            }
+          ],
+          "negotiation": []
+        },
+        "expected": {
+          "confirmed": false
+        }
+      },
+      {
+        "id": "guest-jar-echoes-probe-session",
+        "side": "fp",
+        "description": "A guest-stamped jar cookie whose value is the prober's own vault credential.",
+        "anonArmIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "anonymous"
+          },
+          "atoms": [
+            {
+              "carrier": "cookie",
+              "name": "remember",
+              "valueHmac": "5555555555555555555555555555555555555555555555555555555555555555",
+              "source": {
+                "kind": "jar_entry",
+                "guest": true
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "csrftoken",
+              "valueHmac": "7777777777777777777777777777777777777777777777777777777777777777",
+              "source": {
+                "kind": "jar_entry",
+                "guest": true
+              }
+            }
+          ],
+          "negotiation": []
+        },
+        "expected": {
+          "confirmed": false
+        }
+      },
+      {
+        "id": "guest-jar-other-hmac-domain",
+        "side": "fp",
+        "description": "A guest-only jar minted under another broker HMAC domain.",
+        "anonArmIdentity": {
+          "kind": "attested",
+          "domain": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "principal": {
+            "kind": "anonymous"
+          },
+          "atoms": [
+            {
+              "carrier": "cookie",
+              "name": "csrftoken",
+              "valueHmac": "7777777777777777777777777777777777777777777777777777777777777777",
+              "source": {
+                "kind": "jar_entry",
+                "guest": true
+              }
+            }
+          ],
+          "negotiation": []
+        },
+        "expected": {
+          "confirmed": false
+        }
+      },
+      {
+        "id": "unattested-ambiguous-source",
+        "side": "fp",
+        "description": "The broker could not attribute an atom source.",
+        "anonArmIdentity": {
+          "kind": "unattested",
+          "reason": "ambiguous_source"
+        },
+        "expected": {
+          "confirmed": false
+        }
+      },
+      {
+        "id": "unattested-broker-unprojected",
+        "side": "fp",
+        "description": "The broker never projected the control identity.",
+        "anonArmIdentity": {
+          "kind": "unattested",
+          "reason": "broker_unprojected"
+        },
+        "expected": {
+          "confirmed": false
+        }
+      },
+      {
+        "id": "null-identity",
+        "side": "fp",
+        "description": "A recorded null identity (never legacy).",
+        "anonArmIdentity": null,
+        "expected": {
+          "confirmed": false
+        }
+      }
+    ]
+  }
+}
