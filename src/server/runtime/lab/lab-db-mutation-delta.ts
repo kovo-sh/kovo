@@ -29,8 +29,6 @@ import type {
   ProveDbMutationWitnessPort,
 } from '../../host-db-snapshot-log.ts'
 
-const SHA256_HEX_RE = /^[0-9a-f]{64}$/
-
 /** Everything the host knows about one bracketed probe beyond its two snapshot reads. */
 export interface DbMutationDeltaInput {
   readonly probeExchangeId: string
@@ -212,9 +210,12 @@ export function verifyHostDbMutationWitness(
   signingKey: string,
 ): boolean {
   const sig = witness.hostSignature
-  if (typeof sig !== 'string' || !SHA256_HEX_RE.test(sig)) return false
+  if (typeof sig !== 'string') return false
+  // Lowercase 64-hex only: the decoded digest must be 32 bytes AND re-encode to exactly the signature string.
+  const got = Buffer.from(sig, 'hex')
+  if (got.length !== 32 || got.toString('hex') !== sig) return false
   const expected = Buffer.from(hmacOf(unsignedOf(witness), signingKey), 'hex')
-  return timingSafeEqual(expected, Buffer.from(sig, 'hex'))
+  return timingSafeEqual(expected, got)
 }
 
 /** The run's witness store: `seal` signs and keeps one probe's delta, `port` is the read-only view Council 1 reads. */
