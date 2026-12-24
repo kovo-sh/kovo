@@ -7,7 +7,7 @@
 import { removeEach } from './persona-test-output.mjs'
 
 /**
- * @typedef {'open_sign_in' | 'identifier' | 'password' | 'one_time_code' | 'completion'} SignInStep
+ * @typedef {'open_sign_in' | 'provider_control' | 'identifier' | 'password' | 'one_time_code' | 'completion'} SignInStep
  * @typedef {{ identifier: boolean, password: boolean, oneTimeCode: boolean, ssoLink: boolean }} SignInInputs
  * @typedef {{ responder: 'app' | 'identity_provider', method: string, url: string | null, status: number,
  *   codes: string[], message: string | null }} SignInErrorResponse
@@ -15,11 +15,13 @@ import { removeEach } from './persona-test-output.mjs'
  *   needed: boolean }} SignInBlockedRequest a request of the sign-in browser that Kovo's own proxy refused; the server's
  *   message leads with it when it is `needed` (its loss can stop the sign-in)
  * @typedef {{ step: SignInStep, url: string | null, httpStatus: number | null, inputs: SignInInputs | null,
- *   errorResponses: SignInErrorResponse[], blockedRequests: SignInBlockedRequest[] }} SignInObservation `inputs`: null when the page could no longer be read
+ *   errorResponses: SignInErrorResponse[], blockedRequests: SignInBlockedRequest[],
+ *   providerControl: string | null }} SignInObservation `inputs`: null when the page could no longer be read;
+ *   `providerControl`: after a refused password form, the lab's sign-in provider another control of the page leads to
  * @typedef {{ text: string, command: string | null }} Fix
  */
 
-const STEPS = /** @type {const} */ (['open_sign_in', 'identifier', 'password', 'one_time_code', 'completion'])
+const STEPS = /** @type {const} */ (['open_sign_in', 'provider_control', 'identifier', 'password', 'one_time_code', 'completion'])
 const INPUT_NAMES = /** @type {const} */ ([
   ['identifier', 'email/username'],
   ['password', 'password'],
@@ -81,7 +83,8 @@ export function parseSignInObservation(raw) {
   const blockedRequests = (Array.isArray(o.blockedRequests) ? o.blockedRequests : [])
     .map(parseBlockedRequest)
     .filter(/** @returns {r is SignInBlockedRequest} */ r => r !== null)
-  return { step: /** @type {SignInStep} */ (o.step), url, httpStatus, inputs, errorResponses, blockedRequests }
+  const providerControl = typeof o.providerControl === 'string' && URL.canParse(o.providerControl) ? o.providerControl : null
+  return { step: /** @type {SignInStep} */ (o.step), url, httpStatus, inputs, errorResponses, blockedRequests, providerControl }
 }
 
 /** @param {SignInInputs | null} inputs */
@@ -93,6 +96,7 @@ function foundInputs(inputs) {
 
 const STEP_TEXT = {
   open_sign_in: 'opening the sign-in page',
+  provider_control: "looking for the control that leads to the lab's sign-in provider",
   identifier: 'at the email/username step',
   password: 'at the password step',
   one_time_code: 'at a one-time-code step',
@@ -133,7 +137,10 @@ export function describeSignInObservation(o, words) {
   const answers = o.errorResponses.length === 0
     ? ''
     : ` While signing in, ${o.errorResponses.map(r => describeErrorResponse(r, words)).join('; ')}.`
-  return `Kovo's sign-in browser stopped ${STEP_TEXT[o.step]} on ${page}${status}; ${foundInputs(o.inputs)}.${answers}`
+  const other = o.providerControl === null
+    ? ''
+    : ` Kovo filled in the password form, but another control of that page leads to the lab's sign-in provider (${o.providerControl}).`
+  return `Kovo's sign-in browser stopped ${STEP_TEXT[o.step]} on ${page}${status}; ${foundInputs(o.inputs)}.${answers}${other}`
 }
 
 /**
@@ -167,6 +174,14 @@ function errorResponseFix(r, again) {
  * @returns {Fix[] | null}
  */
 export function signInObservationFix(o, handles, projectId) {
+  // The password form was the wrong way in for an account of the provider, whatever the app answered it.
+  if (o.providerControl !== null) {
+    return removeEach(handles, projectId,
+      'If the account signs in through the provider, its secret is not the problem: make sure `signIn.accounts` in '
+        + '.kovo/lab.json lists it with the same password (boot the lab again after a change), then remove the persona and '
+        + "add it again in the app's repo, and Kovo uses the provider instead of the password form. If it does sign in with "
+        + 'the password form, remove the persona and add it again with the right secret')
+  }
   // The last error answer is the one the sign-in stopped on; it names its owner's fix at any step.
   const answer = o.errorResponses.at(-1)
   if (answer !== undefined) return errorResponseFix(answer, `kovo persona test ${handles.join(' ')} --project ${projectId}`)
@@ -188,6 +203,11 @@ export function signInObservationFix(o, handles, projectId) {
         `${lead}: open the app's sign-in page (the one with the email/username or password field), then remove `
           + 'the persona and add it again with --login-url <absolute URL of that page>')
     }
+    case 'provider_control':
+      return removeEach(handles, projectId,
+        "The sign-in page does not lead to the lab's sign-in provider: remove the persona and add it again with "
+          + "--login-url set to the app's page or URL that starts that sign-in. An account that signs in with the app's own "
+          + 'password form does not belong in `signIn.accounts` of .kovo/lab.json')
     case 'identifier':
       return removeEach(handles, projectId,
         'Kovo submitted the email/username, but no password or one-time-code field followed: make sure the user '

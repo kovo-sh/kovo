@@ -5,14 +5,18 @@
  * Connect issuer's own paths.
  *
  * Paths and fields follow the providers' published discovery documents and what the common client libraries hard-code
- * (Google: `/o/oauth2/auth`, `/oauth2/v4/token` and `/oauth2/v2/userinfo` beside the documented ones).
+ * (Google: `/o/oauth2/auth`, `/oauth2/v4/token`, `/oauth2/v2/userinfo`, `/userinfo/v2/me` and every `tokeninfo` version
+ * beside the documented ones).
  */
 import { createHash } from 'node:crypto'
 import { roleGroupClaims } from '../../../domain/lab-idp-claims.ts'
 import type { LabClaimNames } from '../../../domain/lab-idp-claims.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import type { OidcClaims } from './ext-mock-oidc.ts'
+import type { OidcCheckedToken, OidcClaims } from './ext-mock-oidc.ts'
 import type { LabIdpAccount, LabIdpProviderConfig, LabIdpVendorConfig } from './lab-idp-config.ts'
+
+/** Google's token-check answers: the legacy v1 and v2 names, or the claim names of v3 and `oauth2.googleapis.com`. */
+type GoogleTokenInfoVersion = 'v1' | 'v2' | 'v3'
 
 export type LabIdpEndpoint =
   | { readonly kind: 'discovery'; readonly issuer: string; readonly tenant: string }
@@ -20,6 +24,7 @@ export type LabIdpEndpoint =
   | { readonly kind: 'token' }
   | { readonly kind: 'jwks' }
   | { readonly kind: 'pem_keys' }
+  | { readonly kind: 'tokeninfo'; readonly version: GoogleTokenInfoVersion }
   | { readonly kind: 'userinfo'; readonly profile: 'openid' | 'google_v2' | 'graph_me' }
 
 const GOOGLE_ISSUER = 'https://accounts.google.com'
@@ -62,7 +67,15 @@ function googleEndpoint(at: string): LabIdpEndpoint | null {
       return userinfo('openid')
     case 'www.googleapis.com/oauth2/v2/userinfo':
     case 'www.googleapis.com/oauth2/v1/userinfo':
+    case 'www.googleapis.com/userinfo/v2/me':
       return userinfo('google_v2')
+    case 'oauth2.googleapis.com/tokeninfo':
+    case 'www.googleapis.com/oauth2/v3/tokeninfo':
+      return { kind: 'tokeninfo', version: 'v3' }
+    case 'www.googleapis.com/oauth2/v2/tokeninfo':
+      return { kind: 'tokeninfo', version: 'v2' }
+    case 'www.googleapis.com/oauth2/v1/tokeninfo':
+      return { kind: 'tokeninfo', version: 'v1' }
     default:
       return null
   }
@@ -250,5 +263,76 @@ export function labIdpProfile(
     }
     default:
       return assertNever(profile, 'labIdpProfile')
+  }
+}
+
+const EMAIL_SCOPE = 'https://www.googleapis.com/auth/userinfo.email'
+
+/** Google reports the short OpenID scopes under their full names. */
+function googleScope(asked: string): string {
+  switch (asked) {
+    case 'email':
+      return EMAIL_SCOPE
+    case 'profile':
+      return 'https://www.googleapis.com/auth/userinfo.profile'
+    default:
+      return asked
+  }
+}
+
+/** Google's `tokeninfo` answer for a token the provider has checked: v3 writes every value as text, v1 and v2 do not. */
+export function googleTokenInfo(
+  version: GoogleTokenInfoVersion,
+  { kind, header, payload, subject }: OidcCheckedToken,
+  nowMs: number,
+): Record<string, unknown> {
+  const { sub, aud, exp } = payload
+  const expiresIn = exp - Math.floor(nowMs / 1000)
+  const scopes = String(payload['scope'] ?? '')
+    .split(' ')
+    .map(googleScope)
+  const sharesEmail = kind === 'id_token' || scopes.includes(EMAIL_SCOPE)
+  const { email, email_verified: verified } = subject
+  switch (version) {
+    case 'v3': {
+      const says =
+        kind === 'id_token'
+          ? { ...payload, alg: header['alg'], kid: header['kid'], typ: header['typ'] }
+          : {
+              aud,
+              sub,
+              scope: scopes.join(' '),
+              exp,
+              expires_in: expiresIn,
+              ...(sharesEmail ? { email, email_verified: verified } : {}),
+              access_type: 'online',
+            }
+      const text = Object.entries(says).map(([name, value]) => [name, String(value)])
+      return { azp: aud, ...Object.fromEntries(text) }
+    }
+    case 'v1':
+    case 'v2': {
+      const nonce = payload['nonce']
+      return {
+        issued_to: aud,
+        audience: aud,
+        user_id: sub,
+        ...(kind === 'access_token' ? { scope: scopes.join(' ') } : {}),
+        expires_in: expiresIn,
+        ...(sharesEmail ? { email, verified_email: verified } : {}),
+        ...(kind === 'access_token' ? { access_type: 'online' } : {}),
+        // Only v1 describes who issued an ID token, and it has both names of the verified flag.
+        ...(kind === 'id_token' && version === 'v1'
+          ? {
+              email_verified: verified,
+              issuer: payload['iss'],
+              issued_at: payload['iat'],
+              ...(nonce === undefined ? {} : { nonce }),
+            }
+          : {}),
+      }
+    }
+    default:
+      return assertNever(version, 'googleTokenInfo')
   }
 }

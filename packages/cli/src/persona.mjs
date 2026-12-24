@@ -6,6 +6,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { describeSignInObservation, parseSignInObservation, signInObservationFix } from './persona-sign-in-observed.mjs'
 import { clerkTestAddress, createClerkUser, newClerkPassword, personaClerk, registerLabSignIn } from './lab-clerk.mjs'
+import { readLabSignIn } from './lab-idp.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
 import {
@@ -34,6 +35,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const HANDLE_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
 const SECRET_KINDS = Object.freeze(['login', 'cookie', 'bearer', 'header'])
 const LOGIN_ADAPTERS = Object.freeze(['browser_session', 'json'])
+/** `sso`: through the lab's sign-in provider; `form`: the app's own form, even for an account the provider also has. */
+const SIGN_IN_VIA = Object.freeze(['sso', 'form'])
 const PRIVILEGES = Object.freeze(['viewer', 'member', 'editor', 'admin', 'owner'])
 /** The server caps a persona secret at 4096 characters; the prompt buffer holds that many 4-byte characters. */
 const SECRET_PROMPT_BYTES = 4 * 4096 + 1
@@ -173,7 +176,7 @@ export function cmdPersonaList(ctx, flags, positionals) {
 /** The same `persona add` the agent ran, with `--secret-prompt`, for the user to run in their own terminal. */
 function userPromptCommand(ctx, flags, project) {
   const parts = ['persona', 'add', '--project', project.projectId]
-  for (const name of ['handle', 'kind', 'email', 'username', 'login-url', 'adapter', 'header-name', 'role', 'tenant', 'privilege',
+  for (const name of ['handle', 'kind', 'email', 'username', 'login-url', 'sign-in-via', 'adapter', 'header-name', 'role', 'tenant', 'privilege',
     'verify-path']) {
     if (flags[name] !== undefined) parts.push(`--${name}`, userShellQuote(ctx, String(flags[name])))
   }
@@ -257,7 +260,7 @@ function checkAddFlags(flags) {
     if (flags['secret-stdin'] || flags['secret-prompt']) {
       throw usage('--storage-state holds the signed-in session: drop --secret-stdin/--secret-prompt.', example)
     }
-    for (const name of ['email', 'username', 'login-url', 'adapter', 'header-name']) {
+    for (const name of ['email', 'username', 'login-url', 'sign-in-via', 'adapter', 'header-name']) {
       if (flags[name] !== undefined) throw usage(`--${name} does not apply to --storage-state.`, example)
     }
     return 'storage_state'
@@ -265,7 +268,7 @@ function checkAddFlags(flags) {
   if (!SECRET_KINDS.includes(flags.kind)) {
     throw usage(`--kind must be one of ${SECRET_KINDS.join('|')} (or pass --storage-state <file>).`, example)
   }
-  const loginOnly = ['email', 'username', 'login-url', 'adapter']
+  const loginOnly = ['email', 'username', 'login-url', 'sign-in-via', 'adapter']
   if (flags.kind === 'login') {
     if (flags.email !== undefined && flags.username !== undefined) {
       throw usage('Use either --email or --username: the one the app\'s sign-in form asks for.', example)
@@ -281,6 +284,13 @@ function checkAddFlags(flags) {
     }
     if (flags.adapter !== undefined && !LOGIN_ADAPTERS.includes(flags.adapter)) {
       throw usage(`--adapter must be ${LOGIN_ADAPTERS.join(' or ')}.`, example)
+    }
+    const via = flags['sign-in-via']
+    if (via !== undefined && !SIGN_IN_VIA.includes(via)) {
+      throw usage("--sign-in-via must be sso (the lab's sign-in provider) or form (the app's own sign-in form).", example)
+    }
+    if (via === 'sso' && flags.adapter === 'json') {
+      throw usage('--sign-in-via sso signs in with a browser: drop --adapter json.', example)
     }
   } else {
     for (const name of loginOnly) {
@@ -329,6 +339,20 @@ export async function personaLab(ctx, home, project) {
 async function labClerk(ctx, home, project) {
   const lab = await personaLab(ctx, home, project)
   return lab === null ? { kind: 'none' } : personaClerk(home, lab.name, lab.repo)
+}
+
+/**
+ * Whether a login account signs in through the lab's sign-in provider: as `--sign-in-via` says, else when
+ * `signIn.accounts` of the lab file lists its email (what that provider signs in).
+ * @param {Parameters<typeof personaLab>[0]} ctx @param {Record<string, any>} flags @param {string} home
+ * @param {PersonaProject} project @returns {Promise<'asked' | 'listed' | 'no'>}
+ */
+async function viaSignInProvider(ctx, flags, home, project) {
+  if (flags['sign-in-via'] !== undefined) return flags['sign-in-via'] === 'sso' ? 'asked' : 'no'
+  if (flags.email === undefined || flags.adapter === 'json') return 'no'
+  const lab = await personaLab(ctx, home, project)
+  const signIn = lab === null ? null : readLabSignIn(lab.repo)
+  return signIn?.kind === 'on' && signIn.accounts.some(a => a.email === flags.email) ? 'listed' : 'no'
 }
 
 /** A Playwright `storageState.json` export, sent as-is; its contents never reach an error message. */
@@ -427,6 +451,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     let created
     /** @type {string | null} */
     let sentKey = null
+    const viaProvider = kind === 'login' ? await viaSignInProvider(ctx, flags, resolveHome(ctx, flags.dir), project) : 'no'
     if (kind === 'storage_state') {
       const storageState = readStorageState(ctx, flags['storage-state'])
       created = await rpcCall(ctx, conn, 'registerBrowserSessionPersona', { ...base, storageState, ...verifyPath })
@@ -445,6 +470,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       }
       const loginConfig = {
         adapter: flags.adapter ?? 'browser_session', ...signInName,
+        ...(viaProvider === 'no' ? {} : { signInVia: 'sso' }),
         ...(flags['login-url'] === undefined ? {} : { loginUrl: flags['login-url'] }), ...verifyPath,
       }
       const input = {
@@ -477,8 +503,10 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const test = `kovo persona test ${persona.handle} --project ${project.projectId}`
     const clerkUser = clerk.kind === 'clerk' && flags['create-in-clerk'] ? clerkUserNote(clerk, email) : ''
     const noRole = roleLabel.trim() === '' ? ' It has no role label: --privilege or --role sets one.' : ''
+    const provider = viaProvider === 'listed'
+      ? " Kovo signs it in through the lab's sign-in provider, because `signIn.accounts` in .kovo/lab.json lists it." : ''
     const message = `Added persona ${describe(persona)} to project ${project.projectId}.${duplicateSentence(persona.handle, duplicate)}`
-      + `${noRole}${clerkUser} Check that it signs in: ${test}`
+      + `${noRole}${clerkUser}${provider} Check that it signs in: ${test}`
     return emit('ok', message, data,
       [...duplicateFix(persona.handle, duplicate, project.projectId), { text: 'Check that the persona signs in', command: test }])
   })

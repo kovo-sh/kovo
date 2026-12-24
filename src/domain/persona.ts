@@ -96,6 +96,9 @@ const personaLoginConfigFields = z.object({
     .optional(),
   // What `email` holds: some apps sign in by username (absent on a persona stored before: see `personaSignsInWith`).
   signInWith: z.enum(personaSignInNames).optional(),
+  // `sso`: the account signs in through the lab's sign-in provider, so Kovo follows the sign-in page's control that leads
+  // there and never fills in a password form the page also has. Absent: Kovo uses what the sign-in page offers.
+  signInVia: z.literal('sso').optional(),
   loginUrl: personaLoginUrl.optional(),
   emailField: z.string().trim().min(1).max(64).optional(),
   passwordField: z.string().trim().min(1).max(64).optional(),
@@ -131,6 +134,13 @@ export const personaLoginConfigSchema = personaLoginConfigFields.superRefine((va
       code: 'custom',
       path: ['email'],
       message: 'Email is required for password-based login adapters.',
+    })
+  }
+  if (val.signInVia === 'sso' && val.adapter !== 'browser_session') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['signInVia'],
+      message: 'Only a browser sign-in can go through the lab sign-in provider.',
     })
   }
 })

@@ -71,8 +71,8 @@ reads: `GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}` in the lab file's `environme
 "Faked vendor hosts" below, also for the certificate a Java app needs), never to Google or Microsoft. A callback path is
 taken on the lab app's origin (`data.origin`), so the app must build its callback URL from that origin too.
 
-The fake covers the code flow: authorize, token, keys, and userinfo or Graph `/v1.0/me`. It does not cover Google One Tap,
-`response_mode=form_post`, or other Google and Graph APIs (those paths answer 404). The boot fails if the fake
+The fake covers the code flow: authorize, token, keys, userinfo or Graph `/v1.0/me`, and Google's `tokeninfo`. It does not
+cover Google One Tap, `response_mode=form_post`, or other Google and Graph APIs (those paths answer 404). The boot fails if the fake
 accepts a forged token, code or client. Do not name a service `kovo-ext`, `mock-idp` or `mock-smtp`: those are
 Kovo's. To add the accounts to Kovo, see
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md.
