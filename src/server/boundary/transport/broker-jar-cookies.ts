@@ -6,6 +6,7 @@ import type { IncomingHttpHeaders } from 'node:http'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { cookieCodec } from '../auth/auth-credential-codec.ts'
 import type { BrowserMirrorCookie, JarCookieEntry } from './broker-jar-types.ts'
+import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
 import { cookieHeaderPairs, jarCookieRidesToOrigin } from './broker-hop-cookies.ts'
 import { storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
 
@@ -106,7 +107,8 @@ export function browserMirrorCookiesOf(
       value: entry.value,
       domain: entry.hostOnly ? parsed.hostname : entry.domain,
       path: entry.path,
-      secure: entry.secure,
+      // A lab origin's `Secure` cookie rides plain HTTP: the page only observes it without the attribute.
+      secure: entry.secure && isTrustworthyCookieOrigin(parsed),
       httpOnly: false,
       sameSite: sameSite === 'strict' ? 'Strict' : sameSite === 'none' ? 'None' : 'Lax',
       ...(entry.expiresAt !== undefined ? { expires: Math.floor(entry.expiresAt / 1000) } : {}),

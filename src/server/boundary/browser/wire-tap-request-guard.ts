@@ -1,11 +1,11 @@
 /**
  * Per-request WireTap guard of one browser visit (`layer: boundary`).
  *
- * A `guarded` visit consults its caller BEFORE every subrequest (document, script, XHR, asset) is handed to the broker,
- * and again after a response that rotates the persona jar (`Set-Cookie`, incl. a followed redirect hop) before that
- * response is mirrored into the page or fulfilled. An `abort` decision fails the request closed (`blockedbyclient`): a
- * refused request never reaches the target, a refused response never reaches Chromium. The caller owns the visit-level
- * abort (it cancels the visit signal); the WireTap only refuses the request it was asked about.
+ * A `guarded` visit consults its caller BEFORE every subrequest (document, script, XHR, asset) is handed to the broker.
+ * An `abort` decision fails the request closed (`blockedbyclient`): a refused request never reaches the target. The
+ * caller owns the visit-level abort (it cancels the visit signal); the WireTap only refuses the request it was asked
+ * about. A response is never judged: a guarded visit binds no session jar (`brokerScopeOf`), so its `Set-Cookie`
+ * rotates nothing.
  *
  * An `admitted` visit awaits its caller's host admission before every request, and keeps the persona's broker jar: its
  * responses are the page's own. The same guard judges every other way out of the page: the visit's proxy
@@ -16,11 +16,10 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { LoopbackForwardHop } from '../egress/gateway-types.ts'
 import type { BrokerHttpRequest } from '../transport/broker-types.ts'
 
-/** One request a guarded visit issued (pre-send: `setCookie: false`), or its jar-rotating response (`setCookie: true`). */
+/** One request a guarded visit issued, before it is sent. */
 export interface BrowserWireGuardEvent {
   readonly method: string
   readonly url: string
-  readonly setCookie: boolean
 }
 
 export type BrowserWireGuardDecision = 'proceed' | 'abort'
@@ -38,14 +37,14 @@ export type BrowserRequestGuard =
     }
   | {
       readonly kind: 'admitted'
-      readonly admit: (hop: Pick<BrowserWireGuardEvent, 'method' | 'url'>) => Promise<void>
+      readonly admit: (hop: BrowserWireGuardEvent) => Promise<void>
       readonly admitTunnel: (url: URL) => Promise<void>
     }
 
 /** The guard of a visit no caller fenced (every non-sweep visit). */
 export const UNGUARDED_REQUESTS: BrowserRequestGuard = Object.freeze({ kind: 'unguarded' })
 
-/** `true` when the guard refuses the request (or its jar-rotating response); a throwing guard refuses too. */
+/** `true` when the guard refuses the request; a throwing guard refuses too. */
 export async function wireGuardRefuses(
   guard: BrowserRequestGuard,
   event: BrowserWireGuardEvent,
@@ -61,8 +60,6 @@ export async function wireGuardRefuses(
         return true
       }
     case 'admitted':
-      // The request was admitted before it was sent; its response is the page's.
-      if (event.setCookie) return false
       return guard.admit(event).then(
         () => false,
         () => true, // the admission's owner keeps the reason
@@ -113,7 +110,7 @@ export async function redirectedWriteRefused(
   target: URL | null | undefined,
 ): Promise<boolean> {
   if (guard.kind !== 'admitted' || !target || (status !== 307 && status !== 308)) return false
-  return wireGuardRefuses(guard, { method, url: target.href, setCookie: false })
+  return wireGuardRefuses(guard, { method, url: target.href })
 }
 
 /**
@@ -126,9 +123,7 @@ export async function admitProxiedHop(
 ): Promise<void> {
   switch (hop.kind) {
     case 'request':
-      if (
-        await wireGuardRefuses(guard, { method: hop.method, url: hop.url.href, setCookie: false })
-      )
+      if (await wireGuardRefuses(guard, { method: hop.method, url: hop.url.href }))
         throw new Error('request_guard_refused: the visit guard refused a proxied request')
       return
     case 'tunnel':

@@ -175,11 +175,15 @@ function prewriteTwinOf(
   const planting = plantingWriteOf(state, c.probe, c.mint)
   const write = planting.kind === 'resolved' ? planting.write : undefined
   if (write === undefined || write.actorPersona !== set.writer) return null
-  if (set.principalB !== c.probe.persona) return null
   const writeIndex = state.exchanges.findIndex(e => e.exchangeId === write.exchangeId)
   if (writeIndex < set.ledgerLength) return null
   const doc = withoutFragment(load.finalUrl)
-  return [...set.twins.values()].find(t => withoutFragment(t.documentLoad.finalUrl) === doc) ?? null
+  // Keyed by the probe's own viewer: another persona's render of the same document never pairs.
+  return (
+    [...set.of(c.probe.persona).values()].find(
+      t => withoutFragment(t.documentLoad.finalUrl) === doc,
+    ) ?? null
+  )
 }
 
 /** Seal every armed live lease of the round and select its judged probe (see the module doc for the order). */

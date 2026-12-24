@@ -6,7 +6,6 @@
  * the run core's `sendFn` itself, so EVERY host path that admits the persona (round script sends AND host settlement
  * replays: owner readback, prober listing, prober source read) reaches the same jar; a persona the registry admits is never refused on one path and served on another.
  */
-import { assertNever } from '../../../shared/run-status.ts'
 import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
 import { setCookiePairs } from '../../core/http/html-wire-codec.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
@@ -18,10 +17,7 @@ import type {
 import type { RoundState } from './prove-round-state.ts'
 import { disposableUserVisible } from './prove-disposable-pool.ts'
 import { exploreRoundCustodyOf } from './prove-fork-universe.ts'
-import {
-  exploreReconPersonasOf,
-  sharedReconExplorePersonasOf,
-} from './support/boot-persona-custody.ts'
+import { sharedReconExplorePersonasOf } from './support/boot-persona-custody.ts'
 import {
   attributeHostPersonaHop,
   HOST_PERSONA_FACT_ATTRIBUTED_COUNTER,
@@ -203,11 +199,9 @@ export type PersonaSendPlane = 'round_dial' | 'canonical_only'
 
 /**
  * The personas one round's own script may send as or list (`kovo.http` / `kovo.ws` / `kovo.browser` / `kovo.personas`):
- * a proof round's whole registry view; an explore round's view scoped to the recon lane the boot crawls as
- * (`exploreReconPersonasOf` over the configured roster: `recon_only` / `shared_any` accounts, reserved ones re-admitted
- * only to the two-account floor, and `shared_any` admin / owner accounts left to proof rounds beside dedicated
- * `recon_only` seats; an unforkable `shared_recon_readonly` round re-admits those elevated `shared_any` accounts,
- * `sharedReconExplorePersonasOf`) plus the pool user it drew itself. An explore hop is a run-wide fact every later tenancy proof
+ * a proof round's whole registry view; an explore round's shared-target view scoped to the recon lane plus every
+ * elevated `shared_any` account (`sharedReconExplorePersonasOf` over the configured roster; the same lane on forkable
+ * and unforkable labs, the one `personas.json` stamps `exploreSendable`) plus the pool user it drew itself. An explore hop is a run-wide fact every later tenancy proof
  * reads as `priorRunGrants`, so a prove actor's own exploratory read would veto its own prove window; host-side sweeps
  * settling in proof rounds keep {@link roundPersonasOf}.
  */
@@ -220,36 +214,21 @@ export function sendablePersonasOf(
   if (!round.explore) return visible
   // DJBLH S1: a send the round's dial routes reaches only the explore round's disposable `S_0` fork.
   if (plane === 'round_dial' && exploreRoundCustodyOf(round.fork).exploreSendableAll) return visible
-  const recon = new Set(exploreLaneOf(round)([...core.personaMap.values()]).map(p => p.id))
+  // One lane for every shared-target send, forkable lab or not: each such hop rides `shared_explore` custody, so the
+  // local-lab judge guards an elevated persona's canonical page / socket exactly as on an unforkable target.
+  const lane = new Set(sharedReconExplorePersonasOf([...core.personaMap.values()]).map(p => p.id))
   const ownSignIns = roundExternalSignInsOf(core.hostPersonaSessions, round)
   // A visible pool user is one this round holds (`disposableUserVisible`): the one round that draws it sends as it.
   return visible.filter(
-    p => recon.has(p.id) || ownSignIns.has(p.id) || p.lifecycle === 'round_owned_disposable',
+    p => lane.has(p.id) || ownSignIns.has(p.id) || p.lifecycle === 'round_owned_disposable',
   )
-}
-
-/**
- * The custody lane of an explore round's shared-target sends: an unforkable (`shared_recon_readonly`) round adds the
- * elevated `shared_any` accounts (`sharedReconExplorePersonasOf`, P25-3b); an auto-forked round's non-fork planes keep
- * the recon lane (`exploreReconPersonasOf`).
- */
-function exploreLaneOf(round: RoundState): typeof exploreReconPersonasOf<CodingProvePersonaInfo> {
-  const custody = exploreRoundCustodyOf(round.fork)
-  switch (custody.custody) {
-    case 'shared_recon_readonly':
-      return sharedReconExplorePersonasOf
-    case 'isolated_fork_explore':
-      return exploreReconPersonasOf
-    default:
-      return assertNever(custody, 'ExploreRoundCustody')
-  }
 }
 
 /**
  * The ids of THIS round's own `external_flow` sign-ins (`user.loginAs`): a fresh identity the round created, never a
  * configured roster principal, so no prove round can ever send as it (round teardown tombstones it) and the recon
  * lane's custody filter never withholds it. A `persona_login` generation (`vault_persona` ride) inherits its vault
- * persona's custody and stays under `exploreReconPersonasOf`.
+ * persona's custody and stays under `sharedReconExplorePersonasOf`.
  */
 export function roundExternalSignInsOf(
   sessions: HostPersonaSessions,
