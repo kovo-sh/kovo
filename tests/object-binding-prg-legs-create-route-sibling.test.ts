@@ -319,9 +319,14 @@ describe('P38 slice 1a: the witness id is vetted under its own mint scope, then 
   it('rejecting pin r305-p38-prg-witness-named-between-fp never binds', () => {
     const id = 'r305-p38-prg-witness-named-between-fp'
     const read = (dir: string) =>
-      JSON.parse(readFileSync(join(import.meta.dirname, 'parity', dir, `${id}.json`), 'utf8')) as Pin
+      JSON.parse(
+        readFileSync(join(import.meta.dirname, 'parity', dir, `${id}.json`), 'utf8'),
+      ) as Pin
     const c = read('corpus') as unknown as PinnedCorpusCase
-    assert.deepEqual(read('pin-signatures'), { id, signature: 'tenancy_canary/victim_object_binding_missing' })
+    assert.deepEqual(read('pin-signatures'), {
+      id,
+      signature: 'tenancy_canary/victim_object_binding_missing',
+    })
     assert.ok((c.tenancyPin as Pin).witnessSeeds, 'the pin mints its witness')
     const v = verdict(c)
     assert.equal(v.confirmed, false)
