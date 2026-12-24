@@ -22,7 +22,6 @@ const FINDINGS_CACHE_DEBT: readonly string[] = [
   'scripts/check-architecture-ratchets.ts',
   'scripts/check-boundaries-fast.ts',
   'scripts/check-brand-casts.ts',
-  'scripts/check-budget-single-source.ts',
   'scripts/check-empty-catch.ts',
   'scripts/check-exhaustive.ts',
   'scripts/check-experiments.ts',

@@ -37,7 +37,6 @@ const STANDALONE_CHECK_SCRIPTS: readonly string[] = [
   'scripts/check-bl-heuristic-ratchet.mts',
   'scripts/check-boundaries-fast.ts',
   'scripts/check-brand-casts.ts',
-  'scripts/check-budget-single-source.ts',
   'scripts/check-contract-change.ts',
   'scripts/check-council-report.mts',
   'scripts/check-council-signoff-citations.mts',

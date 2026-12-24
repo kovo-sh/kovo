@@ -661,8 +661,6 @@ function openSeedSynthSession(
     secrets: [],
     metrics,
     horizon,
-    maxDurationMs,
-    budgetUsd: req.budgetUsd,
     checkRunLimit: () => checkRunLimit(limits, runId, metrics, deadline),
     assertRunLimit: () => assertRunLimit(limits, runId, metrics, deadline),
     tools: SEED_SYNTH_TOOL_SCHEMAS,

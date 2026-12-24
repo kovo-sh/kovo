@@ -43,16 +43,12 @@ export {
   PREPASS_REQUEST_SHARE_DEFAULTS,
   RUN_WALL_CLOCK_BUDGET_DEFAULTS, RUN_WALL_CLOCK_BUDGET_ENV_KEYS, RUN_WALL_CLOCK_BUDGET_HARD_CEILINGS,
   RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_ENV_KEYS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
-  V9_GLOBAL_TURN_BUDGET_DEFAULTS, V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS,
-  resolvePrepassRequestCeiling, resolveRunWallClockBudget, resolveRunWorkerConcurrency, resolveSwarmTurnWindow,
-  resolveV9GlobalTurnBudget,
+  resolvePrepassRequestCeiling, resolveRunWallClockBudget, resolveRunWorkerConcurrency,
 } from './core/budgets/run-safety-budgets-workload.ts'
 export type {
   ResolvedPrepassRequestCeiling,
   ResolvedRunWallClockBudget,
   ResolvedRunWorkerConcurrency,
-  ResolvedSwarmTurnWindow,
-  ResolvedV9GlobalTurnBudget,
   RunWallClockBudgetInput,
   RunWallClockBudgetSource,
   RunWorkerConcurrencySource,

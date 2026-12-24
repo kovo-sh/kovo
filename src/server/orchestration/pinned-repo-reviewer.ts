@@ -429,7 +429,6 @@ export function bindPinnedRepoReviewer(
           secrets: session.secrets,
           metrics,
           horizon,
-          maxDurationMs: input.maxWallMs,
           tools,
           checkRunLimit: () => checkRunLimit(limits, run.id, metrics, deadline),
           assertRunLimit: () => assertRunLimit(limits, run.id, metrics, deadline),
