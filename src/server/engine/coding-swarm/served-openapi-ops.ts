@@ -273,7 +273,10 @@ export async function probeObservedMountSpecs(
     s.counter('route_ledger.mount_spec_probe_sends')
     try {
       const url = new URL(path, origin).href
-      return { kind: 'response', res: await port.send(persona, { method: 'GET', url, followRedirects: follow }) }
+      return {
+        kind: 'response',
+        res: await port.send(persona, { method: 'GET', url, followRedirects: follow }),
+      }
     } catch (err) {
       s.mountProbed.delete(key) // no response drawn: the pair stays open for the next round
       if (port.signal.aborted) return { kind: 'stop', reason: 'aborted' }

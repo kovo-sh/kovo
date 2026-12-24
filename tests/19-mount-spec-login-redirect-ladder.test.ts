@@ -22,7 +22,11 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 const SESSION = 'sid=alice-session'
 
 const specOf = (path: string): string =>
-  JSON.stringify({ openapi: '3.0.3', info: { title: 'app-a', version: '1' }, paths: { [path]: { get: {} } } })
+  JSON.stringify({
+    openapi: '3.0.3',
+    info: { title: 'app-a', version: '1' },
+    paths: { [path]: { get: {} } },
+  })
 
 /** Loopback cookie-session app: `routes` answers each pathname given whether the request carries the session cookie. */
 async function harness(
@@ -80,7 +84,11 @@ const NOT_FOUND = { status: 404, body: 'not found' }
 describe('mount-spec probe: a login redirect climbs the persona ladder', () => {
   it('reads a login-redirect-guarded spec as the authenticated persona', async t => {
     const h = await harness((path, authed) =>
-      path !== '/openapi.json' ? NOT_FOUND : authed ? { status: 200, body: specOf('/items') } : LOGIN_WALL,
+      path !== '/openapi.json'
+        ? NOT_FOUND
+        : authed
+          ? { status: 200, body: specOf('/items') }
+          : LOGIN_WALL,
     )
     t.after(h.dispose)
     h.ledger.openRootSpecProbe()
@@ -88,7 +96,11 @@ describe('mount-spec probe: a login redirect climbs the persona ladder', () => {
     assert.deepEqual(h.opsOf(), ['GET /items'])
     assert.equal(h.counters.get('route_ledger.auth_spec_probe_ops'), 1)
     const spec = h.sent.filter(x => x.endsWith(' /openapi.json'))
-    assert.deepEqual(spec, ['anonymous /openapi.json', 'alice /openapi.json'], 'single-hop each, no fallback')
+    assert.deepEqual(
+      spec,
+      ['anonymous /openapi.json', 'alice /openapi.json'],
+      'single-hop each, no fallback',
+    )
     assert.ok(!h.sent.includes('anonymous /login'), `the login page is never fetched: ${h.sent}`)
   })
 
