@@ -12,6 +12,10 @@
  *  4. the client sent no other SQL quote of `V`'s kind anywhere in the decoded request plane: none in `S` before `V`,
  *     none in any other leaf value, leaf name (query / form / JSON key, header name), the route (origin and path), the
  *     method or the decoded operation, raw or under any layer of percent-decoding (a server may decode a byte twice).
+ *     A host-synthesized leaf (the JSON body's `body#shape` skeleton, the `multipart#frame` envelope) and a JSON leaf
+ *     path (`body:$["k"]`) are host JSON encodings of client texts: only their decoded strings are client bytes. A JSON
+ *     body's own string framing is a client byte at the raw-body layer too, so a `"` canary in a JSON body confirms
+ *     only when RFC 8259 never admits `V` verbatim in a JSON text (its quote can neither open, close nor sit escaped).
  * An escaped literal (`''` / `\'`), a bound parameter, a client-side-interpolated ORM query and a split-word search
  * never carry `V` raw (`baseline_is_bound_param`); a literal or comment wholly holding `V`, a quote the client opened
  * (a SQL console, a filter DSL) and a statement-log site other than the server's top-level client-statement logger (a
@@ -33,6 +37,7 @@ import { asJson } from '../../support/json-leaves.ts'
 import type {
   ObservationalQuotientResult,
   OrderSpan,
+  QuotientLeaf,
   QuotientRequest,
 } from './observational-quotient-effect.ts'
 
@@ -204,6 +209,82 @@ function routeTexts(route: string): readonly string[] | null {
 }
 const dialectOf = (s: SqlStatementSource): SqlDialect => s.engine
 
+/*
+ * The adapter's host-synthesized leaf grammar (`observational-quotient-adapter.ts` `bodyLeaves` / `multipartLeaves`):
+ * a leaf path or value the host itself JSON-encoded. A drifted name is read raw, so drift only fails closed.
+ */
+const JSON_SHAPE_PATH = 'body#shape'
+const MULTIPART_FRAME_PATH = 'multipart#frame'
+const JSON_LEAF_PATH_PREFIX = 'body:$'
+const isJsonWs = (ch: string): boolean => ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r'
+
+/** Every string (object key or string value) of a host-encoded JSON document, else `null` (read the value raw). */
+function decodedStrings(text: string): readonly string[] | null {
+  const root = asJson(text)
+  if (root === undefined) return null
+  const out: string[] = []
+  const stack: unknown[] = [root]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (typeof node === 'string') out.push(node)
+    else if (Array.isArray(node)) for (const x of node as unknown[]) stack.push(x)
+    else if (node !== null && typeof node === 'object')
+      for (const [k, x] of Object.entries(node)) {
+        out.push(k)
+        stack.push(x)
+      }
+  }
+  return out
+}
+/**
+ * The client keys of a JSON leaf path (`$`, then `.ident`, `[index]` or `["json key"]` segments; `wire-body-dispatch.ts`
+ * `jsonSeg`), else `null` (read the path raw). An `.ident` segment is returned as it stands, a bracketed key decoded.
+ */
+function jsonPathKeys(path: string): readonly string[] | null {
+  const keys: string[] = []
+  for (let k = JSON_LEAF_PATH_PREFIX.length; k < path.length;) {
+    if (path[k] === '.') {
+      let e = k + 1
+      while (e < path.length && path[e] !== '.' && path[e] !== '[') e += 1
+      keys.push(path.slice(k + 1, e))
+      k = e
+    } else if (path[k] === '[' && path[k + 1] === '"') {
+      let e = k + 2
+      while (e < path.length && path[e] !== '"') e += path[e] === '\\' ? 2 : 1
+      const seg = path[e + 1] === ']' ? asJson(path.slice(k, e + 2)) : undefined
+      if (!Array.isArray(seg) || seg.length !== 1 || typeof seg[0] !== 'string') return null
+      keys.push(seg[0])
+      k = e + 2
+    } else if (path[k] === '[') {
+      let e = k + 1
+      while (path[e] !== undefined && path[e]! >= '0' && path[e]! <= '9') e += 1
+      if (e === k + 1 || path[e] !== ']') return null
+      k = e + 1
+    } else return null
+  }
+  return keys
+}
+/** A leaf's client name texts: a JSON leaf path's decoded keys, any other path as it stands. */
+const leafNameTexts = (path: string): readonly string[] =>
+  (path.startsWith(JSON_LEAF_PATH_PREFIX) ? jsonPathKeys(path) : null) ?? [path]
+/** A leaf's client value texts: a host-synthesized JSON leaf's decoded strings, any other value as it stands. */
+const leafValueTexts = (l: QuotientLeaf): readonly string[] =>
+  (l.path === JSON_SHAPE_PATH || l.path === MULTIPART_FRAME_PATH
+    ? decodedStrings(l.value)
+    : null) ?? [l.value]
+/**
+ * RFC 8259: a raw `"` sits in a JSON text only escaped (after `\`), opening a string (after `{ [ , :`, whitespace or at
+ * the start) or closing one (before `} ] , :`, whitespace or at the end). When `V`'s own bytes around its quote admit
+ * none of the three, no JSON text carries `V` verbatim, so the body's raw string framing never lies inside `V`.
+ */
+function jsonAdmitsVerbatim(v: string, quoteOffset: number): boolean {
+  const before = v.charAt(quoteOffset - 1)
+  const after = v.charAt(quoteOffset + 1)
+  const opens = before === '' || isJsonWs(before) || '{[,:'.includes(before)
+  const closes = after === '' || isJsonWs(after) || '}],:'.includes(after)
+  return opens || closes || before === '\\'
+}
+
 /** Every index of `needle` in `hay` (overlaps included). */
 function occurrences(hay: string, needle: string): number[] {
   const out: number[] = []
@@ -265,12 +346,18 @@ export function evaluateSqlContainment(i: SqlContainmentInput): ObservationalQuo
   // path segment, key or header name the application interpolates): every request byte but `V` itself is read.
   const route = routeTexts(req.route)
   if (route === null) return spec('request_route_unreadable')
+  const jsonBody = req.leaves.some(l => l.path === JSON_SHAPE_PATH)
+  if (jsonBody && quote === '"' && jsonAdmitsVerbatim(c.value, c.quoteOffset))
+    return uncontrolled('operand_not_host_fresh')
   const clientTexts = [
     slot.value.slice(0, vInSlot),
     req.method,
     req.operation,
     ...route,
-    ...req.leaves.flatMap(l => (l === slot ? [l.path] : [l.path, l.value])),
+    ...req.leaves.flatMap(l => [
+      ...leafNameTexts(l.path),
+      ...(l === slot ? [] : leafValueTexts(l)),
+    ]),
   ]
   if (clientTexts.some(t => carriesQuote(t, quote))) return uncontrolled('operand_not_host_fresh')
   let prev = -1
