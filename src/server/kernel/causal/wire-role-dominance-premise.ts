@@ -269,7 +269,10 @@ function scopeHolds(
       // A sibling call is an in-batch effect the quiet window cannot order (it may grant the actor the role first).
       return served.every(id => id === one.identity)
         ? { ok: true, mint: null }
-        : miss('wire_dominance_object_mismatch', 'probe batch carries a call besides the refused one')
+        : miss(
+            'wire_dominance_object_mismatch',
+            'probe batch carries a call besides the refused one',
+          )
     }
     case 'same_singleton_write':
       // A target addressing a wire object (a bound subject, or a path value some response showed at an exact slot) is

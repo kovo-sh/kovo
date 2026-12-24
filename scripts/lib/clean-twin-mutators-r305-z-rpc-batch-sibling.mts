@@ -123,7 +123,7 @@ export const R305_Z_FACTORIES: { readonly [N in R305ZMutatorName]: (v: V) => Mut
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
   kind: 'parameterized',
-  order: 100,
+  order: 25,
   variants: R305_Z_VARIANTS,
   factories: R305_Z_FACTORIES,
   families: { injectSiblingIntoRpcBatch: 'r305_z_rpc_batch_sibling' },
