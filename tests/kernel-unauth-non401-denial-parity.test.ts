@@ -979,10 +979,13 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     const sp = stepUp() as Record<string, Patch>
     const tenantHeaders = { ...JSON_REQ, 'x-tenant-id': 'acme' }
     const spProbeTenant = { ...sp.factorlessProbe!, requestHeaders: tenantHeaders }
+    // COUNCIL-ARM-IDENTITY W1-KERNEL: no control drops a probe selector, so the wrong-factor control carries it too.
+    const spWrongTenant = { ...sp.wrongFactorControl!, requestHeaders: tenantHeaders }
     confirms(
       evaluateStepUpFactorBypass({
         ...sp,
         factorlessProbe: spProbeTenant,
+        wrongFactorControl: spWrongTenant,
         unauthControl: {
           ...sp.unauthControl!,
           requestHeaders: { ...tenantHeaders, connection: 'keep-alive' },
@@ -993,6 +996,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       evaluateStepUpFactorBypass({
         ...sp,
         factorlessProbe: spProbeTenant,
+        wrongFactorControl: spWrongTenant,
         unauthControl: {
           ...sp.unauthControl!,
           status: 400,

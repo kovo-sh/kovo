@@ -54,14 +54,17 @@ function csrf(o: {
 }): CsrfBypassInput {
   const method = o.method ?? 'POST'
   const pre = o.preflight && ex('csrf-pre', 3, 'OPTIONS', 204, o.preflight)
+  // COUNCIL-ARM-IDENTITY W1-KERNEL: host controls re-carry every probe selector / negotiation line (no control drop).
+  const selectors = controlSelectors(o.headers ?? FORM)
   return {
     canary: CANARY,
     validCsrfControl: ex('csrf-valid', 1, method, 200, {
-      ...{ ...victim, csrfToken: 'valid', requestOrigin: ORIGIN },
+      ...{ ...victim, csrfToken: 'valid', requestOrigin: ORIGIN, requestHeaders: selectors },
       ...{ requestJson: { name: 'ctl' }, responseJson: { ok: true } },
     }),
     unauthControl: ex('csrf-unauth', 2, method, 401, {
       ...{ csrfToken: 'missing', requestOrigin: CROSS, requestJson: { name: 'anon' } },
+      requestHeaders: selectors,
       responseJson: { error: 'login_required' },
     }),
     beforeReadback: ex('csrf-before', 4, 'GET', 200, {
@@ -79,6 +82,11 @@ function csrf(o: {
     sessionCookieSameSite: o.sameSite === undefined ? 'None' : o.sameSite,
   }
 }
+
+/** The probe's non-credential headers a host control re-carries: all but credentials, body framing and initiator framing. */
+const NOT_SELECTOR = new Set(['origin', 'referer', 'cookie', 'authorization', 'content-type'])
+const controlSelectors = (h: Readonly<Record<string, string>>): Record<string, string> =>
+  Object.fromEntries(Object.entries(h).filter(([k]) => !NOT_SELECTOR.has(k.toLowerCase())))
 
 /** A credential-free preflight from `CROSS` that allows `method` + `content-type` with credentials. */
 const preflight = (method: string, res: Record<string, string> = {}, req = {}): Partial<Arm> => ({
@@ -225,7 +233,12 @@ describe('csrf_bypass browser-delivery gates (@kernel)', () => {
       }),
       PREFLIGHT,
     )
-    rejects(csrf({ headers: { accept: 'a'.repeat(100), Accept: 'b'.repeat(100) } }), PREFLIGHT)
+    // A repeated `Accept` has two readings, so no control binds it (COUNCIL-ARM-IDENTITY `negotiationPlanesBind`
+    // raw repeats first) before the Fetch preflight gate reads it.
+    rejects(
+      csrf({ headers: { accept: 'a'.repeat(100), Accept: 'b'.repeat(100) } }),
+      'target_mismatch',
+    )
     // Custom Sec-* / Proxy-* guard headers are not browser-automatic headers.
     rejects(csrf({ headers: { ...FORM, 'sec-csrf-token': '1' } }), PREFLIGHT)
     rejects(csrf({ headers: { ...FORM, 'proxy-authorization': 'Basic x' } }), PREFLIGHT)

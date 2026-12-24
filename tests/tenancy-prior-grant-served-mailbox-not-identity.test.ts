@@ -33,6 +33,7 @@ const ex = (over: Seeded): Ex => ({
   status: 200,
   actorPersona: null,
   actorTenant: null,
+  requestHeaders: {}, // an observed (empty) header plane: an unrecorded one never binds a readback
   ...over,
 })
 const prober = (id: string, seq: number, method: string, path: string, o: Partial<Ex> = {}): Ex =>

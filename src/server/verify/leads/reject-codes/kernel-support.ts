@@ -117,8 +117,15 @@ const SIGNED_URL_MINT = [
   'signed_url_no_prefix_escape',
 ] as const
 
-/** `negotiationPlanesBind` reasons (raw header-name repeat first, then an exact `Accept` / `Accept-Language` match). */
-const NEGOTIATION_BINDING = ['duplicate_header_key', 'negotiation_differs'] as const
+/**
+ * `negotiationPlanesBind` reasons (an unrecorded header plane, then a raw header-name repeat, then an exact `Accept` /
+ * `Accept-Language` match).
+ */
+const NEGOTIATION_BINDING = [
+  'negotiation_unobserved',
+  'duplicate_header_key',
+  'negotiation_differs',
+] as const
 
 export const KERNEL_SUPPORT_REJECT_CODES: OracleRejectCodes = {
   registry: 'kernel-support',

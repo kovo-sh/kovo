@@ -5,6 +5,9 @@
  * `application/json` and omitting `Vary`, so no response fact ever proves a negotiation header was ignored.
  *
  * One rule, in order:
+ *  0. Observed planes only (QA c60-31457d59f2): an arm whose request header plane was never recorded (`null` /
+ *     `undefined`) carries no readable negotiation; it never binds (`negotiation_unobserved`), not even another
+ *     unrecorded arm. An observed empty plane (`[]`) omits every negotiation line.
  *  1. Raw repeats first: an arm whose header lines repeat a name once trimmed and lowercased (`Accept` + `accept`) has
  *     two readings a first-wins server may pick between; it never binds (`duplicate_header_key`), before any value is
  *     inspected.
@@ -21,7 +24,13 @@
 import type { WireHeaderLine } from '../ir/types-wire.ts'
 
 /** Why two arms' negotiation planes do not bind (`kernel-support` reject codes). */
-export type NegotiationRejectCode = 'duplicate_header_key' | 'negotiation_differs'
+export type NegotiationRejectCode =
+  | 'negotiation_unobserved'
+  | 'duplicate_header_key'
+  | 'negotiation_differs'
+
+/** One arm's raw request header lines in wire order; `null` / `undefined` = the host recorded no header plane. */
+export type NegotiationArm = readonly WireHeaderLine[] | null | undefined
 
 export type NegotiationBinding =
   | { readonly ok: true }
@@ -30,6 +39,19 @@ export type NegotiationBinding =
 /** True when `lower` (a trimmed lowercase wire name) is a proactive negotiation request header. */
 export const isProactiveNegotiationHeader = (lower: string): boolean =>
   lower === 'accept' || lower === 'accept-language'
+
+/**
+ * An arm's recorded raw request header lines narrowed to the negotiation lines {@link negotiationPlanesBind} reads:
+ * every raw proactive negotiation line in wire order (a case-variant repeat kept, so it still never binds); `undefined`
+ * when the host recorded no header plane (`null` / `undefined`: `negotiation_unobserved`). Other repeated names are the
+ * caller's own raw header-plane binding.
+ */
+export function negotiationLinesOf(
+  lines: readonly WireHeaderLine[] | null | undefined,
+): NegotiationArm {
+  if (lines === null || lines === undefined) return undefined
+  return lines.filter(([k]) => isProactiveNegotiationHeader(k.trim().toLowerCase()))
+}
 
 /** The arm's trimmed proactive negotiation values by lowercase name; `null` when any header name repeats. */
 function negotiationPlane(lines: readonly WireHeaderLine[]): ReadonlyMap<string, string> | null {
@@ -46,12 +68,11 @@ function negotiationPlane(lines: readonly WireHeaderLine[]): ReadonlyMap<string,
 
 /**
  * Whether arms `a` and `b` (each its raw request header lines in wire order) carry the same proactive negotiation:
- * raw repeats first, then an exact per-name match where absent binds only absent (module doc).
+ * observed planes only, raw repeats first, then an exact per-name match where absent binds only absent (module doc).
  */
-export function negotiationPlanesBind(
-  a: readonly WireHeaderLine[],
-  b: readonly WireHeaderLine[],
-): NegotiationBinding {
+export function negotiationPlanesBind(a: NegotiationArm, b: NegotiationArm): NegotiationBinding {
+  if (a === null || a === undefined || b === null || b === undefined)
+    return { ok: false, reason: 'negotiation_unobserved' }
   const pa = negotiationPlane(a)
   const pb = negotiationPlane(b)
   if (pa === null || pb === null) return { ok: false, reason: 'duplicate_header_key' }

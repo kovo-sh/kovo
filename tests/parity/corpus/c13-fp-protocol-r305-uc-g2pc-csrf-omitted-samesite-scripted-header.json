@@ -172,6 +172,9 @@
           },
           "responseJson": {
             "ok": true
+          },
+          "requestHeaders": {
+            "x-requested-with": "XMLHttpRequest"
           }
         },
         "unauthControl": {
@@ -190,6 +193,9 @@
           },
           "responseJson": {
             "error": "login_required"
+          },
+          "requestHeaders": {
+            "x-requested-with": "XMLHttpRequest"
           }
         },
         "beforeReadback": {
@@ -286,6 +292,9 @@
           },
           "responseJson": {
             "ok": true
+          },
+          "requestHeaders": {
+            "accept-language": "en-US,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9"
           }
         },
         "unauthControl": {
@@ -304,6 +313,9 @@
           },
           "responseJson": {
             "error": "login_required"
+          },
+          "requestHeaders": {
+            "accept-language": "en-US,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9,en;q=0.9"
           }
         },
         "beforeReadback": {
