@@ -239,7 +239,7 @@ page, to the fake. If the app has its own setting for the API URL, `http://emula
 every start: use a channel's name, or the built-in `general` (`C000000001`) when the app needs a fixed channel id.
 Incoming webhooks use another host, `hooks.slack.com`, which Kovo does not route: point the app's webhook URL setting at
 the built-in `http://emulate:4003/services/T000000001/B000000001/X000000001`, which posts to `general`. In a lab without
-`github`, the healthcheck above fetches `http://127.0.0.1:4003/` instead.
+`github`, the healthcheck above fetches `http://127.0.0.1:4003/_kovo/health` instead.
 
 ### S3 object storage
 
@@ -290,8 +290,9 @@ The fake checks every signature as S3 does (Signature V4, and boto3's older pres
 expired URLs and unsigned reads. Set `"public_read": true` on a bucket only when the real one is public; an object the app
 uploads with the `public-read` ACL is readable without a signature. Browser uploads pass CORS from any origin. Objects live
 in memory: restarting `emulate` empties the buckets, so seed files through the app. In a lab without `github`, use
-`fetch('http://127.0.0.1:4007/').then(()=>process.exit(0),()=>process.exit(1))` as the healthcheck: an unsigned request
-answers 403.
+`fetch('http://127.0.0.1:4007/_kovo/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))` as the healthcheck. Kovo's
+layer answers `/_kovo/health` on every service's port, needs no credential there and logs nothing; an unsigned request to `/`
+would log a refusal at every check and flood `kovo lab logs`.
 
 ### Email through Resend
 
@@ -322,7 +323,7 @@ services:
 The app needs no other setting: Kovo routes `api.resend.com` to the fake (see "Faked vendor hosts" below). The fake refuses
 every other key. Each email it accepts goes to the lab's mail catcher, so `kovo lab mail --json` lists it with its links
 like mail sent over SMTP. The app may send from any domain. In a lab without `github`, use
-`fetch('http://127.0.0.1:4008/').then(()=>process.exit(0),()=>process.exit(1))` as the healthcheck.
+`fetch('http://127.0.0.1:4008/_kovo/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))` as the healthcheck.
 
 Never give a lab service a dotted name that looks like a public host: no network alias, `hostname`,
 `container_name` or service name such as `api.stripe.com`, `github.com` or `my-app.clerk.accounts.dev`. Kovo's server

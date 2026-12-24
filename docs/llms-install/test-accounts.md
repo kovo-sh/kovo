@@ -280,7 +280,9 @@ in Kovo: do not change `--login-url` or the secret. When it says Kovo did not le
 was added without that origin: remove it and add it again without `--origin`. When it says the account signed in but the page refused the session,
 the API may read only a token: see "Token accounts for an API that ignores cookies" above. `error` with `data.check.outcome` `refused` means Kovo would not send the secret
 to that address, so the secret is fine: do not remove the account. `rate_limited` means the app is throttling sign-ins,
-so the secret is fine too: wait `data.check.retryAfterSec` seconds, then test again. To test several accounts, name them all
+so the secret is fine too: wait `data.check.retryAfterSec` seconds, then test again; when that is null, `message` quotes what the
+app said, which may name a wait. `data.check.session` says whether Kovo `reused` the session it held or `signed_in` for this check.
+To test several accounts, name them all
 in one command (`kovo persona test ada alice bob --json`): Kovo waits as long as the app asks between them and answers one
 entry per account in `data.checks`. Accounts with the same problem are named together in `message`, with one `remediation`
 for all of them; an entry has its own `message` only when the account repeats another one. An entry whose `rateLimit` is not null was rate limited first: Kovo waited

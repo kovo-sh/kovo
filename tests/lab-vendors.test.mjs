@@ -86,9 +86,9 @@ test('a used feature the fake lacks becomes one question per vendor, with a comm
   assert.deepEqual(
     stripe.options.map(o => o.command),
     [
-      'kovo lab vendor stripe --use fake',
-      'kovo lab vendor stripe --use test',
-      'kovo lab vendor stripe --use off',
+      'kovo lab vendor stripe --use fake --json',
+      'kovo lab vendor stripe --use test --json',
+      'kovo lab vendor stripe --use off --json',
     ],
   )
   // Slack has no test-mode keys, so its question offers only the fake or off.
@@ -261,7 +261,7 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
       question: 'Use the fake, your Stripe test account, or turn Stripe off?',
       lacks: ['other'],
       recommended: 'fake',
-      options: [{ use: 'fake', text: 'fake', command: 'kovo lab vendor stripe --use fake' }],
+      options: [{ use: 'fake', text: 'fake', command: 'kovo lab vendor stripe --use fake --json' }],
     },
   ]
   const asks = {
@@ -275,7 +275,7 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
   assert.equal(human.envelope?.status, 'needs_human')
   // The lab is not the setup-selected app: option commands keep `--repo`, like the remediation commands.
   const [option] = human.data.vendorQuestions[0].options
-  assert.equal(option.command, `kovo lab vendor --repo ${h.repo} stripe --use fake`)
+  assert.equal(option.command, `kovo lab vendor --repo ${h.repo} stripe --use fake --json`)
   assert.deepEqual(human.data.vendorQuestions, [
     { ...questions[0], options: [{ ...questions[0].options[0], command: option.command }] },
   ])
@@ -433,9 +433,9 @@ test('a faked vendor the lab runs no Emulate service for asks with the lab-file 
   assert.deepEqual(
     q.options.map(o => o.command),
     [
-      'kovo lab vendor stripe --use fake',
-      'kovo lab vendor stripe --use test',
-      'kovo lab vendor stripe --use off',
+      'kovo lab vendor stripe --use fake --json',
+      'kovo lab vendor stripe --use test --json',
+      'kovo lab vendor stripe --use off --json',
     ],
   )
 
@@ -581,7 +581,7 @@ test('a vendor question recommends test mode when the app signs in through a fea
   )
   assert.ok(
     signIn.questions[0].options.some(
-      o => o.use === 'test' && o.command === 'kovo lab vendor clerk --use test',
+      o => o.use === 'test' && o.command === 'kovo lab vendor clerk --use test --json',
     ),
   )
 

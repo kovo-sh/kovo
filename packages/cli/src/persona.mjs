@@ -5,11 +5,11 @@ import { randomUUID } from 'node:crypto'
 import { clerkTestAddress, newClerkPassword, registerLabSignIn } from './lab-clerk.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import {
-  checkAddFlags, checkLoginUrlOrigin, mailAccountSecret, PROCESS_IO, readSecret, readStorageState, userPromptCommand,
+  checkAddFlags, checkLoginUrlOrigin, mailAccountSecret, mailSignInFixes, PROCESS_IO, readSecret, readStorageState, userPromptCommand,
 } from './persona-add-input.mjs'
 import { clerkUserNote, createClerkUserForPersona, labClerk, scrub, viaSignInProvider } from './persona-add-provider.mjs'
 import {
-  connect, labAppOrigin, noPositionals, personaProject, personaRef, pickPersona, textEmit, usage,
+  connect, labAppOrigin, noPositionals, personaLab, personaProject, personaRef, pickPersona, textEmit, usage,
 } from './persona-context.mjs'
 import { duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, sentCredentialKey } from './persona-duplicates.mjs'
 import { coverageFixes, personaCoverage, personaOrigins, personaViews } from './persona-scan.mjs'
@@ -128,12 +128,17 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
         : viaProvider.kind === 'mail' ? mailAccountSecret(flags, viaProvider.from) : await readSecret(flags, io)
       if (secret.kind === 'missing') {
         const command = userPromptCommand(ctx, flags, project)
+        // Every booted lab has the mail catcher; a `signIn.accounts` account has the provider's password.
+        const inLab = await personaLab(ctx, resolveHome(ctx, flags.dir), project) !== null
+        const byMail = inLab && viaProvider.kind === 'no' ? mailSignInFixes(ctx, flags, project) : []
         // The line itself is said once, as the remediation command (a terminal prints it under the message).
         const message = `${secret.reason} The user (not the agent) runs the line below in their own terminal and types `
           + 'it at a hidden prompt. Agents: relay that line in full and wait; never ask for the secret in chat or '
           + 'put it on a command line.'
+          + (byMail.length === 0 ? '' : ' An account the app mails a link or a code has no secret: run its --sign-in-via mail-link or '
+            + 'mail-code line yourself.')
         return emit('needs_human', message, { projectId: project.projectId, handle: flags.handle },
-          [{ text: 'The user runs this in their own terminal', command }])
+          [{ text: 'The user runs this in their own terminal', command }, ...byMail])
       }
       const loginConfig = {
         adapter: flags.adapter ?? 'browser_session', ...signInName,

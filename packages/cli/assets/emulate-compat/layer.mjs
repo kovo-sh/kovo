@@ -4,7 +4,8 @@
 // listens on each service's seed port itself, so app URLs such as `http://emulate:4001` do not change. Every request
 // passes the service's fixes (`services/<name>.mjs`) and goes to Emulate on loopback, never to any other host. When
 // Kovo mounts a TLS file (KOVO_COMPAT_TLS, transparent mode), the layer also serves the faked vendor host names over
-// HTTPS (`https-front.mjs`), routed by SNI to the same per-service proxies.
+// HTTPS (`https-front.mjs`), routed by SNI to the same per-service proxies. Each seed port also answers the container's
+// healthcheck, `GET /_kovo/health` (`proxy.mjs`), without a credential or a log line.
 //
 // Usage: node layer.mjs start --host 0.0.0.0 --seed /cfg/emulate.config.json --service github,stripe
 import { spawn } from 'node:child_process'
@@ -14,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { FAKE_TLS_ENV, readFrontConfig, serviceHosts, startHttpsFront } from './https-front.mjs'
-import { createProxy } from './proxy.mjs'
+import { accepts, createProxy } from './proxy.mjs'
 
 /**
  * @typedef {import('./proxy.mjs').Fix} Fix
@@ -117,18 +118,6 @@ function freePort() {
       const { port } = /** @type {import('node:net').AddressInfo} */ (server.address())
       server.close(() => resolve(port))
     })
-  })
-}
-
-/** Whether something accepts TCP connections on 127.0.0.1:port. @param {number} port */
-function accepts(port) {
-  return new Promise(resolve => {
-    const socket = net.connect({ host: '127.0.0.1', port })
-    socket.once('connect', () => {
-      socket.destroy()
-      resolve(true)
-    })
-    socket.once('error', () => resolve(false))
   })
 }
 

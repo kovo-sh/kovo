@@ -2,6 +2,7 @@
 // mark the personas that repeat an account.
 import { duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, repeatsSignInName } from './persona-duplicates.mjs'
 import { installUpdate } from './install-update.mjs'
+import { MAIL_SIGN_INS } from './lab-idp.mjs'
 import { blockedByKovo, describeSignInObservation, parseSignInObservation, signInObservationFix } from './persona-sign-in-observed.mjs'
 import { removeEach, subject } from './persona-test-output.mjs'
 import { normalizeOrigin } from './live-target.mjs'
@@ -56,7 +57,8 @@ function signInNextStep(outcome, persona) {
       return 'No signed-in session reached the page (no session was issued, the session cookie was dropped, or the '
         + `app redirected back to sign-in). Check that ${checkFirst(persona)} before changing the secret.`
     case 'rate_limited':
-      return 'Keep the persona and its secret.'
+      // An account that signs in with what the app mails it has no secret to keep.
+      return MAIL_SIGN_INS.includes(/** @type {any} */ (persona.signInVia)) ? 'Keep the persona.' : 'Keep the persona and its secret.'
     case 'blocked':
       return 'The app blocked the sign-in (for example a CAPTCHA, MFA or a locked account): resolve that on the '
         + 'account, then test again.'
@@ -91,10 +93,13 @@ function signInRemediation(outcome, persona, handles, projectId, retry, name) {
 
 /**
  * @typedef {{ outcome: string, origin: string | null, path: string | null, method: 'GET' | 'POST' | null, httpStatus: number | null,
- *   retryAfterSec: number | null, signIn: import('./persona-sign-in-observed.mjs').SignInObservation | null }} SignInCheck
+ *   retryAfterSec: number | null, session: 'reused' | 'signed_in' | null,
+ *   signIn: import('./persona-sign-in-observed.mjs').SignInObservation | null }} SignInCheck
  *   `path` and `httpStatus`: the check page and its own status, null when it was never opened (a sign-in that failed first
  *   has its page and status in `signIn`); `outcome` is the server's, `page_refused`
- *   ({@link refusedAfterSignIn} `account`) or `page_missing` (404 or 405); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none
+ *   ({@link refusedAfterSignIn} `account`) or `page_missing` (404 or 405); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none;
+ *   `session`: whether the check reused the session Kovo held or signed in, null for neither (a stored cookie or token, a
+ *   sign-in that failed, or a server that does not say)
  * @typedef {import('./persona-test-output.mjs').Said & { facts: string | null }} SignInWords
  *   `facts`: what a repeated account's message says before its duplicate advice, when the message's own advice is about the
  *   secret, else null; never the words of an error the server threw, whose advice contradicts the duplicate's
@@ -105,9 +110,15 @@ function signInRemediation(outcome, persona, handles, projectId, retry, name) {
  * @typedef {{ persona: PersonaView, verdict: SignInVerdict, rateLimit: RateLimitWait | null }} CheckedPersona
  */
 
+const SESSION_TEXT = Object.freeze({
+  reused: ' Kovo reused the session it already held, with no new sign-in.',
+  signed_in: ' Kovo signed in for this check.',
+  none: '',
+})
+
 /** A check that never opened a page. @param {string} outcome @returns {SignInCheck} */
 const unopenedCheck = outcome =>
-  ({ outcome, origin: null, path: null, method: null, httpStatus: null, retryAfterSec: null, signIn: null })
+  ({ outcome, origin: null, path: null, method: null, httpStatus: null, retryAfterSec: null, session: null, signIn: null })
 
 /**
  * The verdict of a persona whose sign-in email or username another persona already has: Kovo asks for no sign-in, which
@@ -162,6 +173,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     method: result?.method === 'POST' ? /** @type {const} */ ('POST') : /** @type {const} */ ('GET'),
     httpStatus: typeof result?.status === 'number' ? result.status : null,
     retryAfterSec: typeof result?.retryAfterSec === 'number' ? result.retryAfterSec : null,
+    session: result?.session === 'reused' || result?.session === 'signed_in' ? result.session : null,
     signIn: parseSignInObservation(result?.signIn),
   }
   // The server's observation (`authHint`) is said once, in the message.
@@ -169,14 +181,17 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   const where = `${check.method === 'POST' ? 'POST ' : ''}${check.origin ?? ''}${check.path ?? ''} (HTTP ${check.httpStatus ?? '?'})`
   if (check.outcome === 'ok') {
     return { status: 'ok', check, say: handles => ({
-      message: `${subject(handles)} ${handles.length === 1 ? 'signs' : 'sign'} in: ${where} differs from a signed-out request.`,
+      message: `${subject(handles)} ${handles.length === 1 ? 'signs' : 'sign'} in: ${where} differs from a signed-out request.${SESSION_TEXT[check.session ?? 'none']}`,
       fixes: [], facts: null,
     }) }
   }
   if (check.outcome === 'inconclusive') {
     // The token-account page helps only before the agent has named a request: a named one that answers alike is public.
     const token = persona.authKind === 'login' && target.kind === 'saved'
-    const what = check.method === 'POST' ? 'it answers the same' : 'the page looks the same'
+    const it = check.method === 'POST' ? 'it' : 'the page'
+    const what = result?.signedOut === 'varies'
+      ? `${it} answers every request differently, even`
+      : `${it} ${check.method === 'POST' ? 'answers' : 'looks'} the same`
     return { status: 'inconclusive', check, say: handles => ({
       message: `${subject(handles)} reached ${where}, but ${what} signed out, so Kovo cannot tell whether the sign-in worked. `
         + 'Missing is a request the app answers differently signed in, best one that returns the user\'s own id.'

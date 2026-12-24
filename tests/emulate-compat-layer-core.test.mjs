@@ -112,6 +112,28 @@ async function withProxy(service, run, opts = {}) {
   }
 }
 
+test('the health path answers without a credential or a log line, and follows Emulate', async () => {
+  const env = { KOVO_S3_ACCESS_KEY_ID: 'AKIALABKEY', KOVO_S3_SECRET_ACCESS_KEY: 'lab-only' }
+  const seed = { ...SEED, aws: { port: 4007, s3: { buckets: [{ name: 'app-a-uploads' }] } } }
+  const services = ['aws', 'slack', 'github']
+  const loaded = await loadFixes(services, seed, { env, log: () => {}, fronted: [] })
+  for (const service of services) {
+    const upstream = await fakeUpstream()
+    const proxy = await startProxy(service, upstream.port, { fixes: loaded.get(service) })
+    try {
+      const health = () => send(proxy.port, { path: '/_kovo/health' })
+      assert.equal((await health()).status, 200, service)
+      assert.deepEqual([proxy.logs, upstream.requests], [[], []], service)
+      await upstream.close()
+      assert.equal((await health()).status, 503, service)
+      assert.deepEqual(proxy.logs, [], service)
+    } finally {
+      await proxy.close()
+      await upstream.close()
+    }
+  }
+})
+
 test('github gate answers a made-up token with 401 Bad credentials and never reaches Emulate', () =>
   withProxy('github', async ({ upstream, proxy }) => {
     const res = await send(proxy.port, { path: '/user', headers: bearer('ghp_madeup') })

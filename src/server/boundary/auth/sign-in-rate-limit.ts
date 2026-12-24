@@ -1,10 +1,12 @@
 /**
  * Rate limiting seen while signing in: a sign-in the app (or its identity provider) throttled says nothing about the
  * credentials, so every sign-in adapter reports it as the typed `RATE_LIMITED` error with the wait the server asked for.
- * Read from the response status and standard headers only (RFC 6585 `429`, RFC 9110 `Retry-After`), never body wording.
+ * Read from the response status and standard headers only (RFC 6585 `429`, RFC 9110 `Retry-After`), never body wording:
+ * a body that names no such header's wait is quoted for the reader, never parsed for one.
  */
 import { declaredResetSec } from '../transport/rate-limit-headers.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
+import { parseJson, providerWords } from './login-observation.ts'
 import type { SignInResponder } from './login-observation.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
 import { PersonaRateLimitedError } from './persona-auth-types.ts'
@@ -34,22 +36,53 @@ export function rateLimitAnswer(
   return { status, retryAfterSec: wait === null ? null : Math.ceil(wait) }
 }
 
-/** The one operator-facing sentence for a throttled sign-in (`request`: method and `origin + pathname`). */
-export function describeRateLimit(who: string, request: string, limit: RateLimitAnswer): string {
+/**
+ * What a throttled answer says to its reader, on one line: the message of a JSON error body, else the first line of a
+ * plain-text one. Null when it says nothing quotable (no body, or an HTML page).
+ */
+function ownWords(body: string | undefined): string | null {
+  const text = body?.trim() ?? ''
+  if (text === '' || text.startsWith('<')) return null
+  const { codes, message } = providerWords(parseJson(text))
+  const json = text.startsWith('{') || text.startsWith('[')
+  const said = message ?? (json ? codes.join(', ') : text.split('\n', 1)[0]!)
+  // It reaches a terminal: no control character of the app's does.
+  // @syntactic-regex: wire-grammar Unicode General_Category Cc and White_Space — folded to one space
+  return said.replace(/[\s\p{Cc}]+/gu, ' ').trim() || null
+}
+
+/**
+ * The one operator-facing sentence for a throttled sign-in (`request`: method and `origin + pathname`; `body`: the
+ * answer's). Without a declared wait it quotes the app, whose words may well name one.
+ */
+export function describeRateLimit(
+  who: string,
+  request: string,
+  limit: RateLimitAnswer,
+  body: string | undefined,
+): string {
+  const words = limit.retryAfterSec === null ? ownWords(body) : null
   const wait =
-    limit.retryAfterSec === null
-      ? 'without saying how long to wait'
-      : `and asked to wait ${limit.retryAfterSec} s`
-  return `${who} is rate limiting Kovo: it answered ${request} with HTTP ${limit.status} ${wait}. The credentials were not judged.`
+    limit.retryAfterSec !== null
+      ? ` and asked to wait ${limit.retryAfterSec} s`
+      : words === null
+        ? ''
+        : ` and said "${words}"`
+  return `${who} is rate limiting Kovo: it answered ${request} with HTTP ${limit.status}${wait}. The credentials were not judged.`
 }
 
 /** The typed error for a throttled credential request of a non-browser sign-in, or nothing when it was not throttled. */
-export function rejectRateLimitedResponse(res: Response, method: string, url: string): void {
+export function rejectRateLimitedResponse(
+  res: Response,
+  body: string,
+  method: string,
+  url: string,
+): void {
   const limit = rateLimitAnswer(res.status, res.headers, Date.now())
   if (limit === null) return
   const request = `${method} ${sanitizedOriginPath(url) ?? 'the sign-in URL'}`
   throw new PersonaRateLimitedError(
-    describeRateLimit('The app', request, limit),
+    describeRateLimit('The app', request, limit, body),
     limit.retryAfterSec,
   )
 }
@@ -87,7 +120,7 @@ export function signInRateLimit(input: {
       continue
     const who = responder === 'app' ? 'The app' : "The app's identity provider"
     const request = `${exchange.method} ${sanitizedOriginPath(exchange.url) ?? 'a sign-in request'}`
-    longest = { limit, message: describeRateLimit(who, request, limit) }
+    longest = { limit, message: describeRateLimit(who, request, limit, exchange.responseBody) }
   }
   return longest === null
     ? null
