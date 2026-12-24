@@ -259,12 +259,12 @@ function scopeHolds(
       if (one.kind !== 'call')
         return miss('wire_dominance_object_mismatch', 'denied request is not one JSON-RPC call')
       const served = s.rpcBatchServed(pf.exchangeId)
-      if (
-        canonicalMethod(sep.method) !== canonicalMethod(pf.method) ||
-        !samePathOn(sep, pf) ||
-        served === null ||
-        !served.includes(one.identity)
-      )
+      const carried =
+        canonicalMethod(sep.method) === canonicalMethod(pf.method) &&
+        samePathOn(sep, pf) &&
+        served !== null &&
+        served.includes(one.identity)
+      if (!carried)
         return miss('wire_dominance_object_mismatch', 'probe batch does not serve the refused call')
       // A sibling call is an in-batch effect the quiet window cannot order (it may grant the actor the role first).
       return served.every(id => id === one.identity)
