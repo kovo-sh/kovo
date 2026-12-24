@@ -627,9 +627,10 @@ export async function createInProcessExecutionSeam(
     const declared = declaredPrincipals(opts.personas, session.approvedOrigins)
     // The cell attests its own target (a declared lab off loopback included), so its seal reads that, not the session's.
     const forkUniverse = cellForkUniverse(opts, fsSentinel)
-    const { primaryOrigin: targetOrigin, personas } = session
+    const { primaryOrigin, approvedOrigins, personas } = session
     sealRunEgress(services.broker, run.id, {
-      ...{ targetOrigin, personas, forkUniverse: () => forkUniverse },
+      approvedOrigins: [primaryOrigin, ...approvedOrigins],
+      ...{ personas, forkUniverse: () => forkUniverse },
     })
     const bound = Object.create(session, {
       principals: { value: declared.principals },

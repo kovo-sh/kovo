@@ -200,7 +200,7 @@ async function retestInScratchStore(
     const broker = new RequestBroker()
     // One retest is all this process sends: no other round shares its personas, and no lab here could fork the target.
     sealRunEgress(broker, runId, {
-      ...{ targetOrigin: opts.origin, personas: new Map() },
+      ...{ approvedOrigins: [opts.origin], personas: new Map() },
       forkUniverse: () =>
         runForkUniverseBinding(null, runId, labRunAttachScope(false, opts.origin)),
     })

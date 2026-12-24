@@ -28,7 +28,7 @@ export class SealedRunBroker extends RequestBroker {
     const runKey = super.resolveScopeRunKey(...args)
     if (runKey !== normalizeRunKey(null) && !this.#sealed.has(runKey))
       sealRunEgress(this, runKey, {
-        ...{ targetOrigin: 'http://app-a.test', personas: new Map() },
+        ...{ approvedOrigins: ['http://app-a.test'], personas: new Map() },
         forkUniverse: remoteForkUniverse,
       })
     return runKey

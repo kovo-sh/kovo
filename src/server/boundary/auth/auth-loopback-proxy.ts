@@ -21,9 +21,10 @@ export interface AuthPolicyCell {
 }
 
 /**
- * What a sign-in browser's sockets carry is the persona's own sign-in on the origins its policy admits, which must reach
- * the app whatever it writes: each client message is relayed, and none is recorded (a frame may hold a credential). Only
- * the profiles {@link isSignIn} names use it; it is the one admit-all relay `egress-admit-forward-required` allows here.
+ * What a person signing in by hand sends on a socket is their own sign-in on the origins their policy admits, which must
+ * reach the app whatever it writes: each client message is relayed, and none is recorded (a frame may hold a credential).
+ * Only the profile {@link isOperatorDriven} names uses it; it is the one admit-all relay `egress-admit-forward-required`
+ * allows here.
  */
 export const SIGN_IN_WS_RELAY: BrowserWsRelay = Object.freeze({
   tap: UNRECORDED_WS_TAP,
@@ -31,12 +32,12 @@ export const SIGN_IN_WS_RELAY: BrowserWsRelay = Object.freeze({
   dial: { kind: 'open', reason: 'a tunnel was admitted by the auth policy' },
 } as const)
 
-/** Whether an operator's sign-in, not an unattended visit, drives the profile's browser. */
-function isSignIn({ profile }: AuthOriginPolicy): boolean {
+/** Whether a person drives the profile's browser. A `form_login` is a script: a run signs in again with it mid-run. */
+function isOperatorDriven({ profile }: AuthOriginPolicy): boolean {
   switch (profile) {
-    case 'form_login':
     case 'interactive_capture':
       return true
+    case 'form_login':
     case 'headless_refresh':
     case 'credential_fetch':
       return false
@@ -46,11 +47,12 @@ function isSignIn({ profile }: AuthOriginPolicy): boolean {
 }
 
 /**
- * An unattended refresh writes only what its policy names. A client message proven read-only is a read of the path its
- * socket opened on; any other one is a `WS` write there, which passes only by an exact custody-manifest tuple.
+ * An unattended browser writes on a socket only what its policy names. A client message proven read-only is a read of the
+ * path its socket opened on; any other one is a `WS` write there, which a refresh passes only by an exact custody-manifest
+ * tuple and a form login never does.
  */
 function admitAuthClientMessage({ current }: AuthPolicyCell, message: WsSocketMessage): void {
-  if (isSignIn(current)) return
+  if (isOperatorDriven(current)) return
   const { upgradeUrl: url } = message
   const method = isProvenReadOnlyClientMessage(message) ? 'GET' : 'WS'
   const verdict = current.evaluateEgress({ origin: url.origin, method, url })
@@ -58,17 +60,17 @@ function admitAuthClientMessage({ current }: AuthPolicyCell, message: WsSocketMe
 }
 
 /**
- * How the browser of `cell`'s profile relays its sockets. A refresh connects no `wss:` socket: its proxy must let the
- * `https:` tunnels of its page loads through, and cannot tell a socket's tunnel from one of them.
+ * How the browser of `cell`'s profile relays its sockets. An unattended one connects no `wss:` socket: its proxy must let
+ * the `https:` tunnels of its page loads through, and cannot tell a socket's tunnel from one of them.
  */
 export function authWsRelayOf(cell: AuthPolicyCell): BrowserWsRelay {
-  if (isSignIn(cell.current)) return SIGN_IN_WS_RELAY
+  if (isOperatorDriven(cell.current)) return SIGN_IN_WS_RELAY
   return Object.freeze({
     tap: UNRECORDED_WS_TAP,
     admitClientMessage: async (message: WsSocketMessage) => admitAuthClientMessage(cell, message),
     dial: {
       kind: 'refused',
-      reason: 'an unattended refresh opens no socket its proxy cannot read',
+      reason: 'an unattended sign-in browser opens no socket its proxy cannot read',
     },
   } as const)
 }
@@ -88,8 +90,9 @@ async function admitAuthForward(cell: AuthPolicyCell, hop: LoopbackForwardHop): 
       return
     }
     case 'tunnel': {
-      const { hostname, port } = hop.url
-      if (!cell.current.connectAllowed(hostname, Number(port || 443)))
+      const { hostname, port, protocol } = hop.url
+      const dialed = Number(port || (protocol === 'https:' ? 443 : 80))
+      if (!cell.current.connectAllowed(hostname, dialed))
         throw new Error(`auth policy refused a tunnel to "${hop.url.host}"`)
       return
     }

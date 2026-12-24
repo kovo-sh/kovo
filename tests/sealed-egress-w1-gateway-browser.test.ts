@@ -13,6 +13,7 @@ import { describe, test, type TestContext } from 'node:test'
 import {
   buildPlaywrightChromiumLaunchOptions,
   loadPlaywrightChromium,
+  newHardenedBrowserContext,
 } from '../src/server/boundary/browser/launch.ts'
 import type {
   BrowserInteractiveAction,
@@ -31,7 +32,24 @@ import {
 } from '../src/server/boundary/egress/exact-origin-proxy.ts'
 import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import type { BrowserContext } from 'playwright-core'
+import {
+  installFormContextEgressGuards,
+} from '../src/server/boundary/auth/persona-auth-browser.ts'
+import type {
+  PersonaAuthStrategyDeps,
+  PlaywrightFormContext,
+} from '../src/server/boundary/auth/persona-auth-types.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { BrokerDenied, RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { Execution } from '../src/server/execution.ts'
+import { LabRunner } from '../src/server/lab-runner.ts'
+import { sealGrantEgress, sealRunEgress } from '../src/server/orchestration/run-egress-seal.ts'
+import { authProxy, formPolicy } from './helpers/auth-origin-policy-helpers.ts'
+import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
+import { openLiveTestSession } from './helpers/live-run-graph.ts'
+import { withEnv } from './helpers/with-env.ts'
+import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import { isReplaySafeReadMethod } from '../src/server/core/http/method-semantics.ts'
 import { isProvenReadOnlyClientMessage } from '../src/server/protocol/ws-client-message-proof.ts'
@@ -497,29 +515,8 @@ describe('unreadable tunnel', () => {
  * its sockets do reach the gate under test.
  */
 async function realBrowser(t: TestContext, cert: string | null): Promise<ScopedBrowser | null> {
-  const lab = process.env.KOVO_ALLOW_LOCAL_LAB
-  process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-  t.after(() => {
-    if (lab === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
-    else process.env.KOVO_ALLOW_LOCAL_LAB = lab
-  })
-  const { args, ...options } = buildPlaywrightChromiumLaunchOptions({ env: process.env })
-  const spki =
-    cert === null
-      ? []
-      : [
-          `--ignore-certificate-errors-spki-list=${createHash('sha256')
-            .update(new X509Certificate(cert).publicKey.export({ type: 'spki', format: 'der' }))
-            .digest('base64')}`,
-        ]
-  let browser: PlaywrightBrowserLike
-  try {
-    const chromium = await loadPlaywrightChromium<PlaywrightBrowserLike>()
-    browser = await chromium.launch({ ...options, args: [...args, ...spki] })
-  } catch (err) {
-    t.skip(`no Playwright Chromium on this node: ${String(err)}`)
-    return null
-  }
+  const browser = await launchChromium(t, cert)
+  if (browser === null) return null
   const broker = new SealedRunBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   const launched = new Proxy(browser, {
     get(target, key) {
@@ -537,6 +534,35 @@ async function realBrowser(t: TestContext, cert: string | null): Promise<ScopedB
   const scoped = new ScopedBrowser(broker, { launchBrowser: async () => launched })
   t.after(() => scoped.close())
   return scoped
+}
+
+/** A real Chromium that trusts `cert`, on a local-lab server; `null` (test skipped): this node has none. */
+async function launchChromium(
+  t: TestContext,
+  cert: string | null,
+): Promise<PlaywrightBrowserLike | null> {
+  const lab = process.env.KOVO_ALLOW_LOCAL_LAB
+  process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+  t.after(() => {
+    if (lab === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
+    else process.env.KOVO_ALLOW_LOCAL_LAB = lab
+  })
+  const { args, ...options } = buildPlaywrightChromiumLaunchOptions({ env: process.env })
+  const spki =
+    cert === null
+      ? []
+      : [
+          `--ignore-certificate-errors-spki-list=${createHash('sha256')
+            .update(new X509Certificate(cert).publicKey.export({ type: 'spki', format: 'der' }))
+            .digest('base64')}`,
+        ]
+  try {
+    const chromium = await loadPlaywrightChromium<PlaywrightBrowserLike>()
+    return await chromium.launch({ ...options, args: [...args, ...spki] })
+  } catch (err) {
+    t.skip(`no Playwright Chromium on this node: ${String(err)}`)
+    return null
+  }
 }
 
 function visit(
@@ -707,5 +733,185 @@ describe('scoped browser on a real Chromium', () => {
     assert.deepEqual(unsafe, [
       { method: 'WS', url: `${app.origin}${LIVEVIEW_V2}`, setCookie: false },
     ])
+  })
+
+  test('a form login loads its page and reads; it writes nothing on a socket and dials no wss: one', async t => {
+    for (const scheme of schemes(t)) {
+      const browser = await launchChromium(t, scheme.cert ?? null)
+      if (browser === null) return
+      t.after(() => browser.close())
+      const live = await startLiveApp(t, scheme)
+      const policy = formPolicy({ origin: live.origin, allowLocalLab: true })
+      const proxy = await authProxy(policy)
+      t.after(() => proxy.close())
+      const context = await newHardenedBrowserContext(
+        browser as unknown as {
+          newContext(options?: Record<string, unknown>): Promise<BrowserContext>
+        },
+        {
+          ...{ ignoreHTTPSErrors: false, javaScriptEnabled: true, serviceWorkers: 'block' },
+          proxy: proxy.proxyConfig,
+        },
+      )
+      const safe = { browserHostSafety: async () => ({ safe: true, addresses: ['127.0.0.1'] }) }
+      await installFormContextEgressGuards(
+        safe as unknown as PersonaAuthStrategyDeps,
+        context as unknown as PlaywrightFormContext,
+        policy,
+      )
+      const page = await context.newPage()
+      assert.equal((await page.goto(live.origin))?.status(), 200, scheme.kind)
+      if (scheme.kind === 'http') await page.waitForSelector('body[data-live]')
+      const closed = await page.evaluate(
+        async ([url, submit]) => {
+          const socket = new WebSocket(url!)
+          socket.onopen = () => socket.send(submit!)
+          return await new Promise<number>(done => (socket.onclose = event => done(event.code)))
+        },
+        [`${live.wsOrigin}${LIVEVIEW_V2}`, SUBMIT],
+      )
+      assert.equal(closed, 1008, scheme.kind)
+      const sent = live.upgrades.filter(u => u.path === LIVEVIEW_PATH).map(u => u.c2s)
+      assert.deepEqual(sent, scheme.kind === 'http' ? [[LIVEVIEW_JOIN], []] : [], scheme.kind)
+      assert.deepEqual(live.mutations, [])
+    }
+  })
+})
+
+// ---- every approved origin of a run ----------------------------------------------------------------
+
+describe('the seal of a multi-origin run', () => {
+  const RUN = 'run-multi'
+  const BOB = '/users/6f0c1b52-3f0e-4c1a-9a55-0d2f3a7b1c02'
+  const IDS: Readonly<Record<string, string>> = {
+    admin: '6f0c1b52-3f0e-4c1a-9a55-0d2f3a7b1c01',
+    bob: BOB.slice('/users/'.length),
+  }
+  const FORKABLE = () =>
+    ({ kind: 'no_lab', reason: 'test_forkable', forkability: forkableAtS0 }) as const
+
+  /** One service of the stack: `/me` answers the caller, any other method is a write. */
+  async function service(t: TestContext, host: string) {
+    const writes: string[] = []
+    const server = createServer((req, res) => {
+      if (req.method !== 'GET') writes.push(`${req.method} ${req.url}`)
+      const handle = String(req.headers.authorization ?? '').slice('Bearer '.length)
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(req.url === '/me' ? { id: IDS[handle], name: handle } : { ok: true }))
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => (server.closeAllConnections(), server.close()))
+    return { origin: `http://${host}:${(server.address() as AddressInfo).port}`, writes }
+  }
+
+  async function openStack(t: TestContext) {
+    const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+    t.after(() => env[Symbol.dispose]())
+    const [app, api, other] = await Promise.all(
+      ['app.lab', 'api.lab', 'other.lab'].map(host => service(t, host)),
+    )
+    const personas = new Map(
+      Object.keys(IDS).map(handle => [
+        handle,
+        {
+          ...{ id: `persona-${handle}`, handle, roleLabel: handle, authKind: 'header' },
+          ...{ headerName: 'Authorization', secret: `Bearer ${handle}`, canaryMarkers: [] },
+          originAllowlist: [app!.origin, api!.origin, other!.origin],
+        } as unknown as ResolvedPersona,
+      ]),
+    )
+    const grant: Grant = {
+      ...{ tier: 3, allowLocalLab: true, maxRpsPerOrigin: 1_000, personas },
+      ...{ canRead: () => true, audit: () => undefined },
+      isStateChangeApproved: () => STATE_CHANGE_APPROVED,
+    }
+    const broker = new RequestBroker({
+      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    })
+    t.after(() => broker.closeTransport())
+    const http = (method: 'GET' | 'PATCH', origin: string, pathAndQuery: string, persona: string) =>
+      broker.executeHttp(
+        {
+          ...{ origin, method, pathAndQuery, persona, runId: RUN, hopCustody: 'isolated_prove' },
+          egress: { plane: 'script_http', roundId: 'r1' },
+          ...(method === 'GET' ? {} : { body: '{"role":"admin"}' }),
+        },
+        grant,
+        AbortSignal.timeout(5_000),
+      )
+    const attest = async () => {
+      for (const persona of Object.keys(IDS)) await http('GET', app!.origin, '/me', persona)
+    }
+    return { app: app!, api: api!, other: other!, personas, broker, http, attest }
+  }
+
+  test('a write at a shared account is refused on every approved origin, and on no other', async t => {
+    const { app, api, other, personas, broker, http, attest } = await openStack(t)
+    const approvedOrigins = [app.origin, api.origin] as const
+    sealRunEgress(broker, RUN, { approvedOrigins, personas, forkUniverse: FORKABLE })
+    await attest()
+    for (const { origin } of [api, app])
+      await assert.rejects(
+        http('PATCH', origin, BOB, 'admin'),
+        (err: unknown) =>
+          err instanceof BrokerDenied && err.reasonCode === 'fork_scope_unsupported',
+      )
+    assert.equal(
+      broker.openRoundEgressJudge(RUN, 'r1').firstRefusal()?.code,
+      'live_principal_write',
+    )
+    assert.deepEqual([app.writes, api.writes], [[], []])
+    assert.equal((await http('GET', api.origin, BOB, 'admin')).status, 200)
+    assert.equal((await http('PATCH', other.origin, BOB, 'admin')).status, 200)
+    assert.deepEqual(other.writes, [`PATCH ${BOB}`])
+  })
+
+  test('a write admitted on one origin exempts its revert there, not the same path elsewhere', async t => {
+    const { app, api, personas, broker, http, attest } = await openStack(t)
+    const approvedOrigins = [app.origin, api.origin] as const
+    sealRunEgress(broker, RUN, { approvedOrigins, personas, forkUniverse: FORKABLE })
+    // Nothing attested whose account the path names yet.
+    assert.equal((await http('PATCH', app.origin, BOB, 'admin')).status, 200)
+    await attest()
+    assert.equal((await http('PATCH', app.origin, BOB, 'admin')).status, 200)
+    await assert.rejects(http('PATCH', api.origin, BOB, 'admin'), BrokerDenied)
+    assert.deepEqual([app.writes.length, api.writes.length], [2, 0])
+  })
+
+  test('the grant and the run session both seal every approved origin, and only those', async t => {
+    const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+    t.after(() => env[Symbol.dispose]())
+    const { storage } = makeStore(t)
+    const seeds = ['http://127.0.0.1:3000', 'http://127.0.0.1:4000']
+    const { run } = await setupApprovedRun(storage, { seeds, environment: 'local-lab', tier: 1 })
+    assert.equal(run.approved.length, 2)
+    const sealed: (readonly string[])[] = []
+    class RecordingBroker extends RequestBroker {
+      override bindRunEgressSeal(...args: Parameters<RequestBroker['bindRunEgressSeal']>): void {
+        sealed.push(args[1].approvedOrigins)
+        super.bindRunEgressSeal(...args)
+      }
+    }
+    const broker = new RecordingBroker({})
+    t.after(() => broker.closeTransport())
+    const labRunner = new LabRunner()
+    sealGrantEgress(broker, labRunner, run, new Map())
+    sealGrantEgress(broker, labRunner, { ...run, approved: run.approved.slice(1) }, new Map())
+    sealGrantEgress(broker, labRunner, { ...run, candidates: [], approved: [] }, new Map())
+    const second = run.candidates.find(c => c.id === run.approved[1])!.origin
+    assert.deepEqual(sealed.splice(0), [seeds, [second], ['http://127.0.0.1']])
+    storage.updateRun(run.id, { status: 'running' })
+    const execution = new Execution(storage)
+    const session = openLiveTestSession(
+      {
+        ...{ storage, broker, personaAuth: execution.personaAuth, profiles: [] },
+        ...{ canaryBroker: execution.canaryBroker, signal: new AbortController().signal },
+        ...{ maxDurationMs: 60_000, permitted: () => true },
+      },
+      storage.run(run.id),
+    )
+    await session.dispose()
+    assert.deepEqual(sealed, [seeds])
   })
 })

@@ -335,7 +335,8 @@ export function openRunSession(
   const forkSource = runForkSourceOf(graph.config.forkSource, labRunner ?? null)
   const forkUniverse = runForkUniverseBinding(forkSource, run.id, forkScope)
   sealRunEgress(graph.broker, run.id, {
-    ...{ targetOrigin: primaryOrigin, personas, forkUniverse: () => forkUniverse },
+    approvedOrigins: [primaryOrigin, ...approvedOrigins],
+    ...{ personas, forkUniverse: () => forkUniverse },
   })
   // W0-C: the run's signing key + lab physical sensors (lab / attach + a bound ext host only; else typed absence).
   const labSensors = bindRunLabSensors(graph, labRunner, {

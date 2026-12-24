@@ -182,7 +182,7 @@ async function openRun(t: TestContext, forkability: ForkabilityResolver) {
   }
   const bind = (runId: string) =>
     broker.bindRunEgressSeal(runId, {
-      targetOrigin: live.origin,
+      approvedOrigins: [live.origin],
       sharedPersonas: () => new Set(['admin', 'bob']),
       forkability,
     })

@@ -35,12 +35,15 @@ function forkabilityOf(universe: ProveForkUniversePort): ForkabilityResolver {
   }
 }
 
-/** Seal `runId`'s live `targetOrigin`. `personas`: the run's own, of which a disposable pool account is not shared. */
+/**
+ * Seal `runId`'s live target. `approvedOrigins`: the run's primary origin, then every other approved one (repeats are
+ * fine). `personas`: the run's own, of which a disposable pool account is not shared.
+ */
 export function sealRunEgress(
   broker: SealingBroker,
   runId: string,
   target: {
-    readonly targetOrigin: string
+    readonly approvedOrigins: readonly [primary: string, ...others: string[]]
     readonly personas: ReadonlyMap<string, ResolvedPersona>
     /** Read per judged write: a lab booted after the binding is the one that answers. */
     readonly forkUniverse: () => ProveForkUniversePort
@@ -52,7 +55,7 @@ export function sealRunEgress(
       .map(([handle]) => handle),
   )
   broker.bindRunEgressSeal(runId, {
-    targetOrigin: target.targetOrigin,
+    approvedOrigins: [...new Set(target.approvedOrigins.map(origin => new URL(origin).origin))],
     sharedPersonas: () => shared,
     forkability: signal => forkabilityOf(target.forkUniverse())(signal),
   })
@@ -65,13 +68,14 @@ export function sealGrantEgress(
   run: Run,
   personas: ReadonlyMap<string, ResolvedPersona>,
 ): void {
-  const targetOrigin = runPrimaryOriginOf(run)
+  const primaryOrigin = runPrimaryOriginOf(run)
+  const approved = run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)
   sealRunEgress(broker, run.id, {
-    targetOrigin,
+    approvedOrigins: [primaryOrigin, ...approved],
     personas,
     forkUniverse: () => {
       const booted = labRunner.oobPeerTopologyFor(run.id) !== undefined
-      return runForkUniverseBinding(labRunner, run.id, labRunAttachScope(booted, targetOrigin))
+      return runForkUniverseBinding(labRunner, run.id, labRunAttachScope(booted, primaryOrigin))
     },
   })
 }

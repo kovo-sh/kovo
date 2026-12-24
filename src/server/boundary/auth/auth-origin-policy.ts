@@ -491,7 +491,7 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
 
 /**
  * Form/OIDC login browser: exact origins (allowlist + login origin) are reachable with any method; other in-scope
- * origins (the allowlist + login origin scope) only read-only; plaintext only exactly. `idpOrigins` are the lab sign-in
+ * origins (the allowlist + login origin scope) only read-only; plaintext only exactly; no unproven socket message (`WS`). `idpOrigins` are the lab sign-in
  * identity providers the host registered for the persona (`lab-sign-in-providers.ts`): HTTPS only, any method (the
  * sign-in widget navigates and submits there), and never an exact credential origin (no cookie, storage or bearer
  * capture, no lab plaintext grant). `assetOrigins` are those providers' declared asset hosts: HTTPS reads only.
@@ -527,6 +527,13 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
     if (isValidPort(port)) ports.add(port)
   }
   const evaluateEgress = ({ origin, method, url }: AuthEgressRequest): EgressVerdict => {
+    // A socket message nothing proves read-only (`auth-loopback-proxy.ts`): this browser signs in over HTTP alone.
+    if (method === 'WS') {
+      return {
+        allowed: false,
+        reason: `Form-login proxy denied an unproven WebSocket message to "${origin}".`,
+      }
+    }
     if (signInProviders.has(origin) && url.protocol === 'https:') return ALLOWED
     const assetRead = method === 'CONNECT' || method === 'GET' || method === 'HEAD'
     if (signInAssets.has(origin) && url.protocol === 'https:' && assetRead) return ALLOWED

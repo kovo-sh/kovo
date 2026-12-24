@@ -48,7 +48,16 @@ import {
 } from '../src/server/boundary/browser/launch.ts'
 import type { TappablePageWebSocketRoute } from '../src/server/boundary/browser/scoped-browser-ws-tap.ts'
 import { WebSocketSession } from '../src/server/boundary/transport/transport-websocket.ts'
-import { interactivePolicy, refreshPolicy, refreshProxy } from './helpers/auth-origin-policy-helpers.ts'
+import type { AuthOriginPolicy } from '../src/server/boundary/auth/auth-origin-policy.ts'
+import type { LoopbackForwardHop } from '../src/server/boundary/egress/gateway-types.ts'
+import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
+import {
+  authProxy,
+  formPolicy,
+  interactivePolicy,
+  refreshPolicy,
+  refreshProxy,
+} from './helpers/auth-origin-policy-helpers.ts'
 import {
   GRAPHQL_PATH,
   GRAPHQL_SUBPROTOCOL,
@@ -1230,12 +1239,12 @@ describe('persona-scoped request binding', () => {
   })
 })
 
-describe('sockets of an unattended session refresh', () => {
+describe('sockets of an unattended sign-in browser', () => {
   const APP = 'https://app.northstar.example'
   const target = { targetUrl: new URL(APP), allowLocalLab: false }
 
-  /** What the refresh browser's guard does with one page socket. */
-  async function pageSocket(url: string) {
+  /** What the guard of `policy`'s browser does with one page socket. */
+  async function pageSocket(url: string, policy: AuthOriginPolicy) {
     const scripts: string[] = []
     const routed: ((ws: BrowserGuardWebSocketRoute) => Promise<void> | void)[] = []
     await installBrowserContextEgressGuards(
@@ -1246,7 +1255,7 @@ describe('sockets of an unattended session refresh', () => {
       {
         blockedReason: 'blocked',
         allowWebSocket: () => true,
-        wsRelay: authWsRelayOf({ current: refreshPolicy(target) }),
+        wsRelay: authWsRelayOf({ current: policy }),
       },
     )
     const seen = { connected: false, code: 0 }
@@ -1267,9 +1276,11 @@ describe('sockets of an unattended session refresh', () => {
   }
 
   test('a live wss: socket is closed unconnected, and no Worker may dial one instead', async () => {
-    const { connected, code, scripts } = await pageSocket(`${APP.replace('https', 'wss')}/live`)
-    assert.deepEqual([connected, code], [false, 1008])
-    assert.ok(scripts.some(script => script.includes('SharedWorker')))
+    for (const policy of [refreshPolicy(target), formPolicy({ origin: APP, allowLocalLab: false })]) {
+      const socket = await pageSocket(`${APP.replace('https', 'wss')}/live`, policy)
+      assert.deepEqual([socket.connected, socket.code], [false, 1008], policy.profile)
+      assert.ok(socket.scripts.some(script => script.includes('SharedWorker')))
+    }
   })
 
   test('only a proven read or an exact custody-manifest tuple is relayed; an operator sign-in relays all', async () => {
@@ -1292,6 +1303,38 @@ describe('sockets of an unattended session refresh', () => {
     await assert.rejects(minted.admitClientMessage(elsewhere), /blocked non-GET/)
     const signIn = interactivePolicy({ ...target, targetOrigins: [APP], scopePolicy: undefined })
     assert.equal(authWsRelayOf({ current: signIn }), SIGN_IN_WS_RELAY)
+  })
+
+  test('a form login is a script: its relay judges every message and dials no wss: socket', async () => {
+    const relay = authWsRelayOf({ current: formPolicy({ origin: APP, allowLocalLab: false }) })
+    assert.notEqual(relay, SIGN_IN_WS_RELAY)
+    assert.equal(relay.dial.kind, 'refused')
+    const socket = { upgradeUrl: new URL('/session', APP), negotiatedSubprotocol: null }
+    const message = (text: string) => ({ ...socket, opcode: 'text' as const, payload: Buffer.from(text) })
+    await relay.admitClientMessage(message('ping'))
+    await assert.rejects(relay.admitClientMessage(message('rotate')), /unproven WebSocket message/)
+  })
+
+  test('a tunnel is admitted by the port its scheme dials: http: is 80, https: is 443', async t => {
+    /** The admission the real proxy of `policy` was opened with. */
+    const admissionOf = async (policy: AuthOriginPolicy) => {
+      const opened: ((hop: LoopbackForwardHop) => Promise<void>)[] = []
+      const proxy = await authProxy(policy, undefined, {
+        ...defaultEgressBoundary,
+        createLoopbackProxy: async proxyPolicy => {
+          opened.push(async hop => void (await proxyPolicy.admitForward(hop)))
+          return await defaultEgressBoundary.createLoopbackProxy(proxyPolicy)
+        },
+      })
+      t.after(() => proxy.close())
+      return (url: string) => opened[0]!({ kind: 'tunnel', url: new URL(url) })
+    }
+    const plain = await admissionOf(refreshPolicy({ targetUrl: new URL('http://app.lab'), allowLocalLab: true }))
+    await plain('http://app.lab:80')
+    await assert.rejects(plain('https://app.lab'), /refused a tunnel/)
+    const secure = await admissionOf(formPolicy({ origin: APP, allowLocalLab: false }))
+    await secure(APP)
+    await assert.rejects(secure(APP.replace('https:', 'http:')), /refused a tunnel/)
   })
 
   test('its proxy judges each ws:// message by the socket protocol: 0 bytes of a write reach the app', async t => {
