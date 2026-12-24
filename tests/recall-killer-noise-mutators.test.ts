@@ -261,10 +261,12 @@ describe('noise recall-killer mutators (loopback, untouched kernel)', () => {
       [],
     )
     // recall-f31f77a32d (A): a nested `{ project: { record: null } }` denial shell never reads as a public anon read.
+    // (B): nor does a JSON-RPC batch whose target call was refused beside an unrelated served sibling call.
     assert.deepEqual(
       report.discoveries.filter(
         d =>
-          d.mutation === 'graphql_nested_record_query' &&
+          (d.mutation === 'graphql_nested_record_query' ||
+            d.mutation === 'jsonrpc_batched_record_call') &&
           d.rejectCode === 'public_route_or_anon_canary_leak',
       ),
       [],
