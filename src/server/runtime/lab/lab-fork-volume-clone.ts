@@ -35,7 +35,7 @@ import { EngineArgvExitError } from './container-engine-runner.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { assertSafeLabImageReference, LAB_LABELS } from './lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
-import { isLabUniverseScratchFile } from './lab-universe-pool.ts'
+import { isLabUniverseScratchFile } from './lab-universe-scratch-file.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 

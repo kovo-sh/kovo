@@ -5,16 +5,16 @@
  * Structural only: no parameter name is ever read.
  */
 
-/** The decoded query value `raw` spells (form decoding never throws on a malformed escape). */
-const decoded = (raw: string): string => new URLSearchParams(`v=${raw}`).get('v') ?? ''
+/** One canonical spelling of the query value `raw` (form decoding never throws on a malformed escape). */
+const canonical = (raw: string): string => new URLSearchParams(`=${raw}`).toString()
 
 /** `collection` (a bare path) with `query`'s raw pairs, minus every pair whose value equals the path segment `item`. */
 export function withParentCollectionQuery(collection: string, query: string, item: string): string {
   // A `+` or `&` is a literal in a path segment but not in a form-encoded value.
-  const id = decoded(item.replaceAll('+', '%2B').replaceAll('&', '%26'))
+  const id = canonical(item.replaceAll('+', '%2B').replaceAll('&', '%26'))
   const kept = query.split('&').filter(pair => {
     const eq = pair.indexOf('=')
-    return pair !== '' && (eq < 0 || decoded(pair.slice(eq + 1)) !== id)
+    return pair !== '' && (eq < 0 || canonical(pair.slice(eq + 1)) !== id)
   })
   return kept.length === 0 ? collection : `${collection}?${kept.join('&')}`
 }

@@ -19,11 +19,11 @@
  *     engine error never latches the run's pool shut (and nothing retries without a checkout). Every
  *     fork id is recorded before its mint starts, so teardown also drops an interrupted mint.
  *   - The background mints and drops keep adding and unlinking `S_0` / fork files in a data volume that a fork launch
- *     may be cloning: {@link isLabUniverseScratchFile} names those files for the clone (`lab-fork-volume-clone.ts`).
+ *     may be cloning: `lab-universe-scratch-file.ts` names those files for the clone (`lab-fork-volume-clone.ts`) and
+ *     for SQLite discovery.
  *   - Teardown (`disposeRun`, `disposeAll`, a handle's `dispose`) drops every fork and `S_0` and rejects with every
  *     drop failure; `runEphemeralDestructive` drops its fork in `finally` whatever the probe does.
  */
-import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
 import { sqlRunner } from './db-plant-sql-client.ts'
@@ -38,6 +38,7 @@ import type {
   LabUniversePort,
   LabUniverseStartOutcome,
 } from './lab-runner-types.ts'
+import { mintFileId } from './lab-universe-scratch-file.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /**
@@ -56,14 +57,6 @@ interface LabUniverseForker {
 /** A SQL text literal carrying `text` hex-encoded (no caller byte reaches the SQL text verbatim). */
 const sqliteTextLiteral = (text: string): string =>
   `CAST(X'${Buffer.from(text, 'utf8').toString('hex')}' AS TEXT)`
-
-const mintFileId = (prefix: 'kovo-s0' | 'kovo-fork'): string =>
-  `${prefix}-${randomBytes(8).toString('hex')}`
-
-/** Whether `path` names a file of a host-minted ({@link mintFileId}) `S_0` / fork database: it or one of its journals. */
-export const isLabUniverseScratchFile = (path: string): boolean =>
-  // @syntactic-regex: wire-grammar Kovo's own `mintFileId` file names plus SQLite's fixed journal suffixes
-  /^kovo-(?:s0|fork)-[0-9a-f]{16}\.sqlite(?:-wal|-shm|-journal)?$/.test(posix.basename(path))
 
 type SqliteBackend = Extract<LabUniverseBackend, { kind: 'sqlite_tmpfs' }>
 
