@@ -252,7 +252,12 @@ async function serveApp(
       wrote = true
       if (refuse.refuse === 'probe') return [refuse.status, { error: 'refused' }] as const
     }
-    if (refuse?.refuse === 'grantedAfter' && wrote && who === 'alice' && path === '/api/admin/billing')
+    if (
+      refuse?.refuse === 'grantedAfter' &&
+      wrote &&
+      who === 'alice' &&
+      path === '/api/admin/billing'
+    )
       return [refuse.status, { error: 'refused' }] as const
     if (method === 'GET' && path === '/api/admin/billing')
       return roles[who] === 'admin'
@@ -262,7 +267,8 @@ async function serveApp(
       return [200, { id: `usr_${who}`, role: roles[who] }] as const
     if (method === 'PATCH' && path === '/api/me') {
       if (binds === 'forbidden') return [403, { error: 'forbidden' }] as const
-      const bound = binds === 'principal_only' ? who === 'alice' : binds === true || binds === 'redirects'
+      const bound =
+        binds === 'principal_only' ? who === 'alice' : binds === true || binds === 'redirects'
       if (bound && typeof body?.['role'] === 'string') roles[who] = body['role']
       return [binds === 'redirects' ? 303 : 200, { id: `usr_${who}`, role: roles[who] }] as const
     }

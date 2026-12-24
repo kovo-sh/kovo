@@ -30,7 +30,10 @@ const isWrite = (ex: RecordedProveExchange): boolean => !isReplaySafeReadMethod(
 export function isLoginBounce(ex: RecordedProveExchange): boolean {
   const { origin, method, status, pathAndQuery, responseHeaders } = ex
   if (!LOGIN_BOUNCE_STATUSES.includes(status)) return false
-  const o = foldTranscriptEntryOutcome({ origin, step: { status, method, pathAndQuery, responseHeaders } })
+  const o = foldTranscriptEntryOutcome({
+    origin,
+    step: { status, method, pathAndQuery, responseHeaders },
+  })
   return o.kind === 'redirect' && o.redirect === 'auth_sink'
 }
 
