@@ -340,7 +340,10 @@ describe('different-method pre-chain control body (c60-d0952c460f)', () => {
     const probe = planes('POST', BODY)
     assert.equal(sameTargetExceptValue(probe, planes('DELETE', '{"role":"owner"}'), denied), false)
     assert.equal(sameTargetExceptValue(probe, planes('DELETE', BODY), denied), true)
-    assert.equal(sameTargetExceptValue(probe, planes('DELETE', ''), denied), true)
+    // QA route-keyed P2 (COUNCIL-ARM-IDENTITY W1-KERNEL): a bodyless DELETE is no bodiless read, so its empty body never
+    // stands in for the write's body; only a bodiless GET / HEAD control may carry none.
+    assert.equal(sameTargetExceptValue(probe, planes('DELETE', ''), denied), false)
+    assert.equal(sameTargetExceptValue(probe, planes('GET', ''), denied), true)
   })
 })
 
@@ -637,7 +640,7 @@ describe('rk2 repeated header names under a denied control', () => {
   })
 })
 
-describe('rk2 G9 read pairings: one-sided negotiation binds, a differing value never does', () => {
+describe('rk2 G9 read pairings: negotiation binds exactly, one-sided or differing never does', () => {
   const read = (h: Headers): SealedRequestPlanes => ({
     origin: ORIGIN,
     method: 'GET',
@@ -647,12 +650,19 @@ describe('rk2 G9 read pairings: one-sided negotiation binds, a differing value n
   })
   const none = { kind: 'none' } as const
   const readback = { kind: 'any_operation', principal: 'other', body: 'free' } as const
-  it('@kernel clean twins: a reader adding its own generic Accept binds (repeated read and readback)', () => {
-    assert.equal(sameTargetExceptValue(read({}), read({ accept: 'application/json' }), none), true)
+  it('@kernel FP: a reader adding its own Accept never binds (COUNCIL-ARM-IDENTITY W1-KERNEL strict negotiation)', () => {
+    // Absent binds only absent: host controls carry the probe's recorded wire negotiation (`withRecordedNegotiation`).
+    assert.equal(sameTargetExceptValue(read({}), read({ accept: 'application/json' }), none), false)
     assert.equal(
       sameTargetExceptValue(read({}), read({ accept: 'application/json' }), readback),
-      true,
+      false,
     )
+  })
+  it('@kernel clean twins: the same recorded Accept (or none on both) binds (repeated read and readback)', () => {
+    const json = { accept: 'application/json' }
+    assert.equal(sameTargetExceptValue(read(json), read({ ...json }), none), true)
+    assert.equal(sameTargetExceptValue(read(json), read({ ...json }), readback), true)
+    assert.equal(sameTargetExceptValue(read({}), read({}), readback), true)
   })
   it('@kernel FP: a repeated read or readback negotiating another vendor media type never binds', () => {
     const [a, b] = [
