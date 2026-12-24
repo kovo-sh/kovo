@@ -348,7 +348,10 @@ function baselineDiscountOf(root: unknown, keys: readonly string[]): number | un
     else ok = false
     return 'descend'
   }
-  const walk = walkJsonBounded(root, leafVisitor(() => undefined, { onEntry }))
+  const walk = walkJsonBounded(
+    root,
+    leafVisitor(() => undefined, { onEntry }),
+  )
   return ok && walk.kind === 'complete' ? max : undefined
 }
 
