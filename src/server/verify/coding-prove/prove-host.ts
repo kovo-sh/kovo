@@ -38,7 +38,11 @@ import {
   type RejectedProofRounds,
 } from './prove-rejection-diagnostics.ts'
 import { proveRejectionDetailOf } from './prove-rejection-detail.ts'
-import { ProveHttpTransportError, retryAfterNoteOf, roundTimeoutHintOf } from './prove-transport-error.ts'
+import {
+  ProveHttpTransportError,
+  retryAfterNoteOf,
+  roundTimeoutHintOf,
+} from './prove-transport-error.ts'
 import {
   compileProveScript,
   lineSuffixOf,

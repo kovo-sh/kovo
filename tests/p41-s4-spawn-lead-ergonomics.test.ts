@@ -176,10 +176,7 @@ describe('sandbox_timeout names --timeout-ms', () => {
     const operator = { kind: 'operator_timeout', budgetMs: 60 } as const
     assert.match(hint('deadline', operator), /--timeout-ms/)
     assert.doesNotMatch(hint('cancelled', operator), /--timeout-ms/)
-    assert.doesNotMatch(
-      hint('deadline', { kind: 'barrier_hold', budgetMs: 60 }),
-      /--timeout-ms/,
-    )
+    assert.doesNotMatch(hint('deadline', { kind: 'barrier_hold', budgetMs: 60 }), /--timeout-ms/)
     assert.doesNotMatch(hint('hold_lost', { kind: 'hold_lost', reason: 'gone' }), /--timeout-ms/)
   })
 })
