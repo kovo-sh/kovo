@@ -131,8 +131,7 @@ export async function admitVisitHop(
     case 'request':
     case 'ws_upgrade': {
       const method = hop.kind === 'request' ? hop.method : 'GET'
-      if (await wireGuardRefuses(guard, { method, url: hop.url.href }))
-        refuse('a request')
+      if (await wireGuardRefuses(guard, { method, url: hop.url.href })) refuse('a request')
       return
     }
     case 'tunnel':

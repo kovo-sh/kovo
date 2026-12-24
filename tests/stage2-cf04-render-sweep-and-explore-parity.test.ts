@@ -347,7 +347,9 @@ describe('(b) one Secure-cookie rule for sign-in custody and the broker jar on a
     using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
     seen.length = 0
     const at = `http://app:${port}`
-    const broker = new SealedRunBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+    const broker = new SealedRunBroker({
+      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    })
     const grant = grantAt(at, { allowLocalLab: true })
     const hop = (method: 'GET' | 'POST', pathAndQuery: string) =>
       broker.executeHttp(

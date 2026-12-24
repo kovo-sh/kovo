@@ -208,7 +208,11 @@ test('personas sign in to the app through Google, Microsoft and the lab issuer o
     `microsoft ${MALLORY.email}`,
     `oidc ${ADA.email}`,
   ])
-  assert.deepEqual(app.landingWrites, ['GET /seen?refused', 'GET /seen?refused', 'GET /seen?refused'])
+  assert.deepEqual(app.landingWrites, [
+    'GET /seen?refused',
+    'GET /seen?refused',
+    'GET /seen?refused',
+  ])
 
   await assert.rejects(
     signIn('impostor', '/start/google', { email: ADA.email, password: MALLORY.password }),
