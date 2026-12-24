@@ -9,7 +9,9 @@
  *     closes exactly at `V`'s host-minted quote;
  *  3. the token right after that close starts inside `V` and is SQL syntax (`word` / `operator` / `comment`), never an
  *     adjacent literal the server would concatenate back into one string;
- *  4. the client sent no other SQL quote of `V`'s kind: none in `S` before `V`, none in any other request leaf.
+ *  4. the client sent no other SQL quote of `V`'s kind anywhere in the decoded request plane: none in `S` before `V`,
+ *     none in any other leaf value, leaf name (query / form / JSON key, header name), the route (origin and path), the
+ *     method or the decoded operation, raw or under any layer of percent-decoding (a server may decode a byte twice).
  * An escaped literal (`''` / `\'`), a bound parameter, a client-side-interpolated ORM query and a split-word search
  * never carry `V` raw (`baseline_is_bound_param`); a literal or comment wholly holding `V`, a quote the client opened
  * (a SQL console, a filter DSL) and a statement-log site other than the server's top-level client-statement logger (a
@@ -27,6 +29,7 @@ import {
   type SqlLiteralDelimiter,
   type SqlToken,
 } from '../../../core/text/sql-tokens.ts'
+import { asJson } from '../../support/json-leaves.ts'
 import type {
   ObservationalQuotientResult,
   OrderSpan,
@@ -160,6 +163,45 @@ function isBreakoutSyntax(kind: SqlToken['kind']): boolean {
   }
 }
 const unknownToken = (_x: never): false => false
+/** The value of one ASCII hex digit, else `-1`. */
+function hexDigit(ch: string): number {
+  const c = ch.charCodeAt(0)
+  if (c >= 48 && c <= 57) return c - 48
+  const lower = c | 32
+  return lower >= 97 && lower <= 102 ? lower - 87 : -1
+}
+/** One lenient percent-decoding layer: every `%HH` becomes its byte, any other `%` stays (a server's lenient decode). */
+function percentDecodeLayer(text: string): string {
+  let out = ''
+  for (let k = 0; k < text.length; k++) {
+    const hi = text.charAt(k) === '%' ? hexDigit(text.charAt(k + 1)) : -1
+    const lo = hi >= 0 ? hexDigit(text.charAt(k + 2)) : -1
+    if (lo < 0) {
+      out += text.charAt(k)
+      continue
+    }
+    out += String.fromCharCode(hi * 16 + lo)
+    k += 2
+  }
+  return out
+}
+/**
+ * Whether client bytes `text` carry `quote` raw or under any percent-decoding layer (each changed layer is strictly
+ * shorter, so the walk ends): the server reads a request byte at whichever layer its router or framework decodes.
+ */
+function carriesQuote(text: string, quote: string): boolean {
+  for (let layer = text; ;) {
+    if (layer.includes(quote)) return true
+    const next = percentDecodeLayer(layer)
+    if (next === layer) return false
+    layer = next
+  }
+}
+/** The route's client texts (`[recorded origin, URL origin + path]`, the adapter's sealed route), else `null`. */
+function routeTexts(route: string): readonly string[] | null {
+  const parsed = asJson(route)
+  return Array.isArray(parsed) && parsed.every(x => typeof x === 'string') ? parsed : null
+}
 const dialectOf = (s: SqlStatementSource): SqlDialect => s.engine
 
 /** Every index of `needle` in `hay` (overlaps included). */
@@ -219,12 +261,18 @@ export function evaluateSqlContainment(i: SqlContainmentInput): ObservationalQuo
   const vInSlot = slot?.value.indexOf(c.value) ?? -1
   if (carriers.length !== 1 || slot === undefined || occurrences(slot.value, c.value).length !== 1)
     return spec('canary_not_in_slot')
-  // Rule 4: the client never sent the opening quote (a console / DSL slot, or a second leaf completing the literal).
-  if (
-    slot.value.slice(0, vInSlot).includes(quote) ||
-    req.leaves.some(l => l !== slot && l.value.includes(quote))
-  )
-    return uncontrolled('operand_not_host_fresh')
+  // Rule 4: the client never sent the opening quote (a console / DSL slot, a second leaf completing the literal, or a
+  // path segment, key or header name the application interpolates): every request byte but `V` itself is read.
+  const route = routeTexts(req.route)
+  if (route === null) return spec('request_route_unreadable')
+  const clientTexts = [
+    slot.value.slice(0, vInSlot),
+    req.method,
+    req.operation,
+    ...route,
+    ...req.leaves.flatMap(l => (l === slot ? [l.path] : [l.path, l.value])),
+  ]
+  if (clientTexts.some(t => carriesQuote(t, quote))) return uncontrolled('operand_not_host_fresh')
   let prev = -1
   let first: Fail | null = null
   for (const e of j.entries) {
