@@ -123,4 +123,26 @@ describe('JSON-RPC batch veto scope-out reads texts as the builder veto link rea
       assert.equal(vetoed(g), true, JSON.stringify(extra))
     }
   })
+
+  test('a sibling whose token decodes past the whole-text reading keeps the veto (no canonical fixpoint)', () => {
+    for (const notice of [
+      'promo 50%zz see r%2D1001',
+      'see &#37;72-1001',
+      'x/&#92;u0072-1001',
+      `promo 50%zz see ${CANARY.replaceAll('_', '%5F')}`,
+    ]) {
+      const g = graphOf([err(1, FORBIDDEN), ok(2, { notice })])
+      assert.equal(scopedOut(g), false, notice)
+      assert.equal(vetoed(g), true, notice)
+    }
+    const g = graphOf([err(1, FORBIDDEN), ok(2, NOTICE)], { pathAndQuery: '/rpc?x=%zz&y=r%2D1001' })
+    assert.equal(scopedOut(g), false)
+    assert.equal(vetoed(g), true)
+  })
+
+  test('noisy TP twin: a fixpoint sibling carrying a `+` timestamp is still scoped out', () => {
+    const g = graphOf([err(1, FORBIDDEN), ok(2, { notice: 'up at 2026-01-01T00:00:00+00:00' })])
+    assert.equal(scopedOut(g), true)
+    assert.equal(vetoed(g), false)
+  })
 })
