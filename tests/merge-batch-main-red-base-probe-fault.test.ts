@@ -31,6 +31,7 @@ function rerun(git: GitRun) {
   const run = makeRerunTestsOnBase({
     git,
     scheduler: () => Promise.reject(new Error('pool scheduler must not be reached')),
+    gate: () => Promise.reject(new Error('gate placement must not be reached')),
     say: () => {},
   })
   const verdict = run({

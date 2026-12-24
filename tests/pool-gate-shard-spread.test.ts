@@ -21,6 +21,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
+import {
+  createBaseCheckClassifier,
+  makeRerunChecksOnBase,
+} from '../scripts/lib/merge-batch-main-red-checks.mts'
 import { placementRankPenalty } from '../scripts/lib/pool-placement-spread.mts'
 import { shardPickCapacity } from '../scripts/lib/pool-shard-floor-foreign.mts'
 import { placePreEnqueuePeers, preEnqueuePoolLibs } from '../scripts/lib/pre-enqueue-shard-run.mts'
@@ -344,5 +348,105 @@ describe('shard floor counts load that does not yield to kovo-gates.slice', () =
       lines.filter(l => l.startsWith('SHARD_FLOOR_FOREIGN_FAIL_OPEN')),
       [],
     )
+  })
+})
+
+/**
+ * MAIN_RED base check re-run (merge-batch-main-red-checks `makeRerunChecksOnBase`, `local` parked): placed by the
+ * sharded gate's one-node rule (merge-batch-base-rerun-place), so a pool saturated by worker jobs still runs it and
+ * the batch gets a verdict; only a pool with no online node stays inconclusive. Real headroom / floor pick over the
+ * hermetic ledger; the fake scheduler answers only `remote-exec` / `release` (a `pick` would be the refused path).
+ */
+describe('MAIN_RED base check re-run takes a merge-gate slot on a worker-saturated pool', () => {
+  const BASE = 'c'.repeat(40)
+  const PHASE = 'static: base-ratchet'
+  const baseOut = (code: number) =>
+    [
+      'KOVO_BASE_CHECKS_LISTED=1',
+      `KOVO_BASE_CHECKS_EXIT=${code}`,
+      `KOVO_BASE_CHECK={"label":"base-ratchet","code":${code}}`,
+    ].join('\n')
+  const POOL_ENV = ['KOVO_COMPUTE_POOL', 'CI', 'KOVO_POOL_OFF'] as const
+
+  /** One classified base re-run over `rows` (registry parks `local`), the scheduler calls and the routing lines. */
+  async function classify(rows: Row[], baseCode: number, sleep?: (ms: number) => Promise<void>) {
+    const saved = POOL_ENV.map(k => [k, process.env[k]] as const)
+    process.env.KOVO_COMPUTE_POOL = JSON.stringify(rows.map(r => ({ name: r.name, host: r.host })))
+    delete process.env.CI
+    delete process.env.KOVO_POOL_OFF
+    const leases: Lease[] = []
+    const calls: string[] = []
+    const lines: string[] = []
+    const scheduler = (args: readonly string[]) => {
+      calls.push(String(args[0]))
+      if (args[0] === 'remote-exec') {
+        const json = JSON.stringify({ ok: true, exitCode: 0, host: args[args.indexOf('--host') + 1] })
+        return { status: 0, stdout: `${json}\n`, stderr: baseOut(baseCode) }
+      }
+      if (args[0] === 'release') return { status: 0, stdout: '{"released":true}\n', stderr: '' }
+      throw new Error(`unexpected pool-scheduler ${args.join(' ')}`)
+    }
+    const gate = defaultShardedGateDeps(async () => hermeticLib(rows, leases))
+    try {
+      const rerun = makeRerunChecksOnBase({
+        git: () => ({ status: 0, signal: null, stdout: '', stderr: '' }),
+        scheduler: async () => scheduler,
+        gate: async () => (sleep ? { ...gate, sleep } : gate),
+        say: l => lines.push(l),
+      })
+      const verdict = await createBaseCheckClassifier({
+        repo: STATE,
+        rerunChecksOnBase: rerun,
+        say: l => lines.push(l),
+      })(BASE, [PHASE])
+      return { verdict, calls, lines, leases }
+    } finally {
+      for (const [k, v] of saved) v === undefined ? delete process.env[k] : (process.env[k] = v)
+    }
+  }
+  const busyFleet = () => [saturated(W(0), 0.95), saturated(W(1), 0.95)]
+
+  it('the worker-gate pick the re-run used to take refuses this pool (pool_saturated)', () => {
+    const d = selectNode(busyFleet(), 'worker-gate', {}, {}) as Picked & { reason?: string }
+    assert.equal(d.action, 'wait')
+    assert.equal(d.reason, 'pool_saturated')
+  })
+
+  it('a red base on a saturated pool is a conclusive red-main verdict', async () => {
+    const r = await classify(busyFleet(), 1)
+    assert.deepEqual(r.verdict, { kind: 'red', red: [PHASE], unmatched: [] }, r.lines.join('\n'))
+    assert.deepEqual(r.calls, ['remote-exec', 'release'])
+    assert.equal(r.leases.length, 1, 'one merge-gate lease taken for the re-run')
+    assert.equal(r.leases[0]?.jobKind, 'merge-gate')
+    assert.ok(r.lines.some(l => /POST_JOB_OFFLOAD host=kovo-worker-[01] /.test(l)), r.lines.join('\n'))
+  })
+
+  it('a green base on a saturated pool is a branch failure', async () => {
+    const r = await classify(busyFleet(), 0)
+    assert.deepEqual(r.verdict, { kind: 'branch', clean: [PHASE] }, r.lines.join('\n'))
+    assert.deepEqual(r.calls, ['remote-exec', 'release'])
+  })
+
+  it('a pool with no free gate RAM waits for a slot and runs once one frees', async () => {
+    const rows = busyFleet().map(n => ({ ...n, memAvailKb: 2 * GB }))
+    const r = await classify(rows, 1, async () => {
+      rows.splice(0, rows.length, ...busyFleet())
+    })
+    assert.equal(r.verdict.kind, 'red', r.lines.join('\n'))
+    assert.equal(r.lines.filter(l => l.startsWith('BASE_RERUN_GATE_PLACEMENT ')).length, 1)
+    assert.deepEqual(r.calls, ['remote-exec', 'release'])
+  })
+
+  it('an all-offline pool stays inconclusive and runs nothing', async () => {
+    const r = await classify(
+      busyFleet().map(n => ({ ...n, online: false })),
+      1,
+    )
+    assert.equal(r.verdict.kind, 'inconclusive', JSON.stringify(r.verdict))
+    assert.match(
+      r.verdict.kind === 'inconclusive' ? r.verdict.detail : '',
+      /no online headless pool node/,
+    )
+    assert.deepEqual([r.calls, r.leases], [[], []])
   })
 })

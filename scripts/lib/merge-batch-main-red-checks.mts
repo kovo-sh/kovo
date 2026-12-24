@@ -9,12 +9,13 @@
  * time-dependent (or otherwise base-wide) check failure is attested the same way.
  *
  *   - failedGatePhases(): the FAIL phases of worker-gate's last `FAILED_PHASES=` record (merge-gate-phases.mts).
- *   - makeRerunChecksOnBase(): in a base checkout (a detached worktree here, or one pool node when the registry
- *     parks `local`), `bash scripts/worker-gate.sh --print-static-checks --with-unwired` lists the base registry;
- *     the failing phases it declares (`static: <label>` or the bare label) re-run through
- *     `node scripts/run-static-checks.ts --specs <subset> --json` with `KOVO_GATE_BASE_REF=<base>`, wall-capped by
- *     the registered `remoteGateWallMs` budget. Only a completed run (sentinel, one result per listed check, exit
- *     0 / 1 for each) is conclusive; anything else is `inconclusive` (base state unknown: never blame, never red).
+ *   - makeRerunChecksOnBase(): in a base checkout (a detached worktree here, or one merge-gate-class pool node when
+ *     the registry parks `local`: merge-batch-base-rerun-place, worker saturation waits for a gate slot),
+ *     `bash scripts/worker-gate.sh --print-static-checks --with-unwired` lists the base registry; the failing phases
+ *     it declares (`static: <label>` or the bare label) re-run through `node scripts/run-static-checks.ts --specs
+ *     <subset> --json` with `KOVO_GATE_BASE_REF=<base>`, wall-capped by the registered `remoteGateWallMs` budget.
+ *     Only a completed run (sentinel, one result per listed check, exit 0 / 1 for each) is conclusive; anything else
+ *     is `inconclusive` (base state unknown: never blame, never red).
  *   - createBaseCheckClassifier(): per-run memo (baseSha -> phase -> red / clean / absent) and the verdict:
  *     `none` (no failing phase is a base check), `branch` (>= 1 failing check passes on base), `red` (every one fails
  *     on base; `unmatched` lists failing phases the base registry does not declare), or `inconclusive`.
@@ -26,6 +27,7 @@ import { resolveMergeGateHangBudget } from '../../src/server/core/budgets/run-sa
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
 import { spawnGit } from './merge-batch-base-rerun-io.mts'
+import { gatePlacement, loadBaseRerunGate } from './merge-batch-base-rerun-place.mts'
 import type { BaseRerunPoolIo } from './merge-batch-main-red.mts'
 import {
   type InfraVerdict,
@@ -198,29 +200,27 @@ async function runInLocalWorktree(
   }
 }
 
-/** The base-side command on one pool node (`local` parked); unplaced / faulted is inconclusive, never a local run. */
+/**
+ * The base-side command on one merge-gate-class pool node (`local` parked; merge-batch-base-rerun-place: worker
+ * saturation waits for a gate slot within the run's wall budget, never refuses); unplaced (no online node, or no slot
+ * within the budget) / faulted is inconclusive, never a local run.
+ */
 async function runOnPoolNode(
   repo: string,
   baseSha: string,
   cmd: string,
   io: BaseRerunPoolIo,
 ): Promise<InfraVerdict<string>> {
-  const { runOnPoolNodeAtRef } = await import('./post-job-remote-offload.mts')
+  const { runOnPlacedPoolNodeAtRef } = await import('./post-job-remote-offload.mts')
   const { LANDING_GIT_TIMEOUT_MS } = await import('./merge-batch-publish.mts')
-  const scheduler = await io.scheduler()
   try {
-    const out = runOnPoolNodeAtRef({
-      label: 'base-check-rerun',
-      cwd: repo,
-      baseRef: baseSha,
-      argv: ['bash', '-c', cmd],
-      writes: [],
-      jobKind: 'worker-gate',
-      timeoutMs: checksWallMs() + LANDING_GIT_TIMEOUT_MS,
-      env: ensureKovoTmpEnv(),
-      scheduler,
-      say: io.say,
-    })
+    const timeoutMs = checksWallMs() + LANDING_GIT_TIMEOUT_MS
+    const [scheduler, gate] = [await io.scheduler(), await io.gate()]
+    const label = 'base-check-rerun'
+    const place = gatePlacement(gate, { label, budgetMs: timeoutMs, say: io.say })
+    const run = { label, cwd: repo, baseRef: baseSha, argv: ['bash', '-c', cmd], writes: [] }
+    const via = { jobKind: 'merge-gate', timeoutMs, env: ensureKovoTmpEnv(), scheduler, say: io.say }
+    const out = await runOnPlacedPoolNodeAtRef({ ...run, ...via }, place)
     switch (out.where) {
       case 'unplaced':
         return inconclusive('remote', `no pool node ran the base check re-run: ${out.reason}`)
@@ -265,6 +265,7 @@ export function makeRerunChecksOnBase(io: BaseRerunPoolIo): RerunChecksOnBase {
 export const rerunChecksOnBase: RerunChecksOnBase = makeRerunChecksOnBase({
   git: spawnGit,
   scheduler: async () => (await import('./post-job-remote-offload.mts')).spawnPoolScheduler,
+  gate: loadBaseRerunGate,
   say: line => process.stderr.write(`${line}\n`),
 })
 
