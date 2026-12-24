@@ -474,6 +474,7 @@ function sealedQuotientResponse(
 }
 
 const QD_EPOCH = Object.freeze({ id: 'query-differential-round' })
+const NO_UNSLOTTED_HEADERS: ReadonlySet<string> = new Set<string>()
 const UNREAD_RESPONSE: QuotientResponse = Object.freeze({ kind: 'truncated' })
 /** The effect's response-plane groups, judged in this order (`true_arm_error` before `false_arm_error`). */
 const OUTCOME_GROUPS: readonly (readonly [string, PolarExchange['group']])[] = [
@@ -546,7 +547,8 @@ function settleSqlContainmentRound(input: SqlContainmentRound): QueryDiffVerdict
     probe: {
       exchangeId: probe.exchangeId,
       span: spanOf(probe),
-      request: sealedQuotientRequest(view, probe, new Set(['content-length'])),
+      // Every header is a leaf (framing included: a digit-only value never carries a quote).
+      request: sealedQuotientRequest(view, probe, NO_UNSLOTTED_HEADERS),
     },
     others: input.others.map(e => ({ exchangeId: e.exchangeId, span: spanOf(e) })),
     canary: input.canary,

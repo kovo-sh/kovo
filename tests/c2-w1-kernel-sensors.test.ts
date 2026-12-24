@@ -7,7 +7,7 @@
  *     LIKE-wrapped and MySQL 1-request breakouts and reject escaped literals, bound params, split-word / conditional ORM
  *     queries, comment-held terms, DSL slots, user-supplied opening quotes, non-client csvlog sites, adjacent-literal
  *     concatenation, CSRF 403s, cross-talk and truncated journals;
- *   - VFS inode file-boundary sensor (`kernel/oracles/file-boundary-vfs-sensor.ts` via `evaluateFileBoundaryOracle`):
+ *   - VFS inode file-boundary sensor (`kernel/support/file-boundary-vfs-sensor.ts` via `evaluateFileBoundaryOracle`):
  *     corpus pins (`r305-c2-w1-file-boundary-open-then-403-and-basename-fp.json` `fileBoundaryVfsPins`) confirm a blind
  *     2xx read on the exact planted inode and an inode-bound out-of-root write, and reject open-then-403, `O_PATH`,
  *     `path.basename` in-root files, foreign `s_dev`, control-window / concurrent touchers and short captures;

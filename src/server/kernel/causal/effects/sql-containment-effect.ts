@@ -21,7 +21,12 @@
  * evaluator's `CausalRejectCode`.
  */
 import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
-import { lexSqlTokens, type SqlDialect, type SqlToken } from '../../../core/text/sql-tokens.ts'
+import {
+  lexSqlTokens,
+  type SqlDialect,
+  type SqlLiteralDelimiter,
+  type SqlToken,
+} from '../../../core/text/sql-tokens.ts'
 import type {
   ObservationalQuotientResult,
   OrderSpan,
@@ -82,11 +87,22 @@ export interface SqlContainmentInput {
 
 type Fail = Extract<ObservationalQuotientResult, { readonly ok: false }>
 type Code = Fail['rejectCode']
-const NEXT_MOVE: Readonly<Record<Code, Fail['unsat']['nextMove']>> = Object.freeze({
-  causal_spec_malformed: 'cite_projected_arms',
-  causal_boundary_uncontrolled: 'witness_dimension_control',
-  causal_effect_unwitnessed: 'redraw_host_entropy',
-})
+/** The stage move each `CausalRejectCode` asks of the next round (the quotient effect's own mapping). */
+function nextMoveOf(code: Code): Fail['unsat']['nextMove'] {
+  switch (code) {
+    case 'causal_spec_malformed':
+      return 'cite_projected_arms'
+    case 'causal_boundary_uncontrolled':
+      return 'witness_dimension_control'
+    case 'causal_effect_unwitnessed':
+      return 'redraw_host_entropy'
+    default:
+      return unknownCode(code)
+  }
+}
+const unknownCode = (code: never): never => {
+  throw new TypeError(`sql containment: unknown reject code ${String(code)}`)
+}
 const miss = (rejectCode: Code, reason: string): Fail =>
   Object.freeze({
     ok: false,
@@ -96,7 +112,7 @@ const miss = (rejectCode: Code, reason: string): Fail =>
       kind: 'primitive',
       primitive: 'observational_quotient',
       reason,
-      nextMove: NEXT_MOVE[rejectCode],
+      nextMove: nextMoveOf(rejectCode),
     }),
   })
 const spec = (reason: string): Fail => miss('causal_spec_malformed', reason)
@@ -110,13 +126,40 @@ const stampedOn = (epoch: OrderEpochId, s: OrderSpan | null): s is OrderSpan =>
   isOrder(s.startOrder) &&
   isOrder(s.endOrder) &&
   s.startOrder < s.endOrder
-const QUOTES: ReadonlySet<string> = new Set(["'", '"'])
-/** Literal delimiters a single quote character closes (a dollar-quoted body never closes at one). */
-const CLOSES_AT: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze({
-  "'": new Set(['single', 'escape_single']),
-  '"': new Set(['double']),
-})
-const BREAKOUT_KINDS: ReadonlySet<SqlToken['kind']> = new Set(['word', 'operator', 'comment'])
+/** The SQL quote characters a host canary may place (`'` string literals; `"` MySQL string literals). */
+const isSqlQuote = (ch: string): boolean => ch === "'" || ch === '"'
+/** Whether a literal of `delimiter` closes at a lone `quote` character (a dollar-quoted body never closes at one). */
+function closesAt(delimiter: SqlLiteralDelimiter, quote: string): boolean {
+  switch (delimiter) {
+    case 'single':
+    case 'escape_single':
+      return quote === "'"
+    case 'double':
+      return quote === '"'
+    case 'dollar':
+      return false
+    default:
+      return unknownToken(delimiter)
+  }
+}
+/** Whether a token right after the closed literal is executable SQL syntax (never a literal, placeholder or name). */
+function isBreakoutSyntax(kind: SqlToken['kind']): boolean {
+  switch (kind) {
+    case 'word':
+    case 'operator':
+    case 'comment':
+      return true
+    case 'string_literal':
+    case 'numeric_literal':
+    case 'bound_param':
+    case 'quoted_identifier':
+    case 'executable_comment_open':
+      return false
+    default:
+      return unknownToken(kind)
+  }
+}
+const unknownToken = (_x: never): false => false
 const dialectOf = (s: SqlStatementSource): SqlDialect => s.engine
 
 /** Every index of `needle` in `hay` (overlaps included). */
@@ -143,9 +186,9 @@ function containedAt(
   const k = tokens.findIndex(t => t.end - 1 === close)
   const lit = tokens[k]
   if (lit === undefined || lit.kind !== 'string_literal' || !(lit.start < sAt)) return false
-  if (!CLOSES_AT[v.value.charAt(v.quoteOffset)]?.has(lit.delimiter)) return false
+  if (!closesAt(lit.delimiter, v.value.charAt(v.quoteOffset))) return false
   const next = tokens[k + 1]
-  return next !== undefined && next.start < vAt + v.value.length && BREAKOUT_KINDS.has(next.kind)
+  return next !== undefined && next.start < vAt + v.value.length && isBreakoutSyntax(next.kind)
 }
 
 /** Judges one 1-request SQL Token-Containment round (module doc); pure: the same input always yields the same result. */
@@ -154,7 +197,7 @@ export function evaluateSqlContainment(i: SqlContainmentInput): ObservationalQuo
   if (c.kind !== 'host_minted' || c.value.length === 0) return spec('canary_not_host_minted')
   if (!(c.entropyBits >= CANARY_FLOOR_BITS)) return spec('canary_entropy_too_narrow')
   const quote = isOrder(c.quoteOffset) ? c.value.charAt(c.quoteOffset) : ''
-  if (!QUOTES.has(quote) || !isOrder(c.mintedOrder)) return spec('canary_not_host_minted')
+  if (!isSqlQuote(quote) || !isOrder(c.mintedOrder)) return spec('canary_not_host_minted')
   const j = i.journal
   if (j.kind !== 'complete') return unwitnessed('sensor_envelope_truncated')
   const epoch = j.orderEpochId

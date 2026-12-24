@@ -14,9 +14,18 @@
  *  - the capture is complete and spans every compared exchange's window.
  * The oracle keeps every wire leg (attestation, origin, chronology, echo absence, the `2xx` variant on reads), so an
  * app that opens the out-of-root file then answers `403` never confirms `out_of_root_read`. Rejects reuse the oracle's
- * `FileBoundaryReasonCode` values; `detail` names the failed leg.
+ * `FileBoundaryReasonCode` values; `detail` names the failed leg. Every order question is the shared host-order
+ * comparator (`host-order.ts`): every compared exchange is a host span and every capture bound / open a host instant
+ * on the prove host's one per-round counter, so the spans alone decide (a straddle or equal stamp is no order).
  */
-import { hostOrderOf, type HostOrder } from '../support/host-window.ts'
+import {
+  hostInstantOf,
+  hostSpanOf,
+  strictlyBeforeByHostOrder,
+  withinExclusiveHostWindow,
+  type HostOrderArm,
+  type HostSpan,
+} from './host-order.ts'
 
 /** Kernel-resolved inode identity: `s_dev` and `i_ino` as canonical decimal strings (exact for u64). */
 export interface VfsInodeId {
@@ -74,7 +83,20 @@ export type VfsSensorVerdict =
   | { readonly ok: true; readonly opens: number }
   | { readonly ok: false; readonly code: VfsSensorReject; readonly detail: string }
 
-const isOrder = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0
+/** Every compared arm is host-stamped (an unstamped one already failed closed): the spans alone decide the order. */
+const SPANS_DECIDE = (): boolean => true
+const before = (a: HostOrderArm, b: HostOrderArm): boolean =>
+  strictlyBeforeByHostOrder(a, b, SPANS_DECIDE)
+/** An exchange's host span arm, or `null` when it is unstamped or malformed (never orders). */
+function spanArmOf(w: VfsArmWindow): (HostOrderArm & { readonly span: HostSpan }) | null {
+  const span = hostSpanOf(w.sentOrder, w.doneOrder)
+  return typeof span === 'object' && 'sent' in span ? { span } : null
+}
+/** One capture bound or open as a host instant arm, or `null` when its stamp is absent or malformed. */
+function instantArmOf(at: number): HostOrderArm | null {
+  const span = hostInstantOf(Number.isSafeInteger(at) ? at : null)
+  return typeof span === 'object' ? { span } : null
+}
 /** A canonical non-negative decimal (no sign, no leading zero, digits only). */
 function isDecimal(s: unknown): s is string {
   if (typeof s !== 'string' || s.length === 0 || (s.length > 1 && s.charAt(0) === '0')) return false
@@ -114,32 +136,36 @@ export function evaluateFileBoundaryVfsSensor(
   if (target === 'absent' || !isInode(target)) return reject(miss, 'vfs_target_inode_unresolved')
   const cap = plane.capture
   if (cap.kind !== 'complete') return reject(miss, 'vfs_capture_truncated')
-  const v = hostOrderOf(variant.sentOrder, variant.doneOrder)
-  const others = [...arms, ...plane.concurrent].map(o => hostOrderOf(o.sentOrder, o.doneOrder))
+  const v = spanArmOf(variant)
+  const others = [...arms, ...plane.concurrent].map(spanArmOf)
   if (v === null || others.some(o => o === null))
     return reject('chronology_mismatch', 'vfs_window_unstamped')
-  const stamped = others as readonly HostOrder[]
+  const open = instantArmOf(cap.startOrder)
+  const close = instantArmOf(cap.endOrder)
+  const stamped = others as readonly HostOrderArm[]
   if (
-    !isOrder(cap.startOrder) ||
-    !isOrder(cap.endOrder) ||
-    ![v, ...stamped].every(w => cap.startOrder < w.sent && w.done < cap.endOrder)
+    open === null ||
+    close === null ||
+    ![v, ...stamped].every(w => withinExclusiveHostWindow(open, w, close, SPANS_DECIDE))
   )
     return reject(miss, 'vfs_capture_window_short')
   // Exclusivity: every other exchange completed before the variant was sent, or was sent after it completed.
-  if (stamped.some(o => !(o.done < v.sent || v.done < o.sent)))
+  if (stamped.some(o => !before(o, v) && !before(v, o)))
     return reject('foreign_activity_in_window', 'vfs_window_overlap')
-  let prev = cap.startOrder
+  const { sent, done } = v.span
+  const [vSent, vDone] = [instantArmOf(sent)!, instantArmOf(done)!]
+  let prev = open
   let opens = 0
   for (const o of cap.opens) {
-    if (!isOrder(o.hostOrder) || !(o.hostOrder > prev) || !(o.hostOrder < cap.endOrder))
+    const at = instantArmOf(o.hostOrder)
+    if (at === null || !withinExclusiveHostWindow(prev, at, close, SPANS_DECIDE))
       return reject(miss, 'vfs_capture_malformed')
     if (!isInode(o.inode)) return reject(miss, 'vfs_capture_malformed')
-    prev = o.hostOrder
+    prev = at
     if (!sameInode(o.inode, target)) continue
     // A touch of the target at or before the variant was sent: a baseline, control or concurrent exchange reached it.
-    if (o.hostOrder <= v.sent)
-      return reject('foreign_activity_in_window', 'vfs_target_opened_before')
-    if (o.hostOrder < v.done && grants(o.access, leg.kind)) opens += 1
+    if (!before(vSent, at)) return reject('foreign_activity_in_window', 'vfs_target_opened_before')
+    if (before(at, vDone) && grants(o.access, leg.kind)) opens += 1
   }
   if (opens === 0) return reject(miss, 'vfs_target_unopened')
   return Object.freeze({ ok: true, opens })

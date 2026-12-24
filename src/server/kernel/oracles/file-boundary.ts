@@ -59,7 +59,7 @@ import {
 import {
   evaluateFileBoundaryVfsSensor,
   type FileBoundaryVfsPlane,
-} from './file-boundary-vfs-sensor.ts'
+} from '../support/file-boundary-vfs-sensor.ts'
 import {
   assessFileBoundaryAsyncReadback,
   readArmsUnbound,
