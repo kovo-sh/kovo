@@ -14,6 +14,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { DEFAULT_LANDING } from '../scripts/lib/merge-batch-ticket-landing.mts'
 import { runOnceDrain } from '../scripts/lib/merge-train-once-kick.mts'
 import { createDagMergeTrain } from '../scripts/lib/merge-train-queue.mjs'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
@@ -62,31 +63,57 @@ function fixture(t: TestContext) {
     NODE_OPTIONS: `--require ${preload}`,
     KICK_MARKER: marker,
   }
-  const drains = () => (existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(Boolean).length : 0)
+  const drains = () =>
+    existsSync(marker) ? readFileSync(marker, 'utf8').split('\n').filter(Boolean).length : 0
   return { repo, env, drains }
 }
 
-test('a kicked --once drain writing 2 MiB of stderr runs to its end and its summary is read', { timeout: 20_000 }, async t => {
-  const fx = fixture(t)
-  const said: string[] = []
-  const train = createDagMergeTrain({
-    repo: fx.repo,
-    env: fx.env,
-    say: (l: string) => said.push(l),
-    lockTimeoutMs: 1500,
-    lockPollMs: 50,
-  })
-  const r = await train.enqueue(BRANCH, { stream: 'once-kick', preflightVerified: false, priority: 'normal' })
-  const log = () => said.filter(l => l !== LINE).join('\n')
-  assert.equal(r.status, 'STILL_QUEUED', log()) // the fake drain lands nothing: the waiter times out honestly
-  assert.ok(fx.drains() >= 1, `no kicked drain ran to its end:\n${log()}`)
-  assert.equal(said.filter(l => l === LINE).length, LINES * fx.drains(), 'every stderr line of every drain reached the log')
-  assert.equal(said.filter(l => l === 'drain finished').length, fx.drains())
-  assert.doesNotMatch(log(), /CYCLE_FAILED|maxBuffer/, 'the drain summary was read, never a killed cycle')
-})
+test(
+  'a kicked --once drain writing 2 MiB of stderr runs to its end and its summary is read',
+  { timeout: 20_000 },
+  async t => {
+    const fx = fixture(t)
+    const said: string[] = []
+    const train = createDagMergeTrain({
+      repo: fx.repo,
+      env: fx.env,
+      say: (l: string) => said.push(l),
+      lockTimeoutMs: 1500,
+      lockPollMs: 50,
+    })
+    const r = await train.enqueue(BRANCH, {
+      stream: 'once-kick',
+      preflightVerified: false,
+      priority: 'normal',
+      drum: null,
+      landing: DEFAULT_LANDING,
+    })
+    const log = () => said.filter(l => l !== LINE).join('\n')
+    assert.equal(r.status, 'STILL_QUEUED', log()) // the fake drain lands nothing: the waiter times out honestly
+    assert.ok(fx.drains() >= 1, `no kicked drain ran to its end:\n${log()}`)
+    assert.equal(
+      said.filter(l => l === LINE).length,
+      LINES * fx.drains(),
+      'every stderr line of every drain reached the log',
+    )
+    assert.equal(said.filter(l => l === 'drain finished').length, fx.drains())
+    assert.doesNotMatch(
+      log(),
+      /CYCLE_FAILED|maxBuffer/,
+      'the drain summary was read, never a killed cycle',
+    )
+  },
+)
 
 test('a drain that exits non-zero with no summary is CYCLE_FAILED naming its exit and last stderr line', async () => {
   const child = `process.stderr.write(${JSON.stringify(`${LINE}\n`)}.repeat(${LINES}) + 'drain finished\\n'); process.exitCode = 3`
-  const r = await runOnceDrain(process.execPath, ['-e', child], { cwd: process.cwd(), env: process.env, say: () => {} })
-  assert.deepEqual(r, { status: 'CYCLE_FAILED', error: 'merge-queue-daemon --once exit 3: drain finished' })
+  const r = await runOnceDrain(process.execPath, ['-e', child], {
+    cwd: process.cwd(),
+    env: process.env,
+    say: () => {},
+  })
+  assert.deepEqual(r, {
+    status: 'CYCLE_FAILED',
+    error: 'merge-queue-daemon --once exit 3: drain finished',
+  })
 })
