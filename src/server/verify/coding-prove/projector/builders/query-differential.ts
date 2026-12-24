@@ -4,6 +4,11 @@
  * untouched `observational_quotient` kernel adapter. The first six-arm window decides the round unless the kernel rejects
  * it and confirms one of its fallbacks (an untried boolean style's window, or the host-randomized two-step
  * `store -> trigger` schedule of a stored filter). The script's own return value is never consulted.
+ *
+ * Council 2 M2 (Seam Edge `E3`): a round whose host sent a 1-request statement probe (`prove-statement-probe.ts`) is
+ * judged FIRST as a `sql_containment` round over the DB servers' own statement journals (`sealContainmentRound`); a
+ * confirmed containment settles the round on that one request, a rejected one rides the hint ahead of the six-arm
+ * windows' own verdict.
  */
 import type { OrderEpochId } from '../../../../core/ports/kernel-host-ports.ts'
 import type {
@@ -11,6 +16,7 @@ import type {
   QueryDiffExchange,
   QueryDiffRound,
   QueryDiffVulnClass,
+  SqlContainmentRound,
   StoredQueryDiffRound,
 } from '../../../../kernel/causal/adapters/observational-quotient-adapter.ts'
 import type {
@@ -37,6 +43,12 @@ import { inferPathTemplate, type RoundState } from '../../prove-round-state.ts'
 import { rejectedSettlement, relayCustodyOutcome } from '../../prove-terminal-evidence.ts'
 import { kernelClassUnresolved } from '../../support/kernel-class-unresolved.ts'
 import { projectLive } from '../live-settlement.ts'
+import {
+  containmentJournalOf,
+  probeInsideBracket,
+  type StatementProbeOutcome,
+  type StatementProbeRecord,
+} from '../../prove-statement-probe.ts'
 
 type Refusal = Extract<HostSixArmReplay, { readonly kind: 'refused' }>
 
@@ -63,7 +75,11 @@ export type QueryDiffReplay =
       readonly path: string
       readonly first: HostSixArmWindow
       readonly fallbacks: readonly QueryDiffFallback[]
+      /** The round's statement probe (`not_probed`: no journal attached, or the arms carry no `booleanPair`). */
+      readonly containment: StatementProbeOutcome
     }
+  /** The statement probe's containment round confirmed: no six-arm window was sent. */
+  | { readonly kind: 'contained'; readonly path: string; readonly record: StatementProbeRecord }
 
 /** The kernel class domain of the query-differential settlement (exhaustive over the kernel type). */
 const QUERY_DIFF_CLASSES = {
@@ -137,11 +153,14 @@ const REFUSED_HINT =
  * Seals one exchange for the kernel: its raw wire planes and its host order stamp on the round counter
  * (`prove-host-order.ts`, one round epoch; never dispatched by this round = `unstamped`).
  */
+const roundEpochOf = (core: ProveHostCore, state: RoundState): OrderEpochId =>
+  `round-host-order:${core.runId}:${state.round}` as OrderEpochId
+
 function exchangeSealer(
   core: ProveHostCore,
   state: RoundState,
 ): (ex: RecordedRoundExchange) => QueryDiffExchange {
-  const epoch = `round-host-order:${core.runId}:${state.round}` as OrderEpochId
+  const epoch = roundEpochOf(core, state)
   return ex => {
     const { sentOrder, doneOrder } = roundHostOrder(state, ex.exchangeId)
     const { seq: _seq, ...wire } = toOutcomeOracleExchange(ex)
@@ -212,6 +231,53 @@ function sealStoredRound(
   }
 }
 
+/**
+ * Seals one statement probe as the kernel's `sql_containment` round: the probe with its span widened to the host's
+ * journal bracket (which contains the probe's own send / completion: `probeInsideBracket`), every OTHER exchange this
+ * round's host stamped (the kernel refuses any overlapping the canary mint through the bracket's close) and the
+ * journal on the round epoch. `unsealable`: the probe's own stamps lie outside the bracket (never sealed as a span).
+ */
+export function sealContainmentRound(
+  core: ProveHostCore,
+  state: RoundState,
+  record: StatementProbeRecord,
+):
+  | { readonly kind: 'sealed'; readonly round: SqlContainmentRound }
+  | { readonly kind: 'unsealable'; readonly reason: string } {
+  if (!probeInsideBracket(state, record)) return { kind: 'unsealable', reason: 'probe_outside_bracket' }
+  const seal = exchangeSealer(core, state)
+  const epoch = roundEpochOf(core, state)
+  const { openOrder, closeOrder } = record.bracket
+  const probe: QueryDiffExchange = {
+    ...seal(record.probe),
+    stamp: {
+      kind: 'stamped',
+      span: { orderEpochId: epoch, startOrder: openOrder, endOrder: closeOrder },
+    },
+  }
+  const others = state.exchanges
+    .filter(e => e.exchangeId !== record.probe.exchangeId)
+    .map(seal)
+    .filter(e => e.stamp.kind === 'stamped')
+  return {
+    kind: 'sealed',
+    round: {
+      kind: 'sql_containment',
+      vulnClass: 'sqli_boolean',
+      probe,
+      others,
+      canary: record.canary,
+      journal: containmentJournalOf(record, epoch),
+    },
+  }
+}
+
+const probedRecordOf = (o: StatementProbeOutcome): StatementProbeRecord | null =>
+  o.kind === 'probed' ? o.record : null
+
+const CONTAINED_DRIFT_HINT =
+  'the statement probe sent no six-arm window and its sealed containment round did not confirm: re-run the round'
+
 /** Every exchange a round cites, in window order (a stored round: each store, then its trigger; a containment: the probe). */
 const citedIdsOf = (round: QueryDiffRound): readonly string[] =>
   'arms' in round
@@ -252,8 +318,24 @@ export const settle: ProjectorSettle = ({ core, state, input, prepared }) => {
         return assertNever(f, 'query_differential fallback')
     }
   }
+  // E3: the statement probe's containment round is judged first; one request confirms, a reject rides the hint.
+  const probed = replay.kind === 'contained' ? replay.record : probedRecordOf(replay.containment)
+  const contained = probed === null ? null : sealContainmentRound(core, state, probed)
+  const containedJudged = contained?.kind === 'sealed' ? judge(contained.round) : null
+  const containedCode =
+    contained?.kind === 'unsealable' ? contained.reason : (containedJudged?.out.reasonCode ?? null)
+  if (containedCode !== null) core.onCounter?.(`coding_prove.query_diff.containment.${containedCode}`)
+  if (containedJudged?.out.confirmed === true) {
+    const { exchangeIds, out } = containedJudged
+    const receipt = { vulnClass, witnessId: out.witnessId, exchangeIds }
+    return relayCustodyOutcome(out, replay.path, receipt, out.reason)
+  }
+  // The preparation's pure reading confirmed, yet the builder's own sealing did not: never a confirmation.
+  if (replay.kind === 'contained')
+    return rejectedSettlement(replay.path, containedCode ?? 'containment_unsealed', CONTAINED_DRIFT_HINT)
   let settled = judge(sealSixArmRound(core, state, vulnClass, replay.first))
   const notes: string[] = []
+  if (containedCode !== null) notes.push(`sql_containment -> ${containedCode}`)
   for (const f of replay.fallbacks) {
     if (settled.out.confirmed) break
     if (f.kind === 'refused') {

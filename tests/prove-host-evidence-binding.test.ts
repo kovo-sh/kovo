@@ -206,6 +206,7 @@ describe('only recorded exchange ids become terminal evidence', () => {
       targetLogs: proveHostTestPorts().targetLogs,
       dbSnapshots: proveHostTestPorts().dbSnapshots,
       planeCaptures: proveHostTestPorts().planeCaptures,
+      statementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
       forkUniverse: proveHostTestPorts().forkUniverse,
     })
     await host.runProofScript({

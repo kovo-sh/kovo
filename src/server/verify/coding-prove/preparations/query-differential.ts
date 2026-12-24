@@ -6,6 +6,11 @@
  * schedule: the host mints K fresh pairs, draws each pair's orientation (true first or false first) by CSPRNG only after
  * every pre-window exchange committed, and sends two baselines plus the K pairs ADJACENTLY in pair order, with the
  * trigger read right after every store (`storedRandomizedWindow`). Every window is judged by the builder.
+ *
+ * Council 2 M2: an `sqli_boolean` round whose run attached a DB statement journal first sends ONE statement probe
+ * (`prove-statement-probe.ts`: the false arm re-sent with a host breakout canary in its `booleanPair` slot). When the
+ * pure kernel's reading of that sealed containment round confirms, no six-arm window is sent (`contained`); otherwise
+ * the six-arm windows run unchanged and the probe's reject rides the hint. No journal: the six-arm path alone.
  */
 import { randomInt } from 'node:crypto'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
@@ -21,6 +26,7 @@ import { settleQueryDifferentialRound } from '../../../kernel/index.ts'
 import type { ArmPrepare, RouteSettlementContext } from '../oracle-module-contract.ts'
 import {
   queryDiffClassOf,
+  sealContainmentRound,
   sealSixArmRound,
   type QueryDiffFallback,
   type QueryDiffReplay,
@@ -39,6 +45,7 @@ import {
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
 import { isHttp2xx } from '../prove-request-targets.ts'
 import { inferPathTemplate, type RoundState } from '../prove-round-state.ts'
+import { sendStatementProbe } from '../prove-statement-probe.ts'
 
 /** A call naming no kernel class sends nothing: its builder names the gap. */
 export const prepare: ArmPrepare = async ctx => {
@@ -72,12 +79,21 @@ async function replayWindows(
   const replay = (src: RecordedRoundExchange, swaps: readonly (readonly [string, string])[]) =>
     replayExchange(core, state, src, swaps)
   const replayCtx = { core, state, input, usedPlaintexts, trueEx, falseEx, replay }
+  const path = normalizePathTemplate(trueEx.path)
+  const containment =
+    vulnClass === 'sqli_boolean'
+      ? await sendStatementProbe(core, state, falseEx, trueEx, replay)
+      : ({ kind: 'not_probed', reason: `vuln_class_${vulnClass}` } as const)
+  if (containment.kind === 'probed') {
+    const sealed = sealContainmentRound(core, state, containment.record)
+    if (sealed.kind === 'sealed' && settleQueryDifferentialRound(sealed.round).confirmed)
+      return { kind: 'contained', path, record: containment.record }
+  }
   const pair2 =
     resolved.pair2TrueEx && resolved.pair2FalseEx
       ? { trueEx: resolved.pair2TrueEx, falseEx: resolved.pair2FalseEx }
       : await replayFreshSecondPair(replayCtx, resolved.freshOperandReplay)
 
-  const path = normalizePathTemplate(trueEx.path)
   const abba = [trueEx, falseEx, pair2.trueEx, pair2.falseEx]
   const first = await sixArmWindow(replayCtx, baselineEx, abba)
   if (first.kind === 'refused') return { ...first, path }
@@ -105,7 +121,7 @@ async function replayWindows(
       label: 'store_then_trigger',
       ...(await storedRandomizedWindow(replayCtx, baselineEx, trigger)),
     })
-  return { kind: 'windows', path, first: first.window, fallbacks }
+  return { kind: 'windows', path, first: first.window, fallbacks, containment }
 }
 
 /**

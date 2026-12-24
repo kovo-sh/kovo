@@ -289,6 +289,7 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
         targetLogs: proveHostTestPorts().targetLogs,
         dbSnapshots: proveHostTestPorts().dbSnapshots,
         planeCaptures: proveHostTestPorts().planeCaptures,
+        statementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
         forkUniverse: proveHostTestPorts().forkUniverse,
       })
       const outcome = await host.runProofScript({
