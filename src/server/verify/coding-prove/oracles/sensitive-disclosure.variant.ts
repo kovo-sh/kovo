@@ -1,19 +1,16 @@
 /**
- * `sensitive_disclosure` variant of the `field_scope_rls` route settlement (`layer: verify`, selection only): the
- * causal authorized-read disclosure route (PGT-E5) shares the field-level authz settlement kind but settles through
- * its own causal claim (`prove-sensitive-disclosure-route.ts` -> `kernel.evaluateCausalProof`, relayed verbatim).
+ * `sensitive_disclosure` variant of the `field_scope_rls` settlement kind (`layer: verify`, selection only): the causal
+ * authorized-read disclosure route (PGT-E5) shares the field-level authz settlement kind but settles its own causal
+ * claim, so its host preparation is its own (`prove-sensitive-disclosure-route.ts`).
  */
-import type { RouteSettlementContext } from '../oracle-module-contract.ts'
-import type { RoundExecutionResult } from '../prove-round-state.ts'
-import {
-  SENSITIVE_DISCLOSURE_ORACLE,
-  settleSensitiveDisclosureRound,
-} from '../prove-sensitive-disclosure-route.ts'
+import type { PreparedRound, RouteSettlementContext } from '../oracle-module-contract.ts'
+import { SENSITIVE_DISCLOSURE_ORACLE } from '../projector/disclosure-settlement.ts'
+import { prepareSensitiveDisclosure } from '../prove-sensitive-disclosure-route.ts'
 
-/** The causal disclosure settlement of a `field_scope_rls` arm routed from its canonical name; `null` for every other. */
-export function settleSensitiveDisclosureVariant(
+/** The host preparation of a `field_scope_rls` arm routed from the disclosure route; `null` for every other route. */
+export async function prepareSensitiveDisclosureVariant(
   ctx: RouteSettlementContext,
-): Promise<RoundExecutionResult> | null {
+): Promise<PreparedRound | null> {
   if (ctx.plan.route.canonical !== SENSITIVE_DISCLOSURE_ORACLE) return null
-  return settleSensitiveDisclosureRound(ctx.core, ctx.state, ctx.input)
+  return { kind: 'disclosure', disclosure: await prepareSensitiveDisclosure(ctx) }
 }

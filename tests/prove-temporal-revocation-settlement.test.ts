@@ -10,7 +10,7 @@ import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-e
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
-import { settleAuthStateMachine } from '../src/server/verify/coding-prove/oracles/auth-state-machine.settle.ts'
+import { settle as settleAuthStateMachine } from '../src/server/verify/coding-prove/projector/builders/auth-state-machine.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   settlesTemporalSameSurface,
@@ -291,11 +291,11 @@ describe('temporal_revocation same_surface_reuse settles through the untouched k
     ]
     const { core, state } = round(arms)
     state.bindings.params.set('flawedParameter', 'keep')
-    const r = settleAuthStateMachine(core, state, {
+    const r = settleAuthStateMachine({ core, state, input: {
       oracle: 'auth_state_machine',
       mode: 'state_transition',
       script: '',
-    })
+    } })
     assert.equal(r?.confirmed, false)
     assert.equal(r?.reasonCode, 'baseline_already_authorized')
     assert.match(r?.hint ?? '', /oracle: 'temporal_revocation', mode: 'same_surface_reuse'/)

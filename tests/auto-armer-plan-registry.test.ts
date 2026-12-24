@@ -39,7 +39,7 @@ import { rbacTwinProbeArms } from '../src/server/verify/coding-prove/prove-rbac-
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { SENSITIVE_DISCLOSURE_ORACLE } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-route.ts'
+import { SENSITIVE_DISCLOSURE_ORACLE } from '../src/server/verify/coding-prove/projector/disclosure-settlement.ts'
 
 const counters = () => {
   const seen: string[] = []

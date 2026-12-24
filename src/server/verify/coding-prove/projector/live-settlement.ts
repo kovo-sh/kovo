@@ -4,7 +4,7 @@
  * the family's `GENERATED_ORACLE_PROJECTORS` module hands it to the untouched kernel, and the builder relays the
  * kernel's own verdict. It covers the graph projectors without witness pointers, whose whole kernel input is custody.
  */
-import type { ProjectorSettle, ProjectorSettlementContext } from '../oracle-module-contract.ts'
+import type { ProjectorSettlementContext } from '../oracle-module-contract.ts'
 import {
   GENERATED_ORACLE_PROJECTORS,
   type OracleFamily,
@@ -45,12 +45,13 @@ export type LiveCustody<C, V> =
   | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
 
 /** Settle a round through `family`'s projector over the custody `build` seals from the host's records. */
-export function settleThroughProjector<F extends LiveFamily>(
+export function settleThroughProjector<
+  F extends LiveFamily,
+  X extends ProjectorSettlementContext = ProjectorSettlementContext,
+>(
   family: F,
-  build: (
-    ctx: ProjectorSettlementContext,
-  ) => LiveCustody<LiveParts[F]['custody'], LiveParts[F]['verdict']>,
-): ProjectorSettle {
+  build: (ctx: X) => LiveCustody<LiveParts[F]['custody'], LiveParts[F]['verdict']>,
+): (ctx: X) => RoundExecutionResult {
   return ctx => {
     const built = build(ctx)
     if (built.kind === 'settled') return built.result

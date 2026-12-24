@@ -1,6 +1,6 @@
 /**
  * FCJ S3 (<1s, `$0`, pure): the slot-gap `hint:` lines `oracles/intra-tenant-rbac.settle.ts` (`resource_scoped_rbac`
- * probe) and `prove-field-scope-settlement.ts` (`baseline` / `probe` arms, victim canary, the six membership arms)
+ * probe) and `projector/builders/field-scope-rls.ts` (`baseline` / `probe` arms, victim canary, the six membership arms)
  * render teach `kovo.prove` / `kovo.diff` of `user.fetch`: zero legacy `role:'<slot>'` tags and zero
  * `kovo.matrix`.
  */
@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { settleAuthzRound } from '../src/server/verify/coding-prove/oracles/intra-tenant-rbac.settle.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import { settleFieldScopeRls } from '../src/server/verify/coding-prove/prove-field-scope-settlement.ts'
+import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
@@ -94,7 +94,7 @@ describe('S3 settlement hints teach pure SDK v2', () => {
   })
 
   it('field_scope_rls: a missing baseline / probe names the baseline arm then the kovo.prove probe', async () => {
-    const out = await settleFieldScopeRls(core, roundOf([ex(1, 'tenant_a_mgr', 'baseline')]), {
+    const out = await settlePrepared(core, roundOf([ex(1, 'tenant_a_mgr', 'baseline')]), {
       oracle: 'field_scope_rls',
       script: '',
     })
@@ -106,7 +106,7 @@ describe('S3 settlement hints teach pure SDK v2', () => {
 
   it('field_scope_rls: a missing victim mint plants it from the owner kovo.prove setup', async () => {
     const arms = [ex(1, 'tenant_a_mgr', 'baseline'), ex(2, 'tenant_a_viewer', 'probe')]
-    const out = await settleFieldScopeRls(
+    const out = await settlePrepared(
       core,
       roundOf(arms, { objectId: '7', fieldPath: 'notes' }),
       { oracle: 'field_scope_rls', script: '' },
@@ -118,7 +118,7 @@ describe('S3 settlement hints teach pure SDK v2', () => {
   })
 
   it('field_scope_rls membership: missing arms name the six ordered outsider reads and the oracle doc', async () => {
-    const out = await settleFieldScopeRls(core, roundOf([ex(1, 'tenant_a_viewer', 'b0')]), {
+    const out = await settlePrepared(core, roundOf([ex(1, 'tenant_a_viewer', 'b0')]), {
       oracle: 'field_scope_rls',
       mode: 'membership',
       script: '',

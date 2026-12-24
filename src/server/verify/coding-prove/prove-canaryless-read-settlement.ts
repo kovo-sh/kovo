@@ -56,10 +56,9 @@ import { withRejectFacts, type RoundRejectFacts } from './prove-reject-facts-typ
 import { isHttp2xx, isTenantAttributedActor } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
 import {
-  citedArmsOf,
   settleSensitiveDisclosureCausal,
-  unarmedControlGapOf,
 } from './prove-sensitive-disclosure-route.ts'
+import { citedArmsOf, unarmedControlGapOf } from './projector/disclosure-settlement.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
 import type { AnonControlCall } from './auto-armer/plan.ts'

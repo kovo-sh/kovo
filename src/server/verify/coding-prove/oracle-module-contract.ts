@@ -21,9 +21,11 @@
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ResolvedAutoArmerPlan, SettlementArm } from './auto-armer/types.ts'
+import type { PreparedDisclosure } from './projector/disclosure-settlement.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import type { SealedRoundFacts } from './prove-sealed-round-facts.ts'
+import type { TimingDoseCollection } from './prove-timing-dose-settlement.ts'
 
 /**
  * The round a flat route settlement `oracles/<name>.settle.ts` settles: the host-owned round state
@@ -58,8 +60,24 @@ export type RouteSettlementIndex = Readonly<Partial<Record<SettlementArm, RouteS
 /** What a projector settlement reads: the finished round alone (no prior confirmations, no plaintexts to consume). */
 export type ProjectorSettlementContext = Pick<RouteSettlementContext, 'core' | 'state' | 'input'>
 
+/**
+ * What the host's preparation step (`prepared-arm-settlement.ts`) did for an arm before its settlement ran:
+ *   - `transcript`: any control it sent is an ordinary recorded exchange of the round;
+ *   - `disclosure` / `timing_dose`: the facts its sends produced that no recorded exchange carries (the bound citation of a
+ *     `sensitive_disclosure` round, the host-timed dose trials).
+ */
+export type PreparedRound =
+  | { readonly kind: 'transcript' }
+  | { readonly kind: 'disclosure'; readonly disclosure: PreparedDisclosure }
+  | { readonly kind: 'timing_dose'; readonly collection: TimingDoseCollection }
+
+/** The finished round plus what the host prepared for it. */
+export interface PreparedSettlementContext extends ProjectorSettlementContext {
+  readonly prepared: PreparedRound
+}
+
 /** A migrated arm's settlement (`projector/builders/<name>.ts`): synchronous, so it can neither send nor drain. */
-export type ProjectorSettle = (ctx: ProjectorSettlementContext) => RoundExecutionResult
+export type ProjectorSettle = (ctx: PreparedSettlementContext) => RoundExecutionResult
 
 /** The generated projector-settlement index: the arms whose custody builder settles through a pure projector. */
 export type ProjectorSettlementIndex = Readonly<Partial<Record<SettlementArm, ProjectorSettle>>>

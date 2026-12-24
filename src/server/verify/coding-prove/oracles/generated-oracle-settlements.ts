@@ -9,14 +9,15 @@ import type {
   ProjectorSettlementIndex,
   RouteSettlementIndex,
 } from '../oracle-module-contract.ts'
+import { settle as auth_state_machine_settle } from '../projector/builders/auth-state-machine.ts'
+import { settle as field_scope_rls_settle } from '../projector/builders/field-scope-rls.ts'
 import { settle as file_boundary_settle } from '../projector/builders/file-boundary.ts'
 import { settle as signed_url_upload_policy_settle } from '../projector/builders/signed-url-upload-policy.ts'
-import { settle as auth_state_machine_settle } from './auth-state-machine.settle.ts'
+import { settle as timing_dose_settle } from '../projector/builders/timing-dose.ts'
 import { settle as blind_exec_sentinel_settle } from './blind-exec-sentinel.settle.ts'
 import { settle as browser_exec_settle } from './browser-exec.settle.ts'
 import { settle as compute_expr_settle } from './compute-expr.settle.ts'
 import { settle as egress_exfil_settle } from './egress-exfil.settle.ts'
-import { settle as field_scope_rls_settle } from './field-scope-rls.settle.ts'
 import { settle as header_contract_settle } from './header-contract.settle.ts'
 import { settle as intra_tenant_rbac_settle } from './intra-tenant-rbac.settle.ts'
 import { settle as missing_authentication_settle } from './missing-authentication.settle.ts'
@@ -24,15 +25,12 @@ import { settle as protocol_state_settle } from './protocol-state.settle.ts'
 import { settle as query_differential_settle } from './query-differential.settle.ts'
 import { settle as tenancy_settle } from './tenancy.settle.ts'
 import { settle as terminal_settle } from './terminal.settle.ts'
-import { settle as timing_dose_settle } from './timing-dose.settle.ts'
 
 const ROUTE_SETTLEMENTS = {
-  auth_state_machine: auth_state_machine_settle,
   blind_exec_sentinel: blind_exec_sentinel_settle,
   browser_exec: browser_exec_settle,
   compute_expr: compute_expr_settle,
   egress_exfil: egress_exfil_settle,
-  field_scope_rls: field_scope_rls_settle,
   header_contract: header_contract_settle,
   intra_tenant_rbac: intra_tenant_rbac_settle,
   missing_authentication: missing_authentication_settle,
@@ -40,15 +38,17 @@ const ROUTE_SETTLEMENTS = {
   query_differential: query_differential_settle,
   tenancy: tenancy_settle,
   terminal: terminal_settle,
-  timing_dose: timing_dose_settle,
 } satisfies RouteSettlementIndex
 
 /** The arms still settled through a route settlement. */
 export const GENERATED_ROUTE_SETTLEMENTS = Object.freeze(ROUTE_SETTLEMENTS)
 
 const PROJECTOR_SETTLEMENTS = {
+  auth_state_machine: auth_state_machine_settle,
+  field_scope_rls: field_scope_rls_settle,
   file_boundary: file_boundary_settle,
   signed_url_upload_policy: signed_url_upload_policy_settle,
+  timing_dose: timing_dose_settle,
 } satisfies ProjectorSettlementIndex
 
 /** The arms settled synchronously through their pure oracle projector. */

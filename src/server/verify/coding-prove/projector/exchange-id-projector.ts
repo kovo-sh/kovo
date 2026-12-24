@@ -23,6 +23,7 @@ import {
   presenceOf,
   projected,
   tagFacts,
+  type AssembledInput,
   type ExchangeRef,
   type KernelSettlement,
   type PresenceOf,
@@ -102,6 +103,19 @@ export interface GraphProjectorSpec<
   readonly settle: Settle<I, V>
 }
 
+/**
+ * An id-slot projector. `assemble` is its pure half (id placement + transcript), as on a slot projector: the live
+ * settlement evaluates the kernel on that exact input itself, through the run's one KIS tap.
+ */
+export interface IdSlotProjectorModule<
+  F extends string,
+  E extends ExchangeRef,
+  C,
+  I,
+> extends UniversalProjectorModule<F, E, C> {
+  assemble(input: Pick<UniversalProjectionInput<E, C>, 'facts' | 'custody'>): AssembledInput<I>
+}
+
 type IdValue = string | readonly string[] | null
 type Placed =
   | { readonly kind: 'placed'; readonly fields: ReadonlyMap<string, IdValue> }
@@ -146,28 +160,34 @@ export function defineIdSlotProjector<
   E extends ExchangeRef,
   K extends IdKeysOf<I>,
   T extends ExchangeListKeysOf<I, E>,
->(spec: IdSlotProjectorSpec<F, I, E, K, T>): UniversalProjectorModule<F, E, Omit<I, K | T>> {
+>(spec: IdSlotProjectorSpec<F, I, E, K, T>): IdSlotProjectorModule<F, E, Omit<I, K | T>, I> {
   const rules = new Map<string, IdRule>(Object.entries(spec.ids) as [string, IdRule][])
   if (rules.has(spec.transcript))
     throw new Error(
       `${spec.family}.projector: transcript field ${spec.transcript} is also an id slot`,
     )
+  const assemble: IdSlotProjectorModule<F, E, Omit<I, K | T>, I>['assemble'] = input => {
+    const placed = placeIds(rules, input.facts)
+    if (placed.kind === 'refused') return placed
+    const transcript = input.facts.filter(f => !isHostCustody(f)).map(f => f.exchange)
+    // The id table is exact over `K`, the transcript is `I[T]` and custody is `Omit<I, K | T>`: together they are
+    // `I` (a required id left empty already refused above); TypeScript cannot see through the key split.
+    const kernelInput = {
+      ...input.custody,
+      ...Object.fromEntries(placed.fields),
+      [spec.transcript]: transcript,
+    } as I
+    return { kind: 'assembled', input: kernelInput }
+  }
   return Object.freeze({
     family: spec.family,
     intentKeys: Object.freeze([...rules.keys()]),
     sdkAliases: Object.freeze({ ...spec.sdkAliases }),
+    assemble,
     project(input: UniversalProjectionInput<E, Omit<I, K | T>>): ProjectionOutcome {
-      const placed = placeIds(rules, input.facts)
-      if (placed.kind === 'refused') return placed
-      const transcript = input.facts.filter(f => !isHostCustody(f)).map(f => f.exchange)
-      // The id table is exact over `K`, the transcript is `I[T]` and custody is `Omit<I, K | T>`: together they are
-      // `I` (a required id left empty already refused above); TypeScript cannot see through the key split.
-      const kernelInput = {
-        ...input.custody,
-        ...Object.fromEntries(placed.fields),
-        [spec.transcript]: transcript,
-      } as I
-      return projected(spec.family, spec.settle(kernelInput, input.kernel, input.meta))
+      const out = assemble(input)
+      if (out.kind === 'refused') return out
+      return projected(spec.family, spec.settle(out.input, input.kernel, input.meta))
     },
   })
 }

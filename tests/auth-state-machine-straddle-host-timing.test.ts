@@ -2,7 +2,7 @@
  * BH83 (<1s, $0): `auth_state_machine` custody-window vetoes see a foreign write that straddles the window.
  *
  * The prove host stamps `seq` when a response completes, so an admin approval that commits before the attacker's
- * readback R is served but responds after R carries `seq > R.seq`. The real `settleAuthStateMachine` adapter forwards
+ * readback R is served but responds after R carries `seq > R.seq`. The real `auth_state_machine` builder forwards
  * the round's host event-order stamps, and the kernel's window vetoes (foreign activity, confounding transition,
  * consent, hand-off) and custody chronology compare them. A foreign write wholly after R still confirms (clean TP positive).
  */
@@ -11,7 +11,7 @@ import { describe, test } from 'node:test'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { settleAuthStateMachine } from '../src/server/verify/coding-prove/oracles/auth-state-machine.settle.ts'
+import { settle as settleAuthStateMachine } from '../src/server/verify/coding-prove/projector/builders/auth-state-machine.ts'
 import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
@@ -149,11 +149,11 @@ function round(hops: readonly Hop[]): { core: ProveHostCore; state: RoundState }
 
 const settle = (hops: readonly Hop[]) => {
   const { core, state } = round(hops)
-  const r = settleAuthStateMachine(core, state, {
+  const r = settleAuthStateMachine({ core, state, input: {
     oracle: 'auth_state_machine',
     mode: 'state_transition',
     script: '',
-  })
+  } })
   assert.ok(r, 'multi-step auth_state_machine round settles')
   return r
 }

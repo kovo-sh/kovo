@@ -47,6 +47,7 @@ import type {
 } from '../src/server/verify/coding-prove/auto-armer/types.ts'
 import type {
   ArmSettlementTable,
+  PreparedSettlementContext,
   ProjectorSettlementIndex,
   RouteSettlementContext,
 } from '../src/server/verify/coding-prove/oracle-module-contract.ts'
@@ -329,7 +330,7 @@ describe('oracle route index', () => {
     const table: ArmedSettlementTable<Promise<unknown>> = armRouteSettlements<Promise<unknown>>(
       index,
       async () => ({ unrouted: true }),
-      async (settle, plan) => settle({ plan } as unknown as RouteSettlementContext),
+      async (settle, plan) => settle({ plan } as unknown as RouteSettlementContext & PreparedSettlementContext),
       name => counted.push(name),
     )
     const plan = (arm: SettlementArm) =>
