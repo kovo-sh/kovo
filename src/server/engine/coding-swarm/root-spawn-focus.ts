@@ -51,7 +51,7 @@ export function parseSpawnFocus(
   if (typeof leadEvent === 'string') return leadEvent
   const mode = workerModeOf(rawMode, leadEvent !== null)
   if (mode === 'invalid') return USAGE
-  const packet = leadEvent === null ? null : leadPacket(leadEvent.seq)
+  const packet = leadEvent === null ? null : leadPacket(leadEvent.seq, 'spawn')
   return { mode, attempt: parsedAttempt, lead: leadEvent, packet }
 }
 

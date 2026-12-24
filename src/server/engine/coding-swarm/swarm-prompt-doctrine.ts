@@ -186,6 +186,11 @@ export const ROOT_RUNWAY_FRAMING =
   'remain. Do not stop after your first finding. The host enforces the hard wall deadline: while time and budget ' +
   'remain, never stop active workers to wrap up or end the scan early.'
 
+/** Root static head: what the footer's lead and slot counts are for (guidance; the host never forces a spawn). */
+const ROOT_LEAD_DISPATCH_LINE =
+  "When unassigned_leads > 0 and idle_worker_slots > 0, spawn mode: 'prover' workers on those leads (lead: the #seq) " +
+  'instead of solo-probing them in Root bash.'
+
 /**
  * C54 M5 board visibility (children's static head): a `fact` is appended to every sibling worker's scoped board view
  * (live siblings and later spawns alike), scoped to its `(route, oracle)` when it rules one pair out; a `note` reaches
@@ -204,6 +209,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     SWARM_IMPACT_GOAL,
     PROVE_ONLY_OBJECTIVE,
     ROOT_RUNWAY_FRAMING,
+    ROOT_LEAD_DISPATCH_LINE,
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
     renderRootProgressLegend(),

@@ -29,7 +29,8 @@
  *     label, recorded with the receipt-derived `hostVerified` and every raw list (unclipped) in
  *     `/kovo-shared/finish-facts.json` (`root-finish-telemetry.ts`) once the run plane is bound (`bindSharedPlane`).
  *   - `hostFacts()`: the raw per-turn `[host progress]` footer (`renderRootFooter`), appended to the Root's turn
- *     (never a prefix rewrite).
+ *     (never a prefix rewrite). `turnFacts()` adds the rows new since the previous one (`RootFooterRows`): leads no
+ *     worker was spawned on (`spawnedLeadSeqs`, an observation that never forces a spawn) and unsent live frontier rows.
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
  */
 import {
@@ -63,6 +64,7 @@ import {
   writeFinishFacts,
   writeRouteCoverage,
   type FinishFacts,
+  type OpenBoardLead,
   type ForbiddenShare,
   type OracleClassSplit,
   type RejectClassCount,
@@ -73,6 +75,7 @@ import {
 import { type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import {
   rootIdleSurfaceOf,
+  RootFooterRows,
   UnprobedWriteRouteDeltas,
   type RootIdleSurfaceFacts,
 } from './root-idle-surface.ts'
@@ -281,6 +284,12 @@ function rootToolArgs(call: SwarmLlmToolCall): ToolArgs | string {
 const nonEmpty = (v: unknown): string | null =>
   typeof v === 'string' && v.trim() !== '' ? v.trim() : null
 
+/** One turn's `[host progress]` facts: the full footer and the `\n`-led lines of rows new to the conversation. */
+export interface RootTurnFacts {
+  readonly footer: string
+  readonly rows: string
+}
+
 /** The Root Agent's control-tool state machine (one per run; holds counters only, no per-worker buffers). */
 export class RootOrchestrator {
   private readonly o: RootOrchestratorOptions
@@ -297,6 +306,9 @@ export class RootOrchestrator {
   /** Path of the latest `route-coverage.json` spill (`null` until the first one). */
   private routeCoverageFile: string | null = null
   private readonly writeRouteDeltas = new UnprobedWriteRouteDeltas()
+  private readonly footerRows = new RootFooterRows()
+  /** Board `#seq`s of the leads the Root spawned a worker on (observed at launch, any mode; never a gate). */
+  private readonly spawnedLeadSeqs = new Set<number>()
 
   constructor(o: RootOrchestratorOptions) {
     this.o = o
@@ -359,9 +371,10 @@ export class RootOrchestrator {
     this.unread = NOTHING_UNREAD
   }
 
-  /** The Root's conversation was reset: idle results restart from the full unprobed write list. */
+  /** The Root's conversation was reset: idle results and footer rows restart from the full lists. */
   noteFreshConversation(): void {
     this.writeRouteDeltas.reset()
+    this.footerRows.reset()
   }
 
   /** Dispatch one Root control-tool call (`bash` and every other tool stay with the caller's tool surface). */
@@ -394,7 +407,27 @@ export class RootOrchestrator {
   /** Raw sub-worker, prove and coverage facts the Root's `[host progress]` line carries every turn (never a gate). */
   hostFacts(): string {
     this.burnMeter.sample()
-    return renderRootFooter(this.footerFacts(this.o.board.readDeltaSince(0).events))
+    const { board, host } = this.o
+    return renderRootFooter(this.footerFacts(board.readDeltaSince(0).events, host.routeCoverage()))
+  }
+
+  /** {@link hostFacts} plus the lead and frontier rows this conversation's footers have not named yet. */
+  turnFacts(): RootTurnFacts {
+    this.burnMeter.sample()
+    const { board, host, leadPacket } = this.o
+    const { events } = board.readDeltaSince(0)
+    const routes = host.routeCoverage()
+    const rows = this.footerRows.next({
+      unassignedLeads: this.unassignedLeads(events),
+      leadPacket,
+      routes,
+      counter: name => host.counter(name),
+    })
+    return { footer: renderRootFooter(this.footerFacts(events, routes)), rows }
+  }
+
+  private unassignedLeads(events: readonly SwarmBoardEvent[]): OpenBoardLead[] {
+    return boardLeadRows(events).filter(l => !this.spawnedLeadSeqs.has(l.seq))
   }
 
   /** A tool-less (narration-only) Root turn is never a finish: append the returned notice and keep looping. */
@@ -415,15 +448,18 @@ export class RootOrchestrator {
     return { kind: 'continue', notice }
   }
 
-  private footerFacts(events: readonly SwarmBoardEvent[]): RootFooterFacts {
+  private footerFacts(
+    events: readonly SwarmBoardEvent[],
+    routes: RouteCoverageFacts,
+  ): RootFooterFacts {
     const { host, board } = this.o
-    const routes = host.routeCoverage()
     return {
       budgetUsd: this.o.cfg.budgetUsd,
       spendUsd: host.spendUsd(),
       secondsLeft: this.secondsLeft(),
       activeChildren: host.activeChildren(),
       activeModes: host.activeModes(),
+      unassignedLeads: this.unassignedLeads(events).length,
       maxChildren: this.liveMaxChildren().maxChildren,
       uncollectedReports: host.uncollectedReports(),
       provesRun: host.provesRun(),
@@ -509,7 +545,10 @@ export class RootOrchestrator {
         ? ''
         : ` attempt_fork_room=${forkBranchFactor(focus.attempt.k, live, active)}`
     if (focus.attempt !== null) host.counter('root.spawn.attempt')
-    if (focus.lead !== null) host.counter('root.spawn.lead_followup')
+    if (focus.lead !== null) {
+      this.spawnedLeadSeqs.add(focus.lead.seq)
+      host.counter('root.spawn.lead_followup')
+    }
     if (focus.packet !== null) host.counter('root.spawn.anchor_packet_attached')
     return (
       `spawned ${workerId} area='${area}'${spawnFocusFacts(focus, lease)}; ` +
@@ -628,7 +667,7 @@ export class RootOrchestrator {
     }
     this.spillRouteCoverage()
     const events = board.readDeltaSince(0).events
-    const footer = this.footerFacts(events)
+    const footer = this.footerFacts(events, host.routeCoverage())
     const path = writeFinishFacts(this.plane, {
       disposition,
       status,

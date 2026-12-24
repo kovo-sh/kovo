@@ -134,6 +134,7 @@ const fullFacts: RootFooterFacts = {
   secondsLeft: 300,
   activeChildren: 2,
   activeModes: { finder: 1, prover: 1 },
+  unassignedLeads: 1,
   maxChildren: 4,
   uncollectedReports: 1,
   provesRun: { authz: 2, nonAuthz: 1 },

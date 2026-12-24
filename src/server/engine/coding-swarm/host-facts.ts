@@ -10,6 +10,7 @@ export type RootFooterKey =
   | 'active_children'
   | 'active_finders'
   | 'active_provers'
+  | 'unassigned_leads'
   | 'idle_worker_slots'
   | 'max_children'
   | 'uncollected_reports'
@@ -44,6 +45,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   active_children: 'running sub-workers',
   active_finders: 'finders among them',
   active_provers: 'provers among them',
+  unassigned_leads: 'kovo-board leads no worker was spawned on',
   idle_worker_slots: 'max_children minus active_children',
   max_children: 'live sub-worker ceiling',
   uncollected_reports: 'settled reports wait_for_workers has not delivered',
@@ -84,10 +86,12 @@ export const ROOT_FOOTER_KEYS: readonly RootFooterKey[] = Object.keys(
 ) as RootFooterKey[]
 
 /**
- * Segments every footer delta repeats while present, changed or not: the open capacity, the prove split, the untouched
- * source and the write-verb gaps the Root weighs each turn. The one list the delta renderer and the legend both read.
+ * Segments every footer delta repeats while present, changed or not: the unassigned leads, the open capacity, the prove
+ * split, the untouched source and the write-verb gaps the Root weighs each turn. The one list the delta renderer and the
+ * legend both read.
  */
 export const STANDING_FOOTER_KEYS = [
+  'unassigned_leads',
   'idle_worker_slots',
   'proves_run',
   'dirs_touched',
