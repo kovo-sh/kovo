@@ -53,20 +53,24 @@ async function app(t: TestContext, answer: Answer) {
 
 const page = (res: ServerResponse, body: string, setCookie: string[] = []) =>
   void res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': setCookie }).end(body)
-const signsIn = (cookie: string): Answer => (req, res) => {
-  if (req.url === '/session')
-    return void res.writeHead(303, { location: '/home', 'set-cookie': cookie }).end()
-  page(res, '<p>Page</p>')
-}
+const signsIn =
+  (cookie: string): Answer =>
+  (req, res) => {
+    if (req.url === '/session')
+      return void res.writeHead(303, { location: '/home', 'set-cookie': cookie }).end()
+    page(res, '<p>Page</p>')
+  }
 /** `/home` rotates `cookieName` for a visitor who holds `sid`, and sends anyone else to the sign-in page. */
-const rotates = (cookieName: string): Answer => (req, res) => {
-  const rotated = `${cookieName}=${ROTATED}; Path=/; HttpOnly; Secure; SameSite=Lax`
-  if (req.url === '/home' && req.headers.cookie?.includes('sid='))
-    return page(res, '<p>Signed in</p>', [rotated])
-  if (req.url === '/home')
-    return void res.writeHead(302, { location: '/login', 'set-cookie': rotated }).end()
-  page(res, FORM)
-}
+const rotates =
+  (cookieName: string): Answer =>
+  (req, res) => {
+    const rotated = `${cookieName}=${ROTATED}; Path=/; HttpOnly; Secure; SameSite=Lax`
+    if (req.url === '/home' && req.headers.cookie?.includes('sid='))
+      return page(res, '<p>Signed in</p>', [rotated])
+    if (req.url === '/home')
+      return void res.writeHead(302, { location: '/login', 'set-cookie': rotated }).end()
+    page(res, FORM)
+  }
 
 /** A person's sign-in at `origin`, driven through the capture's own address bar, and the bundle it completes with. */
 async function signInByHand(t: TestContext, origin: string) {
@@ -166,8 +170,14 @@ describe('a Secure session cookie on a plain-http lab origin', () => {
     await assert.rejects(refresh(lab.at(LAB_HOST), null), (err: unknown) => {
       assert.ok(err instanceof SessionLivenessError, String(err))
       assert.equal(err.verdict.status, 'dead')
-      assert.match(describeSessionLivenessRefusal(err), /__Host- cookie requires HTTPS even in a local lab/)
-      assert.match(err.message, /Session refresh on http:\/\/shop-0123abcd-web:\d+\/home did not keep/)
+      assert.match(
+        describeSessionLivenessRefusal(err),
+        /__Host- cookie requires HTTPS even in a local lab/,
+      )
+      assert.match(
+        err.message,
+        /Session refresh on http:\/\/shop-0123abcd-web:\d+\/home did not keep/,
+      )
       return true
     })
   })
@@ -216,6 +226,9 @@ describe('a Secure session cookie on a plain-http lab origin', () => {
     assert.equal(outcome.kind, 'refreshed', JSON.stringify(outcome))
     assert.ok(signIns > before, 'the refresh signed in again')
     const held = manager.cloneSession('ada', undefined, runId)?.cookiesFor(origin)
-    assert.deepEqual(held?.map(({ name, value }) => `${name}=${value}`), [session(signIns)])
+    assert.deepEqual(
+      held?.map(({ name, value }) => `${name}=${value}`),
+      [session(signIns)],
+    )
   })
 })
