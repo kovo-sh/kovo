@@ -156,8 +156,10 @@ function proberSentProbeAddition(
   const added = [...requestLeafValues(probe)].filter(v => !ctl.has(v) && carriesIdGradeRun(v))
   if (added.length === 0) return null
   const prbBody = requestBodyOfEntry(probe)
+  // A replay skip only drops a veto source, so it binds the probe's decoded operation as well as the raw request line.
   const replaysProbe = (e: ReceiptTranscriptEntry): boolean =>
     prbBody !== null &&
+    bindEvidence([entryOperationRequirement(probe, e)]).bound &&
     probe.step.pathAndQuery !== undefined &&
     e.step.method.toUpperCase() === probe.step.method.toUpperCase() &&
     e.step.pathAndQuery === probe.step.pathAndQuery &&
