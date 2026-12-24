@@ -264,7 +264,11 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
     assert.ok(existsSync(join(scratchDir, 'checkpoints', 'r1.md')))
     assert.ok(existsSync(join(scratchDir, 'sessions', 'w1.jsonl')))
     const fresh = s.snapshot()
-    assert.equal(fresh.length, 3, 'system prompt, shared head, checkpoint assignment; no prior history')
+    assert.equal(
+      fresh.length,
+      3,
+      'system prompt, shared head, checkpoint assignment; no prior history',
+    )
     assert.match(fresh[2]!.content ?? '', /Resuming from checkpoint 1 — w1 @ src\/api/)
     assert.doesNotMatch(
       fresh[2]!.content ?? '',

@@ -49,7 +49,8 @@ function poolHarness(scratchRoot: string) {
   const controller = new AbortController()
   const first = new Map<string, SwarmLlmRequest>()
   const counters = new Map<string, number>()
-  const count = (name: string, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta)
+  const count = (name: string, delta = 1) =>
+    void counters.set(name, (counters.get(name) ?? 0) + delta)
   const llm: SwarmLlmPort = {
     model: 'fixture',
     calls: () => 0,

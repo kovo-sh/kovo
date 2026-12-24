@@ -18,7 +18,10 @@ import { afterEach, describe, it } from 'node:test'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { renderKovoRunHelp } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import type { RouteCoverageFacts } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import { rootIdleSurfaceOf, UnprobedWriteRouteDeltas } from '../src/server/engine/coding-swarm/root-idle-surface.ts'
+import {
+  rootIdleSurfaceOf,
+  UnprobedWriteRouteDeltas,
+} from '../src/server/engine/coding-swarm/root-idle-surface.ts'
 import type { SwarmFloorPersona } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import {
   CODING_SWARM_PROOF_API_PREAMBLE,

@@ -61,7 +61,8 @@ export function freezeAppPrelude(plane: RunSharedPlane, appNote: string): AppPre
   return frozenAs('unfrozen', text)
 }
 
-const UPDATE_TITLE = 'Plane facts changed since the shared prelude above was frozen (these are current):'
+const UPDATE_TITLE =
+  'Plane facts changed since the shared prelude above was frozen (these are current):'
 
 /** A session's `messages[1]` and the current plane facts it lacks (`''`: none), for `messages[2]`. */
 export function sharedOpeningHead(

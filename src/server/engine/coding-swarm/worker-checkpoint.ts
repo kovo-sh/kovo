@@ -28,10 +28,7 @@ import {
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import * as role from './root-session.ts'
 import type { WorkerScratch } from './run-artifacts.ts'
-import {
-  observedSurfaceLines,
-  publishObservedSurface,
-} from './shared-plane-surface.ts'
+import { observedSurfaceLines, publishObservedSurface } from './shared-plane-surface.ts'
 import { ProveRejectRepeatCounter } from '../../verify/coding-prove/prove-rejection-facts.ts'
 import { KovoRunRecipeCards } from './kovo-run-prove-render.ts'
 import { renderSwarmBoardEvent } from './swarm-board.ts'
