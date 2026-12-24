@@ -153,33 +153,36 @@ function corsReadPortOf(core: Pick<ProveHostCore, 'browser'>): ProveCorsReadPort
     : { kind: 'unavailable', reason: core.browser.reason }
 }
 
+/** The round's cross-origin read witness, or none with the host diagnostic for the rejection hint (`''`: not needed). */
+export type CorsReadWitness =
+  | { readonly kind: 'cors_read'; readonly witness: BrowserCrossOriginReadWitness }
+  | { readonly kind: 'none'; readonly gap: string }
+
 /**
- * `cors_credentialed_read` settlement: the kernel first judges the round with no browser witness; only its own
+ * The `cors_credentialed_read` witness step: the kernel first reads the round with no browser witness; only its own
  * `cors_browser_witness_missing` rejection (every header / private-leaf check already passed) triggers the real Chromium
- * read, and the kernel re-judges with the host-minted witness. Any gap keeps the kernel's fail-closed rejection and is
- * returned as `witnessGap` (code + host detail) for the rejection hint; the kernel verdict is relayed untouched.
+ * read. Any gap mints no witness, so the kernel keeps its fail-closed rejection when the settlement judges the round.
  */
-export async function settleCorsCredentialedRead(
+export async function corsReadWitnessOf(
   core: Pick<ProveHostCore, 'browser' | 'onCounter'>,
   state: Pick<RoundState, 'signal'>,
   arms: Omit<CorsBrowserWitnessInput, 'signal'>,
-) {
-  const judge = (browserExecWitness: BrowserCrossOriginReadWitness | null) =>
-    evaluateHeaderContract({ mode: 'cors_credentialed_read', ...arms, browserExecWitness })
-  const first = judge(null)
-  if (first.confirmed || first.rejectedBy !== CORS_BROWSER_WITNESS_MISSING)
-    return { verdict: first, witnessGap: '' }
+): Promise<CorsReadWitness> {
+  const bare = evaluateHeaderContract({
+    mode: 'cors_credentialed_read',
+    ...arms,
+    browserExecWitness: null,
+  })
+  if (bare.confirmed || bare.rejectedBy !== CORS_BROWSER_WITNESS_MISSING)
+    return { kind: 'none', gap: '' }
   const produced = await produceCorsBrowserWitness(corsReadPortOf(core), {
     ...arms,
     signal: effectiveRoundSignal(state.signal),
   })
   if (produced.kind === 'none') {
     core.onCounter?.(`coding_prove.cors_browser_witness.${produced.code}`)
-    return {
-      verdict: first,
-      witnessGap: `host browser witness: ${produced.code} (${produced.detail})`,
-    }
+    return { kind: 'none', gap: `host browser witness: ${produced.code} (${produced.detail})` }
   }
   core.onCounter?.('coding_prove.cors_browser_witness.minted')
-  return { verdict: judge(produced.witness), witnessGap: '' }
+  return { kind: 'cors_read', witness: produced.witness }
 }

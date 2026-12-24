@@ -12,7 +12,7 @@ import {
   roundLiveEntry,
 } from '../src/server/verify/coding-prove/prove-live-nav-arms.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { settleOpenRedirectScriptPages } from '../src/server/verify/coding-prove/prove-header-contract-settlement.ts'
+import { openRedirectScriptPageRound } from '../src/server/verify/coding-prove/prove-header-contract-settlement.ts'
 
 const CANARY = 'https://canary-r1.example.test'
 const ORIGIN = 'http://app-a.test'
@@ -70,7 +70,7 @@ test('a canary-free side page between the arms fails closed', async () => {
 
 test('a side page before the variant fails closed under its typed pairing gap', async () => {
   const state = await roundOf(['/settings', variantPath, '/login?next=%2Fhome'])
-  const out = settleOpenRedirectScriptPages(core, state, CANARY, () => {
+  const out = openRedirectScriptPageRound(core, state, CANARY, () => {
     throw new Error('never sealed')
   })
   assert.equal(out.kind, 'gap')

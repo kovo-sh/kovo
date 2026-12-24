@@ -12,6 +12,7 @@ import type { CoverageObligationSignature } from '../src/server/core/ports/kovo-
 import {
   discoveryEdge,
   registerRoutes,
+  settledRow,
   type RegisteredRoute,
 } from './helpers/coverage-ledger-seed.ts'
 
@@ -215,15 +216,15 @@ describe('multi-step anti-over-closure falsifier: exact-signature $0 witness cac
     })
     assert.equal(settled?.outcome, 'enforced_control')
     assert.equal(
-      ledger.witnessFor(sig('GET', '/docs/:id', 'member', getShape))?.outcome,
+      settledRow(ledger, sig('GET', '/docs/:id', 'member', getShape))?.outcome,
       'enforced_control',
     )
 
-    assert.equal(ledger.witnessFor(sig('PUT', '/docs/:id', 'member', putShape)), null)
-    assert.equal(ledger.witnessFor(sig('GET', '/docs/:id', 'owner', getShape)), null)
-    assert.equal(ledger.witnessFor(sig('GET', '/docs/:id', 'member', putShape)), null)
+    assert.equal(settledRow(ledger, sig('PUT', '/docs/:id', 'member', putShape)), null)
+    assert.equal(settledRow(ledger, sig('GET', '/docs/:id', 'owner', getShape)), null)
+    assert.equal(settledRow(ledger, sig('GET', '/docs/:id', 'member', putShape)), null)
     assert.equal(
-      ledger.witnessFor(sig('GET', '/docs/:id', 'member', getShape, 'other_family')),
+      settledRow(ledger, sig('GET', '/docs/:id', 'member', getShape, 'other_family')),
       null,
     )
 
@@ -430,10 +431,10 @@ describe('--resume-run snapshot falsifier', () => {
     assert.equal(resumed.exportSummary().blackBox?.replaysIgnored, 1)
 
     assert.equal(
-      resumed.witnessFor(sig('GET', '/docs/:id', 'member', shape))?.outcome,
+      settledRow(resumed, sig('GET', '/docs/:id', 'member', shape))?.outcome,
       'enforced_control',
     )
-    assert.equal(resumed.witnessFor(sig('GET', '/docs/:id', 'owner', shape)), null)
+    assert.equal(settledRow(resumed, sig('GET', '/docs/:id', 'owner', shape)), null)
 
     const handed = new Set<string>()
     // White-box: the uninspected handler module is claimable work too; hand out the obligations only.
@@ -471,27 +472,5 @@ describe('--resume-run snapshot falsifier', () => {
     const badSat = structuredClone(wire)
     badSat.saturation.species = [['endpoint|/x', []]]
     assert.throws(() => HostCoverageLedger.hydrateFromSnapshot(badSat, p), /saturation/)
-  })
-})
-
-describe('model route-family ranks are run-scoped ledger state', () => {
-  test('ranks are copied on install, order the frontier, and stay out of snapshots', () => {
-    const ledger = newLedger([MEMBER])
-    discover(ledger, ['POST', '/a'], ['POST', '/b'], ['POST', '/c'])
-    const families = () => ledger.frontier().pending.map(o => o.pathTemplate)
-    assert.deepEqual(families(), ['/a', '/b', '/c'])
-    const ranks = new Map([
-      ['/c', 0],
-      ['/b', 1],
-    ])
-    ledger.setFamilyPriorityRanks(ranks)
-    ranks.set('/a', -1) // the caller's map is not aliased
-    assert.deepEqual(families(), ['/c', '/b', '/a'])
-    const snap = JSON.stringify(ledger.exportSnapshot())
-    assert.ok(
-      !snap.includes('familyRanks'),
-      'the model ranking is never persisted into --resume-run',
-    )
-    ledger.dispose()
   })
 })

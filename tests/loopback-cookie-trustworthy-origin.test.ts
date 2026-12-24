@@ -33,7 +33,7 @@ import type { Grant, RequestBroker } from '../src/server/boundary/transport/brok
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/index.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
 import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
-import { settleCorsCredentialedRead } from '../src/server/verify/coding-prove/prove-cors-browser-witness.ts'
+import { settleCorsRead } from './helpers/cors-read-settlement.ts'
 
 const CANARY = 'https://kovo-cors-10095ba7c0de.invalid'
 const PERSONA = 'principal_b'
@@ -246,11 +246,7 @@ async function settle(
     },
     onCounter: (name: string) => void counters.push(name),
   }
-  const settled = await settleCorsCredentialedRead(
-    host,
-    { signal: AbortSignal.timeout(15_000) },
-    arms,
-  )
+  const settled = await settleCorsRead(host, { signal: AbortSignal.timeout(15_000) }, arms)
   return { ...settled, counters, reads, session }
 }
 

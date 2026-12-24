@@ -1,7 +1,7 @@
 /**
  * check-port-optionality — shrink-only AST ratchet against optional port/seam capabilities (SEAM-ADT-AUDIT: a).
  *
- * The silent optional-seam failure class: a port declares `setFamilyPriorityRanks?: (...) => void` or
+ * The silent optional-seam failure class: a port declares `observeExchange?: (...) => void` or
  * `deadlineMs?: number`, a caller forgets to wire it, and the consumer quietly does `if (!port.x) return` —
  * the capability is skipped with no error. This parser-only check (`ts.createSourceFile`, no typecheck) scans
  * every non-test `src/server/**\/*.ts` file for exported interfaces / type-literal aliases that either live under
@@ -42,7 +42,6 @@ const CONTROL_MEMBERS: ReadonlySet<string> = new Set([
   'budgetUsd',
   'runId',
   'dataDir',
-  'setFamilyPriorityRanks',
 ])
 const GUIDANCE =
   'Make required or model as an explicit discriminated-union ADT `{ kind: ... }` with a canonical test factory instead of `?`'

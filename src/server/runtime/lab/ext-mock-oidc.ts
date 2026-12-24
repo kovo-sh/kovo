@@ -16,6 +16,9 @@
  * registered-subject `login_hint` still works but is stamped `legacy_hint`, and an unknown / replayed ticket is
  * refused rather than falling back to the auto-consent subject. Every code, token, and userinfo response is appended
  * to the secret-free issuance ledger (`ext-oidc-issuance-ledger.ts`) with that consent provenance.
+ *
+ * One lab, one ledger: a provider that answers under another issuer in the same lab (`lab-idp.ts`: Google, Microsoft)
+ * is created `beside` the lab's own provider and records into that provider's ledger, so host `seq` stays contiguous.
  */
 import {
   createHash,
@@ -173,8 +176,11 @@ export class MockOidcProvider {
   readonly #publicJwk: OidcPublicJwk
   readonly #basePath: string
   readonly #nowMs: () => number
+  /** The provider whose state holds the issuance ledger: this one, or the lab's own provider it was created beside. */
+  readonly #ledgerOwner: MockOidcProvider
 
-  constructor(state: OidcProviderState, nowMs: () => number) {
+  constructor(state: OidcProviderState, nowMs: () => number, beside: MockOidcProvider | null) {
+    this.#ledgerOwner = beside ?? this
     this.#state = oidcStateSchema.parse(state)
     this.#privateKey = createPrivateKey({ key: this.#state.signingJwk, format: 'jwk' })
     this.#publicKey = createPublicKey(this.#privateKey)
@@ -197,6 +203,7 @@ export class MockOidcProvider {
   static create(
     input: { issuer: string; tokenLifetimeSec: number; grantBudgetBytes: number },
     nowMs: () => number,
+    beside: MockOidcProvider | null = null,
   ): MockOidcProvider {
     const issuer = new URL(input.issuer)
     if (
@@ -224,11 +231,16 @@ export class MockOidcProvider {
     return new MockOidcProvider(
       { ...state, signingJwk: oidcStateSchema.shape.signingJwk.parse(signingJwk) },
       nowMs,
+      beside,
     )
   }
 
-  static restore(raw: unknown, nowMs: () => number): MockOidcProvider {
-    return new MockOidcProvider(oidcStateSchema.parse(raw), nowMs)
+  static restore(
+    raw: unknown,
+    nowMs: () => number,
+    beside: MockOidcProvider | null = null,
+  ): MockOidcProvider {
+    return new MockOidcProvider(oidcStateSchema.parse(raw), nowMs, beside)
   }
 
   get issuer(): string {
@@ -285,7 +297,7 @@ export class MockOidcProvider {
 
   /** Host-only immutable copy of the append-only issuance ledger (secret-free digests). */
   snapshotIssuanceLedger(): IdpIssuanceLedger {
-    return structuredClone(this.#state.issuanceLedger)
+    return structuredClone(this.#ledgerOwner.#state.issuanceLedger)
   }
 
   upsertClient(client: OidcClient): void {
@@ -294,6 +306,22 @@ export class MockOidcProvider {
       ...this.#state.clients.filter(c => c.clientId !== parsed.clientId),
       parsed,
     ]
+  }
+
+  /**
+   * Host-only: make `clients` and `subjects` the only registered ones. Keys, grants, the ledger and the bindings of
+   * subjects that stay are kept; what belonged to a removed subject stops working.
+   */
+  replaceRegistrations(
+    clients: readonly OidcClient[],
+    subjects: ReadonlyArray<readonly [sub: string, claims: OidcClaims]>,
+  ): void {
+    const kept = new Set(subjects.map(([sub]) => sub))
+    for (const [sub] of this.#state.subjects) if (!kept.has(sub)) this.removeSubject(sub)
+    this.#state.consentBindings = this.#state.consentBindings.filter(([, sub]) => kept.has(sub))
+    this.#state.clients = []
+    for (const client of clients) this.upsertClient(client)
+    for (const [sub, claims] of subjects) this.upsertSubject(sub, claims)
   }
 
   /** Host-only: subject `/authorize` consents as immediately (overridden by a consent ticket or registered hint). */
@@ -495,8 +523,9 @@ export class MockOidcProvider {
     artifact: string
     signature: string | null
   }): void {
-    this.#state.issuanceLedger = appendIssuance(
-      this.#state.issuanceLedger,
+    const ledger = this.#ledgerOwner.#state
+    ledger.issuanceLedger = appendIssuance(
+      ledger.issuanceLedger,
       {
         issuer: this.#state.issuer,
         kind: input.kind,
@@ -511,7 +540,7 @@ export class MockOidcProvider {
         artifactSha256: sha256Hex(input.artifact),
         signatureSha256: input.signature === null ? null : sha256Hex(input.signature),
       },
-      this.#state.grantBudgetBytes,
+      ledger.grantBudgetBytes,
     )
   }
 
@@ -691,7 +720,7 @@ export class MockOidcProvider {
     const reply = json(200, response)
     // Consent provenance comes from the access token's own issuance record; evicted -> `unattributed`.
     const tokenSha256 = sha256Hex(token)
-    const minted = this.#state.issuanceLedger.records.find(
+    const minted = this.#ledgerOwner.#state.issuanceLedger.records.find(
       r => r.kind === 'access_token' && r.artifactSha256 === tokenSha256,
     )
     this.#record({

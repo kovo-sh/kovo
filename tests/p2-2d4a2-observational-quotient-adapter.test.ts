@@ -1,7 +1,7 @@
 /**
  * @kernel
  * P2-2D-4a2 prereq: the `observational_quotient` causal adapter (`kernel/causal/adapters/observational-quotient-
- * adapter.ts`) and its six-arm host producer (`prove-query-diff-settlement.ts`). A host-minted six-arm round
+ * adapter.ts`) and its six-arm host producer (`preparations/query-differential.ts`). A host-minted six-arm round
  * (`base_1 < base_2 < t1 < f1 < f2 < t2`) confirms; the rejecting FP pin (an order-sensitive phrase lookup over
  * model-supplied operand words) rejects `operand_not_host_fresh`, and so do an unstable baseline, a missing / uncited /
  * unstamped arm and a truncated / contradicted request with typed misses. The producer's settled round is the one

@@ -18,6 +18,7 @@ import {
   tenancyRejectFactsOf,
   tenancySettledResult,
 } from './prove-tenancy-reject-facts.ts'
+import { tenancySetupGapOf } from '../leads/reject-codes/tenancy.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { privateReadCustodyGapOf } from './prove-custody-gap-facts.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
@@ -352,14 +353,21 @@ async function settleTenancyCanary(
   // Host-missing write evidence (no bound mutation mint / no owner afterRead) never let the kernel judge the claim: when
   // the kernel's FIRST rejection is exactly that absent input, settle the registered `inconclusive` host gap, never the
   // kernel's `refuted` weak/invalid-evidence code. Earlier-stage kernel refutations (tenant, anchor) keep precedence.
+  const setupGap = tenancySetupGapOf({
+    rejectedBy: verdict.rejectedBy,
+    subReason: verdict.subReason ?? null,
+    mutationCanarySupplied: mutationMint !== undefined,
+    afterReadSupplied: afterRead !== undefined,
+    probeBodyBinary: probe.binaryCustody !== undefined,
+  })
   const hostGap =
-    verdict.rejectedBy === 'mutation_canary_missing_or_weak' && !mutationMint
+    setupGap === 'missing_mutation_canary'
       ? rejectedSettlement(
           pathTemplate,
           'missing_mutation_canary',
           `${mode} mode needs kovo.mint('mutationCanary') carried by the cross-tenant probe write (kovo.diff probe arm)`,
         )
-      : verdict.rejectedBy === 'missing_or_invalid_after_readback' && !afterRead
+      : setupGap === 'missing_after_readback'
         ? // W0C: relays the kernel's missing `readback` control, so the host's fresh persistence read discharges it.
           withObligationUnsat(
             rejectedSettlement(

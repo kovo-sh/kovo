@@ -597,10 +597,7 @@ describe('(3) no_round | host_unarmed | kernel_open', () => {
   test('the reject tally counts the three apart', () => {
     const tally = new ProveRejectTally()
     for (const [, evidence] of cases)
-      tally.settle({ ...evidence, oracle: op.oracle, round: 1 } as never, {
-        input: op,
-        workerId: 'w1',
-      })
+      tally.settle(op, { ...evidence, oracle: op.oracle, round: 1 } as never)
     assert.deepEqual(tally.facts().split, {
       notApplicable: 0,
       noRound: 2,

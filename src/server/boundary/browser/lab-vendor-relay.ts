@@ -7,6 +7,8 @@
  * Chromium cannot open any other connection to it, whatever the navigation path (redirect, meta refresh, script, form
  * post, subresource).
  *
+ *   http     the lab's own OpenID Connect provider (`http://mock-idp:8080`, `labVendorEndpoint`) has no certificate: its
+ *            relay is a second, plain loopback server the proxy forwards that one origin's requests to.
  *   tls      the relay presents a leaf for the exact declared host, signed by a process-held ephemeral CA whose private
  *            key never leaves this process; a lab-vendor launch pins only that CA's SPKI
  *            (`buildLabVendorRelayPlaywrightChromiumLaunchOptions`). An undeclared SNI name gets no certificate.
@@ -17,11 +19,13 @@
  */
 import { createHash } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { createServer as createHttpServer } from 'node:http'
+import type { RequestListener } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
-import type { Server } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { createSecureContext } from 'node:tls'
 import type { SecureContext, TLSSocket } from 'node:tls'
+import { labVendorEndpoint } from '../../../domain.ts'
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
@@ -29,7 +33,7 @@ import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway-types.ts'
 import { virtualUpstreamKey } from '../egress/gateway-virtual-upstream.ts'
-import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
+import type { VirtualUpstream, VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import { matchLabVendorHost } from '../egress/lab-vendor-route.ts'
 import type {
   LabGateRoutes,
@@ -58,7 +62,6 @@ export interface LabVendorRelay {
   close(): Promise<void>
 }
 
-const HTTPS_PORT = 443
 const NO_RELAY: LabVendorRelay = Object.freeze({
   upstreams: new Map(),
   close: async () => undefined,
@@ -109,7 +112,9 @@ async function openGateRelay(
   options: LabVendorRelayOptions,
 ): Promise<LabVendorRelay> {
   const ca = relayCaOf()
-  const declared = new Set(routes.hosts.map(h => bareHost(h.host)))
+  const hosts = [...new Set(routes.hosts.map(h => bareHost(h.host)))]
+  const byScheme = Map.groupBy(hosts, host => labVendorEndpoint(host).scheme)
+  const declared = new Set(byScheme.get('https') ?? [])
   const contexts = new Map<string, SecureContext>()
   const contextFor = (host: string): SecureContext => {
     const known = contexts.get(host)
@@ -123,7 +128,12 @@ async function openGateRelay(
     return made
   }
   const closing = new AbortController()
-  const server: Server = createHttpsServer(
+  const relayed =
+    (scheme: 'http' | 'https'): RequestListener =>
+    (req, res) =>
+      void relayRequest(routes, options, closing.signal, scheme, req, res)
+  const plain = createHttpServer(relayed('http'))
+  const secure = createHttpsServer(
     {
       // No default certificate: a handshake naming no declared vendor host never completes.
       SNICallback: (servername, cb) => {
@@ -132,31 +142,40 @@ async function openGateRelay(
         else cb(new Error(`lab_vendor_relay_unknown_host: ${host}`), undefined)
       },
     },
-    (req, res) => void relayRequest(routes, options, closing.signal, req, res),
+    relayed('https'),
   )
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      server.off('error', reject)
-      resolve()
+  const servers = { http: plain, https: secure }
+  const upstreams = new Map<string, VirtualUpstream>()
+  for (const [scheme, names] of byScheme) {
+    const server = servers[scheme]
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', () => {
+        server.off('error', reject)
+        resolve()
+      })
     })
-  })
-  const port = (server.address() as AddressInfo).port
-  const upstreams = new Map(
-    [...declared].map(host => [
-      virtualUpstreamKey('https:', host, HTTPS_PORT),
-      { host: '127.0.0.1' as const, port, allowConnect: true },
-    ]),
-  )
+    const { port } = server.address() as AddressInfo
+    for (const host of names)
+      upstreams.set(virtualUpstreamKey(`${scheme}:`, host, labVendorEndpoint(host).port), {
+        host: '127.0.0.1',
+        port,
+        allowConnect: scheme === 'https',
+      })
+  }
   let closed: Promise<void> | null = null
   return {
     upstreams,
     close: () =>
-      (closed ??= new Promise<void>(resolve => {
+      (closed ??= (async () => {
         closing.abort(new Error('lab vendor relay closed'))
-        server.closeAllConnections()
-        server.close(() => resolve())
-      })),
+        plain.closeAllConnections()
+        secure.closeAllConnections()
+        // A server that never listened reports so to its callback at once.
+        await Promise.all(
+          [plain, secure].map(s => new Promise<void>(resolve => s.close(() => resolve()))),
+        )
+      })()),
   }
 }
 
@@ -223,13 +242,14 @@ async function relayRequest(
   routes: LabGateRoutes,
   options: LabVendorRelayOptions,
   closing: AbortSignal,
+  scheme: 'http' | 'https',
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<void> {
-  const servername = (req.socket as TLSSocket).servername
-  const url = URL.parse(`https://${req.headers.host ?? ''}${req.url ?? '/'}`)
+  const url = URL.parse(`${scheme}://${req.headers.host ?? ''}${req.url ?? '/'}`)
   const match = url === null ? null : matchLabVendorHost(routes, url)
-  // The request names the very host its TLS session was opened for (no coalescing across vendor names).
+  // A TLS request names the very host its session was opened for (no coalescing across vendor names).
+  const servername = scheme === 'https' ? (req.socket as TLSSocket).servername : url?.hostname
   if (
     url === null ||
     match?.kind !== 'vendor' ||

@@ -323,6 +323,7 @@ test('boot: internal lab networks on fixed subnets, proxy env and the gate as na
       assert.ok(env.NO_PROXY.split(',').includes(internal), `${name} NO_PROXY has ${internal}`)
     assert.deepEqual(override.services[name].depends_on, {
       'kovo-egress': { condition: 'service_healthy' },
+      'kovo-ext': { condition: 'service_healthy' },
     })
   }
   // The published port moves to the gate (a service only on internal networks gets no port mapping).

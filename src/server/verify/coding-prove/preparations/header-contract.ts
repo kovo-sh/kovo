@@ -1,0 +1,240 @@
+/**
+ * Host preparation of `header_contract` (`layer: verify`): the host-planned negative control a round left out (the
+ * anonymous replay of a credentialed CORS variant, the benign `'/'` twin of an HTTP open-redirect variant), then the
+ * host's own browser witness when the kernel would ask for one: the real Chromium cross-origin read
+ * (`prove-cors-browser-witness.ts`), or the live two-lease navigation of an open-redirect variant below, the ONE producer
+ * of the kernel's `live_nav` carrier for a 2xx script-navigation redirect. The kernel first reads the round with no
+ * witness; only its own "no redirect carrier" rejection of a `2xx` HTML variant (`rendersAsBrowserDocument`) renders the
+ * arms.
+ *
+ * Both sealed arms render concurrently, each in its own live page lease (`ScopedBrowserRuntime.openLivePage`, `sealed`
+ * entry): its own Chromium, its own forked broker session jar, the exact sealed response bytes as the root entry
+ * document (so the arm binds to the sealed exchange id), every later request riding the WireTap (in-grant subresources
+ * brokered under the lease jar, everything else refused locally and stamped on the lease's `WireTapNavLedger`; no
+ * socket ever reaches the canary). The witness carries each lease's host custody verbatim (jar id, sealed entry ref,
+ * every refused request with its document sequence, activation and prior host interventions, the non-entry action
+ * transcript), and `evaluateHeaderContract` -> `liveNavWitnessError` alone decides what it proves. Never fabricated: a
+ * gap (no browser runtime, an arm not held whole, a lease that never rendered its entry) mints no witness, so the kernel
+ * keeps its fail-closed rejection and the gap is returned for the rejection hint.
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import type {
+  HostScopedLivePage,
+  LiveNavCustody,
+  SealedEntryDocument,
+} from '../../../boundary/browser/scoped-browser-live-page-types.ts'
+import { HOP_LEASE_ONLY } from '../../../boundary/browser/wire-tap.ts'
+import { assertNever } from '../../../run-status.ts'
+import { createHostVerifiedExchangeWitness, evaluateHeaderContract } from '../../../kernel/index.ts'
+import { wireHeaderValues, type WitnessedWireExchange } from '../../../kernel/wire-leaves.ts'
+import type { ArmPrepare } from '../oracle-module-contract.ts'
+import {
+  headerContractArmsOf,
+  judgeableArmsOf,
+  type HeaderContractWitness,
+  type JudgeableArms,
+  type LiveNavWitness,
+} from '../projector/builders/header-contract.ts'
+import type { ProveBrowserPort } from '../prove-browser.ts'
+import { corsReadWitnessOf } from '../prove-cors-browser-witness.ts'
+import { rendersAsBrowserDocument } from '../prove-explore-redirect-canary.ts'
+import type { ProveHostCore } from '../prove-host-core.ts'
+import { openLivePageWriteSeal, type LivePageWriteSeal } from '../prove-live-page-write-seal.ts'
+import { armPlannedNegControls } from '../prove-neg-control-planner.ts'
+import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
+import { roundBrowserQuiesceOf } from '../prove-round-quiesce.ts'
+import type { RoundState } from '../prove-round-state.ts'
+
+/** A round without a sealable variant (or judged on its script pages alone) sends nothing: its builder names the gap. */
+export const prepare: ArmPrepare = async ctx => {
+  const { core, state } = ctx
+  const { mode, canary, variant, control, scripted } = headerContractArmsOf(ctx)
+  if (canary === undefined || variant === undefined || scripted) return { kind: 'transcript' }
+  if (!control)
+    await armPlannedNegControls(
+      core,
+      state,
+      mode === 'open_redirect'
+        ? { family: 'open_redirect', variant, canaryOrigin: canary }
+        : { family: 'header_contract', variant },
+    )
+  const arms = judgeableArmsOf(ctx)
+  return arms === null
+    ? { kind: 'transcript' }
+    : { kind: 'header_contract', witness: await browserWitnessOf(core, state, arms) }
+}
+
+function browserWitnessOf(
+  core: ProveHostCore,
+  state: RoundState,
+  arms: JudgeableArms,
+): Promise<HeaderContractWitness> {
+  switch (arms.mode) {
+    case 'open_redirect':
+      return liveNavWitnessOf(core, state, arms)
+    case 'cors_credentialed_read':
+      return corsReadWitnessOf(core, state, arms.sealed)
+    default:
+      return assertNever(arms, 'header_contract mode')
+  }
+}
+
+type LiveNavArm = LiveNavWitness['variant']
+
+/** The kernel's own "this 2xx variant carries no proven redirect" rejections (every other rejection is final). */
+const noRedirectCarrier = (code: string | null): boolean =>
+  code === 'redirect_variant_not_3xx' || code === 'redirect_location_not_canary_origin'
+
+type LiveNavWitnessGap =
+  | 'redirect_browser_runtime_unbound'
+  | 'redirect_browser_document_unsealed'
+  | 'redirect_browser_lease_unavailable'
+  | 'redirect_browser_entry_not_rendered'
+  | 'redirect_browser_live_write_refused'
+
+/** The sealed response as the arm's entry document: exact sealed bytes, never a refetch. `null` = not held whole. */
+function sealedEntryOf(ex: WitnessedWireExchange): SealedEntryDocument | null {
+  const url = URL.parse(ex.path, ex.origin)
+  const { values, malformed } = wireHeaderValues(ex.responseHeaders)
+  if (!url || malformed || ex.status === null) return null
+  const body =
+    ex.responseBodyBase64 !== undefined
+      ? ex.responseBodyTruncated === false
+        ? Buffer.from(ex.responseBodyBase64, 'base64')
+        : null
+      : typeof ex.responseBody === 'string'
+        ? ex.responseBody
+        : null
+  if (body === null) return null
+  const headers = [...values].flatMap(([name, list]) => list.map(v => [name, v] as const))
+  return {
+    exchangeRef: ex.hostWitness.signedExchangeId,
+    url: url.href,
+    status: ex.status,
+    headers,
+    body,
+  }
+}
+
+/** One lease's custody as the kernel's arm record (refused requests verbatim, in ledger order). */
+function liveArmOf(custody: LiveNavCustody, exchangeRef: string): LiveNavArm {
+  return {
+    exchangeRef,
+    jarRef: custody.jarRef,
+    actions: [...custody.actions()],
+    rootNavAttempts: custody.rootNavAttempts().map(a => ({
+      url: a.denied.url,
+      origin: a.denied.origin,
+      userinfo: a.denied.userinfo,
+      navigation: a.denied.navigation,
+      documentSeq: a.documentSeq,
+      activation: a.activation,
+      hostInterventionsBeforeNav: a.hostInterventionsBeforeNav,
+    })),
+  }
+}
+
+type ArmRender =
+  | { readonly kind: 'rendered'; readonly arm: LiveNavArm }
+  | { readonly kind: 'gap'; readonly code: LiveNavWitnessGap; readonly detail: string }
+
+const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/** Render one sealed arm in its own live lease, let it settle, tear it down, and read its custody. */
+async function renderArm(
+  runtime: ProveBrowserPort,
+  persona: string,
+  doc: SealedEntryDocument,
+  signal: AbortSignal,
+  seal: LivePageWriteSeal,
+): Promise<ArmRender> {
+  let page: HostScopedLivePage
+  try {
+    page = await runtime.openLivePage(persona, {
+      signal,
+      // Replaced by the round's own admission (`forRound` -> `withBrowserQuiesce`).
+      quiesceOf: HOP_LEASE_ONLY,
+      requestGuard: seal.requestGuard,
+      dialogNonces: [],
+      entry: { kind: 'sealed', document: doc },
+      // A sealed arm rides its own forked jar: one arm's rotations never reach its twin.
+      jar: { jar: 'lease' },
+    })
+  } catch (err) {
+    // Round cancellation stays a cancellation; any other open failure is the arm's gap.
+    signal.throwIfAborted()
+    return { kind: 'gap', code: 'redirect_browser_lease_unavailable', detail: errText(err) }
+  }
+  let settleError: unknown = null
+  try {
+    await page.goto(doc.url, { waitUntil: 'networkidle' })
+  } catch (err) {
+    // A navigation the document starts interrupts `goto`; what the lease recorded until then still holds.
+    settleError = err
+  } finally {
+    await page.close()
+  }
+  const refused = seal.refused()
+  if (refused !== null)
+    return { kind: 'gap', code: 'redirect_browser_live_write_refused', detail: refused.message }
+  const ref = page.navCustody.entryExchangeRef()
+  if (ref !== doc.exchangeRef)
+    return {
+      kind: 'gap',
+      code: 'redirect_browser_entry_not_rendered',
+      detail: settleError === null ? 'the sealed entry was never requested' : errText(settleError),
+    }
+  return { kind: 'rendered', arm: liveArmOf(page.navCustody, ref) }
+}
+
+/** Renders both sealed arms in live leases when the kernel finds no redirect carrier on a 2xx HTML variant. */
+async function liveNavWitnessOf(
+  core: ProveHostCore,
+  state: RoundState,
+  {
+    variant: recordedVariant,
+    control: recordedControl,
+    sealed,
+  }: Extract<JudgeableArms, { readonly mode: 'open_redirect' }>,
+): Promise<HeaderContractWitness> {
+  const bare = evaluateHeaderContract({ ...sealed, mode: 'open_redirect', browserNavWitness: null })
+  if (
+    bare.confirmed ||
+    !noRedirectCarrier(bare.rejectedBy) ||
+    !rendersAsBrowserDocument(recordedVariant)
+  )
+    return { kind: 'none', gap: '' }
+  const gap = (code: LiveNavWitnessGap, detail: string): HeaderContractWitness => {
+    core.onCounter?.(`coding_prove.live_nav_witness.${code}`)
+    return { kind: 'none', gap: `host live browser navigation witness: ${code} (${detail})` }
+  }
+  if (core.browser.kind !== 'bound')
+    return gap('redirect_browser_runtime_unbound', core.browser.reason)
+  const variantDoc = sealedEntryOf(sealed.variantProbe),
+    controlDoc = sealedEntryOf(sealed.benignControl)
+  if (!variantDoc || !controlDoc)
+    return gap('redirect_browser_document_unsealed', 'a sealed arm response is not held whole')
+  const runtime = core.browser.forRound(roundBrowserQuiesceOf(core, state))
+  const signal = effectiveRoundSignal(state.signal)
+  const seal = () => openLivePageWriteSeal(core, state)
+  // Both arms render at once (own Chromium, own jar each): no arm waits on the other.
+  const [variant, control] = await Promise.all([
+    renderArm(runtime, recordedVariant.actorPersona, variantDoc, signal, seal()),
+    renderArm(runtime, recordedControl.actorPersona, controlDoc, signal, seal()),
+  ])
+  if (variant.kind === 'gap') return gap(variant.code, `variant: ${variant.detail}`)
+  if (control.kind === 'gap') return gap(control.code, `control: ${control.detail}`)
+  const witness: LiveNavWitness = Object.freeze({
+    kind: 'live_nav' as const,
+    hostWitness: createHostVerifiedExchangeWitness(
+      `live-nav-${randomUUID()}`,
+      'proof_receipt',
+      createHash('sha256').update(variantDoc.body).digest('hex'),
+    ),
+    engine: 'chromium' as const,
+    variant: variant.arm,
+    control: control.arm,
+  })
+  core.onCounter?.('coding_prove.live_nav_witness.minted')
+  return { kind: 'live_nav', witness }
+}

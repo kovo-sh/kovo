@@ -44,7 +44,7 @@ export function redirectCanaryOriginOf(
 /**
  * A `2xx` HTML document (`text/html` / `application/xhtml+xml`): the only response shape a top-level browser renders and
  * runs script in, so the only one whose script-driven redirect the live browser navigation witness can observe
- * (`prove-header-contract-settlement.ts`). Every other response is never rendered in an arm lease.
+ * (`preparations/header-contract.ts`). Every other response is never rendered in an arm lease.
  */
 export function rendersAsBrowserDocument(
   ex: Pick<RedirectCanaryExchangeView, 'status' | 'responseHeaders'>,

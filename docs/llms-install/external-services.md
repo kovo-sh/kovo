@@ -8,16 +8,13 @@ chat or any other vendor API. The core guide is https://raw.githubusercontent.co
 
 Never let the lab call a real third-party service when a fake can answer. Try these in order, per service:
 
-1. **Sign-in and email: Kovo's own fakes.** Kovo runs its own OpenID Connect sign-in provider (issuer
-   `http://mock-idp:8080`) and mail catcher (SMTP `mock-smtp:2525`), and its proofs rely on their records. Never add
-   Emulate, Mailpit or any other fake for sign-in or email: one fake per service. When the app signs in with Google,
-   Microsoft or OpenID Connect, turn on `signIn` in the lab file (see "Sign-in with Google, Microsoft or OpenID
-   Connect" below): the provider then runs inside the lab from `kovo lab boot` on. Point outgoing email at the mail
-   catcher. These two names answer only while a Kovo scan runs: Kovo starts them for each scan and stops them after it.
-   During `kovo lab boot` they do not exist (`mock-idp` does not resolve, and `mock-smtp:2525` gives no banner), so the
-   app must start without contacting them. Use the app's own settings to skip any SMTP check at startup. If the app
-   cannot start without reaching them, leave email unset in the lab, boot without it, and tell the user which feature
-   the scan cannot cover.
+1. **Sign-in and email: Kovo's own fakes.** `kovo lab boot` runs one mail catcher (SMTP `mock-smtp:2525`, no TLS and no
+   login: leave the SMTP user and password unset) and one OpenID Connect sign-in provider (issuer `http://mock-idp:8080`)
+   inside every lab. They are up before the app starts and stay up with the lab, so the app reaches them under these names
+   while it seeds, while you test accounts and while a scan runs. Kovo's proofs rely on their records. Never add Emulate,
+   Mailpit or any other fake for sign-in or email: one fake per service. Point outgoing email at the mail catcher. When
+   the app signs in with Google, Microsoft or OpenID Connect, turn on `signIn` in the lab file (see "Sign-in with Google,
+   Microsoft or OpenID Connect" below); until then the provider refuses every sign-in.
 2. **Other vendor APIs: Emulate.** [Emulate](https://github.com/vercel-labs/emulate) fakes vendor APIs offline,
    inside the lab. Kovo allows only the Emulate services it can check for accepting bogus credentials: `github` (REST
    API and OAuth apps), `stripe`, `slack`, `clerk` and `aws` (Amazon S3 and S3-compatible object storage only; see "S3
@@ -63,7 +60,8 @@ Microsoft, with roles and groups:
 ```
 
 For any other OpenID Connect provider (Okta, Auth0, Keycloak), use `"oidc"` the same way and set the app's issuer to
-`https://mock-idp.test`. `"claimNames": { "roles": "roles", "groups": "https://app-a.test/groups" }` renames the role and
+`http://mock-idp:8080`. It is plain HTTP inside the lab: a client library that refuses an `http` issuer needs its own setting
+that allows one. `"claimNames": { "roles": "roles", "groups": "https://app-a.test/groups" }` renames the role and
 group claims; Google sends neither.
 
 `kovo lab boot` makes up a client id and secret per provider in `.kovo/.env`. Give the app those, under the names it
@@ -75,7 +73,8 @@ taken on the lab app's origin (`data.origin`), so the app must build its callbac
 
 The fake covers the code flow: authorize, token, keys, and userinfo or Graph `/v1.0/me`. It does not cover Google One Tap,
 `response_mode=form_post`, or other Google and Graph APIs (those paths answer 404). The boot fails if the fake
-accepts a forged token, code or client. Do not name a service `kovo-idp`. To add the accounts to Kovo, see
+accepts a forged token, code or client. Do not name a service `kovo-ext`, `mock-idp` or `mock-smtp`: those are
+Kovo's. To add the accounts to Kovo, see
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md.
 
 ## Emulate

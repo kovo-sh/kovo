@@ -221,6 +221,10 @@ export class LabRunner extends LabRunnerBase {
     const attachDbWireJournal = this.wireSensors.attachDbWireJournal.bind(this.wireSensors, labRunId)
     return this.extServices.bind(runId, binding, { containers, docker: this.docker, attachDbWireJournal })
   }
+  /** Close the run's bound external services before the run's own stop (a no-op when none are bound). */
+  releaseExternalServices(runId: string): Promise<void> {
+    return this.extServices.release(runId)
+  }
   /** The run's split-horizon resolver map (`LiveRunSession.labExtResolverMap`); empty when none is bound. */
   extResolverFor(runId: string): LabExtResolverMap {
     return this.extServices.resolverFor(runId)

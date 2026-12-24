@@ -8,7 +8,10 @@
  *     unprobed route families, 404-only routes and the prove thrash rows (a read row joined with its unsent write
  *     siblings). The flat `unprobedRoutes` list stays in `/kovo-shared/route-coverage.json` (its count and path here);
  *   - `slots: 'busy'` (every slot taken) with a live-`2xx` GET whose write siblings were never sent: those rows only
- *     (discovered siblings and the spec-less `observedReadOnlyIdRoutes`). Nothing to name while busy is `null`.
+ *     (discovered siblings and the spec-less `observedReadOnlyIdRoutes`). Nothing to name while busy is `null`;
+ *   - `slots: 'solo'` (`max_children` 0 and no worker running): the full idle surface, the Root itself being its worker.
+ *
+ * Every variant carries `repeatedRejectClasses`: the reject codes more than one prove of the run ended on.
  */
 import type { UnprovedLive2xxOp } from './swarm-route-ledger.ts'
 import {
@@ -16,6 +19,7 @@ import {
   observedReadOnlyIdRoutesOf,
   unprobedWriteRoutesOf,
   type NoWriteSiblingRow,
+  type RejectClassCount,
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
 import type { NotFoundOnlyRoute, ThrashRoute } from './root-route-probe-coverage.ts'
@@ -26,9 +30,9 @@ export interface ThrashSiblingRow extends ThrashRoute {
   readonly unsentWriteSiblings: readonly string[]
 }
 
-/** The surface while `active_children < max_children`. */
+/** The surface while `active_children < max_children`, or on a solo Root (`max_children` 0, none running). */
 export interface RootIdleSlotSurface {
-  readonly slots: 'idle'
+  readonly slots: 'idle' | 'solo'
   readonly idleWorkerSlots: number
   /** Seconds to the run deadline (`null`: no deadline). */
   readonly remainingWallSec: number | null
@@ -51,40 +55,50 @@ export interface RootIdleSlotSurface {
   readonly routeCoverageFile: string | null
   readonly notFoundOnlyRoutes: readonly NotFoundOnlyRoute[]
   readonly thrashRoutes: readonly ThrashSiblingRow[]
+  /** Reject codes more than one settled prove ended on, most frequent first (any worker). */
+  readonly repeatedRejectClasses: readonly RejectClassCount[]
 }
 
-/** The surface while every worker slot is busy: live-`2xx` GETs with unsent write siblings only. */
+/** The surface while every worker slot is busy: live-`2xx` GETs with unsent write siblings and repeated rejects. */
 export interface RootBusySlotSurface {
   readonly slots: 'busy'
   readonly noWriteSiblingOps: readonly NoWriteSiblingRow[]
   /** No discovered write route (spec-less): live-`2xx` id GETs still owed an update or a delete send. */
   readonly observedReadOnlyIdRoutes: readonly string[]
+  readonly repeatedRejectClasses: readonly RejectClassCount[]
 }
 
 export type RootIdleSurfaceFacts = RootIdleSlotSurface | RootBusySlotSurface
 
 /** The orchestrator's live inputs to one surface read. */
 export interface RootIdleSurfaceInput {
-  readonly idleWorkerSlots: number
+  readonly maxChildren: number
+  readonly activeChildren: number
   readonly remainingWallSec: number | null
   readonly tier0Open: () => readonly string[]
   readonly unprobedRouteFamilies: () => readonly string[]
   readonly routes: RouteCoverageFacts
   readonly routeCoverageFile: string | null
+  readonly repeatedRejectClasses: readonly RejectClassCount[]
 }
 
-/** The `wait_for_workers` surface facts (`null`: every slot busy and no live write sibling unsent). */
+/** The `wait_for_workers` surface facts (`null`: every slot busy, no live write sibling unsent, no repeated reject). */
 export function rootIdleSurfaceOf(i: RootIdleSurfaceInput): RootIdleSurfaceFacts | null {
-  const { routes } = i
+  const { routes, repeatedRejectClasses } = i
+  const idleWorkerSlots = Math.max(0, i.maxChildren - i.activeChildren)
+  const solo = i.maxChildren === 0 && i.activeChildren === 0
   const noWriteSiblingOps = noWriteSiblingRowsOf(routes)
   const observedReadOnlyIdRoutes = observedReadOnlyIdRoutesOf(routes)
-  if (i.idleWorkerSlots <= 0)
-    return noWriteSiblingOps.length + observedReadOnlyIdRoutes.length === 0
+  if (idleWorkerSlots === 0 && !solo) {
+    const named =
+      noWriteSiblingOps.length + observedReadOnlyIdRoutes.length + repeatedRejectClasses.length
+    return named === 0
       ? null
-      : { slots: 'busy', noWriteSiblingOps, observedReadOnlyIdRoutes }
+      : { slots: 'busy', noWriteSiblingOps, observedReadOnlyIdRoutes, repeatedRejectClasses }
+  }
   return {
-    slots: 'idle',
-    idleWorkerSlots: i.idleWorkerSlots,
+    slots: solo ? 'solo' : 'idle',
+    idleWorkerSlots,
     remainingWallSec: i.remainingWallSec,
     tier0Open: i.tier0Open(),
     unprovedLive2xxOps: routes.unprovedLive2xxOps,
@@ -101,5 +115,6 @@ export function rootIdleSurfaceOf(i: RootIdleSurfaceInput): RootIdleSurfaceFacts
         ? []
         : unsentWriteSiblingsOf(templateOf(t.op), routes.unprobedRoutes),
     })),
+    repeatedRejectClasses,
   }
 }

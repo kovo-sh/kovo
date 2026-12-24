@@ -22,8 +22,11 @@
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ResolvedAutoArmerPlan, SettlementArm } from './auto-armer/types.ts'
 import type { StoredSinkAttempt } from './auto-armer/families/stored-sink.ts'
+import type { ComputeExprReplay } from './projector/builders/compute-expr.ts'
 import type { DropWatch } from './projector/builders/blind-exec-sentinel.ts'
 import type { EgressDrain } from './projector/builders/egress-exfil.ts'
+import type { HeaderContractWitness } from './projector/builders/header-contract.ts'
+import type { QueryDiffReplay } from './projector/builders/query-differential.ts'
 import type { PreparedDisclosure } from './projector/disclosure-settlement.ts'
 import type { SealedBrowserExecRound } from './prove-causal-browser-exec-producer.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -70,7 +73,8 @@ export type ProjectorSettlementContext = Pick<RouteSettlementContext, 'core' | '
  *   - every other kind: the facts its sends or waits produced that no recorded exchange carries (the bound citation of a
  *     `sensitive_disclosure` round, the host-timed dose trials, the closed drop-tree watch of a `blind_exec_sentinel`
  *     round, the drained OOB callbacks of an `egress_exfil` round, a `browser_exec` round's sealed navigations and its
- *     stored-sink re-arms).
+ *     stored-sink re-arms, a `compute_expr` round's replayed twins and actor boundary, a `query_differential` round's
+ *     differential windows, the browser witness of a `header_contract` round).
  */
 export type PreparedRound =
   | { readonly kind: 'transcript' }
@@ -83,6 +87,9 @@ export type PreparedRound =
       readonly round: SealedBrowserExecRound
       readonly rearmed: readonly StoredSinkAttempt[]
     }
+  | { readonly kind: 'compute_expr'; readonly replay: ComputeExprReplay }
+  | { readonly kind: 'query_differential'; readonly replay: QueryDiffReplay }
+  | { readonly kind: 'header_contract'; readonly witness: HeaderContractWitness }
 
 /** A round its arm settles, or one the arm's oracle does not judge: the terminal settlement's. */
 export type Preparation = PreparedRound | { readonly kind: 'terminal' }

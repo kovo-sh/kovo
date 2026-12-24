@@ -1,5 +1,5 @@
 // A lab reaches only hosts someone allowed (no deny list). Allowed without listing: the lab's own services, Kovo's fakes
-// (the `kovo-ext` sidecar names and Emulate, which is a lab service), and package registries while images build. Real
+// (the `kovo-ext` names and Emulate, which is a lab service), and package registries while images build. Real
 // outside hosts must be listed in `.kovo/lab.json` `externalServices` (build and runtime) or `buildHosts` (build only).
 // Anything else is blocked and reported by name. Base images never pass the build gate: the engine pulls them first,
 // on its normal network (`lab-base-images.mjs`).
@@ -35,6 +35,8 @@
 // names in that lab's browser contexts (`lab-vendor-routes.mjs`); every other name keeps Kovo's normal lookups.
 // Blocks never fail a boot: the boot result lists them (`blockedHosts`, one entry per host) and the agent decides.
 import { readFileSync } from 'node:fs'
+import { LAB_EXT_ALIASES, LAB_EXT_SERVICE } from './lab-ext.mjs'
+import { LAB_EXT_VOLUME } from './lab-ext-state.mjs'
 import { isPublicDnsShape, labDnsNames, labNetworkModeAllowed, locateLine } from './lab-compose-policy.mjs'
 import { lastLine, LAB_PROBE_PAUSE_MS } from './lab-network.mjs'
 import { isHostName } from './lab-repo-config.mjs'
@@ -71,8 +73,6 @@ import { isHostName } from './lab-repo-config.mjs'
 /** Compose service and network Kovo adds to every lab; a lab file may not use either name. */
 const EGRESS_SERVICE = 'kovo-egress'
 const EGRESS_OUT_NETWORK = 'kovo-egress-out'
-/** Kovo's fake sign-in provider, in labs whose file has `signIn` (`lab-idp.mjs`); reserved like the gate's name. */
-export const IDP_SERVICE = 'kovo-idp'
 /** The gate's proxy port inside its container, and the first port its relays listen on. */
 export const GATE_PORT = 3128
 const RELAY_BASE_PORT = 20000
@@ -128,8 +128,6 @@ const LOW_PORTS_SYSCTL = 'net.ipv4.ip_unprivileged_port_start'
 export const GATE_IMAGE = 'node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e'
 const GATE_SOURCE = readFileSync(new URL('../assets/lab-egress/gate.mjs', import.meta.url), 'utf8')
 const GATE_CONFIG_ENV = 'KOVO_EGRESS_GATE'
-/** Network aliases of Kovo's own fakes on a lab network (`kovo-ext` sidecar: sign-in, mail, out-of-band relay). */
-const KOVO_FAKE_NAMES = Object.freeze(['kovo-ext', 'mock-idp', 'mock-smtp', 'oob-relay'])
 /** Loopback names an app reaches without any proxy. */
 const LOOPBACK_NAMES = Object.freeze(['localhost', '127.0.0.1', '::1'])
 /** Published lab ports stay on loopback (`lab-compose-policy.mjs` refuses any other bind). */
@@ -204,7 +202,7 @@ const sortedUnique = names => [...new Set(names)].sort()
  */
 function labInternalHosts(model) {
   const names = Object.entries(services(model)).flatMap(([name, svc]) => labDnsNames(name, svc ?? {}).map(n => n.dns))
-  return sortedUnique([...names, ...KOVO_FAKE_NAMES].map(n => n.toLowerCase().replace(/\.+$/, '')))
+  return sortedUnique([...names, ...LAB_EXT_ALIASES].map(n => n.toLowerCase().replace(/\.+$/, '')))
 }
 
 /**
@@ -217,7 +215,6 @@ export function egressViolations(model, text) {
   for (const [name, what] of [
     [EGRESS_SERVICE, 'its egress gate'],
     [TRUST_SERVICE, 'the service that hands lab services its CA'],
-    [IDP_SERVICE, 'its fake sign-in provider'],
   ]) {
     if (!Object.hasOwn(services(model), name)) continue
     out.push({
@@ -228,6 +225,25 @@ export function egressViolations(model, text) {
       line: locateLine(text, ['services', name], [name]),
     })
   }
+  for (const [name, svc] of Object.entries(services(model))) {
+    const taken = labDnsNames(name, svc ?? {}).find(n => LAB_EXT_ALIASES.includes(n.dns.toLowerCase()))
+    if (taken === undefined) continue
+    out.push({
+      service: name,
+      path: `services.${name}`,
+      problem: `answers as ${taken.dns}, a name of the mail catcher and sign-in provider Kovo runs in every lab`,
+      fix: "Remove the service if it fakes mail or sign-in (the lab already has Kovo's own), or rename it.",
+      line: locateLine(text, ['services', name], [taken.dns]),
+    })
+  }
+  if (Object.hasOwn(model?.volumes ?? {}, LAB_EXT_VOLUME))
+    out.push({
+      service: null,
+      path: `volumes.${LAB_EXT_VOLUME}`,
+      problem: `uses the volume name ${LAB_EXT_VOLUME}, which Kovo gives the records of its mail catcher and sign-in provider`,
+      fix: 'Rename the volume.',
+      line: locateLine(text, ['volumes'], [LAB_EXT_VOLUME]),
+    })
   for (const key of Object.keys(model?.volumes ?? {}).filter(k => k === TRUST_SERVICE || k.startsWith(`${TRUST_SERVICE}-`)))
     out.push({
       service: null,
@@ -298,8 +314,8 @@ const dnsOverride = servers => `${OVERRIDE}${servers}`
  *   (`planLabSubnets`) @param {TransparentPlan} transparent faked vendor hosts, the lab CA and the sidecars' leaves
  *   (`planTransparentMode`) @returns {string}
  *
- * A service in `aliases` that the lab file does not define is one Kovo added (`withLabIdp`): it joins every lab network
- * and gets its certificate, and has no proxy, no name server of Kovo's and no published port.
+ * `kovo-ext`, which Kovo added to `aliases` (`withLabExt`), joins every lab network under its names and gets its
+ * certificate when it serves faked hosts; it has no proxy, no name server of Kovo's and no published port.
  */
 export function egressOverride(aliases, model, externalServices, nets, transparent) {
   const parsed = JSON.parse(aliases)
@@ -352,9 +368,10 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
       ports.push({ target: listen, host_ip: LOOPBACK_BIND, protocol: 'tcp', ...published })
     }
   }
-  for (const name of Object.keys(out).filter(n => !Object.hasOwn(services(model), n)).sort()) {
-    out[name].networks = Object.fromEntries(labNetworks.map(key => [key, {}]))
-    mountTrust(out[name], name, leaves)
+  const ext = out[LAB_EXT_SERVICE]
+  if (ext !== undefined) {
+    ext.networks = Object.fromEntries(labNetworks.map(key => [key, { aliases: [...LAB_EXT_ALIASES] }]))
+    if (leaves.some(l => l.composeService === LAB_EXT_SERVICE)) mountTrust(ext, LAB_EXT_SERVICE, leaves)
   }
   const addresses = labNetworks.map(key => nets[key].gate)
   const fakes = (transparent.kind === 'on' ? transparent.routes : []).map(r => ({
@@ -384,8 +401,9 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
     ...Object.fromEntries(labNetworks.map(key => [key, { internal: true, ipam: ipam(nets[key]) }])),
     [EGRESS_OUT_NETWORK]: {},
   }
-  const trust = transparent.kind === 'on' ? trustDelivery(transparent, out) : {}
-  const doc = { ...parsed, services: out, networks, ...trust }
+  const trust = transparent.kind === 'on' ? trustDelivery(transparent, out) : { volumes: {} }
+  const volumes = { ...parsed.volumes, ...trust.volumes }
+  const doc = { ...parsed, services: out, networks, ...trust, ...(Object.keys(volumes).length === 0 ? {} : { volumes }) }
   const text = JSON.stringify(doc).replaceAll(JSON.stringify(RESET), '!reset []')
   // Each `dns` placeholder becomes `!override [...]`: the gate replaces any `dns` the lab file set.
   let yaml = text
@@ -401,7 +419,8 @@ function mountTrust(own, name, leaves) {
   const serves = leaves.some(l => l.composeService === name)
   if (serves) own.environment = { ...own.environment, [FAKE_TLS_ENV]: FAKE_TLS_PATH }
   // A read-only bind of a volume works in a `read_only: true` service, where compose cannot copy `configs`.
-  own.volumes = [{ type: 'volume', source: trustVolume(serves ? name : null), target: TRUST_DIR, read_only: true }]
+  const trust = { type: 'volume', source: trustVolume(serves ? name : null), target: TRUST_DIR, read_only: true }
+  own.volumes = [...(own.volumes ?? []), trust]
   own.depends_on = { ...own.depends_on, [TRUST_SERVICE]: { condition: 'service_completed_successfully' } }
 }
 

@@ -26,11 +26,10 @@ import type {
 } from './blackbox-saturation.ts'
 import type { SourceModuleRank } from './source-map-frontier.ts'
 import { byString, orderObligationsByDiversity } from './obligation-priority.ts'
-import type { FamilyPriorityRanks } from './obligation-priority.ts'
 import { coverageObligationKey } from './prove-outcome-classifier.ts'
 
 /** Where an obligation came from (seed source, post-confirm expansion, or an ad-hoc worker attempt signature). */
-export type ObligationKind = 'sink_hypothesis' | 'blackbox_frontier' | 'variant_sweep' | 'attempt'
+export type ObligationKind = 'blackbox_frontier' | 'variant_sweep' | 'attempt'
 
 export interface LedgerObligation extends CoverageObligation {
   readonly kind: ObligationKind
@@ -104,12 +103,7 @@ export const OBLIGATION_OUTCOMES: readonly ObligationOutcome[] = [
   'open',
 ]
 const TIERS: readonly ObligationTier[] = [0, 1, 2]
-const KINDS: readonly ObligationKind[] = [
-  'sink_hypothesis',
-  'blackbox_frontier',
-  'variant_sweep',
-  'attempt',
-]
+const KINDS: readonly ObligationKind[] = ['blackbox_frontier', 'variant_sweep', 'attempt']
 
 // ---- ledger seed shapes ------------------------------------------------------------------------------------------
 
@@ -117,15 +111,6 @@ const KINDS: readonly ObligationKind[] = [
 export interface CoverageActor {
   readonly role: string
   readonly authenticated: boolean
-}
-
-/** Structural subset of `CompiledSinkHypothesis` (discovery layer). */
-export interface SinkSurfaceSeed {
-  /** `[protocol:]METHOD /path[#opId]`. */
-  readonly operationKey: string
-  readonly entrypointFile: string
-  readonly suggestedOracle: string
-  readonly unboundParams: readonly string[]
 }
 
 /** Structural subset of `ResponseDiscoveryEdge` (black-box response frontier extractor). */
@@ -141,14 +126,13 @@ export { byString }
 
 export interface ImpactFacts {
   readonly stateChanging: boolean
-  readonly sinkBound: boolean
   readonly guarded: boolean
   readonly callerControlledInput: boolean
   readonly actorAuthenticated: boolean
 }
 
 export function impactTier(f: ImpactFacts): ObligationTier {
-  if (f.stateChanging || f.sinkBound || (f.guarded && !f.actorAuthenticated)) return 0
+  if (f.stateChanging || (f.guarded && !f.actorAuthenticated)) return 0
   if (f.guarded || f.callerControlledInput) return 1
   return 2
 }
@@ -287,13 +271,9 @@ export interface LedgerFrontier extends OpenFrontierSnapshot {
 
 /**
  * `open` + `transient_error` are owed an attempt; `blocked_missing_prereq` waits for a prerequisite. Both lists are
- * best tier first and route-family interleaved within a tier (`orderObligationsByDiversity`, model family rank first
- * when `familyPriorityRanks` is non-empty).
+ * best tier first and route-family interleaved within a tier (`orderObligationsByDiversity`).
  */
-export function openFrontierOf(
-  obligations: Iterable<LedgerObligation>,
-  familyPriorityRanks?: FamilyPriorityRanks,
-): LedgerFrontier {
+export function openFrontierOf(obligations: Iterable<LedgerObligation>): LedgerFrontier {
   const all = [...obligations]
   const pending: LedgerObligation[] = []
   const blocked: LedgerObligation[] = []
@@ -302,8 +282,8 @@ export function openFrontierOf(
     else if (o.outcome === 'blocked_missing_prereq') blocked.push(o)
   }
   return {
-    pending: orderObligationsByDiversity(pending, all, familyPriorityRanks),
-    blocked: orderObligationsByDiversity(blocked, all, familyPriorityRanks),
+    pending: orderObligationsByDiversity(pending, all),
+    blocked: orderObligationsByDiversity(blocked, all),
   }
 }
 

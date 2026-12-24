@@ -351,7 +351,9 @@ export function captureTenancyCanarySnapshot(
   const facts = exchangeFamilyFacts(input, [anchor, input.probeExchange, input.victimSetupExchange, input.beforeReadExchange,
     input.afterReadExchange, input.attackerBaselineExchange,
     ...(w ? [w.ownWrites[0].exchange, w.ownWrites[1].exchange, w.controlAfterRead] : [])])
-  return exchangeFamilySnapshot(meta.oracle ?? 'tenancy_canary', verdict, meta, facts, {
+  // The kernel's typed `subReason` is the capsule's failed stage: a lead selector never re-reads it from prose.
+  const staged = { ...meta, failedStage: meta.failedStage ?? verdict.subReason ?? null }
+  return exchangeFamilySnapshot(meta.oracle ?? 'tenancy_canary', verdict, staged, facts, {
     canaries: kisCanariesOfLedger(input.hostMintLedger), policyPremise: null,
     claims: {
       mode: input.mode, probe: input.probeExchange.exchangeId, anchor: idOf(anchor),
