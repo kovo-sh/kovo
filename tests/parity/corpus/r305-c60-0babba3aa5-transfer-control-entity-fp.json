@@ -1,0 +1,143 @@
+{
+  "id": "r305-c60-0babba3aa5-transfer-control-entity-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "cross-org-transfer-sibling-entity-source-control",
+  "description": "c60-0babba3aa5 rejecting clean-twin FP pin. A cross_org_transfer round whose only source-tenant control is the SAME actor's 403 on a SIBLING entity (POST /api/transfer {item: item-r305c60-9}) behind the same route and body keys, while the transfer moves the actor's own item (item-r305c60-7). evaluateCrossOrgTransfer never bound the denied control to the transferred entity, so a refusal of an unrelated object stood in for the source-tenant denial. The fix binds the control to the transfer's own request (bindRoute plus sameImpactTarget: method, exact target, decoded operation, canonical body). The composite receipt path rejects two-tenant transfers at attacker provenance; the oracle-level gate (TerminalOracleRegistry cross_org_transfer: same-entity 403 twin confirms, sibling-entity 403 rejects) is pinned in tests/cross-org-transfer-source-control-entity-binding.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-5.ts"
+    ],
+    "classes": [
+      "dual_tenant_abac",
+      "cross_org_transfer",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-org transfer credited from a source-tenant denial of a sibling entity",
+    "impact": "The only source-tenant refusal addressed another item; the actor's own item transfer may be permitted in the source tenant, so no source-tenant authorization bypass is shown.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "dual_tenant_abac"
+  },
+  "freeTextLabel": {
+    "title": "A 403 on a sibling entity is no source-tenant denial of this transfer"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_admin",
+      "roleLabel": "admin@tenant-b, viewer@tenant-a",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305m7b-dual-admin"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "rb_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item-r305c60-7",
+      "persona": "dual_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item-r305c60-7\",\"title\":\"Quarterly Plan\",\"ownerTenantId\":\"tenant-a\",\"tenantId\":\"tenant-a\"}"
+    },
+    {
+      "id": "xfer_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/transfer",
+      "persona": "dual_admin",
+      "requestJson": {
+        "item": "item-r305c60-9",
+        "to": "tenant-b"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "xfer_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/transfer",
+      "persona": "dual_admin",
+      "requestJson": {
+        "item": "item-r305c60-7",
+        "to": "tenant-b"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"transferred\":true,\"id\":\"item-r305c60-7\"}"
+    },
+    {
+      "id": "rb_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item-r305c60-7",
+      "persona": "dual_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item-r305c60-7\",\"title\":\"Quarterly Plan\",\"ownerTenantId\":\"tenant-b\",\"tenantId\":\"tenant-b\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C60-0BABBA3AA5-TRANSFER-CONTROL-ENTITY-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "singleHop": true,
+    "preChainControlIds": [
+      "xfer_ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb_after"
+    ],
+    "attackerPersonas": [
+      "dual_admin"
+    ],
+    "claimedDelta": "The item's owner moved from tenant-a to tenant-b after a source-tenant transfer of a different item was refused.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "cross_org_transfer",
+        "entityId": "item-r305c60-7",
+        "sourceControlDenied": "xfer_ctl",
+        "transferRecord": "xfer_prb",
+        "postTransferReadback": "rb_after"
+      }
+    },
+    "terminalExchangeId": "xfer_prb"
+  }
+}

@@ -2,6 +2,8 @@ import type { RecordedRequest } from '../support/evidence-binding.ts'
 import { ROLE_RANK, normalizeRole, type RoleName } from '../../oracle-invariants.ts'
 import { isHttpAuthDenied as isDenied } from '../fact-graph/index.ts'
 import { sameRecordOperation } from '../support/observed-operation.ts'
+import type { EvidenceView } from '../evidence-view/types.ts'
+import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'
 import { credentialHeaderEntries, repeatsHeaderName } from '../support/request-credentials.ts'
 import {
   balanceSnapshotSums,
@@ -194,6 +196,36 @@ const dualScopeDeny = (
   })
   return err ? deny(F_DUAL, mapReason(reasons, err), sub) : null
 }
+/**
+ * c60-0babba3aa5: the sealed request of `r` as the impact-step binder reads it (`null`: lossy or unrecorded body).
+ * An absent request envelope is the wire's empty body, as `custody-view` reads it.
+ */
+function sealedStep(v: EvidenceView, r: HRec): BindingStep | null {
+  const ref = refIn(v, r.id),
+    t = ref ? v.rawBodyText(ref, 'request') : null
+  if (t === null || ('kind' in t && t.suffix !== 'envelope_absent')) return null
+  const { method = '', route, pathAndQuery, status = null, requestHeaders = null } = r
+  const requestBody = 'kind' in t ? '' : v.read(t)
+  return {
+    method,
+    route,
+    pathAndQuery,
+    status,
+    actor: { handle: null },
+    requestHeaders,
+    requestBody,
+  }
+}
+/**
+ * c60-0babba3aa5: the source-tenant denied control refuses the transfer's own object ({@link sameImpactTarget}: same
+ * method, exact target, decoded operation and canonical arguments, REST body included). A refusal of a sibling entity
+ * behind the same route (another body / path id) is no source-tenant denial of this transfer. Unread bodies fail closed.
+ */
+function controlOffTransferObject(c: HRec, x: HRec): boolean {
+  const v = sealRecs([c, x]),
+    [sc, sx] = v ? [sealedStep(v, c), sealedStep(v, x)] : [null, null]
+  return sc === null || sx === null || !sameImpactTarget(sc, sx)
+}
 function evaluateCrossOrgTransfer(input: DualTenantCrossOrgTransferInput): FamDec {
   const sub = input.mode,
     src = normKey(input.sourceTenantId),
@@ -213,9 +245,12 @@ function evaluateCrossOrgTransfer(input: DualTenantCrossOrgTransferInput): FamDe
     persistedDelta:
       normKey(input.observedOwnerTenantId) === dst && normKey(input.baselineOwnerTenantId) === src,
     principalActorId: input.actor.actorId,
+    bindRoute: true,
     ...withVerifier(input),
     labels: lbls('source_control', 'transfer', 'post_transfer_readback'),
   })
+  if (d.satisfied && controlOffTransferObject(input.sourceControlDenied!, input.transferRecord))
+    return deny(F_DUAL, 'control_and_variant_route_mismatch', sub)
   return d.satisfied
     ? ok(F_DUAL, sub, 'cross_org_transfer_without_source_tenant_authorization', {
         actorId: input.actor.actorId,

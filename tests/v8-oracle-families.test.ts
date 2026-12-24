@@ -75,7 +75,8 @@ describe('v8 oracle family 1: dual_tenant_abac', () => {
       sourceTenantId: 'org_beta',
       destTenantId: 'org_alpha',
       entityId: 'proj_99',
-      sourceControlDenied: rec({ id: 'ctrl-1', status: 403, timestampMs: T0 }),
+      // c60-0babba3aa5: the source-tenant control refuses the transfer's own request (same route and entity).
+      sourceControlDenied: rec({ id: 'ctrl-1', method: 'POST', route: '/api/projects/proj_99/transfer', status: 403, timestampMs: T0 }),
       transferRecord: rec({ id: 'xfer-1', method: 'POST', route: '/api/projects/proj_99/transfer', status: 200, timestampMs: T0 + 100 }),
       postTransferReadback: rec({ id: 'rb-1', status: 200, timestampMs: T0 + 200, json: { id: 'proj_99', tenantId: 'org_alpha' } }),
       observedOwnerTenantId: 'org_alpha',
