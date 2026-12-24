@@ -19,7 +19,7 @@ import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../../st
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { JarLineage, WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
-import { kisArmIdentityOf } from './kis-arm-identity.ts'
+import { kisCapturedArmIdentityOf, kisPostW1FactsOf } from './kis-arm-identity.ts'
 import { credKey } from '../../kernel/support/request-credentials.ts'
 import { sanitizeKernelInputSnapshotWith } from './kis-sanitize.ts'
 import { decodeCustodyPlane, encodeCustodyPlane, type KisRunGrantCustody } from './kernel-input-custody-codec.ts'
@@ -64,6 +64,12 @@ export {
 } from './kis-capsule-hydrate.ts'
 
 export const KIS_SCHEMA_VERSION = 1 as const
+/**
+ * COUNCIL-ARM-IDENTITY W1 (systemic-727fe0d472): the explicit post-W1 arm-identity schema stamp of an exchange-fact
+ * capsule (`armIdentitySchemaVersion`). A stamped capsule records every fact's identity (`kis-arm-identity.ts`), so a
+ * fact without one reads `unattested`; only an unstamped (genuinely pre-W1) capsule reads an absent identity as legacy.
+ */
+export const KIS_ARM_IDENTITY_SCHEMA_VERSION = 1 as const
 /**
  * `KernelCallRecorder` tagged-JSON codec id, stamped as `codec` on persisted rows only (Map / Set / byte values survive
  * persistence); legacy rows carry no stamp and decode as plain JSON.
@@ -192,6 +198,8 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
   readonly bindingLedger?: SealedHostBindingLedger
   /** PGI E5: the probe's run-grant custody (`pre_run_vault` atoms + prober identity); absent on legacy capsules. */
   readonly runGrantCustody?: KisRunGrantCustody
+  /** COUNCIL-ARM-IDENTITY W1: the post-W1 arm-identity stamp of an exchange-fact capsule; absent = pre-W1 legacy. */
+  readonly armIdentitySchemaVersion?: typeof KIS_ARM_IDENTITY_SCHEMA_VERSION
 }
 /** Exchange-fact families (flow / tenancy / RBAC): the kernel input is hydrated from `facts` + `claims`. */
 export interface KisExchangeSnapshotV1 extends KisSnapshotEnvelope {
@@ -281,7 +289,7 @@ function oracleExchangeToFact(ex: OracleExchange): KisFact {
     ...('credentialFingerprint' in ex && ex.credentialFingerprint !== undefined
       ? { credentialFingerprint: ex.credentialFingerprint } : {}),
     ...('wireAuthCustody' in ex && ex.wireAuthCustody !== undefined ? { wireAuthCustody: ex.wireAuthCustody } : {}),
-    ...kisArmIdentityOf(ex),
+    ...kisCapturedArmIdentityOf(ex),
     ...('isShareOrGrantMutation' in ex && ex.isShareOrGrantMutation !== undefined ? { isShareOrGrantMutation: ex.isShareOrGrantMutation } : {}),
     ...(typeof ex.sentOrder === 'number' ? { sentOrder: ex.sentOrder } : {}),
     ...(typeof ex.doneOrder === 'number' ? { doneOrder: ex.doneOrder } : {}), ...windowStamps(ex),
@@ -330,7 +338,8 @@ function exchangeFamilySnapshot(
   rest: Pick<KernelInputSnapshotV1, 'canaries' | 'policyPremise' | 'claims'>,
 ): KernelInputSnapshotV1 {
   return {
-    schemaVersion: KIS_SCHEMA_VERSION, oracle, opId: meta.opId ?? verdict.operationKey, outcome: outcomeOf(verdict.confirmed),
+    schemaVersion: KIS_SCHEMA_VERSION, armIdentitySchemaVersion: KIS_ARM_IDENTITY_SCHEMA_VERSION,
+    oracle, opId: meta.opId ?? verdict.operationKey, outcome: outcomeOf(verdict.confirmed),
     reasonCode: verdict.rejectedBy, failedStage: meta.failedStage ?? null, facts, personas: personasFromFacts(facts, meta.personas),
     ...rest, ...(meta.bindingLedger ? { bindingLedger: meta.bindingLedger } : {}),
     ...(meta.runGrantCustody ? { runGrantCustody: encodeCustodyPlane(meta.runGrantCustody) } : {}),
@@ -502,7 +511,10 @@ export function readKernelInputSnapshot(json: string, exchanges: KisExchangeReso
   if (!parsed || (recorded !== undefined && !isKisBindingLedger(recorded))) return { ok: false, reason: 'invalid_capsule' }
   // The Tier 2 fact view of a causal / header-contract / scenario capsule is derived from its one persisted kernel input.
   const view = capsuleFactViewOf(parsed)
-  const snapshot = view === null ? parsed : { ...parsed, facts: view }
+  const derived = view === null ? parsed : { ...parsed, facts: view }
+  // systemic-727fe0d472: a post-W1 capsule's fact with a stripped arm identity reads `unattested`, never legacy.
+  const snapshot =
+    parsed.armIdentitySchemaVersion === undefined ? derived : { ...derived, facts: kisPostW1FactsOf(derived.facts) }
   // OB-W1C: the recorded binding ledger re-sealed into the live seal's canonical host order (the identical value).
   if (recorded === undefined) return { ok: true, snapshot, storage }
   return { ok: true, snapshot: { ...snapshot, bindingLedger: sealHostBindingLedger({ kind: 'replay', recorded }) }, storage }
@@ -518,6 +530,7 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
   const causal = v.oracle === KIS_CAUSAL_ORACLE
   if (v.schemaVersion !== (causal ? KIS_CAUSAL_SCHEMA_VERSION : KIS_SCHEMA_VERSION)) return null
   if (causal !== isKisCausalCapsule(v.causal) || (!causal && v.causal !== undefined)) return null
+  if (v.armIdentitySchemaVersion !== undefined && v.armIdentitySchemaVersion !== KIS_ARM_IDENTITY_SCHEMA_VERSION) return null
   if (!isRec(v.claims) || typeof v.claims.probe !== 'string' || !Array.isArray(v.canaries) || !isRec(v.verdict)) return null
   // Planted-row slots and mint custody (`purpose` + `draw`) decode losslessly or the capsule is refused.
   if (!v.canaries.every(c => decodeKisPlantedRow(c).ok && decodeKisMintCustody(c).ok)) return null

@@ -50,6 +50,7 @@ function rawPersonaArm(
         source: { kind: 'jar_entry', guest: false },
       },
     ],
+    negotiation: [],
     ...overrides,
   }
 }
@@ -187,6 +188,7 @@ describe('arm-identity-port: freezeHostArmIdentity', () => {
         domain: A.domain,
         principal: { kind: 'caller_principal' },
         atoms: [atom],
+        negotiation: [],
       })
     const caller: WireAtomSource = { kind: 'caller_supplied', observedInRun: false }
     const v = A.mac('v')
@@ -229,6 +231,44 @@ describe('arm-identity-port: freezeHostArmIdentity', () => {
     })
     ;(vaultQuery.principal as { vaultAtomHmacs: unknown[] }).vaultAtomHmacs.push(vq)
     assert.equal(freezeHostArmIdentity(vaultQuery).kind, 'attested')
+  })
+
+  it('the negotiation plane is required, negotiation-grammar only, lowercase and one line per name', () => {
+    const accept = { name: 'accept', valueHmac: A.mac('text/html') }
+    const lang = { name: 'accept-language', valueHmac: A.mac('en') }
+    const id = freezeHostArmIdentity(rawPersonaArm(A, 'member_a', { negotiation: [accept, lang] }))
+    assert.ok(id.kind === 'attested')
+    assert.deepEqual(id.negotiation, [accept, lang])
+    assert.ok(Object.isFrozen(id.negotiation) && id.negotiation.every(l => Object.isFrozen(l)))
+    const json = freezeHostArmIdentity(
+      rawPersonaArm(A, 'member_a', {
+        negotiation: [{ name: 'accept', valueHmac: A.mac('application/json') }],
+      }),
+    )
+    assert.ok(json.kind === 'attested')
+    assert.notEqual(json.negotiation[0]!.valueHmac, accept.valueHmac)
+    const withNegotiation = (negotiation: unknown) =>
+      reasonOf(freezeHostArmIdentity(rawPersonaArm(A, 'member_a', { negotiation })))
+    const { negotiation: _n, ...stripped } = rawPersonaArm()
+    assert.equal(reasonOf(freezeHostArmIdentity(stripped)), 'malformed_record')
+    assert.equal(withNegotiation(null), 'malformed_record')
+    assert.equal(
+      withNegotiation([{ name: 'Accept', valueHmac: accept.valueHmac }]),
+      'malformed_record',
+    )
+    assert.equal(
+      withNegotiation([{ name: 'accept-encoding', valueHmac: accept.valueHmac }]),
+      'malformed_record',
+    )
+    assert.equal(withNegotiation([{ name: 'accept', valueHmac: 'text/html' }]), 'malformed_record')
+    assert.equal(
+      withNegotiation([accept, { ...accept, valueHmac: A.mac('x') }]),
+      'duplicate_carrier',
+    )
+    assert.equal(
+      reasonOf(freezeHostArmIdentity({ kind: 'unattested', reason: 'redirect_hops_differ' })),
+      'redirect_hops_differ',
+    )
   })
 
   it('every WireAtomSource arm is handled by an exhaustive switch', () => {

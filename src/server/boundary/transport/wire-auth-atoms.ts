@@ -323,7 +323,11 @@ const byAtom = (a: VaultStampedAtom, b: VaultStampedAtom): number =>
   a.name.localeCompare(b.name) ||
   a.valueHmac.localeCompare(b.valueHmac)
 
-function credentialAtoms(
+/**
+ * The exchange's pre-redaction wire credential atoms (sorted), read-only on custody: the per-hop arm identity mint of a
+ * followed redirect hop reads them without the projection's provenance notes or event.
+ */
+export function wireCredentialAtomsOf(
   custody: BrokerWireAuthCustody,
   runKey: string,
   input: WireAuthCustodyInput,
@@ -429,7 +433,7 @@ export function projectWireAuthCustody(
   runKey: string,
   input: WireAuthCustodyInput,
 ): WireAuthCustody {
-  const wireCredentialAtoms = credentialAtoms(custody, runKey, input)
+  const wireCredentialAtoms = wireCredentialAtomsOf(custody, runKey, input)
   const setCookieTransitions = cookieTransitions(custody, runKey, input)
   noteJarProvenance(custody, runKey, input, wireCredentialAtoms, setCookieTransitions)
   if (store?.event && (wireCredentialAtoms.length > 0 || setCookieTransitions.length > 0)) {

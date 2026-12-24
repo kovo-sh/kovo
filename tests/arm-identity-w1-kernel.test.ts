@@ -58,6 +58,7 @@ const persona = (
     domain,
     principal: { kind: 'persona', handle, tenant, vaultAtomHmacs: [token] },
     atoms: [vault(handle, 'authorization', token), ...extra],
+    negotiation: [],
   })
 const callerBearer = (token: string) =>
   freezeHostArmIdentity({
@@ -72,6 +73,7 @@ const callerBearer = (token: string) =>
         source: { kind: 'caller_supplied', observedInRun: false },
       },
     ],
+    negotiation: [],
   })
 const credentialFree = (atoms: readonly object[] = []) =>
   freezeHostArmIdentity({
@@ -79,6 +81,7 @@ const credentialFree = (atoms: readonly object[] = []) =>
     domain: DOMAIN,
     principal: { kind: 'anonymous' },
     atoms,
+    negotiation: [],
   })
 
 describe('relateArms: one total relation over sealed host identities', () => {

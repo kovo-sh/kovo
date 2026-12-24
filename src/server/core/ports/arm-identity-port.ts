@@ -38,6 +38,23 @@ export interface AttestedWireAtom {
   readonly source: WireAtomSource
 }
 
+/**
+ * True when `lower` (a trimmed lowercase wire name) is an RFC 9110 §12.5 proactive negotiation request field the
+ * target selects a representation by (`Accept`, `Accept-Language`): the same grammar the kernel's negotiation binding
+ * reads. `Accept-Encoding` is transport content coding (a per-protocol transport default), never representation choice.
+ */
+export const isProactiveNegotiationName = (lower: string): boolean =>
+  lower === 'accept' || lower === 'accept-language'
+
+/**
+ * One proactive negotiation line the hop sent on the wire AFTER the header-profile gap fill (the arm's negotiation
+ * plane): a lowercased {@link isProactiveNegotiationName} name and the run-scoped HMAC of its trimmed value.
+ */
+export interface ArmNegotiationLine {
+  readonly name: string
+  readonly valueHmac: WireBindingHmac
+}
+
 export type AttestedArmPrincipal =
   | {
       readonly kind: 'persona'
@@ -59,6 +76,8 @@ export type ArmIdentityUnattestedReason =
   | 'ambiguous_source'
   /** A recorded identity that fails the codec (bad domain / HMAC / carrier, empty vault, vault-set mismatch). */
   | 'malformed_record'
+  /** A followed redirect sent hops whose own identities differ: no one identity holds for the exchange's bytes. */
+  | 'redirect_hops_differ'
 
 export type HostArmIdentity =
   | {
@@ -66,6 +85,8 @@ export type HostArmIdentity =
       readonly domain: HmacDomainId
       readonly principal: AttestedArmPrincipal
       readonly atoms: readonly AttestedWireAtom[]
+      /** The arm's post-profile proactive negotiation plane, in wire order (one line per name; empty: none sent). */
+      readonly negotiation: readonly ArmNegotiationLine[]
     }
   | { readonly kind: 'unattested'; readonly reason: ArmIdentityUnattestedReason }
 
@@ -76,6 +97,7 @@ const UNATTESTED_REASONS: ReadonlySet<string> = new Set<ArmIdentityUnattestedRea
   'duplicate_carrier',
   'ambiguous_source',
   'malformed_record',
+  'redirect_hops_differ',
 ])
 const CARRIERS: ReadonlySet<string> = new Set<AttestedWireAtomCarrier>([
   'header',
@@ -169,6 +191,22 @@ function decodeAtom(raw: unknown): Decoded<AttestedWireAtom> {
   return { ok: true, value: Object.freeze(atom) }
 }
 
+/** The recorded negotiation plane: required, every line a lowercased negotiation name + HMAC, one line per name. */
+function decodeNegotiation(raw: unknown): Decoded<readonly ArmNegotiationLine[]> {
+  if (!Array.isArray(raw)) return fail('malformed_record')
+  const lines: ArmNegotiationLine[] = []
+  const names = new Set<string>()
+  for (const line of raw) {
+    if (!isRecord(line) || typeof line.name !== 'string' || !isHmacHex(line.valueHmac))
+      return fail('malformed_record')
+    if (!isProactiveNegotiationName(line.name)) return fail('malformed_record')
+    if (names.has(line.name)) return fail('duplicate_carrier')
+    names.add(line.name)
+    lines.push(Object.freeze({ name: line.name, valueHmac: line.valueHmac as WireBindingHmac }))
+  }
+  return { ok: true, value: Object.freeze(lines) }
+}
+
 function decodePrincipal(
   raw: unknown,
   atoms: readonly AttestedWireAtom[],
@@ -243,10 +281,13 @@ export function freezeHostArmIdentity(raw: unknown): Readonly<HostArmIdentity> {
   }
   const principal = decodePrincipal(raw.principal, atoms)
   if (!principal.ok) return unattested(principal.reason)
+  const negotiation = decodeNegotiation(raw.negotiation)
+  if (!negotiation.ok) return unattested(negotiation.reason)
   return Object.freeze({
     kind: 'attested',
     domain: raw.domain as HmacDomainId,
     principal: principal.value,
     atoms: Object.freeze(atoms),
+    negotiation: negotiation.value,
   })
 }

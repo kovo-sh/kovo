@@ -10,20 +10,40 @@
  * Defensive QA verification only: synthetic personas and a loopback listener.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { ARM_IDENTITY_PROJECTED_EVENT } from '../src/server/boundary/transport/broker-arm-identity.ts'
+import {
+  ARM_IDENTITY_PROJECTED_EVENT,
+  type HopWireAuthInput,
+  projectHopWireAuth,
+} from '../src/server/boundary/transport/broker-arm-identity.ts'
+import { buildWireCredentialProvenance } from '../src/server/boundary/transport/broker-types.ts'
+import { BrokerWireAuthCustody } from '../src/server/boundary/transport/wire-auth-atoms.ts'
 import {
   RequestBroker,
   type BrokerExchangeResult,
   type Grant,
 } from '../src/server/boundary/transport/broker.ts'
-import type { HostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
+import {
+  freezeHostArmIdentity,
+  type HostArmIdentity,
+} from '../src/server/core/ports/arm-identity-port.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { armIdentitiesAdmit } from '../src/server/kernel/support/arm-identity-relation.ts'
 import { toOracleExchange } from '../src/server/verify/replay/kernel-input-snapshot-hydrator.ts'
-import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import {
+  KIS_ARM_IDENTITY_SCHEMA_VERSION,
+  KIS_SCHEMA_VERSION,
+  readKernelInputSnapshot,
+  type KisFact,
+  type KisHeaderContractInput,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { kisArmIdentityOf } from '../src/server/verify/replay/kis-arm-identity.ts'
+import type { KisCausalProofInput } from '../src/server/verify/replay/kis-causal-capsule.ts'
+import { capsuleFactViewOf } from '../src/server/verify/replay/kis-extended-capsules.ts'
+import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -230,4 +250,498 @@ test('the broker mints one host-attested arm identity per exchange; the fact log
   assert.deepEqual(kisArmIdentityOf({ armIdentity: { ...ownerId, domain: 'not-a-domain' } }), {
     armIdentity: { kind: 'unattested', reason: 'malformed_record' },
   })
+})
+
+// ------------------------------------------------------------------------------------------------
+// Round 2 (systemic-800c810898 / -727fe0d472): per-hop minting, negotiation plane, caller cookies, signed-only
+// transcript ingestion and post-W1 KIS stamps.
+// ------------------------------------------------------------------------------------------------
+
+type Send = (
+  path: string,
+  opts?: {
+    persona?: string
+    session?: string
+    headers?: Record<string, string>
+    hostCookieSlotSwap?: { name: string; value: string }
+  },
+) => Promise<BrokerExchangeResult>
+
+/** One loopback broker rig: a persona grant over `origin` (plus any `extraOrigins` the grant may read). */
+async function brokerRig(
+  t: TestContext,
+  handler: (req: IncomingMessage, res: ServerResponse, origin: string) => void,
+  opts: {
+    transportConfig?: { headerProfile: { headers: Record<string, string> } }
+    extraOrigins?: (origin: string) => string[]
+  } = {},
+): Promise<{ origin: string; send: Send }> {
+  let origin = ''
+  const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) =>
+    handler(req, res, origin),
+  )
+  origin = listener.origin
+  const readable = new Set([origin, ...(opts.extraOrigins?.(origin) ?? [])])
+  const owner = persona({
+    handle: 'owner_a',
+    originAllowlist: [origin],
+    secret: OWNER_KEY,
+    tenantRef: 'tenant-a',
+  })
+  const grant: Grant = {
+    origin,
+    tier: 3,
+    allowLocalLab: true,
+    maxRpsPerOrigin: 1000,
+    canRead: o => readable.has(new URL(o).origin),
+    audit: () => undefined,
+    personas: new Map([['owner_a', owner]]),
+    secrets: [{ value: OWNER_KEY, placeholder: '[redacted:owner_a]' }],
+  }
+  const broker = new RequestBroker({
+    resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    ...(opts.transportConfig ? { transportConfig: opts.transportConfig } : {}),
+  })
+  t.after(() => broker.closeTransport())
+  const send: Send = (path, o = {}) =>
+    broker.executeHttp(
+      {
+        hopCustody: 'host_choreography',
+        origin,
+        method: 'GET',
+        pathAndQuery: path,
+        runId: RUN,
+        headers: o.headers ?? {},
+        ...(o.persona ? { persona: o.persona } : {}),
+        ...(o.session ? { session: o.session } : {}),
+        ...(o.hostCookieSlotSwap ? { hostCookieSlotSwap: o.hostCookieSlotSwap } : {}),
+      },
+      grant,
+      new AbortController().signal,
+    )
+  return { origin, send }
+}
+
+const ok = (res: ServerResponse, headers: Record<string, string> = {}) => {
+  res.writeHead(200, { 'content-type': 'application/json', ...headers })
+  res.end('{"ok":true}')
+}
+
+test('per-hop minting: a redirect never binds one hop identity to another hop request line', async t => {
+  // Two origins on one listener: `127.0.0.1:<port>` and `localhost:<port>` (cross-origin by RFC 6454).
+  const crossOf = (origin: string) => origin.replace('127.0.0.1', 'localhost')
+  const { origin, send } = await brokerRig(
+    t,
+    (req, res, o) => {
+      if (req.url === '/doc/1') {
+        res.writeHead(302, { location: `${crossOf(o)}/landing` })
+        return void res.end()
+      }
+      if (req.url === '/doc/2') {
+        res.writeHead(302, { location: '/login', 'set-cookie': 'login_state=ls-91; Path=/' })
+        return void res.end()
+      }
+      if (req.url === '/slash') {
+        res.writeHead(301, { location: '/slash/' })
+        return void res.end()
+      }
+      ok(res)
+    },
+    { extraOrigins: o => [crossOf(o)] },
+  )
+  assert.ok(origin.includes('127.0.0.1'), origin)
+
+  // GET /doc/1 as a persona -> 302 cross-origin: hop 1 carried the vault key, hop 2 none. Never attested anonymous.
+  const crossPersona = await send('/doc/1', { persona: 'owner_a' })
+  assert.equal(crossPersona.finalOrigin, crossOf(origin), 'the redirect was followed cross-origin')
+  assert.deepEqual(crossPersona.armIdentity, { kind: 'unattested', reason: 'redirect_hops_differ' })
+
+  // The same redirect sent credential-free: every hop was anonymous, so anonymous is the true identity.
+  const crossAnon = attested((await send('/doc/1')).armIdentity)
+  assert.deepEqual(crossAnon.principal, { kind: 'anonymous' })
+
+  // 302 -> /login minting a jar cookie: the login hop's jar atom never binds to the /doc/2 request line.
+  const login = await send('/doc/2', { session: 'jar-login' })
+  assert.deepEqual(login.redirectPaths, ['/login'])
+  assert.deepEqual(login.armIdentity, { kind: 'unattested', reason: 'redirect_hops_differ' })
+
+  // Clean twin: a same-origin redirect whose hops send the same credential keeps the persona identity.
+  const slash = attested((await send('/slash', { persona: 'owner_a' })).armIdentity)
+  assert.equal(slash.principal.kind, 'persona')
+  assert.deepEqual(
+    slash.atoms.map(a => a.source),
+    [{ kind: 'persona_vault', persona: 'owner_a' }],
+  )
+})
+
+test('caller-supplied cookies are caller custody; a slot-swap stand-in beside persona vault custody is unattested', async t => {
+  const { send } = await brokerRig(t, (req, res) =>
+    req.url === '/session' ? ok(res, { 'set-cookie': 'sid=s-7d2e; Path=/' }) : ok(res),
+  )
+  // A host cookie slot swap's stand-in is never jar custody: a caller principal alone, unattested beside a persona.
+  await send('/session', { session: 'jar-swap' })
+  const swap = { name: 'sid', value: 'standin-41' }
+  const swapped = attested(
+    (await send('/api/notes', { session: 'jar-swap', hostCookieSlotSwap: swap })).armIdentity,
+  )
+  assert.deepEqual(swapped.principal, { kind: 'caller_principal' })
+  assert.deepEqual(
+    swapped.atoms.map(a => a.source.kind),
+    ['caller_supplied'],
+  )
+  await send('/session', { persona: 'owner_a', session: 'jar-swap-persona' })
+  const personaSwap = await send('/api/notes', {
+    persona: 'owner_a',
+    session: 'jar-swap-persona',
+    hostCookieSlotSwap: swap,
+  })
+  assert.deepEqual(personaSwap.armIdentity, { kind: 'unattested', reason: 'ambiguous_source' })
+  // Clean twin: the same jar cookie without a swap stays jar custody on an anonymous arm.
+  const jar = attested((await send('/api/notes', { session: 'jar-swap' })).armIdentity)
+  assert.deepEqual(jar.principal, { kind: 'anonymous' })
+  assert.deepEqual(
+    jar.atoms.map(a => a.source),
+    [{ kind: 'jar_entry', guest: false }],
+  )
+
+  // Cookie bytes outside vault / jar custody (the broker's caller admission refuses a raw `Cookie`, so the projection
+  // is driven directly): a pasted session cookie names a caller principal, never anonymous; beside persona vault
+  // atoms it names no single principal.
+  const custody = new BrokerWireAuthCustody()
+  const project = (opts: { persona: boolean; cookie: string }) => {
+    const outboundHeaders: Record<string, string> = { cookie: opts.cookie }
+    if (opts.persona) outboundHeaders['x-api-key'] = OWNER_KEY
+    const personaHandle = opts.persona ? 'owner_a' : null
+    const provenance = buildWireCredentialProvenance({
+      outboundHeaders,
+      vaultHeaderNames: opts.persona ? ['x-api-key'] : [],
+      ...{ vaultCookieNames: [], jarCookieNames: [], mergedCookieNames: [] },
+      ...{ personaHandle, session: null, authMutated: false },
+    })
+    return projectHopWireAuth(
+      custody,
+      undefined,
+      RUN,
+      {
+        s: {
+          outboundHeaders,
+          url: new URL('http://app-a.test/api/me'),
+          wireCredentialProvenance: provenance,
+          includePersona: opts.persona,
+          personaHandle: personaHandle ?? undefined,
+          personaHeaders: opts.persona ? { 'X-API-Key': OWNER_KEY } : undefined,
+          vaultCookies: new Map(),
+          hopCookieLineage: null,
+        } as unknown as HopWireAuthInput['s'],
+        req: {},
+        secrets: [{ value: OWNER_KEY, placeholder: '[redacted:owner_a]' }],
+        rawResponseHeaders: {},
+        nowMs: 1_700_000_000_000,
+        tenant: opts.persona ? 'tenant-a' : null,
+        headerProfile: undefined,
+      },
+      [],
+    ).armIdentity
+  }
+  const pasted = attested(project({ persona: false, cookie: 'sid=pasted-77' }))
+  assert.deepEqual(pasted.principal, { kind: 'caller_principal' })
+  assert.deepEqual(
+    pasted.atoms.map(a => ({ carrier: a.carrier, name: a.name, source: a.source.kind })),
+    [{ carrier: 'cookie', name: 'sid', source: 'caller_supplied' }],
+  )
+  assert.deepEqual(project({ persona: true, cookie: 'sid=pasted-77' }), {
+    kind: 'unattested',
+    reason: 'ambiguous_source',
+  })
+})
+
+test('the negotiation plane is minted from the post-profile wire headers', async t => {
+  const seen: (string | undefined)[] = []
+  const { send } = await brokerRig(
+    t,
+    (req, res) => {
+      seen.push(req.headers.accept)
+      ok(res)
+    },
+    { transportConfig: { headerProfile: { headers: { Accept: 'text/html' } } } },
+  )
+  const plane = async (headers: Record<string, string> = {}) =>
+    attested((await send('/api/public', { headers })).armIdentity).negotiation
+  const profiled = await plane()
+  assert.equal(seen[0], 'text/html', 'the profile gap fill rode the wire')
+  assert.deepEqual(
+    profiled.map(l => l.name),
+    ['accept'],
+  )
+  assert.match(profiled[0]!.valueHmac, HEX64)
+  const json = await plane({ Accept: 'application/json' })
+  assert.equal(seen[1], 'application/json', 'the caller Accept wins over the profile gap fill')
+  assert.notEqual(
+    json[0]!.valueHmac,
+    profiled[0]!.valueHmac,
+    'text/html and application/json stay distinct',
+  )
+  assert.deepEqual(
+    await plane({ Accept: 'text/html' }),
+    profiled,
+    'one value, one HMAC within the run',
+  )
+  const both = await plane({ 'Accept-Language': 'en' })
+  assert.deepEqual(
+    both.map(l => l.name),
+    ['accept-language', 'accept'],
+  )
+  // A non-negotiation header never joins the plane.
+  assert.deepEqual(
+    (await plane({ 'x-trace': 'a' })).map(l => l.name),
+    ['accept'],
+  )
+})
+
+/** A codec-valid attested persona identity (synthetic HMACs). */
+function syntheticIdentity(): Readonly<HostArmIdentity> {
+  const h = (c: string) => c.repeat(64)
+  return freezeHostArmIdentity({
+    kind: 'attested',
+    domain: h('d'),
+    principal: { kind: 'persona', handle: 'owner_a', tenant: 'tenant-a', vaultAtomHmacs: [h('a')] },
+    atoms: [
+      {
+        carrier: 'header',
+        name: 'x-api-key',
+        valueHmac: h('a'),
+        source: { kind: 'persona_vault', persona: 'owner_a' },
+      },
+    ],
+    negotiation: [{ name: 'accept', valueHmac: h('b') }],
+  })
+}
+
+test('HostFactLog: armIdentity is sealed by the port codec and rebuilt only from host-signed entries', () => {
+  const identity = syntheticIdentity()
+  assert.equal(identity.kind, 'attested')
+  const key = 'arm-identity-w1-signing-key'
+  const log = new HostFactLog({ signingKey: key })
+  const base = { method: 'GET', origin: 'http://app-a.test', status: 200 }
+  log.recordExchange({ ...base, exchangeId: 'ex-a', pathAndQuery: '/a', armIdentity: identity })
+  log.recordExchange({ ...base, exchangeId: 'ex-legacy', pathAndQuery: '/b' })
+  // A malformed record never seals as an attestation.
+  const bad = { ...identity, negotiation: [{ name: 'x-trace', valueHmac: 'b'.repeat(64) }] }
+  const malformed = log.recordExchange({
+    ...base,
+    exchangeId: 'ex-bad',
+    pathAndQuery: '/c',
+    armIdentity: bad as unknown as Readonly<HostArmIdentity>,
+  })
+  assert.deepEqual(malformed.armIdentity, { kind: 'unattested', reason: 'malformed_record' })
+
+  const transcript = log.toHostSignedTranscript()
+  const signed = HostFactLog.fromTranscript(transcript)
+  assert.deepEqual(
+    signed.getExchange('ex-a')?.armIdentity,
+    identity,
+    'a host-signed entry keeps its identity',
+  )
+  assert.equal(
+    signed.getExchange('ex-legacy')?.armIdentity,
+    undefined,
+    'absent stays absent (legacy)',
+  )
+
+  // Forged: the signature stripped (an unsigned rebuilt entry) beside a claimed attested identity.
+  const unsigned = {
+    ...transcript,
+    entries: (transcript.entries ?? []).map(e => {
+      const { hostSignature: _sig, ...rest } = e
+      return rest
+    }),
+  }
+  const rebuilt = HostFactLog.fromTranscript(unsigned as typeof transcript)
+  assert.deepEqual(rebuilt.getExchange('ex-a')?.armIdentity, {
+    kind: 'unattested',
+    reason: 'fact_log_unbound',
+  })
+  assert.equal(rebuilt.getExchange('ex-legacy')?.armIdentity, undefined)
+})
+
+/** The R3-05 W1 R2 rejecting FP pin's recorded exchanges and forged egress identities (tests/parity/corpus). */
+interface UnsignedTranscriptPin {
+  readonly id: string
+  readonly expected: { readonly confirmed: boolean }
+  readonly exchanges: readonly {
+    readonly id: string
+    readonly method: string
+    readonly pathAndQuery: string
+    readonly status: number
+  }[]
+  readonly armIdentityForgery: {
+    readonly signedEntries: boolean
+    readonly identities: Readonly<Record<string, unknown>>
+    readonly expectedRebuilt: unknown
+  }
+}
+
+test('R3-05 pin r305-arm-id-w1-r2-unsigned-transcript-fp: an unsigned rebuilt attested identity fails closed', () => {
+  const pin = JSON.parse(
+    readFileSync(
+      new URL('./parity/corpus/r305-arm-id-w1-r2-unsigned-transcript-fp.json', import.meta.url),
+      'utf8',
+    ),
+  ) as UnsignedTranscriptPin
+  assert.equal(pin.expected.confirmed, false)
+  assert.equal(pin.armIdentityForgery.signedEntries, false)
+  const forged = pin.armIdentityForgery.identities
+  const key = 'arm-identity-w1-r2-signing-key'
+  const log = new HostFactLog({ signingKey: key })
+  for (const ex of pin.exchanges) {
+    const raw = forged[ex.id]
+    const identity = raw === undefined ? undefined : freezeHostArmIdentity(raw)
+    // Every forged identity is shape-valid: the codec alone attests it.
+    if (identity !== undefined) assert.equal(identity.kind, 'attested', ex.id)
+    log.recordExchange({
+      exchangeId: ex.id,
+      method: ex.method,
+      origin: 'http://app-a.test',
+      pathAndQuery: ex.pathAndQuery,
+      status: ex.status,
+      ...(identity === undefined ? {} : { armIdentity: identity }),
+    })
+  }
+  const transcript = log.toHostSignedTranscript()
+  const ids = Object.keys(forged)
+  assert.ok(ids.includes('prb') && ids.includes('before') && ids.includes('after'))
+
+  // Clean twin: host-signed entries rebuild attested; the owner's before / after reads bind as one principal.
+  const signed = HostFactLog.fromTranscript(transcript)
+  const signedId = (id: string) => signed.getExchange(id)?.armIdentity
+  for (const id of ids) assert.equal(signedId(id)?.kind, 'attested', id)
+  assert.equal(armIdentitiesAdmit(signedId('before'), signedId('after'), 'same_principal'), true)
+
+  // Forgery: the same entries with every host signature stripped.
+  const unsigned = {
+    ...transcript,
+    entries: (transcript.entries ?? []).map(e => {
+      const { hostSignature: _sig, ...rest } = e
+      return rest
+    }),
+  }
+  const rebuilt = HostFactLog.fromTranscript(unsigned as typeof transcript)
+  const rebuiltId = (id: string) => rebuilt.getExchange(id)?.armIdentity
+  for (const id of ids)
+    assert.deepEqual(rebuiltId(id), pin.armIdentityForgery.expectedRebuilt, `${id}: unattested`)
+  assert.deepEqual(pin.armIdentityForgery.expectedRebuilt, {
+    kind: 'unattested',
+    reason: 'fact_log_unbound',
+  })
+  // No pairing admits an unbound identity, so no kernel binding can confirm on the forged relabel.
+  for (const a of ids)
+    for (const b of ids) {
+      assert.equal(
+        armIdentitiesAdmit(rebuiltId(a), rebuiltId(b), 'same_principal'),
+        false,
+        `${a}/${b}`,
+      )
+      assert.equal(
+        armIdentitiesAdmit(rebuiltId(a), rebuiltId(b), 'same_or_credential_free'),
+        false,
+        `${a}/${b}`,
+      )
+    }
+})
+
+test('KIS: explicit null is unattested, extended-capsule facts carry identities, post-W1 capsules are stamped', () => {
+  const identity = syntheticIdentity()
+  assert.deepEqual(kisArmIdentityOf({ armIdentity: null }), {
+    armIdentity: { kind: 'unattested', reason: 'malformed_record' },
+  })
+  assert.deepEqual(kisArmIdentityOf({}), {}, 'absent stays absent')
+
+  // rawLedgerFactOf (a causal ledger arm) and wireExchangeFactOf (a header-contract wire arm) keep the identity.
+  const ledgerArm = {
+    exchangeId: 'ex-l',
+    seq: 1,
+    origin: 'http://app-a.test',
+    method: 'GET',
+    pathAndQuery: '/api/doc/1',
+    status: 200,
+    armIdentity: identity,
+  }
+  const [ledgerFact] = capsuleFactViewOf({
+    causal: { ledger: [ledgerArm] } as unknown as KisCausalProofInput,
+  })!
+  assert.deepEqual(ledgerFact?.armIdentity, identity)
+  const wireArm = (id: string, armIdentity?: unknown) => ({
+    hostWitness: { signedExchangeId: id, verifiedBy: 'host' },
+    seq: 1,
+    origin: 'http://app-a.test',
+    method: 'GET',
+    path: '/api/doc/1',
+    status: 200,
+    principal: 'owner_a',
+    ...(armIdentity !== undefined ? { armIdentity } : {}),
+  })
+  const wireFacts = capsuleFactViewOf({
+    headerContract: {
+      mode: 'cors_credentialed_read',
+      victimRead: wireArm('ex-v', identity),
+      anonControl: wireArm('ex-c', null),
+    } as unknown as KisHeaderContractInput,
+  })!
+  assert.deepEqual(
+    wireFacts.map(f => f.armIdentity),
+    [identity, { kind: 'unattested', reason: 'malformed_record' }],
+  )
+
+  // Post-W1 stamp: a capsule stamped `armIdentitySchemaVersion` reads a stripped fact `unattested`; an unstamped
+  // (pre-W1) capsule keeps reading it as legacy; an unknown stamp is refused whole.
+  assert.equal(KIS_ARM_IDENTITY_SCHEMA_VERSION, 1)
+  const fact = {
+    exchangeId: 'ex-1',
+    seq: 1,
+    origin: 'http://app-a.test',
+    method: 'GET',
+    path: '/a',
+    status: 200,
+  }
+  const capsule = (extra: Record<string, unknown>) =>
+    JSON.stringify({
+      schemaVersion: KIS_SCHEMA_VERSION,
+      oracle: 'tenancy_canary',
+      opId: null,
+      outcome: 'rejected',
+      reasonCode: null,
+      failedStage: null,
+      facts: [
+        { ...fact, actorPersona: null, actorTenant: null },
+        {
+          ...fact,
+          exchangeId: 'ex-2',
+          actorPersona: null,
+          actorTenant: null,
+          armIdentity: identity,
+        },
+      ],
+      personas: [],
+      claims: { probe: 'ex-1' },
+      canaries: [],
+      policyPremise: null,
+      verdict: { confirmed: false, reasonCode: null, rejectedBy: null, reason: 'r' },
+      ...extra,
+    })
+  const read = (extra: Record<string, unknown>) =>
+    readKernelInputSnapshot(capsule(extra), KIS_INLINE_ONLY)
+  const stamped = read({ armIdentitySchemaVersion: KIS_ARM_IDENTITY_SCHEMA_VERSION })
+  assert.ok(stamped.ok, JSON.stringify(stamped))
+  assert.deepEqual(
+    stamped.snapshot.facts.map(f => f.armIdentity),
+    [{ kind: 'unattested', reason: 'fact_log_unbound' }, identity],
+  )
+  const legacy = read({})
+  assert.ok(legacy.ok)
+  assert.equal(
+    legacy.snapshot.facts[0]!.armIdentity,
+    undefined,
+    'a pre-W1 capsule reads absent as legacy',
+  )
+  assert.deepEqual(read({ armIdentitySchemaVersion: 2 }), { ok: false, reason: 'invalid_capsule' })
 })

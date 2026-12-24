@@ -225,6 +225,7 @@ describe('live egress origin-kind stamp (telemetry only)', () => {
         domain: '<per-broker-domain>',
         principal: { kind: 'anonymous' },
         atoms: [],
+        negotiation: [],
       },
       'a credential-free anonymous hop is attested anonymous with zero atoms',
     )

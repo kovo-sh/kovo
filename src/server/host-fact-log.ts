@@ -8,7 +8,7 @@
  * `EgressSanitizer` without ever mutating the host fact plane.
  */
 import * as Ports from './core/ports/kernel-host-ports.ts'
-import type { HostArmIdentity } from './core/ports/arm-identity-port.ts'
+import { freezeHostArmIdentity, type HostArmIdentity } from './core/ports/arm-identity-port.ts'
 import type { WireCredentialProvenance } from './core/ports/kernel-host-ports.ts'
 import { mintExchangeId, parseExchangeId } from './core/ids/custody-ids.ts'
 import type { ExchangeId } from '../shared/brands.ts'
@@ -105,17 +105,32 @@ const freezeStringList = (values: readonly string[] | undefined): readonly strin
 const freezeArr = <T>(values: readonly T[] | undefined): T[] =>
   Object.freeze([...(values ?? [])]) as T[]
 /**
- * COUNCIL-ARM-IDENTITY W1: deep-frozen copy of a sealed plain-data record (the fact never aliases the caller's objects).
- * The shape decode stays with its producers (`freezeHostArmIdentity` at broker egress and KIS hydrate), off the kernel.
+ * COUNCIL-ARM-IDENTITY W1 (systemic-800c810898): a recorded arm identity re-decoded by the port's fail-closed codec into
+ * a fresh deep-frozen copy (the fact never aliases the caller's object; a malformed record seals `unattested`).
  */
-const freezeDeep = <T>(v: T): T =>
-  v === null || typeof v !== 'object'
-    ? v
-    : (Object.freeze(
-        Array.isArray(v)
-          ? v.map(freezeDeep)
-          : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, freezeDeep(x)])),
-      ) as T)
+const sealArmIdentity = (
+  identity: Readonly<HostArmIdentity> | undefined,
+): Readonly<HostArmIdentity> | undefined =>
+  identity === undefined ? undefined : freezeHostArmIdentity(identity)
+
+/**
+ * A rebuilt transcript entry's arm identity: admitted only from a host-signed entry (HMAC-verified when the rebuild holds
+ * the signing key; the seal boundary re-verifies every rebuilt entry) and re-decoded by the port codec. A recorded
+ * identity on an unsigned or unverifiable entry replays `unattested` (`fact_log_unbound`), never as an attestation; an
+ * absent one stays absent (a legacy entry).
+ */
+function rebuiltArmIdentity(
+  entry: HostTranscriptEntry,
+  signingKey: string | undefined,
+): Readonly<HostArmIdentity> | undefined {
+  const raw: unknown = (entry as { readonly armIdentity?: unknown }).armIdentity
+  if (raw === undefined) return undefined
+  const signed =
+    typeof entry.hostSignature === 'string' &&
+    entry.hostSignature !== '' &&
+    (signingKey === undefined || verifyHostRecordSignature(entry, signingKey))
+  return freezeHostArmIdentity(signed ? raw : { kind: 'unattested', reason: 'fact_log_unbound' })
+}
 const cloneList = (values: readonly string[] | undefined): string[] | undefined =>
   values ? [...values] : undefined
 const cloneValues = <T extends object>(items: Iterable<T>): T[] => [...items].map(v => ({ ...v }))
@@ -1450,7 +1465,7 @@ export class HostFactLog {
       artifact: input.artifact ? Object.freeze({ ...input.artifact }) : input.artifact,
       wireAuthCustody: Ports.freezeHostWireAuthCustody(input.wireAuthCustody),
       csrfWireBinding: Ports.freezeWireCsrfBinding(input.csrfWireBinding),
-      armIdentity: freezeDeep(input.armIdentity),
+      armIdentity: sealArmIdentity(input.armIdentity),
       jarLineage:
         input.jarLineage === undefined ? undefined : Ports.freezeJarLineage(input.jarLineage),
       responseSetCookieHeaderTruncated:
@@ -1898,6 +1913,7 @@ export class HostFactLog {
           sessionId: resolveEntrySessionId(entry.sessionId, entry.wireCredentialProvenance),
           secretMatches: step.secretMatches,
           responseSetCookieHeaderTruncated: entry.responseSetCookieHeaderTruncated,
+          armIdentity: rebuiltArmIdentity(entry, options?.signingKey),
         }),
       )
       log.rememberSignedEntry(entry)

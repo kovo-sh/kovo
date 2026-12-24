@@ -21,6 +21,7 @@ import {
   type WireHeadersLike,
   type WitnessedWireExchange,
 } from '../../kernel/wire-leaves.ts'
+import { kisArmIdentityOf } from './kis-arm-identity.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
 import type {
   KisCanary,
@@ -459,6 +460,8 @@ function rawLedgerFactOf(e: KisRawLedgerFact): KisFact | null {
     actorTenant: e.tenant ?? null,
     ...(e.role !== undefined ? { actorRole: e.role } : {}),
     ...(e.wireAuthCustody !== undefined ? { wireAuthCustody: e.wireAuthCustody } : {}),
+    // COUNCIL-ARM-IDENTITY W1 (systemic-727fe0d472): the arm's sealed identity rides its fact (never a legacy read).
+    ...kisArmIdentityOf(e),
     ...orderOf(e),
   }
 }
@@ -497,6 +500,8 @@ function wireExchangeFactOf(e: KisWireExchange): KisFact | null {
       ? { credentialFingerprint: e.credentialFingerprint }
       : {}),
     ...(e.wireAuthCustody !== undefined ? { wireAuthCustody: e.wireAuthCustody } : {}),
+    // COUNCIL-ARM-IDENTITY W1 (systemic-727fe0d472): the arm's sealed identity rides its fact (never a legacy read).
+    ...kisArmIdentityOf(e),
     ...orderOf(e),
   }
 }
