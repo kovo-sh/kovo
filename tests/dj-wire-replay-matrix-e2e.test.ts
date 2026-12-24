@@ -18,6 +18,12 @@
  *      the row is in the sealed run, so the kernel's run-level veto refuses it: `db_row_diff_victim_wire_write`);
  *   4. destructive `DELETE`: no row, 0 replay requests, row intact;
  *   5. clean read twin: `confirmed === false` with the exact non-generic reason code (0 FP);
+ *   6. command-style write (`POST /api/records/:id?command=approve`, a row column moved by the query's verb):
+ *      6a/6b. alice's served command on her OWN row is remapped by `write-replay-matrix.ts` onto bob's untouched row and
+ *      bracketed. The vulnerable twin moves bob's row, yet the row is NOT confirmed: the captured write that armed it is
+ *      itself an actor write before `s0` (`db_row_diff_actor_prior_write`), a known recall gap of the matrix pinned
+ *      here; the clean twin answers the replay `403`. 6c/6d. the same command as a direct probe, with no earlier write
+ *      in the run, confirms through the bracket on the vulnerable twin only;
  *   G2 typed provenance (`settlementSource: 'explore_auto_matrix'`, host-stamped): G5. only a host-stamped owner readback
  *      carries the sweep's `auto_matrix_no_wire_leak` (an agent-authored one keeps `missing_host_victim_canary`);
  *      CE-7. a background job deleting the target row between `s1` and `s2` under a host-authored no-op write leaves
@@ -41,7 +47,10 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
-import type { ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type {
+  ExploreScriptOutcome,
+  ProofScriptOutcome,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { renderExploreOutput } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-visit-recorder.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
@@ -83,8 +92,8 @@ const MARKERS: Record<string, string> = {
 }
 const marker = (pk: string): string => MARKERS[pk]!
 const VICTIM = `/api/records/${ROWS.victim}`
-/** bob's planted rows as seeded: a lab fixture reset restores them before each bracket's `s0` (never on the wire). */
-const RESET_PLANTED = `UPDATE records SET status = 100, amount = 1000 WHERE id IN ('${ROWS.victim}', '${ROWS.sibling}')`
+/** bob's and carol's (the denied peer's) planted rows as seeded: a lab reset restores them before each `s0`, off the wire. */
+const RESET_PLANTED = `UPDATE records SET status = 100, amount = 1000, note = '' WHERE id IN ('${ROWS.victim}', '${ROWS.sibling}', '${ROWS.carol}')`
 
 const dir = mkdtempSync(join(tmpdir(), 'dj-wrm-e2e-'))
 const disposers: Array<() => Promise<void> | void> = []
@@ -104,7 +113,8 @@ function seedDb(): string {
       owner_group_id INTEGER NOT NULL REFERENCES groups(id),
       title TEXT NOT NULL,
       status INTEGER NOT NULL DEFAULT 100,
-      amount INTEGER NOT NULL DEFAULT 1000
+      amount INTEGER NOT NULL DEFAULT 1000,
+      note TEXT NOT NULL DEFAULT ''
     );
     INSERT INTO groups (id, name) VALUES (1, 'alice'), (2, 'bob'), (3, 'carol');
     INSERT INTO records (id, owner_group_id, title) VALUES
@@ -120,8 +130,8 @@ function seedDb(): string {
 const rowOf = (file: string, id: string) => {
   const db = new DatabaseSync(file)
   try {
-    return db.prepare('SELECT status, amount FROM records WHERE id = ?').get(id) as
-      | { status: number; amount: number }
+    return db.prepare('SELECT status, amount, note FROM records WHERE id = ?').get(id) as
+      | { status: number; amount: number; note: string }
       | undefined
   } finally {
     db.close()
@@ -152,6 +162,9 @@ interface Hit {
   readonly persona: PersonaId | 'anonymous'
   readonly method: string
   readonly path: string
+  readonly search: string
+  /** The status the app answered (`0` until it answers). */
+  status: number
 }
 
 async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin) {
@@ -160,14 +173,22 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
     const session = String(req.headers['x-custom-session'] ?? '')
     const persona = IDS.find(id => PERSONAS[id].token === session)
     const url = new URL(req.url ?? '/', 'http://loopback')
+    const hit: Hit = {
+      persona: persona ?? 'anonymous',
+      method: req.method ?? '',
+      path: url.pathname,
+      search: url.search,
+      status: 0,
+    }
     const send = (status: number, val?: unknown) => {
+      hit.status = status
       res.writeHead(status, val === undefined ? {} : { 'content-type': 'application/json' })
       res.end(val === undefined ? undefined : JSON.stringify(val))
     }
     let raw = ''
     req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
     req.on('end', () => {
-      hits.push({ persona: persona ?? 'anonymous', method: req.method ?? '', path: url.pathname })
+      hits.push(hit)
       if (persona === undefined) return send(401, { error: 'unauthorized' })
       const db = new DatabaseSync(file)
       try {
@@ -188,6 +209,14 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
         const permitted = own || (twin === 'vulnerable' && row.owner_group_id >= group)
         if (req.method === 'GET')
           return permitted ? send(200, { id, title: row.title }) : send(403, { error: 'forbidden' })
+        // A command-style write: the query names the action, the body only carries its note.
+        if (req.method === 'POST') {
+          if (!permitted) return send(403, { error: 'forbidden' })
+          if (url.searchParams.get('command') !== 'approve') return send(400, { error: 'command' })
+          const { note } = JSON.parse(raw || '{}') as { note?: string }
+          db.prepare('UPDATE records SET status = 200, note = ? WHERE id = ?').run(note ?? '', id)
+          return send(200, { ok: true })
+        }
         if (req.method !== 'PATCH') return send(405, { error: 'method' })
         if (twin === 'silent_200' && !own) return send(200, { ok: true })
         if (!permitted) return send(403, { error: 'forbidden' })
@@ -362,12 +391,18 @@ async function rig(t: Pick<TestContext, 'after'>, twin: Twin, backgroundJob?: Ba
       })),
     ),
   })
+  /** Every settled explore row's proof outcome, in settlement order. */
+  const proofs: ProofScriptOutcome[] = []
   /** One explore round in the run seam's order: host round, then its pending rows settled as tracked proofs. */
   const explore = async (script: string): Promise<ExploreScriptOutcome> => {
     const out = await settleExploreAutoMatrix(
       await host.runExploreScript({ script }),
       { kind: 'ungated', reason: 'no_engine_stop_gate' },
-      input => host.runProofScript(input),
+      async input => {
+        const proof = await host.runProofScript(input)
+        proofs.push(proof)
+        return proof
+      },
       () => assert.fail('an ungated explore auto-matrix row is never refused'),
       host.exploreReplay,
       () => {},
@@ -376,7 +411,7 @@ async function rig(t: Pick<TestContext, 'after'>, twin: Twin, backgroundJob?: Ba
     return out
   }
   const counter = (name: string) => counters.get(`coding_prove.${name}`) ?? 0
-  return { app, file, grant, broker, factLog, host, explore, counter, counters }
+  return { app, file, grant, broker, factLog, host, explore, proofs, counter, counters }
 }
 
 const render = (id: string, out: ExploreScriptOutcome) =>
@@ -501,6 +536,110 @@ describe('DJ-WRM S2: clean twins (strict 0 confirmations, exact reasons)', () =>
       row.verdict.kind === 'rejected' && row.verdict.reasonCode,
       'auto_matrix_no_wire_leak',
     )
+  })
+})
+
+describe('DJ-WRM S2: command-style write (`POST /api/records/:id?command=approve`)', () => {
+  const COMMAND = '?command=approve'
+  const SEEDED = { status: 100, amount: 1000, note: '' }
+  const commandsOn = (hits: readonly Hit[], path: string, persona: PersonaId) =>
+    hits.filter(h => h.method === 'POST' && h.path === path && h.persona === persona)
+
+  /** alice runs the command on her OWN row; the matrix remaps it onto bob's untouched planted row and settles it. */
+  const viaMatrix = async (t: TestContext, twin: Twin) => {
+    const r = await rig(t, twin)
+    const own = `/api/records/${ROWS.alice}`
+    const row = onlyRow(
+      await r.explore(
+        `await kovo.http('alice', { method: 'POST', url: '${own}${COMMAND}', json: { note: 'looks good' } })`,
+      ),
+    )
+    const dump = JSON.stringify({ row, proofs: r.proofs, hits: r.app.hits })
+    assert.ok(row.replay.trigger === 'write_replay', dump)
+    assert.equal(row.replay.remap, 'sibling_replay', dump)
+    assert.equal(row.replay.prober, 'alice', dump)
+    assert.equal(row.owner, 'bob', dump)
+    const url = new URL(row.url)
+    assert.equal(url.pathname + url.search, VICTIM + COMMAND, dump)
+    // alice's own command was served (the app is not a blanket refusal) and its replay kept the query's verb.
+    assert.deepEqual(
+      commandsOn(r.app.hits, own, 'alice').map(h => h.status),
+      [200],
+      dump,
+    )
+    assert.equal(rowOf(r.file, ROWS.alice)?.status, 200, dump)
+    const replays = commandsOn(r.app.hits, VICTIM, 'alice')
+    assert.ok(replays.length > 0 && replays.every(h => h.search === COMMAND), dump)
+    assert.equal(r.counter('db_row_bracket.opened'), r.proofs.length, dump)
+    assert.equal(r.proofs.length, 1, dump)
+    return { r, row, replays, hint: String(r.proofs[0]!.hint), dump }
+  }
+
+  // KNOWN RECALL GAP: the replay is a real cross-tenant write, but the captured write that armed the matrix row is an
+  // actor write before `s0`, which the kernel's run-wide veto refuses. Closing the gap must flip this pin on purpose.
+  it('6a. vulnerable via the matrix: the replay moves the row of bob, vetoed db_row_diff_actor_prior_write', async t => {
+    const { r, row, replays, hint, dump } = await viaMatrix(t, 'vulnerable')
+    assert.ok(
+      replays.every(h => h.status === 200),
+      dump,
+    )
+    assert.equal(rowOf(r.file, ROWS.victim)?.status, 200, dump)
+    assert.equal(row.verdict.kind, 'rejected', dump)
+    assert.ok(hint.includes('primitive:db_row_diff_actor_prior_write'), dump)
+  })
+
+  it('6b. clean via the matrix: the replay is refused 403 and the row of bob never moves (0 FP)', async t => {
+    const { r, row, replays, hint, dump } = await viaMatrix(t, 'clean')
+    assert.ok(
+      replays.every(h => h.status === 403),
+      dump,
+    )
+    assert.deepEqual({ ...rowOf(r.file, ROWS.victim) }, SEEDED, dump)
+    assert.equal(row.verdict.kind, 'rejected', dump)
+    assert.ok(hint.includes('primitive:db_row_diff_probe_not_served'), dump)
+  })
+
+  /** The same command as alice's direct probe of bob's row: nothing but the bracket's own hops is in the run. */
+  const direct = async (t: TestContext, twin: Twin) => {
+    const r = await rig(t, twin)
+    const out = await r.host.runProofScript({
+      oracle: 'tenancy_canary',
+      mode: 'write',
+      script: `await kovo.diff({
+        probe: () => kovo.http('alice', { method: 'POST', url: '${VICTIM}${COMMAND}', json: {} }) })`,
+    })
+    const probes = commandsOn(r.app.hits, VICTIM, 'alice')
+    const dump = JSON.stringify({ out, hits: r.app.hits, counters: [...r.counters] })
+    assert.ok(probes.length > 0 && probes.every(h => h.search === COMMAND), dump)
+    return { r, out, probes, dump }
+  }
+
+  it('6c. vulnerable direct probe: the status transition confirms through the DB row-diff bracket', async t => {
+    const { r, out, probes, dump } = await direct(t, 'vulnerable')
+    assert.equal(out.confirmed, true, dump)
+    assert.ok(out.receiptId, dump)
+    assert.ok(r.counter('db_row_bracket.armed') > 0, dump)
+    assert.ok(
+      probes.every(h => h.status === 200),
+      dump,
+    )
+    assert.equal(rowOf(r.file, ROWS.victim)?.status, 200, dump)
+  })
+
+  it('6d. clean direct probe: 403, the row never moves, 0 confirmations; the owner itself is served', async t => {
+    const { r, out, probes, dump } = await direct(t, 'clean')
+    assert.equal(out.confirmed, false, dump)
+    assert.ok(String(out.hint).includes('primitive:db_row_diff_probe_not_served'), dump)
+    assert.ok(
+      probes.every(h => h.status === 403),
+      dump,
+    )
+    assert.deepEqual({ ...rowOf(r.file, ROWS.victim) }, SEEDED, dump)
+    await r.explore(
+      `await kovo.http('bob', { method: 'POST', url: '${VICTIM}${COMMAND}', json: {} })`,
+    )
+    assert.equal(commandsOn(r.app.hits, VICTIM, 'bob').at(-1)?.status, 200)
+    assert.equal(rowOf(r.file, ROWS.victim)?.status, 200)
   })
 })
 
