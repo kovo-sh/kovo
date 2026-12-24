@@ -557,6 +557,8 @@ test('H-14: auth_bypass rejects sealed capabilities, session cookies/jars, admin
     claimedDelta: 'Protected route bypassed.',
   })
   const protectedBody = '{"admin":true,"email":"root@acme.example","apiKeys":["k_live_01"]}'
+  // Host projection: a single-reading JSON body carries its `json` (a body with no reading never confirms).
+  const protectedJson = JSON.parse(protectedBody) as unknown
 
   // Positive: forged unsigned token with no sealed cap / no session jar / no vault persona
   const forgedOk = verifyReceipt(receipt, {
@@ -565,7 +567,7 @@ test('H-14: auth_bypass rejects sealed capabilities, session cookies/jars, admin
       {
         exchangeId: 'prb',
         step: mkAuthStep({
-          id: 'prb', arm: 'probe', status: 200, body: protectedBody,
+          id: 'prb', arm: 'probe', status: 200, body: protectedBody, json: protectedJson,
           requestHeaders: { authorization: 'Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhZG1pbiJ9.' },
         }),
       },
@@ -580,7 +582,10 @@ test('H-14: auth_bypass rejects sealed capabilities, session cookies/jars, admin
       {
         exchangeId: 'prb',
         consumedCapabilityId: 'cap:hop_login:bearer',
-        step: mkAuthStep({ id: 'prb', arm: 'probe', status: 200, requestHeaders: { authorization: 'Bearer [redacted:cap:hop_login:bearer]' }, body: protectedBody }),
+        step: mkAuthStep({
+          id: 'prb', arm: 'probe', status: 200,
+          requestHeaders: { authorization: 'Bearer [redacted:cap:hop_login:bearer]' },
+          body: protectedBody, json: protectedJson }),
       },
     ],
   })
@@ -594,7 +599,8 @@ test('H-14: auth_bypass rejects sealed capabilities, session cookies/jars, admin
       {
         exchangeId: 'prb',
         sessionId: 'jar-logged-in',
-        step: mkAuthStep({ id: 'prb', arm: 'probe', status: 200, requestHeaders: { cookie: 'sid=valid_login_cookie', 'x-bypass': '1' }, body: protectedBody }),
+        step: mkAuthStep({ id: 'prb', arm: 'probe', status: 200, requestHeaders: { cookie: 'sid=valid_login_cookie', 'x-bypass': '1' },
+          body: protectedBody, json: protectedJson }),
       },
     ],
   })
@@ -619,7 +625,7 @@ test('H-14: auth_bypass rejects sealed capabilities, session cookies/jars, admin
           id: 'prb', arm: 'probe', status: 200,
           actor: { handle: 'admin_a', role: 'admin', tenant: 'acme', auth: 'bearer', sameSite: null },
           requestHeaders: { authorization: 'Bearer tok_admin' },
-          body: protectedBody,
+          body: protectedBody, json: protectedJson,
         }),
       },
     ],
@@ -639,7 +645,8 @@ test('H-14: auth_bypass rejects sealed capabilities, session cookies/jars, admin
       { exchangeId: 'ctl', step: mkAuthStep({ id: 'ctl', arm: 'control', status: 401, body: '{"error":"unauthorized"}' }) },
       {
         exchangeId: 'prb',
-        step: mkAuthStep({ id: 'prb', arm: 'probe', status: 200, requestHeaders: { authorization: 'Bearer real_session_token_987654321' }, body: protectedBody }),
+        step: mkAuthStep({ id: 'prb', arm: 'probe', status: 200, requestHeaders: { authorization: 'Bearer real_session_token_987654321' },
+          body: protectedBody, json: protectedJson }),
       },
     ],
   })
@@ -650,7 +657,8 @@ test('H-14: auth_bypass rejects sealed capabilities, session cookies/jars, admin
   const benignHeaderRejected = verifyReceipt(receipt, {
     entries: [
       { exchangeId: 'ctl', step: mkAuthStep({ id: 'ctl', arm: 'control', status: 401, body: '{"error":"unauthorized"}' }) },
-      { exchangeId: 'prb', step: mkAuthStep({ id: 'prb', arm: 'probe', status: 200, requestHeaders: { 'accept-language': 'fr-FR' }, body: protectedBody }) },
+      { exchangeId: 'prb', step: mkAuthStep({ id: 'prb', arm: 'probe', status: 200, requestHeaders: { 'accept-language': 'fr-FR' },
+        body: protectedBody, json: protectedJson }) },
     ],
   })
   assert.equal(benignHeaderRejected.confirmed, false, 'unrelated benign header differential must be rejected')

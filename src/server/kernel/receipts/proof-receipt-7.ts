@@ -17,6 +17,7 @@ import {
   normalizePath,
   routeOf,
   parseStepJson,
+  stepJsonUnread,
 } from './proof-receipt-2.ts'
 import { hostOrderRanks } from './proof-receipt-4.ts'
 
@@ -48,6 +49,7 @@ export function isUnverifiedTargetProbeStub(
   if (
     !target ||
     (!isJobStub(target) &&
+      !stepJsonUnread(target.step) && // c60-493357b3d5: no single reading never clears the stub veto
       !(
         /^(?:POST|PUT)$/i.test(target.step.method) &&
         intermediateLifecycleState(parseStepJson(target.step), target.step.status).state !== null
@@ -84,6 +86,7 @@ export function isUnverifiedTargetProbeStub(
       )
     )
       return true
+    if (stepJsonUnread(e.step)) return true // c60-493357b3d5: an unread readback never verifies
     const pre = [...hydrated.values()]
         .reverse()
         .find(
@@ -94,12 +97,13 @@ export function isUnverifiedTargetProbeStub(
             !stepMutatesState(p.step) &&
             routeOf(p.step) === routeOf(e.step),
         ),
-      pj = pre ? parseStepJson(pre.step) : undefined,
-      lc = intermediateLifecycleState(
-        parseStepJson(e.step),
-        e.step.status,
-        pj && typeof pj === 'object' ? flattenJson(pj) : new Map(),
-      )
+      pj = pre ? parseStepJson(pre.step) : undefined
+    if (pre && stepJsonUnread(pre.step)) return true // ...nor does one against an unread baseline
+    const lc = intermediateLifecycleState(
+      parseStepJson(e.step),
+      e.step.status,
+      pj && typeof pj === 'object' ? flattenJson(pj) : new Map(),
+    )
     return Boolean(lc.state && !lc.existingMutated)
   }
   const later = [...hydrated.values()]
