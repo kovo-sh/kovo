@@ -480,9 +480,11 @@ export function prgStartIds(c: PrgSealedCase): readonly string[] {
  * closed: an unreadable body, an undecidable attribute plane, an unparsable reference, or a reference path carrying a
  * character reference (`&`: its raw and decoded spellings differ) or an undecodable escape.
  *
- * A static route word at the slot (`/entries/add/` in the page's nav) names a route, never a sibling record, when the
- * node's id is outside that character class (a minted, non-route-word token): a record the page lists shares the id
- * slot's class. A route-word id (`namespace_label` custody) keeps every other segment a sibling (fail closed).
+ * No reference at the slot is exempt as a "route": a character class never separates a route word from a record id (a
+ * minted hex token without a digit, a slug), and a create's own target path is attested only as where the canary was
+ * sent (a record path accepts POSTs too), so a static nav link at the slot is a sibling as well (fail closed). Nor is a
+ * reference on another origin: an absolute link spelled with a host alias of the app (`localhost` for `127.0.0.1`, a
+ * configured public host) addresses the same records, so every origin's decoded path is read (as `refSegments` does).
  */
 function listsSibling(view: BindingView, x: BindingExchange, page: PrgPage, id: string): boolean {
   const body = responseTextOf(view, x)
@@ -491,20 +493,17 @@ function listsSibling(view: BindingView, x: BindingExchange, page: PrgPage, id: 
   const plane = decodeHtmlAttrPlane(body.text)
   if (plane.kind === 'undecidable') return true
   const prefix = page.segments.slice(0, page.index)
-  const routeSlot = (seg: string): boolean => !isRouteWord(id) && isStaticWord(seg)
   return plane.attrs.some(a => {
     if (!URL_ATTRS.has(a.name)) return false
     if (a.value.split('#', 1)[0]!.split('?', 1)[0]!.includes('&')) return true
     const url = URL.parse(a.value.trim(), from)
     if (url === null) return true
-    if (url.origin !== from.origin) return false
     const segs = requestPathSegments(url.pathname)
     return (
       segs === null ||
       (segs.length > page.index &&
         sameSegments(segs.slice(0, page.index), prefix) &&
-        segs[page.index] !== id &&
-        !routeSlot(segs[page.index]!))
+        segs[page.index] !== id)
     )
   })
 }
