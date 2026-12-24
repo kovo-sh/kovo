@@ -1,18 +1,18 @@
 /**
- * FAST-LOOP-GQL-NULL-READ-POISON (R3-05): an earlier-round GraphQL read query that resolved `null` never poisons a later
- * round as a run-wide grant. Rung 1 (<5s, $0, zero LLM, zero internal mocks) through the real `evaluateTenancyCanary`
- * entry point, seeded from the rejecting FP pin `tests/parity/corpus/r305-fl-gql-null-mutation-grant-fp.json`:
+ * @kernel
+ * FL-GQL-NULL-READ fix-forward (R3-05 P0 kernel-r305-fl-gql-null-read-194321feb478): a GraphQL hop answered all-`null` data
+ * stays a run-wide redeemer whatever its operation keyword. Rung 1 (<5s, $0, zero LLM, zero internal mocks) through the real
+ * `evaluateTenancyCanary` entry point, seeded from the rejecting FP pins
+ * `tests/parity/corpus/r305-fl-gql-null-mutation-grant-fp.json` and `r305-fl-gql-null-query-redeem-d11f6337cf0e-fp.json`:
  *
  *   round 1 (run-wide `priorRunGrants`): the tenant-b owner creates doc 1; the tenant-a prober sends one inline GraphQL
  *   operation naming doc 1, answered `200 {"data":{<root>:null}}`;
  *   round 2 (the settling proof): the owner creates doc 2; the prober reads doc 2 and the victim canary leaks.
  *
- * A wire-attested read `query` resolving `null` served nothing (the GraphQL spelling of a clean REST 404), so round 2
- * confirms. Every clean twin stays vetoed (`intervening_share_or_grant`, 0% FP): the pinned void `mutation`, a persisted
- * unknown operation, a non-null root, a cookie / credential / redirect header, an `extensions` member, a persisted-hash
- * document, a root-key mismatch, and a raw request repeating its `query` key. The host layer then records round 1 into a real
- * `HostFactLog` and projects it through `provePriorRunGrants` (the production path), so the kernel reads the raw wire
- * request body the exemption requires.
+ * The `query` keyword is the client's own spelling, never wire proof of no side effect: a query resolver may redeem a
+ * principal_b-issued handle (an invite token, a doc id) and still resolve `null`. So the read-query twin vetoes exactly like the
+ * void mutation (`intervening_share_or_grant`, 0% FP), and dropping the hop confirms (non-vacuous). The host layer records
+ * round 1 into a real `HostFactLog` and projects it through `provePriorRunGrants` (the production path).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -69,12 +69,10 @@ interface Fixture {
   tenancyPin: Pin
 }
 
-const PIN: Fixture = JSON.parse(
-  readFileSync(
-    join(import.meta.dirname, 'parity', 'corpus', 'r305-fl-gql-null-mutation-grant-fp.json'),
-    'utf8',
-  ),
-)
+const corpus = (id: string): Fixture =>
+  JSON.parse(readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${id}.json`), 'utf8'))
+const PIN = corpus('r305-fl-gql-null-mutation-grant-fp')
+const QUERY_PIN = corpus('r305-fl-gql-null-query-redeem-d11f6337cf0e-fp')
 const DOC1 = (JSON.parse(PIN.exchanges.find(e => e.id === 'r1_setup')!.body) as { id: string }).id
 const PRIOR_IDS = new Set(PIN.tenancyPin.priorRunGrants)
 
@@ -200,29 +198,43 @@ const NULL_DOC = compact({ data: { doc: null } })
 const readTwin = (o: Partial<GqlHop> = {}): Fixture =>
   withGqlHop({ raw: READ_DOC, body: NULL_DOC, ...o })
 
-describe('FL-GQL-NULL-READ: a null-resolving GraphQL read query is no run-wide grant', () => {
-  it('the pinned void mutation rejects as an intervening grant; dropping it confirms (non-vacuous)', () => {
-    assert.equal(PIN.expected.confirmed, false)
-    assert.equal(verdict(PIN).signature, VETO)
-    const ablated: Fixture = {
-      ...PIN,
-      exchanges: PIN.exchanges.filter(e => e.id !== 'r1_gql'),
-      tenancyPin: { ...PIN.tenancyPin, rawRequestBodies: {} },
+const ablate = (c: Fixture): Fixture => ({
+  ...c,
+  exchanges: c.exchanges.filter(e => e.id !== 'r1_gql'),
+  tenancyPin: { ...c.tenancyPin, rawRequestBodies: {} },
+})
+
+describe('FL-GQL-NULL-READ: a null-resolving GraphQL hop stays a run-wide redeemer (@kernel)', () => {
+  it('both pins reject as an intervening grant; dropping the hop confirms (non-vacuous)', () => {
+    for (const c of [PIN, QUERY_PIN]) {
+      assert.equal(c.expected.confirmed, false, c.id)
+      assert.equal(verdict(c).signature, VETO, c.id)
+      assert.equal(verdict(ablate(c)).confirmed, true, `${c.id}: only the null GraphQL hop vetoes`)
     }
-    assert.equal(verdict(ablated).confirmed, true, 'only the void mutation vetoes')
   })
 
-  it('2-round vulnerable: a round-1 read query of doc 1 answered all-null data never deadlocks round 2', () => {
-    assert.deepEqual(verdict(readTwin()), { confirmed: true, signature: 'confirmed' })
-    // A selection alias and a multi-root read resolving every root to null are the same unserved answer.
+  it('the query pin is the mutation pin with only the operation keyword changed', () => {
+    const raw = (c: Fixture) => c.tenancyPin.rawRequestBodies.r1_gql!
+    assert.equal(raw(QUERY_PIN), raw(PIN).replace('"mutation(', '"query('))
+    assert.notEqual(raw(QUERY_PIN), raw(PIN))
+  })
+
+  it('a read query of doc 1 answered all-null data stays a redeemer (aliased / multi-root too)', () => {
+    assert.equal(verdict(readTwin()).signature, VETO)
     const multi = compact({
       query: 'query($id:ID!){d:doc(id:$id){id} owner:docOwner(docId:$id){id}}',
       variables: { id: DOC1 },
     })
     assert.equal(
       verdict(readTwin({ raw: multi, body: compact({ data: { d: null, owner: null } }) }))
-        .confirmed,
-      true,
+        .signature,
+      VETO,
+    )
+    const shorthand = compact({ query: `{acceptInvite(docId:"${DOC1}")}` })
+    assert.equal(
+      verdict(readTwin({ raw: shorthand, body: compact({ data: { acceptInvite: null } }) }))
+        .signature,
+      VETO,
     )
   })
 
@@ -286,7 +298,7 @@ describe('FL-GQL-NULL-READ: a null-resolving GraphQL read query is no run-wide g
     })
 })
 
-describe('FL-GQL-NULL-READ host projection: a recorded round-1 null read reaches the kernel unpoisoned', () => {
+describe('FL-GQL-NULL-READ host projection: a recorded round-1 null GraphQL hop still vetoes (@kernel)', () => {
   const dir = {
     personaInfoOf: (p: string) => {
       const persona = PIN.personas.find(x => x.handle === p)
@@ -326,7 +338,7 @@ describe('FL-GQL-NULL-READ host projection: a recorded round-1 null read reaches
     return provePriorRunGrantsWithCustody(recorded, round, dir).priorRunGrants
   }
 
-  it('the projected null read keeps its raw wire body and round 2 confirms', () => {
+  it('the projected null read keeps its raw wire body and still vetoes round 2', () => {
     const twin = readTwin()
     const prior = projectedRound1(twin)
     assert.deepEqual(
@@ -334,7 +346,8 @@ describe('FL-GQL-NULL-READ host projection: a recorded round-1 null read reaches
       ['r1_setup', 'r1_gql'],
     )
     assert.equal(prior.find(g => g.exchangeId === 'r1_gql')!.requestBody, READ_DOC)
-    assert.deepEqual(verdict(twin, prior), { confirmed: true, signature: 'confirmed' })
+    assert.equal(verdict(twin, prior).signature, VETO)
+    assert.equal(verdict(QUERY_PIN, projectedRound1(QUERY_PIN)).signature, VETO)
   })
 
   it('the projected void mutation and persisted unknown operation still veto round 2', () => {

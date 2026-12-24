@@ -3,7 +3,6 @@
  * Date.now(), zero Math.random(), zero module-level mutable state, static regex literals only (WS-20).
  */
 import {
-  inspectGraphqlRequestSlots,
   protocolOperationsOverlapForPublicVeto,
   restResponseServesRecord,
 } from '../../protocol/operation-ir.ts'
@@ -35,7 +34,6 @@ import {
 } from '../support/typed-outcome.ts'
 import type { UnobservedFact } from '../evidence-view/types.ts'
 import { precedes } from '../support/host-window.ts'
-import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import {
   CANARY_REFLECTION_MIN_SECRET_CHARS,
@@ -269,52 +267,6 @@ function memberServes(transport: string, member: unknown): boolean {
   if (data === undefined || data === null) return false
   if (!isPlainRecord(data)) return true
   return Object.entries(data).some(([k, v]) => k !== '__typename' && v !== null)
-}
-/** Whether `f`'s response carries a header named `name` (lowercase), whatever its value. */
-const hasResponseHeader = (f: FactExchange, name: string): boolean =>
-  Object.keys(f.responseHeaders).some(k => k.trim().toLowerCase() === name)
-/**
- * FL-GQL-NULL-READ (R3-05), CREDIT polarity: a wire-attested GraphQL `query` that served no record, the GraphQL spelling
- * of a clean REST `404` (GraphQL spec §6.4.4: a nullable root field that resolved nothing). The whole sealed raw wire
- * request decodes as ONE inline, non-persisted, untruncated `query` slot (never a mutation / subscription, a persisted
- * or hash-carrying document, an unselected multi-operation document, a batch, or a key-repeating body); the answer is a
- * whole-request 2xx whose wire body has at least one JSON reading and every sealed reading (both readings of a repeated key
- * and the builder's fold) is exactly `{"data":{...}}` holding precisely that slot's root response keys, each `null` (no
- * `errors` / `extensions` member to carry a handle); and no `Set-Cookie`, `Authorization`, `Location` or `Refresh`
- * response header. Anything else (a pre-parsed, cut or unobservable body, a non-null or missing / extra root) is not one.
- */
-export function isUnservedGraphqlRead(f: FactExchange): boolean {
-  // Credit polarity: a whole-request 2xx (never a per-item `207` / `208`).
-  if (f.transport !== 'graphql' || f.isReadOperation !== true || f.isBatch) return false
-  if (!statusAdmitsOk(f.status, 'credit')) return false
-  if (
-    hasResponseHeader(f, 'set-cookie') ||
-    hasResponseHeader(f, 'authorization') ||
-    hasResponseHeader(f, 'location') ||
-    hasResponseHeader(f, 'refresh')
-  )
-    return false
-  const view = sealFactCustodyView([f])
-  const request = view?.requestPayload(f)
-  if (request?.kind !== 'wire' || view?.responsePayload(f).kind !== 'wire') return false
-  const slots = inspectGraphqlRequestSlots({
-    origin: f.origin,
-    method: f.method,
-    path: f.pathAndQuery,
-    headers: f.requestHeaders,
-    body: request.text,
-  })
-  const slot = slots?.length === 1 ? slots[0]! : null
-  if (!slot || slot.truncated || slot.type !== 'query' || slot.persistedHash !== null) return false
-  const want = new Set(slot.rootSelections.map(s => s.responseKey))
-  const sealed = sealedResponseJsonReadings(f)
-  // `[...wire readings, fold]`: a malformed wire body has no wire reading, so its fold alone never stands.
-  if (want.size === 0 || sealed.kind === 'cut' || sealed.readings.length < 2) return false
-  return sealed.readings.every(r => {
-    if (!isPlainRecord(r) || Object.keys(r).length !== 1 || !isPlainRecord(r.data)) return false
-    const roots = Object.entries(r.data)
-    return roots.length === want.size && roots.every(([k, v]) => want.has(k) && v === null)
-  })
 }
 /** One sealed JSON reading serves data: a structured batch member (above), or a REST record beside its error member. */
 function readingServes(f: FactExchange, status: number, json: unknown): boolean {
