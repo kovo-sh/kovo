@@ -10,7 +10,10 @@
  * direct service launch) keeps the engine resolver and plain service aliases.
  *
  * A run's physical sensor journal joins through {@link LabRunWireSensors.attachDbWireJournal}: from then on every SQL
- * command a tap of that lab decodes is recorded there as a live `db_wire_ast` fact (`lab-db-wire-ast.ts`).
+ * command a tap of that lab decodes is recorded there as a live `db_wire_ast` fact (`lab-db-wire-ast.ts`). The same
+ * decoded commands, unredacted and host-memory only, feed the run's tap statement logs (`lab-tap-statement-log.ts`,
+ * Seam Edge `E3`): {@link LabRunWireSensors.statementLogsFor} names one per SQL dialect a started tap fronts, and the
+ * prove host brackets a 1-request SQL Token-Containment probe with it (`prove-statement-probe.ts`).
  *
  * `release` / `releaseAll` remove every sensor container the run named (through the runner's reap port; the run's
  * label sweep may already have removed them, and a forced remove of a gone container is a no-op) and then close every
@@ -22,12 +25,14 @@ import type { DbWireAstJournal } from './lab-db-wire-ast.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import type { LabDbTapPlan } from './lab-db-tap-sidecar.ts'
 import { labNetSinkholeIp, startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
+import { LabTapStatementLog, type TapStatementEngine } from './lab-tap-statement-log.ts'
 import type {
   LabContainerNetworkIdentity,
   LabContainerResolver,
   LabDatabaseKind,
 } from './lab-proxy-container-args.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { LabBridgeIpv4 } from './sandbox-rule-dns.ts'
 
 type Emit = (kind: string, message: string, detail: Record<string, unknown>) => void
@@ -45,6 +50,8 @@ interface ArmedRun {
   readonly taps: Array<{ readonly upstream: string; readonly container: string }>
   /** Physical sensor journals every tap of the run records its `db_wire_ast` facts on. */
   readonly journals: Set<DbWireAstJournal>
+  /** The run's tap statement logs, one per SQL dialect a started tap fronts. */
+  readonly statementLogs: Map<TapStatementEngine, LabTapStatementLog>
   readonly closers: Array<() => Promise<void>>
 }
 
@@ -56,6 +63,20 @@ export interface LabServiceWirePlan {
   readonly resolver: LabContainerResolver
   readonly networkIdentity: LabContainerNetworkIdentity
   readonly tap: LabDbTapPlan
+}
+
+/** The SQL dialect a tap protocol's statements lex in (`null`: MongoDB / Redis carry no SQL statement). */
+function sqlEngineOf(protocol: Extract<LabDbTapPlan, { kind: 'tapped' }>['protocol']): TapStatementEngine | null {
+  switch (protocol) {
+    case 'postgres':
+    case 'mysql':
+      return protocol
+    case 'mongo':
+    case 'redis':
+      return null
+    default:
+      return assertNever(protocol)
+  }
 }
 
 export class LabRunWireSensors {
@@ -94,6 +115,7 @@ export class LabRunWireSensors {
       containers: [],
       taps: [],
       journals: new Set(),
+      statementLogs: new Map(),
       closers: [],
     }
     this.#runs.set(input.runId, armed)
@@ -146,6 +168,9 @@ export class LabRunWireSensors {
     const armed = this.#runs.get(input.runId)
     if (armed === undefined)
       throw new Error(`lab run ${input.runId}: a tapped launch outlived its wire sensors`)
+    const engine = sqlEngineOf(input.plan.protocol)
+    const log = engine === null ? null : (armed.statementLogs.get(engine) ?? new LabTapStatementLog(engine))
+    if (engine !== null && log !== null) armed.statementLogs.set(engine, log)
     const tap = await startLabDbTap(docker, {
       ...input,
       networkName: armed.networkName,
@@ -156,6 +181,7 @@ export class LabRunWireSensors {
       emit: armed.emit,
       onObservation: observation => {
         for (const journal of armed.journals) recordDbWireAst(journal, observation)
+        log?.observe(observation)
       },
       onContainerNamed: name => {
         armed.containers.push(name)
@@ -174,6 +200,11 @@ export class LabRunWireSensors {
     const journals = this.#runs.get(runId)?.journals
     journals?.add(journal)
     return () => void journals?.delete(journal)
+  }
+
+  /** The run's tap statement logs (one per SQL dialect a started tap fronts; none when no SQL tap runs). */
+  statementLogsFor(runId: string): readonly LabTapStatementLog[] {
+    return [...(this.#runs.get(runId)?.statementLogs.values() ?? [])]
   }
 
   /**
