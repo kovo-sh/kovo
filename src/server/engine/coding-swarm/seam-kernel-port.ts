@@ -200,7 +200,11 @@ function seamStatementJournalPort(
   bump: (name: string) => void,
 ): ProveStatementJournalPort {
   const port: ProveStatementJournalPort | undefined = seam.v9StatementJournal
-  bump(port === undefined ? 'kernel.statement_journal_undeclared' : `kernel.statement_journal_${port.kind}`)
+  bump(
+    port === undefined
+      ? 'kernel.statement_journal_undeclared'
+      : `kernel.statement_journal_${port.kind}`,
+  )
   return port ?? { kind: 'unavailable', reason: 'seam_statement_journal_undeclared' }
 }
 

@@ -244,7 +244,8 @@ export function sealContainmentRound(
 ):
   | { readonly kind: 'sealed'; readonly round: SqlContainmentRound }
   | { readonly kind: 'unsealable'; readonly reason: string } {
-  if (!probeInsideBracket(state, record)) return { kind: 'unsealable', reason: 'probe_outside_bracket' }
+  if (!probeInsideBracket(state, record))
+    return { kind: 'unsealable', reason: 'probe_outside_bracket' }
   const seal = exchangeSealer(core, state)
   const epoch = roundEpochOf(core, state)
   const { openOrder, closeOrder } = record.bracket
@@ -324,7 +325,8 @@ export const settle: ProjectorSettle = ({ core, state, input, prepared }) => {
   const containedJudged = contained?.kind === 'sealed' ? judge(contained.round) : null
   const containedCode =
     contained?.kind === 'unsealable' ? contained.reason : (containedJudged?.out.reasonCode ?? null)
-  if (containedCode !== null) core.onCounter?.(`coding_prove.query_diff.containment.${containedCode}`)
+  if (containedCode !== null)
+    core.onCounter?.(`coding_prove.query_diff.containment.${containedCode}`)
   if (containedJudged?.out.confirmed === true) {
     const { exchangeIds, out } = containedJudged
     const receipt = { vulnClass, witnessId: out.witnessId, exchangeIds }
@@ -332,7 +334,11 @@ export const settle: ProjectorSettle = ({ core, state, input, prepared }) => {
   }
   // The preparation's pure reading confirmed, yet the builder's own sealing did not: never a confirmation.
   if (replay.kind === 'contained')
-    return rejectedSettlement(replay.path, containedCode ?? 'containment_unsealed', CONTAINED_DRIFT_HINT)
+    return rejectedSettlement(
+      replay.path,
+      containedCode ?? 'containment_unsealed',
+      CONTAINED_DRIFT_HINT,
+    )
   let settled = judge(sealSixArmRound(core, state, vulnClass, replay.first))
   const notes: string[] = []
   if (containedCode !== null) notes.push(`sql_containment -> ${containedCode}`)

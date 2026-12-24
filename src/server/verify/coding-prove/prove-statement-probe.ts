@@ -113,7 +113,10 @@ const base62Run = (): string =>
   Array.from({ length: CANARY_RUN_CHARS }, () => BASE62.charAt(randomInt(BASE62.length))).join('')
 
 /** A fresh host breakout canary `V` (its value only; the mint order is stamped when the host commits it). */
-export function mintBreakoutCanaryValue(): { readonly value: string; readonly quoteOffset: number } {
+export function mintBreakoutCanaryValue(): {
+  readonly value: string
+  readonly quoteOffset: number
+} {
   return { value: `${base62Run()}${CANARY_JOINT}${base62Run()}`, quoteOffset: CANARY_RUN_CHARS }
 }
 
@@ -148,7 +151,10 @@ type JournalRead = {
 type StandingReads =
   | {
       readonly kind: 'complete'
-      readonly reads: readonly { readonly engine: SqlEngine; readonly statements: readonly ForkStatement[] }[]
+      readonly reads: readonly {
+        readonly engine: SqlEngine
+        readonly statements: readonly ForkStatement[]
+      }[]
     }
   | { readonly kind: 'truncated'; readonly cause: string }
 
@@ -186,14 +192,18 @@ export async function sendStatementProbe(
   state: RoundState,
   falseEx: RecordedRoundExchange,
   trueEx: RecordedRoundExchange,
-  replay: (src: RecordedRoundExchange, swaps: readonly (readonly [string, string])[]) => Promise<RecordedRoundExchange>,
+  replay: (
+    src: RecordedRoundExchange,
+    swaps: readonly (readonly [string, string])[],
+  ) => Promise<RecordedRoundExchange>,
 ): Promise<StatementProbeOutcome> {
   const port = core.statementJournal
   if (port.kind === 'unavailable') return { kind: 'not_probed', reason: port.reason }
   const journals = port.journals()
   if (journals.length === 0) return { kind: 'not_probed', reason: 'no_statement_journal_attached' }
   const rec = state.booleanPairs.findLast(
-    bp => trueEx.usedHandles.includes(bp.trueHandle) && falseEx.usedHandles.includes(bp.falseHandle),
+    bp =>
+      trueEx.usedHandles.includes(bp.trueHandle) && falseEx.usedHandles.includes(bp.falseHandle),
   )
   if (rec === undefined) return { kind: 'not_probed', reason: 'false_arm_not_boolean_pair' }
   const signal = effectiveRoundSignal(state.signal)
@@ -208,7 +218,11 @@ export async function sendStatementProbe(
   const probe = await replay(falseEx, [[rec.falseHandle, handle]])
   core.onCounter?.('coding_prove.query_diff.statement_probe_sent')
   const reads = await Promise.all(
-    opened.map(async (o): Promise<JournalRead> => ({ engine: o.engine, kind: o.kind, read: await o.close(signal) })),
+    opened.map(async (o): Promise<JournalRead> => ({
+      engine: o.engine,
+      kind: o.kind,
+      read: await o.close(signal),
+    })),
   )
   const canary = {
     kind: 'host_minted',
@@ -221,7 +235,10 @@ export async function sendStatementProbe(
   if (standing.kind === 'truncated') {
     const closeOrder = nextHostTick(state)
     const journal = { kind: 'truncated', cause: standing.cause } as const
-    return { kind: 'probed', record: { probe, canary, bracket: { openOrder, closeOrder }, journal } }
+    return {
+      kind: 'probed',
+      record: { probe, canary, bracket: { openOrder, closeOrder }, journal },
+    }
   }
   const statements: ReadStatement[] = []
   for (const { engine, statements: read } of standing.reads)
@@ -229,7 +246,12 @@ export async function sendStatementProbe(
   const closeOrder = nextHostTick(state)
   return {
     kind: 'probed',
-    record: { probe, canary, bracket: { openOrder, closeOrder }, journal: { kind: 'complete', statements } },
+    record: {
+      probe,
+      canary,
+      bracket: { openOrder, closeOrder },
+      journal: { kind: 'complete', statements },
+    },
   }
 }
 
@@ -245,17 +267,15 @@ export function containmentJournalOf(
 ): SqlStatementJournal {
   const j = record.journal
   if (j.kind === 'truncated') return { kind: 'truncated' }
-  const entries = j.statements.map(
-    (s): SqlStatementEntry => ({
-      orderEpochId,
-      hostOrder: s.hostOrder,
-      source:
-        s.engine === 'postgres'
-          ? { engine: 'postgres', log: 'csvlog', location: 'client_statement' }
-          : { engine: 'mysql', log: 'general_log', location: 'client_statement' },
-      text: { kind: 'whole', sql: s.sql },
-    }),
-  )
+  const entries = j.statements.map((s): SqlStatementEntry => ({
+    orderEpochId,
+    hostOrder: s.hostOrder,
+    source:
+      s.engine === 'postgres'
+        ? { engine: 'postgres', log: 'csvlog', location: 'client_statement' }
+        : { engine: 'mysql', log: 'general_log', location: 'client_statement' },
+    text: { kind: 'whole', sql: s.sql },
+  }))
   return { kind: 'complete', orderEpochId, entries }
 }
 

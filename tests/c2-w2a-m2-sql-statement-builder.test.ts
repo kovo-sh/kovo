@@ -58,7 +58,10 @@ const select = (literal: string) => `SELECT id, title FROM notes WHERE title = '
 type AppDb = (q: string) => { readonly rows: readonly string[]; readonly wireSql: string }
 const APPS = {
   /** Unescaped interpolation: the server's statement logger journals the client's text. */
-  pg_interpolated: q => ({ rows: [pgRow({ message: `statement: ${select(q)}`, location: LOGGER })], wireSql: select(q) }),
+  pg_interpolated: q => ({
+    rows: [pgRow({ message: `statement: ${select(q)}`, location: LOGGER })],
+    wireSql: select(q),
+  }),
   /** Unescaped interpolation into a statement the parser rejects: only the `ERROR` row's `query` carries it. */
   pg_interpolated_syntax_error: q => {
     const sql = `${select(q)} ORDER BY`
@@ -99,7 +102,14 @@ const i32 = (n: number) => {
 const pgMessage = (tag: string, body: Buffer) =>
   Buffer.concat([Buffer.from(tag), i32(body.length + 4), body])
 function pgStartup(): Buffer {
-  const body = Buffer.concat([i32(196608), cstr('user'), cstr('app'), cstr('database'), cstr('appdb'), Buffer.from([0])])
+  const body = Buffer.concat([
+    i32(196608),
+    cstr('user'),
+    cstr('app'),
+    cstr('database'),
+    cstr('appdb'),
+    Buffer.from([0]),
+  ])
   return Buffer.concat([i32(body.length + 4), body])
 }
 function mysqlPacket(seq: number, payload: Buffer): Buffer {
@@ -132,7 +142,8 @@ function tappedConnection(log: LabTapStatementLog, connectionId: string): (sql: 
   feed('server', mysqlPacket(0, Buffer.from([10, ...Buffer.from('8.0.46\0')])))
   feed('client', mysqlPacket(1, mysqlHandshakeResponse()))
   feed('server', mysqlPacket(2, Buffer.from([0, 0, 0, 2, 0, 0, 0])))
-  return sql => feed('client', mysqlPacket(0, Buffer.concat([Buffer.from([0x03]), Buffer.from(sql)])))
+  return sql =>
+    feed('client', mysqlPacket(0, Buffer.concat([Buffer.from([0x03]), Buffer.from(sql)])))
 }
 
 interface Lab {
@@ -145,7 +156,11 @@ interface Lab {
 /** Every proof round sent exactly the script's arms plus ONE statement probe: no six-arm window. */
 function assertOneRequestRounds(lab: Lab): void {
   assert.ok(lab.probes >= 1, 'the host sent a statement probe')
-  assert.equal(lab.hits(), lab.probes * (SCRIPT_REQUESTS + 1), 'no six-arm window: the script arms plus one probe')
+  assert.equal(
+    lab.hits(),
+    lab.probes * (SCRIPT_REQUESTS + 1),
+    'no six-arm window: the script arms plus one probe',
+  )
 }
 
 const servers: Server[] = []
@@ -158,7 +173,10 @@ after(async () => {
 })
 
 /** Serve `app` on loopback; `journals`: which statement journals the run attached (`csvlog` file and / or a tap). */
-async function prove(app: AppDb, attach: { readonly csvlog: boolean; readonly tap: 'postgres' | 'mysql' | null }) {
+async function prove(
+  app: AppDb,
+  attach: { readonly csvlog: boolean; readonly tap: 'postgres' | 'mysql' | null },
+) {
   let csv = ''
   let hits = 0
   const tapLog = attach.tap === null ? null : new LabTapStatementLog(attach.tap)
@@ -185,7 +203,13 @@ async function prove(app: AppDb, attach: { readonly csvlog: boolean; readonly ta
   }
   const journals: ProveStatementJournal[] = [
     ...(attach.csvlog
-      ? [{ kind: 'cloned_server', source, run: async (argv: string[]) => (execCalls.push(argv), csv) } as const]
+      ? [
+          {
+            kind: 'cloned_server',
+            source,
+            run: async (argv: string[]) => (execCalls.push(argv), csv),
+          } as const,
+        ]
       : []),
     ...(tapLog === null ? [] : [{ kind: 'wire_tap', log: tapLog } as const]),
   ]
@@ -209,7 +233,11 @@ async function prove(app: AppDb, attach: { readonly csvlog: boolean; readonly ta
       }
     },
   })
-  const out = await host.runProofScript({ oracle: 'query_differential', mode: 'sqli_boolean', script: SCRIPT })
+  const out = await host.runProofScript({
+    oracle: 'query_differential',
+    mode: 'sqli_boolean',
+    script: SCRIPT,
+  })
   const probes = counters.filter(c => c === 'coding_prove.query_diff.statement_probe_sent').length
   const lab: Lab = { journals, hits: () => hits, probes }
   return { out, lab, counters, execCalls }
@@ -221,7 +249,11 @@ describe('C2-W2A M2: 1-request SQL Token-Containment over cloned statement journ
     const b = mintBreakoutCanaryValue()
     assert.notEqual(a.value, b.value)
     assert.equal(a.value.charAt(a.quoteOffset), "'")
-    assert.equal(a.value.split("'").length - 1, 2, "one placed quote, reopened by the host's own joint")
+    assert.equal(
+      a.value.split("'").length - 1,
+      2,
+      "one placed quote, reopened by the host's own joint",
+    )
   })
 
   for (const [name, app] of [
@@ -233,8 +265,16 @@ describe('C2-W2A M2: 1-request SQL Token-Containment over cloned statement journ
       assert.equal(out.confirmed, true, JSON.stringify(out))
       assertOneRequestRounds(lab)
       assert.ok(counters.includes('coding_prove.query_diff.statement_probe_sent'))
-      assert.ok(counters.includes('coding_prove.query_diff.containment.confirmed'), counters.join(','))
-      assert.deepEqual(execCalls[0], ['exec', 'kovo-pgfork-app-a', 'cat', '/var/lib/postgresql/data/kovo-journal/kovo-statements.csv'])
+      assert.ok(
+        counters.includes('coding_prove.query_diff.containment.confirmed'),
+        counters.join(','),
+      )
+      assert.deepEqual(execCalls[0], [
+        'exec',
+        'kovo-pgfork-app-a',
+        'cat',
+        '/var/lib/postgresql/data/kovo-journal/kovo-statements.csv',
+      ])
     })
 
   for (const [name, app] of [
@@ -245,7 +285,10 @@ describe('C2-W2A M2: 1-request SQL Token-Containment over cloned statement journ
       const { out, lab, counters } = await prove(app, { csvlog: true, tap: null })
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.match(out.hint ?? '', /sql_containment -> baseline_is_bound_param/)
-      assert.ok(lab.hits() > lab.probes * (SCRIPT_REQUESTS + 1), 'the probe rejected, so the six-arm fallback ran')
+      assert.ok(
+        lab.hits() > lab.probes * (SCRIPT_REQUESTS + 1),
+        'the probe rejected, so the six-arm fallback ran',
+      )
       assert.ok(counters.includes('coding_prove.query_diff.containment.baseline_is_bound_param'))
     })
 
@@ -256,7 +299,10 @@ describe('C2-W2A M2: 1-request SQL Token-Containment over cloned statement journ
   })
 
   it('superuser Postgres: the same engine kovo-db-tap stands in for the unattested csvlog', async () => {
-    const { out, lab } = await prove(APPS.pg_superuser_interpolated, { csvlog: true, tap: 'postgres' })
+    const { out, lab } = await prove(APPS.pg_superuser_interpolated, {
+      csvlog: true,
+      tap: 'postgres',
+    })
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assertOneRequestRounds(lab)
   })
