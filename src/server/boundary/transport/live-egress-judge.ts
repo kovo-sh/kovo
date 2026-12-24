@@ -239,9 +239,9 @@ function mintJudge(
         ? 'the run this hop belongs to already ended.'
         : closed
           ? 'the round this hop belongs to already ended.'
-        : state.kind === 'unbound'
-          ? 'the live target of this run is not sealed yet, so nothing of the run may be sent.'
-          : null
+          : state.kind === 'unbound'
+            ? 'the live target of this run is not sealed yet, so nothing of the run may be sent.'
+            : null
     return problem === null
       ? null
       : refuse(hop, 'forkability_unsettled', problem, 'It was not sent.')

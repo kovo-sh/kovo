@@ -204,7 +204,10 @@ export interface PlaywrightFormContext {
   ): Promise<void>
   newPage(): Promise<PlaywrightFormPage>
   /** Playwright context events: the sign-in write guard drops the pass of a request that failed (`requestfailed`). */
-  on?(event: 'requestfailed', listener: (request: { url(): string; method?(): string }) => void): void
+  on?(
+    event: 'requestfailed',
+    listener: (request: { url(): string; method?(): string }) => void,
+  ): void
   cookies(urls?: string | string[]): Promise<PlaywrightFormCookie[]>
   close(): Promise<void>
 }

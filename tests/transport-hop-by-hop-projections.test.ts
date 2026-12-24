@@ -246,9 +246,7 @@ describe('WebSocket handshake keeps WS_HANDSHAKE_OWNED', () => {
         .digest('base64')
       const lines = ['Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`]
       socket.on('error', () => undefined)
-      socket.write(
-        ['HTTP/1.1 101 Switching Protocols', ...lines, ...answer, '\r\n'].join('\r\n'),
-      )
+      socket.write(['HTTP/1.1 101 Switching Protocols', ...lines, ...answer, '\r\n'].join('\r\n'))
     })
     const connect = async (...lines: string[]) => {
       answer = lines

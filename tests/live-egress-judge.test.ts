@@ -47,7 +47,10 @@ test('a loopback dial the seal does not name is judged; an unrelated public one 
   // The host's own cross-site page answers on loopback, on the target's port or any other: it is no target.
   for (const port of [3000, 4000])
     assert.equal(
-      await verdict('PATCH', pinned(`http://kovo-xs-0123456789abcdef.invalid:${port}`, '127.0.0.1')),
+      await verdict(
+        'PATCH',
+        pinned(`http://kovo-xs-0123456789abcdef.invalid:${port}`, '127.0.0.1'),
+      ),
       'admit',
     )
   assert.equal(await verdict('PATCH', { kind: 'fork', forkId: 'f1' }), 'admit')

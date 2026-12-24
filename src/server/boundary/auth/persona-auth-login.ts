@@ -181,7 +181,8 @@ export async function browserLoginStrategy(
     custodyManifest: undefined,
   })
   const writes = policy.signInWrites
-  if (writes === null) throw new Error('A form_login policy always guards the writes of its sign-in.')
+  if (writes === null)
+    throw new Error('A form_login policy always guards the writes of its sign-in.')
   const totpSeed = typeof ext.totpSeed === 'string' ? ext.totpSeed : ''
   if (totpSeed && !normalizeTotpSeed(totpSeed)) {
     throw new PersonaAuthError('AUTH_FAILED', 'Persona TOTP seed is not valid base32.')
