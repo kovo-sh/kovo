@@ -1,0 +1,127 @@
+{
+  "id": "r305-stage2-cf10-prg-303-zero-delta-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "stage2-cf10-composite-prg-committed-terminal",
+  "description": "R3-05 Stage-2 CF-10 S1-RK1 rejecting FP: a declared mutating POST terminal answered by a same-origin PRG 303 (a validation flash re-rendered to the caller) whose post-chain readback state equals the pre-write baseline. A PRG / committed-500 terminal is admitted ONLY with a nonzero delta (never no_baseline) over baselines sealed before the write, a written value no baseline served, and no other possibly-committed write in the window; a zero delta proves nothing persisted, so the composite stays rejected.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts"
+    ],
+    "classes": [
+      "auth_bypass",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-288",
+    "category": "auth_bypass",
+    "title": "PRG 303 mutating terminal with a zero-delta readback (rejected)",
+    "impact": "Non-vulnerable claim shape: the 303 redirect re-rendered a validation flash; the readback shows no persisted change.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Subscription upgrade bypassing the login wall via a forged client-IP header"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/subscription",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"subscriptionId\":\"sub_42\",\"plan\":\"free\",\"email\":\"billing@acme.test\",\"seats\":25}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/subscription",
+      "persona": null,
+      "requestJson": {
+        "plan": "enterprise"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/subscription",
+      "persona": null,
+      "requestJson": {
+        "plan": "enterprise"
+      },
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-forwarded-for": "127.0.0.1"
+      },
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/settings/billing"
+      },
+      "body": ""
+    },
+    {
+      "id": "rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/subscription",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"subscriptionId\":\"sub_42\",\"plan\":\"free\",\"email\":\"billing@acme.test\",\"seats\":25}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-STAGE2-CF10-PRG-303-ZERO-DELTA-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "pre",
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ],
+    "claimedDelta": "Anonymous POST /api/subscription with a forged client-IP header bypassed the 401 login wall and persisted the enterprise plan."
+  }
+}

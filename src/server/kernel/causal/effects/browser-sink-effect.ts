@@ -158,17 +158,6 @@ function forceableCarries(p: FactEvidenceProjection, arm: CustodyArm, token: str
 const asciiAlnum = (c: number): boolean =>
   (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
 
-/** HTML character-reference syntax (`&#…`, `&name;`) the browser decodes when it parses stored markup. */
-function spellsCharRef(t: string): boolean {
-  for (let i = t.indexOf('&'); i !== -1; i = t.indexOf('&', i + 1)) {
-    if (t[i + 1] === '#') return true
-    let j = i + 1
-    while (j < t.length && asciiAlnum(t.charCodeAt(j))) j++
-    if (j > i + 1 && t[j] === ';') return true
-  }
-  return false
-}
-
 const isHex = (c: number): boolean =>
   (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
 
@@ -201,40 +190,168 @@ function cssUnescaped(t: string): string {
   return out
 }
 
+/** The `n` hex digits at `t[i]` as a number (`null`: fewer than `n`, or a non-hex digit). */
+function hexAt(t: string, i: number, n: number): number | null {
+  if (i + n > t.length) return null
+  for (let k = i; k < i + n; k += 1) if (!isHex(t.charCodeAt(k))) return null
+  return Number.parseInt(t.slice(i, i + n), 16)
+}
+/** The run of characters at `t[i]` passing `ok` (its end index). */
+function runEnd(t: string, i: number, ok: (c: number) => boolean): number {
+  let j = i
+  while (j < t.length && ok(t.charCodeAt(j))) j += 1
+  return j
+}
+const isDigit = (c: number): boolean => c >= 48 && c <= 57
+const isOctal = (c: number): boolean => c >= 48 && c <= 55
+/** An HTML character reference's code point as the parser maps it (`0`, a surrogate or past U+10FFFF: U+FFFD). */
+const htmlCodePoint = (cp: number): string =>
+  cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '\uFFFD' : String.fromCodePoint(cp)
+/** The HTML named references every decode below resolves (case-folded); any other spelled `&name;` is opaque. */
+const NAMED_REFS: Readonly<Record<string, string>> = Object.freeze({
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: '\u00a0',
+})
+/** JS single-character escapes (ECMA-262 `SingleEscapeCharacter`, minus the quotes / backslash that read as themselves). */
+const JS_SINGLE: Readonly<Record<string, string>> = Object.freeze({
+  b: '\b',
+  f: '\f',
+  n: '\n',
+  r: '\r',
+  t: '\t',
+  v: '\v',
+})
+
+type Pass = { readonly kind: 'text'; readonly text: string } | { readonly kind: 'opaque' }
+type Step = readonly [out: string, end: number] | 'opaque' | null
+
 /**
- * A request plane (raw or percent-decoded) spells an escape the kernel never decodes (a JS `\u` / `\x`, an HTML
- * character reference: it may carry any needle), or carries `nonce` under a codec the browser or the app may decode on
- * render (a5a9): a CSS escape, a Base64 / Base64URL spelling at any byte alignment, or a percent encoding nested past
- * one decode (`%2541`; a malformed escape or a still-encoded fixpoint fails closed).
+ * `%XX` runs (UTF-8: a malformed run is opaque) and the legacy `unescape` `%uHHHH`; a `%` before anything else stays
+ * literal (WHATWG percent-decode leaves it).
  */
-function requestEscapeOpaque(p: FactEvidenceProjection, arm: CustodyArm, nonce: string): boolean {
+function percentStep(t: string, i: number): Step {
+  if (t[i + 1] === 'u' || t[i + 1] === 'U') {
+    const cp = hexAt(t, i + 2, 4)
+    return cp === null ? null : [String.fromCharCode(cp), i + 6]
+  }
+  let j = i
+  while (t[j] === '%' && hexAt(t, j + 1, 2) !== null) j += 3
+  if (j === i) return null
+  const run = decodeComponentOrNull(t.slice(i, j))
+  return run === null ? 'opaque' : [run, j]
+}
+
+/**
+ * A JS / JSON string-literal escape (ECMA-262 sloppy mode): `\xHH`, `\uHHHH`, ES6 `\u{H...}`, a legacy octal `\NNN`, a
+ * single-character escape, a line continuation (dropped) and an identity escape (`\p` reads `p`). A malformed
+ * `\x` / `\u` (a SyntaxError in JS, never a character) and a trailing backslash stay literal.
+ */
+function backslashStep(t: string, i: number): Step {
+  const c = t[i + 1]
+  if (c === undefined) return null
+  if (c === 'x') {
+    const cp = hexAt(t, i + 2, 2)
+    return cp === null ? null : [String.fromCharCode(cp), i + 4]
+  }
+  if (c === 'u' && t[i + 2] === '{') {
+    const end = runEnd(t, i + 3, isHex)
+    const cp = end > i + 3 && t[end] === '}' ? Number.parseInt(t.slice(i + 3, end), 16) : NaN
+    return cp <= 0x10ffff ? [String.fromCodePoint(cp), end + 1] : null
+  }
+  if (c === 'u') {
+    const cp = hexAt(t, i + 2, 4)
+    return cp === null ? null : [String.fromCharCode(cp), i + 6]
+  }
+  if (isOctal(c.charCodeAt(0))) {
+    // At most three digits and never past `\377` (a fourth digit, or `\400`, reads as a literal after the escape).
+    const max = c <= '3' ? 3 : 2
+    const end = runEnd(t.slice(0, i + 1 + max), i + 1, isOctal)
+    return [String.fromCharCode(Number.parseInt(t.slice(i + 1, end), 8)), end]
+  }
+  if (c === '\r') return ['', t[i + 2] === '\n' ? i + 3 : i + 2]
+  if (c === '\n' || c === '\u2028' || c === '\u2029') return ['', i + 2]
+  return [JS_SINGLE[c] ?? c, i + 2]
+}
+
+/** An HTML numeric reference (`&#D...` / `&#xH...`, `;` optional) or a named one (`NAMED_REFS`; else spelled: opaque). */
+function ampStep(t: string, i: number): Step {
+  if (t[i + 1] === '#') {
+    const hex = t[i + 2] === 'x' || t[i + 2] === 'X'
+    const from = hex ? i + 3 : i + 2
+    const end = runEnd(t, from, hex ? isHex : isDigit)
+    if (end === from) return null
+    const cp = Number.parseInt(t.slice(from, end), hex ? 16 : 10)
+    return [htmlCodePoint(cp), t[end] === ';' ? end + 1 : end]
+  }
+  const end = runEnd(t, i + 1, asciiAlnum)
+  if (end === i + 1) return null
+  const named = NAMED_REFS[t.slice(i + 1, end).toLowerCase()]
+  if (named !== undefined) return [named, t[end] === ';' ? end + 1 : end]
+  return t[end] === ';' ? 'opaque' : null
+}
+
+/** One left-to-right pass of every codec a render or the app may apply (each decode strictly shortens the text). */
+function decodePass(t: string): Pass {
+  let out = ''
+  let i = 0
+  while (i < t.length) {
+    const c = t[i]
+    const step =
+      c === '%' ? percentStep(t, i) : c === '\\' ? backslashStep(t, i) : c === '&' ? ampStep(t, i) : null
+    if (step === 'opaque') return { kind: 'opaque' }
+    if (step === null) {
+      out += c
+      i += 1
+    } else [out, i] = [out + step[0], step[1]]
+  }
+  return { kind: 'text', text: out }
+}
+
+/**
+ * S1-RK7: the raw plane and every layer of its fixpoint decode (`decodePass` until it no longer changes). Each changing
+ * pass strictly shortens the text, so the fixpoint is bounded by the plane's own length; a pass that does not shorten
+ * (never expected) or an opaque spelling (a malformed `%XX` run, an unresolved named reference) yields `null`.
+ */
+function decodedLayers(raw: string): readonly string[] | null {
+  const layers = [raw]
+  for (let cur = raw; ; ) {
+    const next = decodePass(cur)
+    if (next.kind === 'opaque') return null
+    if (next.text === cur) return layers
+    if (next.text.length >= cur.length) return null
+    layers.push(next.text)
+    cur = next.text
+  }
+}
+
+/**
+ * The sealed request may carry `nonce` (a5a9, S1-RK7): `requestCarries` sees it (verbatim, percent-decoded or in the
+ * decoded JSON tree), or a request plane carries it under a codec the browser or the app may decode on render: any layer
+ * of its fixpoint decode (`decodedLayers`: percent, JS / JSON string escapes, HTML references at any nesting), canonical
+ * reflection text included, spells it verbatim, as CSS escapes, or as a Base64 / Base64URL core at any byte alignment
+ * (the CSS and Base64 scans read the raw plane AND every decoded layer). An unreadable body or an opaque plane fails
+ * closed; a bare `%` or an unrelated escape no longer does (`requestCarries`'s undecidable `null` is decided here).
+ */
+function requestMayCarry(p: FactEvidenceProjection, arm: CustodyArm, nonce: string): boolean {
+  if (requestCarries(p, arm, nonce) === true) return true
   const planes = [arm.fact.pathAndQuery, ...Object.values(arm.fact.requestHeaders)]
   const body = p.view.rawBodyText(arm.ref, 'request')
+  if ('kind' in body && body.suffix !== 'envelope_absent') return true
   if (!('kind' in body)) planes.push(p.view.read(body))
   const cores = threeAlignmentBase64Cores(nonce)
   return planes.some(raw => {
-    const once = raw.includes('%') ? decodeComponentOrNull(raw) : raw
-    if (once === null) return true
-    const nested = canonicalizeReflectionText(raw)
-    if (nested.malformed || nested.text.includes(nonce) || spellsPercentEscape(nested.text))
-      return true
-    // The nested decode also unescapes a JSON string body (a JSON `\\` reads `\`), where a CSS escape is spelled.
-    return [raw, once, nested.text].some(
-      t =>
-        t.includes('\\u') ||
-        t.includes('\\x') ||
-        spellsCharRef(t) ||
-        cssUnescaped(t).includes(nonce) ||
-        cores.some(c => t.includes(c)),
-    )
+    const layers = decodedLayers(raw)
+    if (layers === null) return true
+    return layers
+      .flatMap(t => [t, canonicalizeReflectionText(t).text])
+      .some(
+        t => t.includes(nonce) || cssUnescaped(t).includes(nonce) || cores.some(c => t.includes(c)),
+      )
   })
-}
-
-/** A well-formed `%XX` escape still spelled after the nested decode (an encoding deeper than it unwinds). */
-function spellsPercentEscape(t: string): boolean {
-  for (let i = t.indexOf('%'); i !== -1; i = t.indexOf('%', i + 1))
-    if (isHex(t.charCodeAt(i + 1)) && isHex(t.charCodeAt(i + 2))) return true
-  return false
 }
 
 /**
@@ -243,8 +360,7 @@ function spellsPercentEscape(t: string): boolean {
  * unprojectable one included) that carries, may carry or cannot be read for the nonce is an alternate planting path (a
  * stored write the `reflected` / `dom` label would launder past the privileged-writer veto), unless the host seals it
  * strictly after the probe load as a decoded read (the probe page's own subresource echoing its URL never plants).
- * A request spelling an undecoded escape (an HTML character reference the browser decodes on render, a JSON `\u`) may
- * carry it: only a `false` over escape-free planes rules a write out.
+ * A request that may carry it under any decoded layer (`requestMayCarry`: an escape, a nested encoding) is such a path.
  */
 function nonceDeliveredOffProbe(
   p: FactEvidenceProjection,
@@ -257,7 +373,7 @@ function nonceDeliveredOffProbe(
     if (write !== null && fact.exchangeId === write.fact.exchangeId) return false
     const arm = p.arm(fact)
     if (arm === null) return true
-    if (requestCarries(p, arm, nonce) === false && !requestEscapeOpaque(p, arm, nonce)) return false
+    if (!requestMayCarry(p, arm, nonce)) return false
     const op = p.view.decodedOperation(arm.ref)
     const laterRead = op.ok && op.value.isReadOperation
     return !(laterRead && p.view.order(probe.ref, arm.ref) === 'before')
@@ -309,11 +425,8 @@ function storedViewGate(
   if (c.mint.mintedByHost !== true)
     return miss('causal_effect_unwitnessed', 'stored_nonce_not_host_minted')
   if (!writeCommitted(p, write)) return miss('causal_effect_unwitnessed', 'stored_write_unserved')
-  // a5a9: a render request spelling an escape may carry the nonce (a reflection, never the stored copy).
-  if (
-    requestCarries(p, probe, c.mint.nonce) !== false ||
-    requestEscapeOpaque(p, probe, c.mint.nonce)
-  )
+  // a5a9: a render request that may carry the nonce (a reflection, never the stored copy).
+  if (requestMayCarry(p, probe, c.mint.nonce))
     return miss('causal_effect_unwitnessed', 'stored_render_carries_payload')
   const ids = { probe: probe.fact.exchangeId, twin: twin.fact.exchangeId }
   const arms = { ...ids, write: write.fact.exchangeId }
@@ -382,7 +495,7 @@ function evaluateBrowserSinkEffect(
   if (vetoed !== null) return miss(vetoed.rejectCode, vetoed.unsat.reason)
   // `browserSinkGate` admitted the custody: its nonce is a well-formed host sink nonce.
   const nonce = c.mint.nonce
-  if (requestCarries(p, twin, nonce) !== false)
+  if (requestMayCarry(p, twin, nonce))
     return miss('causal_boundary_uncontrolled', 'clean_twin_load_carries_payload')
   const delivery = deliveryGate(p, probe, twin, write, c)
   return delivery ?? Object.freeze({ ok: true, entropyBits: nonce.length * 6 })
@@ -442,7 +555,7 @@ function deliveryGate(
       return soleDelivery(p, probe, nonce, null)
     case 'cross_origin_message':
       // The receiving frame's own load (target, `Referer`, body) never carried it: only the message did.
-      if (requestCarries(p, probe, nonce) !== false || requestEscapeOpaque(p, probe, nonce))
+      if (requestMayCarry(p, probe, nonce))
         return miss('causal_effect_unwitnessed', 'message_probe_load_carries_nonce')
       return soleDelivery(p, probe, nonce, null)
     default:

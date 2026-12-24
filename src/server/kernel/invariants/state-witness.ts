@@ -38,6 +38,7 @@ import {
 } from '../../v8-oracle-families.ts'
 import {
   hasBracketingBaselineDelta,
+  isCommittedNonSuccessShape,
   isReadbackBoundToTarget,
   isReadbackOfNewlyCreatedEntity,
   preProbeBaselineFingerprints,
@@ -1361,14 +1362,92 @@ function isReadbackBoundToTerminal(
 export function selectVerifiedPostMutationReadback<T extends HydratableEntry>(
   postChainIds: readonly string[],
   termEx: T | undefined,
+  ...rest: ReadbackSelectors<T>
+): { postMutRb: T | undefined; rejectedZeroDelta: boolean } {
+  const admission = termEx && succeeded(termEx) ? 'served_2xx' : 'refused'
+  return selectReadback(admission, postChainIds, termEx, ...rest)
+}
+/** `entriesById`, `isCrossTenantCls`, `isOwnTenantOnly`, `hasEntryBody`, `isStubEntry`. */
+type ReadbackSelectors<T extends HydratableEntry> = [
   entriesById: ReadonlyMap<string, T>,
   isCrossTenantCls: boolean,
   isOwnTenantOnly: (e: T) => boolean,
   hasEntryBody: (e: T) => boolean,
   isStubEntry: (e: T) => boolean,
+]
+/**
+ * S1-RK1: how the terminal anchors a readback. `served_2xx`: a whole 2xx; `committed_prg_or_500`: a mutating write
+ * answered by a PRG or a `500` (`isCommittedNonSuccessShape`), admitted ONLY through a `nonzero` delta (never
+ * `no_baseline`) against baselines every one of which completed before the write was sent (the pre-write state was
+ * observed absent the readback's), with no other possibly-committed write overlapping the baseline -> readback window.
+ */
+type TerminalAdmission = 'served_2xx' | 'committed_prg_or_500' | 'refused'
+const terminalAdmissionOf = (e: HydratableEntry): TerminalAdmission =>
+  succeeded(e) ? 'served_2xx' : isCommittedNonSuccessShape(e) ? 'committed_prg_or_500' : 'refused'
+/** A write refused on the wire (an integer `4xx`): it committed nothing. */
+const refusedWrite = (m: HydratableEntry): boolean =>
+  typeof m.step.status === 'number' && m.step.status >= 400 && m.step.status <= 499
+/**
+ * S1-RK1 write exclusivity: every other non-read exchange (any arm; a refused `4xx` aside) completed before every
+ * baseline was sent or was sent after the readback completed (an unordered one fails closed).
+ */
+const soleWriter = (
+  rb: HydratableEntry,
+  termEx: HydratableEntry,
+  baselines: readonly HydratableEntry[],
+  entriesById: ReadonlyMap<string, HydratableEntry>,
+  before: HostBefore,
+): boolean =>
+  [...entriesById.values()].every(
+    m =>
+      m.exchangeId === rb.exchangeId ||
+      m.exchangeId === termEx.exchangeId ||
+      (stepReadsState(m.step) && isReadMethod(m.step.method)) ||
+      refusedWrite(m) ||
+      before(rb, m) ||
+      baselines.every(b => before(m, b)),
+  )
+/** S1-RK1: the route delta over baselines each sealed before the write (any other baseline is `absent`: unproven). */
+function preWriteDelta(
+  rb: HydratableEntry,
+  termEx: HydratableEntry,
+  entriesById: ReadonlyMap<string, HydratableEntry>,
+  before: HostBefore,
+): { readonly delta: PersistedDelta; readonly baselines: readonly HydratableEntry[] } {
+  const baselines: HydratableEntry[] = []
+  const fp = (x: HydratableEntry): string | null => {
+    if (x.exchangeId === rb.exchangeId) return observedStateFp(x)
+    baselines.push(x)
+    return before(x, termEx) ? observedStateFp(x) : null
+  }
+  return { delta: routeBaselineDelta(rb, termEx, entriesById, fp), baselines }
+}
+/**
+ * S1-RK1 binding (pre-baseline absence): the readback serves a scalar pair the committed write's own request wrote and
+ * no pre-write baseline served (an unread request, readback or baseline binds nothing).
+ */
+function writtenFirstSeen(
+  rb: HydratableEntry,
+  termEx: HydratableEntry,
+  baselines: readonly HydratableEntry[],
+): boolean {
+  const body = wireRequest(termEx)
+  const read = responseRecords(rb, false, 1),
+    prior = baselines.map(b => responseRecords(b, false, 1))
+  if (body === UNREAD || read === null || prior.some(r => r === null)) return false
+  const written = new Set(scalarRecords(body.json, false, 1)?.flatMap(r => [...r]) ?? [])
+  const seen = new Set(prior.flatMap(r => r ?? []).flatMap(r => [...r]))
+  return read.some(r => [...r].some(kv => written.has(kv) && !seen.has(kv)))
+}
+function selectReadback<T extends HydratableEntry>(
+  admission: TerminalAdmission,
+  postChainIds: readonly string[],
+  termEx: T | undefined,
+  ...[entriesById, isCrossTenantCls, isOwnTenantOnly, hasEntryBody, isStubEntry]: ReadbackSelectors<T>
 ): { postMutRb: T | undefined; rejectedZeroDelta: boolean } {
-  if (!termEx || !succeeded(termEx) || !isFiniteTs(termEx.timestampMs))
+  if (!termEx || admission === 'refused' || !isFiniteTs(termEx.timestampMs))
     return { postMutRb: undefined, rejectedZeroDelta: false }
+  const strict = admission === 'committed_prg_or_500'
   const before = hostBeforeOf(entriesById.values())
   let sawZeroDelta = false
   for (const id of postChainIds) {
@@ -1386,20 +1465,29 @@ export function selectVerifiedPostMutationReadback<T extends HydratableEntry>(
       (isCrossTenantCls && isOwnTenantOnly(e))
     )
       continue
-    const delta = routeBaselineDelta(e, termEx, entriesById)
+    const pre = strict ? preWriteDelta(e, termEx, entriesById, before) : null
+    const delta = pre?.delta ?? routeBaselineDelta(e, termEx, entriesById)
     switch (delta.kind) {
       case 'zero':
         sawZeroDelta = true
         continue
       case 'unproven': // QA-03AAD72E4: an absent readback or baseline state is never a persisted delta.
         continue
+      case 'no_baseline': // S1-RK1: a committed non-success write never anchors a baseline-free readback.
+        if (strict) continue
+        break
       case 'nonzero':
-      case 'no_baseline':
         break
       default:
         return unreachableDelta(delta)
     }
-    if (!isReadbackBoundToTerminal(e, termEx, entriesById, isCrossTenantCls, before)) continue
+    if (pre !== null && !soleWriter(e, termEx, pre.baselines, entriesById, before)) continue
+    if (
+      pre !== null
+        ? !writtenFirstSeen(e, termEx, pre.baselines)
+        : !isReadbackBoundToTerminal(e, termEx, entriesById, isCrossTenantCls, before)
+    )
+      continue
     if (isRefusedMutationReadbackUnattributed(e, termEx, entriesById)) continue
     if (!isStubEntry(e)) return { postMutRb: e, rejectedZeroDelta: false }
   }
@@ -1542,7 +1630,8 @@ export function evaluateStateWitnessInvariant<T extends HydratableEntry>(
       postMutRb: undefined,
       rejectedZeroDelta: false,
     }
-  if (!input.termEx || !succeeded(input.termEx) || !isFiniteTs(input.termEx.timestampMs)) {
+  const admission = input.termEx ? terminalAdmissionOf(input.termEx) : 'refused'
+  if (!input.termEx || admission === 'refused' || !isFiniteTs(input.termEx.timestampMs)) {
     return {
       invariant: 'state_witness',
       holds: false,
@@ -1552,7 +1641,8 @@ export function evaluateStateWitnessInvariant<T extends HydratableEntry>(
       rejectedZeroDelta: false,
     }
   }
-  const { postMutRb, rejectedZeroDelta } = selectVerifiedPostMutationReadback(
+  const { postMutRb, rejectedZeroDelta } = selectReadback(
+    admission,
     input.postChainReadbackIds,
     input.termEx,
     input.entriesById,

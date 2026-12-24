@@ -7,7 +7,6 @@
 import { hasPublicAccessVeto, hasReflectionInRequest } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange, FactPredicateOutcome } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
-import type { EvidenceView } from '../evidence-view/types.ts'
 import { findInterveningMutationId } from '../support/rbac-probe-marker.ts'
 import { assessRowRemovalSlotDelta } from '../support/rbac-slot-delta.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
@@ -15,7 +14,10 @@ import {
   assessBoundDenialControl,
   foldSealedOutcome,
   foldStatus,
+  isBodyless204,
+  probeMediaType,
   projectFactEvidence,
+  responseMediaType,
   sealedPartialOkVeto,
 } from '../support/typed-outcome.ts'
 import {
@@ -88,21 +90,20 @@ function anonControlOnTarget(v: View, aFact: FactExchange, probeFact: FactExchan
   }
   return false
 }
-/** C84-W1 (E3): `[anon, probe]` sealed in one projection (`null`: the seal refused or did not admit an arm). */
-function sealedAnonPair(aFact: FactExchange, probeFact: FactExchange) {
-  const p = projectFactEvidence([aFact, probeFact], sealLiveEvidenceView)
+/**
+ * C84-W1 (E3): `[anon, probe]` sealed in one projection (`null`: the seal refused or did not admit an arm). S1-RK5: a
+ * `204` probe's same-operation `2xx` facts are sealed beside them as its media-type references (`probeMediaType`).
+ */
+function sealedAnonPair(
+  aFact: FactExchange,
+  probeFact: FactExchange,
+  refs: readonly FactExchange[] = [],
+) {
+  const p = projectFactEvidence([aFact, probeFact, ...refs], sealLiveEvidenceView)
   const [a, q] = [p?.arm(aFact) ?? null, p?.arm(probeFact) ?? null]
-  return p && a && q ? { p, a, q } : null
-}
-/** Lowercased response media type (parameters dropped); `null` when unobserved or repeated. */
-function sealedResponseMediaType(
-  view: EvidenceView,
-  ref: Parameters<EvidenceView['wireHeaders']>[0],
-): string | null {
-  const values = view.wireHeaders(ref, 'response', 'content-type')
-  if ('kind' in values || values.length > 1) return null
-  if (values.length === 0) return ''
-  return (view.read(values[0]!).split(';', 1)[0] ?? '').trim().toLowerCase()
+  const references = refs.flatMap(f => p?.arm(f) ?? [])
+  const acceptance = { kind: 'bodyless_204_reference', references } as const
+  return p && a && q ? { p, a, q, acceptance } : null
 }
 /**
  * C84-W1 (E3): the legacy denied-control reading of an anon arm, minus a denial that is `410` (`gone`) or an edge
@@ -118,12 +119,20 @@ function sealedAnonDenied(
 ): boolean {
   // c60-4dbb02aa5b: the canonical anon refusal (credential-free arm, no 2xx soft denial on a write).
   if (!isAnonReplayRefused(anonArmOf(anon, aFact, graph), DENIED_OR_NOT_FOUND, false)) return false
-  const s = sealedAnonPair(aFact, probeFact)
+  const refs = graph.exchanges.filter(
+    f =>
+      probeFact.status === 204 &&
+      f.exchangeId !== probeFact.exchangeId &&
+      f.exchangeId !== aFact.exchangeId &&
+      f.operationKey === probeFact.operationKey &&
+      isOk2xx(f),
+  )
+  const s = sealedAnonPair(aFact, probeFact, refs)
   if (!s) return false
   const ao = foldSealedOutcome(s.p.view, s.a.ref)
   if (ao.kind === 'unsealed') return false
   if (ao.kind === 'other' && ao.outcome.kind === 'not_found' && ao.outcome.gone) return false
-  const d = assessBoundDenialControl(s.p, s.a, s.q)
+  const d = assessBoundDenialControl(s.p, s.a, s.q, null, s.acceptance)
   if (d.kind === 'no_premise' && (d.gap === 'gone' || d.gap === 'edge_challenge_not_authz'))
     return false
   const wireForbiddenOrNotFound =
@@ -132,11 +141,13 @@ function sealedAnonDenied(
       ao.outcome.kind === 'not_found' &&
       !ao.outcome.gone &&
       ao.outcome.source === 'wire')
-  if (wireForbiddenOrNotFound) {
-    const am = sealedResponseMediaType(s.p.view, s.a.ref)
-    const pm = sealedResponseMediaType(s.p.view, s.q.ref)
-    if (am === null || pm === null || am !== pm) return false
-  }
+  const am = responseMediaType(s.p, s.a),
+    pm = probeMediaType(s.p, s.q, s.acceptance)
+  // S1-RK5: a bodyless `204` states no media type, so ANY typed anon denial (a `401` too) must match its sealed
+  // same-operation `2xx` reference's: an HTML edge challenge mismatches, and no reference fails closed.
+  const typed204 = isBodyless204(s.p, s.q) && am !== ''
+  if ((wireForbiddenOrNotFound || typed204) && (am === null || pm === null || am !== pm))
+    return false
   return true
 }
 /**
