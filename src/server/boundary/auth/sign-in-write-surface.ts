@@ -47,15 +47,15 @@ export interface DeclaredSignInHeaders {
   readonly lab: readonly LabPublicHeader[]
 }
 
-/** Whether a header line is one the lab's own public client sends to `origin`. */
+/** Whether a header line is one the lab's own public client sends to where `url` leads. */
 export const isLabPublicHeader = (
   lab: readonly LabPublicHeader[],
-  origin: string,
+  url: URL,
   [name, value]: readonly [string, string],
 ): boolean =>
   lab.some(
     line =>
-      line.origin === origin &&
+      line.origin === url.origin &&
       line.name.toLowerCase() === name.toLowerCase() &&
       line.value === value.trim(),
   )
@@ -102,7 +102,7 @@ export async function readSignInRequest(input: {
   const headers = all.filter(
     line =>
       !declared.some(d => d[0] === line[0] && d[1] === line[1]) &&
-      !isLabPublicHeader(lab, url.origin, line),
+      !isLabPublicHeader(lab, url, line),
   )
   const contentType = all.find(([name]) => name === 'content-type')?.[1] ?? ''
   const carried = new Set([...url.searchParams.values()])

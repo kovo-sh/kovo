@@ -503,7 +503,12 @@ test('a stack that does not start is explained by its first broken service', asy
     healthy('supabase-auth'),
     healthy('supabase-storage'),
   ]
-  const diagnose = (states, tail = []) => diagnoseSupabaseStart(states, async () => tail, () => [])
+  const diagnose = (states, tail = []) =>
+    diagnoseSupabaseStart(
+      states,
+      async () => tail,
+      () => [],
+    )
   const migration = await diagnose(
     [...begun, done('supabase-migrate', 1)],
     [

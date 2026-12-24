@@ -31,18 +31,15 @@ const { projectsRpc } = await import('../src/server/app/rpc/projects.ts')
 const { store } = await import('../src/server/store.ts')
 const { redact } = await import('../src/server/redact.ts')
 const { personaSignIn } = await import('../src/server/boundary/custody/lab-sign-in-providers.ts')
-const { createAuthWireObserver } =
-  await import('../src/server/boundary/auth/auth-wire-observer.ts')
+const { createAuthWireObserver } = await import('../src/server/boundary/auth/auth-wire-observer.ts')
 const { resolveAuthOriginPolicy } =
   await import('../src/server/boundary/auth/auth-origin-policy.ts')
 const { installFormLoginRouteGuard } =
   await import('../src/server/boundary/auth/persona-auth-browser.ts')
 const { blockedSignInReason, createSignInBlockRecorder } =
   await import('../src/server/boundary/auth/sign-in-blocked-requests.ts')
-const { SignInCustodyGate } =
-  await import('../src/server/boundary/auth/form-login-write-guard.ts')
-const { readSignInRequest } =
-  await import('../src/server/boundary/auth/sign-in-write-surface.ts')
+const { SignInCustodyGate } = await import('../src/server/boundary/auth/form-login-write-guard.ts')
+const { readSignInRequest } = await import('../src/server/boundary/auth/sign-in-write-surface.ts')
 const { LabVendorSession } = await import('../src/server/boundary/egress/lab-vendor-route.ts')
 const { asRawCallerHeaders } = await import('../src/server/core/http/header-planes.ts')
 type PlaywrightFormContext =
@@ -257,7 +254,10 @@ describe("a request the account's origins do not cover", () => {
     )
     const said = blockedSignInReason(blocked, []) ?? ''
     assert.ok(said.includes(`${GATEWAY}/auth/v1/token`), said)
-    assert.match(said, /did not let the sign-in page send the credentials .* The app never got them/)
+    assert.match(
+      said,
+      /did not let the sign-in page send the credentials .* The app never got them/,
+    )
     assert.doesNotMatch(said, /Kovo problem|rejected|CAPTCHA/)
     assert.equal(redact(said, []), said, 'its path is no secret')
   })
@@ -376,7 +376,10 @@ describe('an account of a lab with a gateway', () => {
     assert.equal(envelope.status, 'error', JSON.stringify(envelope))
     assert.deepEqual(envelope.data.check.signIn.blockedRequests, blocked)
     assert.doesNotMatch(JSON.stringify(envelope), /refused these credentials|CAPTCHA|kovo upgrade/)
-    assert.match(envelope.remediation[0].message, new RegExp(`The secret is not .*--origin ${GATEWAY}`))
+    assert.match(
+      envelope.remediation[0].message,
+      new RegExp(`The secret is not .*--origin ${GATEWAY}`),
+    )
     assert.match(envelope.remediation[0].command, /^kovo persona remove ada /)
   })
 })

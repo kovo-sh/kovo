@@ -25,7 +25,9 @@ export function registerLabGateway(
         .projectAssetOrigins(project.id)
         .some(asset => !asset.thirdParty && asset.origin === gateway.origin)
       if (!own)
-        throw new Error(`The lab gateway ${gateway.origin} is not one of the project's own origins.`)
+        throw new Error(
+          `The lab gateway ${gateway.origin} is not one of the project's own origins.`,
+        )
     }
     storage.boundaryRows.setProjectLabGateway(project.id, gateway)
     storage.event(null, 'project.lab_gateway_registered', 'Lab API gateway registered.', {

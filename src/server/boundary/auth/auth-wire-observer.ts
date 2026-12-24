@@ -107,12 +107,14 @@ export function createAuthWireObserver(p: {
 
   const observe = (req: AuthPwRequest): void => {
     const rawUrl = req.url()
-    const sentTo = URL.parse(rawUrl)?.origin ?? ''
+    const sentTo = URL.parse(rawUrl)
     const sent = sanitizeCaptureHeaders(
       typeof req.headers === 'function' ? req.headers() : undefined,
     )
     const headers = Object.fromEntries(
-      Object.entries(sent).filter(line => !isLabPublicHeader(p.publicHeaders, sentTo, line)),
+      Object.entries(sent).filter(
+        line => sentTo === null || !isLabPublicHeader(p.publicHeaders, sentTo, line),
+      ),
     )
     const bearer = observeWireBearer(wireBearers, rawUrl, headers, inCaptureScope)
     if (bearer) interceptedBearers.add(bearer)

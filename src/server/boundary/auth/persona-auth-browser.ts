@@ -219,9 +219,7 @@ export async function installFormLoginRouteGuard(
     ...{ writes, destinationOf, timeoutMs: deps.timeoutMs },
     // The lab vendor relay answers a vendor host's hops, not that host.
     refusesHop: async hop =>
-      isVendor(hop.url)
-        ? null
-        : ((await refusesHop({ ...hop, redirected: true }))?.reason ?? null),
+      isVendor(hop.url) ? null : ((await refusesHop({ ...hop, redirected: true }))?.reason ?? null),
     declaredHeaders: guard.declaredHeaders,
     observeRefusedWrite: guard.observer.observeRefusedWrite,
     onRefusedWrite: guard.onRefusedWrite,
