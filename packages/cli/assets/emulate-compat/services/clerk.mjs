@@ -22,6 +22,7 @@ export const vendor = {
   // API host names the app's SDK calls: with `use: 'fake'` the lab routes them to this fake over HTTPS (transparent
   // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
   hosts: ['api.clerk.com'],
+  seedHosts: () => [],
   // Hosts the app's sign-in widget loads scripts, styles and images from in test mode (the Frontend API itself is the
   // registered sign-in provider): Kovo's persona sign-in browser may load subresources from them, never navigate,
   // submit or keep a credential there.
@@ -30,6 +31,7 @@ export const vendor = {
   // `use: 'test'` needs no key: Kovo creates an accountless Clerk development app for the lab (`lab-clerk.mjs`).
   accountless: true,
   webhookSecret: null,
+  fakeKeys: [],
   features: [
     { id: 'users', fake: 'works' },
     { id: 'organizations', fake: 'works' },

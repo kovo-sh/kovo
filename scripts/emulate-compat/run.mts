@@ -43,6 +43,7 @@ import type { ProbeRun } from './table.mts'
 const HERE = import.meta.dirname
 const ROOT = resolve(HERE, '..', '..')
 const PROBE_DIR = join(HERE, 'probe')
+const PROBE_SEED = join(PROBE_DIR, 'seed.json')
 const RESULTS_JSON = join(HERE, 'results.json')
 const LAYER_JSON = join(HERE, 'results-layer.json')
 const LAYER_DIR = join(ROOT, 'packages', 'cli', 'assets', 'emulate-compat')
@@ -55,6 +56,14 @@ const TLS_MOUNT = '/opt/kovo-tls'
 /** The port the layer's HTTPS front listens on: the vendor hosts' own HTTPS port. */
 const FRONT_PORT = 443
 const IMAGE_REPO = 'kovo-emulate-compat'
+
+/** The layer's S3 access key in this run (made up), given to both containers as a lab gives it to the app and the fake. */
+const S3_KEY_ENV = [
+  '--env',
+  'KOVO_S3_ACCESS_KEY_ID=KOVOFAKEPROBE',
+  '--env',
+  'KOVO_S3_SECRET_ACCESS_KEY=kovofakeprobe',
+]
 
 /** Exit codes: 0 ok, 1 probe/run failure, 4 Docker missing, 8 usage. */
 const EXIT = { ok: 0, error: 1, envMissing: 4, usage: 8 } as const
@@ -161,7 +170,10 @@ type Front = { dir: string; hosts: string[] }
 async function prepareFront(services: string[]): Promise<Front> {
   const labCa = await import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', 'lab-ca.mjs')).href)
   const front = await import(pathToFileURL(join(LAYER_DIR, 'https-front.mjs')).href)
-  const owners: Map<string, string> = await front.serviceHosts(services)
+  const owners: Map<string, string> = await front.serviceHosts(
+    services,
+    JSON.parse(readFileSync(PROBE_SEED, 'utf8')),
+  )
   const hosts = [...owners.keys()].sort()
   const now = Date.now()
   const ca = labCa.createLabCa('emulate-compat', now)
@@ -197,6 +209,7 @@ function serverCommand(
           `${LAYER_DIR}:${LAYER_MOUNT}:ro`,
           '--env',
           `PATH=${LAYER_PATH}`,
+          ...S3_KEY_ENV,
           ...(front === null
             ? []
             : [
@@ -217,6 +230,7 @@ function serverCommand(
         probeEnv: [
           '--env',
           `PROBE_SERVICES=${services}`,
+          ...S3_KEY_ENV,
           ...(front === null
             ? []
             : [

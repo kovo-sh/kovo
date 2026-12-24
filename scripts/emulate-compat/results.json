@@ -16,6 +16,7 @@
     "@octokit/rest": "22.0.1",
     "@okta/okta-sdk-nodejs": "8.4.0",
     "@slack/web-api": "8.10.0",
+    "@smithy/signature-v4": "5.7.6",
     "@vercel/sdk": "1.28.79",
     "emulate": "0.15.0",
     "mongodb": "7.10.1",
@@ -91,6 +92,144 @@
     {
       "service": "apple",
       "call": "oidc code exchange with PKCE",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 HeadObject (length, type, metadata)",
+      "result": {
+        "kind": "differs",
+        "detail": "head=[4,\"text/plain\",null], not [4,\"text/plain\",\"alice\"]",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 streamed PutObject (aws-chunked body)",
+      "result": {
+        "kind": "differs",
+        "detail": "stored body=\"9\\r\\nstreamed \\r\\n4\\r\\nbody\\r\\n0\\r\\nx-amz-checksum-crc32:z7Y9bA==\\r\\n\\r\\n\", not \"streamed body\"",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 GetObject with Range",
+      "result": {
+        "kind": "differs",
+        "detail": "body=\"four\", not \"ou\"",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 CopyObject + DeleteObject + NoSuchKey",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 missing key answers NoSuchKey",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 DeleteObjects (batch)",
+      "result": {
+        "kind": "differs",
+        "detail": "POST /:bucket?delete: HTTP 400 InvalidArgument: Bucket POST must contain a field named 'key'.",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 ListObjectsV2 pages list every key (mixed case, delimiter)",
+      "result": {
+        "kind": "differs",
+        "detail": "listed=[\"l/a\",\"l/dir/\",\"l/z\",\"l/dir/\"], not [\"l/B\",\"l/a\",\"l/dir/\",\"l/z\"]",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 multipart upload (create, two parts, complete, abort)",
+      "result": {
+        "kind": "missing",
+        "route": "POST /:bucket/:key?uploads",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 presigned PUT and GET (content disposition override)",
+      "result": {
+        "kind": "differs",
+        "detail": "answers=[200,\"presigned\",null], not [200,\"presigned\",\"attachment; filename=\\\"a b.txt\\\"\"]",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 expired presigned URL refused",
+      "result": {
+        "kind": "unsafe",
+        "detail": "an expired presigned GET answered 200",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 presigned URL with a wrong secret refused",
+      "result": {
+        "kind": "unsafe",
+        "detail": "a presigned GET signed with a wrong secret answered 200",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 presigned GET reused for another object refused",
+      "result": {
+        "kind": "unsafe",
+        "detail": "a presigned GET moved to another key answered 200",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 unsigned GET of a private object refused",
+      "result": {
+        "kind": "unsafe",
+        "detail": "an unsigned GET answered 200",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 presigned POST (browser form) with a forged signature refused",
+      "result": {
+        "kind": "unsafe",
+        "detail": "a forged form upload answered 204",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 virtual-hosted-style addressing (<bucket>.<endpoint>)",
+      "result": {
+        "kind": "missing",
+        "route": "GET / (Host: <bucket>.<endpoint>)",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 CORS preflight for a browser upload",
       "result": {
         "kind": "works"
       }
@@ -970,7 +1109,7 @@
       "call": "expand[] on retrieve (prices.retrieve expand product)",
       "result": {
         "kind": "differs",
-        "detail": "expand: ['product'] ignored: product is \"prod_rinmMg-VQ7paDTEv\" (the SDK sends expand[0]=product)",
+        "detail": "expand: ['product'] ignored: product is \"prod_1ihcRNxQ0d1FuSyV\" (the SDK sends expand[0]=product)",
         "fixable": "yes"
       }
     },
@@ -979,7 +1118,7 @@
       "call": "expand[] on create (POST body expand)",
       "result": {
         "kind": "differs",
-        "detail": "expand in the POST body ignored: customer is \"cus_96ShTbS6lPWmB_j6\"",
+        "detail": "expand in the POST body ignored: customer is \"cus_XdM8JVd_LpyMIcXM\"",
         "fixable": "yes"
       }
     },
@@ -988,7 +1127,7 @@
       "call": "expand data.* on list",
       "result": {
         "kind": "differs",
-        "detail": "expand: ['data.product'] ignored on list: product is \"prod_rinmMg-VQ7paDTEv\"",
+        "detail": "expand: ['data.product'] ignored on list: product is \"prod_1ihcRNxQ0d1FuSyV\"",
         "fixable": "yes"
       }
     },
@@ -1405,7 +1544,7 @@
       "call": "ids: <prefix>_ + alphanumerics (customers, products, prices, checkout sessions)",
       "result": {
         "kind": "differs",
-        "detail": "7 of 12 ids are not <prefix>_ + alphanumerics: cus_odcD-1oXQMqGCb58",
+        "detail": "9 of 12 ids are not <prefix>_ + alphanumerics: cus_xrmWx_lEG8YNiKSx",
         "fixable": "yes"
       }
     },
