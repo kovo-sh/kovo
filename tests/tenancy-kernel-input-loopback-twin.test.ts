@@ -14,13 +14,22 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { TenancyCanaryInput, TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import type { HostTenancySettlementInput } from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import {
+  createCodingProveHost,
+  type CodingProveHostOptions,
+} from '../src/server/verify/coding-prove/prove-host.ts'
+import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { ProveKernelSnapshotPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  attestedPersonas,
+  bearerArmIdentityStamp,
+  proveHostTestPorts,
+} from './helpers/prove-host-test-ports.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -45,7 +54,7 @@ async function startNotesApp(t: T, twin: Twin): Promise<string> {
         res.writeHead(status, { 'content-type': 'application/json' })
         res.end(JSON.stringify(value))
       }
-      const user = HANDLES.find(h => PERSONAS[h].token === req.headers['x-session'])
+      const user = HANDLES.find(h => `Bearer ${PERSONAS[h].token}` === req.headers.authorization)
       if (!user) return send(401, { error: 'unauthorized' })
       const path = new URL(req.url ?? '/', 'http://loopback').pathname
       if (req.method === 'POST' && path === '/api/notes') {
@@ -91,25 +100,53 @@ async function proveRead(t: T, twin: Twin, reader: Handle) {
   const origin = await startNotesApp(t, twin)
   const tap = tenancyTap()
   const counters: string[] = []
+  // This transport dials the app itself, so it records each hop with the broker-sealed arm identity a live hop carries.
+  const factLog = new HostFactLog()
+  const armIdentityOf = bearerArmIdentityStamp()
+  let seq = 0
+  const send: CodingProveHostOptions['send'] = async (actor, req) => {
+    const persona = actor in PERSONAS ? PERSONAS[actor as Handle] : null
+    const requestHeaders: Record<string, string> = {
+      ...(req.headers ?? {}),
+      ...(persona ? { authorization: `Bearer ${persona.token}` } : {}),
+    }
+    const res = await fetch(req.url, {
+      method: req.method,
+      headers: requestHeaders,
+      ...(req.body !== undefined ? { body: req.body } : {}),
+    })
+    const headers = Object.fromEntries(res.headers)
+    const body = await res.text()
+    const url = new URL(req.url)
+    const exchangeId = `twin:x${++seq}`
+    factLog.recordExchange({
+      exchangeId,
+      method: req.method,
+      url: url.href,
+      origin: url.origin,
+      pathAndQuery: `${url.pathname}${url.search}`,
+      status: res.status,
+      requestHeaders,
+      rawRequestBody: req.body ?? null,
+      responseHeaders: headers,
+      rawResponseBody: body,
+      actor: persona ? actor : null,
+      actorTenant: persona?.tenant ?? null,
+      armIdentity: armIdentityOf({
+        persona: persona ? { id: actor, tenant: persona.tenant } : null,
+        authorization: requestHeaders.authorization,
+      }),
+    })
+    return { status: res.status, headers: { ...headers, 'x-kovo-exchange-id': exchangeId }, body }
+  }
+  const recording = bindRecordedEvidence(factLog, send)
   const host = createCodingProveHost({
-    ...proveHostTestPorts(),
+    ...proveHostTestPorts(recording.evidence),
     kernelSnapshots: tap.port,
     runId: 'run-tenancy-kernel-input-twin',
     targetOrigin: origin,
     onCounter: name => void counters.push(name),
-    send: async (actor, req) => {
-      const token = actor in PERSONAS ? PERSONAS[actor as Handle].token : null
-      const res = await fetch(req.url, {
-        method: req.method,
-        headers: { ...(req.headers ?? {}), ...(token ? { 'x-session': token } : {}) },
-        ...(req.body !== undefined ? { body: req.body } : {}),
-      })
-      return {
-        status: res.status,
-        headers: Object.fromEntries(res.headers),
-        body: await res.text(),
-      }
-    },
+    send: recording.send,
     personas: attestedPersonas(
       HANDLES.map(h => ({
         id: h,
