@@ -6,6 +6,7 @@
  * anonymous-actor classification is the `support/tenant-identity.ts` `isAnonExchange` reading (C108-W0: no legacy
  * oracle owns it), and header-key folding stays with the calling oracle.
  */
+import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { JarLineage, WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import { boundedCanonicalJson } from '../support/bounded-json-walk.ts'
 import type { TenantActor } from '../support/tenant-identity.ts'
@@ -41,6 +42,12 @@ export interface OracleExchangeLike {
    * `unprojected` seals unattested, so principal / persona axes fall back to the header plane and never mix with it).
    */
   readonly wireAuthCustody?: WireAuthCustodyPlane | null
+  /**
+   * pmr-567d6df9229f: the broker's sealed egress arm identity of this hop as the live view projected it (RBAC
+   * `toKernel`, tenancy `roundKernelView`), forwarded verbatim to the fact builder so the kernel's arm relations read
+   * the live arm as its replay does. Absent = an identity-less record format (`armIdentityOfRecord`'s pre-W1 record).
+   */
+  readonly armIdentity?: Readonly<HostArmIdentity> | null
   /**
    * DJ-RCP S1: the broker's session-jar lineage of this hop as recorded (sealed by `freezeJarLineage` where a k2 ledger
    * reads it); a repeat that disagrees on it is a conflicting repeat, never deduplicated.
@@ -186,6 +193,7 @@ export function buildOracleFactGraphWith(
       ex.credentialFingerprint ?? null,
       ex.attestedAuthHeaders ?? null,
       ex.wireAuthCustody ?? null,
+      optMark(ex.armIdentity),
       ex.jarLineage ?? null,
       ex.sentOrder ?? null,
       ex.doneOrder ?? null,
@@ -222,6 +230,8 @@ export function buildOracleFactGraphWith(
       requestHeaders: ex.requestHeaders ?? null,
       attestedAuthHeaders: carriedAttestedAuthHeaders(ex.attestedAuthHeaders, ex.requestHeaders),
       wireAuthCustody: ex.wireAuthCustody ?? null,
+      // An absent identity stays absent (the pre-W1 record reading); a recorded one, `null` included, passes verbatim.
+      ...(ex.armIdentity !== undefined ? { armIdentity: ex.armIdentity } : {}),
       requestBody: reqBodyStr,
       ...(reqIsObj ? { requestJson: ex.requestBody } : {}),
       responseHeaders: ex.responseHeaders ?? null,
