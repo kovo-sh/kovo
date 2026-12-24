@@ -628,14 +628,15 @@ function custodyRows(root: unknown, anchors: ReadonlySet<string>): CustodyRows |
  * the in-window authorization change (e.g. a group / ACL reference the actor holds), so every unswapped probe leaf must
  * name the probe's own target: a probe path segment, the page gate's `targetSubject`, or the collection gate's listed
  * pre-existing item. Query values and the codec `args` bind the same way; an undecoded raw body never swaps.
- * QA c60-7250d83ff8: the codec `args` stand in for the GraphQL document's inline literals (the body is not walked), so a
- * failed argument decode on either side (an unparsed document keeps only its `variables`) never swaps.
+ * QA c60-7250d83ff8: where the codec `args` stand in for the body (GraphQL inline literals, form / text fields: the body
+ * is not walked), a failed argument decode on either side (an unparsed document keeps only its `variables`) never swaps.
  */
 const swapOnly = (cf: FactExchange, ctx: Ctx, target: WindowTarget): boolean => {
-  if (!ctx.pf.decodeSucceeded || !cf.decodeSucceeded) return false
   const [pr, cr] = [ctx.v.requestPayload(ctx.pf), ctx.v.requestPayload(cf)]
   if (unreadable(pr) || unreadable(cr)) return false
   const [p, c] = [pr, cr].map(r => (r.kind === 'wire' ? (r.json ?? r.text) : null))
+  const argsCarryBody = ctx.pf.transport === 'graphql' || typeof p === 'string'
+  if (argsCarryBody && (!ctx.pf.decodeSucceeded || !cf.decodeSucceeded)) return false
   const mk = ctx.readbackMarker
   const swapped = mk ? markerSwapLeaves(p, c, mk, 0) : -1
   if (mk ? swapped < 0 : canonicalBodyText(p) !== canonicalBodyText(c)) return false
@@ -675,7 +676,7 @@ const swapOnly = (cf: FactExchange, ctx: Ctx, target: WindowTarget): boolean => 
   return (
     !(typeof p === 'string' && p.trim() && Object.keys(args).length === 0) &&
     recordBound(Object.entries(args), k => argKeySlot(k, transport)) &&
-    (transport === 'graphql' || typeof p === 'string' || bound(p, 0, true)) &&
+    (argsCarryBody || bound(p, 0, true)) &&
     recordBound(new URLSearchParams(q), k => ({ kind: 'keyed', key: k }))
   )
 }
