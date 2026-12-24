@@ -636,12 +636,7 @@ describe('DJ-WRM S2: command-style write (`POST /api/records/:id?command=approve
   })
 
   it('6e. vulnerable, four members: dave, who wrote nothing, sends the replay and it confirms', async t => {
-    const { r, row, replays, dump } = await viaMatrix(
-      t,
-      'vulnerable',
-      CLEAN_SEATS,
-      STATUS_AND_NOTE,
-    )
+    const { r, row, replays, dump } = await viaMatrix(t, 'vulnerable', CLEAN_SEATS, STATUS_AND_NOTE)
     assert.equal(row.verdict.kind, 'confirmed', dump)
     assert.ok(row.verdict.kind === 'confirmed' && row.verdict.receiptId.length > 0, dump)
     assert.ok(
@@ -674,13 +669,19 @@ describe('DJ-WRM S2: command-style write (`POST /api/records/:id?command=approve
 
   it('6g. vulnerable, four members: a write dave sent in an earlier round takes the seat away, the veto stands', async t => {
     const seats = { ids: IDS, prober: 'alice', controlPeer: null } as const
-    const { row, hint, dump } = await viaMatrix(t, 'vulnerable', seats, STATUS_AND_NOTE, async r => {
-      // A numeric-only body offers no canary slot, so this round lists no replay of its own.
-      const out = await r.explore(
-        `await kovo.http('dave', { method: 'PATCH', url: '/api/records/${ROWS.dave}', json: { amount: 7 } })`,
-      )
-      assert.equal(out.autoMatrix, undefined, JSON.stringify(out.autoMatrix))
-    })
+    const { row, hint, dump } = await viaMatrix(
+      t,
+      'vulnerable',
+      seats,
+      STATUS_AND_NOTE,
+      async r => {
+        // A numeric-only body offers no canary slot, so this round lists no replay of its own.
+        const out = await r.explore(
+          `await kovo.http('dave', { method: 'PATCH', url: '/api/records/${ROWS.dave}', json: { amount: 7 } })`,
+        )
+        assert.equal(out.autoMatrix, undefined, JSON.stringify(out.autoMatrix))
+      },
+    )
     assert.equal(row.verdict.kind, 'rejected', dump)
     assert.ok(hint.includes('primitive:db_row_diff_actor_prior_write'), dump)
   })
