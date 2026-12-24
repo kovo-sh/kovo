@@ -21,7 +21,8 @@
  * all-null `data`, an emptied canary list) states that same gone reading as a {@link LaterGonePolarity}, so a repeated
  * quiet `2xx` owner read still reading the object gone holds the delete too. Only a whole sealed `ok` (never a `207` /
  * `208`, a partial envelope, a cut or unread body, a denial) is handed to the caller's check; the row reappearing fails
- * it.
+ * it. `recall-de00face97`: only a target that is itself such a whole `2xx` read carries that polarity; a delete proven
+ * by a wire `404` / `410` stays `wire_not_found_only` (a later served `200` never reads it gone).
  */
 import type { EvidenceBindingDimension } from './evidence-binding-types.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
@@ -141,10 +142,19 @@ function goneOnWire(p: FactEvidenceProjection, arm: CustodyArm): boolean {
   })
 }
 
-/**
- * A whole, readable sealed `2xx` `ok` (never a `207` / `208` or a partial envelope; a complete body; each read header
- * observed once) whose fact `polarity` reads as still gone.
- */
+/** A whole, readable sealed `2xx` `ok` (never a `207` / `208` or a partial envelope; a complete body; each read header
+ * observed once). */
+function wholeOkRead(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const o = foldSealedOutcome(p.view, arm.ref)
+  if (o.kind !== 'ok' || o.payload === 'partial' || !outcomeIsWholeOk(o.outcome)) return false
+  if (p.view.envelope(arm.ref).kind !== 'complete') return false
+  return READ_HEADERS.every(name => {
+    const values = p.view.wireHeaders(arm.ref, 'response', name)
+    return !('kind' in values) && values.length <= 1
+  })
+}
+
+/** A {@link wholeOkRead} whose fact `polarity` reads as still gone. */
 function goneOnWholeOk(
   p: FactEvidenceProjection,
   arm: CustodyArm,
@@ -153,16 +163,8 @@ function goneOnWholeOk(
   switch (polarity.kind) {
     case 'wire_not_found_only':
       return false
-    case 'whole_ok_gone': {
-      const o = foldSealedOutcome(p.view, arm.ref)
-      if (o.kind !== 'ok' || o.payload === 'partial' || !outcomeIsWholeOk(o.outcome)) return false
-      if (p.view.envelope(arm.ref).kind !== 'complete') return false
-      const readable = READ_HEADERS.every(name => {
-        const values = p.view.wireHeaders(arm.ref, 'response', name)
-        return !('kind' in values) && values.length <= 1
-      })
-      return readable && polarity.stillGone(arm.fact)
-    }
+    case 'whole_ok_gone':
+      return wholeOkRead(p, arm) && polarity.stillGone(arm.fact)
     default:
       throw new TypeError(`unhandled gone polarity: ${String(polarity satisfies never)}`)
   }
@@ -182,6 +184,9 @@ export function deleteHeld(
   polarity: LaterGonePolarity = WIRE_NOT_FOUND_ONLY,
 ): boolean {
   if (!window.owns(target) || !window.owns(owner)) return false
+  // recall-de00face97: a later whole `2xx` holds only the credit's own gone reading. A target that is no whole `2xx`
+  // itself (a wire `404` / `410`, an envelope not-found) admits only a later wire `404` / `410`, whatever the caller.
+  const later = wholeOkRead(window, target) ? polarity : WIRE_NOT_FOUND_ONLY
   return window.facts.every(fact => {
     const arm = window.arm(fact)
     if (arm === null) return false
@@ -190,7 +195,7 @@ export function deleteHeld(
     if (!mayRelate(window, TARGET_AXIS, target, arm)) return true
     if (!mayRelate(window, OWNER_AXIS, owner, arm)) return true
     if (credentialFreeDenial(window, owner, arm)) return true
-    return goneOnWire(window, arm) || goneOnWholeOk(window, arm, polarity)
+    return goneOnWire(window, arm) || goneOnWholeOk(window, arm, later)
   })
 }
 
