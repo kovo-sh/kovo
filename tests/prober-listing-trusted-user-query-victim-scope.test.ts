@@ -58,7 +58,10 @@ function notesApp(twin: Twin, wire: string[]) {
 
 /** The peer is ALSO a member of org `oa`; `?org=` picks the active org among the caller's own, any other is a 403. */
 const multiOrgApp = (echoesOrg: boolean) => (_twin: Twin, wire: string[]) => {
-  const memberOf: Readonly<Record<string, readonly string[]>> = { owner: ['oa'], peer: ['ob', 'oa'] }
+  const memberOf: Readonly<Record<string, readonly string[]>> = {
+    owner: ['oa'],
+    peer: ['ob', 'oa'],
+  }
   const notes = new Map<string, { id: string; note: string; org: string }>()
   let nextId = 500
   return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
