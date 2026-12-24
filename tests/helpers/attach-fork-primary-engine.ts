@@ -114,6 +114,7 @@ export async function attachedStack(
   const universe = createLabUniversePort({ standby: 1 })
   t.after(() => universe.disposeAll())
   const router = new LabAttachForkRouter({
+    watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     exec: { run: (argv, signal) => docker([...argv], signal) },
     discover: async () => ({

@@ -273,7 +273,17 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
   }
   let discoveries = 0
   let clones = 0
+  /** Every fork app container the router joined to the run's sensors, and whether its release ran (`E5`). */
+  const watches: { container: string; reapedFirst: boolean | null }[] = []
   const router = new LabForkRouter({
+    watchForkSensors: async (runId, container) => {
+      assert.equal(runId, RUN)
+      const watch = { container, reapedFirst: null as boolean | null }
+      watches.push(watch)
+      return async () => {
+        watch.reapedFirst = reaped(container)
+      }
+    },
     s0: new S0Ledger(),
     docker,
     exec,
@@ -295,10 +305,12 @@ async function bootedHarness(t: TestContext, engineKind: Engine) {
   t.after(() => router.disposeAll())
   const launched = (): string[] =>
     calls.filter(a => a[0] === 'run' && a.includes('dev.kovo.role=fork')).map(nameOf)
-  const reaped = (name: string): boolean =>
-    calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(name))
+  function reaped(name: string): boolean {
+    return calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(name))
+  }
   return {
     router,
+    watches,
     port: router.portFor(RUN),
     calls,
     execCalls,
@@ -361,6 +373,23 @@ test('booted SQLite: prewarm and fork share one S_0; the warming standby is clai
     readdirSync(h.proxyDir).filter(f => f.startsWith('fork-')),
     [],
   )
+})
+
+test('booted SQLite: each fork joins the run sensors once ready and leaves them before its own teardown (E5)', async t => {
+  const h = await bootedHarness(t, 'sqlite')
+  const fork = forkedOf(await h.port.fork(SIGNAL()))
+  assert.deepEqual(
+    h.watches.map(w => w.container),
+    [fork.containerName],
+    'the handed-out fork app container is watched before the router returns it',
+  )
+  await fork.dispose()
+  assert.equal(
+    h.watches[0]?.reapedFirst,
+    false,
+    'watch_remove goes out before the container is removed',
+  )
+  assert.ok(h.reaped(fork.containerName))
 })
 
 test('booted SQLite: a caller abort hands a claimed launch back; a concurrent caller launches cold', async t => {
@@ -636,6 +665,7 @@ test('attach SQLite: prewarm + fork share one start; disposeRun mid standby laun
     ownerPid: process.pid,
   })
   const router = new LabAttachForkRouter({
+    watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     exec: engine.exec,
     discover: async () => ({ kind: 'discovered', conns: [live] }),

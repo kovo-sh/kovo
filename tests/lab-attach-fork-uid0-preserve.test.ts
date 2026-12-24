@@ -100,6 +100,7 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
   t.after(() => universe.disposeAll())
   // A named value, not an inline literal: `fsSentinelFor` (no armed FS sentinel) is a dep only once the router takes one.
   const deps = {
+    watchForkSensors: async () => async () => undefined,
     exec: { run: (argv: readonly string[], signal: AbortSignal) => docker([...argv], signal) },
     discover: async () => ({ kind: 'discovered' as const, conns: [live] }),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),

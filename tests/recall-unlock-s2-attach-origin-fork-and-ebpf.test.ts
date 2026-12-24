@@ -41,7 +41,7 @@ import {
   LabAttachForkRouter,
   labRunAttachScope,
 } from '../src/server/runtime/lab/lab-attach-fork.ts'
-import type { LabRunSensorContainers } from '../src/server/runtime/lab/lab-run-ext-services.ts'
+import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import {
   forkDbPairs,
   type LabForkLiveDbDiscovery,
@@ -197,6 +197,7 @@ function harness(
     ownerPid: process.pid,
   })
   const router = new LabAttachForkRouter({
+    watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     exec: { run: (argv, signal) => engine.docker([...argv], signal) },
     discover: async () =>
@@ -839,7 +840,6 @@ test('LabRunner: attach scope rides the attach fork router and binds eBPF sensor
   )
   await runner.disposeAttachForks('run-a')
 
-  let sensed: LabRunSensorContainers | undefined
   const endpoint = { socketPath: '/nonexistent.sock', loopback: null }
   await runner.bindExternalServices(
     'run-a',
@@ -847,15 +847,17 @@ test('LabRunner: attach scope rides the attach fork router and binds eBPF sensor
       endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
       canonical: [],
       planeCaptures: {} as never,
-      attachSensors: async targets => {
-        sensed = targets
-      },
+      sensorJournal: testRunSensorJournal(),
       close: async () => undefined,
     },
     labRunAttachScope(false, ORIGIN),
     new AbortController().signal,
   )
-  assert.deepEqual(sensed?.containers, [PRIMARY_ID])
+  // The run's sensors (`lab-runner-sensors.ts`) map exactly the attached origin's publishing container.
+  const pidReads = engine.calls.filter(a => a[0] === 'inspect' && a[4] === '{{.State.Pid}}')
+  if (process.platform === 'linux')
+    assert.deepEqual(pidReads.map(a => a[5]).slice(0, 1), [PRIMARY_ID])
+  await runner.releaseExternalServices('run-a')
 })
 
 const TMPFS_SQLITE: PrimaryShape = {

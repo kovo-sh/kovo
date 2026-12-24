@@ -6,17 +6,26 @@
  *   second binding for the same run, closes the handed-in host before rethrowing (fail closed, nothing left listening).
  * - `resolverFor` is the run's map, or the empty map when the run has no external services (never `undefined`).
  * - `planeCapturesFor` is the run's read-only SMTP / HTTP / physical-sensor / IdP-issuance capture planes, else `unbound`.
- * - `release` / `releaseAll` close every bound host exactly once and forget the run (LabRunner stop / stopAll).
+ * - The run's sensors (`lab-runner-sensors.ts`) attach to the bound host's journal right after the binding records;
+ *   `watchFork` joins a fork's app container to them (a run with nothing bound watches nothing).
+ * - `release` / `releaseAll` close every bound run's sensors, then its host, exactly once and forget the run
+ *   (LabRunner stop / stopAll); `release` returns the run's final sensor report (`null`: nothing was bound).
  */
 import { LabExtResolverMap } from './lab-ext-resolver.ts'
 import type { LabExtCanonicalOrigin } from './lab-ext-resolver.ts'
 import type { LabExternalEndpoints } from './lab-external-host.ts'
-import type { DockerRunner } from './lab-proxy-spec.ts'
 import type { MockHttpSink } from './ext-mock-http.ts'
 import type { MockSmtpInbox } from './ext-mock-smtp.ts'
 import type { IdpIssuanceLedgerPlane } from './ext-oidc-issuance-ledger.ts'
-import type { DbWireAstJournal } from './lab-db-wire-ast.ts'
 import type { LabPhysicalSensorJournal } from './physical-sensor-envelope.ts'
+import { openRunSensorJournal } from './lab-runner-sensors.ts'
+import type {
+  LabForkSensorRelease,
+  LabRunSensorContainers,
+  LabRunSensorJournalSource,
+  LabRunSensorReport,
+  LabRunSensors,
+} from './lab-runner-sensors.ts'
 
 /**
  * Views of the ext host's sealed capture planes: cross-plane bindings only read them; the one host-only write is
@@ -38,24 +47,14 @@ export type LabExtPlaneCaptures =
   | { readonly kind: 'bound'; readonly port: LabExtPlaneCapturePort }
   | { readonly kind: 'unbound'; readonly reason: 'no_ext_services_bound' }
 
-/** The run's live target containers (app + worker sidecars; never Kovo's proxy / runner / browser) and their engine. */
-export interface LabRunSensorContainers {
-  readonly containers: readonly string[]
-  readonly docker: DockerRunner
-  /** Host directories of the run's fs sentinels (kernel-inode file-open witnesses); empty when none is mounted. */
-  readonly fsSentinelRoots: readonly string[]
-  /** Record the SQL commands of the lab's DB taps on `journal` until the returned detach runs. */
-  readonly attachDbWireJournal: (journal: DbWireAstJournal) => () => void
-}
-
 /** A started ext host handed to the run: its bound endpoints, the canonical origins it advertises, its one teardown. */
 export interface LabRunExtServicesBinding {
   readonly endpoints: LabExternalEndpoints
   readonly canonical: readonly LabExtCanonicalOrigin[]
   /** The host's own SMTP inbox / HTTP sink / physical-sensor journal / IdP issuance ledger, read-only. */
   readonly planeCaptures: LabExtPlaneCapturePort
-  /** Attach the host's sensor journal to the lab's DB taps and eBPF collector; an unavailable sensor never throws. */
-  attachSensors(targets: LabRunSensorContainers): Promise<void>
+  /** The host's physical sensor journal: the run's DB taps and eBPF collector record into it (`lab-runner-sensors.ts`). */
+  readonly sensorJournal: LabRunSensorJournalSource
   close(): Promise<void>
 }
 
@@ -67,7 +66,8 @@ export class LabRunExtServices {
     {
       resolver: LabExtResolverMap
       planeCaptures: LabExtPlaneCapturePort
-      close: () => Promise<void>
+      sensors: Promise<LabRunSensors | null>
+      close: () => Promise<LabRunSensorReport | null>
     }
   >()
 
@@ -93,29 +93,38 @@ export class LabRunExtServices {
       }
       throw err
     }
-    const detachers: Array<() => void> = []
+    const sensors = openRunSensorJournal(binding.sensorJournal, targets)
+    const attached = sensors.then(
+      opened => opened,
+      () => null, // the attach failure itself is rethrown below, after the binding is released
+    )
     this.#runs.set(runId, {
       resolver,
       planeCaptures: binding.planeCaptures,
-      close: () => {
-        for (const detach of detachers) detach()
-        return binding.close()
+      sensors: attached,
+      close: async () => {
+        const report = await (await attached)?.close()
+        await binding.close()
+        return report ?? null
       },
     })
     try {
-      await binding.attachSensors({
-        ...targets,
-        attachDbWireJournal: journal => {
-          const detach = targets.attachDbWireJournal(journal)
-          detachers.push(detach)
-          return detach
-        },
-      })
+      await sensors
     } catch (err) {
       await this.release(runId)
       throw err
     }
     return resolver
+  }
+
+  /** Join a fork's app container to the run's sensors until the returned release runs (no-op: nothing bound). */
+  async watchFork(
+    runId: string,
+    container: string,
+    signal: AbortSignal,
+  ): Promise<LabForkSensorRelease> {
+    const sensors = await this.#runs.get(runId)?.sensors
+    return sensors ? sensors.watchFork(container, signal) : () => Promise.resolve()
   }
 
   resolverFor(runId: string): LabExtResolverMap {
@@ -129,11 +138,11 @@ export class LabRunExtServices {
       : { kind: 'bound', port: bound.planeCaptures }
   }
 
-  async release(runId: string): Promise<void> {
+  async release(runId: string): Promise<LabRunSensorReport | null> {
     const bound = this.#runs.get(runId)
-    if (bound === undefined) return
+    if (bound === undefined) return null
     this.#runs.delete(runId)
-    await bound.close()
+    return bound.close()
   }
 
   async releaseAll(): Promise<void> {
