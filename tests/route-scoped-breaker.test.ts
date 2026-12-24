@@ -53,6 +53,7 @@ function makeBroker(limited: Record<string, string | null>, threshold429 = 8) {
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: path,

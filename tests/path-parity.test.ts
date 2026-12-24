@@ -1603,6 +1603,7 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
       const res = await broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin, method: ex.method as HttpMethod, pathAndQuery: ex.pathAndQuery,
           headers: { ...(ex.requestHeaders ?? {}) },
           ...(usePersona && ex.persona ? { persona: ex.persona } : {}),

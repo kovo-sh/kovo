@@ -233,6 +233,7 @@ describe('admission, broker, and transport audit fixes', () => {
     try {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: APP_ORIGIN,
         method: 'GET',
         pathAndQuery: '/self-minted-control',
@@ -277,6 +278,7 @@ describe('admission, broker, and transport audit fixes', () => {
       })
       try {
         await assert.rejects(broker.probeWebsocket({
+          custody: { kind: 'grant' },
           origin: APP_ORIGIN, pathAndQuery: '/socket', subprotocols: [subprotocol],
         }, brokerGrant(), AbortSignal.timeout(2_000)), BrokerDenied)
         assert.equal(transportCalled, false)
@@ -316,7 +318,8 @@ describe('admission, broker, and transport audit fixes', () => {
         },
       ]
       for (const req of requests) {
-        await assert.rejects(broker.probeWebsocket(req, brokerGrant(), AbortSignal.timeout(2_000)), BrokerDenied)
+        await assert.rejects(broker.probeWebsocket({ ...req, custody: { kind: 'grant' } },
+          brokerGrant(), AbortSignal.timeout(2_000)), BrokerDenied)
       }
       assert.equal(transportCalled, false)
     } finally {
@@ -410,6 +413,7 @@ describe('admission, broker, and transport audit fixes', () => {
       }
       const result = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: grant.scopePolicy!.targetOrigins[0]!,
         method: 'GET',
         pathAndQuery: '/cross',
@@ -437,6 +441,7 @@ describe('admission, broker, and transport audit fixes', () => {
       seen.length = 0
       const rewritten = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: grant.scopePolicy!.targetOrigins[0]!,
         method: 'POST',
         pathAndQuery: '/rewrite',
@@ -477,6 +482,7 @@ describe('admission, broker, and transport audit fixes', () => {
       }
       await assert.rejects(broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/redirect', followRedirects: true,
       }, grant, AbortSignal.timeout(5_000)), BrokerDenied)
       assert.deepEqual(calls, [`${APP_ORIGIN}/redirect`])
@@ -499,6 +505,7 @@ describe('admission, broker, and transport audit fixes', () => {
       const grant = brokerGrant({ scopePolicy: scopePolicy() })
       await assert.rejects(outside.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/redirect', followRedirects: true,
       }, grant, AbortSignal.timeout(5_000)), BrokerDenied)
       assert.deepEqual(calls, [`${APP_ORIGIN}/redirect`])
@@ -529,6 +536,7 @@ describe('admission, broker, and transport audit fixes', () => {
       })
       await assert.rejects(broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/start', body: '{}',
         headers: { 'Content-Type': 'application/json' },
       }, { ...grant, isStateChangeApproved: tier3ApprovalRequired }, AbortSignal.timeout(5_000)), BrokerApprovalRequired)
@@ -536,6 +544,7 @@ describe('admission, broker, and transport audit fixes', () => {
 
       const result = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/start', body: '{}',
         headers: { 'Content-Type': 'application/json' },
       }, grant, AbortSignal.timeout(5_000))

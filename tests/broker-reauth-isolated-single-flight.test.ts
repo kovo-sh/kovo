@@ -124,11 +124,13 @@ test(
     } as const
     const sharedReq: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       ...base,
       pathAndQuery: '/api/arm/shared',
     }
     const controlReq: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       ...base,
       pathAndQuery: '/api/arm/control',
       sessionGroupRole: 'control',

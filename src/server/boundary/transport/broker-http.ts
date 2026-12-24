@@ -66,6 +66,8 @@ export type BrokerLocalDenialCode =
   | 'auth_mutation_refused'
   | 'persona_custody_shield'
   | 'exchange_hop_refused'
+  | 'fork_scope_unsupported'
+  | 'fork_unavailable'
 
 const defaultRequestTimeoutMs = 30_000
 
@@ -681,6 +683,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
           headers: { accept: 'application/json' },
           followRedirects: false,
           hopCustody: req.hopCustody,
+          egress: { plane: 'auth_handshake', roundId: req.egress.roundId },
           ...(req.runId !== undefined ? { runId: req.runId } : {}),
           ...(req.assignmentId !== undefined ? { assignmentId: req.assignmentId } : {}),
           ...(req.traceId !== undefined ? { traceId: req.traceId } : {}),

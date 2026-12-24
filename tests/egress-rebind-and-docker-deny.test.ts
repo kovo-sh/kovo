@@ -240,6 +240,7 @@ test('P2-3 broker: validation uses the real scheme + port, so Docker control end
         broker.executeHttp(
           {
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin,
             method: 'GET',
             pathAndQuery: '/containers/json',

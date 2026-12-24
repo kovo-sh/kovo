@@ -417,16 +417,21 @@ export class PersonaSelfPrincipalLedger {
   }
 
   /**
-   * Whether `pathname` names ANY shared persona's attested own principal id of run `runKey` in a collection its record
-   * may live in (the admin-lane isolation veto, `persona-round-lease.ts`): a hop reaches that persona's account
-   * whatever credential it carries.
+   * The first persona of `among` whose attested own principal id of run `runKey` `pathname` names in a collection its
+   * record may live in: a hop reaches that persona's account whatever credential it carries. A path may name several
+   * personas, so a caller protecting some of them passes them here and never filters the answer.
    */
-  sharedPrincipalAddressedBy(runKey: string, pathname: string): SharedPrincipalAddress {
+  sharedPrincipalAddressedBy(
+    runKey: string,
+    pathname: string,
+    among: ReadonlySet<string> | 'any_persona',
+  ): SharedPrincipalAddress {
     const prefix = `${runKey}\0`
     for (const selfKey of this.selfIds.keys()) {
       if (!selfKey.startsWith(prefix)) continue
-      if (this.ownPrincipalNamedBy(selfKey, pathname) !== null)
-        return { kind: 'addressed', handle: selfKey.slice(prefix.length) }
+      const handle = selfKey.slice(prefix.length)
+      if (among !== 'any_persona' && !among.has(handle)) continue
+      if (this.ownPrincipalNamedBy(selfKey, pathname) !== null) return { kind: 'addressed', handle }
     }
     return UNADDRESSED_SHARED_PRINCIPAL
   }

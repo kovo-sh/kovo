@@ -185,6 +185,7 @@ async function proveRound(
     const url = new URL(req.url, origin)
     const sent: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin,
       method: req.method.toUpperCase() as BrokerHttpRequest['method'],
       pathAndQuery: `${url.pathname}${url.search}`,

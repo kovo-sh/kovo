@@ -12,6 +12,8 @@ import {
 import { type NamedSecret, redact } from '../../redact.ts'
 import { type TargetClass } from '../../target-load-policy.ts'
 import type { BrokerLocalDenialCode } from './broker-http.ts'
+import type { EgressForwardJudge, EgressPlane } from '../../core/ports/egress-judge.ts'
+import { brokerDialOf, egressRefusalReasonCode, type RunEgressSeal } from './live-egress-judge.ts'
 import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { DERIVED_JWT_HANDLE_ADMITTED_EVENT } from './wire-auth-atoms.ts'
 import { observed } from './broker-helpers.ts'
@@ -28,6 +30,7 @@ import {
   BrokerDenied,
   type BrokerHttpRequest,
   type HostCookieSlotSwap,
+  normalizeRunKey,
   type OriginQuiesceStamp,
   type PublicAddress,
   type PublicObservation,
@@ -240,6 +243,44 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       req.secrets,
     )
     throw new BrokerDenied(message, reasonCode)
+  }
+
+  /**
+   * Seal run `runId`'s live target: from here on every HTTP and WebSocket hop of the run is judged before the wire
+   * (`live-egress-judge.ts`). A run nobody sealed keeps its scope admission alone.
+   */
+  bindRunEgressSeal(runId: string, seal: RunEgressSeal): void {
+    this.authCustody.liveEgress.bindRun(normalizeRunKey(runId), seal)
+  }
+
+  /** The judge of round `roundId` (a request's `egress.roundId`): its latched refusal outlives the round's release. */
+  openRoundEgressJudge(runId: string, roundId: string): EgressForwardJudge {
+    return this.authCustody.liveEgress.judgeOf(normalizeRunKey(runId), roundId)
+  }
+
+  /** Denies the hop, with nothing sent, when the run's live egress judge refuses it. */
+  protected async judgeExchangeHop(
+    s: ExchangeHopState,
+    req: BrokerHttpRequest,
+    grant: Grant,
+    hop: {
+      readonly runKey: string
+      readonly plane: EgressPlane
+      readonly method: BrokerHttpRequest['method']
+      readonly address: PublicAddress
+      readonly signal: AbortSignal
+    },
+  ): Promise<void> {
+    const { plane, method, address } = hop
+    const { url } = s
+    const forkDial = req.forkDial ?? null
+    const originRemap = grant.originRemap ?? null
+    const dial = brokerDialOf({ url, address, forkDial, originRemap })
+    const verdict = await this.authCustody.liveEgress
+      .judgeOf(hop.runKey, req.egress.roundId)
+      .judge({ kind: 'http_request', plane, method, url, dial }, hop.signal)
+    if (verdict.kind === 'refuse')
+      this.denyExchangeHop(s, req, grant, method, verdict.message, egressRefusalReasonCode(verdict))
   }
 
   /**

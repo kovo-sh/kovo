@@ -81,6 +81,7 @@ function harness() {
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null } as const,
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/api/me',

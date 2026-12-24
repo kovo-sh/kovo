@@ -62,6 +62,7 @@ test('default RPS and external concurrency constants are raised safely while kee
     Array.from({ length: 8 }, (_, i) =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin, method: 'GET', pathAndQuery: `/slot/${i}` }, grant, AbortSignal.timeout(5_000)),
     ),
   )
@@ -82,14 +83,17 @@ test('default RPS and external concurrency constants are raised safely while kee
   const rlGrant = makeExternalGrant([rlOrigin])
   await rlBroker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin: rlOrigin, method: 'GET', pathAndQuery: '/a' }, rlGrant, AbortSignal.timeout(5_000))
   assert.equal(rlBroker.getCircuitState(rlOrigin).adaptiveRps, null, 'a single throttled route never halves origin RPS')
   await rlBroker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin: rlOrigin, method: 'GET', pathAndQuery: '/b' }, rlGrant, AbortSignal.timeout(5_000))
   assert.equal(rlBroker.getCircuitState(rlOrigin).adaptiveRps, 5)
   await rlBroker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin: rlOrigin, method: 'GET', pathAndQuery: '/c' }, rlGrant, AbortSignal.timeout(5_000))
   assert.equal(rlBroker.getCircuitState(rlOrigin).adaptiveRps, 2)
   assert.equal(rateLimitedCalls, 3)
@@ -123,7 +127,8 @@ test('per-request AbortSignal.timeout trips origin circuit when run signal is ac
   const runAbort = new AbortController()
   const abortedPromises = Array.from({ length: 3 }, (_, i) =>
     broker.executeHttp(
-      { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: `/cancel/${i}`, timeoutMs: 10_000 },
+      { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+        origin, method: 'GET', pathAndQuery: `/cancel/${i}`, timeoutMs: 10_000 },
       grant,
       runAbort.signal,
     ),
@@ -140,7 +145,8 @@ test('per-request AbortSignal.timeout trips origin circuit when run signal is ac
   const callsBeforeTimeouts = transportCalls
   const timeoutPromises = Array.from({ length: 3 }, (_, i) =>
     broker.executeHttp(
-      { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: `/hang/${i}`, timeoutMs: 1_000 },
+      { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+        origin, method: 'GET', pathAndQuery: `/hang/${i}`, timeoutMs: 1_000 },
       grant,
       runActive.signal,
     ),
@@ -162,6 +168,7 @@ test('per-request AbortSignal.timeout trips origin circuit when run signal is ac
   await assert.rejects(
     broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin, method: 'GET', pathAndQuery: '/after-open', timeoutMs: 1_000 }, grant, runActive.signal),
     err => err instanceof BrokerCircuitOpen,
   )
@@ -185,7 +192,8 @@ test('Cloudflare/origin-down 520-526 responses across distinct path templates op
   const distinctPaths = ['/', '/robots.txt', '/sitemap.xml', '/api/status', '/login']
   for (let i = 0; i < 4; i += 1) {
     const res = await broker525.executeHttp(
-      { hopCustody: 'host_choreography', origin: origin525, method: 'GET', pathAndQuery: distinctPaths[i] },
+      { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+        origin: origin525, method: 'GET', pathAndQuery: distinctPaths[i] },
       grant525,
       AbortSignal.timeout(5_000),
     )
@@ -194,7 +202,8 @@ test('Cloudflare/origin-down 520-526 responses across distinct path templates op
   }
   await assert.rejects(
     broker525.executeHttp(
-      { hopCustody: 'host_choreography', origin: origin525, method: 'GET', pathAndQuery: distinctPaths[4] },
+      { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+        origin: origin525, method: 'GET', pathAndQuery: distinctPaths[4] },
       grant525,
       AbortSignal.timeout(5_000),
     ),
@@ -205,7 +214,8 @@ test('Cloudflare/origin-down 520-526 responses across distinct path templates op
   // Yet another distinct path fails fast without touching transport.
   await assert.rejects(
     broker525.executeHttp(
-      { hopCustody: 'host_choreography', origin: origin525, method: 'GET', pathAndQuery: '/pricing' },
+      { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+        origin: origin525, method: 'GET', pathAndQuery: '/pricing' },
       grant525,
       AbortSignal.timeout(5_000),
     ),
@@ -231,14 +241,16 @@ test('Cloudflare/origin-down 520-526 responses across distinct path templates op
   const grantMixed = makeExternalGrant([originMixed], { maxRpsPerOrigin: 20 })
   for (let i = 0; i < 3; i += 1) {
     await brokerMixed.executeHttp(
-      { hopCustody: 'host_choreography', origin: originMixed, method: 'GET', pathAndQuery: `/distinct-${i}` },
+      { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+        origin: originMixed, method: 'GET', pathAndQuery: `/distinct-${i}` },
       grantMixed,
       AbortSignal.timeout(5_000),
     )
   }
   await assert.rejects(
     brokerMixed.executeHttp(
-      { hopCustody: 'host_choreography', origin: originMixed, method: 'GET', pathAndQuery: '/distinct-3' },
+      { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+        origin: originMixed, method: 'GET', pathAndQuery: '/distinct-3' },
       grantMixed,
       AbortSignal.timeout(5_000),
     ),
@@ -255,7 +267,8 @@ test('Cloudflare/origin-down 520-526 responses across distinct path templates op
   const grant500 = makeExternalGrant([origin500], { maxRpsPerOrigin: 20 })
   for (let i = 0; i < 4; i += 1) {
     const res = await broker500.executeHttp(
-      { hopCustody: 'host_choreography', origin: origin500, method: 'GET', pathAndQuery: `/route-${i}` },
+      { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+        origin: origin500, method: 'GET', pathAndQuery: `/route-${i}` },
       grant500,
       AbortSignal.timeout(5_000),
     )
@@ -300,6 +313,7 @@ test('shared-apex rate limiter caps aggregate RPS across subdomains, bypasses lo
       Array.from({ length: 7 }, (_, i) =>
         broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: originA, method: 'GET', pathAndQuery: `/a/${i}` }, grant, AbortSignal.timeout(8_000)),
       ),
     )
@@ -308,6 +322,7 @@ test('shared-apex rate limiter caps aggregate RPS across subdomains, bypasses lo
       Array.from({ length: 3 }, (_, i) =>
         broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: originB, method: 'GET', pathAndQuery: `/b/${i}` }, grant, AbortSignal.timeout(5_000)),
       ),
     )
@@ -342,6 +357,7 @@ test('shared-apex rate limiter caps aggregate RPS across subdomains, bypasses lo
           broker.executeHttp(
             {
               hopCustody: 'host_choreography',
+              egress: { plane: 'script_http', roundId: null },
               origin: origins[i % origins.length], method: 'GET', pathAndQuery: `/apex/${i}`, runId: 'run-alpha' },
             grant,
             AbortSignal.timeout(10_000),
@@ -357,7 +373,8 @@ test('shared-apex rate limiter caps aggregate RPS across subdomains, bypasses lo
 
       // 2. Concurrent run reference counting + clean disposal via disposeRun().
       await broker.executeHttp(
-        { hopCustody: 'host_choreography', origin: origins[0], method: 'GET', pathAndQuery: '/run-beta', runId: 'run-beta' },
+        { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+          origin: origins[0], method: 'GET', pathAndQuery: '/run-beta', runId: 'run-beta' },
         grant,
         AbortSignal.timeout(5_000),
       )
@@ -388,6 +405,7 @@ test('shared-apex rate limiter caps aggregate RPS across subdomains, bypasses lo
           broker.executeHttp(
             {
               hopCustody: 'host_choreography',
+              egress: { plane: 'script_http', roundId: null },
               origin: loopbackOrigins[i % loopbackOrigins.length], method: 'GET', pathAndQuery: `/local/${i}` },
             grant,
             AbortSignal.timeout(5_000),

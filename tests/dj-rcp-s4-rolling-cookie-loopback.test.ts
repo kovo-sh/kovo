@@ -310,6 +310,7 @@ async function drive(twin: Twin, steps: readonly Step[]): Promise<Hop[]> {
       const res = await broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin,
           method: step.method,
           pathAndQuery: step.path,

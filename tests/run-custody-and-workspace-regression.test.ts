@@ -339,6 +339,7 @@ describe('run-id vault threading and batched flush', () => {
     const [resA, resB] = await Promise.all([
       execution.broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method: 'GET',
         pathAndQuery: '/runA',
@@ -348,6 +349,7 @@ describe('run-id vault threading and batched flush', () => {
       }, workerA.grant, AbortSignal.timeout(5_000)),
       execution.broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method: 'GET',
         pathAndQuery: '/runB',
@@ -370,6 +372,7 @@ describe('run-id vault threading and batched flush', () => {
     expireRunB = true
     const resB2 = await execution.broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin,
       method: 'GET',
       pathAndQuery: '/runB',
@@ -384,6 +387,7 @@ describe('run-id vault threading and batched flush', () => {
     // Run C getting a 401 must NOT trigger runA or runB's refresh handler!
     const resC = await execution.broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin,
       method: 'GET',
       pathAndQuery: '/runC',

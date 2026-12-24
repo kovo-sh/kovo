@@ -223,6 +223,7 @@ describe('local-lab shared explore/recon hops never destroy seeded world state',
         headers: body !== undefined ? { 'content-type': 'application/json' } : {},
         ...(body !== undefined ? { body } : {}),
         hopCustody,
+        egress: { plane: 'script_http', roundId: null },
       }
       return broker.executeHttp(req, grant, AbortSignal.timeout(4_000))
     }

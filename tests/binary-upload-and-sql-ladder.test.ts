@@ -102,6 +102,7 @@ describe('binary multipart transport', () => {
     const result = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method: 'POST',
         pathAndQuery: '/api/uploads',

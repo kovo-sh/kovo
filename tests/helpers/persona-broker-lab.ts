@@ -139,7 +139,11 @@ export function personaBrokerLab(
     broker.executeHttp(
       {
         ...{ origin: LAB_ORIGIN, persona, runId, assignmentId: 'a1', method, pathAndQuery },
-        ...{ hopCustody: 'host_choreography' as const, ...extras },
+        ...{
+          hopCustody: 'host_choreography' as const,
+          egress: { plane: 'script_http', roundId: null } as const,
+          ...extras,
+        },
       },
       grant,
       AbortSignal.timeout(5_000),

@@ -55,6 +55,7 @@ describe('broker breaker: HTTP 500/501 are captured evidence, never a circuit tr
       const res = await broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin,
           method: 'GET',
           pathAndQuery: `/items/${i}?s=${s}`,
@@ -69,7 +70,13 @@ describe('broker breaker: HTTP 500/501 are captured evidence, never a circuit tr
         `500/501 #${i + 1} must be captured, never replaced by BROKER_CIRCUIT_OPEN`,
       )
       const control = await broker.executeHttp(
-        { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: `/control/${i}` },
+        {
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
+          origin,
+          method: 'GET',
+          pathAndQuery: `/control/${i}`,
+        },
         grant,
         signal,
       )
@@ -84,7 +91,13 @@ describe('broker breaker: HTTP 500/501 are captured evidence, never a circuit tr
     // Genuine availability failures still trip origin protection (default threshold 5 within the window).
     for (let i = 0; i < 4; i += 1) {
       const res = await broker.executeHttp(
-        { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/gateway' },
+        {
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
+          origin,
+          method: 'GET',
+          pathAndQuery: '/gateway',
+        },
         grant,
         signal,
       )
@@ -92,7 +105,13 @@ describe('broker breaker: HTTP 500/501 are captured evidence, never a circuit tr
     }
     await assert.rejects(
       broker.executeHttp(
-        { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/gateway' },
+        {
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
+          origin,
+          method: 'GET',
+          pathAndQuery: '/gateway',
+        },
         grant,
         signal,
       ),

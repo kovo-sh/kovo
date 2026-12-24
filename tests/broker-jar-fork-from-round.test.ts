@@ -67,6 +67,7 @@ function harness() {
     const { runId, assignmentId, session, sessionGroupRole, forkFromRound } = scope
     const req: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: ORIGIN,
       method: 'GET',
       pathAndQuery: path,

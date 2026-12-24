@@ -661,6 +661,7 @@ function startBreakerRequest(w: BreakerWorld, fate: BreakerRequest['fate']): Bre
     w.broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: LAB_ORIGIN,
         method: 'POST',
         pathAndQuery: `/w/${req.id}`,

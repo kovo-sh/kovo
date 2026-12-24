@@ -578,6 +578,7 @@ function bearerHostFor(app: BearerApp, counters: string[]) {
       const callerHeaders = { ...(req.headers ?? {}) }
       const brokerReq: BrokerHttpRequest = {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: url.origin,
         method: req.method as BrokerHttpRequest['method'],
         pathAndQuery: `${url.pathname}${url.search}`,

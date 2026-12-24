@@ -388,7 +388,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         // a single byte is sent there; fail closed with the target in BrokerApprovalRequired.
         this.authorizeH1RedirectTarget(s, req, grant, options, s.url, s.hopBody ?? s.activeBody)
         try {
-          await req.admitRepeatedWrite?.({ method: s.activeMethod, url: s.url.href })
+          if (req.egress.plane === 'page_http')
+            await req.egress.admitRepeatedWrite({ method: s.activeMethod, url: s.url.href })
         } catch (err) {
           const reason = err instanceof Error ? err.message : String(err)
           return this.denyH1Hop(s, req, grant, `The redirected write was refused: ${reason}`)
@@ -416,6 +417,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           body: s.activeBody,
           signal: s.signal,
           slot: options,
+          plane: s.redirect === 0 ? req.egress.plane : 'broker_redirect',
           injectedCsrfHeaderName: s.injectedCsrfHeaderName,
         })
         const hopRawPath = s.redirect === 0 ? s.prepared.rawPath : undefined

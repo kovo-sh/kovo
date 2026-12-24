@@ -236,6 +236,7 @@ describe('RequestBroker isolated control sessions', () => {
     const mutateRes = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: targetOrigin, method: 'POST', pathAndQuery: '/api/export/elevate', persona: 'member_b', runId, assignmentId: 'assign-1' },
       grant,
       AbortSignal.timeout(5_000),
@@ -247,6 +248,7 @@ describe('RequestBroker isolated control sessions', () => {
     const sharedProbe = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: targetOrigin, method: 'GET', pathAndQuery: '/api/export/download', persona: 'member_b', sessionGroupRole: 'probe', runId,
           assignmentId: 'assign-1' },
       grant,
@@ -260,6 +262,7 @@ describe('RequestBroker isolated control sessions', () => {
     const control1 = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: targetOrigin,
         method: 'GET',
         pathAndQuery: '/api/export/download',
@@ -288,6 +291,7 @@ describe('RequestBroker isolated control sessions', () => {
     const control1Repeat = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: targetOrigin,
         method: 'GET',
         pathAndQuery: '/api/export/download',
@@ -308,6 +312,7 @@ describe('RequestBroker isolated control sessions', () => {
     const control2 = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: targetOrigin,
         method: 'GET',
         pathAndQuery: '/api/export/download',
@@ -329,6 +334,7 @@ describe('RequestBroker isolated control sessions', () => {
     const sharedAfter = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: targetOrigin, method: 'GET', pathAndQuery: '/api/export/download', persona: 'member_b', runId, assignmentId: 'assign-1' },
       grant,
       AbortSignal.timeout(5_000),
@@ -340,6 +346,7 @@ describe('RequestBroker isolated control sessions', () => {
     const staticCtrl = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: targetOrigin,
         method: 'GET',
         pathAndQuery: '/api/export/download',
@@ -397,10 +404,12 @@ describe('RequestBroker isolated control sessions', () => {
     const [r1, r2] = await Promise.all([
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: targetOrigin, method: 'GET', pathAndQuery: '/api/me', persona: 'viewer_a', session: 'clean-check', runId }, grant,
           AbortSignal.timeout(5_000)),
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: targetOrigin, method: 'GET', pathAndQuery: '/api/me', persona: 'viewer_a', session: 'clean-check', runId }, grant,
           AbortSignal.timeout(5_000)),
     ])
@@ -414,6 +423,7 @@ describe('RequestBroker isolated control sessions', () => {
     const cookieRes = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: targetOrigin, method: 'GET', pathAndQuery: '/api/me', persona: 'viewer_a', sessionGroupRole: 'control',
           session: 'cookie-iso', runId },
       grant,
@@ -429,6 +439,7 @@ describe('RequestBroker isolated control sessions', () => {
     broker.disposeRun(runId)
     await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: targetOrigin, method: 'GET', pathAndQuery: '/api/me', persona: 'viewer_a', session: 'clean-check', runId }, grant,
         AbortSignal.timeout(5_000))
     assert.equal(mintCalls, 3)
@@ -478,6 +489,7 @@ describe('RequestBroker isolated control sessions', () => {
     const res = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: targetOrigin, method: 'GET', pathAndQuery: '/api/me', persona: 'member_b', sessionGroupRole: 'control',
           session: 'ctrl-expiry', runId },
       grant,

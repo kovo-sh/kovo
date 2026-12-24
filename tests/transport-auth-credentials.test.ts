@@ -174,6 +174,7 @@ test('broker: a `Token ghp_...` vault credential echoed bare is refused; a clean
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery,

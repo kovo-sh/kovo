@@ -164,6 +164,7 @@ const request = (
   extra: Partial<BrokerHttpRequest> = {},
 ): BrokerHttpRequest => ({
   hopCustody: 'host_choreography',
+  egress: { plane: 'script_http', roundId: null } as const,
   origin: APP,
   method: 'GET',
   pathAndQuery,

@@ -756,6 +756,7 @@ describe('RequestBroker & VerifyRpcServer: migrated to EgressGateway', () => {
 
     const ex = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: `http://broker-pin.local:${srv.port}`,
       method: 'GET',
       pathAndQuery: '/check?via=egress',
@@ -768,6 +769,7 @@ describe('RequestBroker & VerifyRpcServer: migrated to EgressGateway', () => {
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: 'http://meta.local:80',
         method: 'GET',
         pathAndQuery: '/latest/meta-data/',

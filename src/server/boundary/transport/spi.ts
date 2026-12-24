@@ -31,7 +31,7 @@ import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type {
   BrokerExchangeResult,
   BrokerHttpRequest,
-  BrokerWebsocketRequest,
+  BrokerWebsocketSend,
   BrokerWebsocketResult,
   Grant,
   PublicAddress,
@@ -73,7 +73,7 @@ export type ExchangeRequest =
   }
   | {
     readonly protocol: 'ws'
-    readonly websocket: BrokerWebsocketRequest
+    readonly websocket: BrokerWebsocketSend
     readonly grant: Grant
     readonly signal: AbortSignal
   }
@@ -250,7 +250,7 @@ export type TransportRegistry = ReadonlyMap<Protocol, Transport>
 /** Narrow port over the broker capabilities consumers rely on (`RequestBroker implements BrokerPort`). */
 export interface BrokerPort {
   executeHttp(req: BrokerHttpRequest, grant: Grant, signal: AbortSignal): Promise<BrokerExchangeResult>
-  probeWebsocket(req: BrokerWebsocketRequest, grant: Grant, signal: AbortSignal): Promise<BrokerWebsocketResult>
+  probeWebsocket(req: BrokerWebsocketSend, grant: Grant, signal: AbortSignal): Promise<BrokerWebsocketResult>
   disposeRun(runId: string): void
 }
 

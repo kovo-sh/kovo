@@ -114,6 +114,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     const ok1 = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/', session: 'a' }, grant, AbortSignal.timeout(5000)),
     )
     assert.equal(ok1.status, 200)
@@ -121,6 +122,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     const ok32 = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/', session: 'jar_0123456789abcdef0123456789ab' }, grant,
           AbortSignal.timeout(5000)),
     )
@@ -131,6 +133,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
         () => withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
           broker.executeHttp({
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin: fx.origin, method: 'GET', pathAndQuery: '/', session: bad }, grant, AbortSignal.timeout(5000)),
         ),
         BrokerDenied,
@@ -153,10 +156,12 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/bake-many', session: 'cap-jar', assignmentId: 'a1' }, grant,
           AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/echo', session: 'cap-jar', assignmentId: 'a1' }, grant, AbortSignal.timeout(5000))
       const sentCookie = String(fx.requests.at(-1)?.headers.cookie ?? '')
       const count = sentCookie.split(';').filter(s => s.trim().length > 0).length
@@ -178,13 +183,16 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/api/login', session: 'path-jar' }, grant, AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', session: 'path-jar' }, grant, AbortSignal.timeout(5000))
       assert.match(String(fx.requests.at(-1)?.headers.cookie ?? ''), /api_sid=/)
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/public', session: 'path-jar' }, grant, AbortSignal.timeout(5000))
       assert.equal(fx.requests.at(-1)?.headers.cookie ?? undefined, undefined)
     })
@@ -209,10 +217,12 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'prec-jar', persona: 'vault_user' }, grant,
           AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'prec-jar', persona: 'vault_user' }, grant,
           AbortSignal.timeout(5000))
       const last = fx.requests.at(-1)!
@@ -234,11 +244,13 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'rev-jar' }, grant, AbortSignal.timeout(5000))
       allow = false
       await assert.rejects(
         () => broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'rev-jar' }, grant, AbortSignal.timeout(5000)),
         /denied|revoked|scope/i,
       )
@@ -246,6 +258,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       allow = true
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'rev-jar' }, grant, AbortSignal.timeout(5000))
       assert.equal(fx.requests.at(-1)?.headers.cookie ?? undefined, undefined, 'Revoked origin cookie was not purged')
     })
@@ -268,9 +281,11 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/form', session: 'csrf-a' }, grant, AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/submit', session: 'csrf-a', csrfBind: true,
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q: 'hello' }),
       }, grant, AbortSignal.timeout(5000))
@@ -294,9 +309,11 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/page', session: 'csrf-b' }, grant, AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/api/action', session: 'csrf-b', csrfBind: true,
         headers: { 'Content-Type': 'application/json' }, body: '{}',
       }, grant, AbortSignal.timeout(5000))
@@ -320,9 +337,11 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'csrf-c' }, grant, AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/login', session: 'csrf-c', csrfBind: true,
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'user=alice',
       }, grant, AbortSignal.timeout(5000))
@@ -346,9 +365,11 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/init', session: 'csrf-d' }, grant, AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/save', session: 'csrf-d',
         csrfBind: { headerName: 'X-Custom-Csrf', cookieName: 'MY_ANTI_CSRF', fieldName: 'custom_csrf' },
         headers: { 'Content-Type': 'application/json' }, body: '{}',
@@ -364,6 +385,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/ping', session: 'csrf-e', csrfBind: true,
         headers: { 'Content-Type': 'application/json' }, body: '{"ping":1}',
       }, grant, AbortSignal.timeout(5000)),
@@ -440,6 +462,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       () => withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
         broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'GET', pathAndQuery: '/api/me',
           authMutation: { kind: 'alg_none' },
         }, makeLabGrant(fx.origin), AbortSignal.timeout(5000)),
@@ -459,6 +482,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await assert.rejects(
       () => broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: pubOrigin, method: 'GET', pathAndQuery: '/api/admin', persona: 'u1',
         authMutation: { kind: 'claim_swap', claims: { role: 'admin' } },
       }, makePublicGrant(pubOrigin, { tier: 2, personas }), AbortSignal.timeout(5000)),
@@ -479,6 +503,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       () => withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
         broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'u1',
           authMutation: { kind: 'kid_inject', value: '; rm -rf /' },
         }, makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(5000)),
@@ -500,6 +525,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'u1',
         authMutation: { kind: 'expired_replay', skewSeconds: 7200 },
       }, makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(5000)),
@@ -528,6 +554,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     const grant = makePublicGrant(origin, { tier: 2, sandboxWriteAllowlist: allowlist })
     const okRes = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin, method: 'POST', pathAndQuery: '/api/v1/search',
       headers: { 'Content-Type': 'application/json' }, body: '{"q":"test"}',
     }, grant, AbortSignal.timeout(5000))
@@ -536,6 +563,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await assert.rejects(
       () => broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin, method: 'POST', pathAndQuery: '/api/admin/nuke',
         headers: { 'Content-Type': 'application/json' }, body: '{}',
       }, grant, AbortSignal.timeout(5000)),
@@ -555,6 +583,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       await assert.rejects(
         () => broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin, method, pathAndQuery: '/api/items/1' }, grant, AbortSignal.timeout(5000)),
         BrokerDenied,
       )
@@ -569,6 +598,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await assert.rejects(
       () => broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin, method: 'POST', pathAndQuery: '/api/upload',
         multipartParts: [{ name: 'file', filename: 'a.txt', contentType: 'text/plain', content: 'hi' }],
       }, grant, AbortSignal.timeout(5000)),
@@ -584,6 +614,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await assert.rejects(
       () => broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin, method: 'POST', pathAndQuery: '/api/search',
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q: '1; DROP TABLE users;--' }),
       }, grant, AbortSignal.timeout(5000)),
@@ -844,7 +875,8 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     const broker = new RequestBroker({ rejectUnauthorized: false }) as unknown as V4BrokerContract
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp(
-        { hopCustody: 'host_choreography', origin: fx.origin, method: 'GET', pathAndQuery: '/traced', traceId: 'trace-abc-123' },
+        { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+          origin: fx.origin, method: 'GET', pathAndQuery: '/traced', traceId: 'trace-abc-123' },
         makeLabGrant(fx.origin),
         AbortSignal.timeout(5000),
       )
@@ -858,6 +890,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await pubBroker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: 'https://pub.example.invalid', method: 'GET', pathAndQuery: '/', traceId: 'trace-should-not-send' },
       makePublicGrant('https://pub.example.invalid'),
       AbortSignal.timeout(5000),
@@ -1209,11 +1242,13 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/search', persona: 'user_a', runId, assignmentId: aid }, grant,
           AbortSignal.timeout(5000))
       assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 0, 'Same-endpoint + same-persona reflection must not mark surfaced')
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/admin/users', persona: 'admin', runId, assignmentId: aid }, grant,
           AbortSignal.timeout(5000))
       assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 1)
@@ -1238,6 +1273,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       () => broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: 'https://unapproved.invalid', method: 'GET', pathAndQuery: '/leak', runId, assignmentId: aid },
         makeLabGrant(inScope.origin),
         AbortSignal.timeout(5000),
@@ -1961,10 +1997,12 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       const ex1 = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'jar-main', runId, assignmentId: aid }, grant,
           AbortSignal.timeout(5000))
       const ex2 = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'jar-main', runId, assignmentId: aid }, grant,
           AbortSignal.timeout(5000))
       assert.equal(JSON.parse(ex2.body).authed, true)
@@ -2024,9 +2062,11 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: originA.origin, method: 'GET', pathAndQuery: '/login', session: 'redir-jar' }, grant, AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: originA.origin, method: 'GET', pathAndQuery: '/redir', session: 'redir-jar', followRedirects: true }, grant,
           AbortSignal.timeout(5000))
       assert.equal(originB.requests.at(-1)?.headers.cookie ?? undefined, undefined)
@@ -2048,6 +2088,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       const ex = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/1', session: 'scrub-jar' }, makeLabGrant(fx.origin), AbortSignal.timeout(5000))
       storage.recordExchange({
         runId,
@@ -2110,9 +2151,11 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/form', session: 'f-csrf' }, grant, AbortSignal.timeout(5000))
       const post = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/submit', session: 'f-csrf', csrfBind: true,
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'item=1',
       }, grant, AbortSignal.timeout(5000))
@@ -2136,9 +2179,11 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/', session: 'j-csrf' }, grant, AbortSignal.timeout(5000))
       const post = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/api/save', session: 'j-csrf', csrfBind: true,
         headers: { 'Content-Type': 'application/json' }, body: '{"ok":true}',
       }, grant, AbortSignal.timeout(5000))
@@ -2164,9 +2209,11 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/init', session: 'ds-jar' }, grant, AbortSignal.timeout(5000))
       const post = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/act', session: 'ds-jar', csrfBind: true,
         headers: { 'Content-Type': 'application/json' }, body: '{}',
       }, grant, AbortSignal.timeout(5000))
@@ -2228,12 +2275,15 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/t1', session: 'rot-jar' }, grant, AbortSignal.timeout(5000))
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/t2', session: 'rot-jar' }, grant, AbortSignal.timeout(5000))
       const post = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/act', session: 'rot-jar', csrfBind: true,
         headers: { 'Content-Type': 'application/json' }, body: '{}',
       }, grant, AbortSignal.timeout(5000))
@@ -2256,6 +2306,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/1', persona: 'jwt_u', authMutation: { kind: 'alg_none' } }, grant,
           AbortSignal.timeout(5000))
       const tok1 = String(fx.requests[0].headers.authorization).slice(7)
@@ -2264,6 +2315,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
 
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/2', persona: 'jwt_u', authMutation: { kind: 'strip_signature' } }, grant,
           AbortSignal.timeout(5000))
       const tok2 = String(fx.requests[1].headers.authorization).slice(7)
@@ -2293,6 +2345,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'rs_u',
         authMutation: { kind: 'rs256_to_hs256_jwks', jwksUrl: `${fx.origin}/.well-known/jwks.json` },
       }, makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(5000)),
@@ -2325,6 +2378,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'jku_u',
         authMutation: { kind: 'jku_x5u_canary', header: 'jku', value: minted.httpUrl },
       }, makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(5000)),
@@ -2348,6 +2402,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     const ex = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/echo', persona: 'sec_u',
         authMutation: { kind: 'alg_none' },
       }, makeLabGrant(fx.origin, { personas: personaMap, secrets: [{ placeholder: '[redacted]', value: origJwt }] }), AbortSignal.timeout(5000)),
@@ -2424,6 +2479,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     for (const p of payloads) {
       const res = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin, method: 'POST', pathAndQuery: p.path, headers: p.headers, body: p.body }, grant, AbortSignal.timeout(5000))
       assert.equal(res.status, 200)
     }
@@ -2437,6 +2493,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       () => broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin, method: 'POST', pathAndQuery: '/api/billing/charge', headers: { 'Content-Type': 'application/json' }, body: '{}' },
         makePublicGrant(origin, { tier: 2, sandboxWriteAllowlist: allowlist }),
         AbortSignal.timeout(5000),
@@ -2452,6 +2509,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'POST', pathAndQuery: '/api/orders', headers: { 'Content-Type': 'application/json' }, body: '{"item":1}' },
         makeLabGrant(fx.origin, { tier: 2 }),
         AbortSignal.timeout(5000),
@@ -2471,18 +2529,21 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       for (let i = 0; i < 2; i += 1) {
         const res = await broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{}' }, grant, AbortSignal.timeout(5000))
         assert.equal(res.status, 503)
       }
       await assert.rejects(
         () => broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{}' }, grant, AbortSignal.timeout(5000)),
         BrokerCircuitOpen,
       )
       await assert.rejects(
         () => broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{}' }, grant, AbortSignal.timeout(5000)),
         BrokerCircuitOpen,
       )
@@ -2995,6 +3056,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/admin/audit', runId, assignmentId: aid }, makeLabGrant(fx.origin),
           AbortSignal.timeout(5000)),
     )
@@ -3061,6 +3123,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'GET', pathAndQuery: '/admin/export', persona: 'admin', runId, assignmentId: aid },
         makeLabGrant(fx.origin, { personas: personaMap }),
         AbortSignal.timeout(5000),
@@ -4488,6 +4551,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/login', session: 'storm-jar', runId }, grant, AbortSignal.timeout(5000))
       const countBeforeRevoke = fx.requests.length
 
@@ -4501,6 +4565,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
       const storm = Array.from({ length: 10 }, (_, i) =>
         broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'GET', pathAndQuery: `/probe/${i}`, session: 'storm-jar', runId }, grant, AbortSignal.timeout(5000))
           .then(() => { postRevokeRequests += 1 })
           .catch(() => 'blocked'),
@@ -4513,6 +4578,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
       inScope = true
       await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/after', session: 'storm-jar', runId }, grant, AbortSignal.timeout(5000))
       assert.equal(fx.requests.at(-1)?.headers.cookie ?? undefined, undefined)
     })
@@ -4535,6 +4601,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
       for (let i = 0; i < 12; i += 1) {
         await broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx.origin, method: 'GET', pathAndQuery: `/rps/${i}` }, grant, AbortSignal.timeout(15_000))
       }
       const elapsedMs = Date.now() - rpsStart
@@ -4798,12 +4865,14 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       await broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/comments', persona: 'persona_a',
           body: JSON.stringify({ text: `<img src=x onerror=1>${marker}` }), runId, assignmentId: aid }), grant, AbortSignal.timeout(5000))
       await Promise.all(
         Array.from({ length: 18 }, (_, i) =>
           broker.executeHttp(asBrokerRequest({
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin: fx.origin, method: 'GET', pathAndQuery: `/neutral/${i}`, persona: i % 2 === 0 ? 'persona_a' : 'persona_b', runId,
               assignmentId: aid }), grant, AbortSignal.timeout(5000)),
         ),
@@ -4811,6 +4880,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
       assert.equal(listSecondOrderCanaryRows(storage, runId, 'surfaced').length, 0, 'Neutral endpoints must not surface canary')
       await broker.executeHttp(asBrokerRequest({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/admin/reports', persona: 'persona_b', runId, assignmentId: aid }), grant,
           AbortSignal.timeout(5000))
       const surfacedRows = listSecondOrderCanaryRows(storage, runId, 'surfaced')

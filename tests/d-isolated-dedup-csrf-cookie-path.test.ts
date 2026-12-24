@@ -164,7 +164,13 @@ function harness(
   const send = (pathAndQuery: string, extra: Partial<BrokerHttpRequest> = {}) =>
     broker.executeHttp(
       {
-        ...{ hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery },
+        ...{
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null } as const,
+          origin,
+          method: 'GET',
+          pathAndQuery,
+        },
         ...{ personaHandle: HANDLE, runId },
         ...extra,
       },

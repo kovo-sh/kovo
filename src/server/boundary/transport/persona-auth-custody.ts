@@ -88,6 +88,7 @@ import {
 } from './persona-custody-host.ts'
 import { sameLivenessRequest } from './persona-liveness-request.ts'
 import { PersonaLivenessGate } from './persona-liveness-gate.ts'
+import { LiveEgressJudges } from './live-egress-judge.ts'
 import { vaultCarried } from './persona-caller-carrier.ts'
 import { siblingMintedCredential } from './persona-sibling-escrow.ts'
 
@@ -134,6 +135,8 @@ export class PersonaAuthCustody {
   readonly selfPrincipals = new PersonaSelfPrincipalLedger()
   /** Own principal ids attested on round-isolated login generations, never mixed into the shared ledger. */
   readonly isolatedPrincipals = new IsolatedSelfPrincipalLedger()
+  /** The run's live egress judges: which hop may reach its live target (`live-egress-judge.ts`). */
+  readonly liveEgress = new LiveEgressJudges(this.selfPrincipals)
   /** Per-round persona leases + the run's isolation tier (`persona-round-lease.ts`). */
   readonly leases = createPersonaLeaseRegistry()
   /** Per-persona `authenticated | degraded` state machine (generation, credential clock, pre-wire fence). */
@@ -767,6 +770,7 @@ export class PersonaAuthCustody {
     this.selfPrincipals.disposeRun(runKey)
     this.isolatedPrincipals.disposeRun(runKey)
     this.leases.disposeRun(runKey)
+    this.liveEgress.disposeRun(runKey)
     this.lifecycle.disposeRun(runKey)
     this.principalTargets.disposeRun(runKey)
     this.attribution.disposeRun(runKey)

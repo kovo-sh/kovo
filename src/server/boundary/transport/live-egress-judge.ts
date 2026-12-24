@@ -1,0 +1,259 @@
+/**
+ * The live egress judge (`layer: boundary`): the ONE decision whether a broker hop may reach a run's live target, minted
+ * behind the branded core port (`core/ports/egress-judge.ts`).
+ *
+ * A proof write that changes a shared persona on a live target outlives its round, while a forkable target could have
+ * taken it on a disposable fork. So once a run is sealed ({@link LiveEgressJudges.bindRun}), a hop that dials the live
+ * target is refused before the wire when it is
+ *   - a state-changing HTTP request whose path names a shared persona's wire-attested own principal id;
+ *   - a WebSocket message nothing proves read-only (it need not name its subject: the socket's session is one);
+ *   - a WebSocket upgrade or tunnel whose client bytes no host reads.
+ * An upgrade whose messages ARE judged is a `GET` and is admitted.
+ *
+ * The run's `S_0` attestation alone opens the live target: a `permanently_unforkable` witness admits, `forkable` refuses,
+ * and a reading that settled nothing (or a resolver that threw) refuses too. No refusal reason is ever parsed.
+ *
+ * Refusals and the revert exemption belong to one `(runId, roundId)`: the ledger learns ids as the run reads them, so a
+ * round whose own live write to a path was admitted before that keeps the path (its revert must reach the universe the
+ * write changed). No other round, and no hop outside a round, inherits it.
+ */
+import type {
+  EgressDialTarget,
+  EgressForwardJudge,
+  EgressHop,
+  EgressPlane,
+  EgressRefusalCode,
+  EgressScope,
+  EgressVerdict,
+} from '../../core/ports/egress-judge.ts'
+import type {
+  ForkabilityReading,
+  ForkabilityResolver,
+} from '../../core/ports/target-forkability.ts'
+import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { isProvenReadOnlyClientMessage } from '../../protocol/ws-client-message-proof.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { GrantLoopbackOriginRemap } from './broker-origin-remap.ts'
+import type { PublicAddress } from './broker-types.ts'
+import type { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
+
+/** What seals a run's live target. */
+export interface RunEgressSeal {
+  readonly targetOrigin: string
+  /** The personas other rounds share; a round-provisioned disposable account is not one. */
+  readonly sharedPersonas: () => ReadonlySet<string>
+  /** The target's frozen `S_0` forkability. */
+  readonly forkability: ForkabilityResolver
+}
+
+export type EgressRefusal = Extract<EgressVerdict, { readonly kind: 'refuse' }>
+
+const FORK_ADVICE =
+  'It was not sent. Wrap the whole script (setup, probe, revert) in kovo.fork, or aim it at an account this round created.'
+/** `kovo.crossSite` never runs on a fork, so a cross-site hop has no fork to move to. */
+const CROSS_SITE_ADVICE =
+  'It was not sent. Aim the page at a record or account this round created: a cross-site page never runs on a fork.'
+
+/** What a hop does that a forkable live target may not take. */
+type LiveConcern = Exclude<EgressRefusalCode, 'forkability_unsettled' | 'read_only_write_refused'>
+
+const REFUSED: Readonly<Record<LiveConcern, string>> = {
+  live_principal_write:
+    'this write addresses the account of a persona every other round shares, on the live target, and this target can fork.',
+  cross_site_principal_write:
+    'this cross-site request changes the account of a persona every other round shares, on the live target.',
+  ws_frame_shared_principal:
+    'this WebSocket message goes to the live target, this target can fork, and the host cannot prove the message ' +
+    'read-only: it may change an account every other round shares, even when it names none.',
+  opaque_live_tunnel:
+    'this tunnel goes to the live target, this target can fork, and the host cannot read what the tunnel writes.',
+  untapped_page_ws:
+    'this WebSocket goes to the live target, this target can fork, and the host cannot read its client messages.',
+}
+
+const crossSite = (plane: EgressPlane): boolean =>
+  plane === 'cross_site_http' || plane === 'cross_site_ws' || plane === 'cross_site_tunnel'
+
+/** The broker's `reasonCode` of a refusal: the target is forkable, or its forkability did not settle. */
+export const egressRefusalReasonCode = (
+  refusal: EgressRefusal,
+): 'fork_scope_unsupported' | 'fork_unavailable' =>
+  refusal.code === 'forkability_unsettled' ? 'fork_unavailable' : 'fork_scope_unsupported'
+
+const portOf = (url: URL): string => url.port || (url.protocol === 'https:' ? '443' : '80')
+
+/** Whether the hop really reaches the sealed target; every loopback spelling of its host is the same machine. */
+function reachesTarget(dial: Exclude<EgressDialTarget, { kind: 'fork' }>, target: URL): boolean {
+  if (String(dial.port) !== portOf(target)) return false
+  const host = new URL(dial.origin).hostname
+  if (host === target.hostname) return true
+  if (!isLoopbackLiteral(target.hostname)) return false
+  return isLoopbackLiteral(host) || (dial.kind === 'pinned' && isLoopbackLiteral(dial.address))
+}
+
+/**
+ * Where a broker hop is dialed. A fork dial covers its own canonical origin alone: a redirect that leaves it (another
+ * spelling of the loopback host included) is dialed live, as the origin remap leaves it.
+ */
+export function brokerDialOf(hop: {
+  readonly url: URL
+  readonly address: PublicAddress
+  readonly forkDial: RuntimeForkDial | null
+  readonly originRemap: GrantLoopbackOriginRemap | null
+}): EgressDialTarget {
+  const { url, address, forkDial, originRemap } = hop
+  if (forkDial !== null && url.origin === forkDial.canonicalOrigin)
+    return { kind: 'fork', forkId: forkDial.forkId }
+  const remapped = originRemap !== null && url.origin === originRemap.logicalOrigin
+  const dialed = remapped ? new URL(originRemap.physicalOrigin) : url
+  return {
+    kind: 'pinned',
+    origin: dialed.origin,
+    address: remapped ? originRemap.physicalAddress.address : address.address,
+    port: Number(portOf(dialed)),
+  }
+}
+
+/** What makes `hop` unfit for a forkable live target (`null`: nothing does). */
+function liveConcern(
+  hop: EgressHop,
+  addressesShared: (path: string) => boolean,
+): LiveConcern | null {
+  switch (hop.kind) {
+    case 'http_request':
+      if (isReplaySafeReadMethod(hop.method) || !addressesShared(hop.url.pathname)) return null
+      return crossSite(hop.plane) ? 'cross_site_principal_write' : 'live_principal_write'
+    case 'ws_upgrade':
+      return hop.frameInterception === 'untapped_opaque' ? 'untapped_page_ws' : null
+    case 'ws_c2s_frame':
+      return isProvenReadOnlyClientMessage(hop) ? null : 'ws_frame_shared_principal'
+    case 'opaque_tunnel':
+      return hop.wsPermit === null ? 'opaque_live_tunnel' : null
+    default:
+      return assertNever(hop, 'EgressHop')
+  }
+}
+
+const ADMITTED = (hop: EgressHop): EgressVerdict =>
+  ({ kind: 'admit', ticket: { hop } }) as EgressVerdict
+
+type SharedLedger = Pick<PersonaSelfPrincipalLedger, 'sharedPrincipalAddressedBy'>
+
+function mintJudge(
+  scope: EgressScope,
+  sealOf: () => RunEgressSeal | null,
+  addressesShared: (seal: RunEgressSeal, path: string) => boolean,
+): EgressForwardJudge {
+  let first: EgressRefusal | null = null
+  /** Paths this round's admitted writes already changed on the live target. */
+  const liveWrites = new Set<string>()
+  const refuse = (hop: EgressHop, code: EgressRefusalCode, problem: string): EgressRefusal => {
+    const advice = crossSite(hop.plane) ? CROSS_SITE_ADVICE : FORK_ADVICE
+    const message = `${problem} ${advice}`
+    // A withheld write reads as "the target changed nothing", which is what a negative control must prove.
+    const refusal = { kind: 'refuse', code, message, plane: hop.plane, voidsRound: true } as const
+    first ??= refusal
+    return refusal
+  }
+  const judge = async (hop: EgressHop, signal: AbortSignal): Promise<EgressVerdict> => {
+    const seal = sealOf()
+    if (seal === null || hop.dial.kind === 'fork') return ADMITTED(hop)
+    if (!reachesTarget(hop.dial, new URL(seal.targetOrigin))) return ADMITTED(hop)
+    const write = hop.kind === 'http_request' && !isReplaySafeReadMethod(hop.method)
+    if (write && liveWrites.has(hop.url.pathname)) return ADMITTED(hop)
+    const concern = liveConcern(hop, path => addressesShared(seal, path))
+    if (concern === null) {
+      if (write && scope.kind === 'round') liveWrites.add(hop.url.pathname)
+      return ADMITTED(hop)
+    }
+    let reading: ForkabilityReading
+    try {
+      reading = await seal.forkability(signal)
+    } catch (err) {
+      signal.throwIfAborted()
+      const why = err instanceof Error ? err.name : typeof err
+      return refuse(
+        hop,
+        'forkability_unsettled',
+        `the target's forkability could not be read (${why}).`,
+      )
+    }
+    if (reading.kind === 'unsettled')
+      return refuse(
+        hop,
+        'forkability_unsettled',
+        `whether this target can fork did not settle (${reading.fault}), so the live target stays closed.`,
+      )
+    switch (reading.value.kind) {
+      case 'permanently_unforkable':
+        return ADMITTED(hop)
+      case 'forkable':
+        return refuse(hop, concern, REFUSED[concern])
+      default:
+        return assertNever(reading.value, 'TargetForkability')
+    }
+  }
+  return Object.freeze({
+    scope,
+    fence: sealOf() === null ? 'non_run_explicit_policy' : 'live_principal_seal',
+    judge,
+    firstRefusal: () => first,
+  }) as EgressForwardJudge
+}
+
+/** The run seals and the per-`(runId, roundId)` judges of one broker. */
+export class LiveEgressJudges {
+  readonly #ledger: SharedLedger
+  readonly #seals = new Map<string, RunEgressSeal>()
+  /** `runKey` -> round id (`null`: outside any round) -> its judge. */
+  readonly #judges = new Map<string, Map<string | null, EgressForwardJudge>>()
+
+  constructor(ledger: SharedLedger) {
+    this.#ledger = ledger
+  }
+
+  /** Seal `runKey`'s live target; judges the run already handed out obey the seal from here on. */
+  bindRun(runKey: string, seal: RunEgressSeal): void {
+    this.#seals.set(runKey, seal)
+  }
+
+  /** The judge of one round (`null`: of the run's hops outside any round). */
+  judgeOf(runKey: string, roundId: string | null): EgressForwardJudge {
+    const held = this.#judges.get(runKey)?.get(roundId)
+    if (held) return held
+    const judge = mintJudge(
+      roundId === null
+        ? { kind: 'run_level', runId: runKey }
+        : { kind: 'round', runId: runKey, roundId },
+      () => this.#seals.get(runKey) ?? null,
+      (seal, path) =>
+        this.#ledger.sharedPrincipalAddressedBy(runKey, path, seal.sharedPersonas()).kind ===
+        'addressed',
+    )
+    // An unsealed run has nothing to latch, so nothing is retained for it.
+    if (!this.#seals.has(runKey)) return judge
+    const rounds = this.#judges.get(runKey) ?? new Map<string | null, EgressForwardJudge>()
+    rounds.set(roundId, judge)
+    this.#judges.set(runKey, rounds)
+    return judge
+  }
+
+  /** Round end: a holder of the judge still reads its latch, a new round of the same id starts clean. */
+  releaseRound(runKey: string, roundId: string): void {
+    this.#judges.get(runKey)?.delete(roundId)
+  }
+
+  /** Run end: a late hop finds its target closed (never unsealed), until the run is bound again. */
+  disposeRun(runKey: string): void {
+    this.#judges.delete(runKey)
+    const seal = this.#seals.get(runKey)
+    if (seal === undefined) return
+    const forkability: ForkabilityResolver = async () => ({
+      kind: 'unsettled',
+      fault: 'run_disposed',
+    })
+    this.#seals.set(runKey, { ...seal, forkability })
+  }
+}

@@ -207,7 +207,7 @@ test('R3-C-1: raw HTTP/1 server emitting reserved prototype-accessor header neve
         audit: () => undefined,
       };
       const brokerRes = await broker.executeHttp(
-        { origin, method: 'GET', pathAndQuery: '/probe' },
+        { origin, method: 'GET', pathAndQuery: '/probe', egress: { plane: 'script_http', roundId: null } },
         grant,
         new AbortController().signal,
       );

@@ -98,7 +98,11 @@ function harness(round: 0 | 1) {
           quiesce.kind === 'round_lease'
             ? { quiesceHold: { workerId: ROUND_WORKER, leaseToken: quiesce.leaseToken } }
             : {}
-        return broker.probeWebsocket({ ...req, ...hold }, grant(), AbortSignal.timeout(4_000))
+        return broker.probeWebsocket(
+          { custody: { kind: 'grant' }, ...req, ...hold },
+          grant(),
+          AbortSignal.timeout(4_000),
+        )
       },
     },
   })

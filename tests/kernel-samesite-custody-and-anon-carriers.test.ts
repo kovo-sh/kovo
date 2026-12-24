@@ -280,6 +280,7 @@ async function hopSameSite(
   const res = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: ORIGIN,
       method: 'POST',
       pathAndQuery: hop.pathAndQuery ?? '/api/v1/registries/r-7',
@@ -1009,24 +1010,28 @@ describe('shared CSRF carrier binder', () => {
         const session = 'h1-form'
         await send({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           method: 'GET',
           pathAndQuery: '/form',
           ...scope(session),
         })
         const urlencoded = await send({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           ...{ method: 'POST', pathAndQuery: '/submit', ...scope(session) },
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
           body: 'title=first',
         })
         await send({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           method: 'GET',
           pathAndQuery: '/form',
           ...scope(session),
         })
         await send({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           ...{ method: 'POST', pathAndQuery: '/submit', ...scope(session) },
           headers: { 'content-type': 'multipart/form-data' },
           multipartParts: [{ name: 'title', contentType: 'text/plain', content: 'second' }],
@@ -1063,6 +1068,7 @@ describe('shared CSRF carrier binder', () => {
         const session = 'h1-hdr'
         await send({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           method: 'GET',
           pathAndQuery: '/bootstrap',
           ...scope(session),
@@ -1070,11 +1076,13 @@ describe('shared CSRF carrier binder', () => {
         const json = { 'content-type': 'application/json' }
         await send({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           ...{ method: 'POST', pathAndQuery: '/api', ...scope(session) },
           ...{ headers: json, body: '{"a":1}' },
         })
         await send({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           ...{ method: 'POST', pathAndQuery: '/api', ...scope(session) },
           ...{ headers: json, body: '{"a":2}', csrfBind: { headerName: 'X-App-Guard' } },
         })
@@ -1095,12 +1103,14 @@ describe('shared CSRF carrier binder', () => {
         const session = 'h1-off'
         await send({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           method: 'GET',
           pathAndQuery: '/form',
           ...scope(session),
         })
         await send({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           ...{ method: 'POST', pathAndQuery: '/submit', session, runId: `run-${session}` },
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
           body: 'title=bare',

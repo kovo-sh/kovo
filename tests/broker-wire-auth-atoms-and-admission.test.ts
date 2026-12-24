@@ -438,6 +438,7 @@ describe('broker integration', () => {
     const res = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/me',
@@ -467,6 +468,7 @@ describe('broker integration', () => {
     await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/me',
@@ -486,6 +488,7 @@ describe('broker integration', () => {
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: ORIGIN,
           method: 'GET',
           pathAndQuery: '/me',
@@ -509,6 +512,7 @@ describe('broker integration', () => {
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: ORIGIN,
           method: 'GET',
           pathAndQuery: '/me',

@@ -70,6 +70,7 @@ async function harness(t: TestContext) {
       runId,
       assignmentId: WORKER,
       hopCustody: 'isolated_prove',
+      egress: { plane: 'script_http', roundId: null } as const,
       ...extra,
     }
   }

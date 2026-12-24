@@ -14,6 +14,7 @@ import {
   type BrokerExchangeResult,
   type BrokerHttpRequest,
   type BrokerWebsocketRequest,
+  type BrokerWebsocketSend,
   type BrokerWebsocketResult,
   type Grant,
 } from '../boundary/transport/broker.ts'
@@ -152,6 +153,7 @@ export interface V9QuiesceHold {
   readonly leaseToken: string
 }
 export interface V9WebSocketRequest extends WsHostHooks {
+  readonly runId: string
   readonly origin: string
   readonly path: string
   readonly query?: Readonly<Record<string, string>>
@@ -185,7 +187,7 @@ export type V9WebSocketTransport = (
 /** The broker's one WebSocket exchange entry (`RequestBroker.probeWebsocket`, over the live `BrokerWsSession`). */
 export interface V9WebSocketCapableBroker {
   probeWebsocket(
-    req: BrokerWebsocketRequest,
+    req: BrokerWebsocketSend,
     grant: Grant,
     signal: AbortSignal,
   ): Promise<BrokerWebsocketResult>
@@ -376,6 +378,10 @@ export function toBrokerRequest(
       ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
       hopCustody: req.hopCustody,
+      egress: {
+        plane: 'script_http',
+        roundId: req.session !== undefined ? roundSessionBrokerHandle(req.session) : null,
+      },
       ...hostCookieCustodyBrokerFields(req.hostCookieCustody),
       ...(req.forkDial ? { forkDial: req.forkDial } : {}),
       runId: e.run.id,
@@ -429,6 +435,11 @@ export async function executeV9BrokerWebSocket(
       // A proof round's WS hop re-enters its held lease (never waits on its own exclusive hold).
       ...(req.quiesce.kind === 'round_lease' ? { quiesceHold: req.quiesce.hold } : {}),
       ...wsHostHooksOf(req),
+      custody: {
+        kind: 'run',
+        ...{ runId: req.runId, roundId: null, lane: null },
+        ...{ allowSessionDestructive: false, forkDial: null },
+      },
       secrets,
     },
     grant,
@@ -491,6 +502,7 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
         sent =>
           viaHostBreaker(e, sent.origin, () =>
             executeV9BrokerWebSocket(broker, e.grant, signal, e.secrets, {
+              runId: e.run.id,
               origin: sent.origin,
               path: sent.pathAndQuery,
               originHeader: sent.originHeader ?? sent.origin,

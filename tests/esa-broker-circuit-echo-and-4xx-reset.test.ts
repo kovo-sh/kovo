@@ -74,6 +74,7 @@ async function harness(t: { after: (fn: () => unknown) => void }, runId: string)
       pathAndQuery: '/health',
       runId,
       hopCustody: 'host_choreography' as const,
+      egress: { plane: 'script_http', roundId: null } as const,
     }
     try {
       return (await broker.executeHttp(req, grant, AbortSignal.timeout(4_000))).status

@@ -116,6 +116,7 @@ function harness(opts: { remint: boolean }) {
       {
         ...{
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null } as const,
           origin: ORIGIN,
           persona,
           runId,

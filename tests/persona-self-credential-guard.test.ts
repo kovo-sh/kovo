@@ -104,6 +104,7 @@ function harness(reauth?: () => Promise<ReauthOutcome>) {
         (
           await send(persona, {
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             method: 'GET',
             pathAndQuery: '/api/user/current',
           })
@@ -135,6 +136,7 @@ test('A: shared persona session rotating its OWN attested principal credential i
   await assert.rejects(
     h.send('owner', {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       method: 'PUT',
       pathAndQuery: '/api/user/2/password',
       ...PASSWORD_BODY,
@@ -163,7 +165,13 @@ test('A wordlist-free: own-principal secret routes in any naming scheme or langu
   ]
   for (const [method, pathAndQuery] of routes)
     await assert.rejects(
-      h.send('owner', { hopCustody: 'host_choreography', method, pathAndQuery, ...PASSWORD_BODY }),
+      h.send('owner', {
+        hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
+        method,
+        pathAndQuery,
+        ...PASSWORD_BODY,
+      }),
       (e: unknown) => e instanceof BrokerDenied && /OWN principal \(principal id 2/.test(e.message),
       `${method} ${pathAndQuery}`,
     )
@@ -175,6 +183,7 @@ test('A wordlist-free: own-principal secret routes in any naming scheme or langu
     (
       await h.send('owner', {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         method: 'POST',
         pathAndQuery: '/api/user/3/api-key',
       })
@@ -189,6 +198,7 @@ test('B: shared persona session mutating ANOTHER principal credential stays admi
   await h.readIdentities()
   const res = await h.send('owner', {
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     method: 'PUT',
     pathAndQuery: '/api/user/3/password',
     ...PASSWORD_BODY,
@@ -205,6 +215,7 @@ test('C: an isolated prove session rotating its own principal credential is refu
   await assert.rejects(
     h.send('owner', {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       method: 'PUT',
       pathAndQuery: '/api/user/2/password',
       session: brokerSessionHandle('r1:7'),
@@ -226,6 +237,7 @@ test('D: prior-2xx persona answering 401 with no replayable refresh emits a raw 
   h.dead.add('owner_tok_aaaaaaaaaaaa')
   const res = await h.send('owner', {
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     method: 'GET',
     pathAndQuery: '/api/user/current',
   })
@@ -241,6 +253,7 @@ test('D: prior-2xx persona answering 401 with no replayable refresh emits a raw 
     (
       await h.send('member', {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         method: 'GET',
         pathAndQuery: '/api/user/current',
       })
@@ -256,6 +269,7 @@ test('D clean twin: a typed failed re-auth stays refresh_failed (only typed no_h
   h.dead.add('owner_tok_aaaaaaaaaaaa')
   await h.send('owner', {
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     method: 'GET',
     pathAndQuery: '/api/user/current',
   })

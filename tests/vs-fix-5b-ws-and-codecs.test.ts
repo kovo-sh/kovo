@@ -129,6 +129,7 @@ const wireOptions = (over: Partial<Parameters<typeof defaultWsTransport>[3]> = {
   rejectUnauthorized: true,
   egress: { proxy: null, mtls: null },
   live: recordingWsLiveHooks().live,
+  logicalHost: null,
   ...over,
 })
 

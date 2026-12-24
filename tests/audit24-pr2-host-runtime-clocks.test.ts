@@ -72,7 +72,12 @@ function brokerOver(
   const send = () =>
     broker.executeHttp(
       {
-        ...{ hopCustody: 'host_choreography', origin: ORIGIN, method: 'GET' },
+        ...{
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null } as const,
+          origin: ORIGIN,
+          method: 'GET',
+        },
         ...{ pathAndQuery: '/api/items', runId: 'run-clock', timeoutMs: 20_000 },
       },
       grant,

@@ -465,6 +465,7 @@ test('redaction: a rotated persona-vault Set-Cookie is scrubbed from the live wi
   let raw: { body: string; headers: Record<string, string> } | null = null
   const res = await broker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin, method: 'GET', pathAndQuery: '/rotate', runId: 'run-rot', persona: 'alice',
     onRawResponse: r => { raw = r },
   }, grant, AbortSignal.timeout(5_000))

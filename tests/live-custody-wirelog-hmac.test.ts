@@ -160,6 +160,7 @@ describe('broker E1: HTTP exchanges land on the run wire-event log', () => {
       await broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: ORIGIN,
           method: 'GET',
           pathAndQuery: path,

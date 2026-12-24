@@ -161,6 +161,7 @@ describe('WireTap broker-denial disposition is keyed on BrokerDenied.reasonCode'
       .executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: APP,
           method: 'GET',
           pathAndQuery: '/api/orders',
@@ -193,6 +194,7 @@ describe('WireTap broker-denial disposition is keyed on BrokerDenied.reasonCode'
         .executeHttp(
           {
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin: APP,
             method: 'GET',
             pathAndQuery: '/api/orders',
@@ -235,6 +237,7 @@ describe('WireTap broker-denial disposition is keyed on BrokerDenied.reasonCode'
       .executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: APP,
           method: 'GET',
           pathAndQuery: '/api/orders',

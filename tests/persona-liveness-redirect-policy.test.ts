@@ -85,7 +85,14 @@ function harness() {
     )
   const warm = async () => {
     assert.equal(
-      (await send({ hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/app' })).status,
+      (
+        await send({
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
+          method: 'GET',
+          pathAndQuery: '/app',
+        })
+      ).status,
       200,
     )
 
@@ -102,6 +109,7 @@ test('dead session on a login-redirecting gated template is detected on the firs
   h.state.dead = true
   const res = await h.send({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     method: 'GET',
     pathAndQuery: '/api/feed',
   })
@@ -123,6 +131,7 @@ test('clean twin: a live session refused on a restricted route probes alive on t
   await h.warm()
   const res = await h.send({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     method: 'GET',
     pathAndQuery: '/api/admin',
   })
@@ -136,7 +145,12 @@ test('moved twin: a live template redirecting away from the control target is ne
   t.after(h.dispose)
   await h.warm()
   h.state.appMovedTo = '/app/onboarding'
-  await h.send({ hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/api/admin' })
+  await h.send({
+    hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
+    method: 'GET',
+    pathAndQuery: '/api/admin',
+  })
   assert.ok(h.wire.includes(`GET /app ${TOKEN}`), 'the persona probe ran on the template')
   assert.ok(
     !h.wire.some(w => w.startsWith('GET /app/onboarding')),

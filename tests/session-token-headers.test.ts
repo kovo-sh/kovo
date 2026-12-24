@@ -199,7 +199,11 @@ test('captured headers are attested persona custody, redacted, and never reach a
     broker.executeHttp(
       {
         ...{ origin: app.origin, method: 'GET', pathAndQuery, followRedirects: true },
-        ...{ hopCustody: 'shared_explore', ...(persona ? { persona } : {}) },
+        ...{
+          hopCustody: 'shared_explore',
+          egress: { plane: 'script_http', roundId: null } as const,
+          ...(persona ? { persona } : {}),
+        },
       },
       grant,
       AbortSignal.timeout(5_000),
@@ -280,7 +284,11 @@ async function selectorApp(
     return made.broker.executeHttp(
       {
         ...{ origin, method: 'GET', pathAndQuery: '/api/me', followRedirects: false },
-        ...{ hopCustody: 'shared_explore', persona: 'ada' },
+        ...{
+          hopCustody: 'shared_explore',
+          egress: { plane: 'script_http', roundId: null } as const,
+          persona: 'ada',
+        },
       },
       {
         ...{ origin, tier: 2 as const, maxRpsPerOrigin: 50, allowLocalLab: true, personas },

@@ -559,6 +559,7 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
       await assert.rejects(
         broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: lab.origin, method: 'DELETE', pathAndQuery: '/api/orgs/org-a/members/mem_a_2',
             persona: tier >= 2 ? 'user_a' : undefined }, makeLabGrant(lab.origin, { tier, personas }), sig),
         BrokerDenied,
@@ -571,6 +572,7 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: lab.origin, method: 'DELETE', pathAndQuery: '/api/orgs/org-a/members/mem_a_2', persona: 'user_a' },
         makeLabGrant(lab.origin, { tier: 3, personas, isStateChangeApproved: tier3ApprovalRequired }),
         sig,
@@ -582,6 +584,7 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
     const delRes = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: lab.origin, method: 'DELETE', pathAndQuery: '/api/orgs/org-a/members/mem_a_2', persona: 'user_a' },
       makeLabGrant(lab.origin, { tier: 3, personas, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
       sig,
@@ -595,6 +598,7 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
       await assert.rejects(
         broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: benignPart }, makeLabGrant(lab.origin,
             { tier }), sig),
         BrokerDenied,
@@ -603,7 +607,8 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
     }
     await assert.rejects(
       broker.executeHttp(
-        { hopCustody: 'host_choreography', origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: benignPart },
+        { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+          origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: benignPart },
         makeLabGrant(lab.origin, { tier: 3, isStateChangeApproved: tier3ApprovalRequired }),
         sig,
       ),
@@ -616,6 +621,7 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: [{ name: 'file', filename: 'x.txt',
             contentType: 'text/plain', content: blockedMarker }] },
         makeLabGrant(lab.origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
@@ -627,6 +633,7 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: [{ name: 'file', filename: 'big.txt',
             contentType: 'text/plain', content: 'A'.repeat(260 * 1024) }] },
         makeLabGrant(lab.origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
@@ -637,7 +644,8 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
 
     // Benign Tier-3 approved multipart upload succeeds
     const upRes = await broker.executeHttp(
-      { hopCustody: 'host_choreography', origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: benignPart },
+      { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+        origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: benignPart },
       makeLabGrant(lab.origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
       sig,
     )
@@ -662,16 +670,19 @@ test('B3 probeWebsocket & interactive ScopedBrowser: 100% broker-proxied, origin
 
     // WebSocket blocked at Tier 0 & out-of-scope
     await assert.rejects(
-      broker.probeWebsocket({ origin: lab.origin, pathAndQuery: '/ws/notifications' }, makeLabGrant(lab.origin, { tier: 0 }), sig),
+      broker.probeWebsocket({ custody: { kind: 'grant' },
+        origin: lab.origin, pathAndQuery: '/ws/notifications' }, makeLabGrant(lab.origin, { tier: 0 }), sig),
       BrokerDenied,
     )
     await assert.rejects(
-      broker.probeWebsocket({ origin: 'http://127.0.0.1:9', pathAndQuery: '/ws/notifications' }, makeLabGrant(lab.origin, { tier: 2 }), sig),
+      broker.probeWebsocket({ custody: { kind: 'grant' },
+        origin: 'http://127.0.0.1:9', pathAndQuery: '/ws/notifications' }, makeLabGrant(lab.origin, { tier: 2 }), sig),
       BrokerDenied,
     )
 
     // Live WebSocket probe through RequestBroker with persona auth + custom Origin header
     const wsRes = await broker.probeWebsocket({
+      custody: { kind: 'grant' },
       origin: lab.origin,
       pathAndQuery: '/ws/notifications',
       originHeader: 'https://evil.invalid',

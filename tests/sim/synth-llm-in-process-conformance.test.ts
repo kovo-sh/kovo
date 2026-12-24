@@ -364,6 +364,7 @@ describe('sim-transport', () => {
       broker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: target.origin,
           method,
           pathAndQuery: path,

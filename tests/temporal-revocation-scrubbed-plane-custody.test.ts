@@ -134,6 +134,7 @@ describe('the brokered retest hop tail records broker wire-auth custody', () => 
     }
     const brokerRequest: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin,
       method: 'GET',
       pathAndQuery: '/api/me',

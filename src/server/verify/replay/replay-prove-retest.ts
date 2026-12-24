@@ -155,6 +155,7 @@ function brokerProveSend(
         ...(credentialed ? { persona } : {}),
         followRedirects: false,
         hopCustody: 'host_choreography',
+        egress: { plane: 'retest_replay', roundId: null },
         ...(params.runId ? { runId: params.runId } : {}),
         ...(params.assignmentId ? { assignmentId: params.assignmentId } : {}),
       }

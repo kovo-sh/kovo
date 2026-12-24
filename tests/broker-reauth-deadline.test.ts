@@ -90,6 +90,7 @@ function makeBroker(reauth: BrokerReauthHandler): {
 
 const restRequest: BrokerHttpRequest = {
   hopCustody: 'host_choreography',
+  egress: { plane: 'script_http', roundId: null },
   origin: APP_ORIGIN,
   method: 'GET',
   pathAndQuery: '/api/me',
@@ -97,6 +98,7 @@ const restRequest: BrokerHttpRequest = {
 }
 const graphqlRequest: BrokerHttpRequest = {
   hopCustody: 'host_choreography',
+  egress: { plane: 'script_http', roundId: null },
   origin: APP_ORIGIN,
   method: 'GET',
   pathAndQuery: `/graphql?query=${encodeURIComponent('query Me { me { id } }')}`,

@@ -168,6 +168,7 @@ async function recordReportHop(origin: string, grant: ReturnType<typeof grantFor
     persona: 'alice',
     followRedirects: false,
     hopCustody: 'host_choreography' as const,
+    egress: { plane: 'script_http', roundId: null } as const,
   }
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const view = await sendBrokerProveHop({

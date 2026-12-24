@@ -169,6 +169,7 @@ type FreshSignIn =
 const CHECK_REQUEST = {
   followRedirects: false,
   hopCustody: 'shared_explore',
+  egress: { plane: 'auth_handshake', roundId: null },
   probeClass: PERSONA_LIVENESS_PROBE_CLASS,
   disableAutoReauth: true,
 } as const

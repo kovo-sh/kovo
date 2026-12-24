@@ -163,6 +163,7 @@ test('broker loopback: the shared persona own POST 201 row reaches the app; its 
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: ORIGIN,
         persona: p,
         runId,

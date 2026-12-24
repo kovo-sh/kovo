@@ -83,6 +83,7 @@ function harness(mint: MintIsolatedSessionHandler) {
   } as const
   const controlReq: BrokerHttpRequest = {
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     ...base,
     pathAndQuery: '/api/items/control',
     sessionGroupRole: 'control',
@@ -90,6 +91,7 @@ function harness(mint: MintIsolatedSessionHandler) {
   }
   const sharedReq: BrokerHttpRequest = {
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     ...base,
     pathAndQuery: '/api/items/shared',
   }

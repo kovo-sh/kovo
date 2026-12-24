@@ -153,7 +153,13 @@ function harness(t: TestContext, runId: string, persona: ResolvedPersona) {
   const send = (method: 'GET' | 'POST', pathAndQuery: string) =>
     broker.executeHttp(
       {
-        ...{ hopCustody: 'host_choreography', origin, method, pathAndQuery },
+        ...{
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null } as const,
+          origin,
+          method,
+          pathAndQuery,
+        },
         ...{ personaHandle: persona.handle, runId },
         ...(method === 'POST'
           ? { body: '{}', headers: { 'content-type': 'application/json' } }

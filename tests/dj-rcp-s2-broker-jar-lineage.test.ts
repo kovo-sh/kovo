@@ -94,6 +94,7 @@ function harness(respond: (url: URL, n: number) => RawHttpResponse | Promise<Raw
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method: 'GET',
         pathAndQuery,

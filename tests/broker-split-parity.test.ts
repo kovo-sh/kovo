@@ -263,6 +263,7 @@ describe('request broker split parity', () => {
     const first = await instance.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method: 'GET',
         pathAndQuery: '/login',
@@ -278,6 +279,7 @@ describe('request broker split parity', () => {
     await instance.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method: 'GET',
         pathAndQuery: '/api/items',

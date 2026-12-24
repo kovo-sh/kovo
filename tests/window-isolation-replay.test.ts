@@ -175,6 +175,7 @@ async function replayHost(t: Pick<TestContext, 'after'>, twin: Twin) {
         'asg-prove',
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: url.origin,
           method: req.method.toUpperCase() as HttpMethod,
           pathAndQuery: `${url.pathname}${url.search}`,
@@ -219,6 +220,7 @@ async function replayHost(t: Pick<TestContext, 'after'>, twin: Twin) {
           'asg-sibling',
           {
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin,
             method: 'PATCH',
             pathAndQuery: SIBLING_PATH,

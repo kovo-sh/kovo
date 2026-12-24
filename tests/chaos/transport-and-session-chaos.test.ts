@@ -159,6 +159,7 @@ function buildRealTransport(storage: StoreType, run: Run, origins: readonly stri
   const send = async (origin: string, method: HttpMethod, pathAndQuery: string): Promise<ToolRes> => {
     const res = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin, method, pathAndQuery,
       runId: run.id, assignmentId: worker.id, scopeRevision: run.scopeRevision, followRedirects: false,
     }, grant, signal)
@@ -721,7 +722,8 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
     for (const pathAndQuery of ['/v1/loop/0', '/v1/metadata', '/v1/internal']) {
       await assert.rejects(
         broker.executeHttp({
-          hopCustody: 'host_choreography', origin: target.origin, method: 'GET', pathAndQuery, persona: 'org_b',
+          hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+            origin: target.origin, method: 'GET', pathAndQuery, persona: 'org_b',
           followRedirects: true, runId: 'chaos-hostile', assignmentId: 'chaos-hostile-worker',
         }, grant, new AbortController().signal),
         (err: Error) => { denials.push(`${pathAndQuery} ${err.name}: ${err.message}`); return err.name === 'BrokerDenied' },

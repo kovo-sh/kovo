@@ -147,7 +147,12 @@ function loopbackWsSend(
   const actors = Object.fromEntries(personas.map(p => [p.handle, { tenant: p.tenant }]))
   const send = recordingWsSend(
     factLog,
-    (_persona, req) => broker.probeWebsocket(req, grant, AbortSignal.timeout(5_000)),
+    (_persona, req) =>
+      broker.probeWebsocket(
+        { ...req, custody: { kind: 'grant' } },
+        grant,
+        AbortSignal.timeout(5_000),
+      ),
     actors,
     sessionSecrets(personas),
   )
@@ -171,6 +176,7 @@ export function loopbackBrokerSend(
     const url = new URL(req.url)
     const brokerReq: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: url.origin,
       method: req.method.toUpperCase() as HttpMethod,
       pathAndQuery: `${url.pathname}${url.search}`,

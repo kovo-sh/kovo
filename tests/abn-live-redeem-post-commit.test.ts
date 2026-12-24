@@ -244,6 +244,7 @@ test('seam port: a commit-registered credential is admitted on its own origin on
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null } as const,
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/clients',

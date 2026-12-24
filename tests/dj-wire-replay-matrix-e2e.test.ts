@@ -323,6 +323,7 @@ async function rig(t: Pick<TestContext, 'after'>, twin: Twin, backgroundJob?: Ba
       const url = new URL(req.url)
       const brokerReq: BrokerHttpRequest = {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: url.origin,
         method: req.method.toUpperCase() as HttpMethod,
         pathAndQuery: `${url.pathname}${url.search}`,
@@ -446,6 +447,7 @@ describe('DJ-WRM S2: physical-effect wire replay matrix over the vulnerable twin
     })
     const req: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: r.app.origin,
       method: 'GET',
       pathAndQuery: VICTIM,

@@ -123,7 +123,8 @@ test('broker keeper records only complete calibrated success on the exact wire t
   })
   t.after(() => broker.closeTransport())
   const grant = makeGrant([origin], { allowLocalLab: true, personas: new Map([[persona.handle, persona]]) })
-  const request = { origin, method: 'GET' as const, pathAndQuery, persona: persona.handle, hopCustody: 'host_choreography' as const }
+  const request = { origin, method: 'GET' as const, pathAndQuery, persona: persona.handle,
+  hopCustody: 'host_choreography' as const, egress: { plane: 'script_http', roundId: null } as const }
   const signal = AbortSignal.timeout(5_000)
   await broker.executeHttp(request, grant, signal)
   status = 200
@@ -229,6 +230,7 @@ test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 sessio
   // 1. Pre-redirect 302 -> /login triggers reauth BEFORE following redirect (never follows into /login HTML!)
   const dash = await broker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/dashboard', persona: 'member_a' }, grant, sig)
   assert.equal(dash.status, 200)
   assert.equal(reauthCalls, 1)
@@ -245,6 +247,7 @@ test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 sessio
   resetStale()
   const expBody = await broker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/expired-body', persona: 'member_a' }, grant, sig)
   assert.equal(expBody.status, 200)
   assert.equal(reauthCalls, 1)
@@ -253,6 +256,7 @@ test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 sessio
   resetStale()
   const expWww = await broker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/expired-www-auth', persona: 'member_a' }, grant, sig)
   assert.equal(expWww.status, 200)
   assert.equal(reauthCalls, 1)
@@ -261,6 +265,7 @@ test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 sessio
   resetStale()
   const clerk = await broker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/clerk-signed-out', persona: 'member_a' }, grant, sig)
   assert.equal(clerk.status, 200)
   assert.equal(reauthCalls, 1)
@@ -269,6 +274,7 @@ test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 sessio
   resetStale()
   const rbac = await broker.executeHttp({
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/admin-rbac', persona: 'member_a' }, grant, sig)
   assert.equal(rbac.status, 403)
   assert.equal(reauthCalls, 0, 'normal RBAC 403 must never trigger auto-reauth')
@@ -278,6 +284,7 @@ test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 sessio
   const logoutRes = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/logout', persona: 'member_a', followRedirects: false,
       allowSessionDestructive: true, // deliberate revocation test: opt in past the persona session guard
     },
@@ -293,6 +300,7 @@ test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 sessio
   const bounded = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/dashboard', persona: 'member_a', followRedirects: false },
     grant,
     sig,
@@ -369,6 +377,7 @@ test('Q4.2: first server-issued Set-Cookie rotation wins immediately while untou
   await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/rotate-once', persona: 'cookie_rot', session: 's1', runId: 'r-q4' },
     grant,
     sig,
@@ -380,6 +389,7 @@ test('Q4.2: first server-issued Set-Cookie rotation wins immediately while untou
   const afterFirstRot = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/me', persona: 'cookie_rot', session: 's1', runId: 'r-q4' },
     grant,
     sig,
@@ -395,6 +405,7 @@ test('Q4.2: first server-issued Set-Cookie rotation wins immediately while untou
   const afterReauth = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/check-expiry', persona: 'cookie_rot', session: 's1', runId: 'r-q4' },
     grant,
     sig,
@@ -618,6 +629,7 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/me', runId: 'run-A', headers: { Authorization: `Bearer ${forgedJwt}` } },
       grant,
       sig,
@@ -630,6 +642,7 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/me', runId: 'run-A', headers: { Cookie: 'sid=forged_cookie_1234' } },
       grant,
       sig,
@@ -641,6 +654,7 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
   const regRes = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/auth/register', runId: 'run-A', body: '{"email":"new@q4.test"}' },
     grant,
     sig,
@@ -652,6 +666,7 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
   const meRes = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: API_ORIGIN, method: 'GET', pathAndQuery: '/api/me', runId: 'run-A', headers: { Authorization: `Bearer ${mintedJwt}` } },
     grant,
     sig,
@@ -670,13 +685,15 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
 
   // 5. Opaque token observed from response header also works in same run-A
   await broker.executeHttp(
-    { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/auth/header-mint', runId: 'run-A' },
+    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/auth/header-mint', runId: 'run-A' },
     grant,
     sig,
   )
   const opaqueUse = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/me', runId: 'run-A', headers: { Authorization: `Bearer ${mintedOpaque}` } },
     grant,
     sig,
@@ -689,6 +706,7 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/me', runId: 'run-B', headers: { Authorization: `Bearer ${mintedJwt}` } },
       grant,
       sig,
@@ -700,6 +718,7 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
   await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/admin/mint', persona: 'admin_owner', runId: 'run-A' },
     grant,
     sig,
@@ -708,6 +727,7 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/me', runId: 'run-A',
           headers: { Authorization: `Bearer ${adminMintedJwt}` } },
       grant,
@@ -719,7 +739,8 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
   // 8. H-8 Vault secret isolation: even if an unauthenticated response echoes a Vault persona's secret JWT,
   //    it MUST NEVER be admitted via caller Authorization header!
   await broker.executeHttp(
-    { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/leak-vault-echo', runId: 'run-A' },
+    { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/leak-vault-echo', runId: 'run-A' },
     grant,
     sig,
   )
@@ -727,6 +748,7 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/me', runId: 'run-A',
           headers: { Authorization: `Bearer ${vaultSecretJwt}` } },
       grant,
@@ -742,6 +764,7 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: API_ORIGIN, method: 'GET', pathAndQuery: '/api/me', runId: 'run-A', scopeRevision: 1,
           headers: { Authorization: `Bearer ${mintedJwt}` } },
       grant,

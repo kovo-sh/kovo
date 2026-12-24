@@ -145,7 +145,11 @@ async function runScript(origin: string, script: string): Promise<Record<string,
     sendWebsocket: {
       kind: 'bound',
       send: (_persona, req) =>
-        broker.probeWebsocket(req, labGrant(origin), AbortSignal.timeout(5_000)),
+        broker.probeWebsocket(
+          { ...req, custody: { kind: 'grant' } },
+          labGrant(origin),
+          AbortSignal.timeout(5_000),
+        ),
     },
   })
   await host.runProofScript({ oracle: 'tenancy_canary', script })
@@ -242,7 +246,12 @@ test('malformed query / binary frames fail closed before planning; connect-query
   try {
     const broker = new RequestBroker({ rejectUnauthorized: false })
     const res = await broker.probeWebsocket(
-      { origin: lb.origin, pathAndQuery: `/s?token=valid&leak=${BEARER}`, persona: 'alice' },
+      {
+        custody: { kind: 'grant' },
+        origin: lb.origin,
+        pathAndQuery: `/s?token=valid&leak=${BEARER}`,
+        persona: 'alice',
+      },
       labGrant(lb.origin),
       AbortSignal.timeout(5_000),
     )

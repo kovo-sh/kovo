@@ -28,6 +28,13 @@ import type {
 import type { StreamCaptureStop } from '../../core/http/stream-horizon.ts'
 import { type WsReaderStop, wsScriptStop } from './broker-ws-frame-horizon.ts'
 import { wsRedactionSecrets } from './broker-ws-redaction.ts'
+import {
+  admitBrokerWsHop,
+  admitWsFrame,
+  type BrokerWsCustody,
+  wsRoundCustodyOf,
+} from './broker-ws-prewire.ts'
+import { brokerDialOf } from './live-egress-judge.ts'
 import { BrokerWsSession, type WsLiveHooks, type WsMutationGate } from './broker-ws-session.ts'
 import { BrokerDenied, normalizeHeaders, type PublicAddress } from './broker-types.ts'
 import type { Grant, RequestBroker } from './broker.ts'
@@ -115,6 +122,11 @@ export interface BrokerWebsocketRequest {
   onRawWs?: (raw: BrokerWsRawCapture) => void
 }
 
+/** A planned conversation with its host-stamped custody: the only shape the broker sends. */
+export interface BrokerWebsocketSend extends BrokerWebsocketRequest {
+  readonly custody: BrokerWsCustody
+}
+
 /**
  * Who chose the upgrade `Origin`: the target origin itself, or a host-minted cross-site canary origin (`kovo.ws`
  * `origin` option, admitted only for a round-minted `corsCanaryOrigin`). Never an arbitrary third-party origin.
@@ -190,6 +202,8 @@ export type WebsocketTransport = (
      * after the `101`, one hop per client frame) and the live Plane-1 wire timeline.
      */
     live: WsLiveHooks
+    /** `Host` of a hop remapped onto a lab fork (`remapWire`); `null`: the dialed authority. */
+    logicalHost: string | null
   },
 ) => Promise<
   WsCaptureAccounting & {
@@ -329,6 +343,7 @@ export const defaultWsTransport: WebsocketTransport = async (url, address, signa
         egress: options.egress,
         maxBufferedBytes: options.maxBytes,
         headers: options.headers,
+        logicalHost: options.logicalHost,
         subprotocols: options.subprotocols,
         rejectUnauthorized: options.rejectUnauthorized,
         timeoutMs: options.timeoutMs,
@@ -416,7 +431,7 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
   ): ReturnType<RequestBroker['acquireSlot']>
 
   async probeWebsocket(
-    req: BrokerWebsocketRequest,
+    req: BrokerWebsocketSend,
     grant: Grant,
     signal: AbortSignal,
   ): Promise<BrokerWebsocketResult> {
@@ -431,7 +446,7 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
    * WS stage hooks (Section 3.2 `appliesTo` includes 'ws'): admission + vault headers before the
    * kill-switch binds, then one pinned hop whose kill-switch scope closes when the wire call returns.
    */
-  private wsExchangeHooks(req: BrokerWebsocketRequest, grant: Grant): ExchangeHooks {
+  private wsExchangeHooks(req: BrokerWebsocketSend, grant: Grant): ExchangeHooks {
     const tier = grant.tier ?? 1
     const personaHandle = req.persona ?? req.personaHandle
     // Every planned frame is admitted; the wire sends up to the frame budget and counts the rest (never silent).
@@ -462,53 +477,23 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
     let wsTargetClass!: TargetClass, wsScopeRunKey!: string, wsTelemetryRunId!: string | null
     let chosen!: PublicAddress, wsHeaders!: Record<string, string>, raw!: WebsocketWireResult
     let wsLive!: ReturnType<WsConversationCustody['begin']>
+    const deny: (origin: string, reason: string, code?: string) => never = (
+      origin,
+      reason,
+      code,
+    ) => {
+      const persona = personaHandle ? { persona: personaHandle } : {}
+      const hop = { method: 'WS', path: req.pathAndQuery, ...persona }
+      this.auditDenied(grant, origin, { reasonCode: 'broker_denied', reason, ...hop }, req.secrets)
+      throw new BrokerDenied(reason, code)
+    }
     const stages: ExchangeHooks['stages'] = {
       'request-admission': () => {
-        if (!gqlPlanValid) {
-          const reason = 'Invalid GraphQL-over-WebSocket subscription plan.'
-          const path = req.pathAndQuery
-          const audit = {
-            reasonCode: 'broker_denied' as const,
-            reason,
-            method: 'WS',
-            path,
-            ...(personaHandle ? { persona: personaHandle } : {}),
-          }
-          this.auditDenied(grant, req.origin, audit, req.secrets)
-          throw new BrokerDenied(reason)
-        }
-        if (subprotocols.some(protocol => !isValidWebsocketSubprotocol(protocol))) {
-          this.auditDenied(
-            grant,
-            req.origin,
-            {
-              reasonCode: 'broker_denied',
-              reason: 'Invalid WebSocket subprotocol offer.',
-              method: 'WS',
-              path: req.pathAndQuery,
-              ...(personaHandle ? { persona: personaHandle } : {}),
-            },
-            req.secrets,
-          )
-          throw new BrokerDenied('Invalid WebSocket subprotocol offer.')
-        }
-        if (gqlFrames.some(message => hasDestructiveContent(message))) {
-          this.auditDenied(
-            grant,
-            req.origin,
-            {
-              reasonCode: 'broker_denied',
-              reason: 'WebSocket subscription payload blocked by the destructive denylist.',
-              method: 'WS',
-              path: req.pathAndQuery,
-              ...(personaHandle ? { persona: personaHandle } : {}),
-            },
-            req.secrets,
-          )
-          throw new BrokerDenied(
-            'WebSocket subscription payload blocked by the destructive denylist.',
-          )
-        }
+        if (!gqlPlanValid) deny(req.origin, 'Invalid GraphQL-over-WebSocket subscription plan.')
+        if (subprotocols.some(protocol => !isValidWebsocketSubprotocol(protocol)))
+          deny(req.origin, 'Invalid WebSocket subprotocol offer.')
+        if (gqlFrames.some(message => hasDestructiveContent(message)))
+          deny(req.origin, 'WebSocket subscription payload blocked by the destructive denylist.')
         decision = this.admissionEngine.admit(
           {
             kind: 'websocket',
@@ -554,34 +539,10 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
             )
           : undefined
         effectiveOriginHeader = req.originHeader ?? cleanHeaders.origin ?? initialOrigin
-        if (hasFieldValueCtl(effectiveOriginHeader)) {
-          this.auditDenied(
-            grant,
-            initialOrigin,
-            {
-              reasonCode: 'broker_denied',
-              reason: 'Invalid WebSocket Origin header.',
-              method: 'WS',
-              path: req.pathAndQuery,
-              ...(personaHandle ? { persona: personaHandle } : {}),
-            },
-            req.secrets,
-          )
-          throw new BrokerDenied('Invalid WebSocket Origin header.')
-        }
-        if (
-          !originMatchesAttestation(effectiveOriginHeader, initialOrigin, req.originAttestation)
-        ) {
-          const reason = 'WebSocket Origin header disagrees with its host attestation.'
-          const audit = {
-            reasonCode: 'broker_denied' as const,
-            reason,
-            method: 'WS',
-            path: req.pathAndQuery,
-          }
-          this.auditDenied(grant, initialOrigin, audit, req.secrets)
-          throw new BrokerDenied(reason)
-        }
+        if (hasFieldValueCtl(effectiveOriginHeader))
+          deny(initialOrigin, 'Invalid WebSocket Origin header.')
+        if (!originMatchesAttestation(effectiveOriginHeader, initialOrigin, req.originAttestation))
+          deny(initialOrigin, 'WebSocket Origin header disagrees with its host attestation.')
         cleanHeaders.origin = effectiveOriginHeader
 
         const B = WS_BUDGETS
@@ -602,7 +563,10 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
           boundSignal(ctx),
           AbortSignal.timeout(timeoutMs + WS_BUDGETS.deadlineGraceMs),
         ])
-        wsScopeRunKey = this.resolveScopeRunKey(undefined, grant)
+        wsScopeRunKey = this.resolveScopeRunKey(
+          req.custody.kind === 'run' ? { runId: req.custody.runId } : undefined,
+          grant,
+        )
         secrets = wsRedactionSecrets(grant, req.secrets, this.getRegisteredSecrets(wsScopeRunKey))
         targetClassOverride = this.resolveTargetClassOverride(grant)
         wsTargetClass = classifyTargetClass(initialOrigin, {
@@ -629,6 +593,25 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
         wsHeaders = { ...cleanHeaders, ...(resolvedPersonaHeaders ?? {}) }
       },
       'rate-limit-lease': async ctx => {
+        const custody = wsRoundCustodyOf(req.custody)
+        const judge = this.authCustody.liveEgress.judgeOf(wsScopeRunKey, custody.roundId)
+        const { forkDial } = custody
+        const originRemap = grant.originRemap ?? null
+        const dial = brokerDialOf({ url, address: chosen, forkDial, originRemap })
+        const planned = [...sendMessages, ...gqlFrames].map(message => {
+          const { opcode, data } = outboundFrameOf(message)
+          return { opcode, payload: data }
+        })
+        const refusal = await admitBrokerWsHop(
+          this.authCustody,
+          judge,
+          {
+            ...{ runKey: wsScopeRunKey, personaHandle: personaHandle ?? null, custody },
+            ...{ url, dial, planned, now: this.now() },
+          },
+          deadline,
+        )
+        if (refusal !== null) deny(initialOrigin, refusal.message, refusal.code)
         // C47-MWPI: a WS session can mutate through frames, so it waits out a foreign exclusive prove/race hold
         // and counts as an in-flight origin mutation until its hop releases; a caller-held lease is re-entered.
         const hold = req.quiesceHold
@@ -682,11 +665,13 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
         ctx.hop.release = () => (releaseSlot(), quiesce.release(), channel.close(sentFrames)) // slot: session; quiesce: `101`
         const gate: WsMutationGate = {
           releaseUpgrade: () => quiesce.release(),
-          enterFrame: frameSignal =>
-            quiesceHop(
+          enterFrame: async (frameSignal, { opcode, data }) => {
+            await admitWsFrame(judge, { url, dial }, { opcode, payload: data }, frameSignal)
+            return quiesceHop(
               frameSignal,
               'WebSocket client frame admitted at the origin quiesce barrier',
-            ),
+            )
+          },
         }
         wsLive = this.wsConversationCustody.begin(
           this.options.storage ?? grant.storage,
@@ -731,6 +716,7 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
               mtls: this.transportConfig.mtls ?? null,
             },
             live: { gate, timeline: wsLive },
+            logicalHost: null,
           },
           graphqlWs: gqlPlan,
         }

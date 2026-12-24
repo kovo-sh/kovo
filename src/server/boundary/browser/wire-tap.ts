@@ -610,9 +610,13 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       ...lease, hopCustody: admission.hopCustody, onQuiesceAdmitted: hop.onQuiesceAdmitted,
       // Documents keep their 3xx so Chromium follows natively and SPA routers hydrate at the real URL.
       followRedirects: resourceType !== 'document',
-      admitRepeatedWrite: async repeated => {
-        if (await wireGuardRefuses(site.requestGuard, { ...repeated, setCookie: false }))
-          throw new Error('request_guard_refused: the visit guard refused a repeated write')
+      egress: {
+        plane: 'page_http',
+        roundId: site.brokerScope.session ?? null,
+        admitRepeatedWrite: async repeated => {
+          if (await wireGuardRefuses(site.requestGuard, { ...repeated, setCookie: false }))
+            throw new Error('request_guard_refused: the visit guard refused a repeated write')
+        },
       },
       // Pages need whole bodies: capture up to the registered ceiling, and read a larger body to its end for the page.
       maxBodyBytes: BROKER_RESPONSE_BODY_HARD_MAX_BYTES,

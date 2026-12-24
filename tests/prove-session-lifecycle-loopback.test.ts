@@ -325,6 +325,7 @@ test('production seam binding: the redeemed bearer is admitted on its round + or
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null } as const,
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/clients',

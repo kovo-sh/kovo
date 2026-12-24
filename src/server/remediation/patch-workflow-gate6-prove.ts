@@ -83,6 +83,7 @@ function brokerProveSend(
       ...(scope.assignmentId ? { assignmentId: scope.assignmentId } : {}),
       followRedirects: false,
       hopCustody: 'host_choreography',
+      egress: { plane: 'retest_replay', roundId: null },
     }
     return sendBrokerProveHop({
       factLog,

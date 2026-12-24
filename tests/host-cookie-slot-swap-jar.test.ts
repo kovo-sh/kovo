@@ -88,6 +88,7 @@ function harness(personas?: Grant['personas']) {
   const send = async (path: string, extra: Partial<BrokerHttpRequest>): Promise<string> => {
     const req: BrokerHttpRequest = {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null } as const,
       origin: ORIGIN,
       method: 'GET',
       pathAndQuery: path,
@@ -104,6 +105,7 @@ function harness(personas?: Grant['personas']) {
     const res = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null } as const,
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: path,

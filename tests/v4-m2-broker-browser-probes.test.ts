@@ -265,6 +265,7 @@ test('M2.1 session jar isolation: regex BVA, LRU caps, origin/path/secure scopin
       await assert.rejects(
         broker.executeHttp({
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: fx1.origin, method: 'GET', pathAndQuery: '/', session: bad }, grant, sig),
         BrokerDenied,
       )
@@ -272,6 +273,7 @@ test('M2.1 session jar isolation: regex BVA, LRU caps, origin/path/secure scopin
     for (const good of ['a', 'a_b-1'.padEnd(32, '0')]) {
       const ok = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', session: good, runId, assignmentId }, grant, sig)
       assert.equal(ok.status, 200)
     }
@@ -280,9 +282,11 @@ test('M2.1 session jar isolation: regex BVA, LRU caps, origin/path/secure scopin
     // loopback (a potentially trustworthy origin, the same rule vault replay and browser seeding apply).
     await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx1.origin, method: 'GET', pathAndQuery: '/login', session: 'jar-1', runId, assignmentId }, grant, sig)
     const adminEcho = JSON.parse((await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx1.origin, method: 'GET', pathAndQuery: '/admin/echo', session: 'jar-1', runId, assignmentId }, grant, sig)).body)
     assert.equal(adminEcho.hasSid, true)
     assert.equal(adminEcho.hasAdmin, true)
@@ -291,21 +295,25 @@ test('M2.1 session jar isolation: regex BVA, LRU caps, origin/path/secure scopin
 
     const pubEcho = JSON.parse((await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx1.origin, method: 'GET', pathAndQuery: '/public/echo', session: 'jar-1', runId, assignmentId }, grant, sig)).body)
     assert.equal(pubEcho.hasAdmin, false)
 
     // Origin2 must never receive jar-1 cookies
     const fx2Echo = JSON.parse((await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx2.origin, method: 'GET', pathAndQuery: '/echo', session: 'jar-1', runId, assignmentId }, grant, sig)).body)
     assert.equal(fx2Echo.cookie, '')
 
     // 40-cookie cap bounded <= 32
     await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx1.origin, method: 'GET', pathAndQuery: '/bake-many', session: 'jar-cap', runId, assignmentId }, grant, sig)
     await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', session: 'jar-cap', runId, assignmentId }, grant, sig)
     const sentCookieHdr = String(fx1.requests.at(-1)?.headers.cookie ?? '')
     const count = sentCookieHdr.split(';').filter((s: string) => s.trim().length > 0).length
@@ -318,11 +326,13 @@ test('M2.1 session jar isolation: regex BVA, LRU caps, origin/path/secure scopin
     // untouched jar cookies are merged in. Neither value may leak into the exchange result.
     await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx1.origin, method: 'GET', pathAndQuery: '/vault-collision', persona: 'vault_cookie', session: 'jar-vault', runId,
         assignmentId }, grant, sig)
     assert.ok(String(fx1.requests.at(-1)?.headers.cookie ?? '').includes('VAULT_AUTHORITATIVE_777'), 'Vault credential must seed the first persona request')
     const vaultEx = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', persona: 'vault_cookie', session: 'jar-vault', runId, assignmentId }, grant,
         sig)
     const vaultBody = JSON.parse(vaultEx.body)
@@ -373,12 +383,14 @@ test('M2.1 session jar isolation: regex BVA, LRU caps, origin/path/secure scopin
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', session: 'jar-1', runId, assignmentId }, grant, sig),
       BrokerDenied,
     )
     allowFx1 = true
     const afterRevoke = JSON.parse((await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', session: 'jar-1', runId, assignmentId }, grant, sig)).body)
     assert.equal(afterRevoke.hasSid, false)
   })
@@ -430,12 +442,15 @@ test('M2.2 csrfBind: extracts XSRF cookie, meta, hidden input, JSON token; rotat
     // Rotation on cookie XSRF-TOKEN -> binds X-XSRF-TOKEN with newest token
     await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'GET', pathAndQuery: '/cookie-init', session: 'c-rot' }, grant, sig)
     await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'GET', pathAndQuery: '/cookie-init', session: 'c-rot' }, grant, sig)
     const p1 = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'POST', pathAndQuery: '/submit', session: 'c-rot', csrfBind: true,
       headers: { 'Content-Type': 'application/json' }, body: '{}',
     }, grant, sig)
@@ -445,9 +460,11 @@ test('M2.2 csrfBind: extracts XSRF cookie, meta, hidden input, JSON token; rotat
     // Meta tag extraction -> binds X-CSRF-Token
     await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'GET', pathAndQuery: '/meta-init', session: 'c-meta' }, grant, sig)
     await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'POST', pathAndQuery: '/submit', session: 'c-meta', csrfBind: true,
       headers: { 'Content-Type': 'application/json' }, body: '{}',
     }, grant, sig)
@@ -456,9 +473,11 @@ test('M2.2 csrfBind: extracts XSRF cookie, meta, hidden input, JSON token; rotat
     // Hidden input extraction preserves detected field name in form POST
     await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'GET', pathAndQuery: '/form-init', session: 'c-form' }, grant, sig)
     await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'POST', pathAndQuery: '/submit', session: 'c-form', csrfBind: true,
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'user=bob',
     }, grant, sig)
@@ -467,9 +486,11 @@ test('M2.2 csrfBind: extracts XSRF cookie, meta, hidden input, JSON token; rotat
     // JSON token extraction binds JSON field + header
     await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'GET', pathAndQuery: '/json-init', session: 'c-json' }, grant, sig)
     await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'POST', pathAndQuery: '/submit', session: 'c-json', csrfBind: true,
       headers: { 'Content-Type': 'application/json' }, body: '{"action":"save"}',
     }, grant, sig)
@@ -480,6 +501,7 @@ test('M2.2 csrfBind: extracts XSRF cookie, meta, hidden input, JSON token; rotat
     // Clean no-op when jar has no CSRF token
     const noop = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'POST', pathAndQuery: '/submit', session: 'c-empty', csrfBind: true,
       headers: { 'Content-Type': 'application/json' }, body: '{}',
     }, grant, sig)
@@ -542,13 +564,16 @@ test('M2.3 authMutation: all 7 primitives mutate JWT on wire, mint canary when u
     // Broker rejects missing persona, Tier < 2, and public claim_swap
     await assert.rejects(broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'GET', pathAndQuery: '/', authMutation: { kind: 'alg_none' } }, grant, sig), BrokerDenied)
     await assert.rejects(broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'GET', pathAndQuery: '/', persona: 'jwt_p', authMutation: { kind: 'alg_none' } }, makeLabGrant(fx.origin,
         { tier: 1, personas }), sig), BrokerDenied)
     await assert.rejects(broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'GET', pathAndQuery: '/', persona: 'jwt_p', authMutation: { kind: 'claim_swap',
         claims: { role: 'admin' } } }, makePublicGrant(fx.origin, { tier: 2, personas }), sig), BrokerDenied)
 
@@ -565,6 +590,7 @@ test('M2.3 authMutation: all 7 primitives mutate JWT on wire, mint canary when u
     for (const mut of cases) {
       const ex = await broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'jwt_p', authMutation: mut, runId, assignmentId,
       }, grant, sig)
       const wireJwt = String(fx.requests.at(-1)?.headers.authorization ?? '').slice(7)
@@ -604,6 +630,7 @@ test('M2.4 Tier-2 sandboxWriteAllowlist: explicit [] blocks even in local-lab, w
     await assert.rejects(
       broker.executeHttp({
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{}' }, makeLabGrant(fx.origin, { tier: 2,
           sandboxWriteAllowlist: [] }), sig),
       BrokerDenied,
@@ -618,28 +645,35 @@ test('M2.4 Tier-2 sandboxWriteAllowlist: explicit [] blocks even in local-lab, w
     })
     const ok1 = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{"q":1}' }, grant, sig)
     const ok2 = await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'POST', pathAndQuery: '/actions/run', body: '["1"]' }, grant, sig)
     assert.equal(ok1.status, 200)
     assert.equal(ok2.status, 200)
 
     await assert.rejects(broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'POST', pathAndQuery: '/api/search-admin', body: '{}' }, grant, sig), BrokerDenied)
     await assert.rejects(broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'POST', pathAndQuery: '/api/search/../admin', body: '{}' }, grant, sig), BrokerDenied)
     await assert.rejects(broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'DELETE', pathAndQuery: '/api/search' }, grant, sig), BrokerDenied)
     await assert.rejects(broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', multipartParts: [{ name: 'f', contentType: 'text/plain',
         content: 'x' }] }, grant, sig), BrokerDenied)
     await assert.rejects(broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: 'rm -rf /' }, grant, sig), BrokerDenied)
   })
 })
@@ -673,9 +707,11 @@ test('M2.5 ?_gcb= enforcement and cache_differential (#13) schema rejects a dupl
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     await assert.rejects(broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'GET', pathAndQuery: '/home', probeClass: 'cache_poison_deception' }, grant, sig), BrokerDenied)
     await assert.rejects(broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'GET', pathAndQuery: '/home?_gcb=short', probeClass: 'cache_poison_deception' }, grant, sig), BrokerDenied)
 
     // cache_differential schema rejects duplicate literal _gcb
@@ -1050,6 +1086,7 @@ test('M2.11 & M2.12 broker/browser no longer scan gn2o_ markers & Zero-LLM telem
     // carrying the marker on another endpoint promotes a row, writes a fact, or creates a finding.
     await broker.executeHttp({
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fx.origin, method: 'GET', pathAndQuery: '/admin/audit', runId, assignmentId }, grant, sig)
     await browser.visitPage(
       { origin: fx.origin, pathAndQuery: '/admin/audit', runId, assignmentId, requestGuard: UNGUARDED_REQUESTS },

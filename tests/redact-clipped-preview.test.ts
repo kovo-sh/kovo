@@ -261,6 +261,7 @@ describe('broker response cut at the body cap (real 127.0.0.1 server)', () => {
         return await broker.executeHttp(
           {
             hopCustody: 'host_choreography',
+            egress: { plane: 'script_http', roundId: null },
             origin,
             method: 'GET',
             pathAndQuery: '/account',

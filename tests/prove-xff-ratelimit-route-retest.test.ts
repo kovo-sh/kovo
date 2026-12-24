@@ -37,6 +37,7 @@ async function brokeredHop(t: TestContext) {
   const headers = { 'x-forwarded-for': '198.51.100.9' }
   const brokerRequest: BrokerHttpRequest = {
     hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
     origin,
     method: 'GET',
     pathAndQuery: PATH,

@@ -131,6 +131,7 @@ function harness(
       {
         ...{
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null } as const,
           origin: ORIGIN,
           persona: handle,
           runId,

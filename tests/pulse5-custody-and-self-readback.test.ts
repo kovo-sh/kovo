@@ -320,6 +320,7 @@ test('broker loopback: the lazy GET /api/users/3 admits unrelated rows 3 and kee
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: ORIGIN,
         persona: p,
         runId,

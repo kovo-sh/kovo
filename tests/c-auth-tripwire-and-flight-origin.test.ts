@@ -145,7 +145,13 @@ function lab(t: TestContext, apps: readonly App[], relogin: Relogin) {
   const send = (a: App, pathAndQuery: string, extra: Partial<BrokerHttpRequest> = {}) =>
     broker.executeHttp(
       {
-        ...{ hopCustody: 'host_choreography', origin: a.origin, method: 'GET', pathAndQuery },
+        ...{
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null } as const,
+          origin: a.origin,
+          method: 'GET',
+          pathAndQuery,
+        },
         ...{ persona: persona.handle, runId, followRedirects: false, ...extra },
       },
       grant,

@@ -51,6 +51,8 @@ export type WsSessionOptions = {
   readonly maxBufferedBytes: number
   /** Read-only caller header plane (absent = none); canonicalized before the upgrade request is framed. */
   headers?: HeaderBag
+  /** `Host` of a socket dialed elsewhere (a lab fork answers as the target); absent or `null`: the dialed authority. */
+  logicalHost?: string | null
   /** Convenience cookie attachment: appended as a `Cookie` header when no Cookie header is set. */
   cookie?: string
   subprotocols?: string[] | undefined
@@ -239,7 +241,7 @@ export class WebSocketSession {
       .digest('base64')
     const headers = canonicalizeUniqueHeaders(
       {
-        host: url.host,
+        host: options.logicalHost ?? url.host,
         upgrade: 'websocket',
         connection: 'Upgrade',
         'sec-websocket-key': key,

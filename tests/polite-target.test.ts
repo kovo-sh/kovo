@@ -171,6 +171,7 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
   const first = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fixture.origin, method: 'GET', pathAndQuery: '/throttle/once?retryAfter=1&key=ra', runId: 'run-polite-429' },
     grant,
     signal,
@@ -200,6 +201,7 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
   const second = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fixture.origin, method: 'GET', pathAndQuery: '/throttle/once?retryAfter=1&key=ra', runId: 'run-polite-429' },
     grant,
     signal,
@@ -214,6 +216,7 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
   const third = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fixture.origin, method: 'GET', pathAndQuery: '/throttle/always?retryAfter=0', runId: 'run-polite-429' },
     grant,
     signal,
@@ -222,6 +225,7 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
   const fourth = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fixture.origin, method: 'GET', pathAndQuery: '/throttle/always?retryAfter=0', runId: 'run-polite-429' },
     grant,
     signal,
@@ -263,6 +267,7 @@ test('R2-16.3: polite-target 503 and Cloudflare 52x bursts open origin breaker u
     const res = await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fixture.origin, method: 'GET', pathAndQuery: '/transient/500', probeClass: 'sqli_boolean', runId: 'run-polite-52x' },
       grant,
       signal,
@@ -277,6 +282,7 @@ test('R2-16.3: polite-target 503 and Cloudflare 52x bursts open origin breaker u
   const first522 = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fixture.origin, method: 'GET', pathAndQuery: '/edge-down/522', probeClass: 'sqli_boolean', runId: 'run-polite-52x' },
     grant,
     signal,
@@ -288,6 +294,7 @@ test('R2-16.3: polite-target 503 and Cloudflare 52x bursts open origin breaker u
     () => broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fixture.origin, method: 'GET', pathAndQuery: '/edge-down/525', probeClass: 'ssti_math', runId: 'run-polite-52x' },
       grant,
       signal,
@@ -314,6 +321,7 @@ test('R2-16.3: polite-target 503 and Cloudflare 52x bursts open origin breaker u
   const first503 = await broker.executeHttp(
     {
       hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
       origin: fixture.origin, method: 'GET', pathAndQuery: '/edge-down/503', probeClass: 'xxe_canary', runId: 'run-polite-52x' },
     grant,
     signal,
@@ -323,6 +331,7 @@ test('R2-16.3: polite-target 503 and Cloudflare 52x bursts open origin breaker u
     () => broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: fixture.origin, method: 'GET', pathAndQuery: '/edge-down/503', probeClass: 'xxe_canary', runId: 'run-polite-52x' },
       grant,
       signal,
@@ -368,6 +377,7 @@ test('R2-16.4: per-IP aggregate RPS & concurrency buckets cap IP-literal multi-p
       ipBroker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: ipOrigins[idx % ipOrigins.length]!, method: 'GET', pathAndQuery: `/health?i=${idx}`, runId: 'run-ip-multiport' },
         ipGrant,
         signal,
@@ -413,6 +423,7 @@ test('R2-16.4: per-IP aggregate RPS & concurrency buckets cap IP-literal multi-p
       vhostBroker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: vhostOrigins[idx % vhostOrigins.length]!, method: 'GET', pathAndQuery: '/slow?delayMs=80', runId: 'run-ip-vhost' },
         vhostGrant,
         signal,
@@ -448,6 +459,7 @@ test('R2-16.4: per-IP aggregate RPS & concurrency buckets cap IP-literal multi-p
       singleOriginBroker.executeHttp(
         {
           hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
           origin: serverA.origin, method: 'GET', pathAndQuery: '/slow?delayMs=80', runId: 'run-single-ext' },
         singleGrant,
         signal,

@@ -154,6 +154,7 @@ test('broker loopback: device 2 reaches the app, the persona own user record 2 i
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: ORIGIN,
         persona: p,
         runId,

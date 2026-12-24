@@ -285,6 +285,7 @@ export function brokerRetestWebsocketPort(input: {
       broker.probeWebsocket(
         {
           ...sent,
+          custody: { kind: 'grant' },
           ...(actor ? { persona: actor } : {}),
           maxFrames: B.maxFrames,
           maxBytes: B.maxBytes,

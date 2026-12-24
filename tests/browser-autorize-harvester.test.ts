@@ -426,6 +426,7 @@ describe('run-scoped baseline persona SessionJar', () => {
       runId: 'run-jar',
       assignmentId: 'threat_model',
       hopCustody: 'host_choreography' as const,
+      egress: { plane: 'script_http', roundId: null } as const,
     }
     await broker.executeHttp(harvestReq, grant, signal)
 
@@ -441,6 +442,7 @@ describe('run-scoped baseline persona SessionJar', () => {
     await broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin: JAR_ORIGIN,
         method: 'GET',
         pathAndQuery: '/api/me',
@@ -475,6 +477,7 @@ describe('run-scoped baseline persona SessionJar', () => {
         persona: 'owner',
         runId: 'run-jar',
         assignmentId: 'clone',
+        egress: { plane: 'script_http', roundId: null },
         jarIsolation: 'isolated',
       } as never,
       grant,
