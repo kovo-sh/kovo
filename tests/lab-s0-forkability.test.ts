@@ -20,7 +20,11 @@ import { startRunForkPrewarm } from '../src/server/orchestration/run-fork-prewar
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { dsnAliasAnchors, inspectContainerMeta, readDsn } from '../src/server/runtime/lab/lab-db-anchor.ts'
+import {
+  dsnAliasAnchors,
+  inspectContainerMeta,
+  readDsn,
+} from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import {
@@ -1002,7 +1006,10 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     const failed = bootedPort(t, bootedTopology(web, { ...migrate, exitCode: 1 }))
     const reading = await failed.port.forkability(t.signal)
     assert.equal(faultOf(reading), 'db_discovery_incomplete')
-    assert.match(reading.kind === 'unsettled' ? reading.detail : '', /migrate-0a of the run is not up/)
+    assert.match(
+      reading.kind === 'unsettled' ? reading.detail : '',
+      /migrate-0a of the run is not up/,
+    )
   })
 
   /** A lab a real `LabRunner` boots (`web`, a `migrate` step that exits, and `more`), discovered for real. */
@@ -1012,7 +1019,10 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     migrateExit = 0,
   ): Promise<S0Reading> {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-s0-boot-'))
-    const [repoDir, runId] = [join(dir, 'repo'), `run-s0-boot-${more[0]?.name ?? 'none'}-${migrateExit}`]
+    const [repoDir, runId] = [
+      join(dir, 'repo'),
+      `run-s0-boot-${more[0]?.name ?? 'none'}-${migrateExit}`,
+    ]
     mkdirSync(repoDir)
     writeFileSync(join(repoDir, 'server.js'), '')
     const engine = bootedLabEngine(t)
@@ -1047,7 +1057,11 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     assert.equal(standingOf(await bootedByRunner(t, [])).reason, 'no_lab_db')
     const crashed = await bootedByRunner(t, [], 1)
     assert.match(crashed.kind === 'unsettled' ? crashed.detail : '', /is not up/)
-    const login = { POSTGRESQL_USERNAME: 'app', POSTGRESQL_PASSWORD: 'pw', POSTGRESQL_DATABASE: 'app' }
+    const login = {
+      POSTGRESQL_USERNAME: 'app',
+      POSTGRESQL_PASSWORD: 'pw',
+      POSTGRESQL_DATABASE: 'app',
+    }
     for (const [service, kind] of [
       [{ name: 'store', image: 'bitnami/postgresql:16', env: login }, 'postgres'],
       [{ name: 'docs', image: 'mongo:7' }, 'mongo'],

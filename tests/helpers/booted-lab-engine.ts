@@ -3,8 +3,8 @@
  * containers the runner's own `docker run` argvs launched (their labels, env and image), so whatever reads the engine
  * afterwards sees the lab Kovo planned. The lab proxy it starts is a real unix-socket HTTP server answering 200.
  */
-import { createServer } from 'node:net'
-import type { Server } from 'node:net'
+import { createServer } from 'node:http'
+import type { Server } from 'node:http'
 import { join } from 'node:path'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 
@@ -27,7 +27,6 @@ const flagValues = (argv: readonly string[], flag: string): string[] =>
   argv.flatMap((arg, i) => (argv[i - 1] === flag ? [arg] : []))
 
 const PROXY_SOURCE = 'type=bind,source='
-const OK = 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'
 
 const documentOf = (c: Launched): Record<string, unknown> => ({
   Id: c.id,
@@ -49,23 +48,26 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
   const containers = new Map<string, Launched>()
   const proxies: Server[] = []
   t.after(async () => {
-    for (const server of proxies) await new Promise<void>(done => server.close(() => done()))
+    for (const server of proxies) {
+      server.closeAllConnections()
+      await new Promise<void>(done => server.close(() => done()))
+    }
   })
 
   const launch = async (argv: readonly string[]): Promise<string> => {
     const name = flagValues(argv, '--name')[0] ?? ''
     const id = (containers.size + 1).toString(16).padStart(64, '0')
     const labels = Object.fromEntries(
-      flagValues(argv, '--label').map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]),
+      flagValues(argv, '--label').map(l => [
+        l.slice(0, l.indexOf('=')),
+        l.slice(l.indexOf('=') + 1),
+      ]),
     )
     containers.set(name, { id, name, labels, env: flagValues(argv, '-e'), exitCode: null })
     if (labels['dev.kovo.role'] === 'proxy') {
       const mount = argv.find(arg => arg.startsWith(PROXY_SOURCE)) ?? ''
       const dir = mount.slice(PROXY_SOURCE.length, mount.indexOf(',target='))
-      const server = createServer(socket => {
-        socket.once('data', () => socket.end(OK))
-        socket.on('error', () => undefined)
-      })
+      const server = createServer((_req, res) => res.end('ok'))
       await new Promise<void>(up => server.listen(join(dir, 'proxy.sock'), up))
       proxies.push(server)
     }
@@ -84,8 +86,10 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
         .filter(key => key !== '')
         .reduce<unknown>((value, key) => (value as Record<string, unknown>)[key], doc)
     const format = argv.find(arg => arg.includes('{{')) ?? '{{json .}}'
-    return format.replace(/\{\{(json )?\.([\w.]*)\}\}/g, (_all, json: string | undefined, path: string) =>
-      json === undefined ? String(at(path)) : JSON.stringify(at(path)),
+    return format.replace(
+      /\{\{(json )?\.([\w.]*)\}\}/g,
+      (_all, json: string | undefined, path: string) =>
+        json === undefined ? String(at(path)) : JSON.stringify(at(path)),
     )
   }
 
@@ -98,7 +102,9 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
       const all = args.some(arg => arg === '--all' || arg === '-a' || arg === '-aq')
       return [...containers.values()]
         .filter(c => all || c.exitCode === null)
-        .filter(c => labels.every(l => Object.entries(c.labels).some(([k, v]) => l === `${k}=${v}`)))
+        .filter(c =>
+          labels.every(l => Object.entries(c.labels).some(([k, v]) => l === `${k}=${v}`)),
+        )
         .map(c => c.id)
         .join('\n')
     }

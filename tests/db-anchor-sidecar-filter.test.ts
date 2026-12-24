@@ -171,7 +171,11 @@ describe('dsnAliasAnchors', () => {
   test('a value whose query names another host or socket anchors nothing, and is a typed gap', async () => {
     for (const query of ['host=pg', 'Host=pg', 'socket=/run/mysqld/mysqld.sock', 'service=main']) {
       const dsn = app(`DATABASE_URL=postgres://mail-relay/app?${query}`)
-      assert.deepEqual(await anchorsOf([dsn, relay()]), { anchored: [], gaps: ['dsn_unread'] }, query)
+      assert.deepEqual(
+        await anchorsOf([dsn, relay()]),
+        { anchored: [], gaps: ['dsn_unread'] },
+        query,
+      )
     }
     const plain = app('DATABASE_URL=postgres://mail-relay/app?sslmode=disable')
     assert.deepEqual(await anchorsOf([plain, relay()]), { anchored: [RELAY], gaps: [] })
@@ -195,7 +199,11 @@ describe('dsnAliasAnchors', () => {
       '--max-old-space-size=4096',
       'https://a.example https://b.example',
     ])
-      assert.deepEqual(await anchorsOf([app(`X=${value}`), relay()]), { anchored: [], gaps: [] }, value)
+      assert.deepEqual(
+        await anchorsOf([app(`X=${value}`), relay()]),
+        { anchored: [], gaps: [] },
+        value,
+      )
     const dsn = app('X=postgres://app/x?host=db')
     assert.deepEqual(await anchorsOf([dsn]), { anchored: [], gaps: [] }, 'no outside container')
     assert.deepEqual(await anchorsOf([dsn, relay()], attested), { anchored: [], gaps: [] })
