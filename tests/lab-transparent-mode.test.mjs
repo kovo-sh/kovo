@@ -564,6 +564,7 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
     ])
     assert.deepEqual(svc.depends_on, {
       'kovo-egress': { condition: 'service_healthy' },
+      'kovo-ext': { condition: 'service_healthy' },
       'kovo-trust': { condition: 'service_completed_successfully' },
     })
   }
@@ -572,7 +573,11 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
   assert.equal(trust.network_mode, 'none')
   assert.deepEqual(trust.cap_drop, ['ALL'])
   assert.equal(trust.image, override.services['kovo-egress'].image)
-  assert.deepEqual(Object.keys(override.volumes).sort(), ['kovo-trust', 'kovo-trust-emulate'])
+  assert.deepEqual(Object.keys(override.volumes).sort(), [
+    'kovo-ext-data',
+    'kovo-trust',
+    'kovo-trust-emulate',
+  ])
   // The real copy script, on temp dirs standing in for its mounts: each volume holds exactly its files (only the
   // sidecar's holds its leaf key), read-only; a second run (a reboot) replaces them.
   const delivered = runTrustCopy(t, override)

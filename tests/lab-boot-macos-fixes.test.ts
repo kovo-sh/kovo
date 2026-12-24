@@ -212,7 +212,11 @@ test('several candidate ports: the one answering HTTP is the entry; a database p
   const aliased = Object.keys(overridden).filter(
     name => overridden[name].networks?.default?.aliases,
   )
-  assert.deepEqual(aliased.sort(), ['db', 'web'])
+  assert.deepEqual(
+    aliased.sort(),
+    ['db', 'kovo-ext', 'web'],
+    "the candidates, and Kovo's own fakes",
+  )
   assert.equal(lab.readLabRecord(f.home, f.project).restore.service, 'web')
 
   const both = await world(f, { model: m }).boot()

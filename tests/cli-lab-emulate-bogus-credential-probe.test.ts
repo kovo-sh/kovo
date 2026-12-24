@@ -7,13 +7,15 @@
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import type http from 'node:http'
 import https from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { KOVO_IMAGE, withEgressFakes } from './helpers/lab-egress-engine.ts'
 import { connectGate, labIdpCli, startIdpLab } from './helpers/lab-idp-lab.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
@@ -436,7 +438,7 @@ const scriptEngine = (t: test.TestContext, seen: string[][]) => ({
 test('every routed sign-in endpoint refuses forged tokens, codes, clients and redirect URIs', async t => {
   const lab = await startIdpLab(t, SIGN_IN, ['http://web:3000'])
   const seen: string[][] = []
-  const where = { kovoId: KOVO_ID, plan: lab.plan, caPem: lab.edge.caPem, timeoutMs: 5_000 }
+  const where = { kovoId: KOVO_ID, config: lab.plan, caPem: lab.edge.caPem, timeoutMs: 5_000 }
   const { host: gateAddress, port } = lab.edge.proxy
   // The gate's port is fixed in a lab; the loopback gate's is not, so the request on stdin is pointed at it.
   const engine = scriptEngine(t, seen)
@@ -456,7 +458,7 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
     assert.ok(!seen.flat().join(' ').includes(client.clientSecret), 'no secret on a command line')
 
   // Every routed host that takes a credential is asked, and each kind of forgery on each provider.
-  const asked = lab.plan.config.providers.flatMap((p: any) => labIdpCli.idpChecks(p))
+  const asked = lab.plan.providers.flatMap((p: any) => labIdpCli.idpChecks(p))
   const hosts = lab.routes.kind === 'gate' ? lab.routes.hosts.map(h => h.host).sort() : []
   assert.deepEqual([...new Set(asked.map((c: any) => c.host))].sort(), hosts)
   assert.deepEqual([...new Set(asked.map((c: any) => c.name))].sort(), [
@@ -501,7 +503,11 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
     /did not refuse an unknown client id: GET .*\/o\/oauth2\/auth answered 302/,
   )
   const missing = await probeWith(path => (path === '/userinfo' ? 404 : null))
-  assert.match(missing.reason, /mock-idp\.test\/userinfo answered 404/, 'no refusal is no proof')
+  assert.match(
+    missing.reason,
+    /GET http:\/\/mock-idp:8080\/userinfo answered 404/,
+    'no refusal is no proof',
+  )
 })
 
 /** The lab's sign-in hosts on another front: `accepts` answers a path itself, anything else is refused with 401. */
@@ -511,18 +517,23 @@ async function tamperedFront(
   accepts: (path: string) => number | null,
 ) {
   const hosts = lab.routes.kind === 'gate' ? lab.routes.hosts.map(h => h.host) : []
+  const tlsHosts = hosts.filter(h => h !== 'mock-idp')
   const ca = labCa.createLabCa('app-a', Date.now())
-  const leaf = labCa.issueLeaf(ca, hosts, Date.now())
-  const front = https.createServer({ key: leaf.key, cert: leaf.cert }, (req, res) => {
+  const leaf = labCa.issueLeaf(ca, tlsHosts, Date.now())
+  const answer: http.RequestListener = (req, res) => {
     req.resume()
     res.writeHead(accepts(new URL(req.url ?? '/', 'https://x').pathname) ?? 401).end()
-  })
-  await new Promise<void>(r => front.listen(0, '127.0.0.1', r))
+  }
+  const tlsFront = https.createServer({ key: leaf.key, cert: leaf.cert }, answer)
+  await new Promise<void>(r => tlsFront.listen(0, '127.0.0.1', r))
   t.after(async () => {
-    front.closeAllConnections()
-    await new Promise(r => front.close(r))
+    tlsFront.closeAllConnections()
+    await new Promise(r => tlsFront.close(r))
   })
-  const proxy = await connectGate(t, hosts, (front.address() as AddressInfo).port)
+  const secure = (tlsFront.address() as AddressInfo).port
+  const { port: plain } = await listenDisposable(t, answer)
+  const at = new Map<string, number>(tlsHosts.map(host => [`${host}:443`, secure]))
+  const proxy = await connectGate(t, at.set('mock-idp:8080', plain))
   return { proxy, ca: ca.cert as string }
 }
 
@@ -575,24 +586,31 @@ test('a boot with signIn adds the provider, routes its hosts, and stops when it 
     ],
   )
   const routed = (routes as any).routes.hosts.filter((h: any) => h.vendor === 'mock-idp')
-  assert.equal(routed.length, 7)
+  assert.equal(routed.length, 7, 'six Google and Microsoft hosts, and the lab issuer mock-idp')
   const doc = JSON.parse(
     override.replaceAll('!reset []', '[]').replaceAll(/!override (\[[^\]]*\])/g, '$1'),
   )
-  const idp = doc.services['kovo-idp']
-  assert.equal(idp.image, `sha256:${'b'.repeat(64)}`, "the Kovo server's own image")
-  assert.deepEqual(idp.networks, { default: {} }, 'only the lab network: no route out')
-  assert.equal(idp.ports, undefined)
-  assert.equal(idp.environment.KOVO_COMPAT_TLS, '/etc/kovo/fake-tls.json')
+  const ext = doc.services['kovo-ext']
+  assert.equal(ext.image, KOVO_IMAGE, "the Kovo server's own image")
   assert.deepEqual(
-    idp.volumes.map((v: any) => [v.source, v.read_only]),
-    [['kovo-trust-kovo-idp', true]],
+    ext.networks,
+    { default: { aliases: ['kovo-ext', 'mock-idp', 'mock-smtp'] } },
+    'only the lab network: no route out',
   )
-  assert.deepEqual(doc.services.web.depends_on['kovo-idp'], { condition: 'service_healthy' })
+  assert.equal(ext.ports, undefined)
+  assert.equal(ext.environment.KOVO_COMPAT_TLS, '/etc/kovo/fake-tls.json')
+  assert.deepEqual(
+    ext.volumes.map((v: any) => [v.source, v.read_only]),
+    [
+      ['kovo-ext-data', undefined],
+      ['kovo-trust-kovo-ext', true],
+    ],
+  )
+  assert.deepEqual(doc.services.web.depends_on['kovo-ext'], { condition: 'service_healthy' })
   const gate = JSON.parse(doc.services['kovo-egress'].environment.KOVO_EGRESS_GATE)
   assert.deepEqual(
     gate.fakes.find((x: any) => x.name === 'accounts.google.com'),
-    { name: 'accounts.google.com', host: 'kovo-idp', port: 9443 },
+    { name: 'accounts.google.com', host: 'kovo-ext', port: 9443 },
   )
   assert.ok(!gate.allow.includes('accounts.google.com'), 'never forwarded to the real host')
   assert.equal(JSON.stringify(doc.services.web).includes('lab-ada-1'), false)

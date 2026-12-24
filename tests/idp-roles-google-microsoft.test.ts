@@ -14,7 +14,6 @@ import { labIdpProof } from '../src/server/core/auth/lab-idp-challenge.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import { oidcSeedView } from '../src/server/runtime/lab/seed-oidc-view.ts'
 import {
-  imageEngine,
   labIdpCli,
   labRepo,
   postForm,
@@ -162,11 +161,11 @@ describe('role and group claims', () => {
     ])
     const login = await openIdLogin(
       lab,
-      'https://mock-idp.test/.well-known/openid-configuration',
+      'http://mock-idp:8080/.well-known/openid-configuration',
       ADA,
     )
-    assert.equal(login.claims['iss'], 'https://mock-idp.test')
-    const userinfo = await login.profile('https://mock-idp.test/userinfo')
+    assert.equal(login.claims['iss'], 'http://mock-idp:8080')
+    const userinfo = await login.profile('http://mock-idp:8080/userinfo')
     for (const claims of [login.claims, userinfo]) {
       assert.deepEqual(claims['app_roles'], ['admin'])
       assert.deepEqual(claims['groups'], ['eng', 'billing'])
@@ -396,8 +395,8 @@ describe('the lab file', () => {
         'KOVO_MICROSOFT_TENANT_ID',
       ],
     )
-    const plan = await labIdpCli.planLabIdp(imageEngine, repo, file, [APP])
-    assert.deepEqual(plan.config.providers[0].client.redirectUris, [`${APP}${CALLBACK}`, callback])
+    const plan = labIdpCli.planLabIdp(repo, file, [APP])
+    assert.deepEqual(plan.providers[0].client.redirectUris, [`${APP}${CALLBACK}`, callback])
     const reports = JSON.stringify(labIdpCli.signInReports(file))
     for (const line of env.trim().split('\n'))
       assert.ok(!reports.includes(line.split('=')[1]!), 'a report names variables, never values')
