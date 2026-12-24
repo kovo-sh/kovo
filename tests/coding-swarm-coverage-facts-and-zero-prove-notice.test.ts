@@ -125,7 +125,7 @@ describe('Root untouched-surface raw facts', () => {
         remainingWallSec: 600,
         tier0Open: ['GET /api/items/:id cross_tenant_read'],
         unprovedLive2xxOps: [],
-        unprobedWriteRoutes: [],
+        unprobedWriteRoutes: { total: 0, added: [], file: null },
         noWriteSiblingOps: [],
         observedReadOnlyIdRoutes: [],
         unprobedRouteFamilies: ['/api/orders'],

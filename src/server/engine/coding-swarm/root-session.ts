@@ -193,6 +193,11 @@ export function acknowledgeRoleDeliveries(role: SwarmSessionRole): void {
   }
 }
 
+/** A checkpoint reset opened a fresh conversation: the Root's delta-rendered facts start over. */
+export function noteRoleFreshConversation(role: SwarmSessionRole): void {
+  if (role.kind === 'root') role.orchestrator.noteFreshConversation()
+}
+
 /**
  * Role facts appended to the `[host progress]` line (`''` for a child): the
  * Root's footer delta against its session baseline `footer` (`renderRootFooterDelta`), returned with the next baseline.

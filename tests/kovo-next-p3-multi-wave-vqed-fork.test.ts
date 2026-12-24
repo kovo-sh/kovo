@@ -98,8 +98,10 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
     operationKey: 'GET /api/items/:id',
   })
 
-  const req = (system: string, user: string) => [
+  const PRELUDE = 'frozen app prelude'
+  const req = (system: string, user: string, prelude = PRELUDE) => [
     { role: 'system' as const, content: system },
+    { role: 'user' as const, content: prelude },
     { role: 'user' as const, content: user },
   ]
 
@@ -119,7 +121,10 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
     assert.equal(Buffer.compare(Buffer.from(a.prefix[0]!.content), Buffer.from(SYSTEM)), 0)
     assert.deepEqual(
       a.prefix,
-      [{ role: 'system', content: SYSTEM }],
+      [
+        { role: 'system', content: SYSTEM },
+        { role: 'user', content: PRELUDE },
+      ],
       'only the head is the fork prefix',
     )
     assert.equal(
@@ -131,8 +136,16 @@ describe('byte-identical KV-prefix attempt_group fork', () => {
       () => forks.observeRequest('w2', req(`${SYSTEM} drifted`, 'u')),
       /drifted from the frozen KV prefix/,
     )
+    assert.throws(
+      () => forks.observeRequest('w2', req(SYSTEM, 'u', 'another prelude')),
+      /drifted from the frozen KV prefix/,
+    )
+    assert.throws(
+      () => forks.observeRequest('w2', req(SYSTEM, 'u').slice(0, 1)),
+      /sent 1 of the 2 frozen KV prefix messages/,
+    )
     assert.deepEqual(counters.filter(n => n === 'fork.kv_prefix_shared').length, 2)
-    const guard = createKvPrefixGuard({ prefixMessages: 1 })
+    const guard = createKvPrefixGuard({ prefixMessages: 2 })
     forkWorkerPrefix(guard, 'g2', 0, 'w5', req(SYSTEM, 'a'))
     forkWorkerPrefix(guard, 'g2', 1, 'w6', req(SYSTEM, 'b'))
     assert.equal(guard.telemetry().kvPrefixStable, true)

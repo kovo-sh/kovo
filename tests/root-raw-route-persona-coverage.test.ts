@@ -237,7 +237,7 @@ describe('Root dynamic observation: raw probe coverage, remaining wall time, fre
       remainingWallSec: 480,
       tier0Open: [],
       unprovedLive2xxOps: [],
-      unprobedWriteRoutes: ['POST /api/gamma'],
+      unprobedWriteRoutes: { total: 1, added: ['POST /api/gamma'], file: null },
       noWriteSiblingOps: [],
       observedReadOnlyIdRoutes: [],
       unprobedRouteFamilies: [],

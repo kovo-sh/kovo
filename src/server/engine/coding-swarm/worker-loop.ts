@@ -484,6 +484,7 @@ class MinimalCodingWorker {
     this.seenResets = this.session.checkpointResets
     const latestRound = this.exploreSeq > 0 ? `r${this.exploreSeq}` : null
     this.rootFooter = FRESH_ROOT_FOOTER
+    role.noteRoleFreshConversation(this.o.role)
     const content = renderCheckpointResumeFacts({ reset: this.seenResets, latestRound })
     await this.session.append(
       { role: 'user', content },
