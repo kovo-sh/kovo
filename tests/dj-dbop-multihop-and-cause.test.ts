@@ -7,7 +7,10 @@
  *   - E2: `locateDbCanaries` judges contested rows by the full live walk and refuses every multi-row set with a typed
  *     `AmbiguousCause`: a 0-FK audit copy beside the owned row stays refused (`owned_plus_no_fk_copy`, CE-12), as do
  *     `multiple_owned_rows`, `multiple_cells` and `multiple_databases`; an FK-dominant walked pair still narrows;
- *     `requestVerdict` covers `unkeyed_companion` / `unowned_copy` and `standingOf` every `RowOwnerCustody`.
+ *     `requestVerdict` covers `unkeyed_companion` / `unowned_copy` and `standingOf` every `RowOwnerCustody`;
+ *   - P38 `created_wire_key`: the post-create locate (`captureCreatePostSnapshot`) narrows an all-owned, non-FK-dominated
+ *     pair to the ONE row the create's wire keys name; a key naming both rows, or none, stays `multiple_owned_rows`, and a
+ *     no-FK or foreign copy refuses before any key narrowing.
  * Synthetic names only (`articles`, `reviews`, `alice` / `bob` / `carol`).
  */
 import assert from 'node:assert/strict'
@@ -23,6 +26,7 @@ import {
   type DbConnection,
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
+import { captureCreatePostSnapshot } from '../src/server/runtime/lab/db-row-create-scan.ts'
 import {
   captureDbRowSnapshot,
   locateDbCanaries,
@@ -197,6 +201,50 @@ describe('E2: typed AmbiguousCause on locateDbCanaries (strictly fail-closed)', 
   })
 })
 
+describe('P38: created_wire_key narrows the post-create locate (real SQLite)', () => {
+  const post = async (file: string, plaintext: string, createdWireKeys: readonly string[]) => {
+    const plant = plantOf(file)
+    const graph = await plant.introspect(signal())
+    const canary = { owner: 'bob', plaintext, createdWireKeys }
+    const read = await captureCreatePostSnapshot(
+      [{ plantIndex: 0, plant, graph }],
+      canary,
+      CTX,
+      signal(),
+    )
+    if (read.kind === 'complete') return { table: read.location.table, pk: read.location.pk }
+    return read.kind === 'unlocated' && read.location.reason === 'row_ambiguous'
+      ? read.location.cause
+      : read.kind
+  }
+  const ownedPair = (c: string, logPk: number) =>
+    seedDb(`INSERT INTO reviews (id, article_id, title) VALUES (5, 10, '${c}');
+      INSERT INTO reviews (id, article_id, title) VALUES (${logPk}, 10, 'log ${c}');`)
+
+  it('narrows two walked-owned rows to the ONE row a created wire key names', async () => {
+    const c = marker()
+    assert.deepEqual(await post(ownedPair(c, 7), c, ['5', 'change']), { table: 'reviews', pk: '5' })
+  })
+
+  it('a key naming both rows, or no key, stays multiple_owned_rows (fail closed)', async () => {
+    const c = marker()
+    const file = ownedPair(c, 7)
+    assert.equal(await post(file, c, ['5', '7']), 'multiple_owned_rows')
+    assert.equal(await post(file, c, ['9']), 'multiple_owned_rows')
+    assert.equal(await post(file, c, []), 'multiple_owned_rows')
+  })
+
+  it('a no-FK or foreign copy refuses before any key narrowing', async () => {
+    const c = marker()
+    const noFk = seedDb(`INSERT INTO reviews (id, article_id, title) VALUES (5, 10, '${c}');
+      INSERT INTO audit_log (id, ref_type, ref_id, diff) VALUES (68, 'Review', 5, 'title: ${c}');`)
+    assert.equal(await post(noFk, c, ['5']), 'owned_plus_no_fk_copy')
+    const foreign = seedDb(`INSERT INTO reviews (id, article_id, title) VALUES (5, 10, '${c}'),
+      (6, 11, 'x ${c}');`)
+    assert.equal(await post(foreign, c, ['5']), 'unowned_copy')
+  })
+})
+
 describe('requestVerdict / standingOf: exhaustive cause coverage', () => {
   const hit = (pk: string, verdict: HitStanding): Hit<HitStanding> => ({
     ref: { table: 't', pk },
@@ -248,6 +296,35 @@ describe('requestVerdict / standingOf: exhaustive cause coverage', () => {
     )
     assert.equal(copy.kind === 'ambiguous' ? copy.cause : copy.kind, 'owned_plus_no_fk_copy')
     assert.equal(asked, 1)
+  })
+
+  it('a created wire key narrows only an all-owned set, and only to exactly one hit', async () => {
+    const narrow = (keys: readonly string[]) =>
+      ({ kind: 'created_wire_key', keys: new Set(keys) }) as const
+    const owned = [hit('1', 'owned'), hit('2', 'owned')]
+    const one = await requestVerdict(owned, [], v => v, narrow(['2', 'x']))
+    assert.equal(one.kind === 'hit' ? one.hit.ref.pk : one.kind, '2')
+    for (const keys of [['1', '2'], ['3'], []])
+      assert.equal(
+        await causeOf(requestVerdict(owned, [], v => v, narrow(keys))),
+        'multiple_owned_rows',
+      )
+    const copy = requestVerdict(
+      [hit('1', 'owned'), hit('2', 'no_owner_fk')],
+      [],
+      v => v,
+      narrow(['1']),
+    )
+    assert.equal(await causeOf(copy), 'owned_plus_no_fk_copy')
+    const foreign = requestVerdict(
+      [hit('1', 'owned'), hit('2', 'unowned')],
+      [],
+      v => v,
+      narrow(['1']),
+    )
+    assert.equal(await causeOf(foreign), 'unowned_copy')
+    const unkeyed = requestVerdict([hit('1', 'owned')], ['u'], v => v, narrow(['1']))
+    assert.equal(await causeOf(unkeyed), 'unkeyed_companion')
   })
 
   it('standingOf reads every RowOwnerCustody kind', () => {
