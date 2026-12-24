@@ -205,7 +205,9 @@ describe('FL-PERSISTED-GQL-CODEC: persisted named-operation GraphQL envelopes', 
   })
 
   it('the strict envelope decodes as GraphQL: non-read, injective opId, no persisted hash', () => {
-    const get = decodeProtocolRequest(gqlPost({ operationName: 'GetRecord', variables: { id: 'r1' } }))
+    const get = decodeProtocolRequest(
+      gqlPost({ operationName: 'GetRecord', variables: { id: 'r1' } }),
+    )
     assert.equal(get.transport, 'graphql')
     assert.equal(get.isReadOperation, false)
     assert.deepEqual(get.args, { id: 'r1' })
@@ -251,6 +253,7 @@ describe('FL-PERSISTED-GQL-CODEC: persisted named-operation GraphQL envelopes', 
       { operationName: '', variables: {} },
       { variables: { id: 'r1' } },
     ]
-    for (const body of rest) assert.equal(decodeProtocolRequest(gqlPost(body)).transport, 'rest', JSON.stringify(body))
+    for (const body of rest)
+      assert.equal(decodeProtocolRequest(gqlPost(body)).transport, 'rest', JSON.stringify(body))
   })
 })

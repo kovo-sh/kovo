@@ -101,9 +101,14 @@ function recordOrJson(v: unknown): Record<string, unknown> | undefined {
   return isRecord(parsed) ? parsed : undefined
 }
 
-/** GraphQL spec `Name` (lexical grammar): the only spelling a persisted named operation may carry. */
+// @syntactic-regex: lexer GraphQL spec §2.1.9 Names — the only spelling a persisted named operation may carry
 const GRAPHQL_NAME_RE = /^[_A-Za-z][_0-9A-Za-z]*$/
-const NAMED_ENVELOPE_KEYS: ReadonlySet<string> = new Set(['operationName', 'variables', 'extensions'])
+// @syntactic-regex: wire-grammar GraphQL-over-HTTP §5 request parameters — envelope member names, not a semantic wordlist
+const NAMED_ENVELOPE_KEYS: ReadonlySet<string> = new Set([
+  'operationName',
+  'variables',
+  'extensions',
+])
 
 /**
  * A query-less, `persistedQuery`-less envelope is GraphQL only as a strict persisted named operation: every top-level
@@ -115,6 +120,7 @@ function namedOperationOf(raw: Record<string, unknown>): PersistedId {
   const strict =
     Object.keys(raw).every(k => NAMED_ENVELOPE_KEYS.has(k)) &&
     typeof name === 'string' &&
+    // @syntactic-regex: lexer GraphQL spec §2.1.9 Names — verbatim `Name` token, no vocabulary
     GRAPHQL_NAME_RE.test(name) &&
     isRecord(raw.variables) &&
     (!Object.hasOwn(raw, 'extensions') || isRecord(raw.extensions))
