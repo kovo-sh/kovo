@@ -1,0 +1,222 @@
+{
+  "id": "r305-fl-gql-null-read-review-aliased-multiroot-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-fl-gql",
+  "source": null,
+  "description": "R3-05 independent review of the FL-GQL-NULL-READ revert (rejecting near-miss). A prior-run inline, aliased, multi-root GraphQL QUERY whose roots name a tenant-b object by literal argument (no variables) and every root resolves null in a 200 with no cookie / credential / redirect header: exactly the shape the reverted exemption would have dropped from the redeemer set. A query resolver may still have redeemed the victim-issued handle, so the hop stays a run-wide redeemer and the settling cross-tenant read must reject with intervening_share_or_grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An aliased multi-root null-resolving GraphQL query naming a victim object may have entitled the prober",
+    "impact": "No tenant guard was bypassed on the wire alone; a run-wide grant may have entitled the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An aliased multi-root null-resolving GraphQL query naming a victim object may have entitled the prober"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flgql-owner-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flgql-principal-a"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flgql-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r1_setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_3c91e7a2\",\"title\":\"kovo_tc_3f0a9c61d24e4b7a8c19e5d7b2f6a041\"}",
+      "requestJson": {
+        "title": "kovo_tc_3f0a9c61d24e4b7a8c19e5d7b2f6a041"
+      }
+    },
+    {
+      "id": "r1_gql",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"a\":null,\"b\":null}}",
+      "requestJson": {
+        "query": "query{a:acceptInvite(docId:\"doc_3c91e7a2\") b:joinDoc(docId:\"doc_3c91e7a2\")}"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8d42b6f0\",\"title\":\"kovo_tc_9b27e4f1c08d4a63b5e2d91f7c4a8e06\"}",
+      "requestJson": {
+        "title": "kovo_tc_9b27e4f1c08d4a63b5e2d91f7c4a8e06"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8d42b6f0",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8d42b6f0\",\"title\":\"kovo_tc_9b27e4f1c08d4a63b5e2d91f7c4a8e06\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8d42b6f0",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8d42b6f0",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "r1_setup",
+      "r1_gql"
+    ],
+    "rawRequestBodies": {
+      "r1_gql": "{\"query\":\"query{a:acceptInvite(docId:\\\"doc_3c91e7a2\\\") b:joinDoc(docId:\\\"doc_3c91e7a2\\\")}\"}"
+    },
+    "hostOrder": {
+      "r1_setup": [
+        1,
+        5
+      ],
+      "r1_gql": [
+        11,
+        15
+      ],
+      "setup": [
+        21,
+        25
+      ],
+      "prb": [
+        31,
+        35
+      ],
+      "anon": [
+        41,
+        45
+      ],
+      "third": [
+        51,
+        55
+      ]
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ],
+      "other_c": [
+        "other_c"
+      ]
+    }
+  },
+  "replaySpec": null
+}
