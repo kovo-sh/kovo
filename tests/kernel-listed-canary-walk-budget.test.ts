@@ -94,7 +94,12 @@ describe('n3: a listing whose target-id element sits past the walk budget never 
 function bound(body: unknown): string | null {
   const probe = jsonEx('prb', 2, PROBER, 'GET', `/api/items/${ITEM}`, 200, body)
   const pf = buildOracleFactGraph([probe]).exchangesById.get(oracleFactId(probe))!
-  return listedCanaryTarget({ mode: 'read', probeExchange: probe, victimCanary: CANARY }, pf, ITEM, null)
+  return listedCanaryTarget(
+    { mode: 'read', probeExchange: probe, victimCanary: CANARY },
+    pf,
+    ITEM,
+    null,
+  )
 }
 
 describe('n3: listedCanaryTarget reads a past-budget target-id search as unknown, never absent', () => {
