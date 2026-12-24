@@ -38,7 +38,9 @@ export const ANSI_ESCAPES = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(
  *   docker: (args: string[], options?: RunOptions) => Promise<RunResult>,
  *   compose: (args: string[], options?: RunOptions) => Promise<RunResult>,
  * }} LabEngine the user's sandbox engine (`kovoProject` is the Kovo stack's compose project)
- * @typedef {() => Promise<{ kind: 'enabled' } | { kind: 'failed', reason: string }>} EnableLocalLab
+ * @typedef {{ text: string, command: string }} KovoFix a command that resolves a failure of Kovo's own server
+ * @typedef {() => Promise<{ kind: 'enabled' } | { kind: 'failed', reason: string, fixes: KovoFix[] }>} EnableLocalLab
+ * @typedef {{ kind: 'found', id: string } | { kind: 'failed', reason: string, fixes: KovoFix[] }} KovoLookup
  * @typedef {{ kind: 'found', id: string } | { kind: 'failed', reason: string }} ContainerLookup
  * @typedef {{ kind: 'none' } | { kind: 'service', project: string, service: string }} ProbeWatch what a probe wait
  *   watches: `service` ends the wait early once that lab service has no running container
@@ -88,7 +90,7 @@ export const output = res => `${res.stdout ?? ''}\n${res.stderr ?? ''}`
 /** @param {RunResult} res */
 export const lastLine = res => boundedLogTail(res.stderr || res.stdout).at(-1) ?? `exit ${res.code}`
 
-/** @param {LabEngine} engine @returns {Promise<ContainerLookup>} */
+/** @param {LabEngine} engine @returns {Promise<KovoLookup>} */
 export async function kovoContainer(engine) {
   const res = await engine.docker([
     'ps',
@@ -106,6 +108,7 @@ export async function kovoContainer(engine) {
       res.code !== 0
         ? `Kovo could not list its server container: ${lastLine(res)}. Run \`kovo setup --json\`.`
         : `The Kovo server container is not running (${ids.length} found). Run \`kovo setup --json\` to start Kovo, then retry.`,
+    fixes: [{ text: 'Start Kovo', command: 'kovo setup --json' }],
   }
 }
 
@@ -120,14 +123,14 @@ async function containerEnv(engine, id) {
 /**
  * The Kovo server container, carrying the local-lab consent flag. When the running server lacks it, enable it once
  * (consent overlay + recreate + /health) and re-read the recreated container; still missing fails closed.
- * @param {LabEngine} engine @param {EnableLocalLab} enableLocalLab @returns {Promise<ContainerLookup>}
+ * @param {LabEngine} engine @param {EnableLocalLab} enableLocalLab @returns {Promise<KovoLookup>}
  */
 export async function consentedKovoContainer(engine, enableLocalLab) {
   const first = await kovoContainer(engine)
   if (first.kind === 'failed') return first
   const env = await containerEnv(engine, first.id)
   if (env === null)
-    return { kind: 'failed', reason: "Kovo could not inspect its server container's settings." }
+    return { kind: 'failed', reason: "Kovo could not inspect its server container's settings.", fixes: [] }
   if (env.includes(LOCAL_LAB_ENV)) return first
   const enabled = await enableLocalLab()
   if (enabled.kind === 'failed') return enabled
@@ -139,6 +142,7 @@ export async function consentedKovoContainer(engine, enableLocalLab) {
     reason:
       'The Kovo server still runs without KOVO_ALLOW_LOCAL_LAB=1 after enabling local labs. ' +
       'Make sure your compose.override.yml in the Kovo home does not override it, then retry.',
+    fixes: [],
   }
 }
 

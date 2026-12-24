@@ -88,6 +88,7 @@ import {
   JOB_WAIT_MS,
   LAB_BOOT,
   labData,
+  kovoFixes,
   labBootFixes,
   labOutcome,
   labRecorded,
@@ -498,7 +499,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         }
         const poll = await pollLabTask(local, home, task, deps, deadline, reader)
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
-        const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason }
+        const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }
         outcome = labOutcome(result, { ...labData(result), source })
         if (result.kind === 'ready') learned = buildHostsNote(result.buildHosts)
         break
@@ -572,6 +573,7 @@ function emitLabRevival(emit, state, lab) {
   }
   const hint = lab.result.kind === 'failed' ? lab.result.hint : 'reason' in lab.result ? lab.result.reason : ''
   return emit('lab_boot_failed', `The lab stopped (for example after a restart) and Kovo could not restore it. ${hint}`, data, [
+    ...kovoFixes(lab.result),
     remediation('Boot the lab again', LAB_BOOT),
   ])
 }
@@ -594,7 +596,7 @@ async function reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadlin
   const live = liveLabBoot(home, repo, ctx.now())
   if (live) return rebootLab(local, home, live.task, deps, deadline, announce, reader)
   const source = await labSource(ctx, deps, runtime, repo)
-  if (source.kind === 'blocked') return { kind: 'failed', result: { kind: 'error', reason: redactText(source.reason) } }
+  if (source.kind === 'blocked') return { kind: 'failed', result: { kind: 'error', reason: redactText(source.reason), fixes: [] } }
   const projectId = labProjectId(state, repo)
   const task = {
     kind: 'lab_boot', repo, labRoot: source.path, source: source.kind, composeFile: LAB_COMPOSE_FILE,
@@ -612,6 +614,7 @@ function emitStart(emit, state, step, started) {
       return emitRuntimeIssue(emit, state, started.result)
     case 'error':
       return emit('error', redactText(started.reason), statusData(state), [
+        ...started.fixes,
         remediation('Retry starting Kovo', STEP_COMMAND_RESUME),
       ])
     default:
@@ -769,7 +772,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
         [remediation('Check the lab boot again', LAB_BOOT)],
       )
     }
-    const finished = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason }
+    const finished = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }
     // Option commands in data.vendorQuestions keep `--repo`, like the remediation commands.
     const result =
       finished.kind === 'vendor_choice' ? { ...finished, questions: scopeVendorQuestions(lab, finished.questions) } : finished

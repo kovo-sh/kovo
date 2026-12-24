@@ -54,7 +54,12 @@ const HEADER_LINE_RE = new RegExp(
   `((?:^|[\\s(\\[{"',;])(?:${SENSITIVE_HEADER_NAMES.join('|')})\\s*:\\s*)[^\\r\\n"'<>)\\]}]+`,
   'gim',
 )
-const AUTH_SCHEME_RE = /\b(Bearer|Basic|Token|Digest)\s+[A-Za-z0-9._~+/=-]{6,}/gi
+const AUTH_SCHEME_RE = /\b((?:Bearer|Basic|Token|Digest)\s+)([A-Za-z0-9._~+/=-]{6,})/gi
+/**
+ * Mirrors host `isTokenShaped` in `src/secret-redaction.ts`: a credential has a digit, token punctuation, an inner `.` or
+ * an upper-case letter after the first one. A plain word after "token" or "basic" is prose.
+ */
+const isTokenShaped = value => /[0-9_~+/=]/.test(value) || /[A-Z]/.test(value.slice(1)) || /\.[A-Za-z0-9]/.test(value)
 // Mirrors host `JWT_RE` in `src/secret-redaction.ts` (compact JWS/JWT; the signature segment is optional).
 const JWT_RE = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?/g
 // `name=value` pairs in URLs and free text (after `?`, `&`, `;`, whitespace, or an opening delimiter).
@@ -116,7 +121,7 @@ export function redactText(value, { max = MAX_TEXT } = {}) {
   let text = redactSecrets(String(value))
     // Values that already start with a placeholder (`[redacted]`, `[persona:…]`) are kept so a second pass is a no-op.
     .replace(HEADER_LINE_RE, (all, prefix) => (all.slice(prefix.length).startsWith('[') ? all : `${prefix}${REDACTED}`))
-    .replace(AUTH_SCHEME_RE, `$1 ${REDACTED}`)
+    .replace(AUTH_SCHEME_RE, (all, scheme, val) => (isTokenShaped(val) ? `${scheme}${REDACTED}` : all))
     .replace(JWT_RE, REDACTED)
     .replace(QUERY_PARAM_RE, (all, sep, name, val) => (isSensitiveName(name) && val && !val.startsWith('[') ? `${sep}${name}=${REDACTED}` : all))
     .replace(JSON_SECRET_RE, (all, prefix, name, val) => (isSensitiveName(name) && val ? `${prefix}${REDACTED}"` : all))

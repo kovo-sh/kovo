@@ -235,7 +235,7 @@ export function signInReports(signIn) {
     const { label, hosts, issuer } = SIGN_IN_PROVIDERS[kind]
     const { clientId, clientSecret } = envNames(kind)
     return {
-      vendor: kind, use: 'fake', decidedBy: 'user', untested: [],
+      vendor: kind, use: 'fake', decidedBy: 'kovo', untested: [],
       note: `${label}: using Kovo fake; the app's client id and secret are ${clientId} and ${clientSecret} in .kovo/.env`,
       routes: (hosts.length === 0 ? [issuer] : hosts).map(at => `${at} -> Kovo fake ${label}`),
     }

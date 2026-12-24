@@ -31,7 +31,9 @@ import {
   SANDBOX_PROBE_ARGS, SANDBOX_PROBE_TIMEOUT_MS, checkHostUserns, judgeChromiumSandbox, readSandboxProbe, sandboxEngine,
 } from './sandbox-userns.mjs'
 import { CLI_VERSION, IMAGE_TAG_RE, compareVersions, imagesForTag, installSource, serverPin } from './version.mjs'
-import { ServerMismatchError, assertImagePin, assertServerPin, nearestImageWarning, serverMismatchEnvelope } from './server-pin.mjs'
+import {
+  ServerMismatchError, assertImagePin, assertServerPin, nearestImageWarning, serverMismatchEnvelope, serverMismatchFixes,
+} from './server-pin.mjs'
 import {
   DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, mintPairingLink, normalizeServerUrl, resolveHome,
   writeSession, TOKEN_RE,
@@ -184,19 +186,21 @@ export function localLabConsent(home) {
 }
 
 /**
- * Write the consent overlay and recreate the `kovo` service through the normal `kovo up` path (same tag, port and
- * bind), waiting for /health. Callers invoke it only when the running server lacks the opt-in, so it runs once.
- * @returns {Promise<{ kind: 'enabled' } | { kind: 'failed', reason: string }>}
+ * Write the consent overlay and recreate the `kovo` service through the normal `kovo up` path (the image this CLI
+ * pins, same port and bind), waiting for /health. Callers invoke it only when the running server lacks the opt-in, so it
+ * runs once. A tag an older CLI saved is not passed on: after a reinstall it would name a server this CLI refuses.
+ * @returns {ReturnType<import('./lab-network.mjs').EnableLocalLab>}
  */
 export async function enableLocalLab(ctx, home) {
   writeAtomic(stackPaths(home).localLab, renderLocalLabFile())
   try {
-    await startStack(ctx, { json: true, dir: home, tag: resolveStackConfig(ctx, home).tag })
+    await startStack(ctx, { json: true, dir: home })
     return { kind: 'enabled' }
   } catch (error) {
     const hint = error instanceof CliError && error.hint ? ` ${error.hint}` : ''
     const message = String(error?.message ?? error).replace(/\.$/, '')
-    return { kind: 'failed', reason: redactText(`Kovo could not restart with local labs enabled: ${message}.${hint}`) }
+    const reason = redactText(`Kovo could not restart with local labs enabled: ${message}.${hint}`)
+    return { kind: 'failed', reason, fixes: serverMismatchFixes(error) }
   }
 }
 

@@ -207,7 +207,7 @@ function busyboxGet(env, url) {
   })
 }
 
-test('a client that ignores no_proxy reaches loopback: lab services get empty proxy variables', async t => {
+test('a client that ignores no_proxy reaches loopback: lab services get no proxy variables', async t => {
   const model = {
     services: {
       web: { networks: { default: null } },
@@ -230,8 +230,8 @@ test('a client that ignores no_proxy reaches loopback: lab services get empty pr
   for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY'])
     assert.equal(
       services.web.environment[name],
-      '',
-      `${name} hides one from the engine client's config`,
+      null,
+      `${name} is removed, with one from the engine client's config`,
     )
   assert.deepEqual(services.web.dns, ['10.9.8.254'], 'outside names still go through the gate')
   assert.equal('HTTP_PROXY' in services.own.environment, false, "the lab file's own proxy stays")

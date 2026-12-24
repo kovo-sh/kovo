@@ -309,7 +309,7 @@ test('boot: internal lab networks on fixed subnets, the gate as name server and 
   for (const name of ['web', 'cache', 'db']) {
     const env = override.services[name].environment
     for (const v of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'])
-      assert.equal(env[v], '', `${name} ${v}`)
+      assert.equal(env[v], null, `${name} ${v}`)
     assert.deepEqual(override.services[name].depends_on, {
       'kovo-egress': { condition: 'service_healthy' },
       'kovo-ext': { condition: 'service_healthy' },

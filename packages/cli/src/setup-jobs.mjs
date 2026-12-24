@@ -24,6 +24,7 @@ import {
   startStack,
 } from './stack.mjs'
 import { recordStartedStack, startedStackUnchanged, stackFingerprint } from './stack-fingerprint.mjs'
+import { serverMismatchFixes } from './server-pin.mjs'
 import { createContext } from './util.mjs'
 
 export { JOB_WAIT_MS } from './background-job.mjs'
@@ -44,8 +45,10 @@ export const LAB_BOOT = 'kovo lab boot --json'
  *   | { kind: 'lab_restore', repo: string }
  *   | { kind: 'start' } | { kind: 'runtime' }} JobTask `runtime`: the Windows sandbox install (UAC dialog, WSL)
  * @typedef {{ kind: 'ready', origin: string } | { kind: 'runtime_issue', result: object }
- *   | { kind: 'error', reason: string }} StartResult
- * @typedef {Exclude<LabBootResult, { kind: 'ready' }> | { kind: 'error', reason: string }
+ *   | JobError} StartResult
+ * @typedef {{ kind: 'error', reason: string, fixes: import('./lab-network.mjs').KovoFix[] }} JobError `fixes`: the
+ *   commands that resolve it, before the job is retried
+ * @typedef {Exclude<LabBootResult, { kind: 'ready' }> | JobError
  *   | (Extract<LabBootResult, { kind: 'ready' }> & { hostPorts: import('./lab-vm.mjs').PublishResult })} LabJobResult
  *   `hostPorts`: the lab's published ports forwarded from host 127.0.0.1 (Kovo VM; none on a native engine)
  * @typedef {Exclude<import('./runtime/windows.mjs').InstallResult, { kind: 'ready' }> | { kind: 'ready', engine: string }
@@ -57,7 +60,7 @@ export const LAB_BOOT = 'kovo lab boot --json'
  *   mirrorLabRepo: typeof labVmDeps.mirrorLabRepo, publishLabPorts: typeof labVmDeps.publishLabPorts,
  *   spawnJob: (ctx: object, deps: JobDeps) => SpawnJob }} JobDeps
  * @typedef {{ kind: 'live', lab: 'proven' | 'unproven' } | { kind: 'issue', result: object } | { kind: 'running', poll: Extract<JobPoll,
- *   { kind: 'running' }> } | { kind: 'error', reason: string }} StackRevival `lab: 'proven'`: the recorded
+ *   { kind: 'running' }> } | JobError} StackRevival `lab: 'proven'`: the recorded
  *   live proof still holds, so neither the engine nor the lab needs a probe
  * @typedef {{ kind: 'live' } | { kind: 'running', poll: Extract<JobPoll, { kind: 'running' }> }
  *   | { kind: 'failed', result: LabJobResult } | { kind: 'unrecorded' }} LabRevival `unrecorded`: setup booted a lab
@@ -117,7 +120,7 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
   try {
     result = await executeTask(ctx, home, task, deps, onProgress)
   } catch (error) {
-    result = { kind: 'error', reason: redactText(error?.message ?? error, { max: 500 }) }
+    result = { kind: 'error', reason: redactText(error?.message ?? error, { max: 500 }), fixes: serverMismatchFixes(error) }
   }
   publishJob(home, name, { ...record, kind: 'finished', result })
 }
@@ -130,7 +133,7 @@ async function executeTask(ctx, home, task, deps, onProgress) {
       if (task.source === 'vm') {
         onProgress({ label: 'copying the app into the Kovo VM', step: 0, total: null })
         const mirrored = await deps.mirrorLabRepo(ctx, task.repo)
-        if (mirrored.kind === 'failed') return { kind: 'error', reason: mirrored.reason }
+        if (mirrored.kind === 'failed') return { kind: 'error', reason: mirrored.reason, fixes: [] }
       }
       return withHostPorts(ctx, home, task.repo, deps, await deps.labBoot(ctx, {
         repo: task.repo,
@@ -230,7 +233,7 @@ async function enableLocalLabAnswering(ctx, home, deps) {
     if (ctx.now() >= deadline) {
       const seconds = CONSENT_HEALTH_WAIT_MS / 1000
       const reason = `Kovo restarted with local labs enabled but /health did not answer within ${seconds} s (${describeHealth(health)}).`
-      return { kind: 'failed', reason }
+      return { kind: 'failed', reason, fixes: [] }
     }
     await ctx.sleep(1_000)
   }
@@ -340,12 +343,12 @@ export function startRevival(poll) {
     case 'running':
       return { kind: 'running', poll }
     case 'crashed':
-      return { kind: 'error', reason: poll.reason }
+      return { kind: 'error', reason: poll.reason, fixes: [] }
     case 'finished': {
       const result = /** @type {StartResult} */ (poll.result)
       if (result.kind === 'ready') return { kind: 'live', lab: 'unproven' }
       if (result.kind === 'runtime_issue') return { kind: 'issue', result: result.result }
-      return { kind: 'error', reason: result.reason }
+      return { kind: 'error', reason: result.reason, fixes: kovoFixes(result) }
     }
     default:
       throw new Error(`unexpected job poll ${JSON.stringify(poll)}`)
@@ -392,7 +395,7 @@ function labRevival(poll) {
     case 'running':
       return { kind: 'running', poll }
     case 'crashed':
-      return { kind: 'failed', result: { kind: 'error', reason: poll.reason } }
+      return { kind: 'failed', result: { kind: 'error', reason: poll.reason, fixes: [] } }
     case 'finished':
       return poll.result.kind === 'ready' ? { kind: 'live' } : { kind: 'failed', result: poll.result }
     default:
@@ -451,7 +454,7 @@ export function emitRunning(emit, state, step, poll) {
 export const labJobResult = poll =>
   poll.kind === 'finished'
     ? /** @type {LabJobResult} */ (poll.result)
-    : { kind: 'error', reason: poll.kind === 'crashed' ? poll.reason : 'The lab job is still running.' }
+    : { kind: 'error', reason: poll.kind === 'crashed' ? poll.reason : 'The lab job is still running.', fixes: [] }
 
 /**
  * Start or poll setup's own `start` or `runtime` job until it finishes or the call's `deadline` (the caller consumes
@@ -563,7 +566,13 @@ const FIX_THEN_RETRY = {
 /** The install guide's page on writing the lab file. */
 const LAB_FILE_GUIDE = 'https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/lab-file.md'
 
-/** Retry advice that matches who can fix a lab boot failure (`LabBootResult.fixBy`). */
+/**
+ * The commands a job result says to run first. A record an older CLI wrote before an upgrade has none.
+ * @param {object} result @returns {import('./lab-network.mjs').KovoFix[]}
+ */
+export const kovoFixes = result => result.fixes ?? []
+
+/** The commands that resolve a lab boot failure, then retry advice that matches who can fix it (`LabBootResult.fixBy`). */
 export const labBootFixes = result =>
   result.kind === 'needs_human'
     ? result.candidates.map(c =>
@@ -574,7 +583,7 @@ export const labBootFixes = result =>
         [remediation('Run the command of the option the user picks (data.vendorQuestions), then boot again', LAB_BOOT)]
       : result.kind === 'lab_file_missing'
         ? [remediation(`Read ${LAB_FILE_GUIDE}, write the lab file, then boot the lab`, LAB_BOOT)]
-        : [remediation(FIX_THEN_RETRY[result.kind === 'failed' ? result.fixBy : 'kovo'], LAB_BOOT)]
+        : [...kovoFixes(result), remediation(FIX_THEN_RETRY[result.kind === 'failed' ? result.fixBy : 'kovo'], LAB_BOOT)]
 
 const VENDOR_OR_ENTRY = {
   needs_human: 'Choose the service and port Kovo should test.',
