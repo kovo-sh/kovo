@@ -318,7 +318,10 @@ describe('clean-twin mutators (meta-test against mock kernels)', () => {
       kind: 'oracle_input',
       oracle: 'synthetic',
       input: {
-        probeExchange: { ...probe, armIdentity: { kind: 'unattested', reason: 'fact_log_unbound' } },
+        probeExchange: {
+          ...probe,
+          armIdentity: { kind: 'unattested', reason: 'fact_log_unbound' },
+        },
       },
     }
     const named = fuzzCleanTwins([{ fixture: 'unbound', subject: unboundArm }], () => ({

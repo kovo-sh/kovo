@@ -187,7 +187,10 @@ function assertPersistedReplay(x: Tapped, span: string, confirmed: boolean): voi
   assert.deepStrictEqual(dbSpansOf(hydrated), live, 'the persisted span reads are byte-exact')
   assert.equal(spanVerdictOf(hydrated), span)
   const replayed = createKernel().evaluateTenancyCanary(hydrated).confirmed
-  assert.ok(replayAdmitsLive(hydrated, replayed, confirmed), `replay ${replayed} vs live ${confirmed}`)
+  assert.ok(
+    replayAdmitsLive(hydrated, replayed, confirmed),
+    `replay ${replayed} vs live ${confirmed}`,
+  )
 }
 
 describe('DB-BINDING S2: the keyed owner-create DB span binds a silent create (true positives)', () => {

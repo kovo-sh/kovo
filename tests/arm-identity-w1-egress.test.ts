@@ -268,7 +268,11 @@ test('the broker mints one host-attested arm identity per exchange; the fact log
     }),
   ) as KisFact
   assert.deepEqual(kisArmIdentityOf(toOracleExchange(kisFact), POST_W1), { armIdentity: ownerId })
-  assert.deepEqual(kisArmIdentityOf({}, POST_W1), { armIdentity: UNBOUND }, 'post-W1 absent is unbound')
+  assert.deepEqual(
+    kisArmIdentityOf({}, POST_W1),
+    { armIdentity: UNBOUND },
+    'post-W1 absent is unbound',
+  )
   assert.deepEqual(kisArmIdentityOf({}, PRE_W1), { armIdentity: { kind: 'legacy_pre_w1' } })
   assert.deepEqual(
     kisArmIdentityOf({ armIdentity: { ...ownerId, atoms: [vaultAtom, vaultAtom] } }, POST_W1),
@@ -711,12 +715,19 @@ test('KIS: explicit null is unattested, extended-capsule facts carry identities,
       armIdentity: { kind: 'unattested', reason: 'malformed_record' },
     })
     // A recorded legacy marker (new or retired spelling) is never a legacy record, whatever the schema.
-    for (const forged of [{ kind: 'legacy_pre_w1' }, { kind: 'unattested', reason: 'legacy_snapshot' }])
+    for (const forged of [
+      { kind: 'legacy_pre_w1' },
+      { kind: 'unattested', reason: 'legacy_snapshot' },
+    ])
       assert.deepEqual(kisArmIdentityOf({ armIdentity: forged }, schema), {
         armIdentity: { kind: 'unattested', reason: 'malformed_record' },
       })
   }
-  assert.deepEqual(kisArmIdentityOf({}, POST_W1), { armIdentity: UNBOUND }, 'post-W1 absent is unbound')
+  assert.deepEqual(
+    kisArmIdentityOf({}, POST_W1),
+    { armIdentity: UNBOUND },
+    'post-W1 absent is unbound',
+  )
 
   // rawLedgerFactOf (a causal ledger arm) and wireExchangeFactOf (a header-contract wire arm) keep the identity.
   const ledgerArm = {
@@ -940,7 +951,8 @@ test('systemic-7f3a7c1298: an unrecorded or non-string request header plane seal
     else assert.equal(signedPlane, undefined, `${entry.exchangeId}: never signed as an observed {}`)
   }
   const rebuilt = HostFactLog.fromTranscript(transcript, { signingKey: key })
-  for (const id of Object.keys(planes)) assert.equal(rebuilt.getExchange(id)?.requestHeaders, null, id)
+  for (const id of Object.keys(planes))
+    assert.equal(rebuilt.getExchange(id)?.requestHeaders, null, id)
   assert.deepEqual(rebuilt.getExchange('ex-empty')?.requestHeaders, {})
 })
 
@@ -983,7 +995,8 @@ test('c60-cd586bcd7f: a keyless rebuild never attests; duplicate exchange ids an
   const shadowed = { ...transcript, entries: [forgedFirst, signed] }
   assert.throws(() => HostFactLog.fromTranscript(shadowed), /duplicate exchange id ex-a/)
   assert.throws(
-    () => HostFactLog.fromTranscript({ ...transcript, entries: [signed, signed] }, { signingKey: key }),
+    () =>
+      HostFactLog.fromTranscript({ ...transcript, entries: [signed, signed] }, { signingKey: key }),
     /duplicate exchange id ex-a/,
   )
 })
@@ -1054,7 +1067,10 @@ test('systemic-7f3a7c1298: every KIS capture family is stamped; missing identity
   assert.deepEqual(transcriptOf(scenario), [UNBOUND, identity])
   const scenarioStamped = roundTrip(scenario, j => stripFirst(j.scenario.input.transcript))
   assert.deepEqual(transcriptOf(scenarioStamped), [UNBOUND, identity])
-  const scenarioPre = roundTrip(scenario, j => (stripFirst(j.scenario.input.transcript), unstamp(j)))
+  const scenarioPre = roundTrip(
+    scenario,
+    j => (stripFirst(j.scenario.input.transcript), unstamp(j)),
+  )
   assert.deepEqual(transcriptOf(scenarioPre), [LEGACY, identity])
 
   // header_contract: every witnessed wire arm.
@@ -1084,11 +1100,14 @@ test('systemic-7f3a7c1298: every KIS capture family is stamped; missing identity
       ? [s.headerContract.victimRead.armIdentity, s.headerContract.anonControl.armIdentity]
       : null
   assert.deepEqual(corsArms(header), [UNBOUND, identity])
-  assert.deepEqual(corsArms(roundTrip(header, j => void delete j.headerContract.victimRead.armIdentity)), [
-    UNBOUND,
-    identity,
-  ])
-  const headerPre = roundTrip(header, j => (delete j.headerContract.victimRead.armIdentity, unstamp(j)))
+  assert.deepEqual(
+    corsArms(roundTrip(header, j => void delete j.headerContract.victimRead.armIdentity)),
+    [UNBOUND, identity],
+  )
+  const headerPre = roundTrip(
+    header,
+    j => (delete j.headerContract.victimRead.armIdentity, unstamp(j)),
+  )
   assert.deepEqual(corsArms(headerPre), [LEGACY, identity])
 
   // exchange family (tenancy / RBAC facts): the facts ARE the kernel input.
@@ -1135,7 +1154,14 @@ test('c60-37d01e6e7f: the negotiation plane reads the transport-built header sec
   const caller = attested(hop({ ACCEPT: 'application/json' }, { Accept: 'text/html' }))
   assert.deepEqual(caller.negotiation, [{ name: 'accept', valueHmac: accept }])
   // A case-variant repeat or an invalid header name never rides the wire, so no identity is minted from it.
-  const refusedSections: Record<string, string>[] = [{ Accept: 'a', accept: 'b' }, { 'bad name': 'x' }]
+  const refusedSections: Record<string, string>[] = [
+    { Accept: 'a', accept: 'b' },
+    { 'bad name': 'x' },
+  ]
   for (const refused of refusedSections)
-    assert.deepEqual(hop(refused), { kind: 'unattested', reason: 'duplicate_carrier' }, JSON.stringify(refused))
+    assert.deepEqual(
+      hop(refused),
+      { kind: 'unattested', reason: 'duplicate_carrier' },
+      JSON.stringify(refused),
+    )
 })

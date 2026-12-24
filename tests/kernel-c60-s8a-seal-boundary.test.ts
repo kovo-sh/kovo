@@ -341,7 +341,11 @@ test('C60-S8a R3-05 FP: an unsigned stamped duplicate id never rebuilds beside t
     /duplicate exchange id/,
   )
   assert.throws(
-    () => HostFactLog.fromTranscript({ entries: [...forgedStamped, ...genuineUnstamped] }, { signingKey: KEY }),
+    () =>
+      HostFactLog.fromTranscript(
+        { entries: [...forgedStamped, ...genuineUnstamped] },
+        { signingKey: KEY },
+      ),
     /duplicate exchange id/,
   )
 })

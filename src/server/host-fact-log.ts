@@ -113,8 +113,9 @@ const freezeArr = <T>(values: readonly T[] | undefined): T[] =>
 type RequestHeaderPlane = Readonly<Record<string, string>>
 
 /** A fact (or fact view) whose request header plane was recorded. */
-export type WithRecordedRequestPlane<T extends { readonly requestHeaders: RequestHeaderPlane | null }> =
-  T & { readonly requestHeaders: RequestHeaderPlane }
+export type WithRecordedRequestPlane<
+  T extends { readonly requestHeaders: RequestHeaderPlane | null },
+> = T & { readonly requestHeaders: RequestHeaderPlane }
 
 /** Whether `f`'s request header plane was recorded: an unrecorded one is `null`, never read as an empty `{}`. */
 export const hasRecordedRequestPlane = <
@@ -1250,7 +1251,10 @@ function assertSameExchangeContent(
     rawResponseBody: [text(existing.rawResponseBody), text(input.rawResponseBody)],
     actor: [existing.actor ?? null, input.actor ?? null],
     // c60-cd586bcd7f: one exchange id carries ONE sealed arm identity (a re-record never swaps it silently).
-    armIdentity: [sameSealedArmIdentity(existing.armIdentity, sealArmIdentity(input.armIdentity)), true],
+    armIdentity: [
+      sameSealedArmIdentity(existing.armIdentity, sealArmIdentity(input.armIdentity)),
+      true,
+    ],
   }).filter(([, [was, now]]) => !Object.is(was, now))
   if (differs.length === 0) return existing
   const fields = differs.map(([k]) => k).join(',')

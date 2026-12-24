@@ -307,6 +307,9 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.stderr, /tier-b seed tb-seed does not confirm on snapshot \(r1\)/)
     assert.match(r.stderr, /baseline fz-seed does not confirm \(r2\); skipped\n/)
-    assert.match(r.stderr, /baseline fz-interim does not confirm \(r3\); skipped \(arm-identity interim\)/)
+    assert.match(
+      r.stderr,
+      /baseline fz-interim does not confirm \(r3\); skipped \(arm-identity interim\)/,
+    )
   })
 })

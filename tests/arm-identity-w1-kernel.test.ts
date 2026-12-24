@@ -86,7 +86,10 @@ const credentialFree = (atoms: readonly object[] = []) =>
   })
 
 /** The kernel's retired legacy marker (read by the unchanged kernel; arm-identity W1 R3 Part B retires it). */
-const KERNEL_LEGACY_MARKER = Object.freeze({ kind: 'unattested', reason: 'legacy_snapshot' } as const)
+const KERNEL_LEGACY_MARKER = Object.freeze({
+  kind: 'unattested',
+  reason: 'legacy_snapshot',
+} as const)
 
 describe('relateArms: one total relation over sealed host identities', () => {
   const ownerA = persona('owner_a', 'org-a', OWNER_A_TOKEN, [jarCookie(ORG_A_COOKIE)])
@@ -175,7 +178,10 @@ describe('relateArms: one total relation over sealed host identities', () => {
   it('armIdentitiesAdmit: two legacy snapshots defer to the wire planes; a mixed or degraded pair never binds', () => {
     // The kernel's own (retired) legacy marker: the port codec never decodes a recorded one (systemic-7f3a7c1298).
     const legacy = KERNEL_LEGACY_MARKER
-    assert.deepEqual(freezeHostArmIdentity(legacy), { kind: 'unattested', reason: 'malformed_record' })
+    assert.deepEqual(freezeHostArmIdentity(legacy), {
+      kind: 'unattested',
+      reason: 'malformed_record',
+    })
     assert.equal(armIdentitiesAdmit(undefined, undefined, 'same_principal'), true)
     assert.equal(armIdentitiesAdmit(legacy, undefined, 'same_principal'), true)
     // systemic-727fe0d472: `null` is never a legacy record, and a stripped post-W1 fact (`fact_log_unbound`) never binds.

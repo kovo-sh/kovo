@@ -74,8 +74,15 @@ describe('arm-identity-port: freezeHostArmIdentity', () => {
     // systemic-7f3a7c1298: the codec never mints a legacy reading (only the version-gated `absentArmIdentityOf` does).
     assert.equal(reasonOf(freezeHostArmIdentity(undefined)), 'fact_log_unbound')
     assert.equal(reasonOf(freezeHostArmIdentity(null)), 'malformed_record')
-    for (const forged of [{ kind: 'legacy_pre_w1' }, { kind: 'unattested', reason: 'legacy_snapshot' }])
-      assert.equal(reasonOf(freezeHostArmIdentity(forged)), 'malformed_record', JSON.stringify(forged))
+    for (const forged of [
+      { kind: 'legacy_pre_w1' },
+      { kind: 'unattested', reason: 'legacy_snapshot' },
+    ])
+      assert.equal(
+        reasonOf(freezeHostArmIdentity(forged)),
+        'malformed_record',
+        JSON.stringify(forged),
+      )
     assert.deepEqual(absentArmIdentityOf({ kind: 'pre_w1' }), { kind: 'legacy_pre_w1' })
     assert.deepEqual(absentArmIdentityOf({ kind: 'post_w1' }), {
       kind: 'unattested',

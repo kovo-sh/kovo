@@ -49,7 +49,12 @@ const CREDENTIAL_FREE_WIRE: WireCredentialProvenance = {
   authMutated: false,
 }
 
-type ActorFixture = 'authenticated' | 'anonymous' | 'unattested' | 'cookie_without_actor' | 'unrecorded_plane'
+type ActorFixture =
+  | 'authenticated'
+  | 'anonymous'
+  | 'unattested'
+  | 'cookie_without_actor'
+  | 'unrecorded_plane'
 
 function oobLog(actor: ActorFixture): HostFactLog {
   const log = new HostFactLog({ runId: 'run-1' })
@@ -66,7 +71,9 @@ function oobLog(actor: ActorFixture): HostFactLog {
       timestampMs: 1_700_000_000_000,
       ...(actor === 'authenticated' ? { actor: 'alice', actorPrivilege: 'member' as const } : {}),
       // The broker records the request header plane; an unrecorded plane never proves credential-free.
-      ...(actor === 'anonymous' ? { wireCredentialProvenance: CREDENTIAL_FREE_WIRE, requestHeaders: {} } : {}),
+      ...(actor === 'anonymous'
+        ? { wireCredentialProvenance: CREDENTIAL_FREE_WIRE, requestHeaders: {} }
+        : {}),
       ...(actor === 'unrecorded_plane' ? { wireCredentialProvenance: CREDENTIAL_FREE_WIRE } : {}),
       ...(actor === 'cookie_without_actor'
         ? { wireCredentialProvenance: CREDENTIAL_FREE_WIRE, requestHeaders: { Cookie: 'sid=1' } }

@@ -201,7 +201,8 @@ describe('scenario KIS capsules: sanitized round trip replays the live verdict',
     let verdictMismatch = 0
     rows.forEach((row, i) => {
       // A capsule over the subtree threshold persists as `kis-cas/v3`: read it through its own insert's blobs.
-      const blobs = (row as KernelInputSnapshotRow & Pick<KernelInputSnapshotInsert, 'exchanges'>).exchanges
+      const blobs = (row as KernelInputSnapshotRow & Pick<KernelInputSnapshotInsert, 'exchanges'>)
+        .exchanges
       const snapshot = parseKernelInputSnapshot(row.snapshotJson, kisInsertExchangeResolver(blobs))
       const replayed = snapshot === null ? null : evaluateSnapshot(snapshot)
       if (replayed === null) return void unreplayable++

@@ -143,7 +143,10 @@ export function remintedWitness(w: KisWireWitness): HostVerifiedExchangeWitness 
  * The kernel's witnessed wire exchange carries no arm identity (the seal never reads one): the capsule records it
  * version-gated, and the re-sealed kernel exchange is exactly the live one.
  */
-export const resealWireExchange = ({ armIdentity: _recorded, ...e }: KisWireExchange): WitnessedWireExchange =>
+export const resealWireExchange = ({
+  armIdentity: _recorded,
+  ...e
+}: KisWireExchange): WitnessedWireExchange =>
   sealWitnessedWireExchange({ ...e, hostWitness: remintedWitness(e.hostWitness) })
 
 // ------------------------------------------------------------------------------------------------
@@ -168,7 +171,9 @@ const captureTwin = (t: EconomicConservationInput['serialTwin']): KisConservatio
 })
 
 /** A live raw fact-ledger arm (causal ledger, refused-then-done transcript) with its identity recorded explicitly. */
-export const capturedLedgerArm = <T extends object>(arm: T): T & ReturnType<typeof kisCapturedArmIdentityOf> => ({
+export const capturedLedgerArm = <T extends object>(
+  arm: T,
+): T & ReturnType<typeof kisCapturedArmIdentityOf> => ({
   ...arm,
   ...kisCapturedArmIdentityOf(arm),
 })
@@ -598,10 +603,15 @@ const twinArms = (t: KisConservationTwin, schema: ArmIdentitySchema): KisConserv
   before: withKisArmIdentity(t.before, schema),
   mutations: withKisArmIdentities(t.mutations, schema),
   after: withKisArmIdentity(t.after, schema),
-  ...(t.afterConfirm === undefined ? {} : { afterConfirm: withKisArmIdentity(t.afterConfirm, schema) }),
+  ...(t.afterConfirm === undefined
+    ? {}
+    : { afterConfirm: withKisArmIdentity(t.afterConfirm, schema) }),
 })
 
-function headerContractArms(h: KisHeaderContractInput, schema: ArmIdentitySchema): KisHeaderContractInput {
+function headerContractArms(
+  h: KisHeaderContractInput,
+  schema: ArmIdentitySchema,
+): KisHeaderContractInput {
   return h.mode === 'cors_credentialed_read'
     ? {
         ...h,
@@ -634,7 +644,9 @@ function scenarioArms(c: KisScenarioCapsule, schema: ArmIdentitySchema): KisScen
             ...twinArms(c.input.concurrentBurst, schema),
             concurrency: c.input.concurrentBurst.concurrency,
           },
-          ...(transcript === undefined ? {} : { transcript: withKisArmIdentities(transcript, schema) }),
+          ...(transcript === undefined
+            ? {}
+            : { transcript: withKisArmIdentities(transcript, schema) }),
         },
       }
     }

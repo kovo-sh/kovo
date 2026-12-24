@@ -128,7 +128,11 @@ describe('reflection-safe host canary sweep on a denied direct probe', () => {
       rawResponseBody: JSON.stringify([{ title: CANARY }]),
     })
     assert.equal(log.getExchange('list-unrecorded')?.requestHeaders, null)
-    const lines = proveRejectionDetailOf({ result, exchanges: [ownerSetup(), probe(404)], evidence: recorded(log) })
+    const lines = proveRejectionDetailOf({
+      result,
+      exchanges: [ownerSetup(), probe(404)],
+      evidence: recorded(log),
+    })
     assert.deepEqual(sweepLines(lines), [])
   })
 

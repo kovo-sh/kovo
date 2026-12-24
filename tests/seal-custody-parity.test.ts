@@ -215,7 +215,8 @@ describe('CO-S1 seal custody parity: tampered unsigned custody fails closed', ()
     } = signed as typeof signed & { responseSetCookieHeaderTruncated?: true }
     // An unsigned twin recorded first would carry no cut flag; the rebuild refuses the duplicate id outright.
     assert.throws(
-      () => HostFactLog.fromTranscript({ ...transcript, entries: [unsigned, ...transcript.entries!] }),
+      () =>
+        HostFactLog.fromTranscript({ ...transcript, entries: [unsigned, ...transcript.entries!] }),
       /duplicate exchange id/,
     )
     const sealed = sealHostFactEvidence(HostFactLog.fromTranscript(transcript), KEY)

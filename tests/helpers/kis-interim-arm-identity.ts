@@ -42,6 +42,10 @@ export function carriesInterimArm(snapshot: unknown): boolean {
 }
 
 /** Replay is at most as permissive as live: equal, or a live confirmation an interim arm rejects (Part A only). */
-export function replayAdmitsLive(snapshot: unknown, replayConfirmed: boolean, liveConfirmed: boolean): boolean {
+export function replayAdmitsLive(
+  snapshot: unknown,
+  replayConfirmed: boolean,
+  liveConfirmed: boolean,
+): boolean {
   return replayConfirmed === liveConfirmed || (liveConfirmed && carriesInterimArm(snapshot))
 }
