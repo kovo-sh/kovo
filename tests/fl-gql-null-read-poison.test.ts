@@ -135,7 +135,8 @@ function verdict(c: Fixture, prior?: readonly TenancyCanaryExchange[]): Verdict 
   const get = (id: string) => ex.find(e => e.exchangeId === id)!
   const probe = ex.find((_, i) => c.exchanges[i]!.arm === 'probe')!
   const anchor = get(pin.anchor)
-  const grants = prior ?? pin.priorRunGrants.filter(id => c.exchanges.some(e => e.id === id)).map(get)
+  const grants =
+    prior ?? pin.priorRunGrants.filter(id => c.exchanges.some(e => e.id === id)).map(get)
   const excluded = new Set([anchor.exchangeId, probe.exchangeId, ...pin.priorRunGrants])
   const victimCanary = /kovo_tc_[0-9a-f]{32}/.exec(anchor.responseBody ?? '')![0]
   const input: WithRunGrantCustody<TenancyCanaryInput> = {
@@ -219,7 +220,8 @@ describe('FL-GQL-NULL-READ: a null-resolving GraphQL read query is no run-wide g
       variables: { id: DOC1 },
     })
     assert.equal(
-      verdict(readTwin({ raw: multi, body: compact({ data: { d: null, owner: null } }) })).confirmed,
+      verdict(readTwin({ raw: multi, body: compact({ data: { d: null, owner: null } }) }))
+        .confirmed,
       true,
     )
   })
@@ -239,7 +241,10 @@ describe('FL-GQL-NULL-READ: a null-resolving GraphQL read query is no run-wide g
         body: compact({ data: { acceptShare: null } }),
       },
     ],
-    ['a read query that served a non-null root', { body: compact({ data: { doc: { title: 'x' } } }) }],
+    [
+      'a read query that served a non-null root',
+      { body: compact({ data: { doc: { title: 'x' } } }) },
+    ],
     [
       'a null read that set a cookie',
       { responseHeaders: { ...JSON_HDR, 'set-cookie': 'sid=Zq81LmP0aX; Path=/; HttpOnly' } },

@@ -2,8 +2,11 @@
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { selectorValues as factSelectorValues } from '../fact-graph/builder.ts'
 import { hasMediaType } from '../../core/http/header-read.ts'
-import { servedRecord, servedWithoutRefusal } from '../fact-graph/predicates.ts'
-import { isUnservedGraphqlRead } from '../fact-graph/unserved-graphql-read.ts'
+import {
+  isUnservedGraphqlRead,
+  servedRecord,
+  servedWithoutRefusal,
+} from '../fact-graph/predicates.ts'
 import { buildOracleFactGraph } from './tenancy-visibility.ts'
 import { isAnonExchange, normStr, PUBLIC_TENANTS } from '../support/tenant-identity.ts'
 import {
