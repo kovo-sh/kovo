@@ -105,7 +105,7 @@ import {
   type EscalationReason,
   unclassifiedBounceRepair,
 } from './kovo-dispatch-gate-repair.mts'
-import { addItem, defaultBacklogPath, mutateBacklog, validateInput } from './coord-backlog.mts'
+import { fileEscalationRow } from './merge-train-orphan-escalation-row.mts'
 import {
   liveDispatchDeclares,
   liveDispatchOwners,
@@ -223,7 +223,6 @@ export const ORPHAN_REPAIR_STATUSES: readonly string[] = Object.freeze([
   'STATIC_COLLISION', // merge-train-queued-recheck.mts: a queued branch collides with a sibling that landed
   REVERTED_RED_STATUS, // a landing reverted off a red main (merge-train-red-revert.mts): re-apply + fix
 ])
-const GLOB_CHAR_RE = /[*?[\]{}!\\]/ // coord-backlog rows name concrete paths only
 /** No gate log: a pre-gate block (e.g. STALE_REVERT) still carries its recorded reason; only a bare ticket is unknown. */
 const noGateLog = (e: QueueEntry): EscalateDecision => {
   const recorded = (e.failure?.summary || e.reason || '').trim()
@@ -620,20 +619,10 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
   function escalateOrphan(entry: QueueEntry, d: EscalateDecision): void {
     const at = new Date(nowMs).toISOString()
     const sha = entry.sha.slice(0, 12)
-    const concrete = entry.lease?.globs.filter(g => !GLOB_CHAR_RE.test(g)) ?? []
-    const changed = changedFiles(repo, 'refs/heads/main', entry.sha) ?? []
-    const files = [...new Set([...changed, ...concrete])] // the row's scope: the branch diff + its concrete lease
-    const summary = `Own merge-gate failure of ${entry.branch} @ ${sha}: bounded repair escalated ${d.reason} (${d.detail})`
-    const ref = `orphan-repair-escalation:${entry.branch}@${entry.sha}`
-    const row = { source: 'merge-train', track: 'infra', priority: 'p1', urgency: 'pull', ref }
-    // An unreadable diff names no file: the escalation stays on the ticket + --status ledger without a backlog row.
-    const input = files.length ? validateInput({ ...row, files, summary }, repo) : null
-    const item = input
-      ? mutateBacklog(defaultBacklogPath(env), items => {
-          const out = addItem(items, input, at)
-          return { items: out.items, result: out.item.id }
-        })
-      : 'none'
+    const leaseGlobs = entry.lease?.globs ?? []
+    const row = fileEscalationRow({ repo, env, branch: entry.branch, sha: entry.sha, leaseGlobs, decision: d, at })
+    const item = row.kind === 'filed' ? row.id : 'none'
+    const message = row.kind === 'unwritable' ? `${d.detail} (backlog row not written: ${row.error})` : d.detail
     withQueue(file, q => {
       const e = q.entries.find(x => x.branch === entry.branch)
       if (!e || e.orphanRepairPendingSha !== entry.sha) return
@@ -644,7 +633,7 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
     })
     const { stream, branch } = entry
     const rec = { ts: at, stream, streams: [stream], branch, sha: entry.sha, pid: process.pid }
-    const why = { reason: `ORPHAN_REPAIR_ESCALATED:${d.reason}`, message: d.detail, backlog: item }
+    const why = { reason: `ORPHAN_REPAIR_ESCALATED:${d.reason}`, message, backlog: item }
     recordOrphanRepairFailure(env, { ...rec, ...why }, say)
     say(
       `merge-train: ORPHAN_REPAIR_ESCALATED branch=${branch} sha=${sha} reason=${d.reason} backlog=${item}`,
