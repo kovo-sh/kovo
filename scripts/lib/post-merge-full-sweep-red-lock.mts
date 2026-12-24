@@ -38,6 +38,12 @@ export function stampSweptRedLock(o: {
     return { kind: 'not_locked', reason: 'base_moved', heads }
   }
   const at = new Date().toISOString()
-  writeMainRedLock(o.lockFile, { base: o.base, baseSha: o.sha, tests: o.tests, checks: o.checks, at })
+  writeMainRedLock(o.lockFile, {
+    base: o.base,
+    baseSha: o.sha,
+    tests: o.tests,
+    checks: o.checks,
+    at,
+  })
   return { kind: 'locked', file: o.lockFile }
 }
