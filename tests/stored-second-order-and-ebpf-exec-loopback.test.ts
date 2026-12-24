@@ -20,9 +20,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it, type TestContext } from 'node:test'
@@ -39,10 +37,7 @@ import {
   type HostExchangeSpan,
 } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { StoredPolarity } from '../src/server/kernel/causal/effects/observational-quotient-effect.ts'
-import {
-  listenDisposable,
-  listenDisposableStream,
-} from '../src/server/runtime/disposable-handles.ts'
+import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import {
   attachLabEbpfSensors,
   type LabEbpfSensorCollector,
@@ -53,6 +48,7 @@ import {
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { QUERY_DIFFERENTIAL_REJECT_CODES } from '../src/server/verify/leads/reject-codes/query-differential.ts'
+import { loopbackSensorDaemon } from './helpers/kovo-sensor-bpf-loopback.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   EPOCH,
@@ -428,31 +424,14 @@ const b64 = (text: string): string => Buffer.from(text).toString('base64')
 /** Docker's pid lookup (outer process edge): `app-a` is THIS process, a real cgroup-v2 member. */
 const docker: DockerRunner = async args => (args.at(-1) === 'app-a' ? `${process.pid}\n` : '0\n')
 
-interface SensorDaemon {
-  readonly socketPath: string
-  readonly client: Promise<{ readonly socket: Socket; readonly cgroupId: string }>
-}
-/** A real AF_UNIX daemon speaking the `kovo-sensor-bpf` JSON-lines wire (the outer sensor edge). */
-async function sensorDaemon(t: TestContext): Promise<SensorDaemon> {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-o56e2-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const socketPath = join(dir, 'sensor.sock')
-  let deliver: (v: { socket: Socket; cgroupId: string }) => void = () => undefined
-  const client = new Promise<{ socket: Socket; cgroupId: string }>(r => (deliver = r))
-  const onConnection = (socket: Socket): void => {
-    let buf = ''
-    socket.on('data', chunk => {
-      buf += chunk.toString('utf8')
-      const nl = buf.indexOf('\n')
-      if (nl < 0) return
-      const sub = JSON.parse(buf.slice(0, nl)) as { cgroupIds: string[] }
-      buf = buf.slice(nl + 1)
-      socket.write(`${JSON.stringify({ v: 1, type: 'subscribed', cgroupIds: sub.cgroupIds })}\n`)
-      deliver({ socket, cgroupId: sub.cgroupIds[0]! })
-    })
-  }
-  await listenDisposableStream({ defer: fn => t.after(fn) }, onConnection, { socketPath })
-  return { socketPath, client }
+/** The loopback `kovo-sensor-bpf` daemon, exposing its first client's first watched cgroup. */
+async function sensorDaemon(t: TestContext) {
+  const daemon = await loopbackSensorDaemon(t)
+  const client = daemon.client.then(({ socket, watchAdd }) => ({
+    socket,
+    cgroupId: watchAdd.cgroupIds[0]!,
+  }))
+  return { socketPath: daemon.socketPath, client }
 }
 
 async function until(cond: () => boolean): Promise<void> {
@@ -481,6 +460,7 @@ async function execRound(
     containers: ['app-a'],
     docker,
     socketPath: daemon.socketPath,
+    fsSentinelRoots: [],
     frameBudgetBytes: BUDGET,
     signal: ac.signal,
   })
@@ -530,7 +510,7 @@ async function execRound(
   }
   const control = await send('ctl', literal)
   if (opts.loseFrameBeforeProbe) {
-    socket.write(`${JSON.stringify({ v: 1, type: 'lost', count: 1 })}\n`)
+    socket.write(`${JSON.stringify({ v: 1, type: 'lost', cgroupId, count: 1 })}\n`)
     await until(() => {
       const s = collector.status()
       return 'telemetry' in s && s.telemetry.gapObservations > 0
@@ -610,6 +590,7 @@ describe('A5#2 lab eBPF host_exec_observer blind_exec over a real sensor socket'
         containers: ['app-a'],
         docker,
         socketPath: join(tmpdir(), `kovo-o56e2-absent-${randomBytes(4).toString('hex')}.sock`),
+        fsSentinelRoots: [],
         frameBudgetBytes: BUDGET,
         signal: new AbortController().signal,
       },
@@ -664,6 +645,7 @@ describe('A5#2 lab eBPF host_exec_observer blind_exec over a real sensor socket'
       containers: ['app-a'],
       docker,
       socketPath: daemon.socketPath,
+      fsSentinelRoots: [],
       frameBudgetBytes: BUDGET,
       signal: new AbortController().signal,
     })

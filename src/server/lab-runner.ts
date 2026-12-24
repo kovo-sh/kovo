@@ -210,7 +210,9 @@ export class LabRunner extends LabRunnerBase {
         throw err
       })
     const attachDbWireJournal = this.wireSensors.attachDbWireJournal.bind(this.wireSensors, labRunId)
-    return this.extServices.bind(runId, binding, { containers, docker: this.docker, attachDbWireJournal })
+    const sentinel = this.fsSentinelMountFor(runId)
+    const fsSentinelRoots = sentinel === undefined ? [] : [sentinel.hostDir]
+    return this.extServices.bind(runId, binding, { containers, docker: this.docker, fsSentinelRoots, attachDbWireJournal })
   }
   /** Close the run's bound external services before the run's own stop (a no-op when none are bound). */
   releaseExternalServices(runId: string): Promise<void> {
