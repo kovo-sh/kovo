@@ -10,7 +10,9 @@ import {
   cmdRunsApprovals, cmdRunsApprove, cmdRunsBudget, cmdRunsDeny, cmdRunsPause, cmdRunsResume, cmdRunsStop,
 } from './run-control.mjs'
 import { cmdRunsExport, cmdRunsInspect, cmdRunsList, cmdScan } from './runs.mjs'
-import { cmdLabBoot, cmdLabDown, cmdSetup, cmdSetupStatus, cmdUninstall, onboardingCommand } from './setup.mjs'
+import { cmdSetup, cmdUninstall, onboardingCommand } from './setup.mjs'
+import { cmdLabBoot, cmdLabDown } from './setup-lab-commands.mjs'
+import { cmdSetupStatus } from './setup-status.mjs'
 import { cmdDown, cmdLogin, cmdLogs, cmdStatus, cmdUp, cmdUpgrade } from './stack.mjs'
 import { cmdLabMail } from './lab-mail.mjs'
 import { cmdLabVendor } from './lab-vendors.mjs'

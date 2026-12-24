@@ -1,0 +1,140 @@
+// Production ports of the setup commands (tests override them), and picking the app to test.
+import * as fsp from 'node:fs/promises'
+import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
+import { redactText } from './fix-prompt.mjs'
+import { labDown } from './lab-boot.mjs'
+import { stopLabJob } from './lab-lock.mjs'
+import { crlfScripts } from './line-endings.mjs'
+import { askLabVendors } from './lab-vendors.mjs'
+import { connectOpenRouter, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter } from './openrouter-auth.mjs'
+import {
+  browserSignIn,
+  readStagedModel,
+  recordListenerFailure,
+  stageModel,
+  stopSignInListener,
+} from './openrouter-signin.mjs'
+import { startImagePrefetch } from './image-prefetch.mjs'
+import { testModelProfile } from './model-credit.mjs'
+import { hostPreflightContext, preflight } from './preflight.mjs'
+import { runtimeCommandContext } from './runtime/index.mjs'
+import * as windows from './runtime/windows.mjs'
+import { askApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
+import { runtimeChoiceDeps } from './setup-runtime.mjs'
+import { ask, bootId, openBrowser } from './setup-host.mjs'
+import { remediation } from './setup-recovery.mjs'
+import { jobDeps } from './setup-jobs.mjs'
+import { pullStackImages } from './stack.mjs'
+import { CliError } from './util.mjs'
+
+/** @typedef {import('./setup-state.mjs').SetupApp} SetupApp */
+
+/** The app the flags name, if any. */
+export function explicitApp(flags) {
+  const choices = [
+    ['app-current', { kind: 'current' }],
+    ['app-folder', { kind: 'folder', path: flags['app-folder'] }],
+    ['app-github', { kind: 'github', url: flags['app-github'] }],
+    ['app-url', { kind: 'running_url', url: flags['app-url'] }],
+  ].filter(([flag]) => flags[flag] !== undefined)
+  if (choices.length > 1) throw new CliError('Choose one app option.', { exitCode: 8 })
+  return choices[0]?.[1]
+}
+
+/**
+ * Pick and resolve a repo, folder, GitHub checkout or running origin.
+ * @returns {Promise<{kind:'selected', app:SetupApp, crlfScripts:string[]} | {kind:'needs_human', reason:string, fixes:object[], candidates:object[]}>}
+ */
+export async function pickApp(ctx, flags, deps, interactive) {
+  let choice = explicitApp(flags)
+  const candidates = await deps.listCandidates(ctx)
+  const current = candidates.find(item => item.kind === 'cwd_repo')
+  const fixes = [
+    ...(current
+      ? [remediation('Use the current repository', 'kovo setup --json --app-current')]
+      : []),
+    remediation('Choose a folder, a GitHub repository or a running app', 'kovo setup'),
+  ]
+  if (!choice && interactive) choice = await askApp(deps, current)
+  if (!choice)
+    return {
+      kind: 'needs_human',
+      reason: current
+        ? `Which app should Kovo test? The current repository is ${current.pick.name}.`
+        : 'Which app should Kovo test? Choose a folder, a GitHub repository or a running URL.',
+      fixes,
+      candidates,
+    }
+
+  if (choice.kind === 'current' && !current)
+    return { kind: 'needs_human', reason: 'No git repository was found here.', fixes, candidates }
+  const result = await deps.resolveChoice(
+    ctx,
+    choice.kind === 'current' ? { kind: 'pick', pick: current.pick } : choice,
+  )
+  if (result.kind === 'invalid')
+    return {
+      kind: 'needs_human',
+      reason: redactText(`${result.reason} ${result.hint}`),
+      fixes,
+      candidates,
+    }
+  if (result.app.kind === 'url') {
+    const probe = await deps.probeRunningApp(ctx, result.app.origin)
+    if (probe.kind === 'unreachable')
+      return {
+        kind: 'needs_human',
+        reason: `Kovo could not reach ${result.app.origin} from this computer (${probe.reason}). Start the app, or ` +
+          'check the URL, then run setup again with the same --app-url.',
+        fixes,
+        candidates,
+      }
+  }
+  const app =
+    result.app.kind === 'url'
+      ? { kind: 'url', url: result.app.origin }
+      : choice.kind === 'github'
+        ? { kind: 'github', url: choice.url, path: result.app.path }
+        : { kind: result.app.kind, path: result.app.path }
+  // Kovo's own clone has the repository's bytes; a folder the user checked out may not.
+  const scripts = app.kind === 'repo' || app.kind === 'folder' ? await deps.crlfScripts(ctx, app.path) : []
+  return { kind: 'selected', app, crlfScripts: scripts }
+}
+
+const winCtx = ctx => ({ ...runtimeCommandContext(ctx), fs: fsp, homedir: () => ctx.homedir })
+
+/** Production ports; each setup command spreads them under its `overrides`. */
+export const setupDeps = {
+  ...jobDeps,
+  ...runtimeChoiceDeps,
+  preflight: (ctx, home) => preflight(hostPreflightContext(ctx, home)),
+  pullStackImages,
+  browserSignIn,
+  connectOpenRouter,
+  prepareOpenRouter,
+  saveOpenRouter,
+  testModel: testModelProfile,
+  stageModel,
+  readStagedModel,
+  listCandidates,
+  resolveChoice,
+  crlfScripts,
+  gitTopLevel,
+  labDown,
+  stopLabJob,
+  askLabVendors: repo => askLabVendors(repo, process.stderr),
+  openBrowser,
+  bootId,
+  ask,
+  restartNow: ctx => windows.restartNow(runtimeCommandContext(ctx), { consent: true }),
+  stopSignInListener,
+  recordListenerFailure,
+  promptKey: () => promptOpenRouterKey({ input: process.stdin, output: process.stderr }),
+  pickApp,
+  probeRunningApp,
+  registerRunningApp,
+  startImagePrefetch,
+  notify: (ctx, title, body, url) => windows.notify(runtimeCommandContext(ctx), title, body, url),
+  unregisterResumeTask: ctx => windows.unregisterResumeTask(runtimeCommandContext(ctx)),
+  importRepo: (ctx, repo) => windows.importRepo(winCtx(ctx), repo),
+}

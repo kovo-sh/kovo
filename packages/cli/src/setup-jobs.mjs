@@ -268,7 +268,7 @@ async function withHostPorts(ctx, home, repo, deps, result) {
 /** Production job spawner: this module as a detached process with the caller's environment. */
 const spawnDetachedJob = ctx => detachedSpawner(fileURLToPath(import.meta.url), ctx.env)
 
-/** Production job ports; `setup.mjs` spreads them into its deps (tests override `spawnJob` to run inline). */
+/** Production job ports; `setup-deps.mjs` spreads them into its deps (tests override `spawnJob` to run inline). */
 export const jobDeps = {
   labBoot,
   labRestore,
