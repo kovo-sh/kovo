@@ -14,6 +14,11 @@
 //            forged token, a forged code, a wrong secret, an unknown client and an unregistered redirect URI. Anything
 //            but a refusal fails the boot (`probeLabIdp`).
 //
+// An app that signs in only with a link or a code it mails has no provider and no password. `signIn.mail` marks its accounts,
+// and nothing is served for them: Kovo reads each mail from the lab's own catcher (`src/server/boundary/auth/sign-in-mail.ts`).
+//
+//   { "signIn": { "mail": [{ "email": "ada@app-a.test", "via": "mail-link" }] } }
+//
 // An account's password is a made-up lab value the lab file commits, like a seeded one. Kovo's sign-in browser proves it
 // to the fake without sending it (`src/server/core/auth/lab-idp-challenge.ts`).
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
@@ -33,6 +38,8 @@ import { readManifestObject, saveLabSecret } from './lab-vendors.mjs'
  *   whichever the sign-in page's first control leads to
  * @typedef {{ kind: SignInKind, redirectUris: string[] }} SignInProvider `redirectUris`: as the lab file gives them,
  *   absolute or a path on the lab app's origin
+ * @typedef {{ email: string, via: 'mail-link' | 'mail-code', hint: string | null }} MailAccount `hint`: which link or code,
+ *   when the mail offers several: a part of the link, or the words right before the code
  * @typedef {{ kind: 'off' } | { kind: 'invalid', reason: string }
  *   | { kind: 'on', providers: SignInProvider[], accounts: SignInAccount[], claimNames: { roles: string, groups: string } }}
  *   LabSignIn
@@ -102,7 +109,10 @@ const SIGN_IN_PROVIDERS = Object.freeze({
   },
 })
 const KINDS = /** @type {SignInKind[]} */ (Object.keys(SIGN_IN_PROVIDERS))
-const SIGN_IN_KEYS = [...KINDS, 'accounts', 'claimNames']
+const SIGN_IN_KEYS = [...KINDS, 'accounts', 'claimNames', 'mail']
+const MAIL_ACCOUNT_KEYS = ['email', 'via', 'hint']
+/** How an account signs in with what the app mails it (`mailSignIns` in `src/domain/persona.ts`). */
+export const MAIL_SIGN_INS = Object.freeze(/** @type {const} */ (['mail-link', 'mail-code']))
 const ACCOUNT_KEYS = ['email', 'password', 'name', 'roles', 'groups', 'hd', 'provider']
 
 const isText = v => typeof v === 'string' && v.trim() !== ''
@@ -120,6 +130,37 @@ const signsInThrough = (supabase, kind) => {
   return Array.isArray(external) && external.some(name => Object.hasOwn(SUPABASE_PROVIDERS, name) && SUPABASE_PROVIDERS[name] === kind)
 }
 
+/** @param {any} raw `signIn.mail`, not checked yet @returns {{ kind: 'mail', accounts: MailAccount[] } | { kind: 'wrong', why: string }} */
+function parseMailAccounts(raw) {
+  const wrong = why => ({ kind: /** @type {const} */ ('wrong'), why })
+  if (raw === undefined) return { kind: 'mail', accounts: [] }
+  if (!Array.isArray(raw) || raw.length === 0) return wrong('.mail must list the test accounts that sign in with a mailed link or code')
+  /** @type {MailAccount[]} */
+  const accounts = []
+  for (const [i, a] of raw.entries()) {
+    const at = `.mail[${i}]`
+    if (!isObject(a) || !isText(a.email) || !a.email.includes('@') || !MAIL_SIGN_INS.includes(a.via))
+      return wrong(`${at} needs an \`email\` and a \`via\` of ${MAIL_SIGN_INS.join(' or ')}`)
+    const unknown = Object.keys(a).find(k => !MAIL_ACCOUNT_KEYS.includes(k))
+    if (unknown !== undefined) return wrong(`${at} has "${unknown}"; such an account takes ${MAIL_ACCOUNT_KEYS.join(', ')}`)
+    const { email, via, hint = null } = a
+    if (hint !== null && !isText(hint)) return wrong(`${at}.hint must be a part of the link, or the words right before the code`)
+    if (accounts.some(b => b.email === email)) return wrong(`.mail lists ${email} twice`)
+    accounts.push({ email, via, hint })
+  }
+  return { kind: 'mail', accounts }
+}
+
+/**
+ * The accounts `signIn.mail` of `.kovo/lab.json` marks; none when the file is invalid, which `readLabSignIn` reports.
+ * @param {string} repo @returns {MailAccount[]}
+ */
+export function readLabMailAccounts(repo) {
+  const read = readManifestObject(repo)
+  const mail = read.kind === 'object' ? parseMailAccounts(read.value.signIn?.mail) : null
+  return mail?.kind === 'mail' ? mail.accounts : []
+}
+
 /**
  * `signIn` of `.kovo/lab.json`, checked. @param {string} repo @returns {LabSignIn}
  */
@@ -132,6 +173,10 @@ export function readLabSignIn(repo) {
   if (!isObject(signIn)) return invalid(' must be an object')
   const extra = Object.keys(signIn).find(k => !SIGN_IN_KEYS.includes(k))
   if (extra !== undefined) return invalid(` has "${extra}"; it takes ${SIGN_IN_KEYS.join(', ')}`)
+  const mail = parseMailAccounts(signIn.mail)
+  if (mail.kind === 'wrong') return invalid(mail.why)
+  // Mail alone turns no provider on.
+  if (Object.keys(signIn).join() === 'mail') return { kind: 'off' }
   /** @type {SignInProvider[]} */
   const providers = []
   for (const kind of KINDS.filter(k => signIn[k] !== undefined)) {
@@ -160,6 +205,8 @@ export function readLabSignIn(repo) {
     if (provider !== null && !kinds.includes(provider))
       return invalid(`${at}.provider must be one signIn turns on (${kinds.join(', ')})`)
     if (accounts.some(b => b.email === email)) return invalid(`.accounts lists ${email} twice`)
+    if (mail.accounts.some(b => b.email === email))
+      return invalid(` lists ${email} in both \`accounts\` and \`mail\`: keep the one it signs in with`)
     accounts.push({ email, password, name, roles, groups, hd, provider })
   }
   const claimNames = { roles: 'roles', groups: 'groups', ...(isObject(signIn.claimNames) ? signIn.claimNames : {}) }

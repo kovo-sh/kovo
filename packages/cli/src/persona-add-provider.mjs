@@ -1,7 +1,7 @@
 // The lab's sign-in provider for `kovo persona add`: its Clerk (and the user `--create-in-clerk` makes there), and whether
-// a login account signs in through the provider.
+// a login account signs in through the provider or with what the app mails it.
 import { createClerkUser, personaClerk } from './lab-clerk.mjs'
-import { readLabSignIn } from './lab-idp.mjs'
+import { MAIL_SIGN_INS, readLabMailAccounts, readLabSignIn } from './lab-idp.mjs'
 import { personaLab } from './persona-context.mjs'
 import { CliError } from './util.mjs'
 
@@ -26,16 +26,25 @@ export async function labClerk(ctx, home, project) {
 /**
  * Whether a login account signs in through the lab's sign-in provider: as `--sign-in-via` says, else when
  * `signIn.accounts` of the lab file lists its email (what that provider signs in). `signInVia` is what the server stores:
- * the account's own `provider` there, else `sso` for whichever the sign-in page leads to.
+ * the account's own `provider` there, else `sso` for whichever the sign-in page leads to. `mail`: it signs in with a mailed
+ * link or code, as `--sign-in-via` says, else when `signIn.mail` lists its email; `hint` is the one given there.
  * @param {Parameters<typeof personaLab>[0]} ctx @param {Record<string, any>} flags @param {string} home
  * @param {PersonaProject} project @returns {Promise<{ kind: 'no' }
- *   | { kind: 'asked' | 'listed', signInVia: 'sso' | import('./lab-idp.mjs').SignInKind }>}
+ *   | { kind: 'asked' | 'listed', signInVia: 'sso' | import('./lab-idp.mjs').SignInKind }
+ *   | { kind: 'mail', from: 'asked' | 'listed', signInVia: import('./lab-idp.mjs').MailAccount['via'], hint: string | null }>}
  */
 export async function viaSignInProvider(ctx, flags, home, project) {
   const asked = flags['sign-in-via']
   if (asked === 'form' || flags.adapter === 'json') return { kind: 'no' }
   const lab = await personaLab(ctx, home, project)
   const signIn = lab === null ? null : readLabSignIn(lab.repo)
+  // Read on, and the account would be asked for a password the lab file may say it does not have.
+  if (signIn?.kind === 'invalid') throw new CliError(signIn.reason, { hint: 'kovo lab boot --json' })
+  const mailed = lab === null ? undefined : readLabMailAccounts(lab.repo).find(a => a.email === flags.email)
+  const via = MAIL_SIGN_INS.find(kind => kind === (asked ?? mailed?.via))
+  if (via !== undefined) {
+    return { kind: 'mail', from: asked === undefined ? 'listed' : 'asked', signInVia: via, hint: mailed?.via === via ? mailed.hint : null }
+  }
   const account = signIn?.kind === 'on' ? signIn.accounts.find(a => a.email === flags.email) : undefined
   if (asked === undefined && account === undefined) return { kind: 'no' }
   return { kind: asked === undefined ? 'listed' : 'asked', signInVia: account?.provider ?? 'sso' }

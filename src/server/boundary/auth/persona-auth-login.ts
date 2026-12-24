@@ -31,7 +31,7 @@ import { cookieAppliesToOrigin } from '../custody/vault-bundle.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import { openLabVendorRelay } from '../browser/lab-vendor-relay.ts'
 import type { LabVendorRelay } from '../browser/lab-vendor-relay.ts'
-import type { PersonaLoginConfig } from '../../../domain.ts'
+import { isMailSignIn, type PersonaLoginConfig } from '../../../domain.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { chooseSubmitControl, LOGIN_AFFORDANCES } from './login-affordances.ts'
 import { signInErrorResponses, type SignInResponder } from './login-observation.ts'
@@ -84,6 +84,12 @@ import { SignInPageActivity } from './sign-in-page-activity.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 import { navigationStatus, observeSignInPage, type SignInStep } from './sign-in-observation.ts'
 import { signInFactorCode, type SignInFactorRun } from './factor-custody.ts'
+import {
+  awaitMailedSecret,
+  NO_LAB_MAIL,
+  refusedMailMessage,
+  type MailedSecret,
+} from './sign-in-mail.ts'
 import { parseTotpSeed } from './totp.ts'
 import {
   answerLabIdp,
@@ -222,6 +228,13 @@ export async function browserLoginStrategy(
     if ((await passwords.filter({ visible: true }).count()) > 0) return true
     return (await p.locator(emailField.selector).filter({ visible: true }).count()) > 0
   }
+  // A page without passwords is its sign-in page again when it is the same address and still asks for the email.
+  const asksToSignInAgain = async (p: PlaywrightFormPage): Promise<boolean> => {
+    const at = new URL(p.url())
+    const { origin, pathname } = loginTarget.url
+    if (at.origin !== origin || at.pathname !== pathname) return false
+    return (await p.locator(emailField.selector).filter({ visible: true }).count()) > 0
+  }
   // The step a failure happens on (set as each step starts) and the sign-in page's status (`SignInObservation`).
   let step: SignInStep = 'open_sign_in'
   let navStatus: number | null = null
@@ -255,7 +268,8 @@ export async function browserLoginStrategy(
   }
   // Submit a step and wait for what the page shows next. A form that only went away may not have posted yet (it reads
   // first, or an identity provider sends the browser back to post), so such a step lasts until the page falls silent.
-  // Either way it then waits for the answers still due (`withSubmit`): none may reach the page of the next step.
+  // Either way it then waits for the answers still due (`withSubmit`): none may reach the page of the next step. An empty
+  // `next`: the page need not show anything in particular.
   const submitStep = async (
     p: PlaywrightFormPage,
     intent: SignInStepIntent,
@@ -266,7 +280,8 @@ export async function browserLoginStrategy(
     await writes.withSubmit(intent, deps.timeoutMs, async submitting => {
       await act(submitting)
       const reached = await firstReached(p, next, deps.timeoutMs)
-      if (reached?.state === 'hidden') await activity.quiet(submitting.over, deps.timeoutMs)
+      if (next.length === 0 || reached?.state === 'hidden')
+        await activity.quiet(submitting.over, deps.timeoutMs)
     })
   }
   const responderOf = (origin: string): SignInResponder | null => {
@@ -287,14 +302,23 @@ export async function browserLoginStrategy(
       issuesSessions: origin => responderOf(origin) !== null,
       receivesCredentials: origin => isOriginInScope(origin, persona.originAllowlist),
     })
+  // The mailed link works once and is itself a credential: it is no page to ask for again.
+  const signedInGets = (exchanges: readonly CapturedExchange[]): string[] =>
+    signedInPageGets(exchanges, typed).filter(url => mailed?.kind !== 'link' || url !== mailed.url)
   // One vendor session per sign-in context: routed vendor requests and the relay's redirect hops share its cookies.
   const vendorCustody = { session: new LabVendorSession(), secrets: () => vendorSecrets }
   // The account belongs to the lab's sign-in provider: a password form on the same page is never filled in.
-  const viaProvider = config.signInVia !== undefined
-  const refusedCode = viaProvider ? 'AUTH_FAILED' : 'INVALID_CREDENTIALS'
+  const provider = isMailSignIn(config.signInVia) ? undefined : config.signInVia
+  const viaProvider = provider !== undefined
+  // The account has no password: its secret step is the mail the app sends it, a fresh one for each sign-in.
+  const mail = labSignIn.emailCode.kind === 'lab_mail' ? labSignIn.emailCode : null
+  if (isMailSignIn(config.signInVia) && (mail === null || plaintext !== 'local_lab'))
+    throw new PersonaAuthError('AUTH_FAILED', NO_LAB_MAIL)
+  let mailed: MailedSecret | null = null
+  const refusedCode = viaProvider || mail !== null ? 'AUTH_FAILED' : 'INVALID_CREDENTIALS'
   const providerSearch = {
     loginUrl: validatedLoginUrl,
-    signIn: signInThrough(labSignIn, config.signInVia),
+    signIn: signInThrough(labSignIn, provider),
     timeoutMs: deps.timeoutMs,
     blocks,
     assertLive: () => {
@@ -426,6 +450,43 @@ export async function browserLoginStrategy(
       const answer = () => answerLabIdp(idpPage, vendorRoutes, labRequest, account, deps.timeoutMs)
       const gone = { selector: LAB_IDP_FORM, state: 'hidden' } as const
       await submitStep(idpPage, { kind: 'handoff' }, answer, [gone])
+    } else if (mail !== null) {
+      await assertDeclaredFieldRendered(emailField, 'emailField')
+      const emailInput = page.locator(emailSelector).first()
+      if (!(await isRenderedInput(emailInput)))
+        throw new PersonaAuthError(
+          'AUTH_FAILED',
+          `Could not locate an email input on ${validatedLoginUrl} to ask for the account's mail.`,
+        )
+      step = 'identifier'
+      await fill(emailInput, email)
+      const submit = await submitOf(page, emailInput)
+      // Only a message that comes after the press is this sign-in's own.
+      const sinceId = await mail.mailbox.newestId()
+      const next = mail.secret === 'code' ? [renders(OTP_INPUT)] : []
+      await submitStep(page, { kind: 'identifier', typed: email }, submit, next)
+      step = 'mail'
+      mailed = await awaitMailedSecret({
+        ...{ mail, email, sinceId, timeoutMs: deps.timeoutMs, timers: deps.signInTimers },
+        isLabOrigin: origin => isLabCredentialOrigin(policy, origin),
+        assertLive: providerSearch.assertLive,
+      })
+      if (mailed.kind === 'link') {
+        const { url } = mailed
+        const mailPage = page
+        const open = async ({ press }: SignInStepHandle): Promise<void> => {
+          press()
+          navStatus = navigationStatus(
+            await mailPage.goto(url, { waitUntil: 'domcontentloaded', timeout: deps.timeoutMs }),
+          )
+        }
+        await submitStep(page, { kind: 'mailed_link', url }, open, [])
+      } else if (!(await otpVisible(page)))
+        throw new PersonaAuthError(
+          'AUTH_FAILED',
+          `The app mailed ${email} a code, but ${page.url()} shows no one-time-code field to type it in ` +
+            '(an input with autocomplete="one-time-code").',
+        )
     } else {
       await assertDeclaredFieldRendered(emailField, 'emailField')
       if (!(await hasCredentialInput())) {
@@ -476,13 +537,16 @@ export async function browserLoginStrategy(
     // development test code a registered lab sign-in provider accepts for this persona's test address.
     if (await otpVisible(page)) {
       step = 'one_time_code'
-      const code = totpSeed
-        ? await signInFactorCode(factorRun, persona.id, totpSeed, signal)
-        : labSignIn.emailCode.kind === 'vendor_test_code'
-          ? labSignIn.emailCode.code
-          : null
+      const mailedCode = mailed?.kind === 'code' ? mailed.code : null
+      const code =
+        mailedCode ??
+        (totpSeed
+          ? await signInFactorCode(factorRun, persona.id, totpSeed, signal)
+          : labSignIn.emailCode.kind === 'vendor_test_code'
+            ? labSignIn.emailCode.code
+            : null)
       // After the draw, which may wait out a step the run already spent: the pair's second sign-in skips this one.
-      if (totpSeed) usedTotpStep = totpStepAt(Date.now())
+      if (totpSeed && mailedCode === null) usedTotpStep = totpStepAt(Date.now())
       if (code === null) {
         throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
       }
@@ -511,6 +575,8 @@ export async function browserLoginStrategy(
     await page.waitForTimeout(500)
 
     if (await otpVisible(page)) {
+      if (mailed?.kind === 'code')
+        throw new PersonaAuthError('AUTH_FAILED', refusedMailMessage(email, mailed.kind))
       throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
     }
     step = 'completion'
@@ -524,6 +590,10 @@ export async function browserLoginStrategy(
     // Structural completion check (vendor-agnostic): still on the login origin with the sign-in form rendered means
     // the login did not complete — rejected credentials, or any interactive challenge (CAPTCHA, anti-bot) blocking it.
     const finalUrl = page.url()
+    if (mailed !== null && (await asksToSignInAgain(page))) {
+      await assertNoDroppedSecureCookie()
+      throw new PersonaAuthError('AUTH_FAILED', refusedMailMessage(email, mailed.kind))
+    }
     if (new URL(finalUrl).origin === loginTarget.url.origin && (await signInFormRendered(page))) {
       await assertNoDroppedSecureCookie()
       throw new PersonaAuthError(
@@ -552,7 +622,7 @@ export async function browserLoginStrategy(
       verifyUrl: config.verifyPath
         ? URL.parse(config.verifyPath, config.verifyOrigin ?? targetOrigin)
         : null,
-      pages: signedInPageGets(seen.exchanges, typed).filter(url =>
+      pages: signedInGets(seen.exchanges).filter(url =>
         isOriginInScope(new URL(url).origin, persona.originAllowlist),
       ),
       scope: { allowlist: persona.originAllowlist, plaintext },
@@ -624,7 +694,7 @@ export async function browserLoginStrategy(
         ...settled.provenValues,
         ...cookieRecords.map(c => c.value),
       ]),
-      pageGets: signedInPageGets(capture.exchanges, typed),
+      pageGets: signedInGets(capture.exchanges),
       session,
     }
     if (settled.needsSecondSignIn)

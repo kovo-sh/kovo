@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { clerkTestAddress, newClerkPassword, registerLabSignIn } from './lab-clerk.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import {
-  checkAddFlags, checkLoginUrlOrigin, PROCESS_IO, readSecret, readStorageState, userPromptCommand,
+  checkAddFlags, checkLoginUrlOrigin, mailAccountSecret, PROCESS_IO, readSecret, readStorageState, userPromptCommand,
 } from './persona-add-input.mjs'
 import { clerkUserNote, createClerkUserForPersona, labClerk, scrub, viaSignInProvider } from './persona-add-provider.mjs'
 import {
@@ -125,7 +125,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     } else {
       const secret = clerk.kind === 'clerk' && flags['create-in-clerk']
         ? { kind: /** @type {const} */ ('secret'), value: newClerkPassword() }
-        : await readSecret(flags, io)
+        : viaProvider.kind === 'mail' ? mailAccountSecret(flags, viaProvider.from) : await readSecret(flags, io)
       if (secret.kind === 'missing') {
         const command = userPromptCommand(ctx, flags, project)
         // The line itself is said once, as the remediation command (a terminal prints it under the message).
@@ -138,6 +138,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       const loginConfig = {
         adapter: flags.adapter ?? 'browser_session', ...signInName,
         ...(viaProvider.kind === 'no' ? {} : { signInVia: viaProvider.signInVia }),
+        ...(viaProvider.kind === 'mail' && viaProvider.hint !== null ? { mailHint: viaProvider.hint } : {}),
         ...(flags['login-url'] === undefined ? {} : { loginUrl: flags['login-url'] }), ...verifyPath,
       }
       const input = {
@@ -172,7 +173,10 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const noRole = roleLabel.trim() === '' ? ' It has no role label: --privilege or --role sets one.' : ''
     const provider = viaProvider.kind === 'listed'
       ? ` Kovo signs it in through the lab's ${viaProvider.signInVia === 'sso' ? '' : `${viaProvider.signInVia} `}sign-in provider, `
-        + 'because `signIn.accounts` in .kovo/lab.json lists it.' : ''
+        + 'because `signIn.accounts` in .kovo/lab.json lists it.'
+      : viaProvider.kind === 'mail'
+        ? ` It has no password: each time, Kovo asks the app to mail ${email} and ${viaProvider.signInVia === 'mail-link'
+          ? 'opens the link' : 'types the code'} it finds in the lab's mail catcher.` : ''
     const message = `Added persona ${describe(persona)} to project ${project.projectId}.${duplicateSentence(persona.handle, duplicate)}`
       + `${noRole}${clerkUser}${provider} Check that it signs in: ${test}`
     return emit('ok', message, data,

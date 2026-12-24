@@ -13,9 +13,9 @@ export const PERSONA_SESSION_KEEPER_LIMITS = Object.freeze({
 
 /**
  * One step of a scripted sign-in. `quietSettleMs`: a page with no request under way for this long has nothing more to
- * send (Playwright's own `networkidle` interval).
+ * send (Playwright's own `networkidle` interval). `mailPollMs`: how often a sign-in by mail looks into the lab's catcher.
  */
-export const SIGN_IN_STEP_BUDGET = Object.freeze({ quietSettleMs: 500 })
+export const SIGN_IN_STEP_BUDGET = Object.freeze({ quietSettleMs: 500, mailPollMs: 250 })
 
 /**
  * Generic login-response credential discovery. The JSON walk and replay ladder are bounded so a hostile

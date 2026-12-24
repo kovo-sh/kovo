@@ -3,7 +3,7 @@
  * "Google", "Microsoft" or its OpenID Connect provider, and the lab gate answers for that host. The persona's password
  * never goes there: the browser submits the persona's email and {@link labIdpProof}, computed here for that one page.
  */
-import type { LabVendorRoutes, PersonaLoginConfig } from '../../../domain.ts'
+import type { LabVendorRoutes, MailSignIn, PersonaLoginConfig } from '../../../domain.ts'
 import {
   LAB_IDP_FIELDS,
   LAB_IDP_ORIGINS,
@@ -46,7 +46,7 @@ export function labIdpRequest(routes: LabVendorRoutes, raw: string): string | nu
  */
 export function signInThrough(
   signIn: PersonaSignIn,
-  via: PersonaLoginConfig['signInVia'],
+  via: Exclude<PersonaLoginConfig['signInVia'], MailSignIn>,
 ): PersonaSignIn {
   if (via === undefined || via === 'sso') return signIn
   const { vendorRoutes: routes } = signIn

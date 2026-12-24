@@ -20,7 +20,7 @@ import type {
 import type { BrowserSessionChromiumLaunchOptions, PlaywrightBrowserLike } from './browser-session-auth.ts'
 import { isBrowserSessionConfig } from '../custody/vault.ts'
 import { peerHeaderCredentials } from '../custody/vault-peer-credentials.ts'
-import { personaSignIn } from '../custody/lab-sign-in-providers.ts'
+import { personaSignIn, type PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import type { CustodyVault } from '../custody/spi.ts'
 import { createEgressBoundary, defaultEgressBoundary } from '../egress/spi.ts'
@@ -315,7 +315,7 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
     const secretPath = persona.secretPath
     const credentialRequest = (): CredentialAuthRequest => {
       const { email, password } = this.custody.readLoginCredentials(secretPath)
-      const signIn = personaSignIn(storage, projectId, config, email)
+      const signIn = this.signInOf(storage, projectId, config, email)
       return {
         kind: 'credential', persona, config, email, password, targetOrigin, plaintext, signIn, afterSignIn, signal, tenantId, persist,
         peerCredentials: () => peerHeaderCredentials(storage, projectId, persona.id),
@@ -336,6 +336,11 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
       default:
         return assertNever(adapter, 'Unhandled auth adapter request kind')
     }
+  }
+
+  /** What the lab offers this account's sign-in (`lab-sign-in-providers.ts`). */
+  protected signInOf(...args: Parameters<typeof personaSignIn>): PersonaSignIn {
+    return personaSignIn(...args)
   }
 
   /** Per-call adapter context: built-in strategy primitives bound to this manager + boundary SPIs. */
@@ -444,6 +449,14 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
 
 /** The login host of ONE lab fork (`loginHostIn`): every sign-in transport it owns is confined to the fork's egress. */
 class ForkPersonaAuthManager extends PersonaAuthManager {
+  /** A fork reaches none of the lab's external parties, the mail catcher included: no mail of its app ever comes. */
+  protected override signInOf(...args: Parameters<typeof personaSignIn>): PersonaSignIn {
+    const signIn = super.signInOf(...args)
+    if (signIn.emailCode.kind !== 'lab_mail') return signIn
+    const reason = 'An account that signs in by a mailed link or code cannot sign in inside a lab fork.'
+    throw new PersonaAuthError('UNSUPPORTED_ADAPTER', reason)
+  }
+
   /** A captured browser session refreshes through a pooled browser context whose egress no fork confines. */
   protected override authenticateBrowserSession(): Promise<AuthenticateResult> {
     const reason = 'A captured browser session cannot be refreshed inside a lab fork.'

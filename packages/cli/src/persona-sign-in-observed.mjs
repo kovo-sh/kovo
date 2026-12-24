@@ -7,7 +7,7 @@
 import { removeEach } from './persona-test-output.mjs'
 
 /**
- * @typedef {'open_sign_in' | 'provider_control' | 'identifier' | 'password' | 'one_time_code' | 'completion'} SignInStep
+ * @typedef {'open_sign_in' | 'provider_control' | 'identifier' | 'password' | 'mail' | 'one_time_code' | 'completion'} SignInStep
  * @typedef {{ identifier: boolean, password: boolean, oneTimeCode: boolean, ssoLink: boolean }} SignInInputs
  * @typedef {{ responder: 'app' | 'identity_provider', method: string, url: string | null, status: number,
  *   codes: string[], message: string | null }} SignInErrorResponse
@@ -22,7 +22,7 @@ import { removeEach } from './persona-test-output.mjs'
  * @typedef {{ text: string, command: string | null }} Fix
  */
 
-const STEPS = /** @type {const} */ (['open_sign_in', 'provider_control', 'identifier', 'password', 'one_time_code', 'completion'])
+const STEPS = /** @type {const} */ (['open_sign_in', 'provider_control', 'identifier', 'password', 'mail', 'one_time_code', 'completion'])
 const INPUT_NAMES = /** @type {const} */ ([
   ['identifier', 'email/username'],
   ['password', 'password'],
@@ -101,6 +101,7 @@ const STEP_TEXT = {
   provider_control: "looking for the control that leads to the lab's sign-in provider",
   identifier: 'at the email/username step',
   password: 'at the password step',
+  mail: "waiting for the app's sign-in mail or opening its link",
   one_time_code: 'at a one-time-code step',
   completion: 'checking the sign-in completed',
 }
@@ -235,7 +236,15 @@ export function signInObservationFix(o, handles, projectId, update) {
       return removeEach(handles, projectId,
         'Kovo submitted the email/username, but no password or one-time-code field followed: make sure the user '
           + 'exists in the app and signs in with a password (in a lab running Clerk in test mode, remove the persona and '
-          + 'add it again with --create-in-clerk), then test again')
+          + 'add it again with --create-in-clerk). If the app mails a sign-in link or code instead of asking for a password, '
+          + 'remove the persona and add it again with --sign-in-via mail-link or --sign-in-via mail-code')
+    case 'mail':
+      return [{
+        text: 'See what the app mailed. With no new message, check that the user exists in the app and what its log says about '
+          + 'mail; with one Kovo could not use, do what the message says. A changed `signIn.mail` in .kovo/lab.json counts once '
+          + 'the persona is removed and added again',
+        command: 'kovo lab mail --json',
+      }]
     case 'one_time_code':
       return removeEach(handles, projectId,
         'The app asked for a one-time code Kovo cannot answer for this persona: in a lab running Clerk in test '

@@ -114,6 +114,10 @@ function isJson(text: string): boolean {
 const labIdpKinds = ['google', 'microsoft', 'oidc'] as const
 export type LabIdpKind = (typeof labIdpKinds)[number]
 
+/** Sign-ins without a password: the app mails the account a link to open, or a code to type (local labs only). */
+const mailSignIns = ['mail-link', 'mail-code'] as const
+export type MailSignIn = (typeof mailSignIns)[number]
+
 /** The name a login persona types into the sign-in field. */
 const personaSignInNames = ['email', 'username'] as const
 
@@ -132,8 +136,11 @@ const personaLoginConfigFields = z.object({
   signInWith: z.enum(personaSignInNames).optional(),
   // `sso`: the account signs in through the lab's sign-in provider, so Kovo follows the sign-in page's control that leads
   // there and never fills in a password form the page also has. A provider's name: only the control that leads to that one.
-  // Absent: Kovo uses what the sign-in page offers.
-  signInVia: z.enum(['sso', ...labIdpKinds]).optional(),
+  // `mail-link` / `mail-code`: Kovo asks the page to mail the account, and opens the link or types the code from the lab's
+  // own mail catcher. Absent: Kovo uses what the sign-in page offers.
+  signInVia: z.enum(['sso', ...labIdpKinds, ...mailSignIns]).optional(),
+  // Which link or code of that mail, when it offers several: a part of the link, or the words right before the code.
+  mailHint: z.string().trim().min(1).max(200).optional(),
   loginUrl: personaLoginUrl.optional(),
   emailField: z.string().trim().min(1).max(64).optional(),
   passwordField: z.string().trim().min(1).max(64).optional(),
@@ -175,11 +182,32 @@ export const personaLoginConfigSchema = personaLoginConfigFields.superRefine((va
     ctx.addIssue({
       code: 'custom',
       path: ['signInVia'],
-      message: 'Only a browser sign-in can go through the lab sign-in provider.',
+      message:
+        'Only a browser sign-in can go through the lab sign-in provider or a mailed link or code.',
+    })
+  }
+  const byMail = isMailSignIn(val.signInVia)
+  if (byMail && personaSignsInWith(val) !== 'email') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['email'],
+      message: 'An account that signs in by a mailed link or code needs its email address.',
+    })
+  }
+  if (val.mailHint !== undefined && !byMail) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['mailHint'],
+      message: 'Only an account that signs in by a mailed link or code has a mail hint.',
     })
   }
 })
 export type PersonaLoginConfig = z.output<typeof personaLoginConfigSchema>
+
+/** Whether an account signs in with what the app mails it, and so has no password. */
+export function isMailSignIn(via: PersonaLoginConfig['signInVia']): via is MailSignIn {
+  return mailSignIns.some(kind => kind === via)
+}
 
 /**
  * Whether `email` holds an email address or a username. A persona stored without the kind (added with a username in
