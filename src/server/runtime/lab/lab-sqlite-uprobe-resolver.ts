@@ -16,7 +16,10 @@ import { posix } from 'node:path'
 
 /** The SQLite C API entry points whose 2nd argument is the statement text (`zSql`). */
 export type SqliteUprobeSymbol = 'sqlite3_prepare_v2' | 'sqlite3_prepare_v3'
-const SQLITE_PREPARE_SYMBOLS: readonly SqliteUprobeSymbol[] = ['sqlite3_prepare_v2', 'sqlite3_prepare_v3']
+const SQLITE_PREPARE_SYMBOLS: readonly SqliteUprobeSymbol[] = [
+  'sqlite3_prepare_v2',
+  'sqlite3_prepare_v3',
+]
 
 export interface SqliteUprobeTarget {
   /** Host-visible path of the mapped ELF file (`/proc/<pid>/root/<mapped path>`). */
@@ -46,9 +49,16 @@ const ELF64_SHDR_BYTES = 64
 const ELF64_PHDR_BYTES = 56
 const ELF64_SYM_BYTES = 24
 
-type ElfRead = { readonly kind: 'ok'; readonly targets: SqliteUprobeTarget[] } | { readonly kind: 'skip'; readonly why: string }
+type ElfRead =
+  | { readonly kind: 'ok'; readonly targets: SqliteUprobeTarget[] }
+  | { readonly kind: 'skip'; readonly why: string }
 
-async function readAt(fh: FileHandle, size: number, position: bigint, length: bigint): Promise<Buffer | null> {
+async function readAt(
+  fh: FileHandle,
+  size: number,
+  position: bigint,
+  length: bigint,
+): Promise<Buffer | null> {
   if (position < 0n || length < 0n || position + length > BigInt(size)) return null
   const buf = Buffer.alloc(Number(length))
   const { bytesRead } = await fh.read(buf, 0, buf.length, Number(position))
@@ -88,8 +98,18 @@ async function elfTargets(hostPath: string): Promise<ElfRead> {
     if (!isElf64Le) return { kind: 'skip', why: 'not_elf64_le' }
     const phnum = ehdr.readUInt16LE(0x38)
     const shnum = ehdr.readUInt16LE(0x3c)
-    const phdrs = await readAt(fh, size, ehdr.readBigUInt64LE(0x20), BigInt(phnum * ELF64_PHDR_BYTES))
-    const shdrs = await readAt(fh, size, ehdr.readBigUInt64LE(0x28), BigInt(shnum * ELF64_SHDR_BYTES))
+    const phdrs = await readAt(
+      fh,
+      size,
+      ehdr.readBigUInt64LE(0x20),
+      BigInt(phnum * ELF64_PHDR_BYTES),
+    )
+    const shdrs = await readAt(
+      fh,
+      size,
+      ehdr.readBigUInt64LE(0x28),
+      BigInt(shnum * ELF64_SHDR_BYTES),
+    )
     if (phdrs === null || shdrs === null) return { kind: 'skip', why: 'elf_tables_out_of_file' }
     const found = new Map<SqliteUprobeSymbol, bigint>()
     for (let s = 0; s < shnum; s++) {
@@ -99,8 +119,18 @@ async function elfTargets(hostPath: string): Promise<ElfRead> {
       const link = shdrs.readUInt32LE(sh + 40)
       if (link >= shnum) continue
       const strSh = link * ELF64_SHDR_BYTES
-      const syms = await readAt(fh, size, shdrs.readBigUInt64LE(sh + 24), shdrs.readBigUInt64LE(sh + 32))
-      const strs = await readAt(fh, size, shdrs.readBigUInt64LE(strSh + 24), shdrs.readBigUInt64LE(strSh + 32))
+      const syms = await readAt(
+        fh,
+        size,
+        shdrs.readBigUInt64LE(sh + 24),
+        shdrs.readBigUInt64LE(sh + 32),
+      )
+      const strs = await readAt(
+        fh,
+        size,
+        shdrs.readBigUInt64LE(strSh + 24),
+        shdrs.readBigUInt64LE(strSh + 32),
+      )
       if (syms === null || strs === null) continue
       for (let at = 0; at + ELF64_SYM_BYTES <= syms.length; at += ELF64_SYM_BYTES) {
         if ((syms[at + 4]! & 0xf) !== STT_FUNC || syms.readUInt16LE(at + 6) === SHN_UNDEF) continue
@@ -124,7 +154,9 @@ async function elfTargets(hostPath: string): Promise<ElfRead> {
 }
 
 /** Targets defined in any of `hostPaths` (each a readable ELF64-LE file), else `sqlite_uprobe_symbol_absent`. */
-export async function sqliteUprobeTargetsIn(hostPaths: readonly string[]): Promise<SqliteUprobeResolution> {
+export async function sqliteUprobeTargetsIn(
+  hostPaths: readonly string[],
+): Promise<SqliteUprobeResolution> {
   const targets: SqliteUprobeTarget[] = []
   const skipped: string[] = []
   for (const hostPath of hostPaths) {
@@ -143,7 +175,9 @@ export async function sqliteUprobeTargetsIn(hostPaths: readonly string[]): Promi
 }
 
 /** Fields of one `/proc/<pid>/maps` line: `addr perms offset dev inode [path]` (the path may contain spaces). */
-function mapsFields(line: string): { perms: string; dev: string; inode: string; path: string } | null {
+function mapsFields(
+  line: string,
+): { perms: string; dev: string; inode: string; path: string } | null {
   const fields: string[] = []
   let at = 0
   while (fields.length < 5) {
@@ -168,7 +202,9 @@ async function readOrNull(path: string): Promise<string | null> {
 }
 
 /** Host-visible paths of every distinct executable file mapping of the processes in cgroup-v2 `cgroupPath`. */
-async function mappedExecutables(cgroupPath: string): Promise<string[] | { readonly unreadable: string }> {
+async function mappedExecutables(
+  cgroupPath: string,
+): Promise<string[] | { readonly unreadable: string }> {
   const procs = await readOrNull(posix.join(CGROUP2_ROOT, cgroupPath, 'cgroup.procs'))
   if (procs === null) return { unreadable: `${cgroupPath}/cgroup.procs is unreadable` }
   const seen = new Set<string>()
@@ -187,7 +223,9 @@ async function mappedExecutables(cgroupPath: string): Promise<string[] | { reado
 }
 
 /** Resolve uprobe targets for the processes of one lab container's cgroup-v2 path (`lab-cgroup-resolver.ts`). */
-export async function resolveSqliteUprobeTargets(cgroupPath: string): Promise<SqliteUprobeResolution> {
+export async function resolveSqliteUprobeTargets(
+  cgroupPath: string,
+): Promise<SqliteUprobeResolution> {
   const mapped = await mappedExecutables(cgroupPath)
   if (!Array.isArray(mapped))
     return { kind: 'absent', reason: 'sqlite_uprobe_symbol_absent', detail: mapped.unreadable }

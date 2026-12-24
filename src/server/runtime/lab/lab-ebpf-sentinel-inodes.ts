@@ -57,7 +57,9 @@ export class LabSentinelInodeIndex {
       const st = lstatOrNull(dir)
       if (st === null || st.mtimeNs !== mtime) return true
     }
-    return this.#roots.some(root => !this.#dirs.has(root) && lstatOrNull(root)?.isDirectory() === true)
+    return this.#roots.some(
+      root => !this.#dirs.has(root) && lstatOrNull(root)?.isDirectory() === true,
+    )
   }
 
   #scan(): void {

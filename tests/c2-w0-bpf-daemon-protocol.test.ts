@@ -67,7 +67,11 @@ const execFrame = (cgroupId: string, secret: string): string =>
   })
 
 /** A collector watching THIS test process's real cgroup-v2 id (`own`), over a loopback daemon. */
-async function lab(t: TestContext, opts: LoopbackSensorOptions = {}, fsSentinelRoots: string[] = []) {
+async function lab(
+  t: TestContext,
+  opts: LoopbackSensorOptions = {},
+  fsSentinelRoots: string[] = [],
+) {
   const journal = new LabPhysicalSensorJournal(BUDGET, () => 1, processHostOrderClock())
   const daemon = await loopbackSensorDaemon(t, opts)
   const attachment = await attachLabEbpfSensors(journal, {
@@ -189,7 +193,13 @@ test('file_open credits only the exact (dev, ino) of a host sentinel file, never
   const { journal, collector, socket, own } = await lab(t, {}, [root])
   const open = (path: string, flags: number): string => {
     const st = statSync(path, { bigint: true })
-    return sensorFrame({ type: 'file_open', cgroupId: own, dev: `${st.dev}`, ino: `${st.ino}`, flags })
+    return sensorFrame({
+      type: 'file_open',
+      cgroupId: own,
+      dev: `${st.dev}`,
+      ino: `${st.ino}`,
+      flags,
+    })
   }
   const sentinel = statSync(sentinelPath, { bigint: true })
   // Kernel-resolved: the symlink's TARGET inode (outside the root), an O_PATH handle, then the real read.
@@ -224,7 +234,10 @@ test('file_open credits only the exact (dev, ino) of a host sentinel file, never
 })
 
 /** A minimal ELF64-LE file: one PT_LOAD at vaddr 0x400000 (file offset 0), a .symtab naming `symbols`. */
-function elf(symbols: readonly { name: string; value: number; defined: boolean }[], withSymtab = true): Buffer {
+function elf(
+  symbols: readonly { name: string; value: number; defined: boolean }[],
+  withSymtab = true,
+): Buffer {
   const buf = Buffer.alloc(1024)
   buf.writeUInt32BE(0x7f454c46, 0)
   buf[4] = 2
@@ -295,7 +308,10 @@ test('the SQLite uprobe resolver: exact PT_LOAD file offset, else sqlite_uprobe_
     assert.equal(r.kind === 'absent' ? r.reason : r.kind, 'sqlite_uprobe_symbol_absent')
   }
   const noCgroup = await resolveSqliteUprobeTargets('/kovo-no-such-cgroup')
-  assert.equal(noCgroup.kind === 'absent' ? noCgroup.reason : noCgroup.kind, 'sqlite_uprobe_symbol_absent')
+  assert.equal(
+    noCgroup.kind === 'absent' ? noCgroup.reason : noCgroup.kind,
+    'sqlite_uprobe_symbol_absent',
+  )
 
   // Wired into the attach: the loopback cannot attach a uprobe, so the lab reports an explicit absence.
   const { collector, requests } = await lab(t)
@@ -306,5 +322,8 @@ test('the SQLite uprobe resolver: exact PT_LOAD file offset, else sqlite_uprobe_
   const s = collector.status()
   assert.ok('sqliteUprobe' in s && s.sqliteUprobe.kind === 'absent', JSON.stringify(s))
   const asked = requests.some(r => r.op === 'uprobe_add')
-  assert.equal(s.sqliteUprobe.reason, asked ? 'sqlite_uprobe_attach_failed' : 'sqlite_uprobe_symbol_absent')
+  assert.equal(
+    s.sqliteUprobe.reason,
+    asked ? 'sqlite_uprobe_attach_failed' : 'sqlite_uprobe_symbol_absent',
+  )
 })

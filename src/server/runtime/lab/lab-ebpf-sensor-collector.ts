@@ -43,7 +43,10 @@ import {
   type EbpfRequest,
 } from './lab-ebpf-sensor-wire.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
-import { resolveSqliteUprobeTargets, type SqliteUprobeTarget } from './lab-sqlite-uprobe-resolver.ts'
+import {
+  resolveSqliteUprobeTargets,
+  type SqliteUprobeTarget,
+} from './lab-sqlite-uprobe-resolver.ts'
 import type {
   LabPhysicalSensorJournal,
   LabPhysicalSensorKind,
@@ -218,7 +221,10 @@ export class LabEbpfSensorCollector {
    */
   static async subscribe(
     journal: LabPhysicalSensorJournal,
-    target: Pick<LabEbpfSensorTarget, 'socketPath' | 'fsSentinelRoots' | 'frameBudgetBytes' | 'signal'>,
+    target: Pick<
+      LabEbpfSensorTarget,
+      'socketPath' | 'fsSentinelRoots' | 'frameBudgetBytes' | 'signal'
+    >,
     cgroups: readonly { readonly cgroupId: LabCgroupV2Id; readonly cgroupPath: string }[],
   ): Promise<LabEbpfAttachment> {
     const want = [...new Set(cgroups.map(c => c.cgroupId))].sort()
@@ -296,7 +302,13 @@ export class LabEbpfSensorCollector {
       case 'closed':
         return { kind: this.#state.kind, cgroupIds, telemetry, sqliteUprobe }
       case 'disconnected':
-        return { kind: 'disconnected', cgroupIds, telemetry, sqliteUprobe, detail: this.#state.detail }
+        return {
+          kind: 'disconnected',
+          cgroupIds,
+          telemetry,
+          sqliteUprobe,
+          detail: this.#state.detail,
+        }
       default:
         return this.#state satisfies never
     }
@@ -304,13 +316,19 @@ export class LabEbpfSensorCollector {
 
   /** Start watching more cgroups (a fork container joining the lab); their events follow the ack. */
   async watch(cgroupIds: readonly LabCgroupV2Id[]): Promise<LabEbpfWatchOutcome> {
-    const outcome = await this.#request({ op: 'watch_add', cgroupIds: [...new Set(cgroupIds)].sort() })
+    const outcome = await this.#request({
+      op: 'watch_add',
+      cgroupIds: [...new Set(cgroupIds)].sort(),
+    })
     return outcome.kind === 'acked' ? { kind: 'acked' } : outcome
   }
 
   /** Stop watching cgroups; their events keep journaling until the ack, none follow it. */
   async unwatch(cgroupIds: readonly LabCgroupV2Id[]): Promise<LabEbpfWatchOutcome> {
-    const outcome = await this.#request({ op: 'watch_remove', cgroupIds: [...new Set(cgroupIds)].sort() })
+    const outcome = await this.#request({
+      op: 'watch_remove',
+      cgroupIds: [...new Set(cgroupIds)].sort(),
+    })
     return outcome.kind === 'acked' ? { kind: 'acked' } : outcome
   }
 

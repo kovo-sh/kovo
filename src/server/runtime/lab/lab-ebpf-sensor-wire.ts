@@ -98,7 +98,10 @@ export function ackAnswers(request: EbpfRequest, ack: EbpfAckFrame): boolean {
     case 'fence':
       return ack.type === 'fenced' && ack.seq === request.seq
     case 'uprobe_add':
-      return (ack.type === 'uprobe_added' || ack.type === 'uprobe_failed') && ack.offset === request.offset
+      return (
+        (ack.type === 'uprobe_added' || ack.type === 'uprobe_failed') &&
+        ack.offset === request.offset
+      )
     default:
       return request satisfies never
   }

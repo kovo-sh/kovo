@@ -64,7 +64,9 @@ export async function loopbackSensorDaemon(
   const socketPath = join(dir, 'sensor.sock')
   const requests: SensorRequest[] = []
   let deliver: (value: Awaited<LoopbackSensorDaemon['client']>) => void = () => undefined
-  const client = new Promise<Awaited<LoopbackSensorDaemon['client']>>(resolve => (deliver = resolve))
+  const client = new Promise<Awaited<LoopbackSensorDaemon['client']>>(
+    resolve => (deliver = resolve),
+  )
   let first = true
   const onConnection = (socket: Socket): void => {
     let buf = ''

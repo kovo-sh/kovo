@@ -58,7 +58,13 @@ describe('eBPF file_open access mode', () => {
     t.after(() => attachment.collector.close())
     const { socket, watchAdd } = await daemon.client
     const [cgroupId] = watchAdd.cgroupIds
-    const opens = flags.map(f => ({ type: 'file_open', cgroupId, dev: `${dev}`, ino: `${ino}`, flags: f }))
+    const opens = flags.map(f => ({
+      type: 'file_open',
+      cgroupId,
+      dev: `${dev}`,
+      ino: `${ino}`,
+      flags: f,
+    }))
     socket.write(opens.map(sensorFrame).join(''))
     while (journal.envelope().records.length < flags.length)
       await new Promise(resolve => setTimeout(resolve, 2))
