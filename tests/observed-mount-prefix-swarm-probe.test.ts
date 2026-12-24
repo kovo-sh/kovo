@@ -331,11 +331,10 @@ describe('probeMountSpecs: authenticated ladder, multi-spec harvest, root fallba
 
   it('stops at the first authorized persona and never sends as a persona of another origin', async t => {
     const scoped = { ...persona('eve', 'member'), originAllowlist: ['http://127.0.0.2:9'] }
-    const h = guarded(
-      { '/api-docs': specOf('/items') },
-      id => (id === 'anonymous' ? 401 : 200),
-      [scoped, ...ROSTER],
-    )
+    const h = guarded({ '/api-docs': specOf('/items') }, id => (id === 'anonymous' ? 401 : 200), [
+      scoped,
+      ...ROSTER,
+    ])
     t.after(() => rmSync(h.plane, { recursive: true, force: true }))
     h.ledger.openRootSpecProbe()
     await h.ledger.probeMountSpecs(h.port, h.plane)
@@ -409,7 +408,11 @@ describe('probeMountSpecs: authenticated ladder, multi-spec harvest, root fallba
     t.after(() => rmSync(h.plane, { recursive: true, force: true }))
     await h.ledger.probeMountSpecs(h.port, h.plane)
     assert.deepEqual(opsOf(h.plane), ['GET /a'])
-    assert.equal(h.sentTo('/app-ctx/v3/api-docs').length, 1, 'a repeated walk never retries in-round')
+    assert.equal(
+      h.sentTo('/app-ctx/v3/api-docs').length,
+      1,
+      'a repeated walk never retries in-round',
+    )
     down = false
     await h.ledger.probeMountSpecs(h.port, h.plane)
     assert.deepEqual(opsOf(h.plane), ['GET /a', 'GET /b'])

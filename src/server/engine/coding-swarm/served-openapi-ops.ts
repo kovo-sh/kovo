@@ -253,7 +253,9 @@ export async function probeObservedMountSpecs(
   let sendFailed = false
   const askLocation = async (
     path: string,
-  ): Promise<SpecLocationAnswer | { readonly kind: 'stop'; readonly reason: MountSpecProbeStop }> => {
+  ): Promise<
+    SpecLocationAnswer | { readonly kind: 'stop'; readonly reason: MountSpecProbeStop }
+  > => {
     for (const persona of personas) {
       if (port.signal.aborted) return { kind: 'stop', reason: 'aborted' }
       const key = probeKeyOf(persona, path)
