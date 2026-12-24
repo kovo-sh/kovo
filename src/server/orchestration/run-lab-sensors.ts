@@ -131,7 +131,8 @@ export function bindRunLabSensors(
       port: { smtp: raw.smtp, http: raw.http, sensors, oidc: raw.oidc },
     },
     admit: factLog => {
-      const sensorsAdmitted: { sensor: LabPhysicalSensorKind; status: string; records: number }[] = []
+      const sensorsAdmitted: { sensor: LabPhysicalSensorKind; status: string; records: number }[] =
+        []
       const trusts = new Set<string>()
       for (const sensor of LAB_PHYSICAL_SENSOR_KINDS) {
         const read = factLog.admitSensorEnvelope(

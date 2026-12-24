@@ -629,8 +629,9 @@ export interface SensorFactEnvelope {
 }
 
 /** C2 M1: one sensor kind's own capture; its `status` never carries another kind's truncation. */
-export interface SensorKindEnvelope<K extends LabPhysicalSensorKind = LabPhysicalSensorKind>
-  extends SensorFactEnvelope {
+export interface SensorKindEnvelope<
+  K extends LabPhysicalSensorKind = LabPhysicalSensorKind,
+> extends SensorFactEnvelope {
   readonly sensor: K
   readonly records: readonly Extract<LabPhysicalSensorRecord, { readonly kind: K }>[]
 }

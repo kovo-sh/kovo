@@ -160,11 +160,18 @@ test('valid 0600 descriptor binds live SMTP / webhook / sensor capture planes fo
   )
   const webhook = planes.port.sensors.envelopeFor('webhook_delivery').records
   const mail = planes.port.sensors.envelopeFor('smtp_delivery').records
-  assert.deepEqual([webhook.length, mail.length], [1, 1], 'webhook + SMTP each in their own envelope')
+  assert.deepEqual(
+    [webhook.length, mail.length],
+    [1, 1],
+    'webhook + SMTP each in their own envelope',
+  )
   const [hook] = webhook
   const [letter] = mail
   assert.ok(
-    hook && letter && hook.orderEpochId === letter.orderEpochId && hook.hostOrder < letter.hostOrder,
+    hook &&
+      letter &&
+      hook.orderEpochId === letter.orderEpochId &&
+      hook.hostOrder < letter.hostOrder,
     'one host order across webhook + SMTP sensors',
   )
   await services.release('run-1')

@@ -144,13 +144,7 @@ test('all four closed forward variants seal and read; malformed / unknown / atim
     .sort((a, b) => a.hostOrder - b.hostOrder)
   assert.deepEqual(
     admitted.map(r => r.kind),
-    [
-    'vfs_access',
-    'vfs_access',
-    'db_wire_ast',
-    'net_sinkhole',
-    'host_exec_observer',
-    ],
+    ['vfs_access', 'vfs_access', 'db_wire_ast', 'net_sinkhole', 'host_exec_observer'],
   )
   for (const r of admitted) assert.equal(r.orderEpochId, clock.orderEpochId)
 
@@ -263,7 +257,11 @@ test('capture status is sticky truncated after a ring eviction and after a null 
   assert.equal(dropping.record(huge, bytes('{}')), null)
   assert.equal(dropping.status('webhook_delivery'), 'truncated')
   dropping.record(webhook(2), bytes('{}'))
-  assert.equal(dropping.status('webhook_delivery'), 'truncated', 'a later successful record never clears truncation')
+  assert.equal(
+    dropping.status('webhook_delivery'),
+    'truncated',
+    'a later successful record never clears truncation',
+  )
   assert.deepEqual(dropping.silenceControl('webhook_delivery', dropDigest), {
     kind: 'inconclusive',
     reason: 'truncated',

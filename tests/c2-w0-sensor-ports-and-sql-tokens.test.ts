@@ -43,7 +43,12 @@ function journal(clock: HostOrderClock, budget = 64 * 1024): LabPhysicalSensorJo
 
 function recordExec(sensors: LabPhysicalSensorJournal, secret: string): void {
   sensors.record(
-    { kind: 'host_exec_observer', peer: HOST, pathConfinement: 'not_path_hook', canaryDigest: null },
+    {
+      kind: 'host_exec_observer',
+      peer: HOST,
+      pathConfinement: 'not_path_hook',
+      canaryDigest: null,
+    },
     { kind: 'bytes', bytes: Buffer.from(`/bin/k_${secret}`) },
   )
 }
@@ -201,7 +206,11 @@ test('HostDbMutationWitness: JSON round trip keeps every member; non-whole captu
     { ...witness, capture: { kind: 'refused', reason: 'catalog_unreadable' } },
     {
       ...witness,
-      capture: { kind: 'complete', rows: [], omittedTables: [{ table: 'audit', reason: 'no_primary_key' }] },
+      capture: {
+        kind: 'complete',
+        rows: [],
+        omittedTables: [{ table: 'audit', reason: 'no_primary_key' }],
+      },
     },
     { ...witness, ambientTables: ['members'] },
   ]
@@ -259,7 +268,11 @@ test('sql tokens: a reading that depends on server settings, or an unterminated 
     ['SELECT $abc', 'postgres', 'malformed_dollar_tag'],
   ]
   for (const [sql, dialect, reason] of cases)
-    assert.deepEqual(lexSqlTokens(sql, dialect), { kind: 'unreadable', reason }, `${dialect}: ${sql}`)
+    assert.deepEqual(
+      lexSqlTokens(sql, dialect),
+      { kind: 'unreadable', reason },
+      `${dialect}: ${sql}`,
+    )
 })
 
 test('sql tokens: line and block comments per dialect, MySQL executable comments stay statement text', () => {
@@ -271,11 +284,21 @@ test('sql tokens: line and block comments per dialect, MySQL executable comments
     't',
   ])
   // MySQL needs a space after `--`; without it the dashes are operators.
-  assert.deepEqual(kinds('SELECT 1 --1', 'mysql'), ['select', 'numeric_literal', '-', '-', 'numeric_literal'])
+  assert.deepEqual(kinds('SELECT 1 --1', 'mysql'), [
+    'select',
+    'numeric_literal',
+    '-',
+    '-',
+    'numeric_literal',
+  ])
   assert.deepEqual(kinds('SELECT 1 # note', 'mysql'), ['select', 'numeric_literal', 'comment'])
   assert.deepEqual(kinds('SELECT 1 # x', 'postgres'), ['select', 'numeric_literal', '#', 'x'])
   // Postgres nests block comments; MySQL ends at the first close.
-  assert.deepEqual(kinds('SELECT /* a /* b */ c */ 1', 'postgres'), ['select', 'comment', 'numeric_literal'])
+  assert.deepEqual(kinds('SELECT /* a /* b */ c */ 1', 'postgres'), [
+    'select',
+    'comment',
+    'numeric_literal',
+  ])
   assert.deepEqual(kinds('SELECT /* a /* b */ c */ 1', 'mysql'), [
     'select',
     'comment',
@@ -313,7 +336,9 @@ test('sql tokens: dollar quoting, multi-dialect identifiers, placeholders and nu
   ])
   assert.deepEqual(bodies('SELECT `a``b` FROM t', 'mysql'), ['a``b'])
 
-  const pgParams = lexed('WHERE a = $1 AND b = $12', 'postgres').filter(t => t.kind === 'bound_param')
+  const pgParams = lexed('WHERE a = $1 AND b = $12', 'postgres').filter(
+    t => t.kind === 'bound_param',
+  )
   assert.deepEqual(
     pgParams.map(t => t.placeholder),
     [
@@ -351,7 +376,10 @@ test('sql tokens: spans locate a value inside one literal body, or crossing out 
   assert.equal(containedIn(`SELECT * FROM t WHERE q = '${canary}'`), 'inside_literal')
   assert.equal(containedIn(`SELECT * FROM t WHERE q = 'a''${canary}'`), 'inside_literal')
   assert.equal(containedIn(`SELECT * FROM t WHERE q = 'a' ${canary}`), 'crosses_delimiter')
-  assert.equal(containedIn(`SELECT * FROM t WHERE q = '${canary.slice(0, 3)}'${canary.slice(3)}`), 'absent')
+  assert.equal(
+    containedIn(`SELECT * FROM t WHERE q = '${canary.slice(0, 3)}'${canary.slice(3)}`),
+    'absent',
+  )
   const spans = lexed("SELECT 'a' , b", 'postgres').map(t => [t.start, t.end])
   assert.deepEqual(spans, [
     [0, 6],

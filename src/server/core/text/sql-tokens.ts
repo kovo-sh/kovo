@@ -160,12 +160,16 @@ function tokenAt(sql: string, i: number, dialect: SqlDialect): Step {
   const mysql = dialect === 'mysql'
   const ch = sql.charAt(i)
   const next = sql.charAt(i + 1)
-  if ((mysql && ch === '#') || (ch === '-' && next === '-' && (!mysql || sql.charAt(i + 2) <= ' '))) {
+  if (
+    (mysql && ch === '#') ||
+    (ch === '-' && next === '-' && (!mysql || sql.charAt(i + 2) <= ' '))
+  ) {
     const end = skipWhile(sql, i, c => c !== '\n' && (mysql || c !== '\r'))
     return { kind: 'comment', style: 'line', start: i, end }
   }
   if (ch === '/' && next === '*') {
-    if (mysql && sql.charAt(i + 2) === '!') return { kind: 'executable_comment_open', start: i, end: i + 3 }
+    if (mysql && sql.charAt(i + 2) === '!')
+      return { kind: 'executable_comment_open', start: i, end: i + 3 }
     const end = blockCommentEnd(sql, i, dialect)
     return typeof end === 'number' ? { kind: 'comment', style: 'block', start: i, end } : end
   }

@@ -104,7 +104,9 @@ function sqlShapeOf(sql: string, dialect: SqlDialect): SqlShape | null {
         out.tokens.push(QUOTED)
         break
       case 'bound_param':
-        bound.add(token.placeholder.kind === 'numbered' ? token.placeholder.text : String(token.start))
+        bound.add(
+          token.placeholder.kind === 'numbered' ? token.placeholder.text : String(token.start),
+        )
         out.value(BOUND)
         break
       case 'numeric_literal':
