@@ -156,7 +156,10 @@ test('clean twin: a sweep that spawns records the child, and the waiter waits wh
   const pidFile = join(f.root, 'child.pid')
   const stop = new AbortController()
   const script = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`
-  const exited = spawnAsync(t, process.execPath, ['-e', script], { cwd: f.root, signal: stop.signal })
+  const exited = spawnAsync(t, process.execPath, ['-e', script], {
+    cwd: f.root,
+    signal: stop.signal,
+  })
   while (!existsSync(pidFile) || !readFileSync(pidFile, 'utf8')) await delay(10)
   const pid = Number(readFileSync(pidFile, 'utf8'))
   const jobs = f.sweep(() => pid)

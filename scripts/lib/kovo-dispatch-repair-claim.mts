@@ -364,7 +364,9 @@ function restoreHolder(lockPath: string, prior: HolderSnapshot, say: Say): void 
         return
       case 'unreadable':
         // The broker's live pid stays recorded: waiters keep waiting to their deadline (fail closed).
-        say(`[kovo-dispatch] notice — repair claim holder not restored: prior record ${prior.detail}`)
+        say(
+          `[kovo-dispatch] notice — repair claim holder not restored: prior record ${prior.detail}`,
+        )
         return
       default:
         return assertNever(prior)
