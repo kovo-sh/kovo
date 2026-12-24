@@ -348,9 +348,30 @@ function opensJsonDocument(text: string): boolean {
     return true
   return JSON_VALUE_KEYWORDS.some(k => rest.startsWith(k) || k.startsWith(rest))
 }
+/** QA recall-d218146650: a flat brace list of distinct bare identifiers (`{id,title}`: no `:` member, quote or nested
+ * container) is no JSON / JSON5 document; a lenient reader recovers at most those identifiers. `null` otherwise. */
+function braceIdentifierList(text: string): readonly string[] | null {
+  const t = text.trim()
+  if (!t.startsWith('{') || !t.endsWith('}')) return null
+  const ids = t
+    .slice(1, -1)
+    .split(',')
+    .map(p => p.trim())
+  const isIdent = (id: string): boolean =>
+    id.length > 0 &&
+    [...id].every(
+      (c, i) =>
+        c === '_' ||
+        (c >= 'a' && c <= 'z') ||
+        (c >= 'A' && c <= 'Z') ||
+        (i > 0 && c >= '0' && c <= '9'),
+    )
+  return ids.every(isIdent) && new Set(ids).size === ids.length ? ids : null
+}
 /** A query / form value whose JSON-in-value reading is unproven: a repeated key, or a refused JSON-opening document. */
 const isFoldedJsonParam = (raw: string): boolean =>
-  hasFoldedJsonString(raw, false) && (repeatsJsonKey(raw.trim()) || opensJsonDocument(raw))
+  hasFoldedJsonString(raw, false) &&
+  (repeatsJsonKey(raw.trim()) || (opensJsonDocument(raw) && braceIdentifierList(raw) === null))
 function hasFoldedGqlEnvelope(raw: unknown): boolean {
   if (Array.isArray(raw)) return raw.some(hasFoldedGqlEnvelope)
   if (!raw || typeof raw !== 'object') return false
@@ -877,11 +898,17 @@ function requestValueSink(
   foldedParam: 'exhaust' | 'raw',
   includeNumbers = true,
 ) {
-  const values = new Set<string>()
+  // `scalars` (confirm side: a value the wire carries verbatim) ⊆ `values` (veto side: every reading, incl. brace-list
+  // identifiers a lenient reader recovers), so a field-list member never binds an id yet always vetoes one.
+  const values = new Set<string>(),
+    scalars = new Set<string>()
   let walk: BoundedJsonWalk['kind'] = 'complete'
   const add = (raw: string): void => {
     const t = raw.trim()
-    if (t.length > 0 && t.length <= 2048) values.add(t)
+    if (t.length > 0 && t.length <= 2048) {
+      values.add(t)
+      scalars.add(t)
+    }
   }
   const walkVal = (node: unknown): void => {
     const kind = walkJson(
@@ -900,12 +927,14 @@ function requestValueSink(
     for (const [k, v] of params.entries())
       if (!skipKey(k.trim()) && v.trim()) {
         add(v)
+        if (foldedParam === 'exhaust') for (const id of braceIdentifierList(v) ?? []) values.add(id)
         if (foldedParam === 'exhaust' && isFoldedJsonParam(v)) walk = 'budget_exhausted'
         else walkVal(jsonText(v))
       }
   }
   return {
     values,
+    scalars,
     add,
     walkVal,
     addParams,
@@ -938,7 +967,7 @@ function collectRequestBodyValues(entry: HostTranscriptEntry, sink: RequestValue
 function collectNonCredRequestValues(
   entry: HostTranscriptEntry,
   includeBody: boolean,
-): { values: Set<string>; walk: BoundedJsonWalk['kind'] } {
+): { values: Set<string>; scalars: Set<string>; walk: BoundedJsonWalk['kind'] } {
   const sink = requestValueSink(k => CREDENTIAL_KEY_RE.test(k), 'exhaust')
   const pq = entryRawPath(entry)
   if (pq) {
@@ -956,7 +985,7 @@ function collectNonCredRequestValues(
     if (q >= 0) sink.addParams(new URLSearchParams(noHash.slice(q + 1)))
   }
   if (includeBody) collectRequestBodyValues(entry, sink)
-  return { values: sink.values, walk: sink.walk() }
+  return { values: sink.values, scalars: sink.scalars, walk: sink.walk() }
 }
 
 /** C69 (G3): what the setup principal WROTE — its string body leaves (credential / tenancy-scope keys skipped), wire-first. */
@@ -1101,8 +1130,9 @@ function entryContainsTokenInNonCredTarget(
   if (tokens.size === 0) return false
   if (onExhausted === 'match' && e.entityId?.trim() && tokens.has(e.entityId.trim().toLowerCase()))
     return true
-  const { values, walk } = collectNonCredRequestValues(e, includeBody)
-  for (const val of values) if (tokens.has(val.toLowerCase())) return true
+  const { values, scalars, walk } = collectNonCredRequestValues(e, includeBody)
+  for (const val of onExhausted === 'match' ? values : scalars)
+    if (tokens.has(val.toLowerCase())) return true
   if (onExhausted === 'match') {
     let headerHit = false
     collectHeaderLeafValues(
@@ -1517,7 +1547,7 @@ export function findVictimSetupCandidate(
   // Unseen request values could hide reflection / minted-id echoes: never qualify on a truncated walk.
   if (termReqValues.walk === 'budget_exhausted') return null
   const termNonCredDigests = new Set(
-    [...termReqValues.values].map(v => helpers.sha256Hex(v).toLowerCase()),
+    [...termReqValues.scalars].map(v => helpers.sha256Hex(v).toLowerCase()),
   )
   const termAllHeaderDigests = collectAllAttackerHeaderDigests(
     termEx.step.requestHeaders,
