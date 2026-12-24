@@ -275,8 +275,12 @@ export function decodeSocketIoRequest(req: ProtocolRequestView): CodecRequestMat
   )
   if (!frame.ok) return engineOp(frame.oversized ? 'oversized' : 'malformed')
   const sockets = frame.packets.flatMap(p => (p.type === 'message' ? [p.socket] : []))
-  if (sockets.length === 0)
-    return engineOp(frame.packets.some(p => p.type === 'binary') ? 'binary' : 'control')
+  // A control-only decoded prefix keeps the `+overflow` marker (c60-8cc1a83ec1): a message packet past the bound is
+  // unknown, so the opId must stay an overflow (overlap / arg-decode fail closed), never a plain `engineio:control`.
+  if (sockets.length === 0) {
+    const kind = frame.packets.some(p => p.type === 'binary') ? 'binary' : 'control'
+    return engineOp(frame.overflow ? `${kind},${OVERFLOW_MARKER}` : kind)
+  }
   const opIds = sockets.map(socketOpId)
   if (opIds.some(op => op === null)) return engineOp('malformed')
   const isBatch = sockets.length > 1 || frame.overflow

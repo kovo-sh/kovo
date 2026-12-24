@@ -70,9 +70,15 @@ test('signed-URL unauth_write_mint: request-plane-equal arms still confirm (clea
   assert.equal(sameHeader.confirmed, true, sameHeader.reason)
   const transportOnly = mint(
     { requestHeaders: { 'user-agent': 'control/1', accept: '*/*', 'x-kovo-trace': 'c1' } },
-    { requestHeaders: { accept: '*/*', 'x-kovo-trace': 'p1' } },
+    { requestHeaders: { 'user-agent': 'control/1', accept: '*/*', 'x-kovo-trace': 'p1' } },
   )
   assert.equal(transportOnly.confirmed, true, transportOnly.reason)
+  // c60-9e0b6c170a: a control-only User-Agent is no longer transport noise (a bot / login gate may select on it).
+  const uaOnControl = mint(
+    { requestHeaders: { 'user-agent': 'control/1', accept: '*/*' } },
+    { requestHeaders: { accept: '*/*' } },
+  )
+  assert.equal(uaOnControl.rejectedBy, 'signed_url_control_request_plane_mismatch')
 })
 
 test('signed-URL unauth_write_mint (R3-05): multi-parser query ambiguities reject reordered arms and fragments fail closed', () => {
