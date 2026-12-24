@@ -9,6 +9,7 @@
  *   `KOVO_DATA_DIR`; the host binds the caller's read-only `initializeInspect` runtime (and its `readOnly` Store) there
  *   for its own lifetime, so every SSR read hits the read-only Store and every write fails with SQLITE_READONLY. It
  *   fails closed when the process already holds another runtime or Store for the data dir.
+ * - `GET /` is the caller's static run picker page, not the SSR index: the app's project list has no use here.
  * - Method gating (`GET` / `HEAD` only, `405` otherwise) and the `Host` allowlist stay in `inspect-serve.ts`, ahead of
  *   this host; there is no login or cookie route, and `set-cookie` never leaves SSR.
  * - A missing or stale bundle is not fatal to the JSON API: UI routes answer `503` with the rebuild command.
@@ -36,7 +37,11 @@ const DATA_DIR_ENV = 'KOVO_DATA_DIR'
 /** One URL path segment of a static asset under `build/client` (no `.` / `..`, no separators or escapes). */
 const ASSET_SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/
 
-/** What `/` and every other non-API route serve. */
+/** The picker is static HTML with one inline stylesheet: nothing else may load or run. */
+const PICKER_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+
+/** What every non-API route serves. */
 export type InspectUiStatus =
   | { readonly kind: 'react'; readonly buildDir: string }
   | { readonly kind: 'missing_bundle'; readonly buildDir: string; readonly detail: string }
@@ -67,6 +72,17 @@ function sendText(res: ServerResponse, status: number, text: string): void {
     'content-length': Buffer.byteLength(text),
   })
   res.end(text)
+}
+
+function sendRunPicker(res: ServerResponse, html: string): void {
+  res.writeHead(200, {
+    ...BASE_HEADERS,
+    'content-type': 'text/html; charset=utf-8',
+    'content-security-policy': PICKER_CSP,
+    'cache-control': 'no-store',
+    'content-length': Buffer.byteLength(html),
+  })
+  res.end(html)
 }
 
 function globalRegistry<T>(key: symbol): Map<string, T> {
@@ -182,6 +198,8 @@ export async function mountInspectUi(options: {
   readonly buildDir: string
   readonly dataDir: string
   readonly runtime: AppRuntime
+  /** The `GET /` page, rendered per request. */
+  readonly runPicker: () => string
 }): Promise<InspectUiHost> {
   const buildDir = resolve(options.buildDir)
   const unbind = bindInspectRuntime(options.dataDir, options.runtime)
@@ -209,6 +227,7 @@ export async function mountInspectUi(options: {
   return {
     status: { kind: 'react', buildDir },
     serve: async (req, res, url) => {
+      if (url.pathname === '/') return sendRunPicker(res, options.runPicker())
       const asset = assetPath(clientDir, url.pathname)
       return asset === null ? serveSsr(entry, req, res, url) : serveAsset(req, res, asset)
     },
