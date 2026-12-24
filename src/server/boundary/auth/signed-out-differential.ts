@@ -68,9 +68,10 @@ function differenceOf(a: CheckAnswer, b: CheckAnswer): Difference {
 }
 
 /**
- * Compare `signedIn` with the app's signed-out answers. A different status or redirect must come back on a second
- * signed-out request; the rest of those answers may vary (a request id in a `401`). A different body must differ from two
- * equal signed-out ones with the session asked again BETWEEN them: a clock that ticked once cannot pass for a session.
+ * Compare `signedIn` with the app's signed-out answers. A different status must come back on a second signed-out
+ * request, a different redirect with its status; the rest of those answers may vary (a request id in a `401` or in a login
+ * redirect's query). A different body must differ from two equal signed-out ones with the session asked again BETWEEN
+ * them: a clock that ticked once cannot pass for a session.
  */
 export async function compareSignedOut(
   signedIn: CheckAnswer,
@@ -89,7 +90,8 @@ export async function compareSignedOut(
     case 'redirect': {
       const between = differenceOf(signedOut, await ask.signedOut())
       if (typeof between === 'object' && between.why === 'throttled') return between
-      const repeats = between !== 'status' && between !== 'redirect'
+      // A status that repeats is proof whatever its redirect carries (`/login?rid=<random>`).
+      const repeats = between !== 'status' && (by === 'status' || between !== 'redirect')
       return repeats ? { kind: 'differs', by, signedOut } : { kind: 'varies' }
     }
     case 'body': {
