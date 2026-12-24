@@ -3,14 +3,16 @@
  * It proves that an EFFECT happened; whether the application's own code forbids that effect is the reviewer's question,
  * so no wire-level proof of the policy is asked for here.
  *
- * Refused outright (no reviewer of any tier argues it):
- *   - `intervening_state_pollution`: the run changed a grant, role or the state under test (`state-pollution.ts`);
+ * Refused as a live effect:
  *   - `anonymous_public_object`: an access-control / tenancy claim on an object a sealed anonymous fact was served;
  *   - `db_sensor_confirmed_noop`: a clean, complete DB sensor bracket saw the write change no row;
  *   - `own_object_disclosed`: the only host mint in the served body is the actor's own;
  *   - `wire_read_lacks_counterparty_data`: an `explore_unproved` read (raw crawl rows, no prove round) with no
  *     equal-or-higher-rank same-tenant peer refused the same object: without this floor every crawl `200` is a lead;
- *   - `probe_unrecorded` / `probe_not_served`: nothing was obtained.
+ *   - `probe_unrecorded` / `probe_not_served`: nothing was obtained;
+ *   - `intervening_state_pollution`: an effect was obtained, but the run changed a grant, role or the state under test
+ *     (`state-pollution.ts`). Reported only when no other refusal holds, so the intake (`unified-intake.ts`) can argue
+ *     the sealed lead from source alone without arguing past a veto.
  * Otherwise the probe carries one `SealedEffectWitness`:
  *   - `disclosure` (a whole read body with non-empty leaves) or `state_delta` (below): reviewed as Tier 2;
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
@@ -251,15 +253,24 @@ export function thinWireEffectOf(
   snapshot: KernelInputSnapshotV1,
   effects: SealedEffectSource,
 ): ThinWireSettlement {
+  const settled = obtainedEffectOf(snapshot, effects)
+  const pollution = settled.kind === 'refused' ? null : statePollutionOf(snapshot)
+  return pollution === null
+    ? settled
+    : refuse(
+        'intervening_state_pollution',
+        `${pollution}: the run changed a grant, role or the state under test`,
+      )
+}
+
+/** What the probe obtained, before asking whether the run itself changed the state it ran under. */
+function obtainedEffectOf(
+  snapshot: KernelInputSnapshotV1,
+  effects: SealedEffectSource,
+): ThinWireSettlement {
   const probe = probeOf(snapshot)
   if (probe === undefined)
     return refuse('probe_unrecorded', `probe ${snapshot.claims.probe} is not a recorded fact`)
-  const pollution = statePollutionOf(snapshot)
-  if (pollution !== null)
-    return refuse(
-      'intervening_state_pollution',
-      `${pollution}: the run changed a grant, role or the state under test`,
-    )
   if (probedObjectServedAnonymously(snapshot, probe))
     return refuse(
       'anonymous_public_object',

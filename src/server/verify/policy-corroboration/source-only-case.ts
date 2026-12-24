@@ -4,7 +4,8 @@
  *
  *   - a board lead's case file is the operation, the class it names and its claim text(s), quoted as unverified data;
  *   - a kernel-rejected lead's case file is the SAME blinded wire projection a sealed effect is argued on
- *     (`defenseCaseDocOf`: neutral persona tokens, scrubbed bodies), so no reject code or admit class can reach it.
+ *     (`defenseCaseDocOf`: neutral persona tokens, scrubbed bodies), so no reject code or admit class can reach it. When
+ *     the run itself changed a grant, role or the state under test, the raw events follow it as a host note.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -16,7 +17,7 @@ import {
 } from './case-file.ts'
 import type { HostDraw } from './host-draw.ts'
 import { spanClaimProbeOf, type SpanClaimProbe } from './span-claim-check.ts'
-import type { SourceOnlyCase } from './unified-intake.ts'
+import type { RunInterference, SourceOnlyCase } from './unified-intake.ts'
 
 const SOURCE_ONLY_RULES = `\
 THIS REVIEW STARTS WITHOUT A PROVEN EFFECT. Its case file holds either a claim someone raised while reading the source
@@ -57,6 +58,23 @@ export interface ProjectedSourceCase {
   readonly probe: SpanClaimProbe | null
 }
 
+/** The host note under a case file whose exchanges the run itself interfered with (raw events, never a reject code). */
+function interferenceLinesOf(interference: RunInterference): readonly string[] {
+  switch (interference.kind) {
+    case 'none':
+      return []
+    case 'state_changed':
+      return [
+        '',
+        'HOST NOTE: this run itself changed a grant, a role or the state under test around these exchanges, so what the',
+        'probe was served may be what that change allowed. It shows nothing about what the source restricts.',
+        ...interference.events.map(event => `  recorded: ${JSON.stringify(event)}`),
+      ]
+    default:
+      return assertNever(interference, 'RunInterference')
+  }
+}
+
 /** Project one source-only case (the wire document is built once: its tokens are fresh host draws). */
 export function projectSourceCase(
   { subject, vulnClass, origin }: SourceOnlyCase,
@@ -85,7 +103,11 @@ export function projectSourceCase(
         observedDenials: [],
         personaLabelOf: ctx.personaLabelOf,
       })
-      return { caseFile: projectDefenseCaseFile(doc), probe: spanClaimProbeOf(doc) }
+      const caseFile = [
+        projectDefenseCaseFile(doc),
+        ...interferenceLinesOf(origin.interference),
+      ].join('\n')
+      return { caseFile, probe: spanClaimProbeOf(doc) }
     }
     default:
       return assertNever(origin, 'SourceOnlyOrigin')

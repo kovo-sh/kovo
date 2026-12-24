@@ -1,7 +1,9 @@
 /**
  * Host-attested mid-run state pollution: the reject codes with which the kernel (or the prove host) attests that another
  * exchange may have changed who may do what, or the state under test, between a round's own exchanges. A served probe
- * then proves nothing about the app's policy, so no attorney may argue it (`thin-wire-effect.ts`, `intervening_state_pollution`).
+ * then proves nothing about the app's policy, so it never settles Tier 2 (`thin-wire-effect.ts`,
+ * `intervening_state_pollution`): a sealed lead is reviewed from source alone, beside the raw event
+ * (`statePollutionEventsOf`).
  *
  * The table is keyed on exact registered codes (never a substring of one); tests/tier2-wire-corroboration-gate pins that
  * every registered `intervening` code is in it. A causal capsule carries its grant veto only inside the kernel's own
@@ -15,6 +17,10 @@
  */
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import {
+  canonicalLeadOperationKey,
+  splitLeadOperationKey,
+} from '../../core/url/lead-operation-key.ts'
 import { bareKernelRejectCode } from '../leads/reject-lattice.ts'
 import { mutationMayHaveCommitted } from '../../kernel/fact-graph/builder.ts'
 import { buildOracleFactGraph, isEffectiveGrant } from '../../kernel/oracles/tenancy-visibility.ts'
@@ -100,7 +106,9 @@ const sealedFactOf = (f: KisFact) => {
  * The sealed exchanges behind `SEALED_GRANT_BEFORE_PROBE`: each is an effective grant (the kernel's own `isEffectiveGrant`) that is
  * not provably sent after the probe and either names the probe actor, names the probed object, or landed inside the
  * round's window (not provably before its anchor). The claim's own arms are no grant to the actor, and a control replays
- * the probed operation, so it counts only when it names the actor. A run-wide sibling has no window: it must touch.
+ * the probed operation, so it counts only when it names the actor. A run-wide sibling has no window: it must touch. A
+ * safe-method read (RFC 9110 §9.2.1) changes nothing for anyone but its own sender (a redeemed link): another
+ * principal's `GET` / `HEAD` is no grant, whatever its route or body names, unless the host flagged it as one.
  */
 function windowGrantsOf(snapshot: KernelInputSnapshotV1): KisFact[] {
   const { claims, facts } = snapshot
@@ -117,6 +125,8 @@ function windowGrantsOf(snapshot: KernelInputSnapshotV1): KisFact[] {
     if (arms.has(f.exchangeId)) return false
     const inRound = !runWide.has(f.exchangeId)
     if (surelyBefore(probe, f, inRound)) return false
+    const mayGrant = !isSafeMethod(f.method) || f.isShareOrGrantMutation === true
+    if (!mayGrant && f.actorPersona !== probe.actorPersona) return false
     const sealed = sealedFactOf(f)
     if (sealed === undefined || !isEffectiveGrant(sealed, f.isShareOrGrantMutation)) return false
     if (reach.actor(f)) return true
@@ -142,25 +152,42 @@ export interface AuthorityRow {
   readonly status: number | null
 }
 
-/** The authority flips of a run: who changed run-wide, and which exact request targets started answering whom. */
-export interface AuthorityFlips {
-  readonly personas: ReadonlySet<string>
-  /** `flipTargetKey` of every persona's request target that turned from a refusal (`403` / `404`) into a serve. */
-  readonly targets: ReadonlySet<string>
+/** One persona's same request answered differently across a served write of the run. */
+export interface AuthorityFlip {
+  readonly persona: string
+  readonly origin: string
+  readonly path: string
+  /** `resource_family`: a `403` / `2xx` flip, a policy line that moved; `exact_target`: a `404 -> 2xx`. */
+  readonly reach: 'resource_family' | 'exact_target'
+  /** The raw recorded answers, naming no persona. */
+  readonly event: string
 }
 
-const flipTargetKey = (persona: string, origin: string, pathAndQuery: string): string =>
-  JSON.stringify([persona, origin, pathAndQuery.split('?', 1)[0]])
+/** The folded path segments of a recorded path (concrete ids as `:id`). */
+const foldedSegmentsOf = (path: string): string[] =>
+  splitLeadOperationKey(canonicalLeadOperationKey('GET', path)).path.split('/').filter(Boolean)
+
+/** The collection of the innermost object a folded path names, or the whole path when it names none. */
+const collectionOf = (segments: readonly string[]): string => {
+  const at = segments.lastIndexOf(':id')
+  return (at < 0 ? segments : segments.slice(0, at)).join('/')
+}
+
+/** `path` is on the flipped path's resource family: the same collection, or nested under the flipped path. */
+function inFlippedFamily(flipped: string, path: string): boolean {
+  const [from, to] = [foldedSegmentsOf(flipped), foldedSegmentsOf(path)]
+  if (collectionOf(from) === collectionOf(to)) return true
+  return from.length > 0 && from.length <= to.length && from.every((seg, i) => seg === to[i])
+}
 
 /**
- * A persona's authority provably changed when its same request was answered `403` and `2xx` (either order) with a served
+ * A persona's authority over one resource family provably changed when its same request was answered `403` and `2xx` (either order) with a served
  * write of the run between the two. A `401` is a lapsed session, never a policy line (RFC 9110 §15.5.2), so it neither
  * opens nor closes a flip. A `404` may hide an object (RFC 9110 §15.5.5) or predate it, so `404 -> 2xx` across a write
  * speaks only for that persona on that target; `2xx -> 404` is an ordinary delete.
  */
-export function authorityFlipsOf(rows: readonly AuthorityRow[]): AuthorityFlips {
-  const personas = new Set<string>()
-  const targets = new Set<string>()
+export function authorityFlipsOf(rows: readonly AuthorityRow[]): readonly AuthorityFlip[] {
+  const flips: AuthorityFlip[] = []
   const last = new Map<string, { readonly status: number; readonly writes: number }>()
   let writes = 0
   for (const { origin, method, pathAndQuery, personaHandle, status } of rows) {
@@ -171,24 +198,49 @@ export function authorityFlipsOf(rows: readonly AuthorityRow[]): AuthorityFlips 
       const prior = last.get(key)
       if (prior !== undefined && writes > prior.writes) {
         const wasServed = prior.status !== 403 && prior.status !== 404
-        if ((prior.status === 403 && served) || (wasServed && status === 403))
-          personas.add(personaHandle)
-        if (!wasServed && served) targets.add(flipTargetKey(personaHandle, origin, pathAndQuery))
+        const lineMoved = (prior.status === 403 && served) || (wasServed && status === 403)
+        if (lineMoved || (!wasServed && served)) {
+          const path = pathAndQuery.split('?', 1)[0] ?? ''
+          const event =
+            `${method.toUpperCase()} ${path} answered one persona ${prior.status}, then ${status}, ` +
+            'across a served write'
+          const reach = lineMoved ? 'resource_family' : 'exact_target'
+          flips.push({ persona: personaHandle, origin, path, reach, event })
+        }
       }
       last.set(key, { status, writes: writes + (served && !isSafeMethod(method) ? 1 : 0) })
     }
     if ((served || (status >= 300 && status <= 399)) && !isSafeMethod(method)) writes += 1
   }
-  return { personas, targets }
+  return flips
 }
 
-/** Whether a run flip reaches any of the capsule's `facts`: its persona changed, or its exact target did. */
-export const flipsReach = (flips: AuthorityFlips, facts: readonly KisFact[]): boolean =>
-  facts.some(
-    ({ actorPersona: who, origin, path }) =>
-      who !== null &&
-      (flips.personas.has(who) || flips.targets.has(flipTargetKey(who, origin, path))),
+/**
+ * The first run flip that reaches one of the capsule's `facts`: the same persona on the same origin, on the flipped
+ * resource family or the exact target. Another persona, or an unrelated route of the same one, is out of reach.
+ */
+export const flipReaching = (
+  flips: readonly AuthorityFlip[],
+  facts: readonly KisFact[],
+): AuthorityFlip | undefined =>
+  flips.find(flip =>
+    facts.some(
+      f =>
+        f.actorPersona === flip.persona &&
+        f.origin === flip.origin &&
+        (flip.reach === 'exact_target' ? f.path === flip.path : inFlippedFamily(flip.path, f.path)),
+    ),
   )
+
+/** The capsule marked with the run flip that reaches it; the verdict text carries the flip's raw answers. */
+export const withAuthorityFlip = (
+  snapshot: KernelInputSnapshotV1,
+  { event }: AuthorityFlip,
+): KernelInputSnapshotV1 => ({
+  ...snapshot,
+  reasonCode: PERSONA_AUTHORITY_CHANGED,
+  verdict: { ...snapshot.verdict, reason: event },
+})
 
 /**
  * The `principal_authority` pollution one sealed attempt carries into the run's unproved explore reads.
@@ -227,6 +279,26 @@ const doneOrdersOf = (facts: readonly KisFact[]): ReadonlyMap<string, number> =>
     facts.flatMap(f => (typeof f.doneOrder === 'number' ? [[f.exchangeId, f.doneOrder]] : [])),
   )
 
+/** The sealed exchanges the kernel verdict cites, by raw id or by fact-graph id (`<id>#<seq>`). */
+function citedFactsOf({ facts, verdict }: KernelInputSnapshotV1): KisFact[] {
+  const tokens = new Set(reasonTokensOf(verdict.reason))
+  return facts.filter(
+    f => tokens.has(f.exchangeId) || tokens.has(oracleFactId(toOracleExchange(f))),
+  )
+}
+
+/**
+ * The raw recorded events behind a polluted capsule (`METHOD path -> status`), never a reject code or a persona handle:
+ * the run flip that reached it, else the exchanges its verdict cites, else its own grant-window scan. `[]`: the verdict
+ * names none.
+ */
+export function statePollutionEventsOf(snapshot: KernelInputSnapshotV1): readonly string[] {
+  if (snapshot.reasonCode === PERSONA_AUTHORITY_CHANGED) return [snapshot.verdict.reason]
+  const cited = citedFactsOf(snapshot).filter(f => f.exchangeId !== snapshot.claims.probe)
+  const behind = cited.length > 0 ? cited : windowGrantsOf(snapshot)
+  return behind.map(f => `${f.method.toUpperCase()} ${f.path} -> ${f.status}`)
+}
+
 /** The authority taint of a sealed attempt, or `null`. A veto that cites no sealed exchange is `run_wide` (fail closed). */
 export function sealedAuthorityTaintOf(
   snapshot: KernelInputSnapshotV1,
@@ -244,11 +316,7 @@ export function sealedAuthorityTaintOf(
       doneOrderOf: doneOrdersOf(facts),
     }
   }
-  const tokens = new Set(reasonTokensOf(verdict.reason))
-  // The kernel cites an exchange by its raw id or by its fact-graph id (`<id>#<seq>`).
-  const cited = new Set(
-    facts.filter(f => tokens.has(f.exchangeId) || tokens.has(oracleFactId(toOracleExchange(f)))),
-  )
+  const cited = new Set(citedFactsOf(snapshot))
   if (cited.size === 0) return { kind: 'run_wide', code }
   const isOverlap =
     codes.every(c => c === 'intervening_share_or_grant') &&
