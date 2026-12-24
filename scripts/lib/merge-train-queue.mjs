@@ -892,6 +892,27 @@ export function releaseClaims(claimed, { file = queuePath() } = {}) {
   })
 }
 
+/**
+ * Put back ONE claim only while the queue still names that exact claim (in_flight, same sha, claimant pid and claim
+ * time), compared under the same queue flock as the release: a re-claim between a caller's read and this lock (a
+ * dead-claim reclaim handing the ticket to a new live claimant) is never re-queued under its running gate.
+ * `'not_owned'`: the ticket was re-claimed, settled or re-headed since; left untouched.
+ */
+export function releaseOwnedClaim(claim, { file = queuePath() } = {}) {
+  return withQueue(file, (q, landed) => {
+    const e = q.entries.find(x => x.branch === claim.branch)
+    const owned =
+      e?.state === 'in_flight' &&
+      e.sha === claim.sha &&
+      e.claimedBy === claim.claimedBy &&
+      e.claimedAt === claim.claimedAt
+    if (!owned) return 'not_owned'
+    const attempts = Math.max(0, (e.attempts || 1) - 1)
+    settle(q, landed, claim.branch, claim.sha, { state: 'queued', attempts }, CLAIMED, 'released')
+    return 'released'
+  })
+}
+
 function gitOut(repo, args) {
   const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 16 << 20 })
   return { ok: r.status === 0, out: (r.stdout || '').trim() }

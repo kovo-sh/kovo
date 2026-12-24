@@ -2,15 +2,17 @@
  * Red fix-forward lane boundary (merge-train-red-fix-forward.mts `settleFault`): when the settle AND the release of the
  * claim both throw (a queue flock still busy), the daemon's own live pid keeps the claim in_flight and no dead-pid
  * reclaim ever frees it. The attempt ledgers it as `stranded`; the next attempt releases it first, so the emergency
- * ticket is claimable again. A ledgered claim the queue no longer names (re-claimed since) is never touched.
+ * ticket is claimable again. A ledgered claim the queue no longer names (re-claimed since, even while the release
+ * waits for the queue flock: the comparison runs under it) is never touched.
  * Real git repo + temp queue + real lock primitive; the release is made to fail by blocking the queue's atomic-write
  * temp path (a directory there), which throws inside `withQueue` exactly as a busy flock does: before any write.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { after, test, type TestContext } from 'node:test'
 import { readRedLock, stampRedLock } from '../scripts/lib/main-red-lock-ownership.mts'
 import {
@@ -181,4 +183,56 @@ test('a release that throws again keeps the ledger; a ledgered claim re-claimed 
   assert.deepEqual(r, { kind: 'none', reason: 'no_emergency_ticket' })
   assert.deepEqual([f.ticket().state, f.gates], ['in_flight', []])
   assert.equal(readRedFixForwardRecord(f.state)?.stranded, null)
+})
+
+test('a re-claim landing while the stranded release waits for the queue flock is never re-queued', async t => {
+  const f = fixture(t)
+  await attemptRedFixForward({ ...f.d, runMergeBatch: f.strandingGate })
+  f.unblockWrites()
+  const stranded = readRedFixForwardRecord(f.state)!.stranded!
+  // Another consumer holds the queue flock (inside dequeueReadyBatch): while it holds it, it re-claims the ticket
+  // under a new claim, then releases. The stranded release reads the ledgered claim before that and waits on the lock.
+  const held = join(f.state, 'held')
+  const reclaimedAt = '2026-12-24T02:00:00.000Z'
+  const done = join(f.state, 'done')
+  const holderJs = `const fs = require('node:fs'); const [file, held, at, done] = process.argv.slice(1)
+fs.writeFileSync(held, '')
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400)
+const q = JSON.parse(fs.readFileSync(file, 'utf8'))
+q.entries.find(e => e.branch === 'agents/fix-a').claimedAt = at
+fs.writeFileSync(file, JSON.stringify(q, null, 2) + '\\n')
+fs.writeFileSync(done, '')`
+  // Backgrounded by sh (the holder outlives the spawnSync), so the test process never owns a live child handle.
+  const bg = spawnSync(
+    'sh',
+    [
+      '-c',
+      '"$@" >/dev/null 2>&1 &',
+      'sh',
+      'flock',
+      `${f.file}.lock`,
+      process.execPath,
+      '-e',
+      holderJs,
+    ].concat([f.file, held, reclaimedAt, done]),
+    { stdio: 'ignore' },
+  )
+  assert.equal(bg.status, 0)
+  while (!existsSync(held)) await delay(5)
+  const r = await attemptRedFixForward(f.d)
+  assert.ok(existsSync(done), 'the holder re-claimed before releasing the flock')
+  assert.ok(
+    f.lines.some(
+      l => l.startsWith('RED_FIX_FORWARD_STRANDED_RELEASED ') && l.includes('owned=false'),
+    ),
+    'the claimant comparison ran under the flock, after the re-claim',
+  )
+  assert.notEqual(stranded.claimedAt, reclaimedAt)
+  assert.deepEqual(r, { kind: 'none', reason: 'no_emergency_ticket' })
+  const e = f.ticket() as { state: string; claimedAt?: string }
+  assert.deepEqual(
+    [e.state, e.claimedAt, f.gates],
+    ['in_flight', reclaimedAt, []],
+    'live claim kept',
+  )
 })
