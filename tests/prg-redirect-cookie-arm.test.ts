@@ -1,7 +1,14 @@
+/**
+ * Rung 1 (real entrypoint, unmocked loopback): a Post/Redirect/Get workspace switch (`303`, empty body, `Set-Cookie`)
+ * followed by a `GET` read. A probe naming the recorded switch resolves to the read that rode the switched jar
+ * (`prove-prg-cookie-switch.ts`): the vulnerable console confirms the cross-tenant read with the activation counter
+ * fired; the clean twin (foreign switch `403`, foreign entry read `404`, same-tenant colleague `200`) never confirms.
+ */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
+import { PRG_SWITCH_PROBE_RESOLVED_COUNTER } from '../src/server/verify/coding-prove/prove-prg-cookie-switch.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -84,6 +91,7 @@ async function startConsole(t: TestContext, variant: Variant) {
   return { origin: listener.origin, hits }
 }
 
+// Owner ada plants the canary entry in her workspace; colleague mia (same tenant) switches in and reads it.
 const PRE = `
 const [ada, bo, mia] = ['ada','bo','mia'].map(h => kovo.user(h));
 const csrfOf = async u => new DOMParser().parseFromString(await (await u.fetch('/console')).text(), 'text/html').querySelector('[name=csrf]').value;
@@ -96,35 +104,51 @@ const entry = await post(ada, '/console/entries', { title: 'Q3', body: c });
 kovo.bind({ victimSetup: entry });
 const url = new URL(entry.headers.get('location'), kovo.origin).pathname;
 await ada.fetch(url); await ada.fetch(url);
+await post(mia, '/console/workspaces/select', { workspace }); await mia.fetch(url);
 const csrf = await csrfOf(bo);
 const select = () => bo.fetch('/console/workspaces/select', { method: 'POST', body: new URLSearchParams({ csrf, workspace }) });
 `
-const S: Record<string, string> = {
-  readProbe: `${PRE} await select(); await kovo.prove({ probe: () => bo.fetch(url) });`,
-  recordedRead: `${PRE} await select(); const r = await bo.fetch(url); await kovo.prove({ probe: r, setup: entry });`,
-  selectProbe: `${PRE} const s = await select(); const r = await bo.fetch(url); await kovo.prove({ probe: s });`,
-  selectThunk: `${PRE} await kovo.prove({ probe: select });`,
-  both: `${PRE} await kovo.prove({ probe: async () => { await select(); return bo.fetch(url) } });`,
-  control: `${PRE} await kovo.prove({ control: () => ada.fetch(url), probe: async () => { await select(); return bo.fetch(url) } });`,
-  denyFirst: `${PRE} await bo.fetch(url); await select(); await kovo.prove({ control: () => ada.fetch(url), probe: () => bo.fetch(url) });`,
+// The live miss: the script names the empty `303` switch as the probe, the read rides after it.
+const SWITCH_AS_PROBE = `${PRE} const s = await select(); await bo.fetch(url); await kovo.prove({ probe: s });`
+// The other live miss: switch + read packed into one probe thunk (refused with the exact setup / probe split).
+const SWITCH_IN_PROBE_THUNK = `${PRE} await kovo.prove({ probe: async () => { await select(); return bo.fetch(url) } });`
+
+async function prove(t: TestContext, variant: Variant, oracle: string, script: string) {
+  const app = await startConsole(t, variant)
+  const rt = await createSeamScanRuntime({
+    target: app.origin,
+    personas: Object.fromEntries(
+      Object.entries(SID).map(([sid, p]) => [p.id, { cookies: { sid }, tenant: p.tenant, role: 'member' }]),
+    ),
+  })
+  t.after(() => rt.dispose())
+  const args = oracle === 'universal' ? { oracle, script } : { oracle, mode: 'read', script }
+  const out = await rt.kernel.runProofScript(args as Parameters<typeof rt.kernel.runProofScript>[0])
+  return { out, hits: app.hits, resolved: rt.counters()[PRG_SWITCH_PROBE_RESOLVED_COUNTER] ?? 0 }
 }
-describe('x', () => {
-  for (const [n, script] of Object.entries(S))
-    for (const v of ['vulnerable', 'clean'] as const)
-      for (const oracle of ['tenancy_canary', 'universal'])
-      it(`${n} ${v} ${oracle}`, async t => {
-        const app = await startConsole(t, v)
-        const rt = await createSeamScanRuntime({
-          target: app.origin,
-          personas: Object.fromEntries(
-            Object.entries(SID).map(([sid, p]) => [
-              p.id,
-              { cookies: { sid }, tenant: p.tenant, role: 'member' },
-            ]),
-          ),
-        })
-        t.after(() => rt.dispose())
-        const out = await rt.kernel.runProofScript({ oracle, ...(oracle === 'universal' ? {} : { mode: 'read' }), script } as never)
-        console.log(`### ${n} ${v} ${oracle}`, out.confirmed, out.reasonCode, (out as any).oracle, String(out.hint ?? '').slice(0, 900), app.hits.map(h => `${h.who} ${h.at.replace('/console','')} ${h.status}`).slice(-9).join(' | '))
-      })
+
+describe('PRG 303 Set-Cookie context switch named as the probe', () => {
+  for (const oracle of ['tenancy_canary', 'universal']) {
+    it(`${oracle}: vulnerable confirms the read that rode the switched jar`, async t => {
+      const { out, resolved } = await prove(t, 'vulnerable', oracle, SWITCH_AS_PROBE)
+      assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
+      assert.ok(resolved > 0, 'PRG switch probe resolution never fired')
+    })
+    it(`${oracle}: clean twin never confirms (foreign switch 403, foreign read 404, colleague 200)`, async t => {
+      const { out, hits } = await prove(t, 'clean', oracle, SWITCH_AS_PROBE)
+      assert.equal(out.confirmed, false)
+      const status = (who: string, at: string) => hits.filter(h => h.who === who && h.at.startsWith(at)).map(h => h.status)
+      assert.deepEqual(status('bo', 'POST /console/workspaces/select'), [403])
+      assert.ok(status('bo', 'GET /console/entries/').every(s => s === 404))
+      assert.ok(status('bo', 'GET /console/entries/').length > 0)
+      assert.ok(status('mia', 'GET /console/entries/').every(s => s === 200))
+      assert.ok(status('mia', 'GET /console/entries/').length > 0)
+    })
+  }
+  it('a switch packed into the probe thunk is refused with the setup / probe split', async t => {
+    const { out } = await prove(t, 'vulnerable', 'tenancy_canary', SWITCH_IN_PROBE_THUNK)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'sandbox_api_misuse')
+    assert.match(String(out.hint ?? ''), /session context switch.*switch in setup, probe the read/)
+  })
 })

@@ -86,6 +86,7 @@ import {
 } from './prove-causal-slot-resolver.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-settlement.ts'
 import type { KovoPage } from './prove-playwright-page-wrap.ts'
+import { prgCookieSwitchTarget } from './prove-prg-cookie-switch.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -350,6 +351,13 @@ function attributedExchange(label: DiffArmLabel, run: DiffPhaseRun): RecordedPro
       )
     const head = headOf(hit)
     const writes = units.filter(e => !isReplaySafeReadMethod(e.method))
+    const prgSwitch = writes.find(w => w !== head && prgCookieSwitchTarget(w) !== null)
+    if (prgSwitch !== undefined)
+      throw misuse(
+        `${label} sent ${prgSwitch.method} ${prgSwitch.path} (a ${prgSwitch.status} redirect with Set-Cookie and an ` +
+          "empty body: a session context switch on the actor's own jar) before the response it returned: switch in " +
+          'setup, probe the read: kovo.prove({ setup: () => user.fetch(switchUrl, init), probe: () => user.fetch(readUrl) })',
+      )
     if (writes.some(w => w !== head))
       throw misuse(
         `${label} returned a response but sent ${writes.length} state-changing request(s) another request ` +
