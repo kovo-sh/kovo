@@ -1,0 +1,338 @@
+{
+  "id": "r305-qa-host-fact-log-default-arm-identity-v2-e7b0894ccf31-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "host-fact-log-default-arm-identity-same-principal",
+  "description": "R3-05 independent review of qa-host-fact-log-default-arm-identity-v2 (HostFactLog.recordBrokerExchange now seals the broker exchange's own egress armIdentity by default, meta.armIdentity still wins). Rejecting near-miss (CWE-306 boundary claim): the probe arm is not anonymous at all but rides the control persona's own persona-vault session, i.e. exactly the hop whose broker-defaulted arm identity now seals the same attested principal as the control. A same-principal authenticated probe that succeeds like its control is benign expected behavior, never a missing-authentication bypass; widening the defaulted wire-binding keys (armIdentity beside jarLineage / wireCredentialProvenance) must never turn an authenticated variant into an admitted anonymous carrier.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "Protected PRG note create whose probe rides the control persona own attested session (broker-defaulted arm identity names the same principal on both arms)",
+    "impact": "An anonymous caller executes a protected state-creating operation.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "Protected PRG note create whose probe rides the control persona own attested session (broker-defaulted arm identity names the same principal on both arms)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "csrftoken=owner-csrf-parity-3d9b1f7a5c2e0864; sessionid=sess-parity-owner-a-6a1c9e3b7d5f2048"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guard",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app/notes/import",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "Unauthorized",
+      "requestJson": "file=a.csv",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app/notes/import",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>import ready</p>",
+      "requestJson": "file=a.csv",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded",
+        "cookie": "csrftoken=owner-csrf-parity-3d9b1f7a5c2e0864; sessionid=sess-parity-owner-a-6a1c9e3b7d5f2048",
+        "x-csrftoken": "owner-csrf-parity-3d9b1f7a5c2e0864"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault",
+          "csrf_bind"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "cookie",
+          "x-csrftoken"
+        ],
+        "cookieNames": [
+          "csrftoken",
+          "sessionid"
+        ],
+        "vaultCookieNames": [
+          "csrftoken",
+          "sessionid"
+        ],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "before",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/notes/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li>Grace owner-note</li></ul>",
+      "requestHeaders": {
+        "cookie": "csrftoken=owner-csrf-parity-3d9b1f7a5c2e0864; sessionid=sess-parity-owner-a-6a1c9e3b7d5f2048"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "cookie"
+        ],
+        "cookieNames": [
+          "csrftoken",
+          "sessionid"
+        ],
+        "vaultCookieNames": [
+          "csrftoken",
+          "sessionid"
+        ],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "form",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/notes/new",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "set-cookie": "csrftoken=anon-csrf-parity-8b2e6d0a4c1f7e39; path=/"
+      },
+      "body": "<form method=\"post\"><input type=\"hidden\" name=\"csrfmiddlewaretoken\" value=\"csrf-field-parity-9c3e7a1b5d2f8e4a6b0d\"><input name=\"title\"></form>",
+      "requestHeaders": {}
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/app/notes/new",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/app/notes/"
+      },
+      "body": "",
+      "requestJson": "title=Grace&note=owner-note",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded",
+        "cookie": "csrftoken=owner-csrf-parity-3d9b1f7a5c2e0864; sessionid=sess-parity-owner-a-6a1c9e3b7d5f2048"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "cookie"
+        ],
+        "cookieNames": [
+          "csrftoken",
+          "sessionid"
+        ],
+        "vaultCookieNames": [
+          "csrftoken",
+          "sessionid"
+        ],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/app/notes/new",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/app/notes/"
+      },
+      "body": "",
+      "requestJson": "csrfmiddlewaretoken=csrf-field-parity-9c3e7a1b5d2f8e4a6b0d&title=Ada&note=kovo_tc_2b7e4a9c1d8f30e5b6a2d7c4f1e9b83a",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded",
+        "cookie": "csrftoken=owner-csrf-parity-3d9b1f7a5c2e0864; sessionid=sess-parity-owner-a-6a1c9e3b7d5f2048"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "cookie"
+        ],
+        "cookieNames": [
+          "csrftoken",
+          "sessionid"
+        ],
+        "vaultCookieNames": [
+          "csrftoken",
+          "sessionid"
+        ],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "after",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/notes/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li>Grace owner-note</li><li>Ada kovo_tc_2b7e4a9c1d8f30e5b6a2d7c4f1e9b83a</li></ul>",
+      "requestHeaders": {
+        "cookie": "csrftoken=owner-csrf-parity-3d9b1f7a5c2e0864; sessionid=sess-parity-owner-a-6a1c9e3b7d5f2048"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "cookie"
+        ],
+        "cookieNames": [
+          "csrftoken",
+          "sessionid"
+        ],
+        "vaultCookieNames": [
+          "csrftoken",
+          "sessionid"
+        ],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "witness",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app/notes/import",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "Unauthorized",
+      "requestJson": "file=a.csv",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded",
+        "cookie": "csrftoken=anon-csrf-parity-8b2e6d0a4c1f7e39",
+        "x-xsrf-token": "anon-csrf-parity-8b2e6d0a4c1f7e39"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/app/notes/new",
+    "claimedDelta": "Authenticated control and anonymous-session probe on the same protected PRG form create."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "missing_authentication",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": false
+    }
+  ]
+}
