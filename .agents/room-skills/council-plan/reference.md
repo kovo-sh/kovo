@@ -123,8 +123,9 @@ Write 5 files `scratch/council-<slug>-<seat>.prompt.md` (`<= 48 KB` each: `opus`
 [
   {
     "stream": "c7-opus",
-    "model": "opus",
+    "model": "opus-cyber-56",
     "mode": "research",
+    "allowProactiveCyber": true,
     "promptFile": "council-<slug>-opus.prompt.md",
     "out": "council-<slug>-opus.md"
   },
@@ -152,8 +153,8 @@ node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.
 ```
 
 - **`c<N>-astra` placement:** Codex runs on its `codexAttested` node (`local` by default, `CODEX_LOCAL_ONLY_REASON`), so `kovo-dispatch.mjs` splits it off while Opus + Fable stay on `--pool remote` (standalone: `--stream c<N>-astra --model astra --mode research --prompt-file … --out …`).
-- **Regular models first:** seats run regular `opus` / `fable`. Rerun only a seat that stops with `exit=42` as `opus-cyber` / `fable-cyber` (when `~/.config/kovo/anthropic-cyber.env` is provisioned); never request cyber tiers up front, because cyber capacity is small.
-- **Model pinning & failures:** `kovo-dispatch` pins `claude-opus-5-5` / `claude-fable-5-2` / `gpt-6.3-astra` (any downgrade, `safety_stops > 0`, or fallback credit exits `42` with no `out` file). Transient `503` retries once automatically; if still failed, re-dispatch only that seat. If the cyber rerun (above) also stops, proceed with the remaining seats and note it in provenance. `--mode research` never merges.
+- **Seat models:** the Opus seat runs `opus-cyber-56` (research only, no exit-42 hop). Fable runs regular `fable` and reruns as `fable-cyber` only after an `exit=42` stop (when `~/.config/kovo/anthropic-cyber.env` is provisioned); never request other cyber tiers up front, because cyber capacity is small.
+- **Model pinning & failures:** `kovo-dispatch` pins `claude-opus-5-6` / `claude-fable-5-2` / `gpt-6.3-astra` (any downgrade, `safety_stops > 0`, or fallback credit exits `42` with no `out` file). Transient `503` retries once automatically; if still failed, re-dispatch only that seat. If the cyber rerun (above) also stops, proceed with the remaining seats and note it in provenance. `--mode research` never merges.
 
 ### Step 2b — Gemini Parallel Spawns (ALWAYS seated, regardless of quota)
 
