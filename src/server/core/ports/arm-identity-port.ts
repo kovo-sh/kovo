@@ -259,6 +259,15 @@ function decodePrincipal(
 const PRE_W1: Readonly<HostArmIdentity> = Object.freeze({ kind: 'legacy_pre_w1' })
 
 /**
+ * Whether `raw` IS the one minted `legacy_pre_w1` marker ({@link absentArmIdentityOf}, `pre_w1`), by reference: an arm
+ * already read under its capsule's schema keeps that reading when it re-enters a hydration step. A persisted / parsed
+ * `{kind:'legacy_pre_w1'}` is never this reference (`JSON.parse` cannot produce it), so the codec still reads a recorded
+ * one `malformed_record`.
+ */
+export const isMintedPreW1ArmIdentity = (raw: unknown): raw is Readonly<HostArmIdentity> =>
+  raw === PRE_W1
+
+/**
  * Which arm-identity schema a recorded arm was written under: `pre_w1` (an unstamped KIS capsule, written before any
  * producer recorded egress identity) or `post_w1` (`armIdentitySchemaVersion >= 1`, a live fact, a fact log entry).
  */

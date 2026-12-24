@@ -521,8 +521,9 @@ export function readKernelInputSnapshot(json: string, exchanges: KisExchangeReso
   // explicit identity: a stamped capsule's stripped one `fact_log_unbound`, only an unstamped one `legacy_pre_w1`.
   const schema = kisArmIdentitySchemaOf(parsed)
   const armed = withCapsuleArmIdentities(parsed, schema)
-  // The Tier 2 fact view of a causal / header-contract / scenario capsule is derived from its one persisted kernel input.
-  const view = capsuleFactViewOf(armed, schema)
+  // The Tier 2 fact view of a causal / header-contract / scenario capsule is derived from its one persisted kernel input
+  // (`parsed`: each arm decodes once under `schema`, so an armed pre-W1 marker is never re-decoded as a recorded one).
+  const view = capsuleFactViewOf(parsed, schema)
   const snapshot = view === null ? armed : { ...armed, facts: view }
   // OB-W1C: the recorded binding ledger re-sealed into the live seal's canonical host order (the identical value).
   if (recorded === undefined) return { ok: true, snapshot, storage }

@@ -16,6 +16,7 @@
 import {
   absentArmIdentityOf,
   freezeHostArmIdentity,
+  isMintedPreW1ArmIdentity,
   type ArmIdentitySchema,
   type HostArmIdentity,
 } from '../../core/ports/arm-identity-port.ts'
@@ -52,6 +53,16 @@ export function kisArmIdentityOf(exchange: object, schema: ArmIdentitySchema): K
 /** Capture side: a live / new arm is post-W1 by construction (no identity = `fact_log_unbound`, never legacy). */
 export const kisCapturedArmIdentityOf = (exchange: object): KisArmIdentityField =>
   kisArmIdentityOf(exchange, POST_W1)
+
+/**
+ * Hydration side: an arm a KIS read already armed under its capsule's schema keeps the minted `legacy_pre_w1` marker
+ * (reference identity only); every other arm reads as a capture, so a recorded / forged legacy marker stays
+ * `malformed_record` and an arm with none stays `fact_log_unbound`.
+ */
+export function kisHydratedArmIdentityOf(exchange: object): KisArmIdentityField {
+  const raw: unknown = 'armIdentity' in exchange ? exchange.armIdentity : undefined
+  return isMintedPreW1ArmIdentity(raw) ? { armIdentity: raw } : kisCapturedArmIdentityOf(exchange)
+}
 
 /** Every arm with its identity explicit under `schema` (the arm's other fields verbatim). */
 export function withKisArmIdentities<T extends object>(

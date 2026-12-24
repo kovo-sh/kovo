@@ -11,7 +11,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
-import { freezeHostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
+import {
+  absentArmIdentityOf,
+  freezeHostArmIdentity,
+  isMintedPreW1ArmIdentity,
+} from '../src/server/core/ports/arm-identity-port.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
 import {
   armIdentitiesAdmit,
   relateArms,
@@ -26,6 +31,19 @@ import {
   negotiationLinesOf,
   negotiationPlanesBind,
 } from '../src/server/kernel/support/negotiation-binding.ts'
+import { toOracleExchange } from '../src/server/verify/replay/kernel-input-snapshot-hydrator.ts'
+import {
+  captureCausalProofSnapshot,
+  inlineKernelInputSnapshot,
+  KIS_SCHEMA_VERSION,
+  readKernelInputSnapshot,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import {
+  kisCapturedArmIdentityOf,
+  kisHydratedArmIdentityOf,
+} from '../src/server/verify/replay/kis-arm-identity.ts'
+import type { KisCausalProofInput } from '../src/server/verify/replay/kis-causal-capsule.ts'
+import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const hex = (c: string): string => c.repeat(64)
@@ -933,4 +951,119 @@ describe('R3-05 W1 R2 Step 2 corpus pins: one arm-relation + negotiation check o
       }
     })
   }
+})
+
+describe('W1 R3c: the minted pre-W1 marker survives KIS hydration; a recorded one never does', () => {
+  const LEGACY = { kind: 'legacy_pre_w1' } as const
+  const MALFORMED = { kind: 'unattested', reason: 'malformed_record' } as const
+  const UNBOUND = { kind: 'unattested', reason: 'fact_log_unbound' } as const
+  const fact = (exchangeId: string, extra: object = {}) => ({
+    exchangeId,
+    seq: 1,
+    origin: 'http://app-a.test',
+    method: 'GET',
+    path: '/api/doc/1',
+    status: 200,
+    actorPersona: null,
+    actorTenant: null,
+    ...extra,
+  })
+  const tenancyCapsule = (facts: readonly object[], extra: object = {}) =>
+    JSON.stringify({
+      schemaVersion: KIS_SCHEMA_VERSION,
+      oracle: 'tenancy_canary',
+      opId: null,
+      outcome: 'rejected',
+      reasonCode: null,
+      failedStage: null,
+      facts,
+      personas: [],
+      claims: { probe: 'ex-1' },
+      canaries: [],
+      policyPremise: null,
+      verdict: { confirmed: false, reasonCode: null, rejectedBy: null, reason: 'r' },
+      ...extra,
+    })
+  /** The hydrated oracle exchange's arm identity (the kernel's sealed-plane field; not on the exchange type). */
+  const armOf = (ex: object): unknown => ('armIdentity' in ex ? ex.armIdentity : undefined)
+  const read = (json: string) => {
+    const r = readKernelInputSnapshot(json, KIS_INLINE_ONLY)
+    assert.ok(r.ok, JSON.stringify(r))
+    return r.snapshot
+  }
+
+  it('an unstamped pre-W1 exchange fact reads legacy_pre_w1 through readKernelInputSnapshot and toOracleExchange', () => {
+    const s = read(tenancyCapsule([fact('ex-1')]))
+    assert.deepEqual(s.facts[0]?.armIdentity, LEGACY)
+    assert.ok(isMintedPreW1ArmIdentity(s.facts[0]?.armIdentity))
+    assert.deepEqual(armOf(toOracleExchange(s.facts[0]!)), LEGACY)
+    // Clean twin: a stamped capsule's stripped identity stays unbound through the same hydration step.
+    const stamped = read(tenancyCapsule([fact('ex-1')], { armIdentitySchemaVersion: 1 }))
+    assert.deepEqual(armOf(toOracleExchange(stamped.facts[0]!)), UNBOUND)
+  })
+
+  it('a forged recorded {kind:legacy_pre_w1} in a capsule still decodes malformed_record, stamped or not', () => {
+    for (const extra of [{}, { armIdentitySchemaVersion: 1 }]) {
+      const s = read(
+        tenancyCapsule([fact('ex-1', { armIdentity: { kind: 'legacy_pre_w1' } })], extra),
+      )
+      assert.deepEqual(s.facts[0]?.armIdentity, MALFORMED, JSON.stringify(extra))
+      assert.equal(isMintedPreW1ArmIdentity(s.facts[0]?.armIdentity), false)
+      assert.deepEqual(armOf(toOracleExchange(s.facts[0]!)), MALFORMED, JSON.stringify(extra))
+    }
+  })
+
+  it('the derived causal fact view (capsuleFactViewOf) keeps the pre-W1 ledger reading, never malformed_record', () => {
+    const pin = JSON.parse(
+      readFileSync(new URL('./parity/corpus/r305-gap2a-h1-h2-fp.json', import.meta.url), 'utf8'),
+    ) as { causalSealerPins: { id: string; request: KisCausalProofInput }[] }
+    const tp = pin.causalSealerPins.find(p => p.id === 'gap2a-h1h2-control-first-session-plane-tp')!
+    const captured = captureCausalProofSnapshot(
+      tp.request,
+      createKernel().evaluateCausalProof(tp.request),
+    )
+    const json = JSON.parse(JSON.stringify(inlineKernelInputSnapshot(captured))) as Record<
+      string,
+      any
+    >
+    for (const arm of json.causal.ledger as Record<string, unknown>[]) delete arm.armIdentity
+    const stampedJson = JSON.stringify(json)
+    delete json.armIdentitySchemaVersion
+    const pre = read(JSON.stringify(json))
+    assert.ok(pre.facts.length > 0)
+    assert.ok(pre.causal!.ledger.every(e => isMintedPreW1ArmIdentity(e.armIdentity)))
+    assert.deepEqual(
+      pre.facts.map(f => f.armIdentity),
+      pre.facts.map(() => LEGACY),
+    )
+    assert.deepEqual(
+      pre.facts.map(f => armOf(toOracleExchange(f))),
+      pre.facts.map(() => LEGACY),
+    )
+    // Clean twin: the stamped capsule's stripped arms read unbound in the ledger and the view alike.
+    const post = read(stampedJson)
+    assert.deepEqual(
+      post.facts.map(f => f.armIdentity),
+      post.facts.map(() => UNBOUND),
+    )
+  })
+
+  it('live capture still rejects the minted marker; hydration preserves only that one reference', () => {
+    const minted = absentArmIdentityOf({ kind: 'pre_w1' })
+    assert.ok(isMintedPreW1ArmIdentity(minted))
+    assert.deepEqual(kisCapturedArmIdentityOf({ armIdentity: minted }), { armIdentity: MALFORMED })
+    assert.equal(kisHydratedArmIdentityOf({ armIdentity: minted }).armIdentity, minted)
+    // A structurally identical but separately built (or parsed) marker is never the minted one.
+    for (const lookalike of [
+      PRE_W1_ARM_IDENTITY,
+      { kind: 'legacy_pre_w1' },
+      JSON.parse(JSON.stringify(minted)),
+    ]) {
+      assert.equal(isMintedPreW1ArmIdentity(lookalike), false)
+      assert.deepEqual(kisHydratedArmIdentityOf({ armIdentity: lookalike }), {
+        armIdentity: MALFORMED,
+      })
+    }
+    assert.deepEqual(kisHydratedArmIdentityOf({}), { armIdentity: UNBOUND })
+  })
 })
