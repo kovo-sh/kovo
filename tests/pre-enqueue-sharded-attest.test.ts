@@ -93,7 +93,7 @@ function scratchTree(): string {
   writeFileSync(join(dirname(bin), '..', 'package.json'), JSON.stringify({ version: '5.9.0' }))
   return wt
 }
-const CLEAN_TSC = 'Files: 10\nMemory used: 1000000K\nTotal time: 3s\n'
+const CLEAN_TSC = 'Files: 10\nLines: 2828601\nMemory used: 1000000K\nTotal time: 3s\n'
 const spawn = (cmd: string, args: string[]): SpawnSyncReturns<string> => {
   assert.ok(args.includes(TSC_BIN), `only the compiler is spawned, got ${cmd} ${args.join(' ')}`)
   return { pid: 1, output: [], stdout: CLEAN_TSC, stderr: '', status: 0, signal: null }
