@@ -113,7 +113,10 @@ async function fixForward(f: F) {
   const body = `source=merge_batch_main_red\nsha=${'c'.repeat(40)}\nfailed_tests=tests/x.test.ts\n`
   assert.equal(stampRedLock(f.lockFile, body, 'create').outcome, 'created')
   const token = readRedLock(f.lockFile)!.token
-  enqueueBranch({ branch: 'agents/fix-a', sha: f.sha, priority: 'critical', nonKernel: true }, { file: f.file })
+  enqueueBranch(
+    { branch: 'agents/fix-a', sha: f.sha, priority: 'critical', nonKernel: true },
+    { file: f.file },
+  )
   const lines: string[] = []
   const d = defaultRedFixForwardDeps(
     { repo: f.repo, base: 'main', remoteGate: 'local', push: false },
@@ -178,7 +181,10 @@ test('(b) a fast-lane branch held mid-gate does not land; its ticket stays queue
   const { code, mainBefore, logs } = await fastLane(f)
   const ctx = logs.join('\n')
   assert.equal(code, 1, ctx)
-  assert.ok(logs.some(l => /FAST_LANE branch=agents\/docs-a status=DROPPED /.test(l)), ctx)
+  assert.ok(
+    logs.some(l => /FAST_LANE branch=agents\/docs-a status=DROPPED /.test(l)),
+    ctx,
+  )
   assert.equal(f.git('rev-parse', 'main'), mainBefore, 'the held branch never landed')
   assert.equal(ticketOf(f, 'agents/docs-a')?.state, 'queued')
 })

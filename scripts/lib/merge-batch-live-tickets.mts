@@ -75,7 +75,9 @@ export function unpublishableTickets(
     case 'claims': {
       const live = withQueue(liveness.file, q => liveClaimBranches(q, pins))
       return new Map(
-        names.filter(n => !live.has(n)).map(n => [n, 'ticket no longer claimed: dropped or superseded']),
+        names
+          .filter(n => !live.has(n))
+          .map(n => [n, 'ticket no longer claimed: dropped or superseded']),
       )
     }
     case 'admission':

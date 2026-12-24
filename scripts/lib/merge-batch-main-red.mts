@@ -803,7 +803,13 @@ export interface RedOnBase {
  */
 export function lockRedBase(
   red: RedOnBase,
-  req: { readonly lockFile: string; readonly base: string; readonly baseSha: string; readonly at: string; readonly dryRun: boolean },
+  req: {
+    readonly lockFile: string
+    readonly base: string
+    readonly baseSha: string
+    readonly at: string
+    readonly dryRun: boolean
+  },
 ): void {
   if (!red.tests.length && !red.checks.length) return
   const checks = red.checks.length ? ` checks=${red.checks.join(' | ')}` : ''
@@ -835,7 +841,8 @@ export function writeMainRedLock(
   ].join(' and ')
   const reason = `merge-batch MAIN_RED: ${what} also fail on ${req.base}@${req.baseSha.slice(0, 8)}`
   const head = `locked_at=${req.at}\nbase=${req.base}\nsha=${req.baseSha}\nreason=${reason}\nsource=${MAIN_RED_LOCK_SOURCE}\n`
-  const body = head + redLockFields({ failedJobs: [...req.checks], failedTests: [...req.tests], error: '' })
+  const body =
+    head + redLockFields({ failedJobs: [...req.checks], failedTests: [...req.tests], error: '' })
   const r = stampRedLock(lockFile, body, 'refresh-own')
   if (r.outcome === 'kept') keptForeignLock(lockFile, r.lock.source)
 }
