@@ -81,7 +81,7 @@ const BLIND_EXEC_HINT =
   "Mint kovo.mint('fsSentinel', { webRoot }) then kovo.mint('blindExecChallenge', { template }) whose {a}*{b} code " +
   "writes its value into a NEW file under the sentinel's .dir; send .control, .exprA, .exprB (each exactly once) in " +
   "the same field of the same request, with kovo.mint('fsSnapshot') after every send. Mountless (lab exec observer, " +
-  "no fsSentinel): a {a1}*{b1} {a2}*{b2} {a3}*{b3} template whose code runs the concatenated products as a command."
+  'no fsSentinel): a {a1}*{b1} {a2}*{b2} {a3}*{b3} template whose code runs the concatenated products as a command.'
 
 /** The host-attested sentinel mount: the port's reach plus the planted record's access (never the script's claim). */
 function attestedMount(core: ProveHostCore, rec: FsSentinelRecord): SentinelDropMount {
@@ -182,9 +182,11 @@ function armerOf(
   ctx: ProjectorSettlementContext,
   round: Extract<BlindExecRound, { kind: 'bound' }>,
   watch: DropWatch,
-): { readonly arm: (pair: BlindExecCausalPair) => BlindExecCausalArming; readonly mode: string } | {
-  readonly unlisted: string
-} {
+):
+  | { readonly arm: (pair: BlindExecCausalPair) => BlindExecCausalArming; readonly mode: string }
+  | {
+      readonly unlisted: string
+    } {
   const { ledger, literal, custody } = round
   const mismatch = () =>
     new Error(`blind_exec_sentinel: ${custody.kind} round settled over a ${watch.kind} watch`)
@@ -204,7 +206,11 @@ function armerOf(
       const nsSpanOf = (id: string) => roundHostNsSpan(ctx.state, id)
       return {
         mode: 'expression_eval_exec',
-        arm: pair => buildBlindExecObserverRequest({ ...{ ledger, literal, pair, nsSpanOf }, watch: watch.close }),
+        arm: pair =>
+          buildBlindExecObserverRequest({
+            ...{ ledger, literal, pair, nsSpanOf },
+            watch: watch.close,
+          }),
       }
     }
     default:

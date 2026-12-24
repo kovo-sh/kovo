@@ -93,7 +93,10 @@ export type BlindExecChallengeRecord =
       readonly pairs: readonly [BlindExecPairMint, BlindExecPairMint]
     })
   | (ChallengeBase & {
-      readonly channel: { readonly kind: 'host_exec_observer'; readonly watch: BlindExecObserverWatch }
+      readonly channel: {
+        readonly kind: 'host_exec_observer'
+        readonly watch: BlindExecObserverWatch
+      }
       readonly pairs: readonly [BlindExecPairMint<ShellOperands>, BlindExecPairMint<ShellOperands>]
     })
 
@@ -175,7 +178,13 @@ function pairMint<Ops extends readonly string[]>(
   const exprHandle = mintHandle(expr)
   state.mints.set(exprHandle, { handle: exprHandle, kind: 'blindExecChallenge', plaintext: expr })
   const evaluated = evaluatedOf(operands.map(o => BigInt(o)))
-  return Object.freeze({ operands: Object.freeze(operands), expr, exprHandle, evaluated, entropyBits })
+  return Object.freeze({
+    operands: Object.freeze(operands),
+    expr,
+    exprHandle,
+    evaluated,
+    entropyBits,
+  })
 }
 
 /**
@@ -213,7 +222,13 @@ export function mintBlindExecChallenge(
   if (sentinel || captures.kind !== 'bound') {
     const [a, b] = drawExpressions(template, controlLiteral, 2, dropOperand)
     const pair = (ops: string[]) =>
-      pairMint(state, template, DROP_SLOTS, [ops[0]!, ops[1]!] as const, BLIND_EXEC_PRODUCT_ENTROPY_BITS)
+      pairMint(
+        state,
+        template,
+        DROP_SLOTS,
+        [ops[0]!, ops[1]!] as const,
+        BLIND_EXEC_PRODUCT_ENTROPY_BITS,
+      )
     rec = Object.freeze({
       controlHandle,
       controlLiteral,
@@ -227,7 +242,7 @@ export function mintBlindExecChallenge(
         state,
         template,
         SHELL_SLOTS,
-        ops as unknown as ShellOperands,
+        [ops[0]!, ops[1]!, ops[2]!, ops[3]!, ops[4]!, ops[5]!] as const,
         BLIND_EXEC_SHELL_PRODUCT_ENTROPY_BITS,
       )
     const pairs = Object.freeze([pair(a), pair(b)] as const)

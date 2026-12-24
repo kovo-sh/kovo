@@ -210,7 +210,10 @@ export type BlindExecObserverWatchClose =
       /** Stamped after the ringbuf-drain fence resolved `drained`. */
       readonly until: HostOrderStamp
     }
-  | { readonly kind: 'unattested'; readonly sensor: Extract<HostExecSensor, { kind: 'unavailable' }> }
+  | {
+      readonly kind: 'unattested'
+      readonly sensor: Extract<HostExecSensor, { kind: 'unavailable' }>
+    }
 
 /** One mountless pair's host custody: the arms, the challenge, both arms' host-order spans and the closed watch. */
 export interface BlindExecObserverHostRound {
@@ -234,7 +237,11 @@ function nsOf(raw: string): bigint | null {
  * record it judges. Out-of-watch records cannot carry this mint's digests before `from` (watched at mint, just
  * before), and the fence makes `until` cover every exec committed before it. A malformed reading stays (fails closed).
  */
-function withinWatch(env: SensorFactEnvelope, from: HostOrderStamp, until: HostOrderStamp): SensorFactEnvelope {
+function withinWatch(
+  env: SensorFactEnvelope,
+  from: HostOrderStamp,
+  until: HostOrderStamp,
+): SensorFactEnvelope {
   const [lo, hi] = [nsOf(from.monotonicNs), nsOf(until.monotonicNs)]
   if (lo === null || hi === null) return env
   const records = env.records.filter(r => {
@@ -259,13 +266,20 @@ export function buildBlindExecObserverRequest(
   let sensor: HostExecSensor
   if (w.kind === 'unattested') sensor = w.sensor
   else {
-    const [probeNs, controlNs] = [round.nsSpanOf(probe.exchangeId), round.nsSpanOf(control.exchangeId)]
+    const [probeNs, controlNs] = [
+      round.nsSpanOf(probe.exchangeId),
+      round.nsSpanOf(control.exchangeId),
+    ]
     if (probeNs === null || controlNs === null) return unarmed('arm_unclocked')
     sensor = {
       kind: 'attested',
       envelope: withinWatch(w.envelope, w.from, w.until),
       watchedDigests: w.watchedDigests,
-      watch: { orderEpochId: w.from.orderEpochId, fromNs: w.from.monotonicNs, untilNs: w.until.monotonicNs },
+      watch: {
+        orderEpochId: w.from.orderEpochId,
+        fromNs: w.from.monotonicNs,
+        untilNs: w.until.monotonicNs,
+      },
       probe: probeNs,
       control: controlNs,
     }
@@ -287,7 +301,11 @@ export function buildBlindExecObserverRequest(
       probe: { exchange: probeSpan, request: planesOf(probe) },
       control: {
         kind: 'observed',
-        literal: { kind: 'host_minted', value: round.literal.value, entropyBits: BLIND_EXEC_LITERAL_ENTROPY_BITS },
+        literal: {
+          kind: 'host_minted',
+          value: round.literal.value,
+          entropyBits: BLIND_EXEC_LITERAL_ENTROPY_BITS,
+        },
         exchange: controlSpan,
         request: planesOf(control),
       },

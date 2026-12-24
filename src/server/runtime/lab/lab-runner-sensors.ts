@@ -73,7 +73,11 @@ export interface LabRunSensorReport {
 /** The exec observer's drain fence outcome: the collector's own, or why the run has no collector to fence. */
 export type LabExecObserverFence =
   | LabEbpfFenceOutcome
-  | { readonly kind: 'unavailable'; readonly reason: LabEbpfUnavailableReason; readonly detail: string }
+  | {
+      readonly kind: 'unavailable'
+      readonly reason: LabEbpfUnavailableReason
+      readonly detail: string
+    }
 
 /** The prove host's view of the run's exec observer: only the drain fence (records are read from the journal). */
 export interface LabExecObserverPort {

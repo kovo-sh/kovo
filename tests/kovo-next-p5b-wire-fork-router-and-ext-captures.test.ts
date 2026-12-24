@@ -817,7 +817,11 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
     assert.deepEqual(hostPlanes, planeCaptures)
     for (const plane of ['smtp', 'http', 'sensors', 'oidc'] as const)
       assert.equal(hostPlanes[plane], planeCaptures[plane], plane)
-    assert.equal(typeof execObserver.fence, 'function', 'the run registry adds the exec observer fence')
+    assert.equal(
+      typeof execObserver.fence,
+      'function',
+      'the run registry adds the exec observer fence',
+    )
   }
   await runner.stopLabTarget('run-ext-planes')
   assert.equal(closes, 1)

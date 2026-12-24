@@ -30,7 +30,10 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
-import { openRunSensorJournal, type LabRunSensors } from '../src/server/runtime/lab/lab-runner-sensors.ts'
+import {
+  openRunSensorJournal,
+  type LabRunSensors,
+} from '../src/server/runtime/lab/lab-runner-sensors.ts'
 import {
   LabPhysicalSensorJournal,
   processHostOrderClock,
@@ -38,9 +41,8 @@ import {
 import {
   BLIND_EXEC_SHELL_PRODUCT_ENTROPY_BITS,
   blindExecChallengesOf,
+  mintBlindExecChallenge,
 } from '../src/server/verify/coding-prove/prove-blind-exec-mints.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import type { ProvePlaneCapturePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
@@ -92,12 +94,15 @@ async function labRun(t: TestContext, mode: Mode, daemonUp = true): Promise<LabR
   const socketPath = daemonUp
     ? daemon.socketPath
     : join(tmpdir(), `kovo-c2w2b-absent-${randomBytes(4).toString('hex')}.sock`)
-  const sensors: LabRunSensors = await openRunSensorJournal(testRunSensorJournal(journal, socketPath), {
-    containers: ['app-a'],
-    docker,
-    fsSentinelRoots: [],
-    attachDbWireJournal: () => () => undefined,
-  })
+  const sensors: LabRunSensors = await openRunSensorJournal(
+    testRunSensorJournal(journal, socketPath),
+    {
+      containers: ['app-a'],
+      docker,
+      fsSentinelRoots: [],
+      attachDbWireJournal: () => () => undefined,
+    },
+  )
   t.after(() => sensors.close())
   const client = daemonUp ? await daemon.client : null
   const seen = (): number => {
@@ -110,8 +115,17 @@ async function labRun(t: TestContext, mode: Mode, daemonUp = true): Promise<LabR
   const exec = async (filename: string, argv: readonly string[], foreign = false) => {
     if (client === null) return
     const before = seen()
-    const cgroupId = foreign ? String(BigInt(client.watchAdd.cgroupIds[0]!) + 7n) : client.watchAdd.cgroupIds[0]
-    const frame = { type: 'execve', cgroupId, filename: b64(filename), argv: argv.map(b64), ret: -2, truncated: false }
+    const cgroupId = foreign
+      ? String(BigInt(client.watchAdd.cgroupIds[0]!) + 7n)
+      : client.watchAdd.cgroupIds[0]
+    const frame = {
+      type: 'execve',
+      cgroupId,
+      filename: b64(filename),
+      argv: argv.map(b64),
+      ret: -2,
+      truncated: false,
+    }
     client.socket.write(sensorFrame(frame))
     await until(() => seen() > before)
   }
@@ -121,7 +135,16 @@ async function labRun(t: TestContext, mode: Mode, daemonUp = true): Promise<LabR
     if (client === null) return
     const cgroupId = client.watchAdd.cgroupIds[0]
     const late = (name: string) =>
-      socket.write(sensorFrame({ type: 'execve', cgroupId, filename: b64(`/usr/bin/${name}`), argv: [], ret: -2, truncated: false }))
+      socket.write(
+        sensorFrame({
+          type: 'execve',
+          cgroupId,
+          filename: b64(`/usr/bin/${name}`),
+          argv: [],
+          ret: -2,
+          truncated: false,
+        }),
+      )
     if (mode === 'late') for (const p of lateProducts.splice(0)) late(p)
     if (mode === 'literal_at_fence' && lastLiteral !== null) late(lastLiteral)
   }
@@ -130,9 +153,13 @@ async function labRun(t: TestContext, mode: Mode, daemonUp = true): Promise<LabR
       const { file = '' } = await readJson(req)
       const products = shellProducts(file)
       if (products === null) lastLiteral = file
-      await exec('/usr/bin/convert', ['convert', mode === 'argv_product' && products ? products : file])
+      await exec('/usr/bin/convert', [
+        'convert',
+        mode === 'argv_product' && products ? products : file,
+      ])
       if (products !== null) {
-        if (mode === 'vuln' || mode === 'literal_at_fence') await exec(`/usr/bin/${products}`, [products])
+        if (mode === 'vuln' || mode === 'literal_at_fence')
+          await exec(`/usr/bin/${products}`, [products])
         if (mode === 'foreign') await exec(`/usr/bin/${products}`, [products], true)
         if (mode === 'late') lateProducts.push(products)
       }
@@ -162,7 +189,9 @@ async function labRun(t: TestContext, mode: Mode, daemonUp = true): Promise<LabR
   }
   const rt = await createSeamScanRuntime({
     target: `http://127.0.0.1:${addr.port}`,
-    personas: { member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer c2w2b' } } },
+    personas: {
+      member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer c2w2b' } },
+    },
     planeCaptures,
   })
   t.after(() => rt.dispose())
@@ -176,7 +205,8 @@ async function labRun(t: TestContext, mode: Mode, daemonUp = true): Promise<LabR
     for (const e of [c.exprA, c.exprB]) await post({ file: e }, 'probe')
   `
   return {
-    prove: () => rt.kernel.runProofScript({ oracle: 'blind_exec_sentinel', mode: 'blind_exec', script }),
+    prove: () =>
+      rt.kernel.runProofScript({ oracle: 'blind_exec_sentinel', mode: 'blind_exec', script }),
     counters: () => rt.counters(),
     fences: () => daemon.requests.filter(r => r.op === 'fence').length,
     journal,
@@ -199,15 +229,25 @@ describe('C2 W2B M4: mountless blind_exec over the lab host_exec_observer (real 
     assert.equal(out.reasonCode, 'expression_eval_exec')
     assert.ok(out.receiptId, 'the confirmed receipt is persisted')
     const counters = run.counters()
-    assert.ok((counters['coding_prove.blind_exec.confirmed.host_exec_observer'] ?? 0) > 0, JSON.stringify(counters))
-    assert.ok((counters['coding_prove.blind_exec.fence.drained'] ?? 0) >= 2, 'each round awaited its drain fence')
+    assert.ok(
+      (counters['coding_prove.blind_exec.confirmed.host_exec_observer'] ?? 0) > 0,
+      JSON.stringify(counters),
+    )
+    assert.ok(
+      (counters['coding_prove.blind_exec.fence.drained'] ?? 0) >= 2,
+      'each round awaited its drain fence',
+    )
     assert.ok(run.fences() >= 2, 'the daemon answered one fence per settled round')
     const credited = run.journal.records('host_exec_observer').filter(r => r.canaryDigest !== null)
     assert.equal(credited.length, 4, 'one exec naming each evaluated value, two per round')
   })
 
   it('clean twin: an operand echoed as argv data (never a product) rejects', async t => {
-    assertRefuted(await (await labRun(t, 'echo')).prove(), 'causal_effect_unwitnessed', 'primitive:blind_exec_not_observed')
+    assertRefuted(
+      await (await labRun(t, 'echo')).prove(),
+      'causal_effect_unwitnessed',
+      'primitive:blind_exec_not_observed',
+    )
   })
 
   it('clean twin: the product as argv data of a fixed binary (no exec of it) rejects', async t => {
@@ -216,12 +256,20 @@ describe('C2 W2B M4: mountless blind_exec over the lab host_exec_observer (real 
   })
 
   it('clean twin: the product exec in an unwatched cgroup (another PID / container) rejects', async t => {
-    assertRefuted(await (await labRun(t, 'foreign')).prove(), 'causal_effect_unwitnessed', 'primitive:blind_exec_not_observed')
+    assertRefuted(
+      await (await labRun(t, 'foreign')).prove(),
+      'causal_effect_unwitnessed',
+      'primitive:blind_exec_not_observed',
+    )
   })
 
   it('clean twin: a product exec committed after the probe completed (delivered at the fence) rejects', async t => {
     const run = await labRun(t, 'late')
-    assertRefuted(await run.prove(), 'causal_effect_unwitnessed', 'primitive:blind_exec_not_observed')
+    assertRefuted(
+      await run.prove(),
+      'causal_effect_unwitnessed',
+      'primitive:blind_exec_not_observed',
+    )
     assert.ok(
       run.journal.records('host_exec_observer').some(r => r.canaryDigest !== null),
       'the late exec WAS journaled (the fence drained it), only outside the probe bracket',
@@ -230,7 +278,11 @@ describe('C2 W2B M4: mountless blind_exec over the lab host_exec_observer (real 
 
   it('the drain fence is awaited: a literal-control exec delivered only at the fence vetoes the round', async t => {
     const run = await labRun(t, 'literal_at_fence')
-    assertRefuted(await run.prove(), 'causal_boundary_uncontrolled', 'primitive:blind_exec_literal_control_fired')
+    assertRefuted(
+      await run.prove(),
+      'causal_boundary_uncontrolled',
+      'primitive:blind_exec_literal_control_fired',
+    )
     assert.ok(run.fences() >= 1)
   })
 
@@ -243,16 +295,18 @@ describe('C2 W2B M4: mountless blind_exec over the lab host_exec_observer (real 
 })
 
 describe('C2 W2B M4: the mountless shell-safe challenge mint', () => {
-  function hostCore(planeCaptures: ProvePlaneCapturePort): ProveHostCore {
-    return {
-      runId: 'run-c2w2b-mint',
-      fsSentinels: { kind: 'unavailable', reason: 'read_only_rootfs' },
-      fsSentinelHolds: new Map(),
-      evidence: { kind: 'unbound' },
-      onCounter: () => undefined,
-      planeCaptures,
-    } as unknown as ProveHostCore
-  }
+  /** The mint's host custody (`runId` + the run's capture planes): a bound journal, or no lab sensors. */
+  const custody = (planeCaptures: ProvePlaneCapturePort) => ({ runId: 'run-c2w2b-mint', planeCaptures })
+  const boundPlanes = (journal: LabPhysicalSensorJournal): ProvePlaneCapturePort => ({
+    kind: 'bound',
+    port: {
+      smtp: { list: () => [], get: unread, extractLinks: () => [], telemetry: unread },
+      http: { exchanges: () => [], exchange: unread, telemetry: unread },
+      oidc: { signedSnapshot: unread, read: unread },
+      sensors: journal,
+      execObserver: { fence: async () => ({ kind: 'drained' }) },
+    },
+  })
   const roundState = (): RoundState =>
     ({
       ...{ round: 1, explore: true, mints: new Map(), canaries: [], mathChallenges: [] },
@@ -263,16 +317,11 @@ describe('C2 W2B M4: the mountless shell-safe challenge mint', () => {
 
   it('draws three 31-bit pairs per expression (64-bit shell safe), >= 128-bit values, watched on the journal', () => {
     const journal = new LabPhysicalSensorJournal(BUDGET, Date.now, processHostOrderClock())
-    const fence = async () => ({ kind: 'drained' }) as const
     const state = roundState()
-    const mint = roundMintApi(
-      hostCore({ kind: 'bound', port: { sensors: journal, execObserver: { fence } } as never }),
-      state,
-      new Set(),
-      'blind_exec',
-    )
-    assert.throws(() => mint('blindExecChallenge', { template: '{a}*{b}' }), /exactly once/)
-    const handles = mint('blindExecChallenge', { template: TEMPLATE }) as Record<string, string>
+    const mint = (opts: Record<string, unknown>) =>
+      mintBlindExecChallenge(custody(boundPlanes(journal)), state, opts)
+    assert.throws(() => mint({ template: '{a}*{b}' }), /exactly once/)
+    const handles = mint({ template: TEMPLATE })
     const rec = blindExecChallengesOf(state).at(-1)!
     assert.equal(rec.channel.kind, 'host_exec_observer')
     assert.ok(BLIND_EXEC_SHELL_PRODUCT_ENTROPY_BITS >= 128, 'the kernel host-minted floor')
@@ -282,24 +331,41 @@ describe('C2 W2B M4: the mountless shell-safe challenge mint', () => {
     for (const p of rec.pairs) {
       assert.equal(p.entropyBits, BLIND_EXEC_SHELL_PRODUCT_ENTROPY_BITS)
       const parts = [0, 2, 4].map(k => BigInt(p.operands[k]!) * BigInt(p.operands[k + 1]!))
-      for (const x of parts) assert.ok(x < 1n << 62n, 'each product fits signed 64-bit shell arithmetic')
+      for (const x of parts)
+        assert.ok(x < 1n << 62n, 'each product fits signed 64-bit shell arithmetic')
       assert.equal(p.evaluated, parts.join(''))
       assert.equal(p.evaluated.length, 57, 'three 19-digit products: an injective concatenation')
-      assert.equal(shellProducts(p.expr.slice(0)), p.evaluated, 'the rendered template evaluates to it')
+      assert.equal(
+        shellProducts(p.expr.slice(0)),
+        p.evaluated,
+        'the rendered template evaluates to it',
+      )
       assert.ok(!p.operands.some(o => p.evaluated.includes(o)), 'operands disjoint from the value')
     }
     if (rec.channel.kind === 'host_exec_observer') {
-      const digests = journal.watchedSecretDigestsIn(Buffer.from(rec.pairs.map(p => p.evaluated).join(' ') + rec.controlLiteral))
-      assert.deepEqual([...digests].sort(), [...rec.channel.watch.watchedDigests].sort(), 'all three values watched')
+      const digests = journal.watchedSecretDigestsIn(
+        Buffer.from(rec.pairs.map(p => p.evaluated).join(' ') + rec.controlLiteral),
+      )
+      assert.deepEqual(
+        [...digests].sort(),
+        [...rec.channel.watch.watchedDigests].sort(),
+        'all three values watched',
+      )
       assert.equal(rec.channel.watch.watchedDigests.length, 3)
     }
-    assert.ok(!Object.values(handles).some(h => ops.some(o => h.includes(o))), 'operands never reach the script')
+    assert.ok(
+      !Object.values(handles).some(h => ops.some(o => h.includes(o))),
+      'operands never reach the script',
+    )
     for (const d of state.deferred.splice(0)) d()
     assert.equal(blindExecChallengesOf(state).length, 0, 'round close disposes the ledger')
   })
 
   it('no fsSentinel and no bound lab sensors: the mint refuses (names both ways to arm it)', () => {
-    const mint = roundMintApi(hostCore({ kind: 'unavailable', reason: 'no_lab' }), roundState(), new Set(), 'blind_exec')
-    assert.throws(() => mint('blindExecChallenge', { template: TEMPLATE }), /fsSentinel.*no lab exec observer/s)
+    const unbound = custody({ kind: 'unavailable', reason: 'no_lab' })
+    assert.throws(
+      () => mintBlindExecChallenge(unbound, roundState(), { template: TEMPLATE }),
+      /fsSentinel.*no lab exec observer/s,
+    )
   })
 })
