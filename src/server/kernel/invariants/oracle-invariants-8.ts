@@ -527,18 +527,16 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     // naming only the probe beside an opaque owner is a grant on a foreign record, a lone list naming only the probe is
     // the probe's own. A protected non-identity leaf (`visibility`, `role`, `price_cents`) is no owner (r305 review).
     const literal = (v: string) => v === '' || v === 'null' || v === 'true' || v === 'false'
+    const ownerIdentityLeaf = (k: string, v: string): boolean =>
+      !k.endsWith(']') &&
+      isProtectedField(k) &&
+      isOwnerBoundIdentityLocal(k.split('.').pop() ?? '', v, undefined, null)
     const ownTenantBaseline = (b: ImpactStep): boolean => {
       const asProbe: ImpactStep = { ...b, actor: mutatingProbe.actor, json: probeReadView(b) }
       const keyedWho = leafValues(b, 'keyed').filter(v => personas.has(v))
       const opaqueOwner = [...flattenJson(probeReadView(b)).entries()].some(([k, raw]) => {
         const v = raw.trim().toLowerCase()
-        return (
-          !k.endsWith(']') &&
-          isProtectedField(k) &&
-          isOwnerBoundIdentityLocal(k.split('.').pop() ?? '', v, undefined, null) &&
-          !literal(v) &&
-          !personas.has(v)
-        )
+        return ownerIdentityLeaf(k, v) && !literal(v) && !personas.has(v)
       })
       const who =
         keyedWho.length > 0 || opaqueOwner
@@ -552,8 +550,9 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     }
     // c60-9cadf70954: a removal readback (2xx -> 404/410, or a 200 collection without the row) shows only that a record
     // its reader could see is gone. It binds an owner only by host provenance: created in-run by another principal or,
-    // cross-tenant, a tenant-attributed host canary or protected keyed fields (the class a removal credits) all naming a
-    // foreign persona / tenant, never beside a keyed probe identity. Opaque owners fail closed. c60-5f8a77e32f: a peer
+    // cross-tenant, a tenant-attributed host canary or a protected keyed field naming a foreign persona / tenant with no
+    // protected probe value and every owner-identity leaf a persona (recall-14804836f9: `visibility`, `amount_cents` are
+    // no owner), never beside a keyed probe identity. Opaque owners fail closed. c60-5f8a77e32f: a peer
     // handle in an unprotected field (`updated_by`, `share.with`) is a mention, not ownership. p0-0898b97ffd: same-tenant,
     // only in-run creation binds.
     const removedRecordOwnedByPeer = (b: ImpactStep | null, cross: boolean): boolean => {
@@ -596,7 +595,11 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
       )
       const label =
         (named.length > 0 || foreignTenant) &&
-        [...owners].every(v => !mine.has(v) && personas.has(v))
+        [...owners].every(v => !mine.has(v)) &&
+        [...flattenJson(probeReadView(b))].every(([k, raw]) => {
+          const v = raw.trim().toLowerCase()
+          return !ownerIdentityLeaf(k, v) || personas.has(v)
+        })
       return !probeNamed && (label || canary || created)
     }
     const victimReadMatchesObserved = (b: ImpactStep, a: ImpactStep): boolean => {
