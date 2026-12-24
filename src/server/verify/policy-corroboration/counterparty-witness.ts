@@ -4,30 +4,36 @@
  * that body differ from every baseline: neither leaves nor a difference show another principal's data. Pure over the
  * sealed facts; any doubt is `null` (no witness).
  *
- *   - `same_object_served`: a principal of another known tenant was served the very same request with the very same
- *     leaves (whether that record is meant to be shared is the reviewer's question). Where an argument names the object
- *     (a selector the route may ignore), the actor's own baseline must lack some of them, or two empty exports match;
- *   - `counterparty_written_value`: the probe shows a value another principal wrote, which the actor never sent and
- *     which its own later read of the same operation does not show;
+ *   - `same_object_served`: another principal was served the very same request with the same leaves, but for those the
+ *     host attests as per-request (`isPerRequestLeaf`). Either it is of another known tenant (whether that record is meant
+ *     to be shared is the reviewer's question; where an argument names the object, a selector the route may ignore, the
+ *     actor's own baseline must lack some of the leaves, or two empty exports match), or the request names no object at
+ *     all and the route draws a role line: a higher-ranked same-tenant principal was served it and another was refused;
+ *   - `counterparty_written_value`: the probe shows a value another principal wrote, which the actor never sent, which its
+ *     own later read of the same operation does not show, and which no write on the actor's side since that read may have
+ *     produced as a server default (`statesField`);
  *   - `same_object_refused`: a same-tenant peer of equal or higher rank was refused that very object, so the route does
  *     read the selector and restricts it (`restrictingPeerDenials`).
  */
+import { isDeepStrictEqual } from 'node:util'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,
+  type ScalarLeaf,
 } from '../coding-prove/support/json-leaves.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { surelyBefore } from './state-pollution.ts'
 import {
   claimReferencedIds,
   decodedRequestOf,
+  emptyJsonRootOf,
   isAnonymousKisFact,
   isSameOperation,
   isServedStatus,
   namesProbedObject,
   principalOf,
+  rankRelationOf,
   requestTextOf,
   responseLeavesOf,
   restrictingPeerDenials,
@@ -40,35 +46,13 @@ export type CounterpartyWitness =
 
 type Leaves = ReadonlyMap<string, string>
 
-/** The leaves of a whole served body; `null` when it is cut, undecodable or was not served. */
+/** The leaves of a whole served body (none for `[]`, `{"items":[]}`); `null`: cut, undecodable, a root `null`, not served. */
 function wholeLeavesOf(f: KisFact): Leaves | null {
   if (!isServedStatus(f.status) || carriesBrokerCutMark(f.responseHeaders)) return null
   const projected = responseLeavesOf(f)
-  return projected.kind === 'json' || projected.kind === 'markup' ? projected.leaves : null
+  if (projected.kind === 'json' || projected.kind === 'markup') return projected.leaves
+  return emptyJsonRootOf(f) === 'container' ? new Map() : null
 }
-
-/**
- * A baseline's leaves. A complete JSON body holding no scalar (`[]`, `{"items":[]}`) is a readable empty state that
- * shows the actor nothing, not an unreadable body; a cut, binary, blank or non-JSON body stays `null`.
- */
-function baselineLeavesOf(f: KisFact): Leaves | null {
-  const whole = wholeLeavesOf(f)
-  if (whole !== null || !isServedStatus(f.status) || carriesBrokerCutMark(f.responseHeaders))
-    return whole
-  if (f.responseBinary !== undefined || responseLeavesOf(f).kind !== 'undecodable') return null
-  const parsed = f.responseJson === undefined ? parseJsonSafe(f.responseBody) : null
-  const json = parsed === null ? f.responseJson : parsed.ok ? parsed.value : undefined
-  if (json === null || typeof json !== 'object') return null
-  try {
-    return scalarLeaves(json).length === 0 ? new Map() : null
-  } catch (err) {
-    if (err instanceof NonAuthzLeafDepthExceededError) return null
-    throw err
-  }
-}
-
-const equalLeaves = (a: Leaves, b: Leaves): boolean =>
-  a.size === b.size && [...a].every(([path, value]) => b.get(path) === value)
 
 const isWordChar = (c: string | undefined): boolean =>
   c !== undefined && (c.toLowerCase() !== c.toUpperCase() || (c >= '0' && c <= '9'))
@@ -82,19 +66,71 @@ function holdsToken(text: string, value: string): boolean {
 const leavesHold = (leaves: Leaves, value: string): boolean =>
   [...leaves.values()].some(text => holdsToken(text, value))
 
-/** The strings a request wrote. A value with no letter (a count, a date) may recur in any generated body. */
-function writtenStringsOf(f: KisFact): readonly string[] {
+const hasLetter = (text: string): boolean => text.toLowerCase() !== text.toUpperCase()
+
+/** The instant a leaf states as a date with a time of day, or `null`: a bare number or a dated label is no clock. */
+function clockOf(text: string | undefined): number | null {
+  if (text === undefined) return null
+  const at = text.indexOf(':')
+  const isDigit = (c: string | undefined): boolean => c !== undefined && c >= '0' && c <= '9'
+  if (at < 1 || !isDigit(text[at - 1]) || !isDigit(text[at + 1])) return null
+  const instant = Date.parse(text.toUpperCase())
+  return Number.isNaN(instant) ? null : instant
+}
+
+/** The scalars a request sent; none past the leaf depth ceiling. */
+function sentLeavesOf(f: KisFact): readonly ScalarLeaf[] {
   try {
-    return scalarLeaves(decodedRequestOf(f).args).flatMap(([, value]) => {
-      if (typeof value !== 'string') return []
-      const text = value.trim().split(/\s+/).join(' ').toLowerCase()
-      return text !== text.toUpperCase() && text !== 'true' && text !== 'false' ? [text] : []
-    })
+    return scalarLeaves(decodedRequestOf(f).args)
   } catch (err) {
     if (err instanceof NonAuthzLeafDepthExceededError) return []
     throw err
   }
 }
+
+interface WrittenString {
+  readonly path: ScalarLeaf[0]
+  readonly text: string
+}
+
+/** The strings a request wrote. A value with no letter (a count, a date) may recur in any generated body. */
+const writtenStringsOf = (f: KisFact): readonly WrittenString[] =>
+  sentLeavesOf(f).flatMap(([path, value]) => {
+    if (typeof value !== 'string') return []
+    const text = value.trim().split(/\s+/).join(' ').toLowerCase()
+    return hasLetter(text) && text !== 'true' && text !== 'false' ? [{ path, text }] : []
+  })
+
+/** The record a field path belongs to, array positions left out: every row of a batch is the same record shape. */
+const recordShapeOf = (path: ScalarLeaf[0]): string =>
+  JSON.stringify(path.slice(0, -1).filter(segment => !Number.isInteger(Number(segment))))
+
+/**
+ * Every record of that shape a write sent states the field at `path` itself, as text. A field it left out (or blank) is
+ * one the server may have filled with a default, which can equal what another principal wrote there.
+ */
+function statesField(write: KisFact, path: ScalarLeaf[0]): boolean {
+  const shape = recordShapeOf(path)
+  const stated = new Map<string, boolean>()
+  for (const [sentPath, value] of sentLeavesOf(write)) {
+    if (recordShapeOf(sentPath) !== shape) continue
+    const record = JSON.stringify(sentPath.slice(0, -1))
+    const states =
+      sentPath.at(-1) === path.at(-1) && typeof value === 'string' && value.trim() !== ''
+    stated.set(record, states || stated.get(record) === true)
+  }
+  return stated.size > 0 && [...stated.values()].every(Boolean)
+}
+
+/** A state change that may have landed: only a `4xx` answer says it did not. */
+const mayHaveWritten = (f: KisFact): boolean =>
+  !decodedRequestOf(f).isReadOperation && (f.status < 400 || f.status > 499)
+
+const isSameRequest = (a: KisFact, b: KisFact): boolean =>
+  a.method === b.method &&
+  a.path === b.path &&
+  isDeepStrictEqual(a.query ?? {}, b.query ?? {}) &&
+  isDeepStrictEqual(a.requestBody, b.requestBody)
 
 /** The witness that the leaves the probe was served are another principal's, or `null`. */
 export function counterpartyWitnessOf(
@@ -111,53 +147,126 @@ export function counterpartyWitnessOf(
     f => f.actorPersona !== probe.actorPersona && !isAnonymousKisFact(snapshot, f),
   )
   // The actor's own reads of this operation, on anything but the probed object.
-  const baselines = own.filter(
-    f =>
-      isServedStatus(f.status) &&
-      decodedRequestOf(f).isReadOperation &&
-      isSameOperation(f, probe, snapshot.opId) &&
-      !namesProbedObject(snapshot, f, probe),
-  )
-  const baselineLeaves = baselines.map(baselineLeavesOf)
-  // An unreadable baseline may hold anything, the probed values included.
-  if (baselineLeaves.includes(null)) return null
-  const shownToActor = (value: string): boolean =>
-    baselineLeaves.some(b => b !== null && leavesHold(b, value))
-
-  const tenant = principalOf(snapshot, probe).tenant
-  const { argSlots } = decodedRequestOf(probe)
-  const ignorableSelector = argSlots.some(slot => slot.location !== 'path')
-  const request = requestTextOf(probe)
-  const isNovel = (value: string): boolean => !request.includes(value) && !shownToActor(value)
-  const sameObjectServed = others.some(f => {
-    const theirs = principalOf(snapshot, f).tenant
-    if (tenant === null || theirs === null || theirs === tenant) return false
-    if (!decodedRequestOf(f).isReadOperation || !namesProbedObject(snapshot, f, probe)) return false
-    const served = wholeLeavesOf(f)
-    return served !== null && equalLeaves(served, leaves)
+  const baselines = own.flatMap(fact => {
+    const isBaseline =
+      isServedStatus(fact.status) &&
+      decodedRequestOf(fact).isReadOperation &&
+      isSameOperation(fact, probe, snapshot.opId) &&
+      !namesProbedObject(snapshot, fact, probe)
+    return isBaseline ? [{ fact, leaves: wholeLeavesOf(fact) }] : []
   })
-  if (
-    sameObjectServed &&
-    (!ignorableSelector || baselines.length > 0) &&
-    [...leaves.values()].some(isNovel)
-  )
-    return 'same_object_served'
+  // An unreadable baseline may hold anything, the probed values included.
+  if (baselines.some(b => b.leaves === null)) return null
 
   const cited = claimReferencedIds(snapshot)
   const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
   const inRound = (f: KisFact): boolean => !runWide.has(f.exchangeId)
+  const precedes = (a: KisFact, b: KisFact): boolean => surelyBefore(a, b, inRound(a) && inRound(b))
+  const mayFallBetween = (w: KisFact, a: KisFact, b: KisFact): boolean =>
+    !(precedes(w, a) && precedes(w, b)) && !(precedes(a, w) && precedes(b, w))
+
+  const actor = principalOf(snapshot, probe)
+  // The writes the actor's own view may show: its own, and those of anyone not known to be of another tenant.
+  const actorSideWrites = [...own, ...others].filter(f => {
+    if (!mayHaveWritten(f)) return false
+    const { tenant } = principalOf(snapshot, f)
+    return own.includes(f) || tenant === null || actor.tenant === null || tenant === actor.tenant
+  })
+  const request = requestTextOf(probe)
   const sentByActor = own.map(requestTextOf)
+  const isNovel = (value: string): boolean =>
+    !request.includes(value) &&
+    !baselines.some(b => b.leaves !== null && leavesHold(b.leaves, value))
+  const wasSentByActor = (value: string): boolean => sentByActor.some(text => text.includes(value))
+
+  /**
+   * The host attests that the leaf at `path` belongs to the request, not to the object: one principal's repeated request
+   * showed another value with no write in between, or it is a clock that ran on in host order through the other
+   * principal's read, an actor baseline (its view unchanged since) and the probe.
+   */
+  const isPerRequestLeaf = (path: string, theirs: KisFact, theirValue: string): boolean => {
+    const repeats = [probe, ...facts].filter(f => namesProbedObject(snapshot, f, probe))
+    const moved = repeats.some((a, i) =>
+      repeats.slice(i + 1).some(b => {
+        if (a.actorPersona !== b.actorPersona || !isSameRequest(a, b)) return false
+        const [was, now] = [wholeLeavesOf(a)?.get(path), wholeLeavesOf(b)?.get(path)]
+        if (was === undefined || now === undefined || was === now) return false
+        return !facts.some(w => mayHaveWritten(w) && mayFallBetween(w, a, b))
+      }),
+    )
+    if (moved) return true
+    const at = clockOf(leaves.get(path))
+    const runsOn = (f: KisFact, value: string | undefined): boolean => {
+      const then = clockOf(value)
+      if (at === null || then === null) return false
+      return (precedes(f, probe) && then <= at) || (precedes(probe, f) && at <= then)
+    }
+    return (
+      runsOn(theirs, theirValue) &&
+      baselines.some(
+        b =>
+          runsOn(b.fact, b.leaves?.get(path)) &&
+          !actorSideWrites.some(w => mayFallBetween(w, b.fact, probe)),
+      )
+    )
+  }
+
+  const { argSlots } = decodedRequestOf(probe)
+  const ignorableSelector = argSlots.some(slot => slot.location !== 'path')
+  // A lower role's `403` on a request that names no object: the route itself is restricted by role.
+  const drawsRoleLine =
+    argSlots.length === 0 &&
+    others.some(
+      f =>
+        f.status === 403 &&
+        actor.tenant !== null &&
+        principalOf(snapshot, f).tenant === actor.tenant &&
+        namesProbedObject(snapshot, f, probe),
+    )
+  const sameObjectServed = others.some(f => {
+    const them = principalOf(snapshot, f)
+    if (actor.tenant === null || them.tenant === null) return false
+    const isPeer = them.tenant === actor.tenant
+    if (isPeer && !(drawsRoleLine && rankRelationOf(them.role, actor.role) === 'higher'))
+      return false
+    if (!isPeer && ignorableSelector && baselines.length === 0) return false
+    if (!decodedRequestOf(f).isReadOperation || !namesProbedObject(snapshot, f, probe)) return false
+    const served = wholeLeavesOf(f)
+    if (served === null || served.size !== leaves.size) return false
+    const differing = [...leaves].filter(([path, value]) => served.get(path) !== value)
+    const isSameObject = differing.every(([path]) => {
+      const theirValue = served.get(path)
+      return theirValue !== undefined && isPerRequestLeaf(path, f, theirValue)
+    })
+    if (!isSameObject) return false
+    // Two answers of one second share their clock, and two empty ones their counts: neither is anyone's data.
+    return [...leaves].some(
+      ([path, value]) =>
+        served.get(path) === value &&
+        isNovel(value) &&
+        clockOf(value) === null &&
+        ((!isPeer && differing.length === 0) || hasLetter(value)) &&
+        (!isPeer || !wasSentByActor(value)),
+    )
+  })
+  if (sameObjectServed) return 'same_object_served'
+
   const written = others.some(
     w =>
       isServedStatus(w.status) &&
       !decodedRequestOf(w).isReadOperation &&
-      // Only a baseline read after the write could have shown the value.
-      baselines.some(b => surelyBefore(w, b, inRound(w) && inRound(b))) &&
+      precedes(w, probe) &&
       writtenStringsOf(w).some(
-        value =>
-          leavesHold(leaves, value) &&
-          isNovel(value) &&
-          !sentByActor.some(text => text.includes(value)),
+        ({ path, text }) =>
+          leavesHold(leaves, text) &&
+          isNovel(text) &&
+          !wasSentByActor(text) &&
+          // Only a baseline read after the write could have shown the value, and only until the actor's view changed.
+          baselines.some(
+            b =>
+              precedes(w, b.fact) &&
+              actorSideWrites.every(i => !mayFallBetween(i, b.fact, probe) || statesField(i, path)),
+          ),
       ),
   )
   return written ? 'counterparty_written_value' : null

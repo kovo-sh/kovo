@@ -27,7 +27,6 @@
  * moved on its own is no delta); or, for a `DELETE`, the probed target turning from served to `404` / `410`.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
   settleDbEffect,
@@ -47,6 +46,7 @@ import {
   anonVetoScopeOf,
   claimReferencedIds,
   decodedRequestOf,
+  emptyJsonRootOf,
   isAnonymousKisFact,
   isServedStatus,
   leafCarries,
@@ -113,11 +113,7 @@ function stateLeavesOf(f: KisFact): readonly ScalarLeaf[] | null {
   const leaves = responseLeavesOf(f)
   if (leaves.kind === 'json' || leaves.kind === 'markup')
     return [...leaves.leaves].map(([path, value]): ScalarLeaf => [[path], value])
-  if (leaves.kind !== 'undecodable' || f.responseBinary !== undefined) return null
-  const parsed = parseJsonSafe(f.responseBody)
-  if (!parsed.ok) return null
-  const scalars = scalarsWithinCeiling(parsed.value)
-  return scalars !== null && scalars.length === 0 ? scalars : null
+  return emptyJsonRootOf(f) === null ? null : []
 }
 
 /** Every scalar of a JSON value (`null` past the registered depth ceiling: a partial body shows no state). */
