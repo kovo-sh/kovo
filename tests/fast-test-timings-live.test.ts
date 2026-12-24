@@ -228,6 +228,8 @@ test('run-fast-tests.sh folds a finished run into the live overlay (EMA) and pru
         KOVO_NO_FLAKE_RETRY: '1',
         KOVO_AFFECTED_FIRST: '0',
         KOVO_CACHE_DIR: join(dir, 'kovo-cache'),
+        // The host's shared compile cache is the outer runner's to prune, never this nested run's.
+        KOVO_FAST_TEST_COMPILE_CACHE: '0',
       },
     },
   )
