@@ -31,9 +31,12 @@ import {
   requestText,
 } from './oob-custody-assembly.ts'
 
-/** Every request-plane value of a recorded exchange (path + query, headers, body), lowercased. */
+/**
+ * Every request-plane value of a recorded exchange (path + query, headers, body), lowercased. An unrecorded header plane
+ * (systemic-7f3a7c1298) contributes no header values: a carried mint is evidence, so the round reads fewer carriers.
+ */
 export const requestPlanes = (f: Readonly<HostExchangeFact>): string[] =>
-  [f.pathAndQuery, ...Object.values(f.requestHeaders), f.rawRequestBody ?? ''].map(v =>
+  [f.pathAndQuery, ...Object.values(f.requestHeaders ?? {}), f.rawRequestBody ?? ''].map(v =>
     v.toLowerCase(),
   )
 

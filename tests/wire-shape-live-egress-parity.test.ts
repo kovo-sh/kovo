@@ -469,7 +469,7 @@ describe('case 2: multipart upload browser_sink through live-egress and live-wir
 
   test('the broker-minted RFC 2046 envelope is the recorded write: args decode and the 201 seals as credited', async () => {
     const { write } = await uploadRound(`/uploads/${UUID_B}.svg`)
-    const ct = write.requestHeaders['content-type'] ?? ''
+    const ct = write.requestHeaders?.['content-type'] ?? ''
     const boundary = /^multipart\/form-data; boundary=(.+)$/.exec(ct)?.[1]
     assert.ok(boundary, `broker minted the boundary: ${ct}`)
     assert.ok(
@@ -484,7 +484,7 @@ describe('case 2: multipart upload browser_sink through live-egress and live-wir
       origin,
       method: 'POST',
       path: write.pathAndQuery,
-      headers: write.requestHeaders,
+      headers: write.requestHeaders ?? undefined,
       body: write.rawRequestBody,
     }
     const m = decodeRequestArgsMeta(r, decodeProtocolRequest(r))

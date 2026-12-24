@@ -18,6 +18,7 @@ import { headerCI } from '../../core/http/header-read.ts'
 import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
+import { hasRecordedRequestPlane, type WithRecordedRequestPlane } from '../../host-fact-planes.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   exchangeAuthHeaderPredicate,
@@ -26,7 +27,7 @@ import {
 import { decodeFormBody, requestMediaTypeOf } from './race-twin-request-identity.ts'
 
 /** The recorded wire the attestation reads (nothing script-declared). */
-type Fact = Readonly<
+type FactInput = Readonly<
   Pick<
     HostExchangeFact,
     'method' | 'pathAndQuery' | 'requestHeaders' | 'rawRequestBody' | 'responseHeaders'
@@ -35,6 +36,8 @@ type Fact = Readonly<
     wireCredentialProvenance?: Readonly<Pick<WireCredentialProvenance, 'headerNames'>>
   }
 >
+/** A twin arm whose request header plane was recorded (the only arm the attestation reads). */
+type Fact = WithRecordedRequestPlane<FactInput>
 
 export const STEP_UP_FACTOR_TWIN_GAP =
   "role:'wrongFactor' must be the role:'probe' request plus the wrong factor: same method, path and headers, every " +
@@ -281,7 +284,9 @@ const UNATTESTED: StepUpFactorTwin = Object.freeze({ kind: 'unattested' })
  * {@link StepUpFactorTwin} of `wrong` against `probe`: attested iff the wire shows `wrong` presented a factor that
  * `probe` omitted, and that is their only difference.
  */
-export function stepUpFactorTwinOf(wrong: Fact, probe: Fact): StepUpFactorTwin {
+export function stepUpFactorTwinOf(wrong: FactInput, probe: FactInput): StepUpFactorTwin {
+  // systemic-7f3a7c1298: an unrecorded request header plane never attests a factor twin.
+  if (!hasRecordedRequestPlane(wrong) || !hasRecordedRequestPlane(probe)) return UNATTESTED
   if (wrong.method.toUpperCase() !== probe.method.toUpperCase()) return UNATTESTED
   if (splitPathAndQuery(wrong)[0] !== splitPathAndQuery(probe)[0]) return UNATTESTED
   const presented = presentedHeaders(wrong, probe)

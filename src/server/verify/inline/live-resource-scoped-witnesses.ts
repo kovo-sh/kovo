@@ -60,7 +60,8 @@ function scopeOf(f: Fact): string | null {
 function observe(f: Fact): ScopedObservation | null {
   const persona = f.actor?.trim() ?? '',
     tenant = f.actorTenant?.trim() ?? ''
-  if (!persona || !tenant || f.status === null) return null
+  // systemic-7f3a7c1298: an unrecorded request header plane has no credential to key the principal by.
+  if (!persona || !tenant || f.status === null || f.requestHeaders === null) return null
   const plane: HeaderPlane = {
     requestHeaders: f.requestHeaders,
     attestedAuthHeaders: canonicalAttestedAuthHeaders(

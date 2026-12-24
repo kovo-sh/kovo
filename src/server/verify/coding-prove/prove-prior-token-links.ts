@@ -69,7 +69,9 @@ function urlPlanes(pathAndQuery: string): readonly string[] {
 /** Every linkable token one host-recorded request carried (URL, header values, raw body). */
 function requestTokensOf(f: Readonly<HostExchangeFact>, into = new Set<string>()): Set<string> {
   for (const plane of urlPlanes(f.pathAndQuery)) linkableTokensOf(plane, into)
-  for (const value of Object.values(f.requestHeaders)) linkableTokensOf(value, into)
+  // An unrecorded header plane (systemic-7f3a7c1298) contributes no tokens: as an echo filter that keeps more emitted
+  // tokens (additive), and a round fact carrying one links every candidate (`tokenLinkToRound`).
+  for (const value of Object.values(f.requestHeaders ?? {})) linkableTokensOf(value, into)
   if (f.rawRequestBody !== null) linkableTokensOf(f.rawRequestBody, into)
   return into
 }
@@ -91,12 +93,18 @@ export function tokenLinkToRound(
   roundFacts: () => readonly Readonly<HostExchangeFact>[],
 ): (f: Readonly<HostExchangeFact>) => boolean {
   let roundTokens: ReadonlySet<string> | null = null
+  let roundPlaneUnrecorded = false
   return f => {
     if (roundTokens === null) {
       const tokens = new Set<string>()
-      for (const rf of roundFacts()) requestTokensOf(rf, tokens)
+      for (const rf of roundFacts()) {
+        roundPlaneUnrecorded ||= rf.requestHeaders === null
+        requestTokensOf(rf, tokens)
+      }
       roundTokens = tokens
     }
+    // A round request whose header plane is unrecorded may carry any token: keep every candidate (the kernel decides).
+    if (roundPlaneUnrecorded) return true
     const carried = roundTokens
     if (carried.size === 0) return false
     for (const token of emittedTokensOf(f)) if (carried.has(token)) return true

@@ -107,7 +107,7 @@ const kernelFact = (f: HostExchangeFact): FlowCanaryFact => {
     status: f.status ?? 0,
     origin: f.origin,
     requestTarget: `${f.method.toUpperCase()} ${f.pathAndQuery}`,
-    requestHeaderBytes: Object.entries(f.requestHeaders)
+    requestHeaderBytes: Object.entries(f.requestHeaders!)
       .map(([k, v]) => `${k}: ${v}`)
       .join('\n'),
     requestBytes: f.rawRequestBody ?? '',

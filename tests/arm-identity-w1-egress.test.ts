@@ -53,6 +53,10 @@ import { listenDisposable } from './helpers/disposable.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
+const POST_W1 = { kind: 'post_w1' } as const
+const PRE_W1 = { kind: 'pre_w1' } as const
+const UNBOUND = { kind: 'unattested', reason: 'fact_log_unbound' } as const
+
 const OWNER_KEY = 'key-owner-a-51c9e0d4'
 const RUN = 'run-arm-identity-w1'
 const HEX64 = /^[0-9a-f]{64}$/
@@ -243,18 +247,20 @@ test('the broker mints one host-attested arm identity per exchange; the fact log
       status: 200,
       actorPersona: 'owner_a',
       actorTenant: 'tenant-a',
-      ...kisArmIdentityOf({ armIdentity: ownerId }),
+      ...kisArmIdentityOf({ armIdentity: ownerId }, POST_W1),
     }),
   ) as KisFact
-  assert.deepEqual(kisArmIdentityOf(toOracleExchange(kisFact)), { armIdentity: ownerId })
-  assert.deepEqual(kisArmIdentityOf({}), {}, 'an absent identity stays absent (legacy snapshot)')
+  assert.deepEqual(kisArmIdentityOf(toOracleExchange(kisFact), POST_W1), { armIdentity: ownerId })
+  assert.deepEqual(kisArmIdentityOf({}, POST_W1), { armIdentity: UNBOUND }, 'post-W1 absent is unbound')
+  assert.deepEqual(kisArmIdentityOf({}, PRE_W1), { armIdentity: { kind: 'legacy_pre_w1' } })
   assert.deepEqual(
-    kisArmIdentityOf({ armIdentity: { ...ownerId, atoms: [vaultAtom, vaultAtom] } }),
+    kisArmIdentityOf({ armIdentity: { ...ownerId, atoms: [vaultAtom, vaultAtom] } }, POST_W1),
     { armIdentity: { kind: 'unattested', reason: 'duplicate_carrier' } },
   )
-  assert.deepEqual(kisArmIdentityOf({ armIdentity: { ...ownerId, domain: 'not-a-domain' } }), {
-    armIdentity: { kind: 'unattested', reason: 'malformed_record' },
-  })
+  assert.deepEqual(
+    kisArmIdentityOf({ armIdentity: { ...ownerId, domain: 'not-a-domain' } }, POST_W1),
+    { armIdentity: { kind: 'unattested', reason: 'malformed_record' } },
+  )
 })
 
 // ------------------------------------------------------------------------------------------------
@@ -656,10 +662,17 @@ test('R3-05 pin r305-arm-id-w1-r2-unsigned-transcript-fp: an unsigned rebuilt at
 
 test('KIS: explicit null is unattested, extended-capsule facts carry identities, post-W1 capsules are stamped', () => {
   const identity = syntheticIdentity()
-  assert.deepEqual(kisArmIdentityOf({ armIdentity: null }), {
-    armIdentity: { kind: 'unattested', reason: 'malformed_record' },
-  })
-  assert.deepEqual(kisArmIdentityOf({}), {}, 'absent stays absent')
+  for (const schema of [PRE_W1, POST_W1]) {
+    assert.deepEqual(kisArmIdentityOf({ armIdentity: null }, schema), {
+      armIdentity: { kind: 'unattested', reason: 'malformed_record' },
+    })
+    // A recorded legacy marker (new or retired spelling) is never a legacy record, whatever the schema.
+    for (const forged of [{ kind: 'legacy_pre_w1' }, { kind: 'unattested', reason: 'legacy_snapshot' }])
+      assert.deepEqual(kisArmIdentityOf({ armIdentity: forged }, schema), {
+        armIdentity: { kind: 'unattested', reason: 'malformed_record' },
+      })
+  }
+  assert.deepEqual(kisArmIdentityOf({}, POST_W1), { armIdentity: UNBOUND }, 'post-W1 absent is unbound')
 
   // rawLedgerFactOf (a causal ledger arm) and wireExchangeFactOf (a header-contract wire arm) keep the identity.
   const ledgerArm = {
@@ -671,9 +684,10 @@ test('KIS: explicit null is unattested, extended-capsule facts carry identities,
     status: 200,
     armIdentity: identity,
   }
-  const [ledgerFact] = capsuleFactViewOf({
-    causal: { ledger: [ledgerArm] } as unknown as KisCausalProofInput,
-  })!
+  const [ledgerFact] = capsuleFactViewOf(
+    { causal: { ledger: [ledgerArm] } as unknown as KisCausalProofInput },
+    POST_W1,
+  )!
   assert.deepEqual(ledgerFact?.armIdentity, identity)
   const wireArm = (id: string, armIdentity?: unknown) => ({
     hostWitness: { signedExchangeId: id, verifiedBy: 'host' },
@@ -685,20 +699,23 @@ test('KIS: explicit null is unattested, extended-capsule facts carry identities,
     principal: 'owner_a',
     ...(armIdentity !== undefined ? { armIdentity } : {}),
   })
-  const wireFacts = capsuleFactViewOf({
-    headerContract: {
-      mode: 'cors_credentialed_read',
-      victimRead: wireArm('ex-v', identity),
-      anonControl: wireArm('ex-c', null),
-    } as unknown as KisHeaderContractInput,
-  })!
+  const wireFacts = capsuleFactViewOf(
+    {
+      headerContract: {
+        mode: 'cors_credentialed_read',
+        victimRead: wireArm('ex-v', identity),
+        anonControl: wireArm('ex-c', null),
+      } as unknown as KisHeaderContractInput,
+    },
+    POST_W1,
+  )!
   assert.deepEqual(
     wireFacts.map(f => f.armIdentity),
     [identity, { kind: 'unattested', reason: 'malformed_record' }],
   )
 
-  // Post-W1 stamp: a capsule stamped `armIdentitySchemaVersion` reads a stripped fact `unattested`; an unstamped
-  // (pre-W1) capsule keeps reading it as legacy; an unknown stamp is refused whole.
+  // Post-W1 stamp: a capsule stamped `armIdentitySchemaVersion` reads a stripped fact `unattested`; only an unstamped
+  // (pre-W1) capsule reads it as the explicit `legacy_pre_w1` marker; an unknown stamp is refused whole.
   assert.equal(KIS_ARM_IDENTITY_SCHEMA_VERSION, 1)
   const fact = {
     exchangeId: 'ex-1',
@@ -743,10 +760,10 @@ test('KIS: explicit null is unattested, extended-capsule facts carry identities,
   )
   const legacy = read({})
   assert.ok(legacy.ok)
-  assert.equal(
-    legacy.snapshot.facts[0]!.armIdentity,
-    undefined,
-    'a pre-W1 capsule reads absent as legacy',
+  assert.deepEqual(
+    legacy.snapshot.facts.map(f => f.armIdentity),
+    [{ kind: 'legacy_pre_w1' }, identity],
+    'a pre-W1 capsule reads absent as the explicit legacy marker',
   )
   assert.deepEqual(read({ armIdentitySchemaVersion: 2 }), { ok: false, reason: 'invalid_capsule' })
 })

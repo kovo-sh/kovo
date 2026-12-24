@@ -65,7 +65,8 @@ export function projectAntiAbuseWireParityFacts(
     mintedOn.set(jar, minted)
     const fact = factLog.getExchange(id)
     const wire = fact?.wireAuthCustody
-    if (!fact || !wire) {
+    // systemic-7f3a7c1298: an unrecorded request header plane has no context digest: the hop is unattested.
+    if (!fact || !wire || fact.requestHeaders === null) {
       incarnation.set(jar, atSend + 1) // unknown server effect: the jar state after it is unattested
       continue
     }

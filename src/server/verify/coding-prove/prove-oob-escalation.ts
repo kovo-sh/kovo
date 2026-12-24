@@ -425,7 +425,8 @@ export function oobProbeUrlLeaves(
     origin: probe.origin,
     method: probe.method,
     path: probe.pathAndQuery,
-    headers: probe.requestHeaders,
+    // An unrecorded header plane decodes the request line and body only (diagnostic URL leaves, never a verdict).
+    ...(probe.requestHeaders !== null ? { headers: probe.requestHeaders } : {}),
     ...(body ? { body } : {}),
   })
   const q = probe.pathAndQuery.indexOf('?')

@@ -29,7 +29,8 @@ export interface OperationStampInput {
   readonly origin: string
   readonly method: string
   readonly pathAndQuery: string
-  readonly requestHeaders: Readonly<Record<string, string>>
+  /** `null`: the request header plane is unrecorded; the operation decodes from the request line and body alone. */
+  readonly requestHeaders: Readonly<Record<string, string>> | null
   readonly rawRequestBody: string | null
 }
 
@@ -39,7 +40,7 @@ export function stampOperation(input: OperationStampInput): OperationStamp {
     origin: input.origin,
     method: input.method,
     path: input.pathAndQuery,
-    headers: input.requestHeaders,
+    ...(input.requestHeaders !== null ? { headers: input.requestHeaders } : {}),
     ...(input.rawRequestBody !== null ? { body: input.rawRequestBody } : {}),
   })
   return Object.freeze({

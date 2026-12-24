@@ -3,6 +3,7 @@
  * broker-attested; the kernel re-checks every causal premise itself.
  */
 import type { HostExchangeFact } from '../../../host-fact-log.ts'
+import type { WithRecordedRequestPlane } from '../../../host-fact-planes.ts'
 import type {
   EgressArm,
   EgressCallbackHit,
@@ -32,10 +33,10 @@ export interface OutboundCanaryAssembly {
   readonly victim: EgressPrincipal
   /** Plaintexts of the round's `victimCanary` mints (the broker-watched `principal_b_canary` secrets). */
   readonly victimCanaries: readonly string[]
-  /** EVERY host-recorded round exchange, in round order, with its host persona. */
+  /** EVERY host-recorded round exchange, in round order, with its host persona (each request plane recorded). */
   readonly transcript: readonly {
     readonly actorId: string
-    readonly fact: Readonly<HostExchangeFact>
+    readonly fact: RecordedRequestFact
   }[]
   readonly probe: EgressArm
   readonly control: EgressArm
@@ -53,12 +54,14 @@ export interface OutboundCanaryAssembly {
   readonly targetScope: OobTargetScope
 }
 
+/** A host fact whose request header plane was recorded: an egress row's wire text is never read off an absent plane. */
+type RecordedRequestFact = WithRecordedRequestPlane<Readonly<HostExchangeFact>>
 const headerLines = (headers: Readonly<Record<string, string>>): string =>
   Object.entries(headers)
     .map(([k, v]) => `${k}: ${v}\r\n`)
     .join('')
 /** The host-recorded request as HTTP/1.1 wire text (request line, headers, blank line, body). */
-const egressWire = (f: Readonly<HostExchangeFact>): string =>
+const egressWire = (f: RecordedRequestFact): string =>
   `${f.method} ${f.pathAndQuery} HTTP/1.1\r\n${headerLines(f.requestHeaders)}\r\n${f.rawRequestBody ?? ''}`
 const egressReply = (f: Readonly<HostExchangeFact>): string =>
   `HTTP/1.1 ${f.status ?? 0}\r\n${headerLines(f.responseHeaders)}\r\n${f.rawResponseBody ?? ''}`

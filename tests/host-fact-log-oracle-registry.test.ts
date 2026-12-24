@@ -103,8 +103,8 @@ test('HostFactLog: buildWorkerView scrubs secrets via EgressSanitizer without mu
   // Plane 2 worker view redacts sensitive headers and secret values.
   const workerView = factLog.buildWorkerView('ex-1')
   assert.ok(workerView)
-  assert.equal(workerView.requestHeaders.authorization, '[redacted]')
-  assert.equal(workerView.requestHeaders.cookie, '[redacted]')
+  assert.equal(workerView.requestHeaders?.authorization, '[redacted]')
+  assert.equal(workerView.requestHeaders?.cookie, '[redacted]')
   assert.equal(workerView.responseHeaders['set-cookie'], '[redacted]')
   assert.ok(!workerView.requestBody!.includes(sealedSecret), 'sealed secret must be scrubbed from worker request view')
   assert.ok(!workerView.responseBody!.includes(sealedSecret), 'sealed secret must be scrubbed from worker response view')
@@ -115,7 +115,7 @@ test('HostFactLog: buildWorkerView scrubs secrets via EgressSanitizer without mu
   const after = factLog.getExchange('ex-1')!
   assert.equal(after.rawRequestBody, rawReqBody)
   assert.equal(after.rawResponseBody, rawRespBody)
-  assert.equal(after.requestHeaders.authorization, 'Bearer vault_persona_secret_abc123')
+  assert.equal(after.requestHeaders?.authorization, 'Bearer vault_persona_secret_abc123')
   assert.equal(after.responseHeaders['set-cookie'], 'sid=cookie_secret_999; HttpOnly; SameSite=Strict')
   assert.equal(after.ambientAuth, 'bearer')
   // R3-05 W0B: a mixed Bearer + cookie exchange has no custody-bound session cookie, so no SameSite is guessed.

@@ -477,6 +477,8 @@ const holdsCanary = (text: string | null | undefined, canary: string): boolean =
 const requestCarried = (fact: Readonly<HostExchangeFact>, canary: string): boolean =>
   holdsCanary(fact.pathAndQuery, canary) ||
   holdsCanary(fact.rawRequestBody, canary) ||
+  // systemic-7f3a7c1298: an unrecorded header plane may have carried it (an echo is never proven not a reflection).
+  fact.requestHeaders === null ||
   Object.values(fact.requestHeaders).some(v => holdsCanary(v, canary))
 
 const responseCarried = (fact: Readonly<HostExchangeFact>, canary: string): boolean =>

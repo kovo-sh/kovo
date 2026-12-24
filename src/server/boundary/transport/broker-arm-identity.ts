@@ -42,7 +42,12 @@ import { isRoundEphemeralJarSessionKey } from './broker-jar-csrf-preflight.ts'
 import type { ExchangeHopState } from './broker-exchange-hop-custody.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
-import { fillHeaderProfileGaps, type HeaderProfile } from './transport-config.ts'
+import {
+  canonicalizeUniqueHeaders,
+  fillHeaderProfileGaps,
+  type HeaderProfile,
+  TransportConfigError,
+} from './transport-config.ts'
 import {
   type BrokerWireAuthCustody,
   projectWireAuthCustody,
@@ -150,9 +155,17 @@ function wireAuthInputOf(hop: HopWireAuthInput): WireAuthCustodyInput {
 const unattested = (reason: ArmIdentityUnattestedReason): Readonly<HostArmIdentity> =>
   freezeHostArmIdentity({ kind: 'unattested', reason })
 
-/** One hop identity as a comparable token: principal, atoms (custody source sans clock) and negotiation plane. */
-function hopIdentityKey(id: Readonly<HostArmIdentity>): string {
-  if (id.kind === 'unattested') return JSON.stringify([id.kind, id.reason])
+type AttestedArmIdentity = Extract<HostArmIdentity, { readonly kind: 'attested' }>
+
+/**
+ * One attested hop identity as a comparable token: domain, principal, every atom (carrier, name, value HMAC, custody
+ * source sans observation clock) and the negotiation plane. A hop's method / target / body differ across a followed
+ * redirect by construction (a `303` rewrites to a bodyless `GET`, every hop has its own target), so the token never
+ * compares the request line itself: it compares exactly the identity-bearing parts of it, the `query` / `body` carrier
+ * atoms (a body credential a `303` dropped, or a query credential the next target lacks, differs) beside every header /
+ * cookie atom. Any per-hop credential difference therefore reads `redirect_hops_differ`, never a merged identity.
+ */
+function hopIdentityKey(id: AttestedArmIdentity): string {
   const source = (a: AttestedWireAtom) =>
     a.source.kind === 'caller_supplied' ? { kind: a.source.kind } : a.source
   const atoms = id.atoms
@@ -162,38 +175,65 @@ function hopIdentityKey(id: Readonly<HostArmIdentity>): string {
   return JSON.stringify([id.kind, id.domain, id.principal, atoms, lines])
 }
 
+/**
+ * A hop identity the redirect comparison can read: `attested`, or the fail-closed `unattested` it carries. The broker
+ * never mints the version-gated `legacy_pre_w1` marker (only a pre-W1 KIS decode does), so one here is malformed.
+ */
+function attestedHop(
+  id: Readonly<HostArmIdentity>,
+): AttestedArmIdentity | Extract<HostArmIdentity, { readonly kind: 'unattested' }> {
+  switch (id.kind) {
+    case 'attested':
+    case 'unattested':
+      return id
+    case 'legacy_pre_w1':
+      return { kind: 'unattested', reason: 'malformed_record' }
+    default:
+      return assertNeverIdentity(id)
+  }
+}
+
+function assertNeverIdentity(id: never): never {
+  throw new TypeError(`unhandled HostArmIdentity variant: ${JSON.stringify(id)}`)
+}
+
 /** The exchange's identity: the final hop's, when every earlier followed hop sent under the same identity. */
 function acrossRedirectHops(
   redirectHops: readonly Readonly<HostArmIdentity>[],
-  final: Readonly<HostArmIdentity>,
+  finalHop: Readonly<HostArmIdentity>,
 ): Readonly<HostArmIdentity> {
-  if (final.kind === 'unattested') return final
+  const final = attestedHop(finalHop)
+  if (final.kind === 'unattested') return unattested(final.reason)
   const finalKey = hopIdentityKey(final)
-  for (const hop of redirectHops) {
+  for (const raw of redirectHops) {
+    const hop = attestedHop(raw)
     if (hop.kind === 'unattested') return unattested(hop.reason)
     if (hopIdentityKey(hop) !== finalKey) return unattested('redirect_hops_differ')
   }
-  return final
+  return finalHop
 }
 
 /**
- * The hop's proactive negotiation lines as they rode the wire: the outbound plane's negotiation lines, then the header
- * profile's gap fill (`fillHeaderProfileGaps`, the transport's own merge). `null`: a case-variant repeat (ambiguous).
+ * The hop's proactive negotiation lines as they rode the wire, read off the header section the transport itself builds
+ * (c60-37d01e6e7f): the outbound headers through the transport's one canonical merge (`canonicalizeUniqueHeaders`, the
+ * exact name / value grammar and case-insensitive uniqueness both H1 and H2 send under), then the header profile's gap
+ * fill (`fillHeaderProfileGaps`). `null`: a section the transport refuses to send (a case-variant repeat or an invalid
+ * name / value), so no identity is minted from bytes that never rode the wire.
  */
 function negotiationPlaneOf(
   custody: BrokerWireAuthCustody,
   runKey: string,
   hop: HopWireAuthInput,
 ): ArmNegotiationLine[] | null {
-  const plane = Object.create(null) as Record<string, string>
-  for (const [rawName, value] of Object.entries(hop.s.outboundHeaders)) {
-    const name = rawName.trim().toLowerCase()
-    if (!isProactiveNegotiationName(name)) continue
-    if (Object.hasOwn(plane, name)) return null
-    plane[name] = value
+  let section: Record<string, string>
+  try {
+    section = canonicalizeUniqueHeaders(hop.s.outboundHeaders, 'arm identity negotiation plane')
+  } catch (err) {
+    if (err instanceof TransportConfigError) return null
+    throw err
   }
-  fillHeaderProfileGaps(plane, hop.headerProfile)
-  return Object.entries(plane).flatMap(([name, value]) =>
+  fillHeaderProfileGaps(section, hop.headerProfile)
+  return Object.entries(section).flatMap(([name, value]) =>
     isProactiveNegotiationName(name)
       ? [{ name, valueHmac: custody.bind(runKey, value.trim()) }]
       : [],
@@ -277,7 +317,9 @@ function emitArmIdentityProjected(
             principal: identity.principal.kind,
             atoms: identity.atoms.length,
           }
-        : { runId: runKey, kind: identity.kind, reason: identity.reason },
+        : identity.kind === 'unattested'
+          ? { runId: runKey, kind: identity.kind, reason: identity.reason }
+          : { runId: runKey, kind: identity.kind },
     )
   } catch {
     /* telemetry sink failures never abort the exchange */

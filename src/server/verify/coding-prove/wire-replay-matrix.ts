@@ -71,9 +71,11 @@ export function recordPhysicalEffectCandidate(input: PhysicalEffectWireCandidate
   captured.set(shapeKeyOf(fact, fact.actor), fact)
 }
 
-/** A captured fact as the round-exchange view the planted admission reads (`null`: no actor, status or body). */
+/** A captured fact as the round-exchange view the planted admission reads (`null`: no actor, status, body or headers). */
 function exchangeOfFact(fact: Readonly<HostExchangeFact>): PlantedReadbackExchange | null {
   if (fact.actor === null || fact.status === null || fact.rawResponseBody === null) return null
+  // systemic-7f3a7c1298: an unrecorded request header plane is never replayed as an observed one.
+  if (fact.requestHeaders === null) return null
   const url = new URL(fact.pathAndQuery, fact.origin)
   return {
     exchangeId: fact.exchangeId,

@@ -396,11 +396,11 @@ describe('anti_abuse_parity prove route -> host settlement -> untouched kernel',
         to,
       )
       assert.equal(
-        factLog.getExchange('aap-ex-18')?.requestHeaders['authorization'],
+        factLog.getExchange('aap-ex-18')?.requestHeaders?.['authorization'],
         `Bearer ${to}`,
       )
       assert.equal(
-        factLog.getExchange('aap-ex-19')?.requestHeaders['authorization'],
+        factLog.getExchange('aap-ex-19')?.requestHeaders?.['authorization'],
         `Bearer ${TOKEN}`,
       )
       assert.ok(counters.includes('coding_prove.anti_abuse.readback_negative_control.sent'))

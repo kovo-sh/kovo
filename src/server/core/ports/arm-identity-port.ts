@@ -67,6 +67,11 @@ export type AttestedArmPrincipal =
   | { readonly kind: 'caller_principal' }
 
 export type ArmIdentityUnattestedReason =
+  /**
+   * RETIRED (systemic-7f3a7c1298): a writable legacy reading. Never minted and never decoded (the codec reads a recorded
+   * one as `malformed_record`); the pre-W1 legacy reading is the version-gated `legacy_pre_w1` variant. Kept in the union
+   * only while the kernel's legacy read still names it (arm-identity W1 R3 Part B deletes it with that read).
+   */
   | 'legacy_snapshot'
   | 'fact_log_unbound'
   | 'broker_unprojected'
@@ -89,9 +94,15 @@ export type HostArmIdentity =
       readonly negotiation: readonly ArmNegotiationLine[]
     }
   | { readonly kind: 'unattested'; readonly reason: ArmIdentityUnattestedReason }
+  /**
+   * A genuinely pre-W1 record (an unstamped KIS capsule: no `armIdentitySchemaVersion`): it never carried the egress
+   * identity field. Version-gated: minted only by {@link absentArmIdentityOf} on an unstamped decode, never decoded
+   * from a recorded value (a recorded `legacy_pre_w1` is `malformed_record`), never stamped on a live / post-W1 fact.
+   */
+  | { readonly kind: 'legacy_pre_w1' }
 
+/** Recorded unattested reasons the codec decodes (the retired `legacy_snapshot` is never one). */
 const UNATTESTED_REASONS: ReadonlySet<string> = new Set<ArmIdentityUnattestedReason>([
-  'legacy_snapshot',
   'fact_log_unbound',
   'broker_unprojected',
   'duplicate_carrier',
@@ -251,16 +262,45 @@ function decodePrincipal(
   }
 }
 
+const PRE_W1: Readonly<HostArmIdentity> = Object.freeze({ kind: 'legacy_pre_w1' })
+
 /**
- * Fail-closed codec + deep freeze for one recorded arm identity (host fact log and KIS hydration). Absent reads as
- * `legacy_snapshot`; any malformed, ambiguous or duplicate-carrier record decodes to `unattested`, never a partial
- * attestation.
+ * Which arm-identity schema a recorded arm was written under: `pre_w1` (an unstamped KIS capsule, written before any
+ * producer recorded egress identity) or `post_w1` (`armIdentitySchemaVersion >= 1`, a live fact, a fact log entry).
+ */
+export type ArmIdentitySchema = { readonly kind: 'pre_w1' } | { readonly kind: 'post_w1' }
+
+/**
+ * The reading of an arm that recorded NO identity, gated on its schema: the ONE mint of the `legacy_pre_w1` marker
+ * (`pre_w1` only). A `post_w1` record never reads legacy: an absent identity there was stripped or never bound
+ * (`fact_log_unbound`).
+ */
+export function absentArmIdentityOf(schema: ArmIdentitySchema): Readonly<HostArmIdentity> {
+  switch (schema.kind) {
+    case 'pre_w1':
+      return PRE_W1
+    case 'post_w1':
+      return Object.freeze({ kind: 'unattested', reason: 'fact_log_unbound' })
+    default:
+      return assertNeverSchema(schema)
+  }
+}
+
+function assertNeverSchema(value: never): never {
+  throw new Error(`unhandled ArmIdentitySchema: ${JSON.stringify(value)}`)
+}
+
+/**
+ * Fail-closed codec + deep freeze for one recorded arm identity (host fact log and KIS hydration). Absent reads
+ * `unattested` (`fact_log_unbound`) and `null` reads `malformed_record`: the codec never mints a legacy reading (only
+ * {@link absentArmIdentityOf} does, version-gated); a recorded `legacy_pre_w1` / retired `legacy_snapshot`, and any
+ * malformed, ambiguous or duplicate-carrier record decode to `unattested`, never a partial attestation.
  */
 export function freezeHostArmIdentity(raw: unknown): Readonly<HostArmIdentity> {
   const unattested = (reason: ArmIdentityUnattestedReason): HostArmIdentity =>
     Object.freeze({ kind: 'unattested', reason })
-  if (raw === undefined || raw === null) return unattested('legacy_snapshot')
-  if (!isRecord(raw)) return unattested('malformed_record')
+  if (raw === undefined) return unattested('fact_log_unbound')
+  if (raw === null || !isRecord(raw)) return unattested('malformed_record')
   if (raw.kind === 'unattested') {
     return typeof raw.reason === 'string' && UNATTESTED_REASONS.has(raw.reason)
       ? unattested(raw.reason as ArmIdentityUnattestedReason)
