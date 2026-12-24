@@ -1,5 +1,5 @@
 /**
- * Stage-2 CF-06 (Rung 1, `$0`, no mocks): the Tier 2 lead selector, the KIS capture and the host wire gate over sealed
+ * Stage-2 CF-06 (Rung 1, `$0`, no mocks): the Tier 2 lead selector, the KIS capture and the thin wire over sealed
  * facts. Each recall unlock is paired with the clean twin that must stay dropped:
  *   1. a host setup gap is `inconclusive` and poisons nothing; the same kernel code over supplied evidence still refutes;
  *   2. a GraphQL / RPC refutation speaks for its own object, never for a sibling on the endpoint;
@@ -8,6 +8,7 @@
  *   5. two oracles on one operation are two leads;
  *   6. a canary-less RBAC read passes the same peer-denial gate as an explore read.
  */
+import { WIRE_ONLY } from './helpers/review-offer.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
@@ -24,7 +25,7 @@ import {
   type TenancyRejectEvidence,
 } from '../src/server/verify/leads/reject-codes/tenancy.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
-import { checkTier2WireGate } from '../src/server/verify/policy-corroboration/wire-gate.ts'
+import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   captureTenancyCanarySnapshot,
   type KernelInputSnapshotV1,
@@ -374,8 +375,8 @@ test('S2-R6: two oracles on one operation are two leads', () => {
   assert.equal(drops.size, 0)
 })
 
-describe('S2-R10: a canary-less read passes one peer-denial gate, explore or RBAC', () => {
-  const ORACLES = ['explore_unproved', 'access_control', 'intra_tenant_rbac']
+describe('S2-R10: an explore read passes only beside a peer denial of the same object', () => {
+  const ORACLES = ['explore_unproved']
   const served = json({ total: 41, title: 'Q3 forecast' })
   const passes = (
     oracle: string,
@@ -383,14 +384,14 @@ describe('S2-R10: a canary-less read passes one peer-denial gate, explore or RBA
     probe: Partial<KisFact> = served,
     canaries: readonly KisCanary[] = [],
   ): boolean =>
-    checkTier2WireGate(
+    thinWireEffectOf(
       capsule([fact('p', 'member_a', 200, probe), denial], ADMIT, {
         oracle,
         canaries,
         claims: { controls: ['c'] },
       }),
-      'not_observed',
-    ).ok
+      WIRE_ONLY,
+    ).kind === 'live_effect'
 
   test('an equal-rank same-tenant peer refused the same object admits; every weaker denial abstains', () => {
     for (const oracle of ORACLES) {

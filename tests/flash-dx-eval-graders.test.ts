@@ -401,16 +401,14 @@ describe('flash-dx-eval reasoning headroom and channel telemetry (real CLI over 
   test('Tier 3 spec: a defect its own facts refuse, after a java snippet, is self_contradiction_rejected', async t => {
     const cite = { path: 'src/App.java', startLine: 1, endLine: 1 }
     const verdict = {
-      vulnerabilityCase: 'v',
+      violationCase: 'v',
       steelmanDefense: 's',
-      guardCheckTrace: 'g',
-      missingRuntimeProofReason: 'm',
       platformGlobalAuthority: 'none',
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'authorized_by_role_or_scope',
       restrictionBasis: 'same_entity_read_restricted',
       requirementBasis: 'executable_production_code',
-      label: 'SOURCE_EVIDENCED_DEFECT',
+      label: 'EXPLICIT_RESTRICTION_VIOLATED',
       citations: ['unguarded_path', 'restriction'].map(role => ({ ...cite, role })),
     }
     const content = [

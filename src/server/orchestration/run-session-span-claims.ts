@@ -13,9 +13,9 @@
 import type { SwarmLlmPort, SwarmLlmToolDef } from '../engine/coding-swarm/swarm-llm-types.ts'
 import {
   decodeSpanClaimReport,
-  SPAN_CLAIM_SYSTEM_PROMPT,
   SPAN_CLAIM_TOOL,
   SPAN_CLAIM_TOOL_NAME,
+  spanClaimSystemPromptOf,
   spanClaimUserMessageOf,
   type SpanClaimCheckInput,
   type SpanClaimFinding,
@@ -39,15 +39,15 @@ export interface SpanClaimMessages {
   readonly user: string
 }
 
-/** The Tier 2 Judged check's messages over the attorney's argued facts. */
+/** The check's messages over the attorney's argued facts. */
 export const judgedSpanClaimMessagesOf = (input: SpanClaimCheckInput): SpanClaimMessages => ({
-  system: SPAN_CLAIM_SYSTEM_PROMPT,
+  system: spanClaimSystemPromptOf(input.review),
   user: spanClaimUserMessageOf(input),
 })
 
 /**
  * The live `model` check over a per-call LLM port factory (`llmOf` builds the port with the turn driver declaring
- * exactly `[SPAN_CLAIM_TOOL]`, cancelled by the call's signal). `messagesOf` states one review tier's claims.
+ * exactly `[SPAN_CLAIM_TOOL]`, cancelled by the call's signal). `messagesOf` states the claims.
  */
 export function liveSpanClaimCheckOf<Input>(
   llmOf: (tool: SpanClaimPiTool, signal: AbortSignal) => SwarmLlmPort,

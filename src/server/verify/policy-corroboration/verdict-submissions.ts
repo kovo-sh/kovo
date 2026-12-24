@@ -32,7 +32,7 @@ import {
   selfContradictionOf,
   SUBMIT_VERDICT_TOOL_NAME,
 } from './submit-verdict.ts'
-import { replyGapOf } from './verdict.ts'
+import { replyGapOf } from './reviewer-reply.ts'
 
 /** The run's pinned intake commit and liveness grammar: the same pair `runTier2JudgedPass` settles with. */
 export interface CitationSource {

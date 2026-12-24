@@ -16,11 +16,8 @@ import { test, type TestContext } from 'node:test'
 import { bothRoles } from './helpers/review-offer.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
-import {
-  type Tier2AttorneyBinder,
-  type Tier2JudgedSession,
-} from '../src/server/orchestration/run-session-judged.ts'
-import { runJudgedPass } from './helpers/judged-pass.ts'
+import { type Tier2AttorneyBinder } from '../src/server/orchestration/run-session-judged.ts'
+import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { Store } from '../src/server/store.ts'
 import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
@@ -77,7 +74,6 @@ async function fixture(t: TestContext) {
     { storage, trace: createSeamTrace() },
     { id: run.id },
     createConfirmedOperationLedger(),
-    0,
   )
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const recording = new Proxy(storage, {
@@ -93,9 +89,9 @@ async function fixture(t: TestContext) {
         : value
     },
   })
-  const session: Tier2JudgedSession = {
+  const session: JudgedPassSession = {
     run: storage.run(run.id),
-    assignment: { id: 'w-span-retry' } as Tier2JudgedSession['assignment'],
+    assignment: { id: 'w-span-retry' } as JudgedPassSession['assignment'],
     repoDir: repo,
     intakeSnapshotParent: join(dir, 'intake-pins'),
     secrets: [],
@@ -155,6 +151,7 @@ const scripted = (
     }
     return {
       kind: 'bound',
+      model: 'scripted',
       network: { kind: 'offline' },
       port,
       close: async () => undefined,

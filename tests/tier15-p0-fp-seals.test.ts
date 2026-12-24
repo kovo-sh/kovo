@@ -1,7 +1,7 @@
 /**
  * Tier 1.5 policy-corroboration false-positive seals (Rung 1, `$0`, no network, no model, nothing replaced by a double).
  *
- * Each test runs the real host checks (`selectWireLeads`, `checkTier2WireGate`, `defenseCaseDocOf`, the run's denial
+ * Each test runs the real host checks (`selectWireLeads`, `thinWireEffectOf`, `defenseCaseDocOf`, the run's denial
  * index, the lexical liveness grammar, `createVerdictSubmissions`) on a clean app that merely LOOKS restricted, and
  * proves the look-alike is refused; its vulnerable twin, differing only in the fact that matters, still passes, so no
  * seal holds by refusing everything.
@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { bothRoles, offerOf } from './helpers/review-offer.ts'
+import { bothRoles, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
 import { leadSnapshotSource } from '../src/server/orchestration/judged-lead-snapshots.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -38,13 +38,17 @@ import {
   sealedAuthorityTaintOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import {
+  thinWireEffectOf,
+  wireEffectOf,
+} from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import { restrictingPeerDenials } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
   DEFENSE_ATTORNEY_LABELS,
   type LabelPermutation,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
-import { checkTier2WireGate } from '../src/server/verify/policy-corroboration/wire-gate.ts'
 import {
   saveKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -127,15 +131,17 @@ const mint = (purpose: string, ownerPersona: string, value = MINT): KisCanary =>
   mintedSeq: null,
 })
 
-/** `ok`, or the gate's refusal reason. */
-function gate(
-  snapshot: KernelInputSnapshotV1,
-  denials: readonly ObservedDenialFact[] = [],
-  lead: CaseLead = { method: 'POST', pathTemplate: '/none' },
-): string {
-  const refused = probeObjectSiblingDenied(denials, snapshot, lead)
-  const result = checkTier2WireGate(snapshot, refused ? 'probed_object_refused' : 'not_observed')
-  return result.ok ? 'ok' : result.reason
+/** `ok` (a live effect), `source_only` (only a status), or the thin wire's refusal reason. */
+function gate(snapshot: KernelInputSnapshotV1): string {
+  const settled = thinWireEffectOf(snapshot, WIRE_ONLY)
+  switch (settled.kind) {
+    case 'live_effect':
+      return 'ok'
+    case 'source_only':
+      return settled.kind
+    case 'refused':
+      return settled.reason
+  }
 }
 
 function caseOf(
@@ -153,7 +159,8 @@ function caseOf(
   })
 }
 
-const NO_RESTRICTION = 'wire_lacks_restriction_fact'
+const PUBLIC = 'anonymous_public_object'
+const SOURCE_ONLY = 'source_only'
 const NO_DATA = 'wire_read_lacks_counterparty_data'
 
 const ARCHIVE = '/api/projects/7/archive'
@@ -182,30 +189,30 @@ test('F1: an object served to the unflagged reserved anonymous persona is public
     // Even beside a genuine peer refusal: a public object is never restricted.
     const facts = [PROBE, OWNER_SERVED, PEER_REFUSED, anonymous]
     assert.equal(admitted(facts), 0, `anonymous ${anonymous.status}: no lead`)
-    assert.equal(gate(capsule(facts)), NO_RESTRICTION)
+    assert.equal(gate(capsule(facts)), PUBLIC)
   }
   const restricted = [...OPEN_WRITE, PEER_REFUSED]
   assert.equal(admitted(restricted), 1)
-  assert.equal(gate(capsule(restricted)), 'ok')
+  assert.equal(gate(capsule(restricted)), SOURCE_ONLY)
 })
 
-test('F2: a write passes only on a positive restriction, never because a status is merely unusual', () => {
-  assert.equal(gate(capsule(OPEN_WRITE)), NO_RESTRICTION)
+test('F2: a write that shows only a status is never a live effect, whatever anybody else was answered', () => {
+  assert.equal(gate(capsule(OPEN_WRITE)), SOURCE_ONLY)
   for (const status of [302, 303, 409, 422])
     assert.equal(
       gate(capsule([PROBE, OWNER_SERVED, archive('anonymous', status)])),
-      NO_RESTRICTION,
+      SOURCE_ONLY,
       `anonymous ${status}`,
     )
   for (const status of [409, 422])
     assert.equal(
       gate(capsule([...OPEN_WRITE, archive('editor_a', status)])),
-      NO_RESTRICTION,
+      SOURCE_ONLY,
       `an authenticated ${status} is a state conflict, no refusal`,
     )
   // Post-Redirect-Get: the probe's own 303 is no served differential either.
   const prg = { ...PROBE, status: 303 }
-  assert.equal(gate(capsule([prg, OWNER_SERVED])), NO_RESTRICTION)
+  assert.equal(gate(capsule([prg, OWNER_SERVED])), SOURCE_ONLY)
   // An anonymous GraphQL refusal travels as HTTP 200 + errors[]: neither a serve nor a restriction on members.
   const mutate = (who: string, body: unknown, id = who): KisFact =>
     fact(id, who, 'POST', '/graphql', 200, body, {
@@ -221,24 +228,25 @@ test('F2: a write passes only on a positive restriction, never because a status 
         mutate('anonymous', refused),
       ]),
     ),
-    NO_RESTRICTION,
+    SOURCE_ONLY,
   )
 })
 
 test('F3: only a same-tenant peer of proven equal or higher rank refused the same object restricts the actor', () => {
-  const withRefusal = (f: KisFact): string => gate(capsule([...OPEN_WRITE, f]))
-  assert.equal(withRefusal(archive('member_b', 403)), NO_RESTRICTION, 'tenant isolation at work')
-  assert.equal(withRefusal(archive('viewer_a', 403)), NO_RESTRICTION, 'an intended role line')
-  assert.equal(withRefusal(archive('custom_a', 403)), NO_RESTRICTION, 'unknown rank')
-  assert.equal(withRefusal(archive('member_a', 403, ARCHIVE, 'retry')), NO_RESTRICTION, 'the actor')
+  const restricts = (f: KisFact): boolean =>
+    restrictingPeerDenials(capsule([...OPEN_WRITE, f]), PROBE).length > 0
+  assert.equal(restricts(archive('member_b', 403)), false, 'tenant isolation at work')
+  assert.equal(restricts(archive('viewer_a', 403)), false, 'an intended role line')
+  assert.equal(restricts(archive('custom_a', 403)), false, 'unknown rank')
+  assert.equal(restricts(archive('member_a', 403, ARCHIVE, 'retry')), false, 'the actor')
   assert.equal(
-    withRefusal(archive('member_a2', 403, '/api/projects/8/archive')),
-    NO_RESTRICTION,
+    restricts(archive('member_a2', 403, '/api/projects/8/archive')),
+    false,
     'another object',
   )
   for (const who of ['member_a2', 'editor_a'])
     for (const status of [401, 403])
-      assert.equal(withRefusal(archive(who, status)), 'ok', `${who} ${status}`)
+      assert.equal(restricts(archive(who, status)), true, `${who} ${status}`)
 
   // The same rule on a read no prove round sealed.
   const read = (who: string, status: number, id = who): KisFact =>
@@ -285,9 +293,13 @@ const denialsOf = (rows: readonly (readonly [string, string, number])[]) =>
 const ARCHIVE_LEAD: CaseLead = { method: 'POST', pathTemplate: '/api/projects/{id}/archive' }
 
 test('F4: a sibling refusal corroborates only as a 401/403 on the probed (collection, id) somebody else was served', () => {
-  const judge = (rows: Parameters<typeof denialsOf>[0]): [number, string] => {
+  const corroborates = (
+    s: KernelInputSnapshotV1,
+    denials: readonly ObservedDenialFact[],
+  ): boolean => probeObjectSiblingDenied(denials, s, ARCHIVE_LEAD)
+  const judge = (rows: Parameters<typeof denialsOf>[0]): [number, boolean] => {
     const denials = denialsOf(rows)
-    return [denials.length, gate(capsule(OPEN_WRITE), denials, ARCHIVE_LEAD)]
+    return [denials.length, corroborates(capsule(OPEN_WRITE), denials)]
   }
   // Read after a legitimate delete: a 404 is existence, whoever was served before. The attorney sees the raw fact in a
   // section of its own, never as a denial, and it corroborates nothing.
@@ -296,7 +308,7 @@ test('F4: a sibling refusal corroborates only as a 401/403 on the probed (collec
       ['owner_a', '/api/projects/7', 200],
       ['member_a', '/api/projects/7', 404],
     ]),
-    [1, NO_RESTRICTION],
+    [1, false],
   )
   const deleted = denialsOf([
     ['owner_a', '/api/projects/7', 200],
@@ -318,7 +330,7 @@ test('F4: a sibling refusal corroborates only as a 401/403 on the probed (collec
       ['member_a', '/api/projects/7', 403],
       ['owner_a', '/api/projects/3', 200],
     ]),
-    [0, NO_RESTRICTION],
+    [0, false],
   )
   // Id collision across collections, and a shared page number.
   assert.deepEqual(
@@ -326,21 +338,21 @@ test('F4: a sibling refusal corroborates only as a 401/403 on the probed (collec
       ['member_a', '/api/teams/7?page=1', 403],
       ['owner_a', '/api/teams/7?page=1', 200],
     ]),
-    [1, NO_RESTRICTION],
+    [1, false],
   )
   const paged = capsule(OPEN_WRITE.map(f => ({ ...f, query: { page: '1' } })))
   const samePage = denialsOf([
     ['member_a', '/api/billing/2?page=1', 403],
     ['owner_a', '/api/billing/2?page=1', 200],
   ])
-  assert.equal(gate(paged, samePage, ARCHIVE_LEAD), NO_RESTRICTION)
+  assert.equal(corroborates(paged, samePage), false)
   // Vulnerable twin: the member may not read the project it could archive.
   assert.deepEqual(
     judge([
       ['member_a', '/api/projects/7', 403],
       ['owner_a', '/api/projects/7', 200],
     ]),
-    [1, 'ok'],
+    [1, true],
   )
 })
 
@@ -395,17 +407,7 @@ test('F5: a sibling-route refusal is never a control of an explore lead', () => 
   assert.ok(text.indexOf('/api/billing/2') > text.indexOf('observed denials of OTHER objects'))
 })
 
-test("F6: the prober's own marker proves its write, never a counterparty restriction", () => {
-  const write = (canary: KisCanary): string => gate(capsule(OPEN_WRITE, { canaries: [canary] }))
-  assert.equal(write(mint('attacker_mutation', 'member_a')), NO_RESTRICTION)
-  assert.equal(write(mint('attacker_mutation', 'owner_a')), NO_RESTRICTION)
-  assert.equal(write(mint('victim_seed', 'member_a')), NO_RESTRICTION)
-  assert.equal(write(mint('victim_seed', 'owner_a')), 'ok')
-  assert.equal(
-    gate(capsule(OPEN_WRITE, { claims: { readbackMarker: MINT, readbackField: 'label' } })),
-    NO_RESTRICTION,
-    'a readback marker without a counterparty-owned mint',
-  )
+test("F6: the prober's own marker read back is its own object, never a disclosure", () => {
   // The member reads back the note it wrote itself.
   const readBack = (owner: string): string =>
     gate(
@@ -413,11 +415,11 @@ test("F6: the prober's own marker proves its write, never a counterparty restric
         canaries: [mint(owner === 'member_a' ? 'attacker_mutation' : 'victim_seed', owner)],
       }),
     )
-  assert.equal(readBack('member_a'), NO_DATA)
+  assert.equal(readBack('member_a'), 'own_object_disclosed')
   assert.equal(readBack('member_b'), 'ok')
 })
 
-test('F7: a GraphQL query over POST is a read and must show counterparty data', () => {
+test('F7: a GraphQL query over POST is a read and must disclose data', () => {
   const query = (note: string | null): KernelInputSnapshotV1 =>
     capsule(
       [
@@ -435,7 +437,7 @@ test('F7: a GraphQL query over POST is a read and must show counterparty data', 
       ],
       { oracle: 'tenancy_canary', canaries: [mint('victim_seed', 'member_b')] },
     )
-  assert.equal(gate(query(null)), NO_DATA, 'the server filtered the record out')
+  assert.equal(gate(query(null)), SOURCE_ONLY, 'the server filtered the record out')
   assert.equal(gate(query(MINT)), 'ok')
 })
 
@@ -803,35 +805,34 @@ test('F11: every refused peer carries its exact host rank relation to the actor'
   ])
 })
 
-test('F12: a canary leaks only as unreflected data in a decoded leaf of the claimed field', () => {
+test('F12: a canary is counterparty data only when it is unreflected and in a decoded leaf', () => {
   const search = (
     query: Record<string, string>,
     body: unknown,
-    readbackField?: string,
     extra: Partial<KisFact> = {},
-  ): string =>
-    gate(
-      capsule([fact('probe', 'member_a', 'GET', '/api/search', 200, body, { query, ...extra })], {
+  ): string => {
+    const probe = fact('probe', 'member_a', 'GET', '/api/search', 200, body, { query, ...extra })
+    const effect = wireEffectOf(
+      capsule([probe], {
         oracle: 'tenancy_canary',
         canaries: [mint('victim_seed', 'member_b')],
-        ...(readbackField === undefined ? {} : { claims: { readbackField } }),
       }),
+      probe,
     )
-  const row = { results: [{ title: MINT, salary: null }] }
-  assert.equal(search({ q: MINT }, { query: MINT, results: [] }), NO_DATA, 'reflected')
+    return effect?.kind === 'disclosure' ? effect.mint : (effect?.kind ?? 'none_served')
+  }
+  assert.equal(search({ q: MINT }, { query: MINT, results: [] }), 'none', 'reflected')
   assert.equal(
     search({ q: encodeURIComponent(`<${MINT}>`) }, { query: `<${MINT}>` }),
-    NO_DATA,
+    'none',
     'reflected through an encoding',
   )
-  assert.equal(search({ q: 'x' }, row, 'salary'), NO_DATA, 'the claimed field was withheld')
   assert.equal(
-    search({ q: 'x' }, undefined, undefined, {
+    search({ q: 'x' }, undefined, {
       responseBinary: { bodyBase64: Buffer.from(MINT).toString('base64'), truncated: false },
     }),
-    NO_DATA,
+    'served_only',
     'raw bytes are no decoded leaf',
   )
-  assert.equal(search({ q: 'x' }, row, 'title'), 'ok')
-  assert.equal(search({ q: 'x' }, row), 'ok')
+  assert.equal(search({ q: 'x' }, { results: [{ title: MINT }] }), 'counterparty')
 })

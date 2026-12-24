@@ -4,8 +4,8 @@
  *      and reopened) loses nothing: the next settlement selects and persists the lead from the sealed row;
  *   2. replaying the same lead (a later session's settlement, or repeated upserts) yields 0 duplicate rows and leaves
  *      `attemptCount` unchanged; only a NEW attempt (new exchange id) bumps it;
- *   3. a refutation on the same operation (any family) suppresses the lead; every admitted lead persists, even past
- *      `TIER2_JUDGED_BUDGET.maxCalls` (that budget bounds only the Judged pass's attorney calls).
+ *   3. a refutation on the same operation (any family) suppresses the lead; every admitted lead persists (no
+ *      count cap).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -14,7 +14,6 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
-import { TIER2_JUDGED_BUDGET_ENV_KEYS } from '../src/server/run-safety-budgets.ts'
 import { Store } from '../src/server/store.ts'
 import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
 import {
@@ -62,7 +61,7 @@ const onPath = (s: KernelInputSnapshotV1, path: string): KernelInputSnapshotV1 =
 })
 
 const settle = (g: Graph, runId: string) =>
-  settleRunSessionLeads(g, { id: runId }, createConfirmedOperationLedger(), 0)
+  settleRunSessionLeads(g, { id: runId }, createConfirmedOperationLedger())
 
 test('a sealed rejection survives a crash before close; the next settlement persists it once', async t => {
   const { storage, run, reopen } = await approvedRun(t)
@@ -118,8 +117,8 @@ test('a refutation on the operation (same oracle) suppresses its lead', async t 
   assert.equal(rawRows(storage, run.id).length, 0)
 })
 
-test('every admitted lead persists past TIER2_JUDGED_BUDGET.maxCalls (no pre-persistence cap)', async t => {
-  const { storage, run } = await approvedRun(t, { [TIER2_JUDGED_BUDGET_ENV_KEYS.maxCalls]: '1' })
+test('every admitted lead persists (no count cap)', async t => {
+  const { storage, run } = await approvedRun(t)
   const s = stripped()
   for (const path of [ROTATE, '/api/orgs/org-a/api-keys/revoke'])
     assert.ok(saveKernelInputSnapshot(storage, onPath(s, path), { runId: run.id }).saved)

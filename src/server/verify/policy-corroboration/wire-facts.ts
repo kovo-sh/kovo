@@ -1,6 +1,6 @@
 /**
- * The ONE set of principal / object facts the Tier 1.5 lead selector (`lead-admission.ts`), the `$0` wire gate
- * (`thin-wire-effect.ts`, `wire-gate.ts`) and the case file (`case-file.ts`) read off a sealed Kernel-Input Snapshot. Pure over recorded host
+ * The ONE set of principal / object facts the Tier 1.5 lead selector (`lead-admission.ts`), the `$0` thin wire
+ * (`thin-wire-effect.ts`) and the case file (`case-file.ts`) read off a sealed Kernel-Input Snapshot. Pure over recorded host
  * facts: zero I/O, zero wordlists; every ambiguity resolves to "no restriction credit".
  *
  *   - `isAnonymousKisFact`: who sent it (a prove round seals its anonymous arm under the reserved `anonymous` handle

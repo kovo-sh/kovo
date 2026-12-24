@@ -19,6 +19,7 @@
  * are `kovo.kis-replay-row/v1` rows or `proof_gt_cassette_v1` cassettes. Every unreadable / truncated / malformed row
  * counts in `unreadableSnapshots` (by reason) and every unreadable input file lands in `inputErrors`.
  */
+import { NO_SOURCE_FACTS } from '../../tests/fixtures/c111-open-by-design/no-source-facts.ts'
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -37,7 +38,6 @@ import type {
 } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
 import { CITATION_ROLES } from '../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
-import { resolveTier2JudgedBudget } from '../../src/server/run-safety-budgets.ts'
 import { selectWireLeads, type SealedKisRow } from '../../src/server/verify/leads/lead-admission.ts'
 import {
   readKernelInputSnapshot,
@@ -376,7 +376,6 @@ export interface ReplayMetrics {
   tier2Evaluated: number
   tier2Admitted: number
   tier2Refuted: number
-  tier2Truncated: number
   tier2AdmittedByReason: Record<string, number>
   tier2DropReasons: Record<string, number>
   tier2JudgedConfirmed: number
@@ -418,7 +417,6 @@ export function emptyMetrics(app: string): ReplayMetrics {
     tier2Evaluated: 0,
     tier2Admitted: 0,
     tier2Refuted: 0,
-    tier2Truncated: 0,
     tier2AdmittedByReason: {},
     tier2DropReasons: {},
     tier2JudgedConfirmed: 0,
@@ -468,6 +466,7 @@ async function judgeRun(
   m: ReplayMetrics,
 ): Promise<void> {
   const summary = await runTier2JudgedPass({
+    source: NO_SOURCE_FACTS,
     repo: judge.repo,
     network: { kind: 'offline' }, // blind replay: the recorded run's target is gone
     leads: leads.map(l => storedLeadOf(run.runId, l)),
@@ -539,8 +538,7 @@ async function replayRun(run: RecordedRun, judge: JudgeConfig, m: ReplayMetrics)
     m.tier2Tapped++
     bump(rejects, code ?? 'unknown')
   }
-  // Every admitted lead persists; the Judged pass argues at most `maxCalls` of them (the rest are its truncation).
-  const { maxCalls } = resolveTier2JudgedBudget({})
+  // Every admitted lead persists and is reviewed: no count cap exists.
   const { leads, drops, refutingCapsules } = selectWireLeads({
     rows: sealed,
     confirmed: [],
@@ -548,7 +546,6 @@ async function replayRun(run: RecordedRun, judge: JudgeConfig, m: ReplayMetrics)
   m.tier2Evaluated += sealed.filter(r => r.snapshot.outcome === 'rejected').length
   for (const [reason, n] of drops) bump(m.tier2DropReasons, reason, n)
   m.tier2Refuted += refutingCapsules
-  m.tier2Truncated += Math.max(0, leads.length - maxCalls)
   for (const lead of leads) {
     m.tier2Admitted++
     bump(m.tier2AdmittedByReason, lead.reasonCode)
@@ -569,7 +566,6 @@ const SUMMED_KEYS = [
   'tier2Evaluated',
   'tier2Admitted',
   'tier2Refuted',
-  'tier2Truncated',
   'tier2JudgedConfirmed',
   'tier2JudgedRejected',
 ] as const satisfies readonly (keyof ReplayMetrics)[]

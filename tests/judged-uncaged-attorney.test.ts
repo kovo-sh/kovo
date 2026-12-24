@@ -23,11 +23,8 @@ import { renderProveTimelineLines } from '../src/server/core/text/prove-timeline
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { openRunSession } from '../src/server/orchestration/run-session.ts'
 import { closeRunSession } from '../src/server/orchestration/run-session-close.ts'
-import {
-  type Tier2AttorneyBinder,
-  type Tier2JudgedSession,
-} from '../src/server/orchestration/run-session-judged.ts'
-import { runJudgedPass } from './helpers/judged-pass.ts'
+import { type Tier2AttorneyBinder } from '../src/server/orchestration/run-session-judged.ts'
+import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { createLlmTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
@@ -127,6 +124,7 @@ const boundBinder =
   (port: AttorneyPort): Tier2AttorneyBinder =>
   () => ({
     kind: 'bound',
+    model: 'scripted',
     network: { kind: 'offline' },
     port,
     close: async () => undefined,
@@ -149,7 +147,6 @@ async function storeWithLead(t: TestContext) {
     { storage, trace: createSeamTrace() },
     { id: run.id },
     createConfirmedOperationLedger(),
-    0,
   )
   assert.equal(storage.listVerificationLeadsForRun(run.id, { disposition: 'open' }).length, 1)
   return { storage, runId: run.id }
@@ -182,10 +179,10 @@ function judgedSession(
   runId: string,
   repo: string | null,
   events: string[] = [],
-): Tier2JudgedSession {
+): JudgedPassSession {
   return {
     run: storage.run(runId),
-    assignment: { id: 'w-tier2' } as Tier2JudgedSession['assignment'],
+    assignment: { id: 'w-tier2' } as JudgedPassSession['assignment'],
     repoDir: repo,
     intakeSnapshotParent: tmpdir(),
     secrets: [],
@@ -291,7 +288,7 @@ describe('1. pre-teardown ordering', () => {
     const repo = gitRepo(t, { 'src/keys.js': KEYS_JS })
     const events: string[] = []
     const session = judgedSession(storage, runId, repo, events)
-    const faulty: Tier2JudgedSession = {
+    const faulty: JudgedPassSession = {
       ...session,
       graph: {
         ...session.graph,

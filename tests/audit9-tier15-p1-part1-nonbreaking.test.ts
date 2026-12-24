@@ -19,7 +19,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { bothRoles, offerOf, SENSOR_SAW_MUTATION } from './helpers/review-offer.ts'
+import { bothRoles, offerOf, SENSOR_SAW_MUTATION, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import {
   POST_RUN_SEALED_EVENT,
   type PostWorkerAdjudicator,
@@ -131,6 +131,7 @@ const snapshot = (): KernelInputSnapshotV1 =>
 async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, report: string) {
   const seen: SpanClaimCheckInput[] = []
   const summary = await runTier2JudgedPass({
+    source: NO_SOURCE_FACTS,
     effects: SENSOR_SAW_MUTATION,
     lanes: 4,
     repo,

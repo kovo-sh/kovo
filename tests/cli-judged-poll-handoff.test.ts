@@ -12,7 +12,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { createTier2PollDeadline } from '../scripts/lib/tier2-poll-deadline.ts'
+import {
+  createTier2PollDeadline,
+  POLLER_REVIEW_EXTENDED_EVENT,
+} from '../scripts/lib/tier2-poll-deadline.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { TIER2_JUDGED_WALL_DEFAULTS } from '../src/server/run-safety-budgets.ts'
 import type { Store } from '../src/server/store.ts'
@@ -50,6 +53,8 @@ function scanRun(
   const stopAt = createTier2PollDeadline({
     deadlineAt,
     readEventsAfter: id => storage.eventsAfter(runId, id),
+    onExtended: stopAt =>
+      storage.event(runId, POLLER_REVIEW_EXTENDED_EVENT, 'extended', { stopAt }),
   })
   return { storage, runId, stopAt }
 }
@@ -71,6 +76,14 @@ test('scan CLI poll: a started Tier 2 Judged pass extends the hard stop until it
   })
   assert.equal(stopAt(), judgedDeadlineMs + closeGraceMs)
   assert.equal(stopAt(), judgedDeadlineMs + closeGraceMs, 'an idle re-read keeps the phase')
+  // Reported once, however often the poller asks.
+  assert.deepEqual(
+    storage
+      .eventsAfter(runId, 0)
+      .filter(e => e.kind === POLLER_REVIEW_EXTENDED_EVENT)
+      .map(e => e.detail['stopAt']),
+    [judgedDeadlineMs + closeGraceMs],
+  )
 
   // ended: the settle event's recorded time + the close grace (the close tail settles the run right after).
   storage.event(runId, TIER2_JUDGED_EVENT.settled, 'Tier 2 Judged pass settled.', { judged: 1 })

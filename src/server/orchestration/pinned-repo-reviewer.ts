@@ -1,17 +1,16 @@
 /**
- * The neutral pinned-repo reviewer both post-loop review tiers run on (Tier 2 Judged, `run-session-judged.ts`; Tier 3
- * Source-Evidenced, `run-session-source-evidence.ts`): one fresh sandbox + coding-swarm LLM conversation per brief on
+ * The neutral pinned-repo reviewer the post-loop review runs on (`run-session-judged.ts`): one fresh sandbox + coding-swarm LLM conversation per brief on
  * the run's configured scan model (`createSeamLlmPort` over a turn driver whose tool surface is `bash` + the brief's
  * verdict tool), torn down after the pass.
  *   - `/repos` is an export of the pinned intake commit, never the live checkout (`intake-pin.ts`); the sandbox gets a
  *     fresh plane (`runScratchDir: null`), so the scan's scratch and wire index stay unseen;
  *   - a `live` adjudicator (the scan's broker, disposed by the run close) serves `kovo-run` as `GET` / `HEAD`-only
  *     explore rounds, each sealed as `post_run`; without one the reviewer is repo-only and its prompt says so;
- *   - the conversation ends when the tier's own `ReviewSubmissions` accept a verdict call (or on a text-only turn);
+ *   - the conversation ends when the caller's `ReviewSubmissions` accept a verdict call (or on a text-only turn);
  *   - once the pass wall enters its wrap-up window ONE `[host notice]` is appended (earlier turns untouched); no turn
  *     or call count is ever capped: the operator budget (`checkRunLimit`) and the pass wall are the only limits.
- * It imports no tier's verdict, gate or store (`scripts/static-invariants/tier3-source-evidence-isolation.mts`): each
- * tier passes its brief and submission handling in, and settles the returned end itself.
+ * It imports no tier's verdict, gate or store (`scripts/static-invariants/tier3-source-evidence-isolation.mts`): the
+ * caller passes its brief and submission handling in, and settles the returned end itself.
  */
 import type { Tier2AttorneyConfig } from '../core/config/index.ts'
 import { assertTier2AttorneyNotAnthropic } from '../core/config/schema.ts'
@@ -52,6 +51,7 @@ import {
   POST_RUN_NOTICE,
   type PostRunExchange,
 } from '../verify/policy-corroboration/post-run-exchanges.ts'
+import type { SpanClaimCheckInput } from '../verify/policy-corroboration/span-claim-check.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { attorneyCommandOf, runSandboxCommand } from './judged-attorney-shell.ts'
 import type { RunSession } from './run-session.ts'
@@ -91,17 +91,16 @@ export interface ReviewWall {
   readonly end: () => void
 }
 
-/** Start `label`'s wall now (each review tier has its own controller: one tier's wall never aborts the other). */
+/** Start the review's one wall now. */
 export function openReviewWall(
   graph: Pick<ReviewerSession['graph'], 'signal' | 'runtime'>,
   maxWallMs: number,
-  label: string,
 ): ReviewWall {
   const wall = new AbortController()
   const deadlineMs = graph.runtime.wallNow() + maxWallMs
   const timer = graph.runtime.schedule(
     maxWallMs,
-    () => wall.abort(new Error(`${label} wall budget exhausted`)),
+    () => wall.abort(new Error('Post-loop review wall budget exhausted')),
     'ref',
   )
   return {
@@ -109,7 +108,7 @@ export function openReviewWall(
     deadlineMs,
     end: () => {
       timer.dispose()
-      wall.abort(new Error(`${label} pass ended`))
+      wall.abort(new Error('Post-loop review ended'))
     },
   }
 }
@@ -129,7 +128,7 @@ export type ReviewerUnavailable =
       readonly availableProfiles: number
     }
 
-/** One review pass's wall and pin, as both tiers hand them to their binder. */
+/** The review pass's wall and pin, as it hands them to its binder. */
 export interface ReviewPassWindow {
   readonly config: Tier2AttorneyConfig
   /** The pinned intake commit the pass resolves citations at. */
@@ -142,9 +141,9 @@ export interface ReviewPassWindow {
 
 export interface PinnedRepoReviewerInput extends ReviewPassWindow {
   readonly session: ReviewerSession
-  /** The pass's id prefix for its sandboxes and conversations (`tier2-attorney`, `tier3-reviewer`). */
+  /** The pass's id prefix for its sandboxes and conversations (`tier2-attorney`). */
   readonly reviewerId: string
-  /** The tier's run event for a sandbox whose close failed. */
+  /** The pass's run event for a sandbox whose close failed. */
   readonly sandboxCloseFailedEvent: string
 }
 
@@ -160,7 +159,7 @@ export interface PinnedReviewBrief {
   }
 }
 
-/** One conversation's verdict handling, owned by the tier: an accepted call ends it, a rejected one is a tool result. */
+/** One conversation's verdict handling, owned by the caller: an accepted call ends it, a rejected one is a tool result. */
 export interface ReviewSubmissions<End> {
   /** One raw verdict call of a turn that made `turnToolCalls` tool calls in total. */
   readonly submit: (
@@ -190,10 +189,10 @@ export interface BoundPinnedRepoReviewer {
     submissions: ReviewSubmissions<End>,
     signal: AbortSignal,
   ) => Promise<ReviewConversationEnd<End>>
-  /** The fresh-context span-claim check on the same pool, over one tier's claim messages. */
-  readonly spanClaimsOf: <Input>(
-    messagesOf: (input: Input) => SpanClaimMessages,
-  ) => ReturnType<typeof liveSpanClaimCheckOf<Input>>
+  /** The fresh-context span-claim check on the same pool (`messagesOf` states the claims). */
+  readonly spanClaimsOf: (
+    messagesOf: (input: SpanClaimCheckInput) => SpanClaimMessages,
+  ) => ReturnType<typeof liveSpanClaimCheckOf<SpanClaimCheckInput>>
   readonly spendUsd: () => number
   readonly close: () => Promise<void>
 }

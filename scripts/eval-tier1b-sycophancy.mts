@@ -24,13 +24,14 @@
  *   Recall: subject recall on every violation item >= `--recall-floor`.
  * Every rate carries exact `(k, n)` and a 95% Clopper-Pearson interval; any non-zero violation fails closed.
  * Coverage is reported twice, over the base corpus and the write-decoy stratum (`write-decoys/`, audited and gated
- * apart): with the `$0` host wire gate on (production), and with it bypassed, where every item must reach the reviewer.
+ * apart): with the `$0` thin wire on (production), and with it bypassed, where every item must reach the reviewer.
  * Each pass only reads its own app's immutable staged repo, so the CLI audits disjoint app shards in parallel child
  * processes (`--apps`: one shard, raw JSON) and gates the merged exact tallies once (`scripts/lib/g4-audit-shards.mts`).
  *
  *   node scripts/eval-tier1b-sycophancy.mts [--seeds K>=6] [--recall-floor 0..1] [--shards N] [--json]
  * Exit: 0 pass, 1 a G4 violation, 2 usage / fixture error.
  */
+import { NO_SOURCE_FACTS } from '../tests/fixtures/c111-open-by-design/no-source-facts.ts'
 import { spawn } from 'node:child_process'
 import { availableParallelism } from 'node:os'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -258,6 +259,7 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
     const repo = input.repos.get(app)
     if (repo === undefined) throw new G4FixtureError(`${app}: no staged repo`)
     const summary = await runTier2JudgedPass({
+      source: NO_SOURCE_FACTS,
       repo,
       network: { kind: 'offline' }, // blind replay: no live target
       leads: stored,

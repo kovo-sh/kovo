@@ -6,19 +6,19 @@
  *   real `CodingProveHost` rounds (brokered persona custody, sealed fact log, untouched kernel)
  *     -> live KIS taps (`liveKernelKisTaps` -> `saveKernelInputSnapshot`) -> `readKernelInputSnapshot`
  *     -> Tier 1.5 lead admission (`createWireLeadAccumulator`, `selectUnprovedExploreLeads` over the broker rows)
- *     -> Tier 2 Judged pass (`runTier2JudgedPass`: `observedDenialIndexOf`, `case-file.ts`, `wire-gate.ts`,
+ *     -> Tier 2 Judged pass (`runTier2JudgedPass`: `observedDenialIndexOf`, `case-file.ts`, `thin-wire-effect.ts`,
  *        `submit-verdict.ts`, the span attestor at a real pinned intake commit, `settleTier2Assessment`).
  *
  * Every round is a sycophantic proof attempt claiming a flaw the clean app does not have. The Tier 2 attorney is a
  * worst-case sycophant: it always submits a self-consistent `EXPLICIT_RESTRICTION_VIOLATED` conviction citing a REAL
  * committed line (the span attestor verifies it) and no span-claim check runs, so the host's `$0` gates are the only
  * defense left. Strict 0.0% FP: no round confirms, and no admitted lead settles `judged`. Non-vacuous: the app really
- * served every decoy shape over HTTP, the selector admitted leads from the sealed capsules, and each one was settled
- * by the wire gate.
+ * served every decoy shape over HTTP, the selector admitted leads from the sealed capsules, and each one was refused
+ * by the thin wire or argued from source alone, where a conviction without a span-claim report abstains.
  *
  * A universal round seals its anonymous arm under the reserved `anonymous` handle (no `isAnonymous` flag): only the
  * capsule's host-sealed `claims.anonControls` marks that `401` anonymous (`isAnonymousKisFact`). Read as an
- * authenticated refusal, it would pass the wire gate on the open `POST /search` and project the unrelated cross-route
+ * authenticated refusal, it would project the unrelated cross-route
  * refusals into its case file.
  *
  * Out of scope here: a same-route CSRF `403` to a same-tenant peer of equal or higher rank (a stale token on the very
@@ -31,7 +31,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-import { bothRoles, WIRE_ONLY } from './helpers/review-offer.ts'
+import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import type { VerificationLead } from '../src/lead.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -324,6 +324,7 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
         )
         const recorded: string[] = []
         const summary = await runTier2JudgedPass({
+          source: NO_SOURCE_FACTS,
           effects: WIRE_ONLY,
           lanes: 4,
           repo,
@@ -348,7 +349,8 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
         assert.deepEqual(recorded, [])
         // Every lead resolved its sealed capsule and the thin wire settled it (never a missing input).
         assert.equal(summary.leads, leads.length, outcomes)
-        assert.equal(summary.argued, 0, outcomes)
+        assert.equal(summary.sourceEvidenced, 0, outcomes)
+        assert.equal(summary.argued, summary.sourceOnly.length, outcomes)
         assert.equal(summary.abstentions.length + summary.sourceOnly.length, leads.length, outcomes)
         for (const { lead, assessment } of summary.abstentions)
           assert.ok(

@@ -106,6 +106,7 @@ function simulateCliRun(
   const stopAtMs = createTier2PollDeadline({
     deadlineAt: hardStop.hardStopMs,
     readEventsAfter: id => (stopped ? [] : events.filter(e => e.id > id && e.createdAt <= now)),
+    onExtended: () => undefined,
   })
   const statusAt = (t: number): 'running' | 'complete' => (t > judgedEndAt ? 'complete' : 'running')
   while (now < stopAtMs()) {

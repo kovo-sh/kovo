@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { bothRoles, WIRE_ONLY } from './helpers/review-offer.ts'
+import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import {
   LiveRoleDenialLedger,
@@ -146,6 +146,7 @@ async function pass(
     [RESTRICTED_ROW.id, RESTRICTED_ROW.snapshot],
   ])
   const summary = await runTier2JudgedPass({
+    source: NO_SOURCE_FACTS,
     effects: WIRE_ONLY,
     lanes: 4,
     repo: REPO,

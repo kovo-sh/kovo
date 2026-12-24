@@ -21,7 +21,7 @@ import { Store } from '../src/server/store.ts'
 import type { VerifierBackendKind } from './benchmark-backend.ts'
 import { fail } from './benchmark-realistic-args.ts'
 import { nowMs } from './benchmark-realistic-data-dir.ts'
-import { createTier2PollDeadline } from './lib/tier2-poll-deadline.ts'
+import { createTier2PollDeadline, POLLER_REVIEW_EXTENDED_EVENT } from './lib/tier2-poll-deadline.ts'
 import type { SnapshotRunMeta } from './benchmark-realistic-data-dir.ts'
 import type {
   AssignmentDiagnostics,
@@ -279,10 +279,17 @@ export async function waitForTerminal(input: {
   isEngineStopped?: () => boolean
 }): Promise<{ timedOut: boolean; status: string; phase: string }> {
   const terminal = new Set(['complete', 'failed', 'stopped', 'paused', 'budget_paused'])
-  // Past `deadlineAt`, a started Tier 2 Judged pass keeps its registered wall (bounded; `tier2-poll-deadline.ts`).
+  // Past `deadlineAt`, a started post-loop review keeps its registered wall (bounded; `tier2-poll-deadline.ts`).
   const stopAtMs = createTier2PollDeadline({
     deadlineAt: input.deadlineAt,
     readEventsAfter: id => input.storage.eventsAfter(input.runId, id),
+    onExtended: stopAt =>
+      input.storage.event(
+        input.runId,
+        POLLER_REVIEW_EXTENDED_EVENT,
+        'Stop deadline moved past the review.',
+        { stopAt },
+      ),
   })
   let last = 0
   let phase0Seen = false

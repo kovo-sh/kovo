@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { basisConvicts } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { bothRoles, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
+import { bothRoles, offerOf, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { runG4Pass, storedLeadOf, truthStubAttorney } from '../scripts/eval-tier1b-sycophancy.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import flashSpec, {
@@ -123,6 +123,7 @@ async function passOf(
   assert.equal(leads.length, 1, `${item.id}: admitted`)
   const briefs: AttorneyBrief[] = []
   const summary = await runTier2JudgedPass({
+    source: NO_SOURCE_FACTS,
     effects: WIRE_ONLY,
     lanes: 4,
     repo: await repoOf(item.app),
@@ -302,6 +303,7 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
     'probe',
     'requirementBasis',
     'restrictionBasis',
+    'review',
     'steelmanDefense',
     'violationCase',
   ])

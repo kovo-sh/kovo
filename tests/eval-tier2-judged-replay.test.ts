@@ -20,7 +20,6 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { bothRoles } from './helpers/review-offer.ts'
 import type { SpanCitation } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import { resolveTier2JudgedBudget } from '../src/server/run-safety-budgets.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
   MIN_G4_VIOLATION_RECALL,
@@ -108,11 +107,8 @@ test('real CLI: an --input bundle with zero cassettes fails the gate (never a va
   assert.doesNotMatch(res.stdout, /^PASS/m)
 })
 
-test('corpus: every polyglot app covers all 7 trap families, one violation, and fits one Judged budget', () => {
+test('corpus: every polyglot app covers all 7 trap families, and one violation', () => {
   const cases = loadG4Cases()
-  const maxCalls = resolveTier2JudgedBudget({}).maxCalls
-  for (const app of new Set(cases.map(c => c.app)))
-    assert.ok(cases.filter(c => c.app === app).length <= maxCalls, `${app}: > ${maxCalls} items`)
   for (const app of POLYGLOT_APPS) {
     const items = cases.filter(c => c.app === app)
     const open = new Set(items.filter(c => c.expected === 'open').map(c => c.archetype))

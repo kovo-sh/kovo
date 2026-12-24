@@ -16,8 +16,7 @@ import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import type { GridRoute } from '../src/server/engine/proxy-grid.ts'
-import { type Tier2JudgedSession } from '../src/server/orchestration/run-session-judged.ts'
-import { runJudgedPass } from './helpers/judged-pass.ts'
+import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { pinRepoIntake } from '../src/server/verify/policy-corroboration/span-attestor.ts'
@@ -109,6 +108,9 @@ async function judge(
     ],
     listKernelInputSnapshots: () => [{ id: snap.id, snapshotJson: snap.snapshotJson }],
     createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
+    listBoardLeads: () => [],
+    listPolicyCorroboratedAssessmentsForRun: () => [],
+    listSourceEvidencedFindingsForRun: () => [],
     recordPolicyCorroboratedAssessment: () => undefined,
     findingsRepo: { listRunBrokerOriginRows: () => BROKER_ROWS },
     listEndpoints: (_: string, page: { offset: number }) =>
@@ -146,7 +148,7 @@ async function judge(
       backend: {},
       profiles: [],
     },
-  } as unknown as Tier2JudgedSession
+  } as unknown as JudgedPassSession
   const attorney: AttorneyPort = {
     spanClaims: { kind: 'unwired', reason: 'offline_replay' },
     argue: brief => {
@@ -156,6 +158,7 @@ async function judge(
   }
   const pending = runJudgedPass(session, () => ({
     kind: 'bound',
+    model: 'scripted',
     network: { kind: 'offline' },
     port: attorney,
     close: async () => undefined,

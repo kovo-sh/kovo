@@ -17,8 +17,7 @@ import { test, type TestContext } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { newRun } from '../src/domain.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
-import { type Tier2JudgedSession } from '../src/server/orchestration/run-session-judged.ts'
-import { runJudgedPass } from './helpers/judged-pass.ts'
+import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
@@ -287,7 +286,7 @@ test('2. the pass-scoped reader fetches each digest once; settlement streams thr
     },
   })
   const graph = { runtime: liveHostRuntime, storage: store, trace: createSeamTrace() }
-  const res = settleRunSessionLeads(graph, { id: runId }, createConfirmedOperationLedger(), 4)
+  const res = settleRunSessionLeads(graph, { id: runId }, createConfirmedOperationLedger())
   assert.deepEqual([res.evaluated, res.admitted, res.unreadableSnapshots], [5, 1, 0])
   assert.ok(
     [...gets.values()].every(n => n === 1),
@@ -376,6 +375,9 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
       read: sha => (reads.push(sha), blobs.get(sha) ?? null),
       dispose: () => void (disposed += 1),
     }),
+    listBoardLeads: () => [],
+    listPolicyCorroboratedAssessmentsForRun: () => [],
+    listSourceEvidencedFindingsForRun: () => [],
     recordPolicyCorroboratedAssessment: () => undefined,
     findingsRepo: { listRunBrokerOriginRows: () => [] },
     listEndpoints: () => [],
@@ -400,7 +402,7 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
       backend: {},
       profiles: [],
     },
-  } as unknown as Tier2JudgedSession
+  } as unknown as JudgedPassSession
   const attorney: AttorneyPort = {
     spanClaims: { kind: 'unwired', reason: 'offline_replay' },
     argue: brief => {
@@ -412,6 +414,7 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
   }
   const pending = runJudgedPass(session, () => ({
     kind: 'bound',
+    model: 'scripted',
     network: { kind: 'offline' },
     port: attorney,
     close: async () => undefined,

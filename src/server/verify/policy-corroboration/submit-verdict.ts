@@ -35,7 +35,7 @@ import type {
   DefenseAttorneyLabel,
   LabelPermutation,
   ParsedDefenseAttorneyReply,
-} from './verdict.ts'
+} from './reviewer-reply.ts'
 import {
   basisConvicts,
   CITATION_ROLES,

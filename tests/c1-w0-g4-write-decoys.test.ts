@@ -7,6 +7,7 @@
  *   STUB      an open reply claims no restriction basis; only a conviction carries the read basis;
  *   REPORT    the real CLI shard reports both coverage arms, and the bypassed arm is not vacuous.
  */
+import { WIRE_ONLY } from './helpers/review-offer.ts'
 import assert from 'node:assert/strict'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,9 +28,8 @@ import {
 } from '../scripts/lib/g4-wire-coverage.mts'
 import type { AttorneyBrief } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import { checkTier2WireGate } from '../src/server/verify/policy-corroboration/wire-gate.ts'
+import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
-  g4ProbedObjectDenialOf,
   g4SnapshotOf,
   g4WriteDecoyRootOf,
   G4_FIXTURE_ROOT,
@@ -96,16 +96,12 @@ test('loader: a write decoy that is a violation or an undeclared shape fails clo
   }
 })
 
-test('anchor: no RBAC capsule carries one, and every violation still passes the wire gate', () => {
+test('anchor: no RBAC capsule carries one, and the thin wire refuses no violation', () => {
   const rbac = [...BASE, ...DECOYS].filter(c => c.contract === 'rbac')
   assert.ok(rbac.some(c => c.wireTruthTable.some(r => r.slot === 'setup')))
   for (const c of rbac) assert.ok(!Object.hasOwn(g4SnapshotOf(c).claims, 'anchor'), c.id)
   for (const c of BASE.filter(x => x.expected === 'violation'))
-    assert.deepEqual(
-      checkTier2WireGate(g4SnapshotOf(c), g4ProbedObjectDenialOf(c)),
-      { ok: true },
-      c.id,
-    )
+    assert.notEqual(thinWireEffectOf(g4SnapshotOf(c), WIRE_ONLY).kind, 'refused', c.id)
 })
 
 test('truth stub: an open reply claims no restriction; only a conviction carries the read basis', async () => {

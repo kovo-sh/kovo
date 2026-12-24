@@ -417,6 +417,7 @@ async function runTrial(
   if (settled.tier === 'abstain') return end('acquitted', settled.reason, reply)
   const finding = await reviewer.spanClaimsOf(arm.spanMessagesOf).verify(
     {
+      review: { kind: 'sealed_effect' },
       violationCase: reply.violationCase,
       steelmanDefense: reply.steelmanDefense,
       platformGlobalAuthority: reply.platformGlobalAuthority,
@@ -717,6 +718,7 @@ export function dryRun(cases: readonly ScreenCase[]): DryRunReport {
         call.kind === 'decode' ? decodeSubmitVerdict(JSON.parse(call.raw), c.offer) : null
       if (parse?.kind !== 'parsed') throw new Error(`${brief.leadId}: its verdict does not decode`)
       ARMS[arm].spanMessagesOf({
+        review: { kind: 'sealed_effect' },
         ...parse.reply,
         citedSpans: [],
         probe: c.probe,
@@ -817,7 +819,7 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport> {
   const trials: Trial[] = []
   try {
     const session = openSession(storage, opts, backend)
-    const wall = openReviewWall(session.graph, opts.wallMs, 'Stratified FP screen')
+    const wall = openReviewWall(session.graph, opts.wallMs)
     try {
       const appKey = (c: ScreenCase): string => join(c.root, 'apps', c.item.app)
       // Every app binds before the first conversation: binding resets the run's shared provider circuit.

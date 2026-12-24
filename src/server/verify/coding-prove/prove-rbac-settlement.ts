@@ -490,7 +490,7 @@ export function rbacMarkerLedgerOf(
 
 /**
  * The owner canaries a read probe's sealed capsule names: host-attributed `victimCanary` mints. The RBAC kernel credits
- * none of them; the Tier-2 wire gate needs them to tell a served counterparty value from an empty or filtered read. A
+ * none of them; the post-loop review needs them to tell a served counterparty value from an empty or filtered read. A
  * write's capsule is unchanged (its restriction rests on its role premise and anonymous arm, never on a planted value).
  */
 const plantedOwnerLedgerOf = (

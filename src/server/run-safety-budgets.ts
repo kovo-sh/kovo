@@ -61,57 +61,23 @@ export const DEFAULT_MAX_SEAL_ATTEMPTS = RUN_SAFETY_BUDGET_DEFAULTS.maxSealAttem
 export const HARD_MAX_VAULT_ENTRIES = RUN_SAFETY_BUDGET_HARD_CEILINGS.maxVaultEntries
 export const HARD_MAX_SEAL_ATTEMPTS = RUN_SAFETY_BUDGET_HARD_CEILINGS.maxSealAttempts
 
-// Tier 2 Judged: the Judged pass argues at most `maxCalls` of the run's open `verification_leads` (each one blind
-// Defense-Attorney call; every admitted lead persists); `maxCalls = explicit > env > max(floor, workload * perWorkload)`
-// clamped to the hard ceiling.
-// The Judged pass wall is `resolveTier2JudgedWallMs` below (proportional to the run's wall, never a separate knob).
-export const TIER2_JUDGED_BUDGET_DEFAULTS = { maxCalls: 16, perWorkload: 2 } as const
-export const TIER2_JUDGED_BUDGET_HARD_CEILINGS = { maxCalls: 128 } as const
-export const TIER2_JUDGED_BUDGET_ENV_KEYS = { maxCalls: 'KOVO_TIER2_JUDGED_MAX_CALLS' } as const
-export interface Tier2JudgedBudget { readonly maxCalls: number }
-export function resolveTier2JudgedBudget(input: { readonly explicit?: number; readonly runWorkload?: number } = {},
-  env?: Readonly<Record<string, string | undefined>>): Tier2JudgedBudget {
-  const d = TIER2_JUDGED_BUDGET_DEFAULTS, h = TIER2_JUDGED_BUDGET_HARD_CEILINGS, k = TIER2_JUDGED_BUDGET_ENV_KEYS
-  const workload = Number.isFinite(input.runWorkload) ? Math.max(0, Math.floor(input.runWorkload!)) : 0
-  const scaled = Math.min(h.maxCalls, Math.max(d.maxCalls, workload * d.perWorkload))
-  return {
-    maxCalls: resolveBoundedBudgetCap(input.explicit, k.maxCalls, scaled, h.maxCalls, env),
-  }
-}
-
-// Tier 2 Judged pass wall: Phase 1 consumes the run's whole `maxDurationMs`, so the Judged pass runs on its own
-// registered window AFTER it: the larger of `wallFraction` of the run wall, `minMs`, and `perLeadMs` per passed lead
-// (leads share one provider pool, so a 5-lead pass needs more wall than a 1-lead pass), never more than the run wall
+// The one post-loop review wall: Phase 1 consumes the run's whole `maxDurationMs`, so the review runs on its own
+// registered window AFTER it: the larger of `wallFraction` of the run wall, `minMs`, and `perLeadMs` per reviewed case
+// (cases share one provider pool, so a 5-case pass needs more wall than a 1-case pass), never more than the run wall
 // itself or the hard ceiling (monotonic non-decreasing in both `maxDurationMs` and `leadCount`). Outer pollers (CLI
 // `--timeout-sec`, realistic bench) read the pass deadline off `policy.tier2_judged.started` and stop the run at most
-// `closeGraceMs` after the pass ended (or its wall).
+// `closeGraceMs` after the pass ended (or its wall). No case count is capped: `--budget-usd` (`checkRunLimit`) and this
+// wall are the review's only limits.
 export const TIER2_JUDGED_WALL_DEFAULTS = {
   minMs: 180_000, wallFraction: 0.35, perLeadMs: 120_000, closeGraceMs: 15_000,
 } as const
 export const TIER2_JUDGED_WALL_HARD_CEILINGS = { maxWallMs: 1_800_000 } as const
-export function resolveTier2JudgedWallMs(maxDurationMs: number, leadCount: number): number {
-  return reviewWallMs(TIER2_JUDGED_WALL_DEFAULTS, TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs, maxDurationMs, leadCount)
-}
-
-// Tier 3 Source-Evidenced pass wall: its own registered window after the Judged pass, with the same proportional shape.
-// There is no review count cap: `--budget-usd` (`checkRunLimit`) and this wall are the pass's only limits. Outer pollers
-// read its deadline off `policy.tier3_source_evidence.started`.
-export const TIER3_SOURCE_EVIDENCE_WALL_DEFAULTS = {
-  minMs: 180_000, wallFraction: 0.35, perLeadMs: 120_000,
-} as const
-export const TIER3_SOURCE_EVIDENCE_WALL_HARD_CEILINGS = { maxWallMs: 1_800_000 } as const
-export function resolveTier3SourceEvidenceWallMs(maxDurationMs: number, candidateCount: number): number {
-  return reviewWallMs(
-    TIER3_SOURCE_EVIDENCE_WALL_DEFAULTS, TIER3_SOURCE_EVIDENCE_WALL_HARD_CEILINGS.maxWallMs, maxDurationMs, candidateCount,
-  )
-}
-
-/** The one proportional post-loop review wall both tiers resolve from their registered tables. */
-function reviewWallMs(d: { readonly minMs: number; readonly wallFraction: number; readonly perLeadMs: number },
-  ceilingMs: number, maxDurationMs: number, count: number): number {
+export function resolveTier2JudgedWallMs(maxDurationMs: number, caseCount: number): number {
+  const { minMs, wallFraction, perLeadMs } = TIER2_JUDGED_WALL_DEFAULTS
   const runWallMs = Number.isNaN(maxDurationMs) ? 0 : Math.max(0, Math.floor(maxDurationMs)) // +Infinity: the ceiling
-  const leads = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0
-  return Math.min(ceilingMs, runWallMs, Math.max(d.minMs, Math.floor(runWallMs * d.wallFraction), leads * d.perLeadMs))
+  const cases = Number.isFinite(caseCount) ? Math.max(0, Math.floor(caseCount)) : 0
+  const wanted = Math.max(minMs, Math.floor(runWallMs * wallFraction), cases * perLeadMs)
+  return Math.min(TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs, runWallMs, wanted)
 }
 
 // ---- R2-16: Single host-owned TargetLoadPolicy & unified HTTP status taxonomy ----

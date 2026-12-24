@@ -7,15 +7,15 @@
  *   broker rows it cites (`lead.exchangeIds`: the served probe first, then the recorded 401/403 witnesses of the
  *   probe's own operation; a cited exchange of any other operation is left out, since a sibling refusal reaches the
  *   case file only through the run's denial index, with its object relation), with each body resolved through the one
- *   hash-verified sealed-body resolver. A body that cannot be verified rides as its clipped preview under the broker cut mark (the wire gate then refuses it). No model claim, label or prior
+ *   hash-verified sealed-body resolver. A body that cannot be verified rides as its clipped preview under the broker cut mark (the thin wire then shows no disclosure). No model claim, label or prior
  *   judgment enters the capsule (raw wire facts only); the thin wire (`thinWireEffectOf`) decides whether it
  *   can reach the attorney at all.
  * No kernel judged an `explore_unproved` read, so its capsule carries the run's own host-attested pollution as its reason
  * code (`runPollutionOf`): a sealed attempt carrying a grant / role change that is not provably sent after the cited
  * reads (`authorityTaintReaches`), or an authority flip (`authorityFlipsOf`) of a persona or target of the capsule. A
  * sealed capsule, whatever stage rejected it, takes the same flip scan over its probe and restricting peers, and its own
- * grant-window scan at the gate. The wire gate then abstains.
- * An unreadable capsule or a missing cited exchange resolves `null`: that lead stays Tier 3 Suspected.
+ * grant-window scan at the thin wire, which then refuses it.
+ * An unreadable capsule or a missing cited exchange resolves `null`: that lead stays an internal investigation lead.
  */
 import { BROKER_CUT_MARK_HEADER } from '../core/http/stream-horizon.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
@@ -57,10 +57,6 @@ export type LeadSnapshotStore = Pick<
 /** The pass's lead -> sealed snapshot source; `dispose` releases its exchange reader once the pass ends. */
 export interface LeadSnapshotSource {
   readonly snapshotOf: (lead: StoredVerificationLead) => KernelInputSnapshotV1 | null
-  /** Every witness of a KIS-bound lead, its own first; `null` when it has none or any cannot be read back. */
-  readonly witnessesOf: (
-    lead: StoredVerificationLead,
-  ) => readonly [KernelInputSnapshotV1, ...KernelInputSnapshotV1[]] | null
   readonly dispose: () => void
 }
 
@@ -225,14 +221,6 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
       return lead.admitClass === EXPLORE_UNPROVED
         ? exploreUnprovedSnapshotOf(lead, readExchange, personaOf, runPollutionOf)
         : null
-    },
-    witnessesOf: lead => {
-      if (lead.kisSnapshotId === null) return null
-      const own = sealedSnapshotOf(lead.kisSnapshotId)
-      if (own === null) return null
-      const alternates = alternateWitnessIdsOf(lead).map(sealedSnapshotOf)
-      const readable = alternates.filter(s => s !== null)
-      return readable.length === alternates.length ? [own, ...readable] : null
     },
     dispose: () => {
       reader?.dispose()

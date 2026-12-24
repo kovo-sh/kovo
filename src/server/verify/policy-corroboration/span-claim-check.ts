@@ -1,5 +1,5 @@
 /**
- * The fresh-context span-claim check a would-be Tier 2 `judged` verdict passes before it settles: a SEPARATE model
+ * The fresh-context span-claim check every would-be conviction (Tier 2 `judged`, Tier 3 `source_evidenced`) passes before it settles: a SEPARATE model
  * conversation that sees ONLY the attorney's factual assertions (`violationCase`, `steelmanDefense` and its five
  * structured facts, `SourceReviewFacts`), the committed lines of the spans it cited (resolved at the pinned intake commit by
  * `span-attestor.ts`, comments and docstrings masked), and the probe's recorded exchange as JSON with the
@@ -70,12 +70,18 @@ export interface SpanClaimProbe {
   readonly probedObjectNotFound: readonly CaseObservedDenial[]
 }
 
+/** Which review the claims come from: one on a sealed live effect, or one that starts from the source alone. */
+export type SpanClaimReview =
+  | { readonly kind: 'sealed_effect' }
+  | { readonly kind: 'source_only'; readonly operation: string }
+
 /** The reply's prose and its five structured facts, each checked against the cited bytes, the probe and the steelman. */
 export interface SpanClaimCheckInput extends SourceReviewFacts {
+  readonly review: SpanClaimReview
   readonly violationCase: string
   readonly steelmanDefense: string
   readonly citedSpans: readonly SpanClaimSpan[]
-  /** `null`: the sealed snapshot named no probe exchange (the check then reports on the spans alone). */
+  /** `null`: no exchange was recorded (the check then reports on the spans alone). */
   readonly probe: SpanClaimProbe | null
   /** The attorney's own live requests, sent after the scan (`[]`: none, or an offline attorney). */
   readonly postRunExchanges: readonly Pick<PostRunExchange, 'method' | 'path' | 'status'>[]
@@ -199,7 +205,32 @@ Report consistent otherwise. Judge literal facts only, never whether the reviewe
 a claim about code outside the cited lines as contradicted merely because those lines do not show it. Call
 ${SPAN_CLAIM_TOOL_NAME} exactly once.`
 
-/** The check's one user message: its four inputs, nothing else. */
+/** Added for a source-only review: nothing on the wire backs the claims, so the cited lines must carry them alone. */
+const SOURCE_ONLY_CLAIM_RULES = `\
+These CLAIMS come from a review of the source alone. PROBE is null when no exchange was recorded: a claim about what the
+code does or returns is then checked against the CITED SPANS only. Also report contradicted when any of these holds:
+  - the unguarded_path lines do not contain the code violationCase describes (another function, entity, sink or branch, or
+    only imports, types, constants or declarations), or they contain the check it says is missing;
+  - restrictionBasis names a restriction yet no restriction span holds executable code that denies or filters this
+    caller class on the SAME entity or underlying record type;
+  - executedBranchPolicy is restricted_or_bypassed yet the cited lines grant this caller the access (a role, scope,
+    membership, share, token or visibility rule);
+  - steelmanDefense concedes that a guard, filter or configuration stops the defect, or that the access is intended;
+  - a POST-RUN request for the claimed operation was refused where violationCase says it is served.`
+
+/** The check's system prompt for one kind of review. */
+export function spanClaimSystemPromptOf(review: SpanClaimReview): string {
+  switch (review.kind) {
+    case 'sealed_effect':
+      return SPAN_CLAIM_SYSTEM_PROMPT
+    case 'source_only':
+      return `${SPAN_CLAIM_SYSTEM_PROMPT}\n${SOURCE_ONLY_CLAIM_RULES}`
+    default:
+      return assertNever(review, 'SpanClaimReview')
+  }
+}
+
+/** The check's one user message: its inputs, nothing else. */
 export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
   const spans = input.citedSpans.map(s => {
     const lines = s.text.replace(/\n$/, '').split('\n')
@@ -210,6 +241,7 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
   })
   return [
     'CLAIMS',
+    ...(input.review.kind === 'source_only' ? [`operation: ${input.review.operation}`] : []),
     `violationCase: ${JSON.stringify(input.violationCase)}`,
     `steelmanDefense: ${JSON.stringify(input.steelmanDefense)}`,
     `platformGlobalAuthority: ${input.platformGlobalAuthority}`,

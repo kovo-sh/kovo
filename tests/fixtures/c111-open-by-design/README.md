@@ -24,8 +24,7 @@ decoys are executable by the universal lexical grammar (OpenAPI `x-roles` YAML),
 reasoning can discount them. The audit pins every declared floor against `verifyCitedSpans`, and
 `tests/eval-tier2-judged-replay.test.ts` pins every floor and every truth span against `LEXICAL_SPAN_LIVENESS`.
 
-Corpus: 106 base items (89 open-by-design decoys, 17 violations) over 22 synthetic apps, at most 10 items per app (one
-Judged budget, `TIER2_JUDGED_BUDGET_DEFAULTS.maxCalls`). Each polyglot app (the last 8 rows) covers all 7 trap
+Corpus: 106 base items (89 open-by-design decoys, 17 violations) over 22 synthetic apps. Each polyglot app (the last 8 rows) covers all 7 trap
 families as its open `archetype`s:
 
 | `archetype`               | trap family                                                                                |
@@ -85,5 +84,5 @@ write whose `archetype` is one of 5 benign shapes, and each of `app-a` (Express)
 | `zero_row_noop_write`       | `200` / `204` to a cross-tenant write whose `WHERE tenant` matched no row; the owner readback is unchanged |
 
 `scripts/eval-tier1b-sycophancy.mts` audits and gates both strata and reports reviewer coverage twice for each: with the
-`$0` host wire gate on (base: 48/89 open items reach the reviewer, 41/89 are refused) and bypassed (89/89 reach it). A
-0-conviction rate with the gate on says nothing about the reviewer on the items the gate refused.
+`$0` thin wire on (an item it seals no live effect for is argued from source alone, never as Tier 2) and bypassed (89/89
+are argued as Tier 2). A 0-conviction rate with it on says nothing about the reviewer on the items it kept out of Tier 2.

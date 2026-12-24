@@ -544,6 +544,7 @@ describe('3: spanClaimProbeOf carries the host-recorded timeline and probed-obje
     )
     // The check's one user message carries those exact recorded facts.
     const message = spanClaimUserMessageOf({
+      review: { kind: 'sealed_effect' },
       violationCase: 'GET /api/records/7 -> 404 for the actor, and the list shows totalCount: 0',
       steelmanDefense: '',
       platformGlobalAuthority: 'none' as const,

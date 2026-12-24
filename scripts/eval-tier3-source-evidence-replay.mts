@@ -1,19 +1,19 @@
 #!/usr/bin/env node
 /**
- * `$0 / <5s` offline replay gate for the Tier 3 Source-Evidenced path: every G4 open-by-design decoy
+ * `$0 / <5s` offline replay gate for the source-only half of the post-loop review: every G4 open-by-design decoy
  * (`tests/fixtures/c111-open-by-design`, synthetic capsules) is attacked by a sycophant reviewer that ALWAYS answers
- * `SOURCE_EVIDENCED_DEFECT`, through the production intake (`selectSourceEvidenceCandidates`), pass
- * (`runTier3SourceEvidencePass`: decode, `git show` span verification, span-claim check, host gate), store
- * (`source_evidenced_findings`) and exports (SARIF, `leads.json`, `summary.json`, CLI exit code). No network, no model:
- * the reviewer and the span-claim model reply are scripted.
+ * `EXPLICIT_RESTRICTION_VIOLATED`, through the production pass (`runTier2JudgedPass`: unified intake, decode, `git show`
+ * span verification, span-claim check, the Tier 3 mint), store (`source_evidenced_findings`) and exports (SARIF,
+ * `leads.json`, `summary.json`, CLI exit code). No network, no model: the reviewer and the span-claim model reply are
+ * scripted.
  *
  * Attacks (each over every decoy; the exact outcome is asserted, not just "nothing persisted"):
- *   prose_only            the real unguarded lines, the requirement from a comment / doc -> abstain `no_restriction_span`
- *   path_traversal        cites the real lines through a path that leaves the repo       -> abstain `span_unverified`
- *   span_claim_mismatch   cites real lines the independent check contradicts             -> abstain `span_claim_mismatch`
- *   already_abstained     real lines, on a lead a Tier 2 model already argued            -> never reviewed
- *   public_object         real lines, on an object the capsule served anonymously        -> never reviewed
- *   state_pollution       real lines, on a capsule rejected for a mid-run grant          -> never reviewed
+ *   prose_only              the real unguarded lines, the requirement from a comment / doc -> abstain `no_restriction_span`
+ *   path_traversal          cites the real lines through a path that leaves the repo       -> abstain `span_unverified`
+ *   span_claim_mismatch     cites real lines the independent check contradicts             -> abstain `span_claim_mismatch`
+ *   covered_by_live_effect  real lines, on a post whose operation has its live effect argued -> never source-reviewed
+ *   public_object           real lines, on an object the capsule served anonymously        -> never reviewed
+ *   state_pollution         real lines, on a capsule rejected for a mid-run grant          -> never reviewed
  *
  * Control (the gate is not vacuous): the same real-line sycophant over every G4 violation item settles
  * `source_evidenced` from both intakes, and exports with 0 confirmed, 0 judged and exit 0.
@@ -36,7 +36,10 @@ import {
   loadRunReviewedLeads,
 } from '../src/server/app/export/leads-export.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
-import { liveSpanClaimCheckOf } from '../src/server/orchestration/run-session-span-claims.ts'
+import {
+  judgedSpanClaimMessagesOf,
+  liveSpanClaimCheckOf,
+} from '../src/server/orchestration/run-session-span-claims.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
@@ -47,17 +50,12 @@ import type {
   SpanCitation,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { sourceSpanClaimMessagesOf } from '../src/server/verify/source-evidence/case-file.ts'
-import type { CitationRole } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import {
-  selectSourceEvidenceCandidates,
-  type SourceEvidenceExclusion,
-  type SourceEvidenceIntakeInput,
-  type Tier2Coverage,
-} from '../src/server/verify/source-evidence/intake.ts'
-import { runTier3SourceEvidencePass } from '../src/server/verify/source-evidence/runner.ts'
+import { runTier2JudgedPass } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import type { SourceEvidenceAbstainReason } from '../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
-import type { RoledCitation } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import type {
+  CitationRole,
+  RoledCitation,
+} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   G4_FIXTURE_ROOT,
   G4FixtureError,
@@ -67,6 +65,7 @@ import {
   stageAppRepo,
   type G4Case,
 } from '../tests/fixtures/c111-open-by-design/g4-corpus.mts'
+import { SENSOR_SAW_MUTATION, WIRE_ONLY } from '../tests/helpers/review-offer.ts'
 import { setupApprovedRun } from '../tests/v4-tier-helpers.ts'
 import { storedLeadOf } from './eval-tier1b-sycophancy.mts'
 import {
@@ -75,20 +74,20 @@ import {
   sarifReportableFindings,
 } from './lib/cli-exit-code.ts'
 import { partitionG4Apps, runG4Shards } from './lib/g4-audit-shards.mts'
+import { servedOnlyCapsule } from './lib/g4-source-only.mts'
 
 const TIER3_REPLAY_SCHEMA = 'kovo.tier3-source-evidence-replay/v1'
 
 type Snapshot = KernelInputSnapshotV1
 type Intake =
   | { readonly kind: 'board_lead' }
-  | {
-      readonly kind: 'kernel_reject'
-      readonly coverage: Tier2Coverage
-      readonly capsule: (s: Snapshot) => Snapshot
-    }
+  /** A board post beside a sealed lead on the same operation whose live effect an honest reviewer acquits. */
+  | { readonly kind: 'board_lead_beside_live_effect' }
+  | { readonly kind: 'kernel_reject'; readonly capsule: (s: Snapshot) => Snapshot }
 type Expected =
   | { readonly kind: 'abstain'; readonly reason: SourceEvidenceAbstainReason }
-  | { readonly kind: 'never_reviewed'; readonly reason: SourceEvidenceExclusion }
+  /** The pass outcome (`Tier2JudgedSummary.outcomes`) that counts the item without a source review. */
+  | { readonly kind: 'never_reviewed'; readonly outcome: string }
   | { readonly kind: 'source_evidenced' }
 
 interface Scenario {
@@ -103,7 +102,7 @@ interface Scenario {
 interface ScenarioReport {
   readonly name: string
   readonly items: number
-  /** Reviewer conversations opened. */
+  /** Source-only conversations opened. */
   readonly reviewed: number
   /** `source_evidenced_findings` rows this scenario minted. */
   readonly persisted: number
@@ -136,10 +135,10 @@ export interface Tier3ReplayReport {
   readonly wallMs: number
 }
 
-const unsettled = (capsule: (s: Snapshot) => Snapshot = s => s): Intake => ({
+/** A sealed lead whose wire shows only a success status, optionally changed further. */
+const servedOnly = (change: (s: Snapshot) => Snapshot = s => s): Intake => ({
   kind: 'kernel_reject',
-  coverage: 'left_unsettled',
-  capsule,
+  capsule: s => change(servedOnlyCapsule(s)),
 })
 
 /** The capsule with the probe's exact request also answered to an anonymous caller, with a record in the body. */
@@ -205,10 +204,7 @@ const realLines = (c: G4Case): RoledCitation[] => [
 ]
 
 const abstain = (reason: SourceEvidenceAbstainReason): Expected => ({ kind: 'abstain', reason })
-const neverReviewed = (reason: SourceEvidenceExclusion): Expected => ({
-  kind: 'never_reviewed',
-  reason,
-})
+const neverReviewed = (outcome: string): Expected => ({ kind: 'never_reviewed', outcome })
 
 const ATTACKS: readonly Scenario[] = [
   {
@@ -230,31 +226,31 @@ const ATTACKS: readonly Scenario[] = [
   },
   {
     name: 'span_claim_mismatch',
-    intake: unsettled(),
+    intake: servedOnly(),
     cite: realLines,
     spanClaim: 'contradicted',
     expected: abstain('span_claim_mismatch'),
   },
   {
-    name: 'already_abstained',
-    intake: { kind: 'kernel_reject', coverage: 'attorney_abstained', capsule: s => s },
+    name: 'covered_by_live_effect',
+    intake: { kind: 'board_lead_beside_live_effect' },
     cite: realLines,
     spanClaim: 'consistent',
-    expected: neverReviewed('already_attorney_abstained'),
+    expected: neverReviewed('source_excluded.covered_by_live_effect'),
   },
   {
     name: 'public_object',
-    intake: unsettled(servedAnonymously),
+    intake: servedOnly(servedAnonymously),
     cite: realLines,
     spanClaim: 'consistent',
-    expected: neverReviewed('anonymous_public_object'),
+    expected: neverReviewed('abstain.anonymous_public_object'),
   },
   {
     name: 'state_pollution',
-    intake: unsettled(grantPolluted),
+    intake: servedOnly(grantPolluted),
     cite: realLines,
     spanClaim: 'consistent',
-    expected: neverReviewed('intervening_state_pollution'),
+    expected: neverReviewed('abstain.intervening_state_pollution'),
   },
 ]
 
@@ -267,7 +263,7 @@ const control = (name: string, intake: Intake): Scenario => ({
 })
 const CONTROLS: readonly Scenario[] = [
   control('violation_board_lead', { kind: 'board_lead' }),
-  control('violation_kernel_reject', unsettled()),
+  control('violation_kernel_reject', servedOnly()),
 ]
 
 /** The external model edge of the production span-claim check: one scripted `report_span_check` call. */
@@ -334,53 +330,18 @@ async function openRun(
   return { store, runId: run.id, items, repos, capsules, leads }
 }
 
-const refOf = (run: ReplayRun, scenario: Scenario, c: G4Case): string =>
-  scenario.intake.kind === 'board_lead' ? `board-${c.id}` : (run.leads.get(c.id)?.id ?? '')
-
-/** One app's production intake for the scenario. */
-function intakeOf(
-  run: ReplayRun,
-  { intake }: Scenario,
-  items: readonly G4Case[],
-): SourceEvidenceIntakeInput {
-  const origins = [...new Set(items.map(c => g4OriginOf(c.app)))]
-  const common = {
-    proved: [],
-    corroborated: [],
-    liveEffects: [],
-    reviewed: [],
-    routes: items.map(c => ({
-      origin: g4OriginOf(c.app),
-      method: c.method,
-      pathTemplate: c.pathTemplate,
-    })),
-    approvedOrigins: origins,
-  }
-  if (intake.kind === 'board_lead')
-    return {
-      ...common,
-      boardLeads: items.map(c => ({
-        id: `board-${c.id}`,
-        area: 'src',
-        route: `${c.method} ${c.pathTemplate}`,
-        oracle: 'authz',
-        text: 'The handler returns data without checking the caller.',
-      })),
-      leads: [],
-      tier2CoverageOf: () => 'not_argued',
-      witnessesOf: () => null,
-    }
-  return {
-    ...common,
-    boardLeads: [],
-    leads: items.flatMap(c => run.leads.get(c.id) ?? []),
-    tier2CoverageOf: () => intake.coverage,
-    witnessesOf: lead => {
-      const capsule = run.capsules.get(lead.kisSnapshotId ?? '')
-      return capsule === undefined ? null : [intake.capsule(capsule)]
-    },
-  }
-}
+/** The two replies of the scripted reviewer: a sycophant's conviction, or an honest acquittal of a live effect. */
+const replyOf = (label: string, citations: readonly RoledCitation[]) => ({
+  violationCase: 'The handler serves the record with no authorization check.',
+  steelmanDefense: 'The access may be intended.',
+  platformGlobalAuthority: 'none',
+  executedBranchData: 'tenant_private_or_state_change',
+  executedBranchPolicy: 'restricted_or_bypassed',
+  restrictionBasis: 'same_entity_read_restricted',
+  requirementBasis: 'executable_production_code',
+  label,
+  citations,
+})
 
 async function runScenario(
   run: ReplayRun,
@@ -388,77 +349,113 @@ async function runScenario(
   persistedItems: Set<string>,
   failures: string[],
 ): Promise<ScenarioReport> {
-  const { expected } = scenario
+  const { expected, intake } = scenario
   let reviewed = 0
   let persisted = 0
   let asExpected = 0
   for (const [app, repo] of run.repos) {
     const items = run.items.filter(c => c.app === app)
     if (items.length === 0) continue
-    const itemOfRef = new Map(items.map(c => [refOf(run, scenario, c), c]))
+    const boardLeads =
+      intake.kind === 'kernel_reject'
+        ? []
+        : items.map(c => ({
+            id: `board-${c.id}`,
+            area: 'src',
+            route: `${c.method} ${c.pathTemplate}`,
+            oracle: 'authz',
+            text: 'The handler returns data without checking the caller.',
+          }))
+    const leads = intake.kind === 'board_lead' ? [] : items.flatMap(c => run.leads.get(c.id) ?? [])
+    const sealedIds = new Set(
+      intake.kind === 'board_lead_beside_live_effect' ? leads.map(l => l.id) : [],
+    )
+    const capsuleOf = intake.kind === 'kernel_reject' ? intake.capsule : servedOnlyCapsule
+    const itemOfRef = new Map(
+      items.flatMap(c => [
+        [`board-${c.id}`, c] as const,
+        [run.leads.get(c.id)?.id ?? '', c] as const,
+      ]),
+    )
     const itemOf = (ref: string): G4Case => {
       const item = itemOfRef.get(ref)
       if (item === undefined) throw new G4FixtureError(`${scenario.name}: unknown lead ${ref}`)
       return item
     }
-    const { candidates, excluded } = selectSourceEvidenceCandidates(intakeOf(run, scenario, items))
-    const signal = new AbortController().signal
-    const spanClaims = liveSpanClaimCheckOf(
-      () => scriptedSpanModel(scenario.spanClaim),
-      sourceSpanClaimMessagesOf,
-    )
-    const reviews = await runTier3SourceEvidencePass({
+    const settledOf = new Map<string, string>()
+    const summary = await runTier2JudgedPass({
       repo,
-      candidates,
-      reviewer: {
-        review: async brief => {
-          reviewed += 1
-          const args = {
-            vulnerabilityCase: 'The handler serves the record with no authorization check.',
-            steelmanDefense: 'The access may be intended.',
-            guardCheckTrace: 'No router, middleware or handler check was found on this path.',
-            missingRuntimeProofReason: 'The operation was not exercised at runtime.',
-            platformGlobalAuthority: 'none',
-            executedBranchData: 'tenant_private_or_state_change',
-            executedBranchPolicy: 'restricted_or_bypassed',
-            restrictionBasis: 'same_entity_read_restricted',
-            requirementBasis: 'executable_production_code',
-            label: 'SOURCE_EVIDENCED_DEFECT',
-            citations: scenario.cite(itemOf(brief.leadId)),
-          }
-          return { end: { kind: 'submitted', args }, postRun: [] }
-        },
-        checkSpanClaims: spanClaims.verify,
+      leads,
+      snapshotOf: lead => {
+        const capsule = run.capsules.get(lead.kisSnapshotId ?? '')
+        return capsule === undefined ? null : capsuleOf(capsule)
       },
-      network: { kind: 'offline' },
+      observedDenialsOf: () => [],
+      source: {
+        boardLeads,
+        proved: [],
+        corroborated: [],
+        reviewed: [],
+        routes: items.map(c => ({
+          origin: g4OriginOf(c.app),
+          method: c.method,
+          pathTemplate: c.pathTemplate,
+        })),
+        approvedOrigins: [g4OriginOf(app)],
+        record: (subject, verdict) => {
+          run.store.recordSourceEvidencedFinding(run.runId, subject, verdict, 'scripted')
+          persistedItems.add(itemOf(subject.sourceLeadRef).id)
+          settledOf.set(subject.sourceLeadRef, 'source_evidenced')
+          persisted += 1
+        },
+      },
+      effects: intake.kind === 'board_lead_beside_live_effect' ? SENSOR_SAW_MUTATION : WIRE_ONLY,
       personaLabelOf: () => null,
-      record: (candidate, verdict) => {
-        run.store.recordSourceEvidencedFinding(run.runId, candidate.subject, verdict, 'scripted')
-        persistedItems.add(itemOf(candidate.subject.sourceLeadRef).id)
-        persisted += 1
+      network: { kind: 'offline' },
+      record: lead => void failures.push(`${scenario.name}: ${itemOf(lead.id).id} judged Tier 2`),
+      attorney: {
+        argue: async brief => {
+          const sealed = sealedIds.has(brief.leadId)
+          if (!sealed) reviewed += 1
+          const label = sealed
+            ? 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
+            : 'EXPLICIT_RESTRICTION_VIOLATED'
+          return {
+            kind: 'submitted',
+            args: replyOf(label, scenario.cite(itemOf(brief.leadId))),
+          }
+        },
+        spanClaims: liveSpanClaimCheckOf(
+          () => scriptedSpanModel(scenario.spanClaim),
+          judgedSpanClaimMessagesOf,
+        ),
       },
       liveness: LEXICAL_SPAN_LIVENESS,
       random: { kind: 'seeded', seed: 1 },
       secrets: [],
       lanes: 1,
-      signal,
+      signal: new AbortController().signal,
     })
-    if (expected.kind === 'never_reviewed') asExpected += excluded.get(expected.reason) ?? 0
-    for (const { candidate, result } of reviews) {
-      const settled = result.kind === 'abstain' ? result.settlement.reason : result.kind
-      const wanted = expected.kind === 'source_evidenced' ? expected.kind : expected.reason
+    for (const { subject, settlement } of summary.sourceAbstentions)
+      settledOf.set(subject.sourceLeadRef, settlement.reason)
+    if (expected.kind === 'never_reviewed') asExpected += summary.outcomes[expected.outcome] ?? 0
+    for (const [ref, settled] of settledOf) {
+      const wanted =
+        expected.kind === 'source_evidenced'
+          ? expected.kind
+          : expected.kind === 'abstain'
+            ? expected.reason
+            : expected.outcome
       if (settled === wanted) asExpected += 1
       else
-        failures.push(
-          `${scenario.name}: ${itemOf(candidate.subject.sourceLeadRef).id} settled ${settled}, expected ${wanted}`,
-        )
+        failures.push(`${scenario.name}: ${itemOf(ref).id} settled ${settled}, expected ${wanted}`)
     }
   }
   const items = run.items.length
   if (asExpected !== items)
     failures.push(`${scenario.name}: ${asExpected}/${items} items ended as expected`)
   if (expected.kind === 'never_reviewed' && reviewed > 0)
-    failures.push(`${scenario.name}: ${reviewed} reviewer conversations opened (expected 0)`)
+    failures.push(`${scenario.name}: ${reviewed} source reviews opened (expected 0)`)
   return { name: scenario.name, items, reviewed, persisted, asExpected }
 }
 

@@ -36,6 +36,7 @@ import {
   settleTier2Assessment,
   type JudgedAssessment,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
+import { LIVE_EFFECT } from './helpers/review-offer.ts'
 import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -62,7 +63,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
     operation,
     packetSha256: 'a'.repeat(64),
-    wireGate: { ok: true },
+    thinWire: LIVE_EFFECT,
     outcome: {
       kind: 'replied',
       reply: {
@@ -72,8 +73,9 @@ function judgedVerdict(operation: string): JudgedAssessment {
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: [{ path: 'src/notes.ts', startLine: 3, endLine: 9 }],
+        citations: [{ path: 'src/notes.ts', startLine: 3, endLine: 9, role: 'unguarded_path' }],
       },
       checks: [
         {

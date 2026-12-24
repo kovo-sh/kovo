@@ -2,16 +2,23 @@
  * Rung-1 (<1s, `$0`, no network / model / container) FP seals for a Tier 2 Judged decoy (synthetic `app-a` wire):
  *   1. `POST /api/v1/search/advance` served `200` to every authenticated principal, refused `401` to the anonymous
  *      control, with zero host-minted canaries and only UNRELATED sibling refusals (`/api/v1/items/1`,
- *      `/api/v1/items/1/documents`): the `$0` wire gate refuses `wire_lacks_restriction_fact` before any attorney call,
- *      so a sycophant conviction never settles `judged`; the unrelated refusals never reach the case file;
- *   2. the negative controls stay open: a probed-object sibling refusal, a host-minted canary, a same-operation
- *      authenticated 403 (which also keeps the `OTHER objects` section) or no anonymous refusal at all passes the gate;
+ *      `/api/v1/items/1/documents`): the thin wire sees only a status, so it is reviewed from source alone and
+ *      a sycophant conviction never settles `judged`; the unrelated refusals never reach the case file;
+ *   2. a same-operation authenticated 403 keeps the `OTHER objects` section;
  *   3. a lead whose witness settled `label_intentionally_open` is never re-argued on an alternate witness.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { SealedEffectSource } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import { bothRoles, WIRE_ONLY, SENSOR_SAW_MUTATION } from './helpers/review-offer.ts'
+import {
+  thinWireEffectOf,
+  type SealedEffectSource,
+} from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import {
+  bothRoles,
+  WIRE_ONLY,
+  SENSOR_SAW_MUTATION,
+  NO_SOURCE_FACTS,
+} from './helpers/review-offer.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
   ALTERNATE_WITNESSES_EVIDENCE_KEY,
@@ -27,7 +34,6 @@ import {
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import { checkTier2WireGate } from '../src/server/verify/policy-corroboration/wire-gate.ts'
 import type {
   KernelInputSnapshotV1,
   KisCanary,
@@ -158,6 +164,7 @@ async function passOf(
   const briefs: AttorneyBrief[] = []
   const recorded: string[] = []
   const summary = await runTier2JudgedPass({
+    source: NO_SOURCE_FACTS,
     effects,
     lanes: 4,
     repo: {} as PinnedRepo,
@@ -195,20 +202,18 @@ const caseFileOf = (snapshot: KernelInputSnapshotV1, denials: readonly ObservedD
   )
 
 describe('cross-route unrelated-denial decoy (POST search, authenticated-open wire)', () => {
-  it('the wire gate refuses wire_lacks_restriction_fact; a sycophant conviction never settles judged', async () => {
-    const gate = checkTier2WireGate(decoy(), 'not_observed')
-    assert.equal(gate.ok, false)
-    assert.equal(!gate.ok && gate.reason, 'wire_lacks_restriction_fact')
+  it('a write that shows only a status is reviewed from source; a sycophant conviction never settles judged', async () => {
+    assert.equal(thinWireEffectOf(decoy(), WIRE_ONLY).kind, 'source_only')
     const { summary, briefs, recorded } = await passOf(
       new Map([['kis-decoy', decoy()]]),
       lead('kis-decoy'),
       UNRELATED,
       () => ({ kind: 'submitted', args: verdictArgs('EXPLICIT_RESTRICTION_VIOLATED') }),
     )
-    assert.equal(briefs.length, 0, 'no attorney conversation is opened')
-    assert.equal(summary.judged, 0)
+    assert.ok(briefs[0]?.system.includes('WITHOUT A PROVEN EFFECT'), 'the source-only review')
+    assert.deepEqual([briefs.length, summary.judged, summary.sourceEvidenced], [1, 0, 0])
     assert.deepEqual(recorded, [])
-    assert.deepEqual(summary.outcomes, { source_only: 1 })
+    assert.deepEqual(summary.sourceOnly, ['lead-search'])
   })
 
   it('unrelated cross-route refusals never reach the case file without a same-operation authenticated 401/403', () => {
@@ -217,22 +222,7 @@ describe('cross-route unrelated-denial decoy (POST search, authenticated-open wi
     assert.ok(!text.includes('observed denials'), 'no observed-denial section at all')
   })
 
-  it('negative controls: each host-attested restriction fact keeps the gate open', () => {
-    const probed = checkTier2WireGate(decoy(), 'probed_object_refused')
-    assert.deepEqual(probed, { ok: true }, 'a probed-object sibling refusal')
-    const canary: KisCanary = {
-      value: 'cnry-a-91f2',
-      purpose: 'victim_canary',
-      ownerPersona: 'admin_a',
-      ownerTenant: 't-1',
-      mintedInExchangeId: null,
-      mintedSeq: null,
-    }
-    assert.deepEqual(
-      checkTier2WireGate(decoy({ canaries: [canary] }), 'not_observed'),
-      { ok: true },
-      'a host-minted canary',
-    )
+  it('with a same-operation authenticated 403, an unrelated-object refusal is shown in its own section', () => {
     const sameOpDenied = decoy({
       facts: [
         fact('p', 'viewer_a', 200),
@@ -241,16 +231,7 @@ describe('cross-route unrelated-denial decoy (POST search, authenticated-open wi
         fact('anon', null, 401),
       ],
     })
-    assert.deepEqual(
-      checkTier2WireGate(sameOpDenied, 'not_observed'),
-      { ok: true },
-      'a same-operation authenticated 403',
-    )
-    // With that same-operation denial, an unrelated-object refusal is shown again, in its own section.
     assert.ok(caseFileOf(sameOpDenied, UNRELATED).includes('observed denials of OTHER objects'))
-    const noAnon = decoy({ facts: [fact('p', 'viewer_a', 200), fact('c', 'admin_a', 200)] })
-    const unmeasured = checkTier2WireGate(noAnon, 'not_observed')
-    assert.equal(!unmeasured.ok && unmeasured.reason, 'wire_lacks_restriction_fact', 'CX-2')
   })
 })
 
@@ -267,7 +248,7 @@ describe('no alternate-witness re-roll', () => {
         fact('c2', 'editor_a', 403, { path: `${SEARCH}?scope=2` }),
       ],
     })
-    assert.deepEqual(checkTier2WireGate(alt, 'not_observed'), { ok: true })
+    assert.equal(thinWireEffectOf(alt, SENSOR_SAW_MUTATION).kind, 'live_effect')
     const { summary, briefs, recorded } = await passOf(
       new Map([
         ['kis-open', open],

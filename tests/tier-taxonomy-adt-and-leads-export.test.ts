@@ -329,7 +329,7 @@ test('leads.json + Markdown: only reviewed Tier 2 / Tier 3 rows; unreviewed lead
     label: 'SOURCE_EVIDENCED_DEFECT',
     vulnerabilityCase: 'The handler trusts req.body.accountId; [redacted:test] is never checked.',
     steelmanDefense: 'A gateway could verify the signature upstream.',
-    missingRuntimeProofReason: 'The provider secret is not configured in this environment.',
+    missingRuntimeProofReason: 'No HTTP exchange was recorded for this claim.',
     intakeCommitSha: 'c'.repeat(40),
     packetSha256: 'b'.repeat(64),
     citedSpans: [{ spanId: 'span-t3', path: 'src/routes/webhooks.ts', startLine: 42, endLine: 68 }],

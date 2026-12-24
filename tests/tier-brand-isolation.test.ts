@@ -36,6 +36,7 @@ import type {
 } from '../src/shared/brands.ts'
 import type { FindingSink } from '../src/server/verify/finding-sink.ts'
 import type { JudgedAssessment } from '../src/server/verify/policy-corroboration/verdict.ts'
+import type { DefenseAttorneyReply } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import type {
   CitedSpan,
   SpanVerification,
@@ -45,7 +46,6 @@ import {
   type SettledSourceEvidence,
   type SourceEvidenceIntakeRef,
   type SourceEvidenceOutcome,
-  type SourceEvidenceReply,
   type SourceEvidenceSettleInput,
 } from '../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
 import type { PolicyCorroboratedAssessmentsRepository } from '../src/server/storage/repos/policy-corroborated-assessments.ts'
@@ -341,21 +341,17 @@ const span = (path: string, commitSha = COMMIT): CitedSpan => ({
   text: 'router.post(path, handler)',
 })
 const verified = (s: CitedSpan): SpanVerification => ({ kind: 'verified', span: s })
-const reply = (over: Partial<SourceEvidenceReply> = {}): SourceEvidenceReply => ({
-  vulnerabilityCase:
+const reply = (over: Partial<DefenseAttorneyReply> = {}): DefenseAttorneyReply => ({
+  violationCase:
     'The handler mutates account state from the request body without a signature check.',
   steelmanDefense:
     'Checked the router mounts and the auth middleware; this route is exempted from both.',
-  guardCheckTrace:
-    'app.ts mounts the route before the session middleware; no handler-level check exists.',
-  missingRuntimeProofReason:
-    'The sandbox lacked the provider secret, so the handler branch was never reached.',
   platformGlobalAuthority: 'none',
   executedBranchData: 'tenant_private_or_state_change',
   executedBranchPolicy: 'restricted_or_bypassed',
   restrictionBasis: 'same_entity_read_restricted',
   requirementBasis: 'executable_production_code',
-  label: 'SOURCE_EVIDENCED_DEFECT',
+  label: 'EXPLICIT_RESTRICTION_VIOLATED',
   citations: [
     { path: 'src/routes/hook.ts', startLine: 42, endLine: 68, role: 'unguarded_path' },
     { path: 'src/routes/accounts.ts', startLine: 42, endLine: 68, role: 'restriction' },
@@ -371,6 +367,7 @@ const settle = (
     intake,
     vulnClass: 'authz',
     operation: 'write',
+    unproved: 'No HTTP exchange was recorded for this claim.',
     intakeCommitSha: COMMIT,
     packetSha256: 'a'.repeat(64),
     outcome,
@@ -378,7 +375,7 @@ const settle = (
   return settleSourceEvidencedVerdict(input)
 }
 const replied = (
-  over: Partial<SourceEvidenceReply> = {},
+  over: Partial<DefenseAttorneyReply> = {},
   checks: readonly SpanVerification[] = [
     verified(span('src/routes/hook.ts')),
     verified(span('src/routes/accounts.ts')),
@@ -407,6 +404,12 @@ describe('settleSourceEvidencedVerdict (Tier 3 Source-Evidenced host gate)', () 
       ['source_evidenced', false, false, false, 0, 'SOURCE_EVIDENCED_DEFECT'],
     )
     assert.deepEqual([v.intakeSource, v.wireWitness, v.citedSpans.length], ['board_lead', null, 2])
+    // Host facts, never the reviewer's words.
+    assert.equal(
+      v.guardCheckTrace,
+      'src/routes/hook.ts:42-68 (unguarded_path)\nsrc/routes/accounts.ts:42-68 (restriction)',
+    )
+    assert.equal(v.missingRuntimeProofReason, 'No HTTP exchange was recorded for this claim.')
     const witness = {
       leadId: 'lead-1',
       kisSnapshotId: 'kis-1',
@@ -422,17 +425,21 @@ describe('settleSourceEvidencedVerdict (Tier 3 Source-Evidenced host gate)', () 
       const r = settle(outcome)
       return r.kind === 'abstain' ? r.reason : r.kind
     }
-    assert.equal(reason({ kind: 'failed', detail: 'timeout' }), 'reviewer_failed')
-    assert.equal(reason({ kind: 'malformed', detail: 'label_not_offered' }), 'malformed_reply')
-    assert.equal(reason(replied({ label: 'MITIGATED_OR_GUARDED' })), 'label_mitigated_or_guarded')
+    assert.equal(reason({ kind: 'failed', detail: 'timeout' }), 'attorney_failed')
+    assert.equal(
+      reason({
+        kind: 'malformed',
+        parse: { kind: 'malformed', reason: 'label_not_offered', detail: 'x' },
+      }),
+      'malformed_reply',
+    )
+    assert.equal(
+      reason(replied({ label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' })),
+      'label_intentionally_open',
+    )
     assert.equal(reason(replied({ label: 'INSUFFICIENT_EVIDENCE' })), 'label_insufficient_evidence')
-    for (const field of [
-      'vulnerabilityCase',
-      'steelmanDefense',
-      'guardCheckTrace',
-      'missingRuntimeProofReason',
-    ] as const)
-      assert.equal(reason(replied({ [field]: '   ' })), 'blank_argument', field)
+    assert.equal(reason(replied({ violationCase: '   ' })), 'blank_argument')
+    assert.equal(reason(replied({ steelmanDefense: '   ' })), 'empty_steelman')
     assert.equal(reason(replied({ citations: [] }, [])), 'no_citation')
     const rejected: SpanVerification = {
       kind: 'rejected',
@@ -455,7 +462,6 @@ describe('settleSourceEvidencedVerdict (Tier 3 Source-Evidenced host gate)', () 
       ),
       'no_restriction_span',
     )
-    assert.equal(reason({ kind: 'fact_rejected', detail: 'x' }), 'fact_rejected')
     // The gate re-checks the facts itself: a defect outside the convicting tuple never mints.
     for (const over of [
       { platformGlobalAuthority: 'checked_and_held' },
@@ -470,11 +476,11 @@ describe('settleSourceEvidencedVerdict (Tier 3 Source-Evidenced host gate)', () 
       'span_unverified',
     )
     assert.equal(
-      reason(replied({}, undefined, { kind: 'mismatch', detail: 'x' })),
+      reason(replied({}, undefined, { kind: 'contradicted', detail: 'x' })),
       'span_claim_mismatch',
     )
     assert.equal(
-      reason(replied({}, undefined, { kind: 'check_failed', detail: 'x' })),
+      reason(replied({}, undefined, { kind: 'unverifiable', detail: 'x' })),
       'span_claim_check_failed',
     )
   })
@@ -638,7 +644,7 @@ function adtBaseline(files: Record<string, string>): Record<string, number> {
 describe('check-adt-boundary-bans tier firewall (real process)', () => {
   const NAMES_TIER3 =
     "import type { SourceEvidencedVerdict } from '../../shared/brands.ts'\nexport type X = SourceEvidencedVerdict<object, object>\n"
-  it('counts a SourceEvidencedVerdict named in the Judged or confirmation seam; the Tier 3 owner stays quiet', () => {
+  it('counts a SourceEvidencedVerdict named in the shared review or the confirmation seam; the Tier 3 owner stays quiet', () => {
     assert.deepEqual(
       adtBaseline({
         'src/server/orchestration/run-session-judged.ts': NAMES_TIER3,
@@ -651,13 +657,22 @@ describe('check-adt-boundary-bans tier firewall (real process)', () => {
       },
     )
   })
-  it('clean twin: the Judged seam naming its own Tier 2 brand is quiet', () => {
+  it('clean twin: the Judged mint naming its own Tier 2 brand is quiet; the shared review names neither brand', () => {
+    const NAMES_TIER2 =
+      "import type { PolicyCorroboratedVerdict } from '../../shared/brands.ts'\nexport type X = PolicyCorroboratedVerdict<object>\n"
+    assert.deepEqual(
+      adtBaseline({ 'src/server/verify/policy-corroboration/verdict.ts': NAMES_TIER2 }),
+      {},
+    )
     assert.deepEqual(
       adtBaseline({
-        'src/server/orchestration/run-session-judged.ts':
-          "import type { PolicyCorroboratedVerdict } from '../../shared/brands.ts'\nexport type X = PolicyCorroboratedVerdict<object>\n",
+        'src/server/orchestration/run-session-judged.ts': NAMES_TIER2,
+        'src/server/verify/policy-corroboration/attorney-runner.ts': NAMES_TIER2,
       }),
-      {},
+      {
+        'src/server/orchestration/run-session-judged.ts': 2,
+        'src/server/verify/policy-corroboration/attorney-runner.ts': 2,
+      },
     )
   })
 })

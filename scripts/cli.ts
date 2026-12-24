@@ -40,7 +40,7 @@ import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { store as operatorStore, Store } from '../src/server/store.ts'
 import { resolveLabColdBootDiscoveryMs } from '../src/server/run-safety-budgets.ts'
 import { hydrateCliResumeRun, loadCliResumeRun } from './lib/cli-resume-run.ts'
-import { createTier2PollDeadline } from './lib/tier2-poll-deadline.ts'
+import { createTier2PollDeadline, POLLER_REVIEW_EXTENDED_EVENT } from './lib/tier2-poll-deadline.ts'
 import { armRunCodeAuditorBackend, disarmRunCodeAuditorBackend } from '../src/server/engine/code-auditor-backend.ts'
 import { cliScanVerdict } from './lib/cli-scan-termination.ts'
 import { openCliLabSensorsHandoff } from './lib/cli-lab-sensors.ts'
@@ -485,8 +485,11 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     engine.armRunHardStop(runId, hardStop)
     engine.wake()
 
-    // Past the hard stop, a started Tier 2 Judged pass keeps its registered wall (bounded; `tier2-poll-deadline.ts`).
-    const stopAtMs = createTier2PollDeadline({ deadlineAt: hardStop.hardStopMs, readEventsAfter: id => storage.eventsAfter(runId, id) })
+    // Past the hard stop, a started post-loop review keeps its registered wall (bounded; `tier2-poll-deadline.ts`).
+    const stopAtMs = createTier2PollDeadline({
+      deadlineAt: hardStop.hardStopMs, readEventsAfter: id => storage.eventsAfter(runId, id),
+      onExtended: stopAt => storage.event(runId, POLLER_REVIEW_EXTENDED_EVENT, 'Stop deadline moved past the review.', { stopAt }),
+    })
     while (Date.now() < stopAtMs()) {
       const current = storage.run(runId)
       diag.runPhase = current.phase

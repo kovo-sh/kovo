@@ -23,7 +23,6 @@ import {
   type PinnedRepo,
   type SpanCitation,
 } from '../../../src/server/verify/policy-corroboration/span-attestor.ts'
-import type { ProbedObjectDenial } from '../../../src/server/verify/policy-corroboration/wire-gate.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -398,12 +397,6 @@ export function g4ObservedDenialsOf(c: G4Case): readonly ObservedDenialFact[] {
     ),
   })({ origin, method: c.method, pathTemplate: c.pathTemplate })
 }
-
-/** The probed-object denial fact the production pass derives for the item (`attorney-runner.ts#prepare`). */
-export const g4ProbedObjectDenialOf = (c: G4Case): ProbedObjectDenial =>
-  probeObjectSiblingDenied(g4ObservedDenialsOf(c), g4SnapshotOf(c), c)
-    ? 'probed_object_refused'
-    : 'not_observed'
 
 // ------------------------------------------------------------------------------------------------
 // Staged repos (one git commit per app; citations resolve only at that pinned intake commit)

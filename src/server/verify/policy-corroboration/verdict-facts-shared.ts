@@ -1,7 +1,6 @@
 /**
- * The closed verdict-fact vocabulary and the wire-reading guide both review tiers use (Tier 2 Judged `submit-verdict.ts`
- * / `case-file.ts`, Tier 3 Source-Evidenced `source-evidence/**`): one frozen array per fact, so the two tools can never
- * offer different values. Neutral by construction: this module imports no tier file (guard:
+ * The closed verdict-fact vocabulary and the wire-reading guide every blind review uses (`submit-verdict.ts`,
+ * `case-file.ts`, both tier mints): one frozen array per fact, so no two readers can ever offer different values. Neutral by construction: this module imports no tier file (guard:
  * `scripts/static-invariants/tier3-source-evidence-isolation.mts`, `NEUTRAL_HELPERS`).
  */
 import { assertNever } from '../../../shared/run-status.ts'

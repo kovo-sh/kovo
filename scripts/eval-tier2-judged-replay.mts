@@ -20,7 +20,7 @@
  *      field (reject code, verdict, missing fact, persona handles, tenant refs, exchange ids, request headers) leaves
  *      the brief byte-identical; parties are neutral tokens; no row / case / finding id or reject code is projected;
  *   4. strict effect routing: with no DB sensor, no write whose wire shows only a success status settles `judged`; every
- *      such violation is left to the source review (`wireOnly`), and no decoy settles either way;
+ *      such violation is argued from source alone (`wireOnly`), and no decoy settles either way;
  *   5. G4 recall: with the corpus's SYNTHETIC sensor facts (`g4SensorFactsOf`), under the `$0` truth-stub attorney, >= `MIN_G4_VIOLATION_RECALL` (17/17) G4 violation items settle
  *      `judged` while 0 open-by-design decoys do (the gate tests recall AND 0% decoy FP, never decoys alone);
  *   6. recall-miss corpus (`tests/fixtures/c111-open-by-design/recall-miss-fixtures.ts`): every vulnerable twin opens

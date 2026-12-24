@@ -60,7 +60,13 @@ import {
   loadG4WriteDecoys,
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import { bothRoles, offerOf, SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
+import {
+  bothRoles,
+  offerOf,
+  SENSOR_SAW_MUTATION,
+  WIRE_ONLY,
+  NO_SOURCE_FACTS,
+} from './helpers/review-offer.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
@@ -371,11 +377,12 @@ function caseOf(lead: StoredVerificationLead, snapshot: KernelInputSnapshotV1): 
   const [entry] = selectUnifiedReviewCandidates(
     {
       leads: [lead],
-      witnessesOf: () => [snapshot],
+      witnessesOf: () => ({ readable: [snapshot], complete: true }),
       observedDenialsOf: () => [],
       effects: SENSOR_SAW_MUTATION,
       secrets: [],
       personaLabelOf: () => null,
+      source: NO_SOURCE_FACTS,
     },
     hostDrawOf({ kind: 'seeded', seed: 5 }),
   )
@@ -546,6 +553,7 @@ function passOver(
 ) {
   const recorded: string[] = []
   const summary = runTier2JudgedPass({
+    source: NO_SOURCE_FACTS,
     repo,
     leads,
     snapshotOf: () => snapshot,
@@ -564,7 +572,7 @@ function passOver(
   return summary.then(s => ({ summary: s, recorded }))
 }
 
-test('the pass: a served-only write is left to the source review; a sensor-attested one settles on the same reply', async () => {
+test('the pass: a served-only write settles only as a source review; a sensor-attested one settles on the same reply', async () => {
   const violation = loadG4Cases().find(c => c.id === 'notes-delete-project')!
   const snapshot = g4SnapshotOf(violation)
   const lead = leadOf(violation.id, snapshot)
@@ -576,7 +584,8 @@ test('the pass: a served-only write is left to the source review; a sensor-attes
   })
   const served = await passOver(repo, [lead], snapshot, attorney('consistent'))
   assert.deepEqual(served.summary.sourceOnly, [lead.id])
-  assert.deepEqual([served.summary.argued, served.recorded], [0, []])
+  assert.deepEqual([served.summary.judged, served.recorded], [0, []])
+  assert.deepEqual(served.summary.outcomes, { source_evidenced: 1 })
 
   const effects = SENSOR_SAW_MUTATION
   const attested = await passOver(repo, [lead], snapshot, attorney('consistent'), { effects })

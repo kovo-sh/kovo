@@ -21,9 +21,8 @@ import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import {
   bindLiveAttorney,
   type Tier2AttorneyBinder,
-  type Tier2JudgedSession,
 } from '../src/server/orchestration/run-session-judged.ts'
-import { runJudgedPass } from './helpers/judged-pass.ts'
+import { runJudgedPass, type JudgedPassSession } from './helpers/judged-pass.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
@@ -44,7 +43,7 @@ import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 /** The fixture's committed repo pinned in its own object store (a `repo_git` pin owns nothing to release). */
-const pinnedRepoOf = async (session: Tier2JudgedSession) => {
+const pinnedRepoOf = async (session: JudgedPassSession) => {
   const pin = await pinRepoIntake(
     session.repoDir!,
     session.intakeSnapshotParent,
@@ -99,7 +98,6 @@ async function fixture(t: TestContext) {
     { storage, trace: createSeamTrace() },
     { id: run.id },
     createConfirmedOperationLedger(),
-    0,
   )
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const recording = new Proxy(storage, {
@@ -115,9 +113,9 @@ async function fixture(t: TestContext) {
         : value
     },
   })
-  const session: Tier2JudgedSession = {
+  const session: JudgedPassSession = {
     run: storage.run(run.id),
-    assignment: { id: 'w-judged' } as Tier2JudgedSession['assignment'],
+    assignment: { id: 'w-judged' } as JudgedPassSession['assignment'],
     repoDir: repo,
     intakeSnapshotParent: join(dir, 'intake-pins'),
     secrets: [],
@@ -160,6 +158,7 @@ const stub = (citations: readonly SpanCitation[], cases: string[] = []): Tier2At
   }
   return () => ({
     kind: 'bound',
+    model: 'scripted',
     network: { kind: 'offline' },
     port,
     close: async () => undefined,
@@ -316,6 +315,7 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
   }
   await runJudgedPass(session, () => ({
     kind: 'bound',
+    model: 'scripted',
     network: { kind: 'offline' },
     port,
     close: async () => undefined,
@@ -360,6 +360,7 @@ const scriptedLoop = (script: readonly string[], toolResults: string[]): Tier2At
   }
   return () => ({
     kind: 'bound',
+    model: 'scripted',
     network: { kind: 'offline' },
     port,
     close: async () => undefined,
@@ -585,7 +586,7 @@ test('a missing repo skips synchronously, an unpinnable one after its lazy seal;
     deadlineMs: 0,
     maxWallMs: 1,
   }
-  const reasonOf = (s: Tier2JudgedSession, config: ReturnType<typeof buildTier2AttorneyConfig>) => {
+  const reasonOf = (s: JudgedPassSession, config: ReturnType<typeof buildTier2AttorneyConfig>) => {
     const b = bindLiveAttorney({ ...bindInput, session: s, config }, OFFLINE_ADJUDICATOR)
     return b.kind === 'unavailable' ? b.reason : 'bound'
   }

@@ -9,7 +9,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
-import { evaluateWireWallOfframp } from '../src/server/engine/coding-swarm/wire-wall-offramp.ts'
 import { corroborateSingleSoftDenial } from '../src/server/verify/coding-prove/tactics/role-dominance.tactic.ts'
 import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
 import type {
@@ -241,34 +240,6 @@ test('clean twin: a public 204 (anon served, or no anon denial) never admits', (
   ])
   assert.equal(noAnon.leads.length, 0)
   assert.deepEqual(Object.fromEntries(noAnon.drops), { reject_class_not_admissible: 1 })
-})
-
-const wallOf = (row: SealedKisRow) => evaluateWireWallOfframp(row.snapshot, row.id)
-
-test('pmr-ad63f79fc1bb: the ceiling is claimed only for a capsule the lattice and the wire gate admit', () => {
-  const code = 'missing_state_readback'
-  const wall = (anonStatus?: number, body?: string) => {
-    const facts = bodyless204('w', CACHE, code, anonStatus)
-    return wallOf(
-      capsule('kis-w', [{ ...facts[0]!, ...(body === undefined ? {} : { body }) }, facts[1]!], {
-        reasonCode: code,
-      }),
-    )
-  }
-  assert.deepEqual(wall(), {
-    wall: 'readbackless_204',
-    reasonCode: code,
-    anonStatus: 401,
-    kisId: 'kis-w',
-  })
-  assert.equal(wallOf(markupWrite('kis-m', 'owner_a'))?.wall, 'markup_readback')
-  // Public, unmeasured, unpremised, prober-only echo, or not bodyless: the round stays an open rejection.
-  assert.equal(wall(204), null)
-  assert.equal(wall(401, '<html></html>'), null)
-  assert.equal(wallOf(markupWrite('kis-e', 'member_a')), null)
-  const facts = bodyless204('n', CACHE, code)
-  assert.equal(wallOf(capsule('kis-n', facts.slice(0, 1), { reasonCode: code })), null)
-  assert.equal(wallOf(capsule('kis-p', facts, { reasonCode: code, premise: null })), null)
 })
 
 // ------------------------------------------------------------------------------------------------

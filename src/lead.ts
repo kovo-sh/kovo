@@ -74,7 +74,7 @@ export interface KernelRejectLead extends VerificationLeadCore {
 /**
  * A live authenticated 2xx explore hit no prove round ever sealed (`selectUnprovedExploreLeads`): no kernel attempt,
  * so no reject code and no persisted snapshot. The Judged pass argues it over an in-memory capsule of its cited raw
- * broker rows (`judged-lead-snapshots.ts`), admitted only through the host wire gate; otherwise it stays an internal lead.
+ * broker rows (`judged-lead-snapshots.ts`), admitted only through the `$0` thin wire; otherwise it stays an internal lead.
  */
 export interface UnprovedExploreLead extends VerificationLeadCore {
   readonly admitClass: 'explore_unproved'

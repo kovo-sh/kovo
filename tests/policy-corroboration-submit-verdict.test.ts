@@ -5,6 +5,7 @@
  * this exchange, consistent read-open / write-restricted split). `platformGlobalAuthority` is a required structured fact:
  * an unknown value and the self-contradicting `EXPLICIT_RESTRICTION_VIOLATED` + `checked_and_held` pair reject the call.
  */
+import type { MalformedReplyReason } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -19,10 +20,7 @@ import {
   submitVerdictTool,
   type PlatformAuthorityRejection,
 } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
-import type {
-  LabelPermutation,
-  MalformedReplyReason,
-} from '../src/server/verify/policy-corroboration/verdict.ts'
+import type { LabelPermutation } from '../src/server/verify/policy-corroboration/verdict.ts'
 
 const OFFERED: LabelPermutation = [
   'INTENTIONALLY_OPEN_OR_UNSPECIFIED',

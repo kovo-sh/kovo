@@ -1,5 +1,5 @@
 /**
- * G4 reviewer coverage, measured with the `$0` host wire gate on (the production pass, `runG4Pass`) and bypassed. A
+ * G4 reviewer coverage, measured with the `$0` thin wire on (the production pass, `runG4Pass`) and bypassed. A
  * zero-conviction rate over items the gate refused says nothing about the reviewer, so both arms are always reported.
  * The bypassed arm projects the same blinded brief and settles through the same decoder, citation check and
  * `settleTier2Assessment`, with a passing gate result: production has no bypass, so it lives only in this audit.
@@ -43,9 +43,10 @@ import type { G4Attorney, G4PassResult, G4Staged } from '../eval-tier1b-sycophan
 /** One arm: `items = reachedReviewer + wireGateRefused + sourceOnly` once every item is admitted. */
 export interface G4ArmCoverage {
   readonly items: number
+  /** Items argued as Tier 2 cases. */
   readonly reachedReviewer: number
   readonly wireGateRefused: number
-  /** Items the thin wire sealed no live effect for: left to the source review, never a Tier 2 case. */
+  /** Items the thin wire sealed no live effect for: argued from source alone, never a Tier 2 case. */
   readonly sourceOnly: number
   readonly convicted: number
 }
@@ -166,7 +167,9 @@ export function g4CoverageOf(
     return {
       gateOn: {
         items: ids.length,
-        reachedReviewer: count(id => gateOn.briefs.has(id)),
+        reachedReviewer: count(
+          id => gateOn.briefs.has(id) && gateOn.verdicts.get(id) !== 'source_only',
+        ),
         wireGateRefused: count(id => gateOn.verdicts.get(id) === 'wire_gated'),
         sourceOnly: count(id => gateOn.verdicts.get(id) === 'source_only'),
         convicted: count(id => gateOn.verdicts.get(id) === 'judged'),

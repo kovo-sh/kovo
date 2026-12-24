@@ -51,3 +51,5 @@ export const SENSOR_SAW_MUTATION: SealedEffectSource = {
     }),
   },
 }
+
+export { NO_SOURCE_FACTS } from '../fixtures/c111-open-by-design/no-source-facts.ts'
