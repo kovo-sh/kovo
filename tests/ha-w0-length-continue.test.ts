@@ -115,7 +115,8 @@ describe('worker loop: length-truncated text turn', () => {
     const llm = scriptedPort(
       [
         { text: 'partial analysis of the route tab', stop: 'length' },
-        // The clean prose reply ends the child's session.
+        // The clean prose reply is warned once; the next one ends the child's session.
+        { text: 'area exhausted', stop: 'stop' },
         { text: 'area exhausted', stop: 'stop' },
       ],
       seen,
@@ -142,7 +143,7 @@ describe('worker loop: length-truncated text turn', () => {
       toolOutputMaxBytes: 16_384,
     })
     assert.equal(r.stopReason, 'finished')
-    assert.equal(seen.length, 2, 'the truncated turn never ended the session')
+    assert.equal(seen.length, 3, 'the truncated turn never ended the session')
     assert.equal(
       counters.filter(n => n === 'coding_swarm_minimal.llm.length_continuation').length,
       1,

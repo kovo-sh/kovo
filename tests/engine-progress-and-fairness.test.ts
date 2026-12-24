@@ -241,8 +241,8 @@ describe('minimal worker progress + sandbox resilience', () => {
       deadlineMs: () => 1_000_000,
     })
     assert.equal(r.stopReason, 'finished')
-    // Turn 4: the child's prose reply ends its session.
-    assert.equal(r.turns, 4)
+    // Turn 4: the child's prose reply is warned once; turn 5's ends its session.
+    assert.equal(r.turns, 5)
     // Append-only: every request extends the previous one byte-for-byte (no rewrite, no compaction).
     for (let i = 1; i < seen.length; i += 1) {
       const prev = JSON.stringify(seen[i - 1])

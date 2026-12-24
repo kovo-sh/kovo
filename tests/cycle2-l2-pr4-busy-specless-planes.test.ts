@@ -76,7 +76,9 @@ describe('(a) busy spec-less rows', () => {
     const round = { workerId: 'w1', roundId: 'r1', personaCount: 2, plane: tempDir() }
     ledger.foldExplore({ ...round, exchanges })
     return rootIdleSurfaceOf({
-      idleWorkerSlots: 0,
+      maxChildren: 1,
+      activeChildren: 1,
+      repeatedRejectClasses: [],
       remainingWallSec: null,
       tier0Open: () => [],
       unprobedRouteFamilies: () => [],
@@ -90,6 +92,7 @@ describe('(a) busy spec-less rows', () => {
       slots: 'busy',
       noWriteSiblingOps: [],
       observedReadOnlyIdRoutes: ['GET /api/items/:id'],
+      repeatedRejectClasses: [],
     }
     const get = ['GET', '/api/items/1', 200] as const
     assert.deepEqual(surfaceAfter([get]), owed)

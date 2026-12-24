@@ -191,7 +191,9 @@ describe('single-stratum live write footholds surface as unprovedLive2xxOps', ()
       assert.equal(unproved.has(op), false, op)
 
     const surface = rootIdleSurfaceOf({
-      idleWorkerSlots: 1,
+      maxChildren: 1,
+      activeChildren: 0,
+      repeatedRejectClasses: [],
       remainingWallSec: null,
       tier0Open: () => [],
       unprobedRouteFamilies: () => [],

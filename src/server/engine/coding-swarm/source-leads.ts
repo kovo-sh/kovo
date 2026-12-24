@@ -35,6 +35,7 @@ export interface SourceLeadEmitterOptions {
 export class SourceLeadEmitter {
   private readonly o: SourceLeadEmitterOptions
   private cursor = 0
+  private lastReply = ''
 
   constructor(o: SourceLeadEmitterOptions) {
     this.o = o
@@ -57,10 +58,11 @@ export class SourceLeadEmitter {
     }
   }
 
-  /** A child's final text reply (its session's last word); a blank reply carries no lead. */
+  /** A child's text-only reply (possibly its session's last word); a blank or repeated reply carries no new lead. */
   finalReply(text: string): void {
-    if (this.o.role.kind === 'child' && text.trim())
-      this.emit('final_reply', null, UNANCHORED_LEAD, text)
+    if (this.o.role.kind !== 'child' || !text.trim() || text === this.lastReply) return
+    this.lastReply = text
+    this.emit('final_reply', null, UNANCHORED_LEAD, text)
   }
 
   private emit(

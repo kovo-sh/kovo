@@ -130,8 +130,8 @@ describe('minimal worker abort propagation', () => {
     const { r, executed } = await runWorker(llm, ac)
     assert.equal(r.stopReason, 'finished')
     assert.deepEqual(executed, ['ls a'])
-    // The child's prose reply ends its session.
-    assert.equal(seen.length, 2)
+    // The child's first prose reply is warned once; its next one ends its session.
+    assert.equal(seen.length, 3)
     for (const req of seen) assert.equal(req.signal, ac.signal)
   })
 

@@ -5,7 +5,7 @@
  *   - `wait_for_workers` appends the untouched tier-0 / unprobed route-family names only while a worker slot is idle;
  *   - the run route ledger keys families by the one shared `extractRouteFamily` (any template-placeholder syntax folds),
  *     and any settled prove retires its family;
- *   - a child's prose-only reply ends its session cleanly (no host nudge); the Turn-0 prompt head is byte-identical.
+ *   - a child's prose-only reply gets no Root narration notice (its one warning: `WorkerTurnShape.endWarning`); the Turn-0 prompt head is byte-identical.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -133,6 +133,7 @@ describe('Root untouched-surface raw facts', () => {
         routeCoverageFile: null,
         notFoundOnlyRoutes: [],
         thrashRoutes: [],
+        repeatedRejectClasses: [],
       },
     ])
     assert.match(out.kind === 'output' ? out.text : '', /"\/api\/orders"/)
@@ -206,7 +207,7 @@ describe('Root untouched-surface raw facts', () => {
 })
 
 describe('child prose-only reply', () => {
-  it('ends the session of a child with no host notice', () => {
+  it('is no Root narration: a child gets no narration notice', () => {
     assert.equal(narrationNotice({ kind: 'child', brief: 'probe' }), null)
   })
 

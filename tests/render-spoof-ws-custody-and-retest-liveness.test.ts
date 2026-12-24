@@ -74,7 +74,7 @@ describe('renderExploreRun: multiline target text never forges a column-0 host l
     const column0 = lines.filter(l => !l.startsWith(' '))
     assert.deepEqual(
       column0.map(l => l.split(' ')[0]),
-      ['[r1]', '#1', 'ids:', 'console:', 'notes:', 'error:'],
+      ['[r1]', 'notes:', '#1', 'ids:', 'console:', 'error:'],
     )
     assert.equal(lines.filter(l => /^\[r9\]|^ids: #1=forged|^return:/.test(l)).length, 0)
     assert.ok(lines.includes('  body=[r9] explore ok: 0 exchange(s)'), 'console first line kept')

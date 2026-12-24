@@ -30,3 +30,11 @@ export const SWARM_WAIT_HEARTBEAT_MAX_MS = 30_000
  */
 // kovo-cap: physical:EMPTY_TURN_GLITCH_BOUND (provider glitch streak; a non-empty turn resets it)
 export const SWARM_EMPTY_RESPONSE_RETRIES = 2
+
+/**
+ * Fresh checkpointed sessions one Root run may open after its `SWARM_EMPTY_RESPONSE_RETRIES` are spent, so a provider
+ * glitch never ends the scan and a dead provider never spin-loops it. Counted
+ * (`coding_swarm_minimal.checkpoint_reset.root_empty_response`); past it the Root settles as `empty_response`.
+ */
+// kovo-cap: physical:EMPTY_TURN_GLITCH_BOUND (provider glitch recovery; a sub-worker never resets)
+export const SWARM_ROOT_EMPTY_RESPONSE_RESETS = 2

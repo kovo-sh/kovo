@@ -84,7 +84,7 @@ async function runSteps(
     calls: () => turn,
     spendUsd: () => 0,
     async complete(req) {
-      if (turn > 0) {
+      if (turn > 0 && turn <= steps.length) {
         const last = req.messages.at(-1) as { content: string }
         outputs.push(last.content)
         lastRun.push(readFileSync(join(scratchDir, 'last-run.out'), 'utf8'))
