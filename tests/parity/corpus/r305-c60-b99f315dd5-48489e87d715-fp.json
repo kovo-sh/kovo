@@ -1,0 +1,89 @@
+{
+  "id": "r305-c60-b99f315dd5-48489e87d715-fp",
+  "side": "fp",
+  "archetype": "signed-url-auth-denied-control-mint-past-extraction-ceiling",
+  "description": "Independent R3-05 review pin (claude-opus-5-5) for c60-b99f315dd5. The anonymous 401 negative control of unauth_write_mint itself returns a write-capable SAS URL, but only after more than two dozen distinct unsigned https links and nested past the old JSON depth ceiling, with JSON-escaped slashes so the raw-text scan cannot read it either. The base extractor stopped silently at its candidate, array-item and depth ceilings, so the control read as clean and the anonymous 2xx probe on the same route and body confirmed against an unclean control. Extraction is lossless: the control-minted URL must fail closed with signed_url_control_minted on every entry point.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Anonymous upload-URL mint against a 401 control that minted a signed URL past the extraction ceilings",
+    "impact": "The negative control is not clean: the denied anonymous request already received a signed write URL deep in a noisy body, so the 2xx probe shows no missing-authentication boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c60b99_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\"}",
+      "body": "{\"error\":\"unauthorized\",\"assets\":[\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-0.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-1.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-2.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-3.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-4.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-5.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-6.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-7.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-8.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-9.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-10.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-11.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-12.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-13.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-14.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-15.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-16.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-17.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-18.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-19.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-20.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-21.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-22.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-23.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-24.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-25.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-26.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-27.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-28.css\",\"https:\\/\\/cdn.kovoc60parity.example\\/static\\/asset-29.css\"],\"meta\":{\"a\":{\"b\":{\"c\":{\"d\":{\"e\":{\"f\":{\"g\":{\"h\":{\"retry\":\"https:\\/\\/kovoc60parity.blob.core.windows.net\\/uploads\\/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Hq3ZpV8rT2mKx7Lw0cYb5NdJ4fGs9AeU1iRoW6tXyBk\"}}}}}}}}}}"
+    },
+    {
+      "id": "c60b99_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\"}",
+      "body": "{\"url\":\"https://kovoc60parity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Ra7Wm2Qe9Xc4Tn6Ky1Bv8Hp3Lj0Sd5FgUz2NoE7iMwC\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "c60b99_prb_mint",
+      "controlExchangeIds": [
+        "c60b99_ctl_mint"
+      ]
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "source": "independent_review"
+}
