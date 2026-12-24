@@ -47,10 +47,31 @@ export function parseGrepLine(
   return Number.isInteger(line) && line >= 1 ? { path: raw.slice(0, a), line } : null
 }
 
+/** Strip every leading `./` and `/` from a path. */
+function stripLeading(raw: string): string {
+  let p = raw
+  while (p.startsWith('/') || p.startsWith('./')) p = p.slice(p.startsWith('/') ? 1 : 2)
+  return p
+}
+
+/**
+ * A path as a caller writes it (`/repos/a.ts` from the container mount, `repos/a.ts`, `./a.ts`, `/a.ts`) -> the
+ * repo-relative form the graph stores. A repository with its own top-level `repos/` directory (`ownsReposDir`) keeps a
+ * relative `repos/...` path as written; an absolute `/repos/...` path always names the mount (`/repos` itself is `''`,
+ * the whole repository).
+ */
+function normalizeGraphPath(raw: string, ownsReposDir: boolean): string {
+  const p = stripLeading(raw)
+  const mounted = `${p}/`.startsWith('repos/') && (raw.startsWith('/') || !ownsReposDir)
+  return mounted ? stripLeading(p.slice('repos/'.length)) : p
+}
+
 export class QuerySession {
   readonly out: string[] = []
   readonly err: string[] = []
   private readonly root: string
+  /** Looked up on the first path argument (`null` = not yet). */
+  private ownsReposDir: boolean | null = null
   private readonly sourceCache = new Map<string, readonly string[]>()
 
   readonly db: DatabaseSync
@@ -61,6 +82,13 @@ export class QuerySession {
     this.opts = opts
     const row = db.prepare("SELECT value FROM meta WHERE key = 'root'").get()
     this.root = rowOf(must(row, 'meta root'), { value: 'str' }).value
+  }
+
+  /** {@link normalizeGraphPath} against this graph's repository. */
+  graphPath(raw: string): string {
+    this.ownsReposDir ??=
+      this.db.prepare("SELECT 1 FROM files WHERE path LIKE 'repos/%' LIMIT 1").get() !== undefined
+    return normalizeGraphPath(raw, this.ownsReposDir)
   }
 
   emit(json: object, text: string): void {
@@ -82,7 +110,7 @@ export class QuerySession {
       `SELECT ${DEF_COLS} FROM defs d WHERE d.path = ? AND ? BETWEEN d.start_line AND d.end_line
        ORDER BY d.start_line DESC, d.end_line ASC LIMIT 1`,
     )
-    return rowsOf(stmt.all(path, line), DEF)
+    return rowsOf(stmt.all(this.graphPath(path), line), DEF)
   }
 
   /**
@@ -102,10 +130,10 @@ export class QuerySession {
         DEF,
       )
     if (target.includes('/')) {
-      let clean = target.startsWith('./') ? target.slice(2) : target
-      while (clean.startsWith('/')) clean = clean.slice(1)
+      let clean = this.graphPath(target)
       while (clean.endsWith('/')) clean = clean.slice(0, -1)
-      const rows = q(`d.path = ? OR d.path LIKE (? || '/%')`, clean, clean)
+      const rows =
+        clean === '' ? q('TRUE') : q(`d.path = ? OR d.path LIKE (? || '/%')`, clean, clean)
       if (rows.length > 0) return rows
     }
     if (target.includes('.')) {
