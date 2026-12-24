@@ -16,10 +16,10 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types
 import {
   type BrokerExchangeResult,
   type Grant,
-  RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import type { HostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -68,7 +68,7 @@ test('a server-rotated vault session cookie keeps persona_vault custody on the a
     personas: new Map([['owner_a', owner]]),
     secrets: [{ value: VAULT_SID, placeholder: '[redacted:owner_a]' }],
   }
-  const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  const broker = new SealedRunBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   t.after(() => broker.closeTransport())
   const send = (
     path: string,
@@ -77,6 +77,7 @@ test('a server-rotated vault session cookie keeps persona_vault custody on the a
     broker.executeHttp(
       {
         hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
         origin,
         method: 'GET',
         pathAndQuery: path,
