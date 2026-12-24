@@ -13,10 +13,7 @@ import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import {
-  type BrokerExchangeResult,
-  type Grant,
-} from '../src/server/boundary/transport/broker.ts'
+import { type BrokerExchangeResult, type Grant } from '../src/server/boundary/transport/broker.ts'
 import type { HostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
