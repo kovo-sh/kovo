@@ -10,7 +10,7 @@
  * custody never relaxes it (an anonymous or credential-free control swapping `{"org":"org-a"}` for `{"org":"org-b"}`
  * is refused for another object, not for its missing credential), and a body with no single field reading (mixed JSON
  * / urlencoded encodings, multipart, text, malformed or cut JSON) never binds unless byte-identical; only the CSRF
- * relations read a urlencoded probe beside a flat all-string JSON control pair by pair.
+ * relations read a urlencoded probe beside a flat scalar JSON control pair by pair ({@link JsonFieldReading}).
  *
  * Every widening is named by the calling oracle ({@link DeniedControlBody}): `factor_added` (a step-up wrong-factor
  * control and its anonymous replay: the probe's body plus exactly the host-attested factor field(s),
@@ -19,7 +19,12 @@
  * `canary_leaves` (a CSRF unauth control writing its own value in the probe's canary slots). Pure and synchronous.
  */
 import { hasMediaType } from '../../core/http/header-read.ts'
-import { parseWireJsonText, type WireJson } from '../../core/json/wire-json.ts'
+import {
+  parseWireJsonText,
+  readSpelledLeaf,
+  spelledJsonReading,
+  type WireJson,
+} from '../../core/json/wire-json.ts'
 import { isObservedOperation, operationsAgree, requestOperation } from './observed-operation.ts'
 import { isMaskedWireValue, type HeaderPlane } from './request-credentials.ts'
 
@@ -383,8 +388,9 @@ function restBodyBinds(
   if (ja.kind === 'unique' && jb.kind === 'unique') return jsonBodiesRelate(ja, jb, relation)
   if (relation.kind === 'csrf_valid' || relation.kind === 'canary_leaves') {
     // A CSRF probe is a cross-site form (a CORS simple request) beside the app's own JSON write and its anonymous
-    // replay: one flat field reading each (a urlencoded body, or a flat all-string JSON object) relates pair by pair.
-    const [pa, pb] = [fieldPairsOf(probe, ja), fieldPairsOf(control, jb)]
+    // replay: one flat field reading each (a urlencoded body, or a flat scalar JSON object) relates pair by pair.
+    const leaves: JsonFieldReading = relation.kind === 'csrf_valid' ? 'keys_only' : 'form_text'
+    const [pa, pb] = [fieldPairsOf(probe, ja, leaves), fieldPairsOf(control, jb, leaves)]
     return pa !== null && pb !== null && formBodiesRelate(pa, pb, relation)
   }
   if (ja.kind !== 'invalid_or_truncated' || jb.kind !== 'invalid_or_truncated') return false
@@ -413,22 +419,44 @@ function bodylessProbeFactorBinds(
 
 /**
  * The body's one flat field reading as sorted urlencoded pairs: a body its sealed `content-type` declares urlencoded
- * that is no JSON, or an undeclared flat JSON object of string leaves (percent-encoded `key=value` pairs); `null` = any
- * other reading (nested / non-string JSON, a JSON text declared urlencoded, multipart, text, malformed or cut JSON).
+ * that is no JSON, or an undeclared flat JSON object of scalar leaves read by `leaves` (percent-encoded `key=value`
+ * pairs); `null` = any other reading (nested JSON, a JSON text declared urlencoded, multipart, text, malformed or cut
+ * JSON).
  */
-function fieldPairsOf(p: BodyPlanes, json: WireJson): Pairs | null {
+function fieldPairsOf(p: BodyPlanes, json: WireJson, leaves: JsonFieldReading): Pairs | null {
   const form = declaresForm(p)
   if (json.kind === 'invalid_or_truncated') return form ? sortedPairs(p.body!) : null
-  return form || json.kind !== 'unique' ? null : jsonFieldPairs(json.value)
+  return form || json.kind !== 'unique' ? null : jsonFieldPairs(json, leaves)
 }
 
-/** A flat all-string JSON object as sorted urlencoded pairs (`null` = nested, non-string or no object). */
-function jsonFieldPairs(value: unknown): Pairs | null {
-  if (!isPlainObject(value)) return null
-  const entries = Object.entries(value)
-  if (entries.length === 0 || !entries.every(([, v]) => typeof v === 'string')) return null
-  const encode = (t: string): string => encodeURIComponent(t)
-  return sortedPairs(entries.map(([k, v]) => `${encode(k)}=${encode(v as string)}`).join('&'))
+/**
+ * recall-5fc3893cf9: how a flat JSON object's scalar leaves read as form fields. `keys_only` (`csrf_valid`: keys and
+ * arity bind, values are free): every scalar leaf (string, number, `true` / `false` / `null`) is one field, so the
+ * verdict never turns on a free leaf's JSON type. `form_text` (`canary_leaves`: values bind pair by pair against
+ * urlencoded text): a string by its decoded text, a number by its verbatim wire numeral (`1.0` never reads as `1`); a
+ * `true` / `false` / `null` literal has no form text reading (a form decoder reads `false` as a non-empty string), so it
+ * never binds.
+ */
+type JsonFieldReading = 'keys_only' | 'form_text'
+
+/** A flat JSON object of scalar leaves as sorted urlencoded pairs (`null` = nested, unread by `leaves`, or no object). */
+function jsonFieldPairs(json: UniqueJson, leaves: JsonFieldReading): Pairs | null {
+  const spelled = spelledJsonReading(json)
+  if (!isPlainObject(spelled)) return null
+  const fields: string[] = []
+  for (const [k, v] of Object.entries(spelled)) {
+    const text = fieldTextOf(v, leaves)
+    if (text === null) return null
+    fields.push(`${encodeURIComponent(k)}=${encodeURIComponent(text)}`)
+  }
+  return fields.length === 0 ? null : sortedPairs(fields.join('&'))
+}
+
+/** One spelled scalar leaf's form text under `leaves` (`null` = a container, or a literal `form_text` cannot read). */
+function fieldTextOf(v: unknown, leaves: JsonFieldReading): string | null {
+  if (typeof v === 'string') return readSpelledLeaf(v)?.spelling ?? null
+  if (typeof v === 'boolean' || v === null) return leaves === 'keys_only' ? String(v) : null
+  return null
 }
 
 type UniqueJson = Extract<WireJson, { readonly kind: 'unique' }>
@@ -501,11 +529,11 @@ function formBodiesRelate(probe: Pairs, control: Pairs, relation: ReadBodyRelati
   return pairValueDiffs(rest(probe), rest(control)) === 0
 }
 
-/** The replayed accepted control's field pairs (a flat all-string JSON body reads as its urlencoded pairs). */
+/** The replayed accepted control's field pairs (a flat scalar JSON body reads as its `form_text` urlencoded pairs). */
 function replayedPairs(raw: string | null): Pairs {
   if (raw === null) return []
   const json = parseWireJsonText(raw)
-  return json.kind === 'unique' ? (jsonFieldPairs(json.value) ?? []) : sortedPairs(raw)
+  return json.kind === 'unique' ? (jsonFieldPairs(json, 'form_text') ?? []) : sortedPairs(raw)
 }
 
 /** Key-aligned pairs (`sortedPairs`: each value keeps its leading `=`) differing only where the probe's is the canary. */
