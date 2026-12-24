@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { SOURCE_ROUTES_FILE } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
+import { placeholderName } from '../src/server/core/url/route-template.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import {
@@ -168,6 +169,18 @@ describe('source route parameter normalization', () => {
       boundSink(t).register(cases.map(([raw]) => raw)),
       cases.map(([, canonical]) => canonical),
     )
+  })
+
+  it('shares the one placeholderName grammar: [id] / {id} / {id:uuid} / <int:id> are one row', t => {
+    const { register } = boundSink(t)
+    assert.deepEqual(register(['/x/[id]', '/x/{id}', '/x/{id:uuid}', '/x/<int:id>', '/x/:id']), ['/x/:id'])
+    for (const [raw, name] of [
+      ['[...slug]', 'slug'],
+      ['{code:[0-9]{4}}', 'code'],
+      ['{orgId:string}', 'orgId'],
+    ] as const)
+      assert.equal(placeholderName(raw), name, raw)
+    for (const raw of ['{a:x}-{b:y}', '{name}.json', '<a.b:id>']) assert.equal(placeholderName(raw), undefined, raw)
   })
 
   it('one route in two spellings is one row, and a wire hop covers it', t => {

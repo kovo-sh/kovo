@@ -14,6 +14,7 @@
  */
 import { METHODS } from 'node:http'
 import { join } from 'node:path'
+import { placeholderName } from '../../core/url/route-template.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { redact } from '../../redact.ts'
 import { loadJailedSourceLines, type JailedSourceLines } from '../source-tools.ts'
@@ -113,21 +114,13 @@ function anchorPacketOf(load: SourceLoader, raw: string): AnchorRead {
   return { kind: 'verified', packet: { path: read.path, line: read.line } }
 }
 
-/**
- * A whole path segment that is one named parameter: `<name>` / `<converter:name>` or `{name}` / `{name:constraint}`
- * (a constraint may hold one level of braces, e.g. a `{4}` quantifier).
- */
-// @syntactic-regex: rfc RFC 6570 §2.2 brace expression + its angle-bracket spelling — route parameter delimiters only.
-const ROUTE_PARAM_SEGMENT_RE =
-  /^(?:<(?:[^<>]*:)?([\w-]+)>|\{([\w-]+)(?::[^{}]*(?:\{[^{}]*\}[^{}]*)*)?\})$/
-
-/** `path` with every whole-segment parameter spelled `:name`; literal and partly templated segments stay verbatim. */
+/** `path` with every whole-segment parameter (`placeholderName`) spelled `:name`; other segments stay verbatim. */
 const canonicalParamsOf = (path: string): string =>
   path
     .split('/')
     .map(segment => {
-      const param = ROUTE_PARAM_SEGMENT_RE.exec(segment)
-      return param === null ? segment : `:${param[1] ?? param[2]}`
+      const name = placeholderName(segment)
+      return name === undefined ? segment : `:${name}`
     })
     .join('/')
 
