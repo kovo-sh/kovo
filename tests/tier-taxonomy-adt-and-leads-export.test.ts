@@ -13,6 +13,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { bothRoles, LIVE_EFFECT } from './helpers/review-offer.ts'
 import {
   exportedTierSpec,
   internalLeadCustodyOf,
@@ -118,7 +120,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
     operation,
     packetSha256: 'a'.repeat(64),
-    wireGate: { ok: true },
+    thinWire: LIVE_EFFECT,
     outcome: {
       kind: 'replied',
       reply: {
@@ -128,24 +130,23 @@ function judgedVerdict(operation: string): JudgedAssessment {
         executedBranchData: 'tenant_private_or_state_change' as const,
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: [{ path: 'src/notes.ts', startLine: 3, endLine: 9 }],
+        citations: bothRoles({ path: 'src/notes.ts', startLine: 3, endLine: 9 }),
       },
-      checks: [
-        {
-          kind: 'verified',
-          span: {
-            spanId: 'span-1',
-            path: 'src/notes.ts',
-            startLine: 3,
-            endLine: 9,
-            commitSha: 'c'.repeat(40),
-            fileSha256: 'f'.repeat(64),
-            spanSha256: 'e'.repeat(64),
-            text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
-          },
+      checks: CITATION_ROLES.map(() => ({
+        kind: 'verified' as const,
+        span: {
+          spanId: 'span-1',
+          path: 'src/notes.ts',
+          startLine: 3,
+          endLine: 9,
+          commitSha: 'c'.repeat(40),
+          fileSha256: 'f'.repeat(64),
+          spanSha256: 'e'.repeat(64),
+          text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
         },
-      ],
+      })),
     },
   })
   assert.equal(verdict.tier, 'judged')

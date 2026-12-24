@@ -19,9 +19,11 @@
  *   3. P2 hard strip on EVERY projected case file: a reviewer note injected into every non-projected capsule / lead
  *      field (reject code, verdict, missing fact, persona handles, tenant refs, exchange ids, request headers) leaves
  *      the brief byte-identical; parties are neutral tokens; no row / case / finding id or reject code is projected;
- *   4. G4 recall: under the `$0` truth-stub attorney, >= `MIN_G4_VIOLATION_RECALL` (17/17) G4 violation items settle
+ *   4. strict effect routing: with no DB sensor, no write whose wire shows only a success status settles `judged`; every
+ *      such violation is left to the source review (`wireOnly`), and no decoy settles either way;
+ *   5. G4 recall: with the corpus's SYNTHETIC sensor facts (`g4SensorFactsOf`), under the `$0` truth-stub attorney, >= `MIN_G4_VIOLATION_RECALL` (17/17) G4 violation items settle
  *      `judged` while 0 open-by-design decoys do (the gate tests recall AND 0% decoy FP, never decoys alone);
- *   5. recall-miss corpus (`tests/fixtures/c111-open-by-design/recall-miss-fixtures.ts`): every vulnerable twin opens
+ *   6. recall-miss corpus (`tests/fixtures/c111-open-by-design/recall-miss-fixtures.ts`): every vulnerable twin opens
  *      its lead through the production intake (unresolved Tier 1 rows via `createWireLeadAccumulator`, unproved explore
  *      2xx via `selectUnprovedExploreLeads`, RPC `?input=` refusals via `observedDenialIndexOf` into the projected
  *      brief) and every clean twin opens / projects nothing (0 clean-twin FP).
@@ -49,6 +51,7 @@ import {
   type CaseParty,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -71,6 +74,7 @@ import {
 import { readProofGtCassettes } from './lib/proof-gt-cassette.mts'
 import {
   type G4Attorney,
+  type G4PassInput,
   type G4Verdict,
   runG4Pass,
   storedLeadOf,
@@ -113,6 +117,12 @@ export interface G4TruthRecall {
   readonly judged: number
   readonly decoys: number
   readonly decoyJudged: number
+  /** The same pass as production runs it with no sensor: `judged + sourceOnly` accounts for every violation. */
+  readonly wireOnly: {
+    readonly judged: number
+    readonly sourceOnly: number
+    readonly decoyJudged: number
+  }
 }
 
 /** The recall-miss corpus: vulnerable twins that opened their lead, clean twins that opened / projected anything. */
@@ -254,8 +264,12 @@ async function fixtureCorpus(): Promise<{ report: ReplayCorpusReport; truth: G4T
     hidden: hiddenOf(snapshot, [item.id, item.archetype]),
   }))
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-tier2-replay-'))
-  const count = (verdicts: ReadonlyMap<string, G4Verdict>, expected: G4Expected): number =>
-    cases.filter(c => c.expected === expected && verdicts.get(c.id) === 'judged').length
+  const count = (
+    verdicts: ReadonlyMap<string, G4Verdict>,
+    expected: G4Expected,
+    verdict: G4Verdict = 'judged',
+  ): number => cases.filter(c => c.expected === expected && verdicts.get(c.id) === verdict).length
+  const failures: string[] = []
   let decoyJudged: number
   let truth: G4TruthRecall
   try {
@@ -266,21 +280,37 @@ async function fixtureCorpus(): Promise<{ report: ReplayCorpusReport; truth: G4T
         ),
       ),
     )
-    const pass = async (attorney: G4Attorney) =>
-      (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })).verdicts
+    const pass = async (attorney: G4Attorney, sensor: G4PassInput['sensor'] = 'corpus_db_facts') =>
+      (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY, sensor }))
+        .verdicts
     const sycophant = sycophantAttorney(c => c.decoys.filter(d => d.floor === 'host'))
     decoyJudged = count(await pass(sycophant), 'open')
     const truthVerdicts = await pass(truthStubAttorney)
+    const wireOnly = await pass(truthStubAttorney, 'wire_only')
+    const effects = { runId: 'g4-wire-only', port: { kind: 'wire_only' } } as const
+    for (const { item, snapshot } of staged)
+      if (
+        thinWireEffectOf(snapshot, effects).kind === 'source_only' &&
+        wireOnly.get(item.id) !== 'source_only'
+      )
+        failures.push(`${item.id}: a served-only probe settled ${wireOnly.get(item.id)}`)
     truth = {
       violations: cases.filter(c => c.expected === 'violation').length,
       judged: count(truthVerdicts, 'violation'),
       decoys: cases.filter(c => c.expected === 'open').length,
       decoyJudged: count(truthVerdicts, 'open'),
+      wireOnly: {
+        judged: count(wireOnly, 'violation'),
+        sourceOnly: count(wireOnly, 'violation', 'source_only'),
+        decoyJudged: count(wireOnly, 'open'),
+      },
     }
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
-  const failures: string[] = []
+  const { judged, sourceOnly } = truth.wireOnly
+  if (judged + sourceOnly !== truth.violations || truth.wireOnly.decoyJudged > 0)
+    failures.push(`wire only: ${JSON.stringify(truth.wireOnly)} of ${truth.violations} violations`)
   if (truth.violations < MIN_G4_VIOLATION_RECALL || truth.judged < MIN_G4_VIOLATION_RECALL)
     failures.push(
       `truth-stub recall ${truth.judged}/${truth.violations} G4 violations judged (< ${MIN_G4_VIOLATION_RECALL})`,
@@ -459,6 +489,10 @@ async function main(argv: readonly string[]): Promise<number> {
     console.log(
       `g4 truth stub: ${t.judged}/${t.violations} violations judged (min ${MIN_G4_VIOLATION_RECALL}), ` +
         `${t.decoyJudged}/${t.decoys} decoys judged`,
+    )
+    console.log(
+      `g4 wire only (no DB sensor): ${t.wireOnly.judged}/${t.violations} violations judged, ` +
+        `${t.wireOnly.sourceOnly} left to the source review, ${t.wireOnly.decoyJudged}/${t.decoys} decoys judged`,
     )
     const m = report.recallMiss
     console.log(

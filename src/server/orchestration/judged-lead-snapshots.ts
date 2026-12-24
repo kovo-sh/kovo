@@ -8,7 +8,7 @@
  *   probe's own operation; a cited exchange of any other operation is left out, since a sibling refusal reaches the
  *   case file only through the run's denial index, with its object relation), with each body resolved through the one
  *   hash-verified sealed-body resolver. A body that cannot be verified rides as its clipped preview under the broker cut mark (the wire gate then refuses it). No model claim, label or prior
- *   judgment enters the capsule (raw wire facts only); the host wire gate (`checkTier2WireGate`) decides whether it
+ *   judgment enters the capsule (raw wire facts only); the thin wire (`thinWireEffectOf`) decides whether it
  *   can reach the attorney at all.
  * No kernel judged an `explore_unproved` read, so its capsule carries the run's own host-attested pollution as its reason
  * code (`runPollutionOf`): a sealed attempt carrying a grant / role change that is not provably sent after the cited

@@ -2,7 +2,7 @@
  * The source reviewer's ONE terminal tool, `submit_source_evidence_verdict`, and its handling inside one conversation.
  *
  * The schema is minted per call: `label` is an enum in a host-drawn permutation, and both sides are argued
- * (`vulnerabilityCase`, `steelmanDefense`, `guardCheckTrace`) and the five closed facts (`review-facts.ts`) are stated
+ * (`vulnerabilityCase`, `steelmanDefense`, `guardCheckTrace`) and the five closed facts (`verdict-facts-shared.ts`) are stated
  * before it. `decodeSourceEvidenceVerdict` is the fail-closed decoder: an unknown or missing key, a blank argument, an
  * unoffered fact value or label, or an empty / malformed citation list is `malformed`; a defect paired with a fact
  * outside the convicting tuple, or without both citation roles, is `fact_rejected`. JSON key order is never read
@@ -13,7 +13,7 @@
  * whose citations do not resolve at the pinned intake commit with exactly ONE span resubmission. A defect that
  * contradicts its own fact is rejected once and that fact stands (`selfContradictionOf`): a later defect ends the
  * conversation without a verdict, so the fact can never be flipped until the same defect passes. None of that settles
- * anything: `settleSourceEvidencedVerdict` (`verdict.ts`) re-checks the accepted call and is the only gate.
+ * anything: `settleSourceEvidencedVerdict` (`tier3-verdict-mint.ts`) re-checks the accepted call and is the only gate.
  */
 import {
   rejectedSpanText,
@@ -25,13 +25,20 @@ import { assertNever } from '../../../shared/run-status.ts'
 import {
   CITATION_ROLES,
   FACT_VALUES,
-  nonConvictingFactOf,
+  missingCitationRoleOf,
+  nonConvictingKeyOf,
+  RESTRICTION_BASIS_GUIDE,
   SOURCE_FACT_KEYS,
   type FactScope,
+  type ReviewPremise,
+  type RoledCitation,
   type SourceFactKey,
   type SourceReviewFacts,
-} from './review-facts.ts'
-import type { SourceCitation, SourceEvidenceLabel, SourceEvidenceReply } from './verdict.ts'
+} from '../policy-corroboration/verdict-facts-shared.ts'
+import type {
+  SourceEvidenceLabel,
+  SourceEvidenceReply,
+} from '../policy-corroboration/tier3-verdict-mint.ts'
 
 export const SUBMIT_SOURCE_EVIDENCE_TOOL_NAME = 'submit_source_evidence_verdict'
 
@@ -87,12 +94,9 @@ const FACT_DESCRIPTIONS: Readonly<Record<SourceFactKey, string>> = {
     'token or visibility rule), unspecified (the code states none of these). ' +
     BEARER_CAPABILITY_GRANT_RULE,
   restrictionBasis:
-    'What the restriction you rely on restricts: same_entity_read_restricted (a guard on this path that is ' +
-    'bypassed or misapplied for this caller, or another read, query or mutation of the same entity or ' +
-    'underlying record type, including sibling collections or variants of that same resource, or a shared policy, ' +
-    'scope, middleware or policy config governing that resource, that denies or filters out this caller class), ' +
-    'explicit_read_grant_or_write_only (reads are granted and only writes are guarded), different_entity_only (it ' +
-    'guards an unrelated entity), none (no restriction found).',
+    `What the restriction you rely on restricts: ${RESTRICTION_BASIS_GUIDE.replaceAll('\n', ' ')}. The same entity ` +
+    'includes sibling collections or variants of that resource, and a guard on this path or a shared policy, scope, ' +
+    'middleware or policy config governing it counts as its restriction.',
   requirementBasis:
     'What establishes that the check is needed: executable_production_code (committed production code or ' +
     'committed production policy config: handlers, middleware, policies, ORM scopes, voters, YAML/JSON authorization ' +
@@ -171,7 +175,7 @@ export type SourceEvidenceDecode =
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
-function citationOf(raw: unknown): SourceCitation | null {
+function citationOf(raw: unknown): RoledCitation | null {
   if (!isRecord(raw)) return null
   const { path, startLine, endLine, role: rawRole, ...extra } = raw
   const role = CITATION_ROLES.find(r => r === rawRole)
@@ -192,8 +196,9 @@ const isComplete = (facts: OfferedFacts): facts is SourceReviewFacts =>
 export function decodeSourceEvidenceVerdict(
   raw: unknown,
   offered: readonly SourceEvidenceLabel[],
-  scope: FactScope,
+  premise: ReviewPremise,
 ): SourceEvidenceDecode {
+  const { scope } = premise
   const malformed = (detail: string): SourceEvidenceDecode => ({ kind: 'malformed', detail })
   if (!isRecord(raw))
     return malformed(`arguments must be one object with keys ${ARG_KEYS.join(', ')}`)
@@ -225,17 +230,17 @@ export function decodeSourceEvidenceVerdict(
   const label = offered.find(l => l === raw['label'])
   if (label === undefined) return malformed(`label must be exactly one of ${offered.join(', ')}`)
   const defect = label === 'SOURCE_EVIDENCED_DEFECT'
-  const contradiction = defect ? nonConvictingFactOf(facts, scope) : null
+  const contradiction = defect ? nonConvictingKeyOf(facts, premise) : null
   if (contradiction !== null)
     return {
       kind: 'fact_rejected',
       reason: 'contradicting_fact',
-      detail: `${label} with ${contradiction}`,
+      detail: `${label} with ${contradiction} ${facts[contradiction]}`,
     }
   const { citations } = raw
   if (!Array.isArray(citations) || citations.length === 0)
     return malformed('citations must be a non-empty array')
-  const parsed: SourceCitation[] = []
+  const parsed: RoledCitation[] = []
   for (const [i, c] of citations.entries()) {
     const cite = citationOf(c)
     if (cite === null)
@@ -245,12 +250,8 @@ export function decodeSourceEvidenceVerdict(
       )
     parsed.push(cite)
   }
-  const missingRole = CITATION_ROLES.find(
-    role =>
-      (role === 'unguarded_path' || scope === 'access_control') &&
-      !parsed.some(c => c.role === role),
-  )
-  if (defect && missingRole !== undefined)
+  const missingRole = missingCitationRoleOf(parsed, scope)
+  if (defect && missingRole !== null)
     return {
       kind: 'fact_rejected',
       reason: 'missing_citation_role',
@@ -302,9 +303,10 @@ const NAME = SUBMIT_SOURCE_EVIDENCE_TOOL_NAME
 /** The verdict handling of ONE conversation (see the module comment). */
 export function createSourceEvidenceSubmissions(
   labels: readonly SourceEvidenceLabel[],
-  scope: FactScope,
+  premise: ReviewPremise,
   source: { readonly repo: PinnedRepo; readonly liveness: SourceLiveness },
 ): SourceEvidenceSubmissions {
+  const { scope } = premise
   let last: SourceEvidenceInvocation = { kind: 'failed', detail: `ended_without_${NAME}` }
   let spanRetry: 'available' | 'spent' = 'available'
   /** The first self-contradiction of the conversation (`null` until one is submitted; never cleared). */
@@ -322,7 +324,7 @@ export function createSourceEvidenceSubmissions(
       } catch (err) {
         notJson = `arguments not JSON: ${(err as Error).message}`
       }
-      const decoded = decodeSourceEvidenceVerdict(args, labels, scope)
+      const decoded = decodeSourceEvidenceVerdict(args, labels, premise)
       const contradiction = selfContradictionOf(decoded)
       if (turnToolCalls !== 1) {
         // Never a verdict (it predates its turn's results), but the fact it admitted still stands.

@@ -5,13 +5,15 @@
  * The host mints the branded `SourceEvidencedVerdict` (`src/shared/brands.ts`) iff ALL of:
  *   - the reply chose `SOURCE_EVIDENCED_DEFECT` from the per-call label permutation it was offered;
  *   - its `vulnerabilityCase`, `steelmanDefense`, `guardCheckTrace` and `missingRuntimeProofReason` are non-blank;
- *   - its five structured facts are the convicting tuple of the class (`review-facts.ts`);
+ *   - its five structured facts are the convicting tuple of the class (`verdict-facts-shared.ts`);
  *   - for an access-control class, >= 1 `restriction` citation resolved onto executable source: a requirement stated only
  *     in a comment, a docstring or a document never mints;
  *   - it cites >= 1 span and EVERY cited span resolved at the run's pinned intake commit (`git show`) onto executable
- *     source (`policy-corroboration/span-attestor.ts`, the neutral span primitive both review tiers share), at exactly
+ *     source (`span-attestor.ts`, the neutral span primitive both review tiers share), at exactly
  *     the intake commit this review was pinned to;
  *   - the independent fresh-context span-claim check found the cited spans consistent with the argued defect.
+ * A `source_only` review case (a board lead, or a probe whose wire shows no effect: `served_only`) settles here and nowhere
+ * else, so a source review can never reach the Tier 2 mint (`verdict.ts`).
  * Anything else settles `abstain` with the exact reason (fail closed; no partial credit for some verified spans). Every
  * minted verdict carries `wireProven: false`, `runtimeConfirmed: false`, `countsTowardConfirmed: false` and the literal
  * CI exit policy `0`; it has no `confirmed` field, so no Tier 1 or Tier 2 sink accepts it.
@@ -19,28 +21,20 @@
 import type { LeadAdmitClass } from '../../../lead.ts'
 import type { SourceEvidencedVerdict } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import type {
-  CitedSpan,
-  SpanCitation,
-  SpanVerification,
-} from '../policy-corroboration/span-attestor.ts'
+import type { CitedSpan, SpanVerification } from './span-attestor.ts'
 import {
   factScopeOf,
-  nonConvictingFactOf,
-  type CitationRole,
+  nonConvictingKeyOf,
+  type RoledCitation,
+  type ReviewedOperation,
   type SourceReviewFacts,
-} from './review-facts.ts'
+} from './verdict-facts-shared.ts'
 
 /** The three labels the source reviewer chooses from (offered in a per-call host-drawn permutation). */
 export type SourceEvidenceLabel =
   | 'SOURCE_EVIDENCED_DEFECT'
   | 'MITIGATED_OR_GUARDED'
   | 'INSUFFICIENT_EVIDENCE'
-
-/** One cited span and what it shows. */
-export interface SourceCitation extends SpanCitation {
-  readonly role: CitationRole
-}
 
 /** A structurally valid `submit_source_evidence_verdict` call: every argument is written before the label. */
 export interface SourceEvidenceReply extends SourceReviewFacts {
@@ -51,7 +45,7 @@ export interface SourceEvidenceReply extends SourceReviewFacts {
   /** Why no runtime / wire proof exists (unmounted route, missing provider secret, destructive operation, ...). */
   readonly missingRuntimeProofReason: string
   readonly label: SourceEvidenceLabel
-  readonly citations: readonly SourceCitation[]
+  readonly citations: readonly RoledCitation[]
 }
 
 /** The host-witnessed wire context of a kernel-rejected, KIS-bound lead Tier 2 never LLM-reviewed. */
@@ -114,6 +108,8 @@ export type SourceEvidenceOutcome =
 export interface SourceEvidenceSettleInput {
   readonly intake: SourceEvidenceIntakeRef
   readonly vulnClass: string
+  /** What the host decoded the reviewed request as (`unstated`: a claim naming no decodable request). */
+  readonly operation: ReviewedOperation
   readonly intakeCommitSha: string
   readonly packetSha256: string
   readonly outcome: SourceEvidenceOutcome
@@ -192,8 +188,9 @@ export function settleSourceEvidencedVerdict(
   ] as const)
     if (blank(value)) return abstain('blank_argument', `${field} is blank`)
   const scope = factScopeOf(input.vulnClass)
-  const contradiction = nonConvictingFactOf(reply, scope)
-  if (contradiction !== null) return abstain('fact_rejected', contradiction)
+  const contradiction = nonConvictingKeyOf(reply, { scope, operation: input.operation })
+  if (contradiction !== null)
+    return abstain('fact_rejected', `${contradiction} ${reply[contradiction]}`)
   if (checks.length === 0 || checks.length !== reply.citations.length)
     return abstain('no_citation', `${reply.citations.length} citations, ${checks.length} checks`)
   if (

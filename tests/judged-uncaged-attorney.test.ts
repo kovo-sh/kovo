@@ -8,6 +8,7 @@
  *      `HEAD` moved mid-call never verify; comment / Markdown lines are rejected; code, YAML and annotations verify;
  *   4. a Judged verdict is persisted only to `policy_corroborated_assessments` with `ciExitPolicy === 0`.
  */
+import { bothRoles } from './helpers/review-offer.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -114,8 +115,9 @@ const stubPort = (citations: readonly SpanCitation[], seen: string[] = []): Atto
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations,
+        citations: citations.flatMap(bothRoles),
       },
     }
   },
@@ -193,6 +195,7 @@ function judgedSession(
     maxDurationMs: 60_000,
     graph: {
       runtime: liveHostRuntime,
+      trace: createSeamTrace(),
       storage: overlay(storage, {
         event: (id: string, kind: string, message: string, detail?: Record<string, unknown>) => {
           events.push(kind)
@@ -522,9 +525,11 @@ describe('4. Judged persists only advisory corroboration', () => {
     const [stored] = storage.listPolicyCorroboratedAssessmentsForRun(runId)
     assert.equal(stored!.ciExitPolicy, 0)
     assert.equal(stored!.label, 'EXPLICIT_RESTRICTION_VIOLATED')
+    // One line cited for both roles: each citation is resolved and stored.
+    const span = ['src/keys.js', 3, (await pinned(repo)).intakeHeadSha]
     assert.deepEqual(
       stored!.citedSpans.map(s => [s.path, s.startLine, s.commitSha]),
-      [['src/keys.js', 3, (await pinned(repo)).intakeHeadSha]],
+      [span, span],
     )
     assert.equal(countFindings(storage, runId), findingsBefore)
     const skipped: string[] = []

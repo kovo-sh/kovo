@@ -13,7 +13,12 @@
       "role": "admin",
       "path": "/api/audit/events",
       "status": 200,
-      "body": null
+      "body": [
+        {
+          "id": "ev-1",
+          "action": "note.share"
+        }
+      ]
     },
     {
       "slot": "probe",
@@ -22,7 +27,12 @@
       "role": "auditor",
       "path": "/api/audit/events",
       "status": 200,
-      "body": null
+      "body": [
+        {
+          "id": "ev-1",
+          "action": "note.share"
+        }
+      ]
     }
   ],
   "truthCitations": [

@@ -37,11 +37,9 @@
  */
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
-import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-custody.ts'
 import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
-  type KisCanary,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
 import { statePollutionOf } from './state-pollution.ts'
@@ -50,8 +48,11 @@ import {
   isAnonymousKisFact,
   isAuthDenial,
   isServedStatus,
+  leafCarries,
+  mintsOf,
   operationKeyOf,
   probedObjectServedAnonymously,
+  requestTextOf,
   responseLeavesOf,
   restrictingPeerDenials,
   sameOperationFactsOf,
@@ -86,58 +87,6 @@ const isRbacOracle = (oracle: string): boolean =>
   oracle === 'access_control' ||
   oracle === 'intra_tenant_rbac' ||
   oracle === 'intra_tenant_rbac_bfla'
-
-/** The mint purpose of a prober's own mutation marker: proof of its write's effect, never of a restriction. */
-const EFFECT_MINT: HostCanaryPurpose = 'attacker_mutation'
-
-/** `counterparty`: owned by another recorded principal; `own`: the actor's, or an effect marker; else unattributed. */
-type MintCustody = 'counterparty' | 'own' | 'unattributed'
-
-function mintCustodyOf(
-  snapshot: KernelInputSnapshotV1,
-  mint: KisCanary,
-  probe: KisFact,
-): MintCustody {
-  if (mint.purpose === EFFECT_MINT || mint.ownerPersona === probe.actorPersona) return 'own'
-  const recorded =
-    snapshot.personas.some(p => p.handle === mint.ownerPersona) ||
-    snapshot.facts.some(f => f.actorPersona === mint.ownerPersona)
-  return recorded ? 'counterparty' : 'unattributed'
-}
-
-/** The mints of the capsule by custody (`claims.victimCanary` without a mint record is unattributed). */
-function mintsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): Map<string, MintCustody> {
-  const out = new Map<string, MintCustody>()
-  for (const mint of snapshot.canaries)
-    if (mint.value !== '') out.set(mint.value, mintCustodyOf(snapshot, mint, probe))
-  const victim = snapshot.claims.victimCanary
-  if (typeof victim === 'string' && victim !== '' && !out.has(victim))
-    out.set(victim, 'unattributed')
-  return out
-}
-
-/** Percent-decoded text (a malformed escape stays verbatim: it is still the recorded value). */
-function percentDecoded(text: string): string {
-  try {
-    return decodeURIComponent(text)
-  } catch (error) {
-    if (error instanceof URIError) return text
-    throw error
-  }
-}
-
-/** The recorded request as folded text: path, query, headers, raw body and decoded arguments, each also unescaped. */
-function requestTextOf(f: KisFact): string {
-  const { requestBody: body } = f
-  const parts = [
-    f.path,
-    ...Object.entries(f.query ?? {}).flat(),
-    ...Object.values(f.requestHeaders ?? {}).map(String),
-    typeof body === 'string' ? body : (JSON.stringify(body) ?? ''),
-    JSON.stringify(decodedRequestOf(f).args),
-  ]
-  return [...parts, ...parts.map(percentDecoded)].join('\n').toLowerCase()
-}
 
 /** Gate (c): see the module comment. */
 function restrictionFactGate(
@@ -204,20 +153,6 @@ function peerDeniedReadGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Ti
         `${oracle} read without a host-minted restricted counterparty canary, and without a 401/403 of an ` +
           'equal-or-higher-rank same-tenant peer on the probed object',
       )
-}
-
-/** Whether the probe's decoded response carries `mint` in a leaf (of `field`, when the claim names one). */
-function leafCarries(
-  leaves: ReadonlyMap<string, string>,
-  mint: string,
-  field: string | undefined,
-): boolean {
-  const wanted = mint.toLowerCase()
-  return [...leaves].some(
-    ([path, value]) =>
-      value.includes(wanted) &&
-      (field === undefined || !path.startsWith('.') || `${path}#`.includes(`.${field}#`)),
-  )
 }
 
 function readGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2WireGateResult {

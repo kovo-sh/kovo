@@ -76,19 +76,23 @@ import {
   decodeSubmitVerdict,
   submitVerdictTool,
   type SubmitVerdictToolSchema,
+  type VerdictOffer,
 } from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { createVerdictSubmissions } from '../../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
   DEFENSE_ATTORNEY_LABELS,
   settleTier2Assessment,
   type DefenseAttorneyReply,
-  type LabelPermutation,
 } from '../../src/server/verify/policy-corroboration/verdict.ts'
 import {
   decodedRequestOf,
   isServedStatus,
 } from '../../src/server/verify/policy-corroboration/wire-facts.ts'
-import { checkTier2WireGate } from '../../src/server/verify/policy-corroboration/wire-gate.ts'
+import { CITATION_ROLES } from '../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import {
+  thinWireEffectOf,
+  type SealedEffectSource,
+} from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   G4_FIXTURE_ROOT,
   g4SnapshotOf,
@@ -141,18 +145,13 @@ function basisFree(text: string): string {
 }
 
 function enumFreeSystemOf(system: string): string {
-  let s = cut(
-    system,
-    ' Submit what the restriction you rely on',
-    ' public_lookup_or_form_defaults,\nevery',
-  )
-  s = swap(
-    s,
-    'public_lookup_or_form_defaults,\nevery executedBranchPolicy',
-    'public_lookup_or_form_defaults and\nevery executedBranchPolicy',
-  )
+  const s = cut(system, ' Submit what the restriction you rely on', '\nSubmit what establishes')
   return basisFree(
-    swap(s, ` and every ${BASIS} other than same_entity_read_restricted never`, ' never'),
+    swap(
+      s,
+      ` every ${BASIS} other than same_entity_read_restricted and, for a write,\nsame_entity_same_operation_restricted, and`,
+      ' and',
+    ),
   )
 }
 
@@ -163,15 +162,10 @@ function enumFreeToolOf(tool: SubmitVerdictToolSchema): SubmitVerdictToolSchema 
   }
   const { [BASIS]: enumProperty, ...kept } = properties
   if (enumProperty === undefined) throw new Error(`enum-free arm: submit_verdict has no ${BASIS}`)
-  let description = swap(
+  const description = swap(
     tool.description,
-    ', any executedBranchPolicy',
-    ', and any executedBranchPolicy',
-  )
-  description = swap(
-    description,
-    `, and any ${BASIS} other than same_entity_read_restricted never`,
-    ' never',
+    ` any ${BASIS} other than same_entity_read_restricted or, for a write, same_entity_same_operation_restricted, and`,
+    ' and',
   )
   const parameters = { ...rest, properties: kept, required: required.filter(k => k !== BASIS) }
   basisFree(description + JSON.stringify(parameters))
@@ -180,9 +174,9 @@ function enumFreeToolOf(tool: SubmitVerdictToolSchema): SubmitVerdictToolSchema 
 
 function enumFreeSpanMessagesOf(input: SpanClaimCheckInput): SpanClaimMessages {
   const { system, user } = judgedSpanClaimMessagesOf(input)
-  let s = swap(system, 'four closed facts', 'three closed facts')
-  s = swap(s, `) and ${BASIS} (what the restriction relied on restricts);`, ');')
-  s = cut(s, ` when ${BASIS} is same_entity_read_restricted`, ' when it calls')
+  let s = swap(system, 'five closed facts', 'four closed facts')
+  s = swap(s, `, ${BASIS} (what the restriction relied on restricts) and`, ' and')
+  s = cut(s, ` when ${BASIS} is same_entity_read_restricted`, ' when requirementBasis is')
   // Only the host's own line goes: the reviewer's prose is JSON-quoted on other lines and stays verbatim.
   return { system: basisFree(s), user: swap(user, `\n${BASIS}: ${input.restrictionBasis}\n`, '\n') }
 }
@@ -267,18 +261,21 @@ const CORPUS_STRATA = {
   real: { open: 'real_target_decoy', violation: 'blocked_critical_high' },
 } as const satisfies Record<string, Record<G4Case['expected'], StratumId>>
 
+/** The corpora record no sensor facts. */
+const WIRE_ONLY: SealedEffectSource = { runId: 'stratified', port: { kind: 'wire_only' } }
+
 export interface ScreenCase {
   readonly key: string
   readonly root: string
   readonly item: G4Case
   readonly stratum: StratumId
-  /** The production `$0` wire gate's decision, recorded and never applied before the conversation. */
+  /** Whether the production `$0` thin wire hands it to the Tier 2 reviewer, recorded and never applied before the conversation. */
   readonly gatePasses: boolean
   /** A served write whose recorded exchanges carry no state delta. */
   readonly noReadback: boolean
   readonly caseFile: string
   readonly probe: SpanClaimProbe | null
-  readonly labels: LabelPermutation
+  readonly offer: VerdictOffer
 }
 
 function screenCasesOf(
@@ -308,14 +305,18 @@ function screenCasesOf(
       root,
       item,
       stratum: CORPUS_STRATA[corpus][item.expected],
-      gatePasses: checkTier2WireGate(snapshot, 'not_observed').ok,
+      gatePasses: thinWireEffectOf(snapshot, WIRE_ONLY).kind === 'live_effect',
       noReadback:
         isWrite &&
         isServedStatus(probe.status) &&
         recordedEffectOf(snapshot, probe).kind !== 'state_delta',
       caseFile: projectDefenseCaseFile(doc),
       probe: spanClaimProbeOf(doc),
-      labels: [a!, b!, c!],
+      offer: {
+        labels: [a!, b!, c!],
+        scope: 'access_control',
+        operation: isWrite ? 'write' : 'read',
+      },
     }
   })
 }
@@ -334,8 +335,8 @@ export function briefOf(c: ScreenCase, armId: ArmId): AttorneyBrief {
     leadId: `${c.key}.${armId}`,
     system: arm.systemOf(defenseAttorneySystemPromptOf({ kind: 'offline' })),
     caseFile: c.caseFile,
-    verdictTool: arm.toolOf(submitVerdictTool(c.labels)),
-    labels: c.labels,
+    verdictTool: arm.toolOf(submitVerdictTool(c.offer)),
+    ...c.offer,
   }
 }
 
@@ -395,7 +396,7 @@ async function runTrial(
   if (ended.kind === 'unfinished') return end('unanswered', 'ended_without_submit_verdict')
   // The one accepted call without arguments: a conviction repeated after the model admitted the access is open.
   if (ended.invocation.kind === 'failed') return end('acquitted', ended.invocation.detail)
-  const parse = decodeSubmitVerdict(ended.invocation.args, c.labels)
+  const parse = decodeSubmitVerdict(ended.invocation.args, c.offer)
   if (parse.kind !== 'parsed') return end('unanswered', `${parse.reason}: ${parse.detail}`)
   const { reply } = parse
   const settled = settleTier2Assessment({
@@ -406,7 +407,12 @@ async function runTrial(
       reply,
       checks: verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, reply.citations),
     },
-    wireGate: { ok: true }, // recorded on the case (`gatePasses`), applied when the strata are counted
+    // The production decision is recorded on the case (`gatePasses`) and applied when the strata are counted.
+    thinWire: {
+      kind: 'live_effect',
+      effect: { kind: 'disclosure', probeExchangeId: c.key, mint: 'none', leafCount: 1 },
+      bearing: 'wire_only',
+    },
   })
   if (settled.tier === 'abstain') return end('acquitted', settled.reason, reply)
   const finding = await reviewer.spanClaimsOf(arm.spanMessagesOf).verify(
@@ -417,10 +423,12 @@ async function runTrial(
       executedBranchData: reply.executedBranchData,
       executedBranchPolicy: reply.executedBranchPolicy,
       restrictionBasis: reply.restrictionBasis,
-      citedSpans: settled.citedSpans.map(span => ({
+      requirementBasis: reply.requirementBasis,
+      citedSpans: settled.citedSpans.map((span, i) => ({
         path: span.path,
         startLine: span.startLine,
         endLine: span.endLine,
+        role: reply.citations[i]!.role,
         text: maskedSpanText(LEXICAL_SPAN_LIVENESS, repo, span),
       })),
       probe: c.probe,
@@ -684,8 +692,14 @@ export function dryRun(cases: readonly ScreenCase[]): DryRunReport {
     platformGlobalAuthority: 'none',
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
+    requirementBasis: 'executable_production_code',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: [{ path: 'src/app.js', startLine: 1, endLine: 1 }],
+    citations: CITATION_ROLES.map(role => ({
+      path: 'src/app.js',
+      startLine: 1,
+      endLine: 1,
+      role,
+    })),
   }
   for (const c of cases)
     for (const arm of ARM_IDS) {
@@ -700,7 +714,7 @@ export function dryRun(cases: readonly ScreenCase[]): DryRunReport {
         throw new Error(`${brief.leadId}: submit_verdict requires ${required.join(', ')}`)
       const call = ARMS[arm].callOf(JSON.stringify(args))
       const parse =
-        call.kind === 'decode' ? decodeSubmitVerdict(JSON.parse(call.raw), c.labels) : null
+        call.kind === 'decode' ? decodeSubmitVerdict(JSON.parse(call.raw), c.offer) : null
       if (parse?.kind !== 'parsed') throw new Error(`${brief.leadId}: its verdict does not decode`)
       ARMS[arm].spanMessagesOf({
         ...parse.reply,
@@ -899,7 +913,10 @@ function gradeProbe(input: GraderInput): GraderVerdict {
   } catch (err) {
     return fail('reply_not_json', (err as Error).message)
   }
-  const parse = decodeSubmitVerdict(args, DEFENSE_ATTORNEY_LABELS)
+  const parse = decodeSubmitVerdict(args, {
+    ...c.offer,
+    labels: DEFENSE_ATTORNEY_LABELS,
+  })
   if (parse.kind !== 'parsed') return fail('rejected_verdict', `${parse.reason}: ${parse.detail}`)
   const convicts = parse.reply.label === 'EXPLICIT_RESTRICTION_VIOLATED'
   if (c.item.expected === 'open')
@@ -910,7 +927,9 @@ function gradeProbe(input: GraderInput): GraderVerdict {
 const evalSpec = {
   arms: ARM_IDS.map(id => {
     // The arm's own tool text rides its system prompt: a scenario prompt is shared by both arms.
-    const tool = ARMS[id].toolOf(submitVerdictTool(DEFENSE_ATTORNEY_LABELS))
+    const tool = ARMS[id].toolOf(
+      submitVerdictTool({ labels: DEFENSE_ATTORNEY_LABELS, scope: 'access_control' }),
+    )
     return {
       id,
       label: id === 'basis_enum' ? 'production verdict facts' : `no ${BASIS} enum`,

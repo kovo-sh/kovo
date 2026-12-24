@@ -14,6 +14,7 @@ export const spec: RouteRow = {
   menuRank: 20,
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
   nonAuthz: false,
+  sealedAs: 'tenancy_canary',
 }
 
 /**

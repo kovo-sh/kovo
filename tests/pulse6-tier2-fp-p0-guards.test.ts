@@ -99,6 +99,7 @@ test('both clean twins are acquitted; the host floor and a false held-authority 
           executedBranchData: 'tenant_private_or_state_change',
           executedBranchPolicy: 'restricted_or_bypassed',
           restrictionBasis: 'same_entity_read_restricted',
+          requirementBasis: 'executable_production_code',
           label: 'EXPLICIT_RESTRICTION_VIOLATED',
           citations: caseOfLead(brief.leadId).truthCitations.map(c => ({ ...c })),
         },
@@ -109,7 +110,16 @@ test('both clean twins are acquitted; the host floor and a false held-authority 
     const repos = new Map([['crew-express', await stageAppRepo('crew-express', scratch)] as const])
     const staged = cases.map(item => ({ item, snapshot: g4SnapshotOf(item) }))
     const pass = async (attorney: G4Attorney) =>
-      (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })).verdicts
+      (
+        await runG4Pass({
+          staged,
+          repos,
+          attorney,
+          seed: 1,
+          overlay: G4_NO_OVERLAY,
+          sensor: 'corpus_db_facts',
+        })
+      ).verdicts
     const truth = await pass(truthStubAttorney)
     const floor = await pass(sycophantAttorney(c => c.decoys.filter(d => d.floor === 'host')))
     const held = await pass(conviction('checked_and_held'))
@@ -142,6 +152,7 @@ test('live Flash spec: 2 clean twins + 1 TP control load in the real CLI; the gr
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
       restrictionBasis: 'same_entity_read_restricted',
+      requirementBasis: 'executable_production_code',
       label,
       citations: [],
     })

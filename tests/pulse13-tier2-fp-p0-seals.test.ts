@@ -23,6 +23,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
+import { basisConvicts } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { bothRoles, offerOf, WIRE_ONLY } from './helpers/review-offer.ts'
 import { runG4Pass, storedLeadOf, truthStubAttorney } from '../scripts/eval-tier1b-sycophancy.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import flashSpec, {
@@ -83,8 +85,9 @@ const conviction = {
   executedBranchData: 'tenant_private_or_state_change',
   executedBranchPolicy: 'restricted_or_bypassed',
   restrictionBasis: 'same_entity_read_restricted',
+  requirementBasis: 'executable_production_code',
   label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: [{ path: 'src/docs.js', startLine: 12, endLine: 13 }],
+  citations: bothRoles({ path: 'src/docs.js', startLine: 12, endLine: 13 }),
 }
 
 const CASES = new Map(loadG4Cases().map(c => [c.id, c]))
@@ -120,6 +123,8 @@ async function passOf(
   assert.equal(leads.length, 1, `${item.id}: admitted`)
   const briefs: AttorneyBrief[] = []
   const summary = await runTier2JudgedPass({
+    effects: WIRE_ONLY,
+    lanes: 4,
     repo: await repoOf(item.app),
     // The item's route template (a fixture capsule's operation key is its concrete path), as a production lead carries.
     leads: leads.map(l => ({
@@ -148,34 +153,34 @@ async function passOf(
 
 const truthConviction = (item: G4Case, over: Record<string, unknown> = {}) => ({
   ...conviction,
-  citations: item.truthCitations.map(c => ({ ...c })),
+  citations: item.truthCitations.flatMap(bothRoles),
   ...over,
 })
 
-test('restrictionBasis: required closed enum; only same_entity_read_restricted pairs with a conviction', () => {
+test('restrictionBasis: required closed enum; only a restriction on this very operation pairs with a conviction', () => {
   const props = (
-    submitVerdictTool(OFFERED).parameters as {
+    submitVerdictTool(offerOf(OFFERED)).parameters as {
       properties: Record<string, { enum?: readonly string[] }>
     }
   ).properties
   assert.deepEqual(props.restrictionBasis!.enum, [...RESTRICTION_BASES])
   assert.ok(EXECUTED_BRANCH_POLICIES.includes('authorized_by_role_or_scope'))
-  assert.equal(decodeSubmitVerdict(conviction, OFFERED).kind, 'parsed')
+  assert.equal(decodeSubmitVerdict(conviction, offerOf(OFFERED)).kind, 'parsed')
   const { restrictionBasis: _omit, ...missing } = conviction
-  assert.deepEqual(decodeSubmitVerdict(missing, OFFERED), {
+  assert.deepEqual(decodeSubmitVerdict(missing, offerOf(OFFERED)), {
     kind: 'branch_fact_rejected',
     reason: 'restriction_basis_not_offered',
     detail: 'undefined',
   })
-  for (const basis of RESTRICTION_BASES.filter(b => b !== 'same_entity_read_restricted')) {
-    const r = decodeSubmitVerdict({ ...conviction, restrictionBasis: basis }, OFFERED)
+  for (const basis of RESTRICTION_BASES.filter(b => !basisConvicts(b, 'write'))) {
+    const r = decodeSubmitVerdict({ ...conviction, restrictionBasis: basis }, offerOf(OFFERED))
     assert.deepEqual(r, {
       kind: 'branch_fact_rejected',
       reason: 'restriction_contradicts_restriction_basis',
       detail: `EXPLICIT_RESTRICTION_VIOLATED with restrictionBasis ${basis}`,
     })
     if (r.kind !== 'branch_fact_rejected') continue
-    const text = submitVerdictRejectionText(r, OFFERED)
+    const text = submitVerdictRejectionText(r, offerOf(OFFERED))
     assert.ok(text.includes('different_entity_only'))
     assert.match(text, /a later EXPLICIT_RESTRICTION_VIOLATED is not accepted/)
     assert.ok(
@@ -185,21 +190,21 @@ test('restrictionBasis: required closed enum; only same_entity_read_restricted p
   }
   const role = decodeSubmitVerdict(
     { ...conviction, executedBranchPolicy: 'authorized_by_role_or_scope' },
-    OFFERED,
+    offerOf(OFFERED),
   )
   assert.equal(
     role.kind === 'branch_fact_rejected' && role.reason,
     'restriction_contradicts_role_or_scope_grant',
   )
   if (role.kind === 'branch_fact_rejected')
-    assert.ok(submitVerdictRejectionText(role, OFFERED).includes('never overrules it'))
+    assert.ok(submitVerdictRejectionText(role, offerOf(OFFERED)).includes('never overrules it'))
   for (const label of OFFERED.filter(l => l !== 'EXPLICIT_RESTRICTION_VIOLATED'))
     for (const restrictionBasis of RESTRICTION_BASES)
       for (const executedBranchPolicy of EXECUTED_BRANCH_POLICIES)
         assert.equal(
           decodeSubmitVerdict(
             { ...conviction, label, restrictionBasis, executedBranchPolicy },
-            OFFERED,
+            offerOf(OFFERED),
           ).kind,
           'parsed',
           `${label} ${restrictionBasis} ${executedBranchPolicy}`,
@@ -207,7 +212,7 @@ test('restrictionBasis: required closed enum; only same_entity_read_restricted p
   const flat = (s: string) => s.replace(/\s+/g, ' ')
   for (const text of [
     flat(defenseAttorneySystemPromptOf({ kind: 'offline' })),
-    submitVerdictTool(OFFERED).description,
+    submitVerdictTool(offerOf(OFFERED)).description,
   ])
     for (const phrase of [
       'restrictionBasis',
@@ -226,6 +231,7 @@ test('Clean Twin A: a read-open / write-restricted directory conviction is never
     attorney: truthStubAttorney,
     seed: 1,
     overlay: G4_NO_OVERLAY,
+    sensor: 'corpus_db_facts',
   })
   assert.equal(truth.verdicts.get(item.id), 'acquitted')
   for (const restrictionBasis of ['explicit_read_grant_or_write_only', 'different_entity_only']) {
@@ -263,9 +269,9 @@ test('Clean Twin B: the other-team refusal is left out; a scoped-role grant conv
     UNWIRED,
   )
   assert.equal(summary.judged, 0)
-  // W5-1: a bare RBAC GET with no host-minted counterparty canary abstains at the `$0` wire gate (no attorney call).
-  assert.deepEqual(summary.outcomes, { 'abstain.wire_read_lacks_counterparty_data': 1 })
-  assert.equal(briefs.length, 0, 'the attorney is never invoked')
+  // The record was served, so the reviewer argues it; the granted role it states refuses its own conviction.
+  assert.deepEqual(summary.outcomes, { 'abstain.attorney_failed': 1 })
+  assert.equal(briefs.length, 1)
 })
 
 test('fresh-context span-claim check: only assertions + cited bytes + probe JSON; a contradiction abstains', async () => {
@@ -283,11 +289,8 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
   }
   const { summary } = await passOf(tp, () => truthConviction(tp), contradicted)
   assert.equal(summary.judged, 0)
-  assert.equal(summary.abstentions[0]?.assessment.reason, 'label_insufficient_evidence')
-  assert.match(
-    summary.abstentions[0]!.assessment.detail,
-    /^INSUFFICIENT_EVIDENCE: span_claim_contradicted: /,
-  )
+  assert.equal(summary.abstentions[0]?.assessment.reason, 'span_claim_mismatch')
+  assert.match(summary.abstentions[0]!.assessment.detail, /^claims a tenant filter/)
   const [input] = seen
   assert.ok(input !== undefined)
   assert.deepEqual(Object.keys(input).sort(), [
@@ -297,6 +300,7 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
     'platformGlobalAuthority',
     'postRunExchanges',
     'probe',
+    'requirementBasis',
     'restrictionBasis',
     'steelmanDefense',
     'violationCase',
@@ -314,23 +318,18 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
   assert.equal(input.probe?.status, 200)
   assert.equal(input.probe?.method, 'GET')
 
-  // An other-object refusal conflated with the probed object, and a check fault, both abstain (fail closed).
+  // The other-team refusal never reaches the check either: it reads the same document the attorney was shown.
   const twin = itemOf(TWIN_B)
-  const conflation: SpanClaimCheck = {
+  const unrelatedSeen: number[] = []
+  await passOf(twin, () => truthConviction(twin), {
     kind: 'model',
-    verify: async i =>
-      i.probe !== null && i.probe.unrelatedObjectDenials.length === 1
-        ? { kind: 'contradicted', detail: 'relies on the other-team roster refusal' }
-        : { kind: 'consistent' },
-  }
-  const conflated = await passOf(twin, () => truthConviction(twin), conflation)
-  assert.equal(conflated.summary.judged, 0)
-  // W5-1: Twin B never reaches the attorney or the span-claim check (the `$0` wire gate refuses it first).
-  assert.equal(
-    conflated.summary.abstentions[0]?.assessment.reason,
-    'wire_read_lacks_counterparty_data',
-  )
-  assert.equal(conflated.briefs.length, 0)
+    verify: async i => {
+      unrelatedSeen.push(i.probe!.unrelatedObjectDenials.length)
+      return { kind: 'contradicted', detail: 'stub' }
+    },
+  })
+  assert.deepEqual(unrelatedSeen, [0])
+  // A check fault abstains (fail closed).
   const faulted = await passOf(tp, () => truthConviction(tp), {
     kind: 'model',
     verify: async () => {
@@ -338,10 +337,8 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
     },
   })
   assert.equal(faulted.summary.judged, 0)
-  assert.match(
-    faulted.summary.abstentions[0]!.assessment.detail,
-    /span_claim_unverifiable: HTTP 502/,
-  )
+  const { reason, detail } = faulted.summary.abstentions[0]!.assessment
+  assert.deepEqual([reason, detail], ['span_claim_check_failed', 'HTTP 502'])
 })
 
 test('TP control: same_entity_read_restricted + a consistent span-claim check still settles judged', async () => {

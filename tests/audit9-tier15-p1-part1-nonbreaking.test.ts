@@ -19,6 +19,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { bothRoles, offerOf, SENSOR_SAW_MUTATION } from './helpers/review-offer.ts'
 import {
   POST_RUN_SEALED_EVENT,
   type PostWorkerAdjudicator,
@@ -118,8 +119,9 @@ const conviction = {
   executedBranchData: 'tenant_private_or_state_change',
   executedBranchPolicy: 'restricted_or_bypassed',
   restrictionBasis: 'same_entity_read_restricted',
+  requirementBasis: 'executable_production_code',
   label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: [{ path: 'keys.js', startLine: 1, endLine: 4 }],
+  citations: bothRoles({ path: 'keys.js', startLine: 1, endLine: 4 }),
 } as const
 
 const snapshot = (): KernelInputSnapshotV1 =>
@@ -129,6 +131,8 @@ const snapshot = (): KernelInputSnapshotV1 =>
 async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, report: string) {
   const seen: SpanClaimCheckInput[] = []
   const summary = await runTier2JudgedPass({
+    effects: SENSOR_SAW_MUTATION,
+    lanes: 4,
     repo,
     leads: [
       {
@@ -181,7 +185,7 @@ test('F14: a consistent report that names a contradiction verifies nothing', asy
   const mixed = JSON.stringify({ contradictions: 'line 2 is a role check', verdict: 'consistent' })
   const { summary } = await judgedWith(repo, submitted, mixed)
   assert.equal(summary.judged, 0)
-  assert.match(summary.abstentions[0]!.assessment.detail, /span_claim_unverifiable/)
+  assert.equal(summary.abstentions[0]!.assessment.reason, 'span_claim_check_failed')
   assert.equal((await judgedWith(repo, submitted, CONSISTENT)).summary.judged, 1)
 })
 
@@ -194,8 +198,8 @@ test('F15: a verdict beside any other tool call never settles; its admission sti
     leadId: 'lead-1',
     system: '',
     caseFile: '',
-    verdictTool: submitVerdictTool(labels),
-    labels,
+    verdictTool: submitVerdictTool(offerOf(labels)),
+    ...offerOf(labels),
   }
   const open = () => createVerdictSubmissions(brief, { repo, liveness: LEXICAL_SPAN_LIVENESS })
   const valid = JSON.stringify(conviction)
@@ -287,7 +291,10 @@ test('F19: the checker reads masked source, and both prompts state the untrusted
     '',
   ].join('\n')
   const repo = await pinned(t, committed(dir, { 'keys.js': source }), join(dir, 'pins'))
-  const args = { ...conviction, citations: [{ path: 'keys.js', startLine: 2, endLine: 5 }] }
+  const args = {
+    ...conviction,
+    citations: bothRoles({ path: 'keys.js', startLine: 2, endLine: 5 }),
+  }
   const { summary, input } = await judgedWith(repo, { kind: 'submitted', args }, CONSISTENT)
   assert.equal(summary.judged, 1)
   const lines = input.citedSpans[0]!.text.split('\n')

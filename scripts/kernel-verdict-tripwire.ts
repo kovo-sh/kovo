@@ -66,7 +66,7 @@ export const VERDICT_TRIPWIRE_ALLOWLIST: readonly VerdictTripwireAllowEntry[] = 
       'Tier 2 Judged advisory host gate: mints the branded PolicyCorroboratedVerdict (tier judged, CI exit 0) or an abstain; never confirmed, not assignable to KernelConfirmedVerdict, never enters FindingSink.',
   },
   {
-    file: 'src/server/verify/source-evidence/verdict.ts',
+    file: 'src/server/verify/policy-corroboration/tier3-verdict-mint.ts',
     rule: 'verdict-return-type',
     context: 'settleSourceEvidencedVerdict',
     maxHits: 1,

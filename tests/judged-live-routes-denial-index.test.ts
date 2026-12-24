@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import type { GridRoute } from '../src/server/engine/proxy-grid.ts'
@@ -120,6 +121,7 @@ async function judge(
             ...r,
           })),
     listProjectSpecsFull: () => [],
+    sealedEffectFacts: { port: () => ({ kind: 'wire_only' }) },
   }
   const session = {
     run: {
@@ -138,6 +140,7 @@ async function judge(
     maxDurationMs: 60_000,
     graph: {
       runtime: liveHostRuntime,
+      trace: createSeamTrace(),
       storage,
       signal: new AbortController().signal,
       backend: {},

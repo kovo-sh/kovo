@@ -380,6 +380,7 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
     findingsRepo: { listRunBrokerOriginRows: () => [] },
     listEndpoints: () => [],
     listProjectSpecsFull: () => [],
+    sealedEffectFacts: { port: () => ({ kind: 'wire_only' }) },
   }
   const session = {
     run: { id: 'run-j', projectId: 'p-j', candidates: [], approved: [] },
@@ -393,6 +394,7 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
     maxDurationMs: 60_000,
     graph: {
       runtime: liveHostRuntime,
+      trace: createSeamTrace(),
       storage,
       signal: new AbortController().signal,
       backend: {},

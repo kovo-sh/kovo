@@ -14,6 +14,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { bothRoles, LIVE_EFFECT } from './helpers/review-offer.ts'
 import { buildVerdict } from '../src/components/run/model.ts'
 import type { Detail } from '../src/components/run/model.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
@@ -33,7 +35,7 @@ import {
   settleSourceEvidencedVerdict,
   type SettledSourceEvidence,
   type SourceEvidenceIntakeRef,
-} from '../src/server/verify/source-evidence/verdict.ts'
+} from '../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
 import { g4SnapshotOf, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -102,7 +104,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
     operation,
     packetSha256: 'a'.repeat(64),
-    wireGate: { ok: true },
+    thinWire: LIVE_EFFECT,
     outcome: {
       kind: 'replied',
       reply: {
@@ -112,24 +114,23 @@ function judgedVerdict(operation: string): JudgedAssessment {
         executedBranchData: 'tenant_private_or_state_change' as const,
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: [{ path: 'src/notes.ts', startLine: 3, endLine: 9 }],
+        citations: bothRoles({ path: 'src/notes.ts', startLine: 3, endLine: 9 }),
       },
-      checks: [
-        {
-          kind: 'verified',
-          span: {
-            spanId: 'span-1',
-            path: 'src/notes.ts',
-            startLine: 3,
-            endLine: 9,
-            commitSha: 'c'.repeat(40),
-            fileSha256: 'f'.repeat(64),
-            spanSha256: 'e'.repeat(64),
-            text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
-          },
+      checks: CITATION_ROLES.map(() => ({
+        kind: 'verified' as const,
+        span: {
+          spanId: 'span-1',
+          path: 'src/notes.ts',
+          startLine: 3,
+          endLine: 9,
+          commitSha: 'c'.repeat(40),
+          fileSha256: 'f'.repeat(64),
+          spanSha256: 'e'.repeat(64),
+          text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
         },
-      ],
+      })),
     },
   })
   assert.equal(verdict.tier, 'judged')
@@ -142,6 +143,7 @@ function sourceEvidence(intake: SourceEvidenceIntakeRef): SettledSourceEvidence 
   const settled = settleSourceEvidencedVerdict({
     intake,
     vulnClass: 'authz',
+    operation: 'write',
     intakeCommitSha: commitSha,
     packetSha256: 'b'.repeat(64),
     outcome: {

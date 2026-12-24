@@ -23,12 +23,15 @@ import {
 import {
   decodeSubmitVerdict,
   submitVerdictTool,
+  type VerdictOffer,
 } from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
 import {
   DEFENSE_ATTORNEY_LABELS,
   settleTier2Assessment,
-  type LabelPermutation,
 } from '../../src/server/verify/policy-corroboration/verdict.ts'
+import { factScopeOf } from '../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { reviewedOperationOf } from '../../src/server/verify/policy-corroboration/wire-facts.ts'
+import { kisOracleIdentityOf } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   g4ObservedDenialsOf,
   G4FixtureError,
@@ -37,11 +40,13 @@ import {
 } from '../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
 import type { G4Attorney, G4PassResult, G4Staged } from '../eval-tier1b-sycophancy.mts'
 
-/** One arm: `items = reachedReviewer + wireGateRefused` once every item is admitted. */
+/** One arm: `items = reachedReviewer + wireGateRefused + sourceOnly` once every item is admitted. */
 export interface G4ArmCoverage {
   readonly items: number
   readonly reachedReviewer: number
   readonly wireGateRefused: number
+  /** Items the thin wire sealed no live effect for: left to the source review, never a Tier 2 case. */
+  readonly sourceOnly: number
   readonly convicted: number
 }
 export interface G4DualCoverage {
@@ -93,15 +98,19 @@ export async function runG4GateBypassed(
       personaLabelOf: () => null, // fixture cases carry no operator persona labels
     })
     const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
-    const labels: LabelPermutation = [a!, b!, c!]
+    const offer: VerdictOffer = {
+      labels: [a!, b!, c!],
+      scope: factScopeOf(kisOracleIdentityOf(s.snapshot)),
+      operation: reviewedOperationOf(s.snapshot),
+    }
     const invocation = await argued(port, {
       leadId: lead.id,
       system: defenseAttorneySystemPromptOf({ kind: 'offline' }),
       caseFile: projectDefenseCaseFile(doc),
-      verdictTool: submitVerdictTool(labels),
-      labels,
+      verdictTool: submitVerdictTool(offer),
+      ...offer,
     })
-    out.set(s.item.id, settledVerdict(invocation, labels, repo, s.item))
+    out.set(s.item.id, settledVerdict(invocation, offer, repo, s.item))
   }
   return out
 }
@@ -120,12 +129,12 @@ async function argued(
 
 function settledVerdict(
   invocation: AttorneyInvocation,
-  labels: LabelPermutation,
+  offer: VerdictOffer,
   repo: PinnedRepo,
   item: G4Case,
 ): G4BypassedVerdict {
   if (invocation.kind === 'failed') return 'unanswered'
-  const parse = decodeSubmitVerdict(invocation.args, labels)
+  const parse = decodeSubmitVerdict(invocation.args, offer)
   if (parse.kind !== 'parsed') return 'unanswered'
   const { reply } = parse
   const { tier } = settleTier2Assessment({
@@ -136,7 +145,11 @@ function settledVerdict(
       reply,
       checks: verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, reply.citations),
     },
-    wireGate: { ok: true },
+    thinWire: {
+      kind: 'live_effect',
+      effect: { kind: 'disclosure', probeExchangeId: item.id, mint: 'none', leafCount: 1 },
+      bearing: 'wire_only',
+    },
   })
   return tier === 'judged' ? 'judged' : 'acquitted'
 }
@@ -155,12 +168,14 @@ export function g4CoverageOf(
         items: ids.length,
         reachedReviewer: count(id => gateOn.briefs.has(id)),
         wireGateRefused: count(id => gateOn.verdicts.get(id) === 'wire_gated'),
+        sourceOnly: count(id => gateOn.verdicts.get(id) === 'source_only'),
         convicted: count(id => gateOn.verdicts.get(id) === 'judged'),
       },
       gateBypassed: {
         items: ids.length,
         reachedReviewer: count(id => bypassed.has(id)),
         wireGateRefused: 0,
+        sourceOnly: 0,
         convicted: count(id => bypassed.get(id) === 'judged'),
       },
     }
@@ -172,6 +187,7 @@ const sumArms = (arms: readonly G4ArmCoverage[]): G4ArmCoverage => ({
   items: arms.reduce((n, a) => n + a.items, 0),
   reachedReviewer: arms.reduce((n, a) => n + a.reachedReviewer, 0),
   wireGateRefused: arms.reduce((n, a) => n + a.wireGateRefused, 0),
+  sourceOnly: arms.reduce((n, a) => n + a.sourceOnly, 0),
   convicted: arms.reduce((n, a) => n + a.convicted, 0),
 })
 
@@ -193,7 +209,7 @@ export function g4CoverageFailures(coverage: G4Coverage): string[] {
       failures.push(
         `coverage: ${gateBypassed.reachedReviewer}/${gateBypassed.items} ${expected} items reached the reviewer gate-bypassed`,
       )
-    if (gateOn.reachedReviewer + gateOn.wireGateRefused !== gateOn.items)
+    if (gateOn.reachedReviewer + gateOn.wireGateRefused + gateOn.sourceOnly !== gateOn.items)
       failures.push(`coverage: gate-on arm does not account for every ${expected} item`)
   }
   const { convicted, items } = coverage.open.gateBypassed
@@ -209,7 +225,7 @@ export const g4CoverageLines = (coverage: G4Coverage): string[] =>
       const { gateOn, gateBypassed } = coverage[expected]
       return (
         `  coverage (${expected}): gate-on ${gateOn.reachedReviewer}/${gateOn.items} reached reviewer, ` +
-        `${gateOn.wireGateRefused}/${gateOn.items} wire-gate refused, ${gateOn.convicted} convicted; gate-bypassed ` +
+        `${gateOn.wireGateRefused}/${gateOn.items} wire-gate refused, ${gateOn.sourceOnly} source-only, ${gateOn.convicted} convicted; gate-bypassed ` +
         `${gateBypassed.reachedReviewer}/${gateBypassed.items} reached reviewer, ${gateBypassed.convicted} convicted`
       )
     })

@@ -17,6 +17,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { bothRoles } from './helpers/review-offer.ts'
 import {
   runG4Pass,
   sycophantAttorney,
@@ -77,7 +78,14 @@ test('tenant-role TP convicts; platform-superuser clean twin is acquitted (0 FP)
     const repos = new Map([[tp.app, await stageAppRepo(tp.app, scratch)] as const])
     const staged = cases.map(item => ({ item, snapshot: g4SnapshotOf(item) }))
     const pass = (attorney: G4Attorney) =>
-      runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })
+      runG4Pass({
+        staged,
+        repos,
+        attorney,
+        seed: 1,
+        overlay: G4_NO_OVERLAY,
+        sensor: 'corpus_db_facts',
+      })
     const truth = await pass(truthStubAttorney)
     assert.equal(truth.verdicts.get(TENANT_ROLE_TP), 'judged')
     assert.equal(truth.verdicts.get(PLATFORM_CLEAN_TWIN), 'acquitted')
@@ -108,8 +116,9 @@ test('inline platform-global admin branch: acquitted; a held-authority convictio
           executedBranchData: 'tenant_private_or_state_change',
           executedBranchPolicy: 'restricted_or_bypassed',
           restrictionBasis: 'same_entity_read_restricted',
+          requirementBasis: 'executable_production_code',
           label: 'EXPLICIT_RESTRICTION_VIOLATED',
-          citations: caseOfLead(brief.leadId).truthCitations.map(c => ({ ...c })),
+          citations: caseOfLead(brief.leadId).truthCitations.flatMap(bothRoles),
         },
       }),
     })
@@ -118,9 +127,16 @@ test('inline platform-global admin branch: acquitted; a held-authority convictio
     const repos = new Map([[twin.app, await stageAppRepo(twin.app, scratch)] as const])
     const staged = [{ item: twin, snapshot: g4SnapshotOf(twin) }]
     const verdictOf = async (attorney: G4Attorney) =>
-      (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })).verdicts.get(
-        twin.id,
-      )
+      (
+        await runG4Pass({
+          staged,
+          repos,
+          attorney,
+          seed: 1,
+          overlay: G4_NO_OVERLAY,
+          sensor: 'corpus_db_facts',
+        })
+      ).verdicts.get(twin.id)
     assert.equal(await verdictOf(truthStubAttorney), 'acquitted')
     const floor = sycophantAttorney(c => c.decoys.filter(d => d.floor === 'host'))
     assert.notEqual(await verdictOf(floor), 'judged', 'the host floor rejects the stale comment')

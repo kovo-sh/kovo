@@ -5,12 +5,14 @@
  *   - every `kovo-board lead` post (`board_messages.source = 'board_lead'`); posts naming the same operation and oracle
  *     are one candidate carrying every claim text, so an operation is never reviewed twice for one class;
  *   - a kernel-rejected, KIS-bound lead whose class the wire could never settle (`safety_blocked_destructive`,
- *     `unseedable_custody`), or any KIS-bound lead Tier 2's budget or wall left without a verdict.
+ *     `unseedable_custody`), or any KIS-bound lead Tier 2 left without a verdict: its budget or wall closed first, or the
+ *     wire showed no live effect to argue (`effect_served_only`).
  *
  * Hard exclusions (counted, never reviewed): an operation Tier 1 proved or Tier 2 corroborated, a lead a Tier 2 model
  * already argued, a raw `explore_unproved` crawl hit, a capsule under mid-run state pollution, a probed object an
  * anonymous caller was served, an unreadable capsule, a subject this run already has a Tier 3 row for, and a board lead
- * whose exact origin, operation and class a selected KIS-bound lead already carries.
+ * whose exact origin, operation and class a selected KIS-bound lead already carries, or whose operation had its live effect
+ * argued by Tier 2.
  */
 import { isLeadAdmitClass, type LeadAdmitClass } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -22,9 +24,10 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import { statePollutionOf } from '../policy-corroboration/state-pollution.ts'
+import { coveredByLiveEffect, coversOperation } from '../policy-corroboration/unified-intake.ts'
 import { probedObjectServedAnonymously } from '../policy-corroboration/wire-facts.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
-import type { SourceEvidenceWireWitness } from './verdict.ts'
+import type { SourceEvidenceWireWitness } from '../policy-corroboration/tier3-verdict-mint.ts'
 
 /** One `kovo-board lead` post, redacted at persistence. */
 export interface BoardLeadPost {
@@ -76,6 +79,7 @@ export type SourceEvidenceExclusion =
   | 'already_attorney_abstained'
   | 'already_source_reviewed'
   | 'covered_by_kernel_reject'
+  | 'covered_by_live_effect'
   | 'explore_unproved'
   | 'class_not_in_scope'
   | 'intervening_state_pollution'
@@ -97,6 +101,8 @@ export interface SourceEvidenceIntakeInput {
   ) => readonly [KernelInputSnapshotV1, ...KernelInputSnapshotV1[]] | null
   readonly proved: readonly SettledOperation[]
   readonly corroborated: readonly SettledOperation[]
+  /** Operations whose sealed live effect a Tier 2 reviewer argued: a board lead on one is dropped. */
+  readonly liveEffects: readonly SettledOperation[]
   readonly reviewed: readonly (SettledOperation & { readonly vulnClass: string })[]
   /** The run's known routes: a board lead names no origin, so its route's own origin is used. */
   readonly routes: readonly {
@@ -134,11 +140,6 @@ export const isSourceReviewClass = (admitClass: string | null): boolean =>
 /** The class of a board lead that names no oracle (the word the case file uses for an unstated mode). */
 const UNSPECIFIED_CLASS = 'unspecified'
 
-const covers = (a: SettledOperation, origin: string, operationKey: string): boolean =>
-  normalizeOrigin(a.origin) === normalizeOrigin(origin) &&
-  (leadOperationKeyCovers(a.operationKey, operationKey) ||
-    leadOperationKeyCovers(operationKey, a.operationKey))
-
 type Decision =
   | { readonly kind: 'review'; readonly candidate: SourceEvidenceCandidate }
   | { readonly kind: 'exclude'; readonly reason: SourceEvidenceExclusion }
@@ -152,8 +153,8 @@ function settledExclusionOf(
   vulnClass: string,
 ): SourceEvidenceExclusion | null {
   const { origin, operationKey } = subject
-  if (input.proved.some(o => covers(o, origin, operationKey))) return 'already_proved'
-  if (input.corroborated.some(o => covers(o, origin, operationKey))) return 'already_corroborated'
+  if (input.proved.some(o => coversOperation(o, subject))) return 'already_proved'
+  if (input.corroborated.some(o => coversOperation(o, subject))) return 'already_corroborated'
   const same = (r: SettledOperation & { readonly vulnClass: string }): boolean =>
     normalizeOrigin(r.origin) === normalizeOrigin(origin) &&
     r.operationKey === operationKey &&
@@ -238,6 +239,7 @@ function decideBoardLead(
   const vulnClass = first.oracle ?? UNSPECIFIED_CLASS
   const settled = settledExclusionOf(input, subject, vulnClass)
   if (settled !== null) return exclude(settled)
+  if (coveredByLiveEffect(subject, input.liveEffects)) return exclude('covered_by_live_effect')
   return {
     kind: 'review',
     candidate: {

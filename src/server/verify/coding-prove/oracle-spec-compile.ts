@@ -72,6 +72,8 @@ export interface RouteOracleSpec {
   readonly isolation: IsolationClaim
   /** Whether the route settles a non-AuthZ class (its row's declaration; `routeSettlesNonAuthz` reads it). */
   readonly nonAuthz: boolean
+  /** The oracle name the route's kernel capsules are sealed under (its row's `sealedAs`, else the canonical name). */
+  readonly sealedAs: string
   /** Script-mode default when the caller omits `mode`. */
   readonly defaultMode?: string
   /** Kernel single-hop vulnClass used when the oracle name itself has no kernel spec. */
@@ -198,6 +200,7 @@ export function compileRouteRow(
     isolation: Object.freeze({ ...isolation }),
     kind: 'route',
     canonicalName,
+    sealedAs: row.sealedAs ?? canonicalName,
     settlement: kind,
     kernelVulnClass,
     aliases: Object.freeze([...aliases]),

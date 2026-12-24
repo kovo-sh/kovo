@@ -34,11 +34,12 @@ const CONFIRM_SEAM_FILES: ReadonlySet<string> = new Set([
   `${SERVER}/engine/coding-swarm/shared-plane-receipts.ts`,
   `${SERVER}/verify/inline/exec-verify-finding-store.ts`,
 ])
-/** The Tier 2 Judged verdict, wire gate, attorney runner, store and run-close pass. */
+/** The Tier 2 Judged verdict, wire gate, thin wire, attorney runner, store and run-close pass. */
 export const JUDGED_SEAM_FILES: ReadonlySet<string> = new Set([
   `${SERVER}/verify/policy-corroboration/verdict.ts`,
   `${SERVER}/verify/policy-corroboration/attorney-runner.ts`,
   `${SERVER}/verify/policy-corroboration/wire-gate.ts`,
+  `${SERVER}/verify/policy-corroboration/thin-wire-effect.ts`,
   `${SERVER}/storage/repos/policy-corroborated-assessments.ts`,
   `${SERVER}/orchestration/run-session-judged.ts`,
 ])

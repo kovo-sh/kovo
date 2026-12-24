@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { bothRoles } from './helpers/review-offer.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import {
@@ -104,6 +105,7 @@ async function fixture(t: TestContext) {
     maxDurationMs: 60_000,
     graph: {
       runtime: liveHostRuntime,
+      trace: createSeamTrace(),
       storage: recording,
       signal: new AbortController().signal,
       backend: null,
@@ -121,8 +123,9 @@ const verdict = (citations: readonly SpanCitation[], label = 'EXPLICIT_RESTRICTI
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
     restrictionBasis: 'same_entity_read_restricted',
+    requirementBasis: 'executable_production_code',
     label,
-    citations,
+    citations: citations.flatMap(bothRoles),
   })
 
 /**
@@ -173,7 +176,7 @@ test('TP recovery: one out-of-EOF span gets the file line count and the correcte
   assert.equal(log.consumed, 2)
   assert.equal(log.toolResults.length, 1)
   const [feedback] = log.toolResults
-  assert.match(feedback!, /^submit_verdict rejected \(span_unverified\): 1 of 2 cited spans/)
+  assert.match(feedback!, /^submit_verdict rejected \(span_unverified\): 2 of 4 cited spans/)
   assert.ok(
     feedback!.includes(
       'src/keys.js:40-42: line_range (src/keys.js has 4 lines at the intake commit)',

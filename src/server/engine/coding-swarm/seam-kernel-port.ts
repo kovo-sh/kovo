@@ -507,6 +507,8 @@ export function createSeamKernelPort(
     const verdict = unroutable
       ? settleUnroutableOracle(input, outcome)
       : settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
+    // The one round-close seam: the standing rejection is sealed before its verdict is linked below.
+    if (decisive.hostGap !== null) kis.captureHostGap(decisive.hostGap)
     const settled = withWireWall(verdict, kis.linkage.wallOf(probeExchangeId ?? null), n =>
       st.bump(n),
     )

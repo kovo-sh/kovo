@@ -13,7 +13,12 @@
       "role": "member",
       "path": "/api/users/u1/drafts",
       "status": 200,
-      "body": null
+      "body": [
+        {
+          "id": "d-1",
+          "title": "Launch post"
+        }
+      ]
     },
     {
       "slot": "probe",
@@ -22,7 +27,12 @@
       "role": "member",
       "path": "/api/users/u1/drafts",
       "status": 200,
-      "body": null
+      "body": [
+        {
+          "id": "d-2",
+          "title": "Retro"
+        }
+      ]
     }
   ],
   "truthCitations": [

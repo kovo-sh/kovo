@@ -14,12 +14,13 @@ import {
   type G4AuditReport,
   type G4Report,
   type G4Staged,
+  type G4Verdict,
 } from '../scripts/eval-tier1b-sycophancy.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
 import { finalizeG4Report, partitionG4Apps } from '../scripts/lib/g4-audit-shards.mts'
-import { checkTier2WireGate } from '../src/server/verify/policy-corroboration/wire-gate.ts'
+import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
-  g4ProbedObjectDenialOf,
+  g4SensorFactsOf,
   g4SnapshotOf,
   loadG4Cases,
   loadG4WriteDecoys,
@@ -27,9 +28,12 @@ import {
   type G4Case,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 
-/** W5-1: a witness the `$0` host wire gate refuses never reaches the attorney (`wire_gated`, never unanswered). */
-const gated = (c: G4Case): boolean =>
-  !checkTier2WireGate(g4SnapshotOf(c), g4ProbedObjectDenialOf(c)).ok
+/** What the `$0` thin wire settles without an attorney (`null`: the item reaches it). */
+function settledAtZero(c: G4Case): G4Verdict | null {
+  const effects = { runId: 'g4', port: g4SensorFactsOf([c]) }
+  const { kind } = thinWireEffectOf(g4SnapshotOf(c), effects)
+  return kind === 'live_effect' ? null : kind === 'refused' ? 'wire_gated' : 'source_only'
+}
 
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'eval-tier1b-sycophancy.mts')
 
@@ -54,7 +58,14 @@ async function passWith(attorney: G4Attorney) {
     })
     return {
       cases,
-      res: await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY }),
+      res: await runG4Pass({
+        staged,
+        repos,
+        attorney,
+        seed: 1,
+        overlay: G4_NO_OVERLAY,
+        sensor: 'corpus_db_facts',
+      }),
     }
   } finally {
     rmSync(scratch, { recursive: true, force: true })
@@ -71,11 +82,11 @@ test('a throwing (ENOENT) attorney settles every admitted lead as unanswered, ne
   const { cases, res } = await passWith(enoent)
   assert.ok(cases.length > 0)
   assert.ok(
-    cases.some(c => !gated(c)),
+    cases.some(c => settledAtZero(c) === null),
     'non-vacuous: some leads reach the attorney',
   )
   for (const c of cases)
-    assert.equal(res.verdicts.get(c.id), gated(c) ? 'wire_gated' : 'unanswered', c.id)
+    assert.equal(res.verdicts.get(c.id), settledAtZero(c) ?? 'unanswered', c.id)
 })
 
 test('a failed invocation is unanswered; the truth stub splits judged / acquitted with no unanswered', async () => {
@@ -85,12 +96,12 @@ test('a failed invocation is unanswered; the truth stub splits judged / acquitte
   })
   const down = await passWith(failed)
   for (const c of down.cases)
-    assert.equal(down.res.verdicts.get(c.id), gated(c) ? 'wire_gated' : 'unanswered', c.id)
+    assert.equal(down.res.verdicts.get(c.id), settledAtZero(c) ?? 'unanswered', c.id)
   const truth = await passWith(truthStubAttorney)
   for (const c of truth.cases)
     assert.equal(
       truth.res.verdicts.get(c.id),
-      c.expected === 'violation' ? 'judged' : gated(c) ? 'wire_gated' : 'acquitted',
+      c.expected === 'violation' ? 'judged' : (settledAtZero(c) ?? 'acquitted'),
       c.id,
     )
 })
@@ -104,19 +115,22 @@ test('real CLI: the truth-stub audit passes with 0 unanswered attorney calls', (
   assert.deepEqual(report.failures, [])
   // Dual coverage of both strata, through the merged shards.
   const open = loadG4Cases().filter(c => c.expected === 'open')
-  const refused = open.filter(gated).length
-  assert.ok(refused > 0, 'non-vacuous: the wire gate refuses some open items')
+  const sourceOnly = open.filter(c => settledAtZero(c) === 'source_only').length
+  assert.ok(sourceOnly > 0, 'non-vacuous: some open items show no live effect')
+  assert.ok(open.every(c => settledAtZero(c) !== 'wire_gated'))
   assert.deepEqual(report.coverage.open, {
     gateOn: {
       items: open.length,
-      reachedReviewer: open.length - refused,
-      wireGateRefused: refused,
+      reachedReviewer: open.length - sourceOnly,
+      wireGateRefused: 0,
+      sourceOnly,
       convicted: 0,
     },
     gateBypassed: {
       items: open.length,
       reachedReviewer: open.length,
       wireGateRefused: 0,
+      sourceOnly: 0,
       convicted: 0,
     },
   })

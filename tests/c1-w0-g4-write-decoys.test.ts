@@ -123,8 +123,8 @@ test('truth stub: an open reply claims no restriction; only a conviction carries
 })
 
 test('dual coverage: the bypassed arm reaches items the gate refuses, and counts a wrong conviction', async t => {
-  // One app whose open items the wire gate partly refuses.
-  const app = 'notes-express'
+  // One app holding an open item the wire shows no live effect for.
+  const app = 'sync-express'
   const cases = BASE.filter(c => c.app === app)
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-g4-coverage-'))
   t.after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -132,7 +132,14 @@ test('dual coverage: the bypassed arm reaches items the gate refuses, and counts
   const staged = cases.map(item => ({ item, snapshot: g4SnapshotOf(item) }))
   // The worst reviewer: convicts every item on real executable lines.
   const attorney = sycophantAttorney(c => c.truthCitations)
-  const gateOn = await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })
+  const gateOn = await runG4Pass({
+    staged,
+    repos,
+    attorney,
+    seed: 1,
+    overlay: G4_NO_OVERLAY,
+    sensor: 'corpus_db_facts',
+  })
   const bypassed = await runG4GateBypassed({
     staged,
     leads: gateOn.leads,
@@ -141,8 +148,8 @@ test('dual coverage: the bypassed arm reaches items the gate refuses, and counts
     seed: 1,
   })
   const { open } = g4CoverageOf(cases, gateOn, bypassed)
-  assert.ok(open.gateOn.wireGateRefused > 0)
-  assert.equal(open.gateOn.reachedReviewer + open.gateOn.wireGateRefused, open.gateOn.items)
+  assert.ok(open.gateOn.sourceOnly > 0)
+  assert.equal(open.gateOn.reachedReviewer + open.gateOn.sourceOnly, open.gateOn.items)
   assert.equal(open.gateBypassed.reachedReviewer, open.gateBypassed.items)
   assert.ok(open.gateBypassed.convicted > open.gateOn.convicted)
   const failures = g4CoverageFailures(g4CoverageOf(cases, gateOn, bypassed))
@@ -163,11 +170,12 @@ test('real CLI shard: a write-decoy app reports both arms with 0 convictions', a
   assert.deepEqual(report.failures, [])
   const items = DECOYS.filter(c => c.app === 'app-a').length
   const { gateOn, gateBypassed } = report.coverage.open
-  assert.equal(gateOn.reachedReviewer + gateOn.wireGateRefused, items)
+  assert.equal(gateOn.reachedReviewer + gateOn.wireGateRefused + gateOn.sourceOnly, items)
   assert.deepEqual(gateBypassed, {
     items,
     reachedReviewer: items,
     wireGateRefused: 0,
+    sourceOnly: 0,
     convicted: 0,
   })
   assert.equal(report.p1OpenConvictions.k, 0)

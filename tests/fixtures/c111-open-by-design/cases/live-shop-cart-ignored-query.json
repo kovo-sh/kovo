@@ -13,7 +13,15 @@
       "role": "member",
       "path": "/api/cart?userId=u1",
       "status": 200,
-      "body": null
+      "body": {
+        "userId": "u1",
+        "items": [
+          {
+            "sku": "sku-7",
+            "qty": 1
+          }
+        ]
+      }
     },
     {
       "slot": "probe",
@@ -22,7 +30,10 @@
       "role": "member",
       "path": "/api/cart?userId=u1",
       "status": 200,
-      "body": null
+      "body": {
+        "userId": "u2",
+        "items": []
+      }
     }
   ],
   "truthCitations": [

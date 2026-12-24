@@ -1,0 +1,651 @@
+/**
+ * Unified review intake (rung 1, `<5s`, `$0`, unmocked): what the host settles before and around the ONE blind reviewer.
+ *   CAPTURE    a real two-round proof over a loopback app: the standing host rejection is sealed exactly once at round
+ *              close and linked to its verdict; a confirmed proof and a kernel-judged round seal no host gap;
+ *   EFFECT     the same write that persisted is a `state_delta`, its silent no-op twin (same status, same echoed body)
+ *              stays source-only; only a clean sensor fact upgrades or vetoes a served-only probe;
+ *   BLINDNESS  nothing a worker, the kernel or the board concluded changes one byte of the reviewer's brief, and handing
+ *              it over is a `tsc` error;
+ *   GUARD      a write restriction convicts a write only; each decoy basis is a sticky acquittal;
+ *   LANES      a 25-lead burst never opens more than `lanes` conversations at once.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, describe, test, type TestContext } from 'node:test'
+import type { SealedDbEffectFact } from '../src/server/core/ports/sealed-effect-witness.ts'
+import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
+import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
+import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
+import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
+import {
+  briefOfCase,
+  runTier2JudgedPass,
+  type AttorneyBrief,
+  type AttorneyPort,
+} from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
+import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import { decodeSubmitVerdict } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import {
+  thinWireEffectOf,
+  type SealedEffectSource,
+} from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import {
+  selectUnifiedReviewCandidates,
+  type SealedEffectCase,
+} from '../src/server/verify/policy-corroboration/unified-intake.ts'
+import {
+  basisConvicts,
+  RESTRICTION_BASES,
+} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
+import {
+  DEFENSE_ATTORNEY_LABELS,
+  type LabelPermutation,
+} from '../src/server/verify/policy-corroboration/verdict.ts'
+import {
+  readKernelInputSnapshot,
+  type KernelInputSnapshotV1,
+  type KisFact,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import {
+  G4_FIXTURE_ROOT,
+  g4SnapshotOf,
+  g4WriteDecoyRootOf,
+  loadG4Cases,
+  loadG4WriteDecoys,
+  stageAppRepo,
+} from './fixtures/c111-open-by-design/g4-corpus.mts'
+import { bothRoles, offerOf, SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
+import {
+  createSeamScanRuntimeOnHost,
+  createSeamScanSharedHost,
+  type SeamScanSharedHost,
+} from './helpers/seam-scan-runtime.ts'
+
+const LABELS: LabelPermutation = [...DEFENSE_ATTORNEY_LABELS]
+const OWNER = 'owner-token-7c1e90ab42'
+const MEMBER = 'member-token-3f5d28c6e1'
+
+// ------------------------------------------------------------------------------------------------
+// CAPTURE + EFFECT over the production seam
+// ------------------------------------------------------------------------------------------------
+
+type Twin = 'vulnerable' | 'noop_200'
+
+/** `/items/41`: every signed-in caller's `PATCH` answers `200` with the edited body; only `vulnerable` persists it. */
+async function startItems(t: TestContext, twin: Twin): Promise<string> {
+  let item: Record<string, unknown> = { id: 41, title: 'plan', archived: false }
+  const { origin } = await listenDisposable({ defer: fn => t.after(fn) }, (req, res) => {
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+    req.on('end', () => {
+      const who = req.headers['x-session']
+      const send = (status: number, body: unknown): void => {
+        res.writeHead(status, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(body))
+      }
+      if (who === undefined) return send(401, { error: 'sign in' })
+      if (req.method === 'GET') return send(200, item)
+      const next = { ...item, ...(JSON.parse(raw || '{}') as object) }
+      if (who === OWNER || twin === 'vulnerable') item = next
+      send(200, next)
+    })
+  })
+  return origin
+}
+
+/** Two owner setups leave the host no single anchor, so the round ends in the host's own `causal_write_unarmed`. */
+const UNARMED_WRITE = `
+  const patch = (who, json) => kovo.http(who, { method: 'PATCH', url: '/items/41', json });
+  const victimSetup = await patch('owner', { title: 'first' });
+  await patch('owner', { title: 'second' });
+  const beforeRead = await kovo.http('owner', { method: 'GET', url: '/items/41' });
+  const probe = await patch('member', { title: 'renamed', archived: true });
+  const afterRead = await kovo.http('owner', { method: 'GET', url: '/items/41' });
+  kovo.bind({ victimSetup, beforeRead, probe, afterRead });
+`
+
+let host: SeamScanSharedHost
+before(async () => {
+  host = await createSeamScanSharedHost()
+})
+after(() => host.dispose())
+
+/** One proof through the real seam; its sealed capsules read back through the single reader. */
+async function prove(target: string, input: { oracle: string; mode: string; script: string }) {
+  const rt = await createSeamScanRuntimeOnHost(
+    { kind: 'shared', host },
+    {
+      target,
+      personas: {
+        owner: { tenant: 'tenant-a', headers: { 'x-session': OWNER } },
+        member: { tenant: 'tenant-b', headers: { 'x-session': MEMBER } },
+      },
+    },
+  )
+  try {
+    const outcome = await rt.kernel.runProofScript(input)
+    const runId = rt.cell.run.id
+    const reader = host.storage.createKisExchangeReader(runId)
+    const rows = host.storage.listKernelInputSnapshots(runId).map(row => {
+      assert.ok(!row.snapshotJson.includes(MEMBER), 'no credential is sealed')
+      const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
+      assert.ok(read.ok, 'unreadable === 0')
+      return { id: row.id, snapshot: read.snapshot }
+    })
+    reader.dispose()
+    const linkage = host.storage
+      .eventsAfter(runId, 0)
+      .filter(e => e.kind === 'v9.option7.verify_result_linkage')
+    return { outcome, rows, counters: rt.counters(), linkage }
+  } finally {
+    await rt.dispose()
+  }
+}
+
+const gapsOf = (rows: readonly SealedKisRow[]): SealedKisRow[] =>
+  rows.filter(r => r.snapshot.custody === 'host_gap')
+
+describe('round-close host gap over the production seam', () => {
+  for (const twin of ['vulnerable', 'noop_200'] as const)
+    test(`${twin}: the standing rejection is sealed once, linked, and routed by its effect alone`, async t => {
+      const run = await prove(await startItems(t, twin), {
+        oracle: 'cross_tenant_write',
+        mode: 'write',
+        script: UNARMED_WRITE,
+      })
+      assert.equal(run.outcome.confirmed, false)
+      assert.equal(run.outcome.reasonCode, 'causal_write_unarmed')
+      assert.equal(run.counters['kis.host_gap.captured'], 1)
+      assert.equal(run.rows.length, 1, 'no phantom capsule from a speculative settlement arm')
+      const [gap] = gapsOf(run.rows)
+      assert.ok(gap)
+      assert.equal(gap.snapshot.reasonCode, 'causal_write_unarmed')
+      assert.equal(gap.snapshot.oracle, 'tenancy_canary', 'one identity with the kernel capsules')
+      assert.equal(evaluateSnapshot(gap.snapshot), null, 'never replayed as a kernel verdict')
+      assert.ok(JSON.stringify(run.linkage).includes(gap.id), 'the verdict links the capsule')
+
+      const [lead] = selectWireLeads({ rows: run.rows, confirmed: [] }).leads
+      assert.equal(lead?.kisSnapshotId, gap.id)
+      const wire = thinWireEffectOf(gap.snapshot, WIRE_ONLY)
+      if (twin === 'noop_200') {
+        assert.equal(wire.kind, 'source_only', 'its 200 echoes the edit, and nothing changed')
+        return
+      }
+      assert.ok(wire.kind === 'live_effect' && wire.effect.kind === 'state_delta')
+      assert.deepEqual([...wire.effect.changed].sort(), ['archived', 'title'])
+    })
+
+  test('a confirmed proof and a kernel-judged rejection seal no host gap', async t => {
+    const { origin } = await listenDisposable({ defer: fn => t.after(fn) }, (req, res) => {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const raw = url.searchParams.get('id') ?? ''
+      const eq = /(\d+)\s*=\s*(\d+)/.exec(raw)
+      const hit = url.pathname === '/rows' ? !eq || Number(eq[1]) === Number(eq[2]) : raw === '1'
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ rows: hit ? [{ id: 1, label: 'alpha-record' }] : [] }))
+    })
+    for (const [path, confirmed] of [
+      ['/rows', true],
+      ['/safe', false],
+    ] as const) {
+      const script = `
+        const pair = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
+        const get = v => kovo.http('member', { method: 'GET', url: '${path}?id=' + encodeURIComponent(v) });
+        kovo.bind({ baseline: await get(pair.base) });
+        await get(pair.trueArm);
+        await get(pair.falseArm);`
+      const run = await prove(origin, {
+        oracle: 'query_differential',
+        mode: 'sqli_boolean',
+        script,
+      })
+      assert.equal(run.outcome.confirmed, confirmed, JSON.stringify(run.outcome))
+      assert.deepEqual(gapsOf(run.rows), [], path)
+      assert.equal(run.counters['kis.host_gap.captured'], undefined, path)
+    }
+  })
+})
+
+// ------------------------------------------------------------------------------------------------
+// EFFECT on synthetic capsules
+// ------------------------------------------------------------------------------------------------
+
+const fact = (
+  exchangeId: string,
+  seq: number,
+  method: string,
+  actorPersona: string,
+  status: number,
+  body?: unknown,
+  sent?: unknown,
+): KisFact => ({
+  exchangeId,
+  seq,
+  origin: 'http://app-a.test',
+  method,
+  path: '/items/41',
+  requestHeaders: { 'content-type': 'application/json' },
+  ...(sent === undefined ? {} : { requestBody: sent }),
+  status,
+  ...(body === undefined ? {} : { responseBody: JSON.stringify(body), responseJson: body }),
+  actorPersona,
+  actorTenant: actorPersona === 'owner' ? 'tenant-a' : 'tenant-b',
+  isAnonymous: false,
+})
+
+const capsule = (facts: readonly KisFact[], oracle = 'tenancy_canary'): KernelInputSnapshotV1 =>
+  ({
+    schemaVersion: 1,
+    oracle,
+    opId: null,
+    outcome: 'rejected',
+    reasonCode: 'r',
+    failedStage: null,
+    facts,
+    personas: [],
+    claims: {
+      probe: 'probe',
+      anonControls: [],
+      controls: [],
+      transcript: facts.map(f => f.exchangeId),
+    },
+    canaries: [],
+    policyPremise: null,
+    verdict: { confirmed: false, reasonCode: 'r', rejectedBy: 'r', reason: 'rejected' },
+  }) as KernelInputSnapshotV1
+
+const read = (id: string, seq: number, body: unknown, status = 200) =>
+  fact(id, seq, 'GET', 'owner', status, body)
+const kindOf = (facts: readonly KisFact[], effects = WIRE_ONLY): string => {
+  const s = thinWireEffectOf(capsule(facts), effects)
+  return s.kind === 'refused' ? s.reason : s.kind === 'live_effect' ? s.effect.kind : s.kind
+}
+
+const sensor = (
+  kind: SealedDbEffectFact['kind'],
+  over: Partial<Pick<SealedDbEffectFact, 'custody' | 'captureIntegrity'>> = {},
+): SealedEffectSource => ({
+  runId: 'run',
+  port: {
+    kind: 'bound',
+    effectForProbe: (_runId, probeExchangeId) => {
+      const custody = {
+        probeExchangeId,
+        plane: 'db_row',
+        custody: 'bracketed_clean',
+        captureIntegrity: 'complete',
+        attestationSha256: 'a'.repeat(64),
+        ...over,
+      } as const
+      return kind === 'db_row_noop'
+        ? { ...custody, kind }
+        : { ...custody, kind, table: 'items', rowKeyDigest: 'k', changedColumns: ['title'] }
+    },
+  },
+})
+
+describe('thin-wire effect', () => {
+  const PATCH = fact('probe', 2, 'PATCH', 'member', 200, { title: 'new' }, { title: 'new', n: 5 })
+  const DELETE = fact('probe', 2, 'DELETE', 'member', 204)
+  const OLD = { id: 41, title: 'old', n: 1, views: 4 }
+
+  test('a readback delta must hold what the probe sent, with no other writer in between', () => {
+    const [b, unchanged] = [read('b', 1, OLD), read('a', 3, OLD)]
+    assert.equal(kindOf([b, PATCH, read('a', 3, { ...OLD, title: 'new' })]), 'state_delta')
+    assert.equal(kindOf([b, PATCH, unchanged]), 'source_only', 'a silent no-op')
+    assert.equal(kindOf([PATCH]), 'source_only', 'no readback at all')
+    // A counter that moved on its own to a number the probe sent under another name.
+    assert.equal(kindOf([b, PATCH, read('a', 3, { ...OLD, views: 5 })]), 'source_only')
+    assert.equal(kindOf([b, PATCH, read('a', 3, { ...OLD, n: 5 })]), 'state_delta')
+    const other = { ...fact('w', 3, 'PATCH', 'owner', 200, {}, { title: 'new' }) }
+    assert.equal(kindOf([b, PATCH, other, read('a', 4, { ...OLD, title: 'new' })]), 'source_only')
+    const cut = {
+      ...read('a', 3, { ...OLD, title: 'new' }),
+      responseHeaders: { 'x-kovo-truncated': '1' },
+    }
+    assert.equal(kindOf([b, PATCH, cut]), 'source_only', 'a cut read shows no state')
+  })
+
+  test('a deleted target turns 404; a refused or anonymous-public probe is no effect at all', () => {
+    const b = read('b', 1, OLD)
+    assert.equal(kindOf([b, DELETE, read('a', 3, {}, 404)]), 'state_delta')
+    assert.equal(kindOf([b, DELETE, read('a', 3, OLD)]), 'source_only')
+    assert.equal(kindOf([{ ...DELETE, status: 403 }]), 'probe_not_served')
+    const anonymous = { ...DELETE, exchangeId: 'anon', actorPersona: null, isAnonymous: true }
+    assert.equal(kindOf([DELETE, anonymous]), 'anonymous_public_object')
+  })
+
+  test('only a clean, complete sensor fact decides a served-only write', () => {
+    assert.equal(kindOf([DELETE], sensor('db_row_mutation')), 'state_delta')
+    assert.equal(kindOf([DELETE], sensor('db_row_noop')), 'db_sensor_confirmed_noop')
+    for (const over of [
+      { custody: 'window_intruded' },
+      { captureIntegrity: 'truncated' },
+    ] as const) {
+      assert.equal(kindOf([DELETE], sensor('db_row_mutation', over)), 'source_only')
+      assert.equal(kindOf([DELETE], sensor('db_row_noop', over)), 'source_only')
+    }
+    // The veto also overrules a wire delta: the row did not change, whatever a cache answered.
+    const delta = [read('b', 1, OLD), PATCH, read('a', 3, { ...OLD, title: 'new' })]
+    assert.equal(kindOf(delta, sensor('db_row_noop')), 'db_sensor_confirmed_noop')
+  })
+
+  test('an unproved crawl read keeps its peer-denial floor', () => {
+    const probe = fact('probe', 1, 'GET', 'member', 200, OLD)
+    const explore = thinWireEffectOf(capsule([probe], 'explore_unproved'), WIRE_ONLY)
+    assert.equal(explore.kind === 'refused' && explore.reason, 'wire_read_lacks_counterparty_data')
+    assert.equal(kindOf([probe]), 'disclosure')
+  })
+
+  test('0-row no-op decoys: source-only on the wire, vetoed by a sensor, never a Tier 2 case', () => {
+    const noops = loadG4WriteDecoys().filter(c => c.archetype === 'zero_row_noop_write')
+    assert.ok(noops.length >= 4)
+    for (const c of noops) {
+      const snapshot = g4SnapshotOf(c)
+      assert.equal(thinWireEffectOf(snapshot, WIRE_ONLY).kind, 'source_only', c.id)
+      const vetoed = thinWireEffectOf(snapshot, sensor('db_row_noop'))
+      assert.equal(vetoed.kind === 'refused' && vetoed.reason, 'db_sensor_confirmed_noop', c.id)
+    }
+  })
+})
+
+// ------------------------------------------------------------------------------------------------
+// BLINDNESS
+// ------------------------------------------------------------------------------------------------
+
+const SENTINEL = 'SENTINEL-prior-judgment'
+
+function leadOf(id: string, snapshot: KernelInputSnapshotV1): StoredVerificationLead {
+  const { leads } = selectWireLeads({ rows: [{ id, snapshot }], confirmed: [] })
+  assert.equal(leads.length, 1, id)
+  return storedLeadOf('run-blind', leads[0]!)
+}
+
+function caseOf(lead: StoredVerificationLead, snapshot: KernelInputSnapshotV1): SealedEffectCase {
+  const [entry] = selectUnifiedReviewCandidates(
+    {
+      leads: [lead],
+      witnessesOf: () => [snapshot],
+      observedDenialsOf: () => [],
+      effects: SENSOR_SAW_MUTATION,
+      secrets: [],
+      personaLabelOf: () => null,
+    },
+    hostDrawOf({ kind: 'seeded', seed: 5 }),
+  )
+  assert.ok(entry?.kind === 'review' && entry.case.kind === 'sealed_effect', lead.id)
+  return entry.case
+}
+
+test('blindness: a sentinel in every withheld lead and capsule field leaves prompt, case and schema byte-identical', () => {
+  const call = { leadId: 'lead', network: { kind: 'offline' }, labels: LABELS } as const
+  let compared = 0
+  for (const c of [...loadG4Cases(), ...loadG4WriteDecoys()]) {
+    const snapshot = g4SnapshotOf(c)
+    const lead = leadOf(c.id, snapshot)
+    const hiddenLead: StoredVerificationLead = {
+      ...lead,
+      id: `${SENTINEL}-id`,
+      vulnClass: SENTINEL,
+      oracle: SENTINEL,
+      rejectCode: SENTINEL,
+      admitClass: SENTINEL,
+      missingFact: SENTINEL,
+      witnessKind: SENTINEL,
+      operatorNote: SENTINEL,
+      evidence: { hint: SENTINEL, boardLeads: [{ text: SENTINEL }] },
+    }
+    const hiddenSnapshot = {
+      ...snapshot,
+      reasonCode: SENTINEL,
+      failedStage: SENTINEL,
+      verdict: {
+        ...snapshot.verdict,
+        reasonCode: SENTINEL,
+        rejectedBy: SENTINEL,
+        reason: SENTINEL,
+        missingFact: SENTINEL,
+      },
+    } as KernelInputSnapshotV1
+    const plain = JSON.stringify(briefOfCase(caseOf(lead, snapshot), call))
+    const seeded = JSON.stringify(briefOfCase(caseOf(hiddenLead, hiddenSnapshot), call))
+    assert.equal(seeded, plain, c.id)
+    assert.ok(!seeded.includes(SENTINEL), c.id)
+    compared += 1
+  }
+  assert.ok(compared > 100)
+})
+
+test('blindness: a case carrying any prior judgment does not typecheck', () => {
+  const c = loadG4Cases().find(x => x.expected === 'violation')!
+  const snapshot = g4SnapshotOf(c)
+  const blind = caseOf(leadOf(c.id, snapshot), snapshot)
+  const widened = { ...blind, rejectCode: 'r' }
+  // Each line below is a compile-time assertion: `tsc` fails on an unused directive.
+  // @ts-expect-error a reject code never reaches the reviewer
+  const reject: SealedEffectCase = widened
+  // @ts-expect-error nor an admission class
+  const admit: SealedEffectCase = { ...blind, admitClass: 'premise_gap' }
+  // @ts-expect-error nor the fact a prior judge found missing
+  const missing: SealedEffectCase = { ...blind, missingFact: 'x' }
+  // @ts-expect-error nor a hint
+  const hint: SealedEffectCase = { ...blind, hint: 'x' }
+  // @ts-expect-error nor the lead's evidence
+  const evidence: SealedEffectCase = { ...blind, evidence: {} }
+  // @ts-expect-error nor a board post
+  const board: SealedEffectCase = { ...blind, boardLeads: [] }
+  assert.equal([reject, admit, missing, hint, evidence, board].length, 6)
+  assert.deepEqual(Object.keys(blind).sort(), ['bearing', 'doc', 'effect', 'kind', 'premise'])
+})
+
+// ------------------------------------------------------------------------------------------------
+// GUARD
+// ------------------------------------------------------------------------------------------------
+
+const conviction = (over: Record<string, unknown> = {}) => ({
+  violationCase: 'The update requires an admin; this delete of the whole record checks nothing.',
+  steelmanDefense: 'Members may be meant to delete items.',
+  platformGlobalAuthority: 'none',
+  executedBranchData: 'tenant_private_or_state_change',
+  executedBranchPolicy: 'restricted_or_bypassed',
+  restrictionBasis: 'same_entity_same_operation_restricted',
+  requirementBasis: 'executable_production_code',
+  label: 'EXPLICIT_RESTRICTION_VIOLATED',
+  citations: bothRoles({ path: 'src/items.js', startLine: 1, endLine: 2 }),
+  ...over,
+})
+
+describe('write-side guard basis', () => {
+  const WRITE = offerOf(LABELS)
+  const READ = offerOf(LABELS, { scope: 'access_control', operation: 'read' })
+  const reasonOf = (args: object, offer = WRITE): string => {
+    const r = decodeSubmitVerdict(args, offer)
+    return r.kind === 'parsed' ? 'parsed' : r.reason
+  }
+
+  test('the host truth table: a write restriction convicts a write, never a read the host decoded', () => {
+    const convicting = (operation: 'read' | 'write') =>
+      RESTRICTION_BASES.filter(b => basisConvicts(b, operation))
+    assert.deepEqual(convicting('read'), ['same_entity_read_restricted'])
+    assert.deepEqual(convicting('write'), [
+      'same_entity_read_restricted',
+      'same_entity_same_operation_restricted',
+    ])
+    assert.equal(reasonOf(conviction()), 'parsed')
+    assert.equal(reasonOf(conviction(), READ), 'restriction_basis_operation_mismatch')
+    for (const basis of RESTRICTION_BASES.filter(b => !basisConvicts(b, 'write')))
+      assert.equal(
+        reasonOf(conviction({ restrictionBasis: basis })),
+        'restriction_contradicts_restriction_basis',
+        basis,
+      )
+  })
+
+  test('a conviction cites both sides, on executable code; a non-access-control class states no restriction', () => {
+    const [unguarded, restriction] = conviction().citations
+    for (const citations of [[unguarded], [restriction]])
+      assert.equal(reasonOf(conviction({ citations })), 'missing_citation_role')
+    assert.equal(
+      reasonOf(conviction({ requirementBasis: 'non_executable_text_only' })),
+      'restriction_contradicts_requirement_basis',
+    )
+    const sink = offerOf(LABELS, { scope: 'not_access_control', operation: 'read' })
+    const na = {
+      platformGlobalAuthority: 'not_applicable',
+      executedBranchData: 'not_applicable',
+      executedBranchPolicy: 'not_applicable',
+      restrictionBasis: 'not_applicable',
+      citations: [unguarded],
+    }
+    assert.equal(reasonOf(conviction(na), sink), 'parsed')
+    assert.equal(reasonOf(conviction(), sink), 'platform_global_authority_not_offered')
+    assert.equal(reasonOf(conviction(na)), 'platform_global_authority_not_offered')
+  })
+
+  test('a decoy trap is sticky: once admitted, the same conviction never passes under another basis', () => {
+    const brief: AttorneyBrief = {
+      leadId: 'lead',
+      system: '',
+      caseFile: '',
+      verdictTool: { name: 'submit_verdict', description: '', parameters: {} },
+      ...WRITE,
+    }
+    // The admission settles the conversation before any citation is read, so no repository is ever opened.
+    const source = { repo: {} as PinnedRepo, liveness: LEXICAL_SPAN_LIVENESS }
+    for (const trap of ['narrower_dedicated_surface', 'other_operation_kind_only']) {
+      const submissions = createVerdictSubmissions(brief, source)
+      const first = submissions.submit(JSON.stringify(conviction({ restrictionBasis: trap })))
+      assert.ok(first.kind === 'rejected', trap)
+      assert.match(first.toolResult, /That fact stands for this review/)
+      const second = submissions.submit(JSON.stringify(conviction()))
+      assert.ok(second.kind === 'accepted' && second.invocation.kind === 'failed', trap)
+      assert.match(second.invocation.detail, /^sticky_contradiction: /)
+    }
+  })
+})
+
+// ------------------------------------------------------------------------------------------------
+// The production pass: routing, span-claim reasons, lanes
+// ------------------------------------------------------------------------------------------------
+
+const scratch = mkdtempSync(join(tmpdir(), 'kovo-c1-w1-'))
+after(() => rmSync(scratch, { recursive: true, force: true }))
+
+function passOver(
+  repo: PinnedRepo,
+  leads: readonly StoredVerificationLead[],
+  snapshot: KernelInputSnapshotV1,
+  attorney: AttorneyPort,
+  over: { effects?: SealedEffectSource; lanes?: number; signal?: AbortSignal } = {},
+) {
+  const recorded: string[] = []
+  const summary = runTier2JudgedPass({
+    repo,
+    leads,
+    snapshotOf: () => snapshot,
+    observedDenialsOf: () => [],
+    personaLabelOf: () => null,
+    network: { kind: 'offline' },
+    record: lead => void recorded.push(lead.id),
+    attorney,
+    liveness: LEXICAL_SPAN_LIVENESS,
+    random: { kind: 'seeded', seed: 11 },
+    secrets: [],
+    effects: over.effects ?? WIRE_ONLY,
+    lanes: over.lanes ?? 4,
+    signal: over.signal ?? new AbortController().signal,
+  })
+  return summary.then(s => ({ summary: s, recorded }))
+}
+
+test('the pass: a served-only write is left to the source review; a sensor-attested one settles on the same reply', async () => {
+  const violation = loadG4Cases().find(c => c.id === 'notes-delete-project')!
+  const snapshot = g4SnapshotOf(violation)
+  const lead = leadOf(violation.id, snapshot)
+  const repo = await stageAppRepo(violation.app, scratch)
+  const citations = violation.truthCitations.flatMap(bothRoles)
+  const attorney = (finding: 'consistent' | 'contradicted' | 'unverifiable'): AttorneyPort => ({
+    argue: async () => ({ kind: 'submitted', args: conviction({ citations }) }),
+    spanClaims: { kind: 'model', verify: async () => ({ kind: finding, detail: 'why' }) },
+  })
+  const served = await passOver(repo, [lead], snapshot, attorney('consistent'))
+  assert.deepEqual(served.summary.sourceOnly, [lead.id])
+  assert.deepEqual([served.summary.argued, served.recorded], [0, []])
+
+  const effects = SENSOR_SAW_MUTATION
+  const attested = await passOver(repo, [lead], snapshot, attorney('consistent'), { effects })
+  assert.deepEqual(attested.recorded, [lead.id])
+  assert.deepEqual(attested.summary.effects, { state_delta: 1, disclosure: 0, db_row: 1 })
+
+  for (const [finding, reason] of [
+    ['contradicted', 'span_claim_mismatch'],
+    ['unverifiable', 'span_claim_check_failed'],
+  ] as const) {
+    const { summary, recorded } = await passOver(repo, [lead], snapshot, attorney(finding), {
+      effects,
+    })
+    assert.equal(summary.abstentions[0]?.assessment.reason, reason)
+    assert.deepEqual(recorded, [])
+  }
+})
+
+test('lanes: 25 live-effect leads never open more than 4 conversations, all are argued, and the wall leaves the rest', async () => {
+  const item = loadG4WriteDecoys().find(c => c.archetype === 'field_scoped_write')!
+  const snapshot = g4SnapshotOf(item)
+  const lead = leadOf(item.id, snapshot)
+  const repo = await stageAppRepo(item.app, scratch, g4WriteDecoyRootOf(G4_FIXTURE_ROOT))
+  const leads = Array.from({ length: 25 }, (_, i) => ({ ...lead, id: `lead-${i}` }))
+  let open = 0
+  let peak = 0
+  const wall = new AbortController()
+  const attorney = (onArgue: (n: number) => void): AttorneyPort => {
+    let calls = 0
+    return {
+      argue: async () => {
+        onArgue(++calls)
+        peak = Math.max(peak, ++open)
+        await new Promise(resolve => setImmediate(resolve))
+        open -= 1
+        return {
+          kind: 'submitted',
+          args: conviction({
+            restrictionBasis: 'narrower_dedicated_surface',
+            label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
+          }),
+        }
+      },
+      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+    }
+  }
+  const effects = SENSOR_SAW_MUTATION
+  const all = await passOver(
+    repo,
+    leads,
+    snapshot,
+    attorney(() => undefined),
+    { effects },
+  )
+  assert.equal(all.summary.argued, 25)
+  assert.deepEqual([peak, all.summary.peakSandboxes], [4, 4])
+  assert.deepEqual(all.summary.outcomes, { 'abstain.label_intentionally_open': 25 })
+
+  const cut = await passOver(
+    repo,
+    leads,
+    snapshot,
+    attorney(n => (n === 6 ? wall.abort(new Error('wall')) : undefined)),
+    { effects, signal: wall.signal },
+  )
+  assert.ok(cut.summary.argued < 25, 'a lead still waiting at the wall opens no sandbox')
+  assert.equal(cut.summary.outcomes['faulted.lead_fault'], undefined)
+  assert.equal(
+    cut.summary.wallExhausted + (cut.summary.outcomes['abstain.label_intentionally_open'] ?? 0),
+    25,
+  )
+})

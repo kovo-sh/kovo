@@ -22,7 +22,7 @@ import {
   type SourceEvidenceIntakeSelection,
   type Tier2Coverage,
 } from '../verify/source-evidence/intake.ts'
-import { SOURCE_FACT_KEYS } from '../verify/source-evidence/review-facts.ts'
+import { SOURCE_FACT_KEYS } from '../verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   runTier3SourceEvidencePass,
   type SourceEvidenceReview,
@@ -31,7 +31,7 @@ import {
   createSourceEvidenceSubmissions,
   type SourceEvidenceInvocation,
 } from '../verify/source-evidence/submit-verdict.ts'
-import type { SettledSourceEvidence } from '../verify/source-evidence/verdict.ts'
+import type { SettledSourceEvidence } from '../verify/policy-corroboration/tier3-verdict-mint.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { leadSnapshotSource } from './judged-lead-snapshots.ts'
 import {
@@ -84,6 +84,7 @@ function coverageOf(dispositions: Tier2LeadDispositionMap, leadId: string): Tier
     case 'attorney_abstained':
       return d.kind
     case 'skipped_budget_or_wall':
+    case 'source_only':
       return 'left_unsettled'
     case 'wire_gate_refused':
     case 'no_witness_snapshot':
@@ -91,6 +92,15 @@ function coverageOf(dispositions: Tier2LeadDispositionMap, leadId: string): Tier
     default:
       return assertNever(d, 'Tier2LeadDisposition')
   }
+}
+
+/** Whether a Tier 2 reviewer answered on the lead's live effect (a failed conversation reviewed nothing). */
+function liveEffectArgued(dispositions: Tier2LeadDispositionMap, leadId: string): boolean {
+  const d = dispositions.get(leadId)
+  return (
+    d?.kind === 'corroborated' ||
+    (d?.kind === 'attorney_abstained' && d.reason !== 'attorney_failed')
+  )
 }
 
 function selectCandidates(
@@ -115,6 +125,7 @@ function selectCandidates(
           .filter(l => l.supersededByFindingId !== null),
       ],
       corroborated: storage.listPolicyCorroboratedAssessmentsForRun(runId),
+      liveEffects: leads.filter(l => liveEffectArgued(dispositions, l.id)),
       reviewed: storage.listSourceEvidencedFindingsForRun(runId),
       routes: session.routes,
       approvedOrigins: session.approvedCandidateOrigins,
@@ -232,7 +243,7 @@ async function reviewCandidates(
           review: (brief, callSignal) =>
             reviewer.review<SourceEvidenceInvocation>(
               brief,
-              createSourceEvidenceSubmissions(brief.labels, brief.scope, {
+              createSourceEvidenceSubmissions(brief.labels, brief.premise, {
                 repo,
                 liveness: LEXICAL_SPAN_LIVENESS,
               }),

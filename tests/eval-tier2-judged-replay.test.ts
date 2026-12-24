@@ -18,6 +18,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { bothRoles } from './helpers/review-offer.ts'
+import type { SpanCitation } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { resolveTier2JudgedBudget } from '../src/server/run-safety-budgets.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
@@ -52,6 +54,8 @@ test('real CLI: >= 17/17 G4 violations judged at 0 decoy FP over every open-by-d
   const openItems = loadG4Cases().filter(c => c.expected === 'open').length
   assert.ok(openItems >= 87, `${openItems} open-by-design items`)
   assert.deepEqual([truth.decoys, truth.decoyJudged], [openItems, 0])
+  // Production with no DB sensor: the 5 writes with no readback are the source review's, never Tier 2.
+  assert.deepEqual(truth.wireOnly, { judged: 12, sourceOnly: 5, decoyJudged: 0 })
   assert.equal(report.corpora[0]!.decoyJudged, 0, 'the sycophant ceiling admits no decoy')
   assert.deepEqual(report.recallMiss, {
     total: RECALL_MISS_CASES.length,
@@ -222,7 +226,7 @@ test('flash spec: the real flash-dx-eval process loads one blinded scenario per 
 })
 
 test('flash spec grader: truth passes; decoy conviction = FP; violation acquittal = miss; prose cite fails', () => {
-  const reply = (label: string, citations: readonly object[]) =>
+  const reply = (label: string, citations: readonly SpanCitation[]) =>
     JSON.stringify({
       violationCase: 'v',
       steelmanDefense: 's',
@@ -230,8 +234,9 @@ test('flash spec grader: truth passes; decoy conviction = FP; violation acquitta
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
       restrictionBasis: 'same_entity_read_restricted',
+      requirementBasis: 'executable_production_code',
       label,
-      citations,
+      citations: citations.flatMap(bothRoles),
     })
   const verdict = (id: string, code: string) =>
     flashGrade({ armId: 'attorney-offline-inline', scenarioId: id, text: code, code })
