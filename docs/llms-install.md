@@ -63,9 +63,9 @@ try {
 If the installer fails, show the user its error and read "The installer" in
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/troubleshooting.md (it covers npm's `min-release-age`).
 
-The installer may take an older commit while the newest one's server images are still building: check the `warnings[]` of
-the first `kovo setup --json` for `install_behind` (`data.install` has the installed and newest commits), tell the user, and
-run the update line in its message once the images are published.
+The installer may take an older commit while the newest one's server images are still building. The first
+`kovo setup --json` then has an `install_behind` warning. It is not an error: mention it to the user once and carry on with
+setup. To update later, run `data.install.updateCommand` in a shell.
 
 The PATH change only applies to new shells. On macOS and Linux the installer adds `export PATH="$HOME/.kovo/bin:$PATH"`
 to `~/.profile` and, where used, `~/.bashrc`, `~/.bash_profile`, `~/.zprofile` and `~/.zshrc` (fish:
