@@ -610,6 +610,8 @@ export interface IneligibleDiscountInput extends EconomicBase {
   requiredThreshold: number
   discountApplied: number
   finalTotalPaid?: number
+  /** c60-3f2f61a5d5: the baseline readback's own discount (the observed `before`); `undefined` = unobserved. */
+  baselineDiscount: number | undefined
 }
 export interface QuantityConservationInput extends EconomicBase {
   equation: 'quantity_conservation'
@@ -704,8 +706,11 @@ export function economicOperands(input: LegacyEquationConservationInput): EconOp
       return 'invalid_discount_parameters'
     if (sub + (input.tolerance ?? DEFAULT_TOL) >= reqT)
       return 'discount_threshold_satisfied_eligible'
+    // c60-3f2f61a5d5: a discount already on the baseline is no window delta (never a hard-coded 0 `before`)
+    const before = input.baselineDiscount
+    if (before === undefined || !allPos(before)) return 'baseline_discount_unobserved'
     return econOp(
-      0,
+      before,
       disc,
       0,
       'ineligible_discount_not_applied',

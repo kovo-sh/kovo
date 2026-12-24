@@ -471,6 +471,7 @@ describe('v8 oracle family 3: economic_conservation', () => {
       subtotalAmount: 40,
       requiredThreshold: 100,
       discountApplied: 20,
+      baselineDiscount: 0,
       finalTotalPaid: 20,
     })
     assert.equal(r4.satisfied, true)
@@ -529,6 +530,7 @@ describe('v8 oracle family 3: economic_conservation', () => {
         subtotalAmount: 120,
         requiredThreshold: 100,
         discountApplied: 20,
+        baselineDiscount: 0,
       }).satisfied,
       false,
     )

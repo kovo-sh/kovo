@@ -278,6 +278,7 @@ const discount = (finalTotalPaid: number | undefined, body?: string) =>
     subtotalAmount: 40,
     requiredThreshold: 100,
     discountApplied: 20,
+    baselineDiscount: 0,
     ...(finalTotalPaid === undefined ? {} : { finalTotalPaid }),
   })
 
