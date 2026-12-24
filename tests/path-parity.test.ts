@@ -1481,8 +1481,9 @@ test('proofReceiptMode: rejects off/shadow outside NODE_ENV=test and defaults st
 })
 
 test('isUnverifiedTargetProbeStub: rejects pure job/handle stubs while preserving persisted mutation + substantive readback', () => {
+  // systemic-26b15aeae5: the host records an observed (possibly empty) request header plane on every step.
   const toEntries = (steps: ImpactStep[]): ReceiptTranscriptEntry[] =>
-    steps.map((step, seq) => ({ exchangeId: step.id, step, seq }) as unknown as ReceiptTranscriptEntry)
+    steps.map((step, seq) => ({ exchangeId: step.id, step: { requestHeaders: {}, ...step }, seq }) as unknown as ReceiptTranscriptEntry)
   const actor = { handle: 'member_a', role: 'member' as const, tenant: 'tenant-a', auth: 'bearer' as const, sameSite: null }
   const stubOnly: ImpactStep[] = [
     { id: 'c', arm: 'control', method: 'POST', route: '/v1/exports', status: 403, actor, json: { error: 'forbidden' }, body: '{"error":"forbidden"}' },

@@ -23,6 +23,7 @@ import {
   type KisCausalProofInput,
 } from '../src/server/verify/replay/kis-causal-capsule.ts'
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
+import { recordedAs } from './helpers/kis-interim-arm-identity.ts'
 
 const CORPUS = new URL('./parity/corpus/r305-gap2a-h1-h2-fp.json', import.meta.url)
 interface Pin {
@@ -83,7 +84,7 @@ describe('causal KIS capsule v3 (CC-W1A)', () => {
     assert.equal(r.ok, true, r.ok ? '' : r.reason)
     if (!r.ok || r.snapshot.oracle !== 'causal_authz') throw new Error('unreachable')
     assert.equal(r.snapshot.schemaVersion, KIS_CAUSAL_SCHEMA_VERSION)
-    assert.deepEqual(r.snapshot.causal, TP)
+    assert.deepEqual(r.snapshot.causal, recordedAs(TP))
   })
 
   test('a v2 capsule upcasts losslessly to v3; any other version is refused', () => {
@@ -101,7 +102,7 @@ describe('causal KIS capsule v3 (CC-W1A)', () => {
       const r = read(capsule(req))
       assert.equal(r.ok, true, r.ok ? '' : r.reason)
       if (!r.ok || r.snapshot.oracle !== 'causal_authz') throw new Error('unreachable')
-      assert.deepEqual(r.snapshot.causal, req)
+      assert.deepEqual(r.snapshot.causal, recordedAs(req))
     })
 
   const link = {

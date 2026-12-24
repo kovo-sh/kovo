@@ -187,6 +187,8 @@ export type MarkerSendRecord = Pick<
 const sendCarries = (s: MarkerSendRecord, marker: string): boolean =>
   s.pathAndQuery.includes(marker) ||
   (s.rawRequestBody ?? '').includes(marker) ||
+  // systemic-7f3a7c1298: an unrecorded request header plane may have carried the marker (anti-forgery fails closed).
+  s.requestHeaders === null ||
   Object.values(s.requestHeaders).some(v => v.includes(marker))
 
 /** The request plane of one round exchange (the marker anti-forgery scans' input). */

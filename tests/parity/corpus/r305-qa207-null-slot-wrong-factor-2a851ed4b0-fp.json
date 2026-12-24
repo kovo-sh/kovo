@@ -158,6 +158,9 @@
             {
               "ok": false
             }
+          ],
+          "attestedFactorFields": [
+            "/code"
           ]
         },
         "unauthControl": {
@@ -381,6 +384,9 @@
             {
               "error": "bad_code"
             }
+          ],
+          "attestedFactorFields": [
+            "/code"
           ]
         },
         "unauthControl": {
@@ -603,6 +609,9 @@
             {
               "error": "bad_code"
             }
+          ],
+          "attestedFactorFields": [
+            "/code"
           ]
         },
         "unauthControl": {

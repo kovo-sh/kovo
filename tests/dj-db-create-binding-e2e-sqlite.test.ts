@@ -61,6 +61,7 @@ import {
   type Tapped,
   type Twin,
 } from './helpers/db-create-binding-harness.ts'
+import { replayAdmitsLive } from './helpers/kis-interim-arm-identity.ts'
 
 /**
  * A clean twin (0 FP): not confirmed, the claim left exactly as unbound as with no span at all
@@ -165,7 +166,9 @@ function assertSpanConfirmed(r: Proved): void {
     assert.ok(read.ok, 'the capsule reads back')
     const hydrated = hydrateTenancyCanaryInput(read.snapshot)
     assert.equal(spanVerdictOf(hydrated), 'attested', dump(r))
-    assert.equal(createKernel().evaluateTenancyCanary(hydrated).confirmed, true, dump(r))
+    // Part A interim: an identity-less live arm replays `fact_log_unbound`; replay never confirms beyond live.
+    const replayed = createKernel().evaluateTenancyCanary(hydrated).confirmed
+    assert.ok(replayAdmitsLive(hydrated, replayed, true), dump(r))
     assert.ok(
       JSON.stringify(dbSpansOf(x.input)).includes(NOTE_API_TOKEN),
       'a credential-shaped cell',
@@ -213,7 +216,11 @@ function assertPersistedReplay(x: Tapped, span: string, confirmed: boolean): voi
   assert.ok(live.length >= 1, 'the input carries a sealed db_create_span')
   assert.deepStrictEqual(dbSpansOf(hydrated), live, 'the persisted span reads are byte-exact')
   assert.equal(spanVerdictOf(hydrated), span)
-  assert.equal(createKernel().evaluateTenancyCanary(hydrated).confirmed, confirmed)
+  const replayed = createKernel().evaluateTenancyCanary(hydrated).confirmed
+  assert.ok(
+    replayAdmitsLive(hydrated, replayed, confirmed),
+    `replay ${replayed} vs live ${confirmed}`,
+  )
 }
 
 describe('DB-BINDING S2: the keyed owner-create DB span binds a silent create (true positives)', () => {

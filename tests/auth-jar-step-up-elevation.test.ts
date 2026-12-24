@@ -30,7 +30,11 @@ import {
   maskHopVaultEcho,
   substituteHopVaultSecrets,
 } from '../src/server/verify/coding-prove/prove-hop-vault-secrets.ts'
-import type { SecretPlaceholderCustody } from '../src/server/verify/coding-prove/prove-secret-placeholders.ts'
+import {
+  requestFactors,
+  type SecretPlaceholderCustody,
+} from '../src/server/verify/coding-prove/prove-secret-placeholders.ts'
+import { OWNER_SENDER } from '../src/server/boundary/auth/factor-custody.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 type ArmKey =
@@ -558,19 +562,26 @@ const ECHO_CUSTODY: SecretPlaceholderCustody = {
   ),
   port: {
     allowedOrigins: new Set([ECHO_ORIGIN]),
+    stepUpFactorCode: () => null,
     personaLoginOrigins: () => new Set([ECHO_ORIGIN]),
     vaultSecret: (_persona, slot) => ECHO_SLOTS[slot as keyof typeof ECHO_SLOTS] ?? null,
   },
 }
 
+const ECHO_PLANE = { kind: 'substitute_vault', custody: [ECHO_CUSTODY] } as const
+
 test('(f) maskHopVaultEcho masks every substituted password / apiKey / email echo out of body and headers', () => {
-  const hop = substituteHopVaultSecrets([ECHO_CUSTODY], {
-    resolvedHref: `${ECHO_ORIGIN}/api/v1/session`,
-    origin: ECHO_ORIGIN,
-    resolvedHeaders: { 'x-api-key': 'kovo-secret-apiKey' },
-    resolvedBody: '{"email":"kovo-secret-email","password":"kovo-secret-password"}',
-    wireBodyCarrier: undefined,
-  })
+  const hop = substituteHopVaultSecrets(
+    ECHO_PLANE,
+    {
+      resolvedHref: `${ECHO_ORIGIN}/api/v1/session`,
+      origin: ECHO_ORIGIN,
+      resolvedHeaders: { 'x-api-key': 'kovo-secret-apiKey' },
+      resolvedBody: '{"email":"kovo-secret-email","password":"kovo-secret-password"}',
+      wireBodyCarrier: undefined,
+    },
+    requestFactors('draw', OWNER_SENDER),
+  )
   assert.equal(hop.secrets.kind, 'substituted')
   for (const value of Object.values(ECHO_SLOTS))
     assert.ok(hop.body?.includes(value) || hop.headers['x-api-key'] === value)
@@ -599,13 +610,17 @@ test('(f) maskHopVaultEcho masks every substituted password / apiKey / email ech
     assert.ok(masked.body.includes(`[redacted:kovo.secret:alice:${slot}]`), masked.body)
   assert.equal(masked.headers['x-echo-key'], '[redacted:kovo.secret:alice:apiKey]')
   // A hop that substituted nothing keeps its response byte-exact.
-  const none = substituteHopVaultSecrets([ECHO_CUSTODY], {
-    resolvedHref: `${ECHO_ORIGIN}/api/v1/session`,
-    origin: ECHO_ORIGIN,
-    resolvedHeaders: {},
-    resolvedBody: '{}',
-    wireBodyCarrier: undefined,
-  })
+  const none = substituteHopVaultSecrets(
+    ECHO_PLANE,
+    {
+      resolvedHref: `${ECHO_ORIGIN}/api/v1/session`,
+      origin: ECHO_ORIGIN,
+      resolvedHeaders: {},
+      resolvedBody: '{}',
+      wireBodyCarrier: undefined,
+    },
+    requestFactors('draw', OWNER_SENDER),
+  )
   const plain = {
     headers: { a: ECHO_SLOTS.apiKey },
     body: echoed,

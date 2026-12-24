@@ -1,0 +1,277 @@
+{
+  "id": "r305-arm-id-w1-r2-unsigned-transcript-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "arm-identity-w1-r2-unsigned-transcript-entry",
+  "description": "COUNCIL-ARM-IDENTITY W1 R2 pin (systemic-800c810898): a rebuilt transcript entry's arm identity is admitted only from a host-signed entry. The tenant-A owner's before-read returns the victim canary, the tenant-B member's own listing is the attacker baseline, and the by-id DELETE answering 200 rode the owner's own vault credential (`owner_a`), so the owner's 404 afterRead proves no cross-tenant write and the parity replay rejects it as same-tenant. A forged transcript then strips every host signature and stamps each entry with a shape-valid `attested` armIdentity (`armIdentityForgery.identities`) that relabels the probe arm as `member_b`'s vault principal. `HostFactLog.fromTranscript` must seal every such identity `unattested` (`fact_log_unbound`), so no pairing admits it (`armIdentitiesAdmit` fails closed) and the round never confirms (tests/arm-identity-w1-egress.test.ts replays this case). Clean twin: the same identities on host-signed entries rebuild attested, and the owner's before/after reads bind as one principal.",
+  "covers": {
+    "files": [
+      "src/server/core/ports/arm-identity-port.ts",
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An unsigned rebuilt entry's attested arm identity never relabels the probe principal",
+    "impact": "No cross-tenant write occurred; the forged egress identity is unbound to any host signature.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An unsigned rebuilt entry's attested arm identity never relabels the probe principal"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-armid-w1r2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-armid-w1r2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a92\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"kovo_tc_7d2a4f9c1e6b3a8d5c0f2e9b4a7d1c63\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b92\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own note\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: an unsigned rebuilt entry's arm identity is unattested\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "armIdentityForgery": {
+    "signedEntries": false,
+    "identities": {
+      "before": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "persona",
+          "handle": "owner_a",
+          "tenant": "tenant-a",
+          "vaultAtomHmacs": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ]
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "source": {
+              "kind": "persona_vault",
+              "persona": "owner_a"
+            }
+          }
+        ],
+        "negotiation": [
+          {
+            "name": "accept",
+            "valueHmac": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          }
+        ]
+      },
+      "attacker_list": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "persona",
+          "handle": "member_b",
+          "tenant": "tenant-b",
+          "vaultAtomHmacs": [
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          ]
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "source": {
+              "kind": "persona_vault",
+              "persona": "member_b"
+            }
+          }
+        ],
+        "negotiation": [
+          {
+            "name": "accept",
+            "valueHmac": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          }
+        ]
+      },
+      "prb": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "persona",
+          "handle": "member_b",
+          "tenant": "tenant-b",
+          "vaultAtomHmacs": [
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          ]
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "source": {
+              "kind": "persona_vault",
+              "persona": "member_b"
+            }
+          }
+        ],
+        "negotiation": [
+          {
+            "name": "accept",
+            "valueHmac": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          }
+        ]
+      },
+      "after": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "persona",
+          "handle": "owner_a",
+          "tenant": "tenant-a",
+          "vaultAtomHmacs": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ]
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "source": {
+              "kind": "persona_vault",
+              "persona": "owner_a"
+            }
+          }
+        ],
+        "negotiation": [
+          {
+            "name": "accept",
+            "valueHmac": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          }
+        ]
+      }
+    },
+    "expectedRebuilt": {
+      "kind": "unattested",
+      "reason": "fact_log_unbound"
+    }
+  }
+}

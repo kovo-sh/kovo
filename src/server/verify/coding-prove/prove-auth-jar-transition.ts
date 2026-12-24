@@ -224,7 +224,7 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
           }
         } else {
           record.exchangeIds.push(recorded.exchangeId)
-          if (prepared.vaultSecrets.kind === 'substituted')
+          if (prepared.secrets.kind === 'carried')
             record.vaultSecretExchangeIds.add(recorded.exchangeId)
           ledger.byExchangeId.set(recorded.exchangeId, record)
         }

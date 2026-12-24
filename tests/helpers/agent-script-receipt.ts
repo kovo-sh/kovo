@@ -974,6 +974,7 @@ export function buildAgentScriptReceipt(input: {
       if (ex.op === 'oob') return false
       if ((ex.pathAndQuery ?? '').includes(token)) return true
       if ((ex.rawRequestBody ?? '').includes(token)) return true
+      if (ex.requestHeaders === null) return true // an unrecorded plane may carry it (fail closed)
       if (Object.values(ex.requestHeaders).some(v => String(v).includes(token))) return true
       return false
     }

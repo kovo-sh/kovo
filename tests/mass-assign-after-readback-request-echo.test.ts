@@ -23,6 +23,8 @@ const arm = (exchangeId: string, seq: number, method: string, extra: Record<stri
   method,
   pathAndQuery: '/api/v1/profile',
   status: 200,
+  // An observed empty request header plane unless the arm records its own (never an unrecorded one).
+  requestHeaders: {},
   ...who,
   ...extra,
 })
@@ -180,9 +182,10 @@ describe('mass-assign after-readback request echo (@kernel)', () => {
   })
 
   it('clean twin: a typed scalar only inside an unrelated header token still confirms', () => {
-    // c60-96d53360f6: the cookie rides every readback (an after-readback adding an unattested cookie never binds).
+    // c60-96d53360f6: the cookie rides every readback (an after-readback adding an unattested cookie never binds), and
+    // COUNCIL-ARM-IDENTITY W1-KERNEL: so does the vendor `Accept` (a one-sided `Accept` never binds a read pairing).
     const v = evaluateAuthorityTwinMassAssign(
-      typed({ accept: 'application/vnd.a9b+json' }, { cookie: 'sid=a9b' }),
+      typed({}, { cookie: 'sid=a9b', accept: 'application/vnd.a9b+json' }),
     )
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
     // Verdict flip (Option A): a cookie only the after-readback carries is an unattested credential-plane change.

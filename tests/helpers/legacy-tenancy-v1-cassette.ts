@@ -1,19 +1,17 @@
 /**
  * Synthetic recorded `schemaVersion: 1` `tenancy_canary` Proof-GT cassettes (P2-2C P-2e): a tenancy-pinned parity corpus
  * capsule's exact v1 oracle input, captured with the legacy kernel verdict through the production capture path
- * (`captureTenancyCanarySnapshot` -> `inlineKernelInputSnapshot`, the self-contained `kis-tagged/v1` record a bundle
+ * (`captureCorpusTenancySnapshot` -> `inlineKernelInputSnapshot`, the self-contained `kis-tagged/v1` record a bundle
  * carries), plus the clean-twin edits the offline causal comparison must reject. All fixtures are synthetic.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../../src/server/kernel/support/tenancy-types.ts'
-import {
-  captureTenancyCanarySnapshot,
-  inlineKernelInputSnapshot,
-} from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { inlineKernelInputSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { PROOF_GT_CASSETTE_SCHEMA } from '../../scripts/lib/proof-gt-cassette.mts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './ep-corpus-tenancy-input.ts'
+import { captureCorpusTenancySnapshot } from './pre-w1-tenancy-capsule.ts'
 
 /** A cross-tenant read TP (host-minted 128-bit seed). */
 export const TENANCY_READ_TP = 'v10-tenancy-canary-cross-tenant-read-tp'
@@ -38,7 +36,7 @@ export function corpusTenancyV1Input(id: string): TenancyCanaryInput {
 /** The recorded self-contained v1 capsule of `input` (its live verdict is the legacy kernel's). */
 export const tenancyV1Snapshot = (input: TenancyCanaryInput): unknown =>
   inlineKernelInputSnapshot(
-    captureTenancyCanarySnapshot(input, kernel.evaluateTenancyCanary(input)),
+    captureCorpusTenancySnapshot(input, kernel.evaluateTenancyCanary(input)),
   )
 
 /** One `proof_gt_cassette_v1` record carrying the recorded v1 tenancy capsule of `input`. */

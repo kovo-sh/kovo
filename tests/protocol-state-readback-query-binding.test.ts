@@ -10,6 +10,7 @@ import {
   type AuthorityTwinMassAssignInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.example.test'
 const who = { principalId: 'mallory', credentialFingerprint: 'fp-mallory' }
@@ -19,7 +20,18 @@ const arm = (
   method: string,
   pathAndQuery: string,
   extra: Record<string, unknown>,
-) => ({ exchangeId, seq, origin: ORIGIN, method, pathAndQuery, status: 200, ...who, ...extra })
+) => ({
+  exchangeId,
+  seq,
+  origin: ORIGIN,
+  armIdentity: PRE_W1_ARM_IDENTITY,
+  method,
+  pathAndQuery,
+  status: 200,
+  ...who,
+  requestHeaders: {},
+  ...extra,
+})
 
 function massInput(beforeQ: string, twinQ: string, afterQ: string): AuthorityTwinMassAssignInput {
   const write = '/api/v1/users/u-7'

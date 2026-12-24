@@ -134,6 +134,8 @@ function subjectOf(path: string, raw: unknown): FuzzSubject {
 export interface SeedMiss {
   readonly fixture: string
   readonly rejectedBy: string | null
+  /** Always `false`: a seed miss is a live verdict breach, never a KIS arm-identity replay gap. */
+  readonly armIdentityInterim: false
 }
 
 /** The twin-cell scenario lane's seeds: the confirmed KIS fixtures plus the vuln twins that stopped confirming. */
@@ -368,7 +370,8 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
   if (run.json) io.stdout(`${JSON.stringify({ ...report, tierB, bmc, elapsedMs: ms }, null, 2)}\n`)
   for (const b of report.skippedBaselines)
     io.stderr(
-      `kernel-clean-twin-fuzzer: baseline ${b.fixture} does not confirm (${String(b.rejectedBy)}); skipped\n`,
+      `kernel-clean-twin-fuzzer: baseline ${b.fixture} does not confirm (${String(b.rejectedBy)}); skipped` +
+        `${b.armIdentityInterim ? ' (arm-identity interim)' : ''}\n`,
     )
   for (const b of tierB?.skippedBaselines ?? [])
     io.stderr(

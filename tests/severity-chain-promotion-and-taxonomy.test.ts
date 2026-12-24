@@ -240,6 +240,8 @@ describe('anonymous private-owner read calibrates confidentiality (no same-tenan
       status: probeStatus,
       timestampMs: 1_700_000_000_002,
       wireCredentialProvenance: CREDENTIAL_FREE_WIRE,
+      // The broker records the request header plane; an unrecorded plane never proves credential-free.
+      requestHeaders: {},
     })
     return log
   }

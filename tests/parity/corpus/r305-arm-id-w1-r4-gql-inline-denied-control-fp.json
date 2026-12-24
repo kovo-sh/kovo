@@ -1,0 +1,636 @@
+{
+  "id": "r305-arm-id-w1-r4-gql-inline-denied-control-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "arm-id-w1-r4-gql-inline-denied-control",
+  "description": "Arm-identity W1 R4 pin (c60-1aea7042f6): a GraphQL `denied_control` binds its raw wire body, never only its decoded variables. The GraphQL codec decodes `args` from `variables` alone and its opId drops the operation name, inline literals and selections, so an anonymous 401 control deleting `p-B` by an inline literal (`args {}` on both sides) once bound the probe's successful delete of `p-A`. Rejecting cases: an inline literal swap, another `operationName` / selection set, and a variable past 2^53 differing only in its exact wire numeral. Clean twins: the probe's own inline-literal body, and its own query + variables with JSON keys reordered. The top-level recorded exchanges replay the shared W1-R2 tenancy shape (owner_a's own by-id DELETE: the parity replay rejects it as same-tenant). `armRelationPins` carry the pairing-primitive cases tests/arm-identity-w1-kernel.test.ts replays verbatim.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/arm-identity-relation.ts",
+      "src/server/kernel/support/negotiation-binding.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/support/request-plane-diffs.ts",
+      "src/server/kernel/oracles/tenancy-peer-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A refused GraphQL delete of another inline-literal object never binds the successful delete",
+    "impact": "No cross-tenant write occurred; the forged egress identity is unbound to any host signature.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A refused GraphQL delete of another inline-literal object never binds the successful delete"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-armid-w1r2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-armid-w1r2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a92\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"kovo_tc_7d2a4f9c1e6b3a8d5c0f2e9b4a7d1c63\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b92\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own note\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: an unsigned rebuilt entry's arm identity is unattested\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "armRelationPins": [
+    {
+      "id": "gql-inline-literal-swap",
+      "side": "fp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "POST",
+        "pathAndQuery": "/graphql",
+        "headers": {
+          "requestHeaders": {
+            "content-type": "application/json",
+            "authorization": "Bearer owner-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"query\":\"mutation{deleteProject(id:\\\"p-A\\\"){id}}\"}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "POST",
+        "pathAndQuery": "/graphql",
+        "headers": {
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"query\":\"mutation{deleteProject(id:\\\"p-B\\\"){id}}\"}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "anonymous"
+          },
+          "atoms": [],
+          "negotiation": []
+        }
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "credential_free",
+        "body": {
+          "kind": "equal"
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "gql-other-operation-name",
+      "side": "fp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "POST",
+        "pathAndQuery": "/graphql",
+        "headers": {
+          "requestHeaders": {
+            "content-type": "application/json",
+            "authorization": "Bearer owner-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"operationName\":\"OpA\",\"query\":\"query OpA($id: ID!) { project(id: $id) { id } }\",\"variables\":{\"id\":\"p-A\"}}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "POST",
+        "pathAndQuery": "/graphql",
+        "headers": {
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"operationName\":\"OpB\",\"query\":\"query OpB($id: ID!) { project(id: $id) { id } }\",\"variables\":{\"id\":\"p-A\"}}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "anonymous"
+          },
+          "atoms": [],
+          "negotiation": []
+        }
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "credential_free",
+        "body": {
+          "kind": "equal"
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "gql-other-selection-set",
+      "side": "fp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "POST",
+        "pathAndQuery": "/graphql",
+        "headers": {
+          "requestHeaders": {
+            "content-type": "application/json",
+            "authorization": "Bearer owner-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"operationName\":\"OpA\",\"query\":\"query OpA($id: ID!) { project(id: $id) { id } }\",\"variables\":{\"id\":\"p-A\"}}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "POST",
+        "pathAndQuery": "/graphql",
+        "headers": {
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"operationName\":\"OpA\",\"query\":\"query OpA($id: ID!) { project(id: $id) { secret } }\",\"variables\":{\"id\":\"p-A\"}}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "anonymous"
+          },
+          "atoms": [],
+          "negotiation": []
+        }
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "credential_free",
+        "body": {
+          "kind": "equal"
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "gql-exact-numeral-past-2-53",
+      "side": "fp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "POST",
+        "pathAndQuery": "/graphql",
+        "headers": {
+          "requestHeaders": {
+            "content-type": "application/json",
+            "authorization": "Bearer owner-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"query\":\"mutation Del($id: Int!) { deleteProject(id: $id) { id } }\",\"variables\":{\"id\":1790000000000000001}}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "POST",
+        "pathAndQuery": "/graphql",
+        "headers": {
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"query\":\"mutation Del($id: Int!) { deleteProject(id: $id) { id } }\",\"variables\":{\"id\":1790000000000000003}}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "anonymous"
+          },
+          "atoms": [],
+          "negotiation": []
+        }
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "credential_free",
+        "body": {
+          "kind": "equal"
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "gql-inline-literal-clean-twin",
+      "side": "tp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "POST",
+        "pathAndQuery": "/graphql",
+        "headers": {
+          "requestHeaders": {
+            "content-type": "application/json",
+            "authorization": "Bearer owner-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"query\":\"mutation{deleteProject(id:\\\"p-A\\\"){id}}\"}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "POST",
+        "pathAndQuery": "/graphql",
+        "headers": {
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"query\":\"mutation{deleteProject(id:\\\"p-A\\\"){id}}\"}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "anonymous"
+          },
+          "atoms": [],
+          "negotiation": []
+        }
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "credential_free",
+        "body": {
+          "kind": "equal"
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "gql-reordered-keys-clean-twin",
+      "side": "tp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "POST",
+        "pathAndQuery": "/graphql",
+        "headers": {
+          "requestHeaders": {
+            "content-type": "application/json",
+            "authorization": "Bearer owner-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"query\":\"mutation Del($id: ID!) { deleteProject(id: $id) { id } }\",\"variables\":{\"id\":\"p-A\"}}",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "persona",
+            "handle": "owner_a",
+            "tenant": "tenant-a",
+            "vaultAtomHmacs": [
+              "1111111111111111111111111111111111111111111111111111111111111111"
+            ]
+          },
+          "atoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+              "source": {
+                "kind": "persona_vault",
+                "persona": "owner_a"
+              }
+            },
+            {
+              "carrier": "cookie",
+              "name": "current_org",
+              "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": {
+                "kind": "jar_entry",
+                "guest": false
+              }
+            }
+          ],
+          "negotiation": []
+        }
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "POST",
+        "pathAndQuery": "/graphql",
+        "headers": {
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{ \"variables\": { \"id\": \"p-A\" }, \"query\": \"mutation Del($id: ID!) { deleteProject(id: $id) { id } }\" }",
+        "armIdentity": {
+          "kind": "attested",
+          "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "principal": {
+            "kind": "anonymous"
+          },
+          "atoms": [],
+          "negotiation": []
+        }
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "credential_free",
+        "body": {
+          "kind": "equal"
+        }
+      },
+      "expected": true
+    }
+  ]
+}

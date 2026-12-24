@@ -114,6 +114,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice-existing",
@@ -130,6 +131,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/session",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
@@ -140,7 +142,10 @@
           },
           "responseJson": {
             "error": "invalid_factor"
-          }
+          },
+          "attestedFactorFields": [
+            "/otp"
+          ]
         },
         "wrongFactorReadback": {
           "exchangeId": "wrong-factor-readback",
@@ -148,6 +153,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
@@ -179,6 +185,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
@@ -214,6 +221,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice-login",
@@ -1148,6 +1156,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/account/mfa/disable",
+          "requestHeaders": {},
           "status": 403,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -1157,7 +1166,10 @@
           },
           "responseJson": {
             "error": "invalid_factor"
-          }
+          },
+          "attestedFactorFields": [
+            "/code"
+          ]
         },
         "unauthControl": {
           "exchangeId": "unauth",
@@ -1183,6 +1195,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -1218,6 +1231,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -1245,6 +1259,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
           "status": 200,
           "principalId": null,
           "credentialFingerprint": null,
@@ -1301,6 +1316,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
@@ -1320,6 +1336,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
           "status": 200,
           "principalId": null,
           "credentialFingerprint": null,
@@ -1339,6 +1356,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/me",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice-new",
@@ -1353,6 +1371,7 @@
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/api/v1/me",
+            "requestHeaders": {},
             "status": 200,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice-scan",
@@ -1387,7 +1406,8 @@
             "mfa": {
               "enrolled": true
             }
-          }
+          },
+          "requestHeaders": {}
         },
         "wrongFactorControl": {
           "exchangeId": "wrong-factor",
@@ -1405,7 +1425,11 @@
           },
           "responseJson": {
             "error": "invalid_factor"
-          }
+          },
+          "requestHeaders": {},
+          "attestedFactorFields": [
+            "/otp"
+          ]
         },
         "wrongFactorReadback": {
           "exchangeId": "wrong-factor-readback",
@@ -1418,7 +1442,8 @@
           "credentialFingerprint": null,
           "responseJson": {
             "error": "unauthenticated"
-          }
+          },
+          "requestHeaders": {}
         },
         "unauthControl": {
           "exchangeId": "unauth",
@@ -1431,6 +1456,11 @@
           "credentialFingerprint": null,
           "responseJson": {
             "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "requestJson": {
+            "account": "alice",
+            "otp": "000000"
           }
         },
         "beforeStateReadback": {
@@ -1444,7 +1474,8 @@
           "credentialFingerprint": null,
           "responseJson": {
             "error": "unauthenticated"
-          }
+          },
+          "requestHeaders": {}
         },
         "factorlessProbe": {
           "exchangeId": "probe",
@@ -1461,7 +1492,8 @@
           },
           "responseJson": {
             "signedIn": true
-          }
+          },
+          "requestHeaders": {}
         },
         "afterStateReadback": {
           "exchangeId": "after",
@@ -1477,7 +1509,8 @@
             "mfa": {
               "enrolled": true
             }
-          }
+          },
+          "requestHeaders": {}
         },
         "transcript": []
       }

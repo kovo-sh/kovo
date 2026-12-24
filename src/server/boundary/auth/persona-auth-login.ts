@@ -6,7 +6,6 @@
  * `PersonaAuthManager` through `PersonaAuthStrategyDeps`.
  */
 
-import { createHmac } from 'node:crypto'
 import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
@@ -79,6 +78,8 @@ import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import { blockedSignInReason, createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 import { navigationStatus, observeSignInPage, type SignInStep } from './sign-in-observation.ts'
+import { signInFactorCode, type SignInFactorRun } from './factor-custody.ts'
+import { parseTotpSeed } from './totp.ts'
 import {
   answerLabIdp,
   hasLabIdp,
@@ -103,16 +104,20 @@ export function browserLoginStrategy(
   deps: PersonaAuthStrategyDeps,
   request: CredentialAuthRequest,
   pass: Extract<SignInPass, { kind: 'second' }>,
+  factorRun: SignInFactorRun,
 ): Promise<SignedIn>
 export function browserLoginStrategy(
   deps: PersonaAuthStrategyDeps,
   request: CredentialAuthRequest,
   pass: SignInPass,
+  factorRun: SignInFactorRun,
 ): Promise<SignedIn | SecondSignInNeeded>
 export async function browserLoginStrategy(
   deps: PersonaAuthStrategyDeps,
   request: CredentialAuthRequest,
   pass: SignInPass,
+  /** The run whose spent-step record this sign-in's TOTP code joins (`factor-custody.ts`). */
+  factorRun: SignInFactorRun,
 ): Promise<SignedIn | SecondSignInNeeded> {
   const { persona, config, email, password, targetOrigin, plaintext, signal, tenantId } = request
   const { signIn: labSignIn, afterSignIn, persist } = request
@@ -146,8 +151,11 @@ export async function browserLoginStrategy(
     custodyManifest: undefined,
   })
   const totpSeed = typeof ext.totpSeed === 'string' ? ext.totpSeed : ''
-  if (totpSeed && !normalizeTotpSeed(totpSeed)) {
-    throw new PersonaAuthError('AUTH_FAILED', 'Persona TOTP seed is not valid base32.')
+  if (totpSeed && !parseTotpSeed(totpSeed)) {
+    throw new PersonaAuthError(
+      'AUTH_FAILED',
+      'Persona TOTP seed is not valid base32 or a supported otpauth:// URI.',
+    )
   }
   const validatedLoginUrl = loginTarget.url.toString()
 
@@ -418,13 +426,13 @@ export async function browserLoginStrategy(
     // development test code a registered lab sign-in provider accepts for this persona's test address.
     if (await otpVisible(page)) {
       step = 'one_time_code'
-      const atMs = Date.now()
-      if (totpSeed) usedTotpStep = totpStepAt(atMs)
       const code = totpSeed
-        ? generateTotp(totpSeed, { atMs })
+        ? await signInFactorCode(factorRun, persona.id, totpSeed, signal)
         : labSignIn.emailCode.kind === 'vendor_test_code'
           ? labSignIn.emailCode.code
           : null
+      // After the draw, which may wait out a step the run already spent: the pair's second sign-in skips this one.
+      if (totpSeed) usedTotpStep = totpStepAt(Date.now())
       if (code === null) {
         throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
       }
@@ -643,53 +651,3 @@ export const TOTP_STEP_MS = 30_000
 
 /** The RFC 6238 time step `atMs` falls in; a code of one step signs in once. */
 export const totpStepAt = (atMs: number): number => Math.floor(atMs / TOTP_STEP_MS)
-
-/** RFC 6238 TOTP over HMAC-SHA1 (6 digits / 30 s by default). */
-export function generateTotp(
-  seed: string,
-  options: { digits?: number; period?: number; atMs?: number } = {},
-): string {
-  const normalized = normalizeTotpSeed(seed)
-  if (!normalized) throw new PersonaAuthError('AUTH_FAILED', 'TOTP seed is not valid base32.')
-  const digits = options.digits ?? 6
-  const period = options.period ?? 30
-  const counter = Math.floor((options.atMs ?? Date.now()) / 1000 / period)
-  const message = Buffer.alloc(8)
-  message.writeUInt32BE(Math.floor(counter / 2 ** 32), 0)
-  message.writeUInt32BE(counter >>> 0, 4)
-  const digest = createHmac('sha1', normalized).update(message).digest()
-  // RFC 4226 dynamic truncation: 31-bit big-endian word at the low-nibble offset of the last byte.
-  const offset = digest.readUInt8(digest.length - 1) & 0x0f
-  const binary = digest.readUInt32BE(offset) & 0x7fffffff
-  return String(binary % 10 ** digits).padStart(digits, '0')
-}
-
-/** Accepts raw base32 or an `otpauth://totp/...?secret=...` URI. */
-export function normalizeTotpSeed(seed: string): Buffer | null {
-  const raw = seed.trim()
-  if (!raw) return null
-  let secret = raw
-  if (/^otpauth:\/\//i.test(raw)) {
-    try {
-      const url = new URL(raw)
-      secret = url.searchParams.get('secret') ?? ''
-    } catch {
-      return null
-    }
-  }
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
-  const cleaned = secret.replace(/[\s-]/g, '').replace(/=+$/, '').toUpperCase()
-  if (!cleaned || /[^A-Z2-7]/.test(cleaned)) return null
-  let bits = 0
-  let value = 0
-  const bytes: number[] = []
-  for (const char of cleaned) {
-    value = (value << 5) | alphabet.indexOf(char)
-    bits += 5
-    if (bits >= 8) {
-      bytes.push((value >>> (bits - 8)) & 0xff)
-      bits -= 8
-    }
-  }
-  return bytes.length ? Buffer.from(bytes) : null
-}

@@ -35,7 +35,8 @@ export function isWireAttestedGraphqlRead(
     'origin' | 'method' | 'pathAndQuery' | 'requestHeaders' | 'rawRequestBody' | 'rawResponseBody'
   >,
 ): boolean {
-  if (fact.rawResponseBody === null) return false
+  // systemic-7f3a7c1298: an unrecorded request header plane never attests a GraphQL read.
+  if (fact.rawResponseBody === null || fact.requestHeaders === null) return false
   const slots = inspectGraphqlRequestSlots({
     origin: fact.origin,
     method: fact.method,

@@ -243,6 +243,7 @@ async function proveBridge(
       const read = await liveness(`${origin}/api/me`, headers)
       return { kind: 'minted', headers, livenessExchange: read }
     },
+    stepUpFactorCode: () => null,
     personaLoginOrigins: () => new Set([origin]),
     vaultSecret: () => null,
   }

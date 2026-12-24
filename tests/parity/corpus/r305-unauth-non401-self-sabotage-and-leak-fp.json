@@ -94,7 +94,7 @@
       "id": "csrf-self-sabotage-500-fp",
       "side": "fp",
       "oracle": "csrf_bypass",
-      "expectedRejectedBy": "csrf_bypass_unauth_control_not_denied",
+      "expectedRejectedBy": "csrf_bypass_target_mismatch",
       "input": {
         "canary": "kovo-unauth-canary-5d2e8a41c7",
         "validCsrfControl": {
@@ -191,7 +191,7 @@
       "id": "stepup-self-sabotage-500-fp",
       "side": "fp",
       "oracle": "step_up_bypass",
-      "expectedRejectedBy": "step_up_bypass_unauth_control_not_denied",
+      "expectedRejectedBy": "step_up_bypass_target_mismatch",
       "input": {
         "effect": "factor_removal",
         "statePath": [
@@ -291,7 +291,7 @@
       "id": "rotation-self-sabotage-500-fp",
       "side": "fp",
       "oracle": "step_up_bypass",
-      "expectedRejectedBy": "step_up_bypass_unauth_control_not_denied",
+      "expectedRejectedBy": "step_up_bypass_target_mismatch",
       "input": {
         "effect": "credential_rotation",
         "passwordCanary": "kc-unauth-pw-canary-9b31f7e2",
@@ -817,6 +817,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/account/mfa/disable",
+          "requestHeaders": {},
           "status": 403,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -826,7 +827,10 @@
           },
           "responseJson": {
             "error": "invalid_factor"
-          }
+          },
+          "attestedFactorFields": [
+            "/code"
+          ]
         },
         "unauthControl": {
           "exchangeId": "unauth",
@@ -853,6 +857,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -888,6 +893,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -915,6 +921,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
           "status": 200,
           "principalId": null,
           "credentialFingerprint": null,
@@ -972,6 +979,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
@@ -991,6 +999,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
           "status": 200,
           "principalId": null,
           "credentialFingerprint": null,
@@ -1010,6 +1019,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/me",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice-new",
@@ -1024,6 +1034,7 @@
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/api/v1/me",
+            "requestHeaders": {},
             "status": 200,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice-scan",
@@ -1037,6 +1048,7 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
             "status": 200,
             "principalId": null,
             "credentialFingerprint": null,
@@ -1094,6 +1106,7 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
             "status": 401,
             "principalId": null,
             "credentialFingerprint": null,
@@ -1113,6 +1126,7 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
             "status": 200,
             "principalId": null,
             "credentialFingerprint": null,
@@ -1132,6 +1146,7 @@
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/api/v1/me",
+            "requestHeaders": {},
             "status": 200,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice-new",
@@ -1528,6 +1543,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/account/mfa/disable",
+          "requestHeaders": {},
           "status": 403,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -1537,7 +1553,10 @@
           },
           "responseJson": {
             "error": "invalid_factor"
-          }
+          },
+          "attestedFactorFields": [
+            "/code"
+          ]
         },
         "unauthControl": {
           "exchangeId": "unauth",
@@ -1563,6 +1582,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -1598,6 +1618,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -1624,6 +1645,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
           "status": 200,
           "principalId": null,
           "credentialFingerprint": null,
@@ -1680,6 +1702,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
@@ -1699,6 +1722,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/auth/login",
+          "requestHeaders": {},
           "status": 200,
           "principalId": null,
           "credentialFingerprint": null,
@@ -1718,6 +1742,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/me",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice-new",
@@ -1732,6 +1757,7 @@
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/api/v1/me",
+            "requestHeaders": {},
             "status": 200,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice-scan",
@@ -1745,6 +1771,7 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
             "status": 200,
             "principalId": null,
             "credentialFingerprint": null,
@@ -1801,6 +1828,7 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
             "status": 401,
             "principalId": null,
             "credentialFingerprint": null,
@@ -1820,6 +1848,7 @@
             "origin": "https://app.example.test",
             "method": "POST",
             "pathAndQuery": "/api/v1/auth/login",
+            "requestHeaders": {},
             "status": 200,
             "principalId": null,
             "credentialFingerprint": null,
@@ -1839,6 +1868,7 @@
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/api/v1/me",
+            "requestHeaders": {},
             "status": 200,
             "principalId": "alice",
             "credentialFingerprint": "fp-alice-new",

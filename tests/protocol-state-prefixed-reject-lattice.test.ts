@@ -21,6 +21,7 @@ import {
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORACLES = fileURLToPath(new URL('../src/server/kernel/oracles/', import.meta.url))
 const CODE_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/
@@ -115,11 +116,13 @@ const ORIGIN = 'https://app.example.test'
 const who = { principalId: 'mallory', credentialFingerprint: 'fp-mallory' }
 const arm = (exchangeId: string, seq: number, method: string, extra: Record<string, unknown>) => ({
   exchangeId,
+  armIdentity: PRE_W1_ARM_IDENTITY,
   seq,
   origin: ORIGIN,
   method,
   pathAndQuery: '/api/v1/profile',
   status: 200,
+  requestHeaders: {},
   ...who,
   ...extra,
 })

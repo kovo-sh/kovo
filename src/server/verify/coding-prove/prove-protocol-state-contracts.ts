@@ -12,6 +12,7 @@
 import { createHash } from 'node:crypto'
 import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
 import type { CausalProofFacadeResult } from '../../kernel/index.ts'
+import { armIdentityOfRecord } from '../../kernel/support/arm-identity-relation.ts'
 import type {
   ProtocolReadArm,
   ProtocolStateOracleRequest,
@@ -226,6 +227,9 @@ export function protocolArmOf(
     responseHeaders: ex.responseHeaders,
     responseBody: ex.responseBody,
     ...protocolArmWireOf(state, ex),
+    // Arm-identity W1 R3 Part B: the broker's sealed egress identity (no fact-log record = `null`, never binds; a fact
+    // the broker projected no identity onto is that record format's explicit pre-W1 record, `armIdentityOfRecord`).
+    armIdentity: fact === undefined ? null : armIdentityOfRecord(fact.armIdentity),
   }
 }
 

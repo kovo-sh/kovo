@@ -102,26 +102,30 @@ async function signIn(next: SignInAnswer) {
     secret: PASSWORD,
     canaryMarkers: [],
   } as unknown as ResolvedPersona
-  const result = await runSignInPair(manager.deps(), {
-    kind: 'credential',
-    persona,
-    config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}/login` },
-    email: EMAIL,
-    password: PASSWORD,
-    targetOrigin: origin,
-    plaintext: 'local_lab',
-    signIn: {
-      idpOrigins: [],
-      assetOrigins: [],
-      emailCode: { kind: 'none' },
-      vendorRoutes: { kind: 'none' },
+  const result = await runSignInPair(
+    manager.deps(),
+    {
+      kind: 'credential',
+      persona,
+      config: { adapter: 'browser_session', email: EMAIL, loginUrl: `${origin}/login` },
+      email: EMAIL,
+      password: PASSWORD,
+      targetOrigin: origin,
+      plaintext: 'local_lab',
+      signIn: {
+        idpOrigins: [],
+        assetOrigins: [],
+        emailCode: { kind: 'none' },
+        vendorRoutes: { kind: 'none' },
+      },
+      afterSignIn: CLOSE_AFTER_SIGN_IN,
+      signal: undefined,
+      tenantId: null,
+      persist: false,
+      peerCredentials: () => new Set(),
     },
-    afterSignIn: CLOSE_AFTER_SIGN_IN,
-    signal: undefined,
-    tenantId: null,
-    persist: false,
-    peerCredentials: () => new Set(),
-  })
+    { kind: 'no_run' },
+  )
   assert.ok(result.session)
   return result.session
 }

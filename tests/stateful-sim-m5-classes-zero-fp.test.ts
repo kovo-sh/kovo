@@ -52,6 +52,7 @@ import {
   temporalReadReplayRequest,
   type TemporalCausalVerdict,
 } from './helpers/temporal-causal-request.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.m5.test'
 const EVIL = 'https://evil.m5.test'
@@ -309,6 +310,8 @@ const hostFact = (x: Rx) =>
     responseHeaders: x.responseHeaders,
     rawResponseBody: x.responseBody,
     actor: x.actor,
+    // The sim's wire has no broker: every fact is an explicit pre-W1 record (arm-identity W1 R3 Part B).
+    armIdentity: PRE_W1_ARM_IDENTITY,
   }) as never
 /** The fact-ledger view of one recorded exchange (`temporal_revocation` causal settlement). */
 const ledgerHop = (x: Rx) => ({
@@ -385,6 +388,7 @@ const recorded = (x: Rx) => {
 }
 const protocolArm = (x: Rx) => ({
   exchangeId: x.exchangeId,
+  armIdentity: PRE_W1_ARM_IDENTITY,
   seq: x.seq,
   origin: ORIGIN,
   method: x.method,

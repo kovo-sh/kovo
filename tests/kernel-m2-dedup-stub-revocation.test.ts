@@ -176,7 +176,10 @@ function proofReceiptMint(readbackJson: unknown) {
   const memberA = { handle: 'member_a', role: 'member' as const, tenant: 'tenant-a', auth: 'bearer' as const, sameSite: null }
   const path = '/v1/orgs/tenant-b/role-templates'
   const e = (id: string, s: Omit<ImpactStep, 'id'>, ts: number, extra: Partial<HostTranscriptEntry> = {}): ReceiptTranscriptEntry =>
-    ({ exchangeId: id, step: { id, ...s } as ImpactStep, timestampMs: ts, actorPersona: s.actor.handle, cleanSession: true, ...extra } as ReceiptTranscriptEntry)
+    ({
+      exchangeId: id, step: { id, requestHeaders: {}, ...s } as ImpactStep, timestampMs: ts,
+      actorPersona: s.actor.handle, cleanSession: true, ...extra,
+    } as ReceiptTranscriptEntry)
   const entries = [
     e('pre_rb', { arm: 'control', method: 'GET', status: 200, pathAndQuery: path, actor: ownerB, json: { items: [] } }, 400),
     e('ctl', { arm: 'control', method: 'POST', status: 403, pathAndQuery: path, actor: memberA, json: { error: 'forbidden' } }, 500, { replayAttempt: 'ablation_control' }),
@@ -459,7 +462,10 @@ test('M3-1e: proof-receipt path — wrapped automation grant mint + readback is 
   const ownerB = { handle: 'owner_b', role: 'owner' as const, tenant: 'tenant-b', auth: 'bearer' as const, sameSite: null }
   const memberA = { handle: 'member_a', role: 'member' as const, tenant: 'tenant-a', auth: 'bearer' as const, sameSite: null }
   const e = (id: string, s: Omit<ImpactStep, 'id'>, ts: number, extra: Partial<HostTranscriptEntry> = {}): ReceiptTranscriptEntry =>
-    ({ exchangeId: id, step: { id, ...s } as ImpactStep, timestampMs: ts, actorPersona: s.actor.handle, cleanSession: true, ...extra } as ReceiptTranscriptEntry)
+    ({
+      exchangeId: id, step: { id, requestHeaders: {}, ...s } as ImpactStep, timestampMs: ts,
+      actorPersona: s.actor.handle, cleanSession: true, ...extra,
+    } as ReceiptTranscriptEntry)
   for (const readback of [{ items: [{ automation: AUTOMATION }] }, { data: { automation: AUTOMATION } }]) {
     const entries = [
       e('pre_rb', { arm: 'control', method: 'GET', status: 200, pathAndQuery: AUTO_PATH, actor: ownerB, json: { items: [] } }, 400),

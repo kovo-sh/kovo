@@ -51,6 +51,7 @@ import {
   tenancyV1Snapshot,
 } from './helpers/legacy-tenancy-v1-cassette.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
+import { replayAdmitsLive } from './helpers/kis-interim-arm-identity.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN = 'https://qa-host.invalid:8443'
@@ -323,7 +324,7 @@ function replayTenancyV1(input: TenancyCanaryInput, isDecoy = false) {
   assert.equal(snapshot.oracle, 'tenancy_canary')
   const causal = tenancyCausalReplayOfSnapshot(snapshot)
   assert.ok(causal, 'a v1 tenancy capsule always reaches the causal mapper')
-  return { legacy: verdict.kind, causal }
+  return { legacy: verdict.kind, causal, snapshot }
 }
 
 test('v1 tenancy_canary TPs (read seed, formatted-mint write) confirm on the causal effect, like legacy', () => {
@@ -334,7 +335,9 @@ test('v1 tenancy_canary TPs (read seed, formatted-mint write) confirm on the cau
   const draws = writeInput.hostMintLedger.filter(m => m.purpose === 'attacker_mutation')
   assert.equal(draws[0]?.draw?.kind, 'formatted_mint', 'the write TP carries a formatted host mint')
   const write = replayTenancyV1(writeInput)
-  assert.equal(write.legacy, 'confirmed')
+  // Part A interim: the unstamped v1 capsule decodes its arms `legacy_pre_w1`, which the unchanged kernel's write
+  // readback pairing reads fail-closed until Part B; the causal effect below is unaffected.
+  assert.ok(replayAdmitsLive(write.snapshot, write.legacy === 'confirmed', true), write.legacy)
   assert.equal(write.causal.kind, 'confirmed')
   assert.ok(write.causal.kind === 'confirmed' && write.causal.entropyBits >= 127)
 })

@@ -2,7 +2,8 @@
  * Which `tenancy_canary` control path a confirmed cell took, observed from the run's persisted Kernel-Input Snapshots
  * (KIS) by pure replay against the UNTOUCHED kernel: no module-load hook, no kernel edit, no source rewriting.
  *
- * Each confirmed tenancy capsule is replayed twice:
+ * Each confirmed tenancy capsule is replayed twice (an all-interim Arm-Identity W1 capsule first reads as the
+ * identity-less input the live kernel judged, `asLiveInterimCapsule`; any other capsule replays as recorded):
  *   factual         the capsule as recorded; must reproduce the recorded confirmation (else the capsule drifted: throw)
  *   counterfactual  every third-tenant fact (neither the verdict's victim nor attacker tenant, not anonymous) loses its
  *                   host-attested credential fingerprint, which conservation needs to credit a third-tenant replay
@@ -18,6 +19,7 @@ import {
 } from '../../../src/server/verify/replay/kernel-input-snapshot.ts'
 import type { KisExchangeResolver } from '../../../src/server/verify/replay/kis-v3-store-codec.ts'
 import { parseKernelInputSnapshot } from '../kis-inline-read.ts'
+import { asLiveInterimCapsule } from '../kis-interim-arm-identity.ts'
 
 export type ControlPath = 'conservation' | 'strict-fallback'
 
@@ -47,7 +49,8 @@ function withoutThirdTenantFingerprints(
   return { ...s, facts } as KernelInputSnapshotV1
 }
 
-function controlPathOf(s: KernelInputSnapshotV1, capsuleId: string): ControlPath {
+function controlPathOf(recorded: KernelInputSnapshotV1, capsuleId: string): ControlPath {
+  const s = asLiveInterimCapsule(recorded)
   const factual = replay(s)
   if (!factual.confirmed)
     throw new Error(`KIS ${capsuleId}: replay no longer confirms (${factual.rejectedBy})`)

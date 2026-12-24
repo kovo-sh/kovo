@@ -18,6 +18,7 @@ import {
   type CsrfBypassInput,
   type ProtocolExchange,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.example.test'
 const CROSS = 'https://evil.example.net'
@@ -28,6 +29,7 @@ const HTML = { 'content-type': 'text/html; charset=utf-8' }
 const FORM = { 'content-type': 'application/x-www-form-urlencoded' }
 
 type Wire = ProtocolExchange & {
+  readonly armIdentity: typeof PRE_W1_ARM_IDENTITY
   readonly requestHeaders?: Readonly<Record<string, string>>
   readonly responseHeaders?: Readonly<Record<string, string>>
   readonly requestBody?: string
@@ -41,7 +43,18 @@ const ex = (
   pathAndQuery: string,
   status: number,
   extra: Partial<Wire>,
-): Wire => ({ exchangeId, seq, origin: ORIGIN, method, pathAndQuery, status, ...extra })
+): Wire => ({
+  exchangeId,
+  seq,
+  origin: ORIGIN,
+  method,
+  pathAndQuery,
+  status,
+  armIdentity: PRE_W1_ARM_IDENTITY,
+  // An observed empty request header plane unless the arm records its own (never an unrecorded one).
+  requestHeaders: {},
+  ...extra,
+})
 
 const victim = { principalId: 'victim', credentialFingerprint: 'fp-victim' }
 
@@ -76,7 +89,8 @@ function csrf(o: Opts = {}): CsrfBypassInput {
     unauthControl: ex('csrf-unauth', 2, 'POST', WRITE, 401, {
       csrfToken: 'missing',
       requestOrigin: CROSS,
-      requestJson: { title: 'unauth-title' },
+      requestHeaders: FORM,
+      requestBody: 'title=unauth-title',
       responseJson: { error: 'login_required' },
     }),
     beforeReadback: ex('csrf-before', 3, 'GET', READ, 200, {

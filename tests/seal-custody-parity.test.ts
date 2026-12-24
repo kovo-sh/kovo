@@ -213,13 +213,13 @@ describe('CO-S1 seal custody parity: tampered unsigned custody fails closed', ()
       responseSetCookieHeaderTruncated: _cut,
       ...unsigned
     } = signed as typeof signed & { responseSetCookieHeaderTruncated?: true }
-    // The unsigned twin records first, so the rebuilt fact carries no cut flag; the signed source still does.
-    const rebuilt = HostFactLog.fromTranscript({
-      ...transcript,
-      entries: [unsigned, ...transcript.entries!],
-    })
-    assert.equal(rebuilt.getExchange(ids[0]!)?.responseSetCookieHeaderTruncated, undefined)
-    const sealed = sealHostFactEvidence(rebuilt, KEY)
+    // An unsigned twin recorded first would carry no cut flag; the rebuild refuses the duplicate id outright.
+    assert.throws(
+      () =>
+        HostFactLog.fromTranscript({ ...transcript, entries: [unsigned, ...transcript.entries!] }),
+      /duplicate exchange id/,
+    )
+    const sealed = sealHostFactEvidence(HostFactLog.fromTranscript(transcript), KEY)
     const ref = sealed.view.ref(ids[0]!)
     assert.ok(!('suffix' in ref))
     assert.deepEqual(sealed.view.wireHeaders(ref, 'response', 'set-cookie'), {

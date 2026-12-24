@@ -71,6 +71,7 @@ function flowHarness(routes: Record<string, Route>) {
       return response
     },
     loginPersona: async () => ({ kind: 'mint_fault', fault: 'mint_unbound' }),
+    stepUpFactorCode: () => null,
     personaLoginOrigins: persona => new Set(persona === 'alice' ? [IDP] : []),
     vaultSecret: (persona, slot) => (persona === 'alice' && slot === 'password' ? PASSWORD : null),
     bindWireValue: v => createHmac('sha256', key).update(v).digest('hex') as WireBindingHmac,

@@ -6,6 +6,7 @@
  */
 import type { ArgSlot, ProtocolTransport, SemanticOutcome } from '../../protocol/operation-ir.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
+import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { SealedWireAuthCustody } from '../support/evidence-binding-types.ts'
 
 export type FactExchangeArm = 'setup' | 'probe' | 'control' | 'readback' | 'other'
@@ -64,6 +65,11 @@ export interface RawFactExchangeInput {
    * `projected` record seals as unattested, never as a partial attestation).
    */
   readonly wireAuthCustody?: WireAuthCustodyPlane | null
+  /**
+   * COUNCIL-ARM-IDENTITY W0: the broker's sealed per-arm identity (`null` = unrecorded, never binds; an absent field
+   * is this raw record format's pre-W1 record, `armIdentityOfRecord`).
+   */
+  readonly armIdentity?: Readonly<HostArmIdentity> | null
   readonly requestBody?: string | null
   readonly requestJson?: unknown
   readonly responseHeaders?: Readonly<Record<string, string>> | null
@@ -137,6 +143,8 @@ export interface FactExchange {
   readonly cleanSession: boolean
   /** C104a W0-A1: sealed, frozen broker wire-auth custody (`null` when no well-formed projection reached the kernel). */
   readonly wireAuthCustody: SealedWireAuthCustody
+  /** Arm-identity W1 R3 Part B: the raw input's recorded egress identity (`armIdentityOfRecord`; `null` never binds). */
+  readonly armIdentity: Readonly<HostArmIdentity> | null
   readonly semanticOutcome: SemanticOutcome
   /** C70-W1A: what a non-wire `denied` / `not_found` rests on; `text` (English message phrasing) never credits a denial. */
   readonly semanticOutcomeBasis: SemanticOutcomeBasis

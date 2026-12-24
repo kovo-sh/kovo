@@ -17,6 +17,10 @@ import { describe, it } from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
 import { verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
 import type { CompositeProofReceipt, HostTranscriptEntry } from '../src/server/composite-receipt.ts'
+import {
+  freezeHostArmIdentity,
+  type HostArmIdentity,
+} from '../src/server/core/ports/arm-identity-port.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { OobBoundaryEvidence } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
@@ -44,6 +48,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-causal-oob-producer.ts'
 import { readOnlyPremises } from './helpers/mass-assign-premise.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 // ===== 1. the shared primitive over every sealed request plane =====
 
@@ -56,6 +61,7 @@ const planes = (over: Partial<SealedRequestPlanes> = {}): SealedRequestPlanes =>
     attestedAuthHeaders: [],
   },
   body: '{"url":"https://a.example.test/x","mode":"fetch"}',
+  armIdentity: PRE_W1_ARM_IDENTITY,
   ...over,
 })
 const hdr = (h: Record<string, string>): SealedRequestPlanes['headers'] => ({
@@ -67,7 +73,7 @@ const ONE = { kind: 'one_value' } as const
 const ANY_OP = { kind: 'any_operation', principal: 'same', body: 'same_method' } as const
 const READBACK = { kind: 'any_operation', principal: 'other', body: 'free' } as const
 const OTHER_BODY = { kind: 'other_body' } as const
-const DENIED = { kind: 'denied_control', principal: 'same' } as const
+const DENIED = { kind: 'denied_control', principal: 'same', body: { kind: 'equal' } } as const
 const PRE_CHAIN = { kind: 'any_operation', principal: 'denied', body: 'same_method' } as const
 
 describe('sameTargetExceptValue: every sealed request plane binds (@kernel)', () => {
@@ -257,8 +263,10 @@ interface DirectShape {
   readonly path: string
   readonly headers: Record<string, string>
 }
+/** The broker's sealed egress identity per recorded row id (absent = the fact log's unprojected reading). */
+type Arms = Readonly<Record<string, Readonly<HostArmIdentity>>>
 
-function oobRound(direct: DirectShape): OobCausalHostRound {
+function oobRound(direct: DirectShape, arms: Arms = {}): OobCausalHostRound {
   const log = new HostFactLog()
   const rows = [
     { id: 'cx-fetch', path: '/api/preview', url: `https://${CONTROL}.invalid/`, at: 200 },
@@ -285,6 +293,7 @@ function oobRound(direct: DirectShape): OobCausalHostRound {
       rawResponseBody: r.id === DIRECT_ID ? '{"error":"forbidden"}' : '{"ok":true}',
       startedAt: r.at,
       durationMs: 10,
+      ...(arms[r.id] ? { armIdentity: arms[r.id] } : {}),
     })
   const facts = log.orderedExchanges()
   return {
@@ -356,6 +365,40 @@ describe('OOB direct-internal refusal twin binds every sealed request plane (@ke
         JSON.stringify(direct),
       )
   })
+
+  it("c60-cd586bcd7f: the twin rides the probe arm's own sealed identity; another persona or a missing one never binds", () => {
+    const member = (handle: string, token: string) =>
+      freezeHostArmIdentity({
+        kind: 'attested',
+        domain: 'd'.repeat(64),
+        principal: { kind: 'persona', handle, tenant: 'org-a', vaultAtomHmacs: [token] },
+        atoms: [
+          {
+            carrier: 'cookie',
+            name: 'sid',
+            valueHmac: token,
+            source: { kind: 'persona_vault', persona: handle },
+          },
+        ],
+        negotiation: [],
+      })
+    const m = member('m', '1'.repeat(64))
+    const same = { 'cx-fetch': m, 'ex-fetch': m, [DIRECT_ID]: m }
+    const direct = { path: '/api/preview', headers: {} }
+    assert.equal(settled(oobRound(direct, same)), 'confirmed:internal_redirect_boundary')
+    for (const [label, arms] of [
+      ['another persona', { ...same, [DIRECT_ID]: member('n', '2'.repeat(64)) }],
+      [
+        'unattested twin',
+        {
+          ...same,
+          [DIRECT_ID]: freezeHostArmIdentity({ kind: 'unattested', reason: 'duplicate_carrier' }),
+        },
+      ],
+      ['pre-W1 twin beside an attested probe', { 'cx-fetch': m, 'ex-fetch': m }],
+    ] as const)
+      assert.equal(settled(oobRound(direct, arms)), 'oob_redirect_direct_internal_unrefused', label)
+  })
 })
 
 // ===== 4. composite Mode B pre-chain denied control (no route-family binding) =====
@@ -374,7 +417,7 @@ const VAULT = '/api/audit/vault'
 type S = Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' | 'method' | 'status'>
 const ex = (s: S, ts: number, extra: Partial<HostTranscriptEntry> = {}): HostTranscriptEntry => ({
   exchangeId: s.id,
-  step: { actor: MEMBER, ...s } as ImpactStep,
+  step: { actor: MEMBER, requestHeaders: {}, ...s } as ImpactStep,
   actorPersona: MEMBER.handle,
   cleanSession: true,
   timestampMs: ts,
@@ -611,7 +654,8 @@ describe('G1: a selector cookie or credential-class header on the credential pla
       probeArm({ exchangeId: 'ctrl', seq: 2, status: 403, requestHeaders })
     const bound = [
       ctrl({ cookie: 'sid=s-1; current_org=org-a', 'x-org-id': 'org-a' }),
-      ctrl({}),
+      // A credential-free control drops the credential plane, never the `x-org-id` selector (COUNCIL-ARM-IDENTITY W1).
+      ctrl({ 'x-org-id': 'org-a' }),
       ctrl({ 'x-org-id': 'org-a', origin: 'https://evil.example.net' }),
       // A CSRF control differs from its probe on the anti-forgery token carrier by design (valid vs mismatched).
       ctrl({
@@ -631,6 +675,9 @@ describe('G1: a selector cookie or credential-class header on the credential pla
       ctrl({ cookie: 'sid=s-1; current_org=org-a', 'x-org-id': 'org-b' }),
       ctrl({ cookie: 'sid=s-1; current_org=org-a' }),
       ctrl({ cookie: 'sid=s-1; current_org=org-a', 'x-org-id': 'org-a', 'X-Org-Id': 'org-b' }),
+      // COUNCIL-ARM-IDENTITY W1-KERNEL: no control drops a selector (a scrubbed control may be refused for the dropped
+      // `x-org-id`, not for its missing credential).
+      ctrl({}),
     ]
     for (const c of unbound)
       assert.equal(
@@ -963,9 +1010,10 @@ describe('G3: a denied control repeats the probe plane and its decoded arguments
     assert.equal(sameTargetExceptValue(p, del({ id: 'i-1', org: 'org-b' }), DENIED), false)
     assert.equal(sameTargetExceptValue(p, del({ id: { ref: 'i-1' } }), DENIED), false)
     assert.equal(sameTargetExceptValue(p, del({ id: '[redacted]' }), DENIED), false)
-    // True positive control: the same operation over the same argument shape (a CSRF control writes its own value).
+    // True positive control: the same operation over the same arguments. c60-8c7ee98750: a denied control binds every
+    // argument by value, so a swapped id is another object (a CSRF control's own value rides `canary_leaves` only).
     assert.equal(sameTargetExceptValue(p, del({ id: 'i-1' }), DENIED), true)
-    assert.equal(sameTargetExceptValue(p, del({ id: 'ctrl' }), DENIED), true)
+    assert.equal(sameTargetExceptValue(p, del({ id: 'ctrl' }), DENIED), false)
   })
 })
 

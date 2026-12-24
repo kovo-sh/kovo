@@ -30,6 +30,7 @@ import {
 import { csrfTokenStateOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.example.test'
 const CROSS = 'https://evil.example.net'
@@ -41,6 +42,7 @@ const JSON_CT = { 'content-type': 'application/json' }
 type Arm = { -readonly [K in keyof ProtocolReadArm]: ProtocolReadArm[K] }
 const ex = (id: string, seq: number, method: string, status: number, o: Partial<Arm>): Arm => ({
   ...{ exchangeId: id, seq, origin: ORIGIN, method, pathAndQuery: PATH, status },
+  armIdentity: PRE_W1_ARM_IDENTITY,
   ...o,
 })
 const victim = { principalId: 'victim', credentialFingerprint: 'fp-victim' }
@@ -54,14 +56,17 @@ function csrf(o: {
 }): CsrfBypassInput {
   const method = o.method ?? 'POST'
   const pre = o.preflight && ex('csrf-pre', 3, 'OPTIONS', 204, o.preflight)
+  // COUNCIL-ARM-IDENTITY W1-KERNEL: host controls re-carry every probe selector / negotiation line (no control drop).
+  const selectors = controlSelectors(o.headers ?? FORM)
   return {
     canary: CANARY,
     validCsrfControl: ex('csrf-valid', 1, method, 200, {
-      ...{ ...victim, csrfToken: 'valid', requestOrigin: ORIGIN },
+      ...{ ...victim, csrfToken: 'valid', requestOrigin: ORIGIN, requestHeaders: selectors },
       ...{ requestJson: { name: 'ctl' }, responseJson: { ok: true } },
     }),
     unauthControl: ex('csrf-unauth', 2, method, 401, {
       ...{ csrfToken: 'missing', requestOrigin: CROSS, requestJson: { name: 'anon' } },
+      requestHeaders: selectors,
       responseJson: { error: 'login_required' },
     }),
     beforeReadback: ex('csrf-before', 4, 'GET', 200, {
@@ -79,6 +84,11 @@ function csrf(o: {
     sessionCookieSameSite: o.sameSite === undefined ? 'None' : o.sameSite,
   }
 }
+
+/** The probe's non-credential headers a host control re-carries: all but credentials, body framing and initiator framing. */
+const NOT_SELECTOR = new Set(['origin', 'referer', 'cookie', 'authorization', 'content-type'])
+const controlSelectors = (h: Readonly<Record<string, string>>): Record<string, string> =>
+  Object.fromEntries(Object.entries(h).filter(([k]) => !NOT_SELECTOR.has(k.toLowerCase())))
 
 /** A credential-free preflight from `CROSS` that allows `method` + `content-type` with credentials. */
 const preflight = (method: string, res: Record<string, string> = {}, req = {}): Partial<Arm> => ({
@@ -140,7 +150,8 @@ describe('csrf_bypass browser-delivery gates (@kernel)', () => {
     rejects(csrf({ headers: { ...FORM, accept: 'text/html(' } }), PREFLIGHT)
     const noHeaders = csrf({})
     delete (noHeaders.crossOriginProbe as Arm).requestHeaders
-    rejects(noHeaders, PREFLIGHT)
+    // c60-cd586bcd7f: an unrecorded probe header plane is unobserved (`null`), so no control pairs with it.
+    rejects(noHeaders, 'target_mismatch')
   })
 
   it('(d) PATCH + JSON + SameSite=None + host-attested credentialed preflight confirms', () => {
@@ -225,7 +236,12 @@ describe('csrf_bypass browser-delivery gates (@kernel)', () => {
       }),
       PREFLIGHT,
     )
-    rejects(csrf({ headers: { accept: 'a'.repeat(100), Accept: 'b'.repeat(100) } }), PREFLIGHT)
+    // A repeated `Accept` has two readings, so no control binds it (COUNCIL-ARM-IDENTITY `negotiationPlanesBind`
+    // raw repeats first) before the Fetch preflight gate reads it.
+    rejects(
+      csrf({ headers: { accept: 'a'.repeat(100), Accept: 'b'.repeat(100) } }),
+      'target_mismatch',
+    )
     // Custom Sec-* / Proxy-* guard headers are not browser-automatic headers.
     rejects(csrf({ headers: { ...FORM, 'sec-csrf-token': '1' } }), PREFLIGHT)
     rejects(csrf({ headers: { ...FORM, 'proxy-authorization': 'Basic x' } }), PREFLIGHT)
@@ -366,13 +382,15 @@ async function runtimeFor(t: TestContext) {
     }) as Promise<ProofScriptOutcome>
 }
 
+// The controls share the probe's body encoding (c60-8c7ee98750: mixed JSON / urlencoded bodies never bind).
 const script = (probe: string): string => `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/item'
   const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
   const ctl = token ? { 'x-csrf-token': token } : {}
-  kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: ctl, form: { name: 'ctl-name-1' } }) })
-  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', form: { name: 'anon-name-1' } }) })
+  const enc = ${probe.startsWith('json') ? "'json'" : "'form'"}
+  kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: ctl, [enc]: { name: 'ctl-name-1' } }) })
+  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', [enc]: { name: 'anon-name-1' } }) })
   kovo.bind({ beforeRead: await kovo.http('victim', url) })
   const headers = { origin: 'https://fixture-s8.invalid' }
   await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', headers, ${probe}, csrf: 'omit' }) })

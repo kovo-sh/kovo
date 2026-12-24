@@ -7,6 +7,7 @@
  */
 import { setTimeout as sleep } from 'node:timers/promises'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
+import type { SignInFactorRun } from './factor-custody.ts'
 import type { UnprovenReason } from './issued-session-header-proof.ts'
 import { browserLoginStrategy, TOTP_STEP_MS, totpStepAt } from './persona-auth-login.ts'
 import {
@@ -41,14 +42,16 @@ async function nextTotpStep(
 export async function runSignInPair(
   deps: PersonaAuthStrategyDeps,
   request: CredentialAuthRequest,
+  /** The run whose spent-step record both sign-ins' TOTP codes join (`factor-custody.ts`). */
+  factorRun: SignInFactorRun,
 ): Promise<AuthenticateResult> {
-  const outcome = await browserLoginStrategy(deps, request, { kind: 'first' })
+  const outcome = await browserLoginStrategy(deps, request, { kind: 'first' }, factorRun)
   if (outcome.kind === 'signed_in') return outcome.result
   const { first, standing } = outcome
   const { persona, signal } = request
   await nextTotpStep(deps, request, first.usedTotpStep)
   try {
-    return (await browserLoginStrategy(deps, request, { kind: 'second', first })).result
+    return (await browserLoginStrategy(deps, request, { kind: 'second', first }, factorRun)).result
   } catch (error) {
     if (error instanceof KillSwitchTrippedError || signal?.aborted) throw error
     // The second sign-in completed: its verdict on the headers is final.

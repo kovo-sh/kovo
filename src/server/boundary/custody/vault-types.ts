@@ -118,6 +118,12 @@ export function isBrowserSessionConfig(
   return Boolean(config && config.adapter === 'browser_session' && !config.email)
 }
 
+/**
+ * A persona's login config as the vault stores it: `totpSeed` (base32 or an `otpauth://` URI) is its enrolled TOTP
+ * factor, read only in host custody (`personaTotpSeed`).
+ */
+export type VaultLoginConfig = PersonaLoginConfig & { readonly totpSeed?: string | undefined }
+
 export interface ResolvedPersona {
   id: string
   handle: string
@@ -135,7 +141,7 @@ export interface ResolvedPersona {
   originAllowlist: string[]
   authKind: PersonaAuthKind
   headerName: string | null
-  loginConfig?: PersonaLoginConfig | null
+  loginConfig?: VaultLoginConfig | null
   livenessCalibration?: BrowserLivenessCalibration
   /**
    * Login-capture custody (`deriveObservedAuthCustodyFacts` input): a captured browser bundle's manifest, else the

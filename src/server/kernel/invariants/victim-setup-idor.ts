@@ -28,6 +28,7 @@ import { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
 import * as HO from '../support/host-order.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
 import {
+  credentialPlaneMatch,
   exchangeAuthHeaderPredicate,
   nonCredHeadersMatch,
   type HeaderPlane,
@@ -1276,10 +1277,23 @@ const hasHeaderNameCollision = (e: HostTranscriptEntry): boolean => {
   const names = Object.keys(e.step.requestHeaders ?? {}).map(k => k.trim().toLowerCase())
   return new Set(names).size !== names.length
 }
-const headerPlaneOf = (e: HostTranscriptEntry): HeaderPlane => ({
-  requestHeaders: e.step.requestHeaders ?? {},
-  attestedAuthHeaders: e.wireCredentialProvenance?.vaultHeaderNames ?? [],
-})
+/** The entry's recorded header plane (`null` = unrecorded: c60-8c7ee98750, never an observed empty plane). */
+const headerPlaneOf = (e: HostTranscriptEntry): HeaderPlane | null =>
+  e.step.requestHeaders === null || e.step.requestHeaders === undefined
+    ? null
+    : {
+        requestHeaders: e.step.requestHeaders,
+        attestedAuthHeaders: e.wireCredentialProvenance?.vaultHeaderNames ?? [],
+      }
+
+/**
+ * c60-8c7ee98750: a bracketing baseline `pre` is `rb`'s own same-principal read on its recorded wire: every
+ * non-credential header and the identical credential plane, every cookie and credential header by value (a swapped
+ * `current_org` cookie or `X-Org-Id` beside one session never binds). The receipt transcript records no broker egress
+ * identity, so the recorded credential plane is the whole reader binding here.
+ */
+const sameReaderPlane = (prePlane: HeaderPlane, rbPlane: HeaderPlane): boolean =>
+  nonCredHeadersMatch(prePlane, rbPlane) && credentialPlaneMatch(prePlane, rbPlane, 'identical')
 
 /**
  * R3-05 (FIX-QA-08B119959): a bracketing baseline delta proves persisted mutation only when BOTH `rb` and its post-setup,
@@ -1304,10 +1318,10 @@ function hasJsonBracketingBaseline(
     return false
   const rbTarget = exactRequestTarget(rb),
     rbBody = stepRequestBody(rb)
-  if (!rbTarget || rbBody === null || hasHeaderNameCollision(rb)) return false
+  const rbPlane = headerPlaneOf(rb)
+  if (!rbTarget || rbBody === null || rbPlane === null || hasHeaderNameCollision(rb)) return false
   const rbMeth = rb.step.method.toUpperCase(),
     rbActor = (actorOf(rb) ?? '').trim().toLowerCase(),
-    rbPlane = headerPlaneOf(rb),
     termArm = HO.clockArmOf(termEx)
   return allEntries.some(pre => {
     if (
@@ -1319,6 +1333,7 @@ function hasJsonBracketingBaseline(
     )
       return false
     const preArm = HO.clockArmOf(pre),
+      prePlane = headerPlaneOf(pre),
       preReq = decodeEntryRequest(pre),
       preFp = readbackStateFingerprint(pre.step)
     return (
@@ -1329,7 +1344,8 @@ function hasJsonBracketingBaseline(
       exactRequestTarget(pre) === rbTarget &&
       stepRequestBody(pre) === rbBody &&
       !hasHeaderNameCollision(pre) &&
-      nonCredHeadersMatch(headerPlaneOf(pre), rbPlane) &&
+      prePlane !== null &&
+      sameReaderPlane(prePlane, rbPlane) &&
       isProtocolReadOperation(preReq) &&
       isProtocolSucceedingEntry(pre, preReq) &&
       protocolOperationsAgree(preReq, rbReq, pre, rb) &&

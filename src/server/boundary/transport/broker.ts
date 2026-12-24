@@ -294,9 +294,9 @@ function defaultTransport(
     options?.rawPath && !rawWirePathOf(url)
       ? bindRawWirePath(new URL(url.href), options.rawPath)
       : url
+  // W0-NEG c60-54db0bb06b: no default `Accept`; the recorded caller negotiation plane is the wire one.
   const headers: Record<string, string> = {
     Host: url.host,
-    Accept: 'text/html, application/json;q=0.9, */*;q=0.1',
     'Accept-Encoding': 'gzip, deflate, br',
     'User-Agent': 'Kovo/2 defensive evidence review',
     ...(options?.headers ?? {}),

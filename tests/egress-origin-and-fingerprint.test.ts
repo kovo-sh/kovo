@@ -176,7 +176,12 @@ async function sendOnce(path: string, originKind: ExchangeOriginKind | undefined
   return { res, fact, events, counts, sealedText: view.responseText(graph.exchanges[0]!) }
 }
 
-/** The fact fields a verdict reads (host-order / clock / id fields differ per send and carry no origin). */
+/**
+ * The fact fields a verdict reads (host-order / clock / id fields differ per send and carry no origin). Each send mints
+ * its own `RequestBroker`, so the arm identity's `HmacDomainId` (a commitment to that broker's random run key) differs
+ * per send by construction: it is checked for its 64-hex shape and normalized, while its principal and atoms stay in
+ * the compared plane.
+ */
 function verdictPlane(fact: NonNullable<ReturnType<HostFactLog['getExchange']>>) {
   const {
     exchangeId: _i,
@@ -185,9 +190,13 @@ function verdictPlane(fact: NonNullable<ReturnType<HostFactLog['getExchange']>>)
     endedAt: _e,
     durationMs: _d,
     timestampMs: _t,
+    armIdentity,
     ...rest
   } = fact
-  return rest
+  assert.ok(armIdentity, 'the broker minted the arm identity at egress')
+  if (armIdentity.kind !== 'attested') return { ...rest, armIdentity }
+  assert.match(armIdentity.domain, /^[0-9a-f]{64}$/, 'HmacDomainId is a 64-hex key commitment')
+  return { ...rest, armIdentity: { ...armIdentity, domain: '<per-broker-domain>' } }
 }
 
 describe('live egress origin-kind stamp (telemetry only)', () => {
@@ -209,6 +218,17 @@ describe('live egress origin-kind stamp (telemetry only)', () => {
       'origin kind never enters the fact',
     )
     assert.equal(fact.sessionRole, 'probe', 'the kernel-read arm stays the arm')
+    assert.deepEqual(
+      verdictPlane(fact).armIdentity,
+      {
+        kind: 'attested',
+        domain: '<per-broker-domain>',
+        principal: { kind: 'anonymous' },
+        atoms: [],
+        negotiation: [],
+      },
+      'a credential-free anonymous hop is attested anonymous with zero atoms',
+    )
   })
 
   test('verdict invariance: the same wire under every origin tag yields identical fact and sealed planes', async () => {

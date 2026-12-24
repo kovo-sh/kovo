@@ -9,13 +9,11 @@ import assert from 'node:assert/strict'
 import { evaluateTenancyCanary } from '../../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../../src/server/kernel/support/tenancy-types.ts'
 import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
-import {
-  captureTenancyCanarySnapshot,
-  sanitizeKernelInputSnapshot,
-} from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { sanitizeKernelInputSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './ep-corpus-tenancy-input.ts'
 import { parseKernelInputSnapshot } from './kis-inline-read.ts'
 import { ModuleWorkerPool, workerFanout } from './module-worker-pool.ts'
+import { captureCorpusTenancySnapshot } from './pre-w1-tenancy-capsule.ts'
 
 export interface Verdict {
   readonly confirmed: boolean
@@ -45,7 +43,7 @@ export function liveAndReplay(input: TenancyCanaryInput): Replayed {
   const v = evaluateTenancyCanary(input)
   // The production tap hands the sealed binding ledger to capture as meta (`v11-claim-adjudicator.ts`), never via input.
   const ledger = input.bindingLedger
-  const captured = captureTenancyCanarySnapshot(input, v, ledger ? { bindingLedger: ledger } : {})
+  const captured = captureCorpusTenancySnapshot(input, v, ledger ? { bindingLedger: ledger } : {})
   return {
     live: { confirmed: v.confirmed, reasonCode: v.confirmed ? null : (v.rejectedBy ?? null) },
     replay: replayOf(JSON.stringify(captured)),

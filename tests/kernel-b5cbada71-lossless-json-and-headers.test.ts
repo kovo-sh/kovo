@@ -206,6 +206,7 @@ describe('n10 prior-grant sideOf: a sibling id in a query / encoded form KEY lin
     status: 200,
     actorPersona: null,
     actorTenant: null,
+    requestHeaders: {}, // an observed (empty) header plane: an unrecorded one never binds a readback
     ...o,
   })
   const owner = (

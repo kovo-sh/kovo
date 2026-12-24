@@ -33,7 +33,15 @@ function tex(
   over: Partial<TenancyCanaryExchange> &
     Pick<TenancyCanaryExchange, 'exchangeId' | 'seq' | 'method' | 'path'>,
 ): TenancyCanaryExchange {
-  return { origin: ORIGIN, status: 200, actorPersona: null, actorTenant: null, ...over }
+  // An observed (empty) header plane: an unrecorded one never binds a readback (`negotiation_unobserved`).
+  return {
+    origin: ORIGIN,
+    status: 200,
+    actorPersona: null,
+    actorTenant: null,
+    requestHeaders: {},
+    ...over,
+  }
 }
 const victimSeed: TenancyCanaryInput['hostMintLedger'][number] = {
   canary: CANARY,

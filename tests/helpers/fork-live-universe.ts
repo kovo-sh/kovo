@@ -57,6 +57,8 @@ export function seededMutation(seed: number): SeededMutation {
 
 /** One fact as both universes must record it: the per-send clock, ids and the broker's random boundary aside. */
 function universeView(f: HostExchangeFact) {
+  if (f.requestHeaders === null)
+    throw new Error(`unrecorded request header plane on ${f.exchangeId}`)
   const boundary = /boundary=(\S+)$/.exec(f.requestHeaders['content-type'] ?? '')?.[1]
   const stable = (text: string): string =>
     boundary === undefined ? text : text.replaceAll(boundary, '<boundary>')

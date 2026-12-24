@@ -134,7 +134,7 @@ const headerTokenScript = (probeHeaders: string): string => `
   const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
   const ctl = { 'x-csrf-token': token }
   kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: ctl, json: { displayName: 'ctl-name-1', note: 'a' } }) })
-  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
+  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1', note: 'b' } }) })
   kovo.bind({ beforeRead: await kovo.http('victim', url) })
   const headers = { origin: 'https://fixture-d.invalid', 'content-type': 'text/plain', ...(${probeHeaders}) }
   await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', headers, body: JSON.stringify({ displayName: c, note: 'b' }), csrf: 'omit' }) })
@@ -181,7 +181,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       const html = (await (await kovo.http('victim', kovo.args.base + '/form')).text())
       const token = /value="([^"]+)"/.exec(html)[1]
       kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', form: { displayName: 'ctl-name-1', _csrf: token } }) })
-      kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', form: { displayName: 'anon-name-1' } }) })
+      kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', form: { displayName: 'anon-name-1', ...(${probeForm}) } }) })
       kovo.bind({ beforeRead: await kovo.http('victim', url) })
       const headers = { origin: 'https://fixture-d.invalid' }
       await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', form: { displayName: c, ...(${probeForm}) }, headers, csrf: 'omit' }) })
@@ -336,7 +336,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       const url = kovo.args.base + '/profile'
       const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
       kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'n1' } }) })
-      kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
+      kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1', _csrf: token } }) })
       kovo.bind({ beforeRead: await kovo.http('victim', url) })
       const headers = { origin: 'https://fixture-d.invalid', 'content-type': 'text/plain' }
       await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', headers, body: JSON.stringify({ displayName: c, _csrf: token }), csrf: 'omit' }) })
@@ -348,7 +348,13 @@ describe('csrf_bypass token state is derived only from the attested token carrie
         false,
         `${variant}: moved-token probe must not confirm ${brief(out)}`,
       )
-      assert.match(out.reasonCode ?? '', /probe_token_not_bypassed/, `${variant}: ${brief(out)}`)
+      // c60-8c7ee98750: the moved token is a body key the accepted control never sent, so the probe is no longer
+      // that control's request (keys bound): the pairing refuses it before the token-state gate would.
+      assert.match(
+        out.reasonCode ?? '',
+        /probe_token_not_bypassed|csrf_bypass_target_mismatch/,
+        `${variant}: ${brief(out)}`,
+      )
     }
   })
 
@@ -362,7 +368,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
       const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
       const theme = ${echo}
       kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', json: { displayName: 'n1', theme, _csrf: token } }) })
-      kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
+      kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1', theme } }) })
       kovo.bind({ beforeRead: await kovo.http('victim', url) })
       const headers = { origin: 'https://fixture-d.invalid', 'content-type': 'text/plain' }
       await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', body: JSON.stringify({ displayName: c, theme }), headers, csrf: 'omit' }) })

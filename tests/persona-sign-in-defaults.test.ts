@@ -58,21 +58,25 @@ test('without a configured login URL the browser login opens the app root', asyn
     ],
   ] as const) {
     await assert.rejects(
-      runSignInPair(deps, {
-        kind: 'credential',
-        persona,
-        config,
-        email: 'ada@app-a.test',
-        password: PASSWORD,
-        targetOrigin: ORIGIN,
-        plaintext: 'local_lab',
-        signIn: NO_SIGN_IN,
-        afterSignIn: CLOSE_AFTER_SIGN_IN,
-        signal: undefined,
-        tenantId: null,
-        persist: false,
-        peerCredentials: () => new Set(),
-      }),
+      runSignInPair(
+        deps,
+        {
+          kind: 'credential',
+          persona,
+          config,
+          email: 'ada@app-a.test',
+          password: PASSWORD,
+          targetOrigin: ORIGIN,
+          plaintext: 'local_lab',
+          signIn: NO_SIGN_IN,
+          afterSignIn: CLOSE_AFTER_SIGN_IN,
+          signal: undefined,
+          tenantId: null,
+          persist: false,
+          peerCredentials: () => new Set(),
+        },
+        { kind: 'no_run' },
+      ),
       /stop after the login URL is chosen/,
     )
     assert.equal(opened.at(-1), want)

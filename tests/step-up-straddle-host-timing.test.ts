@@ -9,6 +9,7 @@ import { describe, it } from 'node:test'
 import type { HostExchangeFact } from '../src/server/host-fact-log.ts'
 import { stepUpContractCustodyRequest } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import { dispatchNonAuthzCustody } from './helpers/non-authz-custody-dispatch.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.example.test'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -40,6 +41,8 @@ const fact = (
     startedAt: T0 + span[0],
     endedAt: T0 + span[1],
     durationMs: span[1] - span[0],
+    // No broker on this synthetic wire: every fact is an explicit pre-W1 record (arm-identity W1 R3 Part B).
+    armIdentity: PRE_W1_ARM_IDENTITY,
   }) as unknown as HostExchangeFact
 
 const ITEM = '/api/items/42'

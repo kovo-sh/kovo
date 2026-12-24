@@ -15,6 +15,14 @@ import {
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { type BodyNaming, bodyNamesId, responseBodyPlane } from '../support/response-body-names.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import {
+  armIdentitiesAdmit,
+  armIdentityOfRecord,
+  type ArmIdentityPairing,
+  type RecordedArmIdentity,
+} from '../support/arm-identity-relation.ts'
+import { negotiationLinesOf, negotiationPlanesBind } from '../support/negotiation-binding.ts'
+import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { assessMidTierPeerWitness } from './tenancy-peer-midtier.ts'
 import type {
   HostCanaryMintRecord,
@@ -59,29 +67,49 @@ import {
   sealFacts,
 } from '../support/missing-authentication-request-authority.ts'
 
-type Ex = TenancyCanaryExchange
+/**
+ * A canary exchange as the pairing reads it: KIS / live projections carry the broker's sealed arm identity through
+ * explicitly (`armIdentityOfRecord`: only a raw identity-less record format reads as its explicit pre-W1 record).
+ */
+type Ex = TenancyCanaryExchange & { readonly armIdentity?: Readonly<HostArmIdentity> | null }
+
+const recordedIdentity = (x: Ex): RecordedArmIdentity => armIdentityOfRecord(x.armIdentity)
 /** The probe's own concrete parent collection (its concrete object path minus the last segment). */
 const concreteParent = (x: FactExchange): string => objPath(x).replace(/\/[^/]+$/, '')
 /**
  * BH49 request-plane binding of two same-principal reads (afterRead vs before-read, peer baseline vs probe): same origin,
  * Host and negotiated representation (R3-05: a vendor-versioned Accept re-routes the read; an Accept-Language locale with
- * no translation 404s), no duplicate / conflicting query key, and
+ * no translation 404s; COUNCIL-ARM-IDENTITY: `negotiationPlanesBind`, so an unrecorded header plane, a repeated name or
+ * a one-sided `Accept` never binds), one host arm identity (`armIdentitiesAdmit` / `same_principal`: two attested arms
+ * bind only as `same_wire`), no duplicate / conflicting query key, and
  * BH39 `requestPlaneParityGap` over the RAW wire headers (the fact graph keeps one value per lower-cased name, so a
  * case-variant duplicate could hide a swapped tenant selector).
  */
 export function sameRequestPlane(a: Ex, af: FactExchange, b: Ex, bf: FactExchange): boolean {
+  // systemic-26b15aeae5: an unrecorded request header plane is never an observed empty one: it never binds.
+  const [ah, bh] = [a.requestHeaders, b.requestHeaders]
+  if (ah === null || ah === undefined || bh === null || bh === undefined) return false
   return (
     normStr(af.origin) === normStr(bf.origin) &&
-    ['host', 'accept', 'accept-language'].every(h => rawHdr(a, h) === rawHdr(b, h)) &&
+    rawHdr(a, 'host') === rawHdr(b, 'host') &&
+    armedPlanesBind(a, b, 'same_principal') &&
     !hasQueryConflict(a) &&
     !hasQueryConflict(b) &&
     sameQueryReading(af.pathAndQuery, bf.pathAndQuery) &&
-    !requestPlaneParityGap(
-      { ...af, requestHeaders: a.requestHeaders ?? {} },
-      { ...bf, requestHeaders: b.requestHeaders ?? {} },
-    )
+    !requestPlaneParityGap({ ...af, requestHeaders: ah }, { ...bf, requestHeaders: bh })
   )
 }
+
+/**
+ * systemic-26480daf7e: the one negotiation + arm-relation check of two canary reads: `negotiationPlanesBind` over the
+ * raw recorded lines (an unrecorded plane, a repeated `Accept` or a one-sided negotiation line never binds) and
+ * `armIdentitiesAdmit` under `pairing`.
+ */
+const armedPlanesBind = (a: Ex, b: Ex, pairing: ArmIdentityPairing): boolean =>
+  negotiationPlanesBind(
+    negotiationLinesOf(a.requestHeaders && Object.entries(a.requestHeaders)),
+    negotiationLinesOf(b.requestHeaders && Object.entries(b.requestHeaders)),
+  ).ok && armIdentitiesAdmit(recordedIdentity(a), recordedIdentity(b), pairing)
 /**
  * C60: `x` provably sent after `open` completed and completed before `close` was sent, in sealed host custody order
  * (`placeIn` = `inside`; never raw completion `seq`). A straddling, mixed-stamp, self-cited or unsealed arm never credits.
@@ -328,23 +356,40 @@ export function assessSiblingCanaryAbsence(
     normStr(ex.actorPersona) === owner &&
     normStr(ex.actorTenant) === ownerTenant &&
     !isStaleGenerationEvidence(ex)
-  // Cross-principal read binding (DET-M2 `holderConfinesValue` parity): one origin, Host and negotiated representation,
-  // one decoded operation, query and body reading, and the `requestPlane` evidence dimension (every non-credential
-  // header); the credential planes differ by construction.
-  const sameRead = (a: (typeof all)[number], b: (typeof all)[number]): boolean =>
-    a.f.isReadOperation &&
-    b.f.isReadOperation &&
-    normStr(a.f.origin) === normStr(b.f.origin) &&
-    ['host', 'accept', 'accept-language'].every(h => rawHdr(a.ex, h) === rawHdr(b.ex, h)) &&
-    !hasQueryConflict(a.ex) &&
-    !hasQueryConflict(b.ex) &&
-    sameQueryReading(a.f.pathAndQuery, b.f.pathAndQuery) &&
-    bindEvidence([
-      operationRequirement(a.f, b.f),
-      { dimension: 'requestPlane', claim: a.f, citation: b.f },
-    ]).bound &&
-    sameBodyReading(a.f, b.f) &&
-    sameBodyReading(b.f, a.f)
+  // Read binding (DET-M2 `holderConfinesValue` parity): one origin and Host, one negotiated representation and the
+  // pairing's arm relation (systemic-26480daf7e `armedPlanesBind`: the owner's two reads t1 / t3 are `same_principal`,
+  // the owner / prober read t1 / t2 `any_principal`; a repeated `Accept` or a swapped selector atom never binds), one
+  // decoded operation, query and body reading, and the `requestPlane` evidence dimension (every non-credential header)
+  // over the RAW recorded header planes (c60-8c7ee98750: an unrecorded plane never binds, and the fact graph keeps one
+  // value per lower-cased name, so only the raw plane shows a case-variant duplicate hiding a swapped selector).
+  const sameRead = (
+    a: (typeof all)[number],
+    b: (typeof all)[number],
+    pairing: ArmIdentityPairing,
+  ): boolean => {
+    const [ah, bh] = [a.ex.requestHeaders, b.ex.requestHeaders]
+    if (ah === null || ah === undefined || bh === null || bh === undefined) return false
+    return (
+      a.f.isReadOperation &&
+      b.f.isReadOperation &&
+      normStr(a.f.origin) === normStr(b.f.origin) &&
+      rawHdr(a.ex, 'host') === rawHdr(b.ex, 'host') &&
+      armedPlanesBind(a.ex, b.ex, pairing) &&
+      !hasQueryConflict(a.ex) &&
+      !hasQueryConflict(b.ex) &&
+      sameQueryReading(a.f.pathAndQuery, b.f.pathAndQuery) &&
+      bindEvidence([
+        operationRequirement(a.f, b.f),
+        {
+          dimension: 'requestPlane',
+          claim: { ...a.f, requestHeaders: ah },
+          citation: { ...b.f, requestHeaders: bh },
+        },
+      ]).bound &&
+      sameBodyReading(a.f, b.f) &&
+      sameBodyReading(b.f, a.f)
+    )
+  }
   const ownerSees = (r: (typeof all)[number], c: string): boolean =>
     isOwner(r.ex) &&
     isHttp2xx(r.f.status) &&
@@ -385,11 +430,11 @@ export function assessSiblingCanaryAbsence(
     for (const t1 of reads) {
       if (!ownerSees(t1, m.canary) || !surelyBefore(create.f, t1.f)) continue
       for (const t2 of reads) {
-        if (!proberMisses(t2, m.canary) || !sameRead(t1, t2)) continue
+        if (!proberMisses(t2, m.canary) || !sameRead(t1, t2, 'any_principal')) continue
         const t3 = reads.find(
           r =>
             ownerSees(r, m.canary) &&
-            sameRead(t1, r) &&
+            sameRead(t1, r, 'same_principal') &&
             provablyBetween(t1.f, t2.f, r.f) &&
             quiet(t1.f, r.f),
         )
@@ -510,6 +555,12 @@ export function assessPeerIsolation(w: PeerIsolationInput): string | null {
       ra = refIn(av, af),
       rf = refIn(av, f)
     return (
+      // c60-8c7ee98750: the anon control's sealed identity is credential-free beside the probe's (never a session).
+      armIdentitiesAdmit(
+        recordedIdentity(w.input.probeExchange),
+        recordedIdentity(a),
+        'credential_free',
+      ) &&
       !!av &&
       !!ra &&
       !!rf &&

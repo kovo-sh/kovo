@@ -170,6 +170,7 @@ const entry = (
     status: 200,
     method: 'GET',
     pathAndQuery,
+    requestHeaders: {},
     responseHeaders: { 'content-type': 'application/json' },
     body,
     actor: { handle: 'mallory', role: 'member', tenant: 'org_a' },

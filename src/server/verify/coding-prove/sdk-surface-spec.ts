@@ -236,6 +236,16 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       'Host-chosen permutation of the owner canary `permutes` (same length and characters, never equal): the ' +
       '`field_scope_rls` `membership` false arm. Send it where the canary goes; the host seals the pairing.',
   },
+  stepUpFactor: {
+    opts: '{ persona: string; decoy?: boolean }',
+    optsRequired: true,
+    returns: 'KovoMintHandle',
+    doc:
+      "One-time code of `persona`'s enrolled TOTP factor, computed by the host when the request is sent; `decoy: true` = " +
+      'a wrong code of the same format. Send the handle as the whole code field (header, JSON or form body, `page.fill`; ' +
+      "never the URL) on the persona's own origins. Throws `no_host_factor_atom` when the host holds no factor for it. " +
+      'Valid and wrong answers are plain exchanges: the host records no contrast between them.',
+  },
   browserExecNonce: {
     opts: NO_OPTS,
     optsRequired: false,
@@ -317,6 +327,7 @@ export const AUTH_HANDSHAKE_FAILURE_REASONS = [
   'secret_in_url',
   'secret_foreign_origin',
   'secret_retired',
+  'factor_step_spent',
   'capture_missing',
   'id_token_unattested',
   'principal_alias_rejected',

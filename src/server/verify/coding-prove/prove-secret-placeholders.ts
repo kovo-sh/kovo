@@ -9,22 +9,41 @@
  * A host-minted ephemeral credential (`kovo.users.disposable()`, `prove-disposable-pool.ts`) rides the same registry:
  * it resolves at any in-scope origin (`allowedOrigins`) and only while its disposable lease is live; a retired lease's
  * placeholder refuses the whole carrier (`secret_retired`), never sending a dead account's credential.
+ *
+ * A `kovo.mint('stepUpFactor')` handle (`prove-step-up-factor-mint.ts`) rides it too: a request draws its code from the
+ * host-held factor as it is sent, at the persona's own login origins only, on `kovo.http` hops as well. One request
+ * carries one code however many carriers hold a handle ({@link RequestFactors}); a later request in the same time step
+ * is refused (`factor_step_spent`), never sent the used code again.
  */
+import type {
+  FactorAsk,
+  FactorCode,
+  FactorSender,
+  FactorValidity,
+} from '../../boundary/auth/factor-custody.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import {
   liveLeaseValue,
   type DisposableLease,
   type EphemeralMint,
 } from './prove-disposable-pool.ts'
 
-/** One registered placeholder: a vault persona slot (`user.secret`) or a disposable lease's ephemeral mint. */
+/** One registered placeholder: a vault persona slot (`user.secret`), a lease's ephemeral mint or a step-up factor. */
 export type SecretPlaceholderEntry =
   | { readonly kind: 'vault'; readonly persona: string; readonly slot: string }
   | { readonly kind: 'ephemeral'; readonly lease: DisposableLease; readonly mint: EphemeralMint }
+  | {
+      readonly kind: 'factor'
+      readonly persona: string
+      readonly validity: FactorValidity
+      /** Every code this handle put on a carrier (masked out of the round's handshake ledger). */
+      readonly issued: Set<string>
+    }
 
 /** The round's placeholder registry and the vault port it resolves through (an `AuthHandshakeSession` is one). */
 export interface SecretPlaceholderCustody {
-  readonly placeholders: ReadonlyMap<string, SecretPlaceholderEntry>
+  readonly placeholders: Map<string, SecretPlaceholderEntry>
   readonly port: {
     /** The run's in-scope origins (the only origins an ephemeral mint resolves at). */
     readonly allowedOrigins: ReadonlySet<string>
@@ -32,35 +51,99 @@ export interface SecretPlaceholderCustody {
     readonly personaLoginOrigins: (persona: string) => ReadonlySet<string>
     /** Raw vault secret of a persona slot, `null` when the vault holds none. */
     readonly vaultSecret: (persona: string, slot: string) => string | null
+    /** The code of a persona's host-held second factor right now (`FactorAsk`), `null`: none held. */
+    readonly stepUpFactorCode: (persona: string, ask: FactorAsk) => FactorCode | null
   }
 }
 
-export type SecretRefusal = 'secret_foreign_origin' | 'secret_retired'
+/**
+ * The factor codes of ONE request, shared by all of its carriers.
+ *  - `peek`: the check before the request is sent. It spends no time step, and its codes never reach a carrier.
+ *  - `draw`: the send. A deferred send of the same request (its first attempt never left the host) keeps its code while
+ *    that code's time step lasts, then draws the next one.
+ */
+export interface RequestFactors {
+  readonly mode: FactorAsk['mode']
+  readonly sender: FactorSender
+  readonly codes: Map<string, Extract<FactorCode, { kind: 'code' }>>
+}
+
+export const requestFactors = (mode: FactorAsk['mode'], sender: FactorSender): RequestFactors => ({
+  mode,
+  sender,
+  codes: new Map(),
+})
+
+type SecretRefused =
+  | {
+      readonly kind: 'refused'
+      readonly reason: 'secret_foreign_origin' | 'secret_retired'
+    }
+  | {
+      readonly kind: 'refused'
+      readonly reason: 'factor_step_spent'
+      /** Milliseconds until the factor's next time step, whose code is unused. */
+      readonly retryAfterMs: number
+    }
+
+export type SecretRefusal = SecretRefused['reason']
 
 export type SecretResolution =
   | { readonly kind: 'resolved'; readonly text: string; readonly used: readonly NamedSecret[] }
-  | { readonly kind: 'refused'; readonly reason: SecretRefusal }
+  | SecretRefused
 
-const secretLabel = (entry: SecretPlaceholderEntry): string =>
-  entry.kind === 'vault'
-    ? `[redacted:kovo.secret:${entry.persona}:${entry.slot}]`
-    : `[redacted:kovo.disposable:d${entry.lease.ordinal}:${entry.mint}]`
+function secretLabel(entry: SecretPlaceholderEntry): string {
+  switch (entry.kind) {
+    case 'vault':
+      return `[redacted:kovo.secret:${entry.persona}:${entry.slot}]`
+    case 'ephemeral':
+      return `[redacted:kovo.disposable:d${entry.lease.ordinal}:${entry.mint}]`
+    case 'factor':
+      return `[redacted:kovo.factor:${entry.persona}:${entry.validity}]`
+    default:
+      return assertNever(entry)
+  }
+}
 
 /** The raw value one entry substitutes at `origin`, or why the carrier is refused. */
 function entryValue(
   custody: SecretPlaceholderCustody,
   entry: SecretPlaceholderEntry,
   origin: string,
-): { readonly value: string } | { readonly refused: SecretRefusal } {
+  factors: RequestFactors,
+): { readonly kind: 'value'; readonly value: string } | SecretRefused {
+  const refused = (reason: 'secret_foreign_origin' | 'secret_retired'): SecretRefused => ({
+    kind: 'refused',
+    reason,
+  })
   if (entry.kind === 'ephemeral') {
-    if (!custody.port.allowedOrigins.has(origin)) return { refused: 'secret_foreign_origin' }
+    if (!custody.port.allowedOrigins.has(origin)) return refused('secret_foreign_origin')
     const value = liveLeaseValue(entry.lease, entry.mint)
-    return value === null ? { refused: 'secret_retired' } : { value }
+    return value === null ? refused('secret_retired') : { kind: 'value', value }
   }
   if (!custody.port.personaLoginOrigins(entry.persona).has(origin))
-    return { refused: 'secret_foreign_origin' }
+    return refused('secret_foreign_origin')
+  if (entry.kind === 'factor') {
+    const factor = secretLabel(entry)
+    const { mode, sender, codes } = factors
+    let held = codes.get(factor)
+    if (held === undefined || Date.now() >= held.validUntilMs) {
+      const drawn = custody.port.stepUpFactorCode(entry.persona, {
+        validity: entry.validity,
+        mode,
+        sender,
+      })
+      if (drawn === null) return refused('secret_retired')
+      if (drawn.kind === 'step_spent')
+        return { kind: 'refused', reason: 'factor_step_spent', retryAfterMs: drawn.retryAfterMs }
+      held = drawn
+      codes.set(factor, held)
+    }
+    if (mode === 'draw') entry.issued.add(held.code)
+    return { kind: 'value', value: held.code }
+  }
   const value = custody.port.vaultSecret(entry.persona, entry.slot)
-  return value === null ? { refused: 'secret_foreign_origin' } : { value }
+  return value === null ? refused('secret_foreign_origin') : { kind: 'value', value }
 }
 
 /** Whether `text` carries any registered placeholder (a carrier that may never hold one fails closed on it). */
@@ -82,13 +165,14 @@ export function resolveSecretPlaceholders(
   custody: SecretPlaceholderCustody,
   text: string,
   origin: string,
+  factors: RequestFactors,
 ): SecretResolution {
   let out = text
   const used: NamedSecret[] = []
   for (const [placeholder, entry] of custody.placeholders) {
     if (!text.includes(placeholder)) continue
-    const resolved = entryValue(custody, entry, origin)
-    if ('refused' in resolved) return { kind: 'refused', reason: resolved.refused }
+    const resolved = entryValue(custody, entry, origin, factors)
+    if (resolved.kind === 'refused') return resolved
     used.push({ placeholder: secretLabel(entry), value: resolved.value })
     out = out.split(placeholder).join(resolved.value)
   }
@@ -101,6 +185,21 @@ export function resolveSecretPlaceholders(
  */
 const ROUND_SECRET_CUSTODY = new WeakMap<object, SecretPlaceholderCustody[]>()
 
+/**
+ * Whether any of `texts` carries the recorded label of a `stepUpFactor` handle: a replay built from a recorded request
+ * would send the label as a wrong code, and its refusal would pass for the target's own denial.
+ */
+export function carriesFactorLabel(
+  custodies: readonly SecretPlaceholderCustody[],
+  texts: readonly string[],
+): boolean {
+  return custodies.some(custody =>
+    [...custody.placeholders.values()].some(
+      entry => entry.kind === 'factor' && texts.some(text => text.includes(secretLabel(entry))),
+    ),
+  )
+}
+
 /** Bind `custody` to its round, so a raw `kovo.http` hop of that round can refuse its placeholders. */
 export function bindRoundSecretCustody(round: object, custody: SecretPlaceholderCustody): void {
   const bound = ROUND_SECRET_CUSTODY.get(round)
@@ -109,22 +208,47 @@ export function bindRoundSecretCustody(round: object, custody: SecretPlaceholder
 }
 
 /**
- * Whether any of `texts` carries a placeholder registered on `round` (live, excluded, or an earlier round's retired
- * one). Only `user.loginAs` flow steps and `newPage` fills substitute placeholders; any other carrier holding one would
- * put the literal placeholder token on the wire, so its hop fails closed before it is sent.
+ * Whether any of `texts` carries a credential placeholder registered on `round` (live, excluded, or an earlier round's
+ * retired one; a `stepUpFactor` handle is no credential placeholder). A raw hop never substitutes one: it would put the
+ * literal placeholder token on the wire, so the hop fails closed before it is sent.
  */
 export function carriesRoundSecretPlaceholder(round: object, texts: readonly string[]): boolean {
-  const bound = ROUND_SECRET_CUSTODY.get(round) ?? []
-  return bound.some(custody => texts.some(text => holdsSecretPlaceholder(custody, text)))
+  return roundSecretCustodyOf(round).some(custody =>
+    [...custody.placeholders].some(
+      ([placeholder, entry]) =>
+        entry.kind !== 'factor' && texts.some(text => text.includes(placeholder)),
+    ),
+  )
+}
+
+/** Every `stepUpFactor` handle registered in `custodies` (a hop carrying one is no stale mint handle). */
+export function factorHandlesOf(
+  custodies: readonly SecretPlaceholderCustody[],
+): ReadonlySet<string> {
+  return new Set(
+    custodies.flatMap(custody =>
+      [...custody.placeholders].flatMap(([handle, e]) => (e.kind === 'factor' ? [handle] : [])),
+    ),
+  )
+}
+
+/** The personas whose factor handles any of `texts` carries, by validity. */
+export function factorPersonasIn(
+  custodies: readonly SecretPlaceholderCustody[],
+  texts: readonly string[],
+): Readonly<Record<FactorValidity, readonly string[]>> {
+  const personas = { derived: new Set<string>(), decoy: new Set<string>() }
+  for (const custody of custodies)
+    for (const [handle, entry] of custody.placeholders)
+      if (entry.kind === 'factor' && texts.some(text => text.includes(handle)))
+        personas[entry.validity].add(entry.persona)
+  return { derived: [...personas.derived], decoy: [...personas.decoy] }
 }
 
 /** Every placeholder registry bound to `round` (`bindRoundSecretCustody`), in bind order. */
 export function roundSecretCustodyOf(round: object): readonly SecretPlaceholderCustody[] {
   return ROUND_SECRET_CUSTODY.get(round) ?? []
 }
-
-/** Why a host-custodied `kovo.jar()` hop refuses a carrier: an ephemeral mint rides `loginAs` flows only. */
-export type VaultSubstitutionRefusal = SecretRefusal | 'secret_not_vault'
 
 /** One text carrier with its vault placeholders substituted: the wire form and its labeled (record) twin. */
 export type VaultSubstitution =
@@ -136,33 +260,45 @@ export type VaultSubstitution =
       /** Every substituted raw value with its stable label (the caller masks its echo on every egress). */
       readonly used: readonly NamedSecret[]
     }
-  | { readonly kind: 'refused'; readonly reason: VaultSubstitutionRefusal }
+  | SecretRefused
+  /** `secret_not_vault`: an ephemeral mint rides `loginAs` flows only; `secret_not_factor`: a raw hop's credential. */
+  | { readonly kind: 'refused'; readonly reason: 'secret_not_vault' | 'secret_not_factor' }
+
+/** What a hop may substitute: `stepUpFactor` handles only (raw `kovo.http`), or vault slots too (`kovo.jar()`). */
+export type SecretPlaneKind = 'factors_only' | 'substitute_vault'
 
 /**
- * Substitute every `user.secret(slot)` placeholder `text` carries for a send to `origin`, in ONE pass yielding both the
- * wire form (raw vault values) and the labeled form (stable labels, never a value: the form a round records). A
- * `kovo.users.disposable()` placeholder refuses the whole carrier (its 429 lease exclusion rides `loginAs` hops only).
+ * Substitute every `user.secret(slot)` placeholder and `stepUpFactor` handle `text` carries for a send to `origin`, in
+ * ONE pass yielding both the wire form (raw values) and the labeled form (stable labels, never a value: the form a round
+ * records). A `kovo.users.disposable()` placeholder refuses the whole carrier (its 429 lease exclusion rides `loginAs`
+ * hops only), and so does every placeholder but a `stepUpFactor` handle on a `factors_only` plane: refused before any
+ * code is drawn, whatever the caller checked earlier.
  */
 export function substituteVaultPlaceholders(
+  plane: SecretPlaneKind,
   custodies: readonly SecretPlaceholderCustody[],
   text: string,
   origin: string,
+  factors: RequestFactors,
 ): VaultSubstitution {
+  const carried = custodies.flatMap(custody =>
+    [...custody.placeholders]
+      .filter(([placeholder]) => text.includes(placeholder))
+      .map(([placeholder, entry]) => ({ custody, placeholder, entry })),
+  )
+  if (plane === 'factors_only' && carried.some(c => c.entry.kind !== 'factor'))
+    return { kind: 'refused', reason: 'secret_not_factor' }
+  if (carried.some(c => c.entry.kind === 'ephemeral'))
+    return { kind: 'refused', reason: 'secret_not_vault' }
   let wire = text
   let labeled = text
-  let slots = 0
   const used: NamedSecret[] = []
-  for (const custody of custodies) {
-    for (const [placeholder, entry] of custody.placeholders) {
-      if (!text.includes(placeholder)) continue
-      if (entry.kind !== 'vault') return { kind: 'refused', reason: 'secret_not_vault' }
-      const resolved = entryValue(custody, entry, origin)
-      if ('refused' in resolved) return { kind: 'refused', reason: resolved.refused }
-      wire = wire.split(placeholder).join(resolved.value)
-      labeled = labeled.split(placeholder).join(secretLabel(entry))
-      used.push({ placeholder: secretLabel(entry), value: resolved.value })
-      slots++
-    }
+  for (const { custody, placeholder, entry } of carried) {
+    const resolved = entryValue(custody, entry, origin, factors)
+    if (resolved.kind === 'refused') return resolved
+    wire = wire.split(placeholder).join(resolved.value)
+    labeled = labeled.split(placeholder).join(secretLabel(entry))
+    used.push({ placeholder: secretLabel(entry), value: resolved.value })
   }
-  return { kind: 'substituted', wire, labeled, slots, used }
+  return { kind: 'substituted', wire, labeled, slots: used.length, used }
 }

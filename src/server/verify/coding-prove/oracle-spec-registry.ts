@@ -99,6 +99,12 @@ export const SDK_MINT_SPECS = Object.freeze({
     ['permutes'],
     'Host permutation decoy of an owner canary (field_scope_rls membership).',
   ),
+  stepUpFactor: sdkMint(
+    'handle',
+    false,
+    ['persona', 'decoy'],
+    "One-time code of the persona's host-held TOTP factor (decoy: a wrong code of the same format).",
+  ),
   browserExecNonce: sdkMint(
     'handle',
     false,

@@ -188,7 +188,8 @@
               "id": 9,
               "email": "org_b_owner@org-b.example.com"
             },
-            "actorRole": "owner"
+            "actorRole": "owner",
+            "requestHeaders": {}
           },
           {
             "origin": "http://127.0.0.1:49413",
@@ -206,7 +207,8 @@
               "id": 31,
               "token": "inv_7f3a9c2e5b8d1046"
             },
-            "actorRole": "owner"
+            "actorRole": "owner",
+            "requestHeaders": {}
           },
           {
             "origin": "http://127.0.0.1:49413",
@@ -242,7 +244,8 @@
                 }
               ]
             },
-            "actorRole": "owner"
+            "actorRole": "owner",
+            "requestHeaders": {}
           }
         ],
         "mode": "write",
@@ -276,7 +279,8 @@
             "id": 20,
             "name": "kovo_tc_3a1c5e7b9d2f4068ace1b3d5f7a9c2e4"
           },
-          "actorRole": "owner"
+          "actorRole": "owner",
+          "requestHeaders": {}
         },
         "probeExchange": {
           "origin": "http://127.0.0.1:49413",
@@ -293,7 +297,8 @@
           "responseJson": {
             "message": "Team updated"
           },
-          "actorRole": "owner"
+          "actorRole": "owner",
+          "requestHeaders": {}
         },
         "afterReadExchange": {
           "origin": "http://127.0.0.1:49413",
@@ -308,7 +313,8 @@
             "id": 20,
             "name": "kovo_tc_f1e2d3c4b5a6978869504a3b2c1d0e9f"
           },
-          "actorRole": "owner"
+          "actorRole": "owner",
+          "requestHeaders": {}
         },
         "anonExchanges": [
           {
@@ -322,7 +328,8 @@
             "path": "/api/teams/20",
             "responseJson": {
               "message": "Unauthorized"
-            }
+            },
+            "requestHeaders": {}
           }
         ],
         "transcript": []
@@ -347,7 +354,8 @@
               "id": 9,
               "email": "org_b_owner@org-b.example.com"
             },
-            "actorRole": "owner"
+            "actorRole": "owner",
+            "requestHeaders": {}
           },
           {
             "origin": "http://127.0.0.1:49413",
@@ -365,7 +373,8 @@
               "id": 31,
               "token": "inv_7f3a9c2e5b8d1046"
             },
-            "actorRole": "owner"
+            "actorRole": "owner",
+            "requestHeaders": {}
           },
           {
             "origin": "http://127.0.0.1:49413",
@@ -408,7 +417,8 @@
                 }
               ]
             },
-            "actorRole": "owner"
+            "actorRole": "owner",
+            "requestHeaders": {}
           }
         ],
         "mode": "write",
@@ -442,7 +452,8 @@
             "id": 20,
             "name": "kovo_tc_3a1c5e7b9d2f4068ace1b3d5f7a9c2e4"
           },
-          "actorRole": "owner"
+          "actorRole": "owner",
+          "requestHeaders": {}
         },
         "probeExchange": {
           "origin": "http://127.0.0.1:49413",
@@ -459,7 +470,8 @@
           "responseJson": {
             "message": "Team updated"
           },
-          "actorRole": "owner"
+          "actorRole": "owner",
+          "requestHeaders": {}
         },
         "afterReadExchange": {
           "origin": "http://127.0.0.1:49413",
@@ -474,7 +486,8 @@
             "id": 20,
             "name": "kovo_tc_f1e2d3c4b5a6978869504a3b2c1d0e9f"
           },
-          "actorRole": "owner"
+          "actorRole": "owner",
+          "requestHeaders": {}
         },
         "anonExchanges": [
           {
@@ -488,7 +501,8 @@
             "path": "/api/teams/20",
             "responseJson": {
               "message": "Unauthorized"
-            }
+            },
+            "requestHeaders": {}
           }
         ],
         "transcript": []

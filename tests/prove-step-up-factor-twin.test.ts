@@ -101,12 +101,15 @@ async function runtimeFor(t: TestContext) {
 const brief = (out: ProofScriptOutcome): string =>
   JSON.stringify({ rc: out.reasonCode, h: out.hint })
 
-/** The five step-up arms; `wrong` is the wrong-factor control's request options (a JS object literal). */
+/**
+ * The five step-up arms; `wrong` is the wrong-factor control's request options (a JS object literal). The unauth
+ * control re-sends the probe's body (c60-8c7ee98750: a denied control binds every probe body key and value).
+ */
 const stepUpScript = (wrong: string, probe = `{ reason: 'cleanup' }`): string => `
   const url = kovo.args.base + '/items/7'
   await kovo.http('anonymous', kovo.args.base + '/reset', { method: 'POST', json: {} })
   kovo.bind({ wrongFactor: await kovo.http('member', url, { method: 'DELETE', ...(${wrong}) }) })
-  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'DELETE', json: { reason: 'cleanup' } }) })
+  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'DELETE', json: ${probe} }) })
   kovo.bind({ beforeRead: await kovo.http('member', url) })
   await kovo.diff({ probe: () => kovo.http('member', url, { method: 'DELETE', json: ${probe} }) })
   kovo.bind({ afterRead: await kovo.http('member', url) })`

@@ -58,7 +58,6 @@ export {
   type PersonaSessionRegistration,
   type PlaywrightFormBrowserLike,
 } from './persona-auth-types.ts'
-export { generateTotp, normalizeTotpSeed } from './persona-auth-login.ts'
 export { isHostInScope, isOriginInScope } from './persona-auth-cookies.ts'
 export { PersonaSessionCloneImpl, PersonaSessionPool, personaPoolKey } from './persona-auth-pool.ts'
 export { launchDefaultChromium } from './persona-auth-browser.ts'
@@ -342,7 +341,12 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
   /** Per-call adapter context: built-in strategy primitives bound to this manager + boundary SPIs. */
   private authAdapterContext(storage: Store, projectId: string, runId?: string): AuthAdapterContext {
     const host: AuthStrategyHost = {
-      authenticateBrowserLogin: r => runSignInPair(this.strategyDeps, r),
+      authenticateBrowserLogin: r =>
+        runSignInPair(
+          this.strategyDeps,
+          r,
+          runId === undefined ? { kind: 'no_run' } : { kind: 'run', runId },
+        ),
       authenticateJson: r =>
         this.authenticateJson(
           r.persona, r.config, r.email, r.password, r.targetOrigin, r.plaintext, r.signal, r.tenantId, r.persist, runId,

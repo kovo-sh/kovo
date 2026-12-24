@@ -28,7 +28,7 @@ export interface LiveRoleDenialSink {
 /**
  * Fact-log actor witness fields of one hop; a persona hop also carries its broker-attested wire credentials (names
  * only). C104a W0-A2 (E1): every broker-projected hop persists its wire-auth custody (run-scoped HMAC atoms), persona
- * bound only on a persona hop, and (ABN R6) the CSRF binder's names-only wire binding.
+ * bound only on a persona hop, (ABN R6) the CSRF binder's names-only wire binding, and the broker's arm identity.
  */
 export function factActorWitnessOf(
   actorPersona: string | null,
@@ -43,11 +43,14 @@ export function factActorWitnessOf(
   | 'wireCredentialProvenance'
   | 'wireAuthCustody'
   | 'csrfWireBinding'
+  | 'armIdentity'
 > {
   const provenance = usePersona ? (res.wireCredentialProvenance ?? null) : null
   const stamped = personaHopWireProvenance(usePersona, res.wireCredentialProvenance)
   return {
     ...(res.wireAuth ? { wireAuthCustody: hostWireAuthCustodyOf(res.wireAuth, provenance) } : {}),
+    // COUNCIL-ARM-IDENTITY W1 (E1): the broker's egress arm identity rides every hop it projected.
+    ...(res.armIdentity ? { armIdentity: res.armIdentity } : {}),
     // ABN R6: the binder's pre-redaction CSRF wire binding rides every hop it bound (persona or anonymous jar).
     ...(res.csrfWireBinding ? { csrfWireBinding: res.csrfWireBinding } : {}),
     actor: actorPersona,

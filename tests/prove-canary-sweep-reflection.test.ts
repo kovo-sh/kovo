@@ -80,6 +80,8 @@ function runLog(canary = CANARY): HostFactLog {
       pathAndQuery,
       status: 200,
       actor,
+      // The broker records the request header plane; an unrecorded one may have carried the canary (never a hit).
+      requestHeaders: {},
       rawResponseBody: body,
     })
   rec('list-a', 'alice', '/api/feed', JSON.stringify([{ title: canary }]))
@@ -112,6 +114,26 @@ describe('reflection-safe host canary sweep on a denied direct probe', () => {
     assert.match(line, /\(1 reflection exchange\(s\) excluded\)/)
     assert.match(line, /probe alice denied 404, yet bob's canary <base64url:40>/)
     assert.ok(!line.includes(CANARY), 'the canary plaintext never renders')
+  })
+
+  it('stays silent when the prober hit has no recorded request header plane (it may have carried the canary)', () => {
+    const log = new HostFactLog({ signingKey: 'canary-sweep-reflection-test-key' })
+    log.recordExchange({
+      exchangeId: 'list-unrecorded',
+      method: 'GET',
+      origin: ORIGIN,
+      pathAndQuery: '/api/feed',
+      status: 200,
+      actor: 'alice',
+      rawResponseBody: JSON.stringify([{ title: CANARY }]),
+    })
+    assert.equal(log.getExchange('list-unrecorded')?.requestHeaders, null)
+    const lines = proveRejectionDetailOf({
+      result,
+      exchanges: [ownerSetup(), probe(404)],
+      evidence: recorded(log),
+    })
+    assert.deepEqual(sweepLines(lines), [])
   })
 
   it('stays silent when every prober hit is a reflection of its own request', () => {

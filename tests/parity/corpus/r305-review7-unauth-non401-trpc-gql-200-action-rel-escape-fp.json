@@ -1178,7 +1178,10 @@
               "code": -32003,
               "message": "forbidden"
             }
-          }
+          },
+          "attestedFactorFields": [
+            "/code"
+          ]
         },
         "unauthControl": {
           "exchangeId": "trpc-unauth-500",
@@ -1193,7 +1196,7 @@
             "content-type": "application/json",
             "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
           },
-          "requestBody": "{\"code\":\"\"}",
+          "requestBody": "{}",
           "responseHeaders": {
             "content-type": "text/html",
             "date": "Sun, 13 Dec 2026 17:00:00 GMT",
@@ -1207,6 +1210,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",
@@ -1230,7 +1234,7 @@
           "requestHeaders": {
             "content-type": "application/json"
           },
-          "requestBody": "{\"code\":\"\"}",
+          "requestBody": "{}",
           "responseHeaders": {
             "content-type": "application/json"
           },
@@ -1242,6 +1246,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/account/security",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "alice",
           "credentialFingerprint": "fp-alice",

@@ -174,6 +174,8 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
         : {}),
       // ABN R7: the binder's names-only CSRF wire binding (Verify-Fix retest and Gate-6 hops keep it).
       ...(res.csrfWireBinding ? { csrfWireBinding: res.csrfWireBinding } : {}),
+      // COUNCIL-ARM-IDENTITY W1 (E1): the broker's egress arm identity (one stamp rule with the live seam).
+      ...(res.armIdentity ? { armIdentity: res.armIdentity } : {}),
     },
   )
   // EP-PROBE-ISO P0-2: the hop's immutable exchange-time credential custody (the identity `priorRunGrants` read).

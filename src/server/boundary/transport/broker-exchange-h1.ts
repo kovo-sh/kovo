@@ -28,6 +28,8 @@ import { BrokerWireBindingBase } from './broker-exchange-wire-binding.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { type CsrfWireCarriers, mergeCsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
+import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
+import { mintRedirectHopArmIdentity } from './broker-arm-identity.ts'
 
 type PreparedHttp = ReturnType<RequestBroker['prepareHttpRequest']>
 type H1Options = Parameters<RequestBroker['executePreparedHttp']>[4]
@@ -50,6 +52,8 @@ interface H1HopState extends ExchangeHopState {
   /** ABN R6: the latest hop's CSRF wire binding (`bindCsrfCarrier`). */
   csrfWireBinding: WireCsrfBinding | null
   readonly redirectPaths: string[]
+  /** COUNCIL-ARM-IDENTITY W1: each followed hop's own arm identity, minted before the broker advances past it. */
+  readonly redirectHopArmIdentities: Readonly<HostArmIdentity>[]
   stripSensitiveHeaders: boolean
   stripEntityHeaders: boolean
   redirect: number
@@ -72,6 +76,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       ...this.newExchangeHopState(grant),
       isCrossOriginHop: false,
       redirectPaths: [],
+      redirectHopArmIdentities: [],
       csrfCarriers: [],
       csrfWireBinding: null,
       stripSensitiveHeaders: false,
@@ -351,6 +356,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       response.headers.location
     ) {
       const location = response.headers.location
+      // Per-hop identity: this hop's own sent bytes, before `s.url` / headers advance to the next hop.
+      s.redirectHopArmIdentities.push(this.mintRedirectHopIdentity(s, req, grant))
       if (s.redirect === maxRedirects) {
         return this.denyH1Hop(
           s,
@@ -405,6 +412,21 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       s.redirectPaths.push(`${s.url.pathname}${s.url.search}`)
       ctx.hop.next = 'redirect'
     }
+  }
+
+  /** COUNCIL-ARM-IDENTITY W1 (E1): one followed redirect hop's arm identity from the bytes that hop sent. */
+  private mintRedirectHopIdentity(
+    s: H1HopState,
+    req: BrokerHttpRequest,
+    grant: Grant,
+  ): Readonly<HostArmIdentity> {
+    const runKey = this.resolveScopeRunKey(req, grant)
+    const secrets = [...s.secrets, ...this.getRegisteredSecrets(runKey), ...s.extraSecrets]
+    return mintRedirectHopArmIdentity(
+      this.wireAuthCustody,
+      runKey,
+      this.hopWireAuthInput(s, req, grant, secrets),
+    )
   }
 
   /** Stages from the wire lease on: slot lease, response capture, session refresh, jar, redirect, scan, projection. */
@@ -496,6 +518,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           injectedCsrfHeaderName: s.injectedCsrfHeaderName,
           csrfCarriers: s.csrfCarriers,
           csrfWireBinding: s.csrfWireBinding,
+          redirectHopArmIdentities: s.redirectHopArmIdentities,
         })
       },
     }

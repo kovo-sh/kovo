@@ -73,7 +73,8 @@ export type { RolePremiseGapFacts, RolePremisePeerPivot, RoundRejectFacts }
 /**
  * Every `kovo.mint(kind)` name the host admits: the catalog kinds plus the composite `booleanOperands` mint, the
  * `browser_exec` sink nonce (`browserExecNonce`, settled from host-recorded `kovo.browser` attestations) and the
- * isolated-persona `passwordCanary` and the `field_scope_rls` owner-canary permutation `membershipDecoy`.
+ * isolated-persona `passwordCanary`, the `field_scope_rls` owner-canary permutation `membershipDecoy`
+ * and the host-custodied second-factor code `stepUpFactor` (held in the round's secret custody, never in `mints`).
  */
 export type ProveMintKind =
   | CatalogProveMintKind
@@ -81,6 +82,7 @@ export type ProveMintKind =
   | 'browserExecNonce'
   | 'passwordCanary'
   | 'membershipDecoy'
+  | 'stepUpFactor'
 
 /**
  * Ledger-only mint kinds: the per-arm plaintexts of a composite mint and the host's `prg_witness` canary. They live in `RoundState.mints` (so handle

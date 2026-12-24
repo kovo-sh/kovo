@@ -47,6 +47,8 @@ const arm = (
   method,
   pathAndQuery: path,
   status,
+  // c60-cd586bcd7f: every arm records its observed header plane (an unrecorded plane fails closed).
+  requestHeaders: {},
   ...x,
 })
 
@@ -121,7 +123,10 @@ function stepUp(unauth: Patch = {}) {
     wrongFactorControl: arm('wrong', 1, 'POST', p, 403, {
       ...alice,
       stepUpFactor: 'invalid',
-      requestJson: { code: '000000' },
+      // c60-8c7ee98750: the probe's body plus only the host-attested factor field.
+      requestHeaders: JSON_REQ,
+      requestBody: '{"code":"000000"}',
+      attestedFactorFields: ['/code'],
       responseJson: { error: 'invalid_factor' },
     }),
     unauthControl: arm('unauth', 2, 'POST', p, 500, {
@@ -248,6 +253,8 @@ interface Family {
   readonly nonAuthDenials: readonly string[]
   /** A control request diverging from its reference (jwt: the forgery gate's same-request binding refuses first). */
   readonly unboundCode: string
+  /** The reject of a self-sabotaged (unparseable) control body. */
+  readonly bodyUnboundCode: string
   /**
    * Whether an arm can leave a header / body plane unrecorded (legacy arms). The causal ledger is the broker's own
    * record: both header planes are always recorded and an absent body is an empty one, so jwt has no such state.
@@ -261,6 +268,8 @@ const FAMILIES: readonly Family[] = [
     code: 'csrf_bypass_unauth_control_not_denied',
     nonAuthDenials: ['500', '404', '302'],
     unboundCode: 'csrf_bypass_unauth_control_not_denied',
+    // c60-8c7ee98750: a control body with no field reading never binds the probe's target (the earlier gate).
+    bodyUnboundCode: 'csrf_bypass_target_mismatch',
     unrecordedPlanes: true,
   },
   {
@@ -269,6 +278,7 @@ const FAMILIES: readonly Family[] = [
     code: 'step_up_bypass_unauth_control_not_denied',
     nonAuthDenials: ['500', '404', '302'],
     unboundCode: 'step_up_bypass_unauth_control_not_denied',
+    bodyUnboundCode: 'step_up_bypass_target_mismatch',
     unrecordedPlanes: true,
   },
   {
@@ -277,6 +287,7 @@ const FAMILIES: readonly Family[] = [
     code: 'step_up_bypass_unauth_control_not_denied',
     nonAuthDenials: ['500', '404', '302'],
     unboundCode: 'step_up_bypass_unauth_control_not_denied',
+    bodyUnboundCode: 'step_up_bypass_target_mismatch',
     unrecordedPlanes: true,
   },
   {
@@ -285,6 +296,7 @@ const FAMILIES: readonly Family[] = [
     code: JWT_DENIAL_CODE,
     nonAuthDenials: ['302'],
     unboundCode: 'causal_boundary_uncontrolled:invalid_control_unbound',
+    bodyUnboundCode: 'causal_boundary_uncontrolled:invalid_control_unbound',
     unrecordedPlanes: false,
   },
 ]
@@ -308,7 +320,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     })
 
     it(`${f.name}: FP — self-sabotaged control request (different body) answering 500 is rejected`, () => {
-      rejects(f.run({ requestBody: '{"bio":' }), f.unboundCode)
+      rejects(f.run({ requestBody: '{"bio":' }), f.bodyUnboundCode)
     })
 
     it(`${f.name}: FP — a session Set-Cookie on the denial is rejected`, () => {
@@ -979,10 +991,13 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     const sp = stepUp() as Record<string, Patch>
     const tenantHeaders = { ...JSON_REQ, 'x-tenant-id': 'acme' }
     const spProbeTenant = { ...sp.factorlessProbe!, requestHeaders: tenantHeaders }
+    // COUNCIL-ARM-IDENTITY W1-KERNEL: no control drops a probe selector, so the wrong-factor control carries it too.
+    const spWrongTenant = { ...sp.wrongFactorControl!, requestHeaders: tenantHeaders }
     confirms(
       evaluateStepUpFactorBypass({
         ...sp,
         factorlessProbe: spProbeTenant,
+        wrongFactorControl: spWrongTenant,
         unauthControl: {
           ...sp.unauthControl!,
           requestHeaders: { ...tenantHeaders, connection: 'keep-alive' },
@@ -993,6 +1008,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       evaluateStepUpFactorBypass({
         ...sp,
         factorlessProbe: spProbeTenant,
+        wrongFactorControl: spWrongTenant,
         unauthControl: {
           ...sp.unauthControl!,
           status: 400,

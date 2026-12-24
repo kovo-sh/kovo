@@ -157,6 +157,9 @@
           },
           "responseJson": {
             "ok": true
+          },
+          "requestHeaders": {
+            "x-custom-action": "1"
           }
         },
         "unauthControl": {
@@ -175,6 +178,9 @@
           },
           "responseJson": {
             "error": "login_required"
+          },
+          "requestHeaders": {
+            "x-custom-action": "1"
           }
         },
         "beforeReadback": {
@@ -264,6 +270,7 @@
           "origin": "https://app.example.test",
           "method": "PATCH",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
@@ -282,6 +289,7 @@
           "origin": "https://app.example.test",
           "method": "PATCH",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
@@ -300,6 +308,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -336,6 +345,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -381,6 +391,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
@@ -399,6 +410,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
@@ -417,6 +429,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -454,6 +467,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -478,6 +492,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
@@ -496,6 +511,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
@@ -514,6 +530,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -551,6 +568,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -575,6 +593,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
@@ -593,6 +612,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
@@ -611,6 +631,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -648,6 +669,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -672,6 +694,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "credentialFingerprint": "fp-victim",
@@ -690,6 +713,7 @@
           "origin": "https://app.example.test",
           "method": "POST",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 401,
           "principalId": null,
           "credentialFingerprint": null,
@@ -708,6 +732,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -746,6 +771,7 @@
           "origin": "https://app.example.test",
           "method": "GET",
           "pathAndQuery": "/api/v1/registries/r-7",
+          "requestHeaders": {},
           "status": 200,
           "principalId": "victim",
           "responseJson": {
@@ -779,6 +805,9 @@
           },
           "responseJson": {
             "ok": true
+          },
+          "requestHeaders": {
+            "x-custom-action": "1"
           }
         },
         "unauthControl": {
@@ -797,6 +826,9 @@
           },
           "responseJson": {
             "error": "login_required"
+          },
+          "requestHeaders": {
+            "x-custom-action": "1"
           }
         },
         "beforeReadback": {

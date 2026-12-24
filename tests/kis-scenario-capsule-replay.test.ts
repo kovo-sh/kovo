@@ -22,6 +22,7 @@ import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/s
 import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { kisInsertExchangeResolver } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import type { KisScenarioEvaluation } from '../src/server/verify/replay/kis-extended-capsules.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
@@ -199,7 +200,10 @@ describe('scenario KIS capsules: sanitized round trip replays the live verdict',
     let unreplayable = 0
     let verdictMismatch = 0
     rows.forEach((row, i) => {
-      const snapshot = parseKernelInputSnapshot(row.snapshotJson)
+      // A capsule over the subtree threshold persists as `kis-cas/v3`: read it through its own insert's blobs.
+      const blobs = (row as KernelInputSnapshotRow & Pick<KernelInputSnapshotInsert, 'exchanges'>)
+        .exchanges
+      const snapshot = parseKernelInputSnapshot(row.snapshotJson, kisInsertExchangeResolver(blobs))
       const replayed = snapshot === null ? null : evaluateSnapshot(snapshot)
       if (replayed === null) return void unreplayable++
       const live = liveOf(evaluations[i]!)

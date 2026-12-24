@@ -88,12 +88,12 @@ describe('step-up factor twin: a body or query field is a factor only when the r
 
   it('attests the body or query field the refusal challenges for', () => {
     const challenge = { OTP: 'required; app; digits=6' }
-    for (const wrong of [
-      bodyArm({ otp: '000000' }, challenge),
-      bodyArm({ mfa: { otp: 123456 } }, challenge),
-      { ...arm({}, challenge), pathAndQuery: '/items/7?otp=000000' },
-    ])
-      assert.deepEqual(stepUpFactorTwinOf(wrong, arm({})), { kind: 'field' })
+    for (const [wrong, bodyPointer] of [
+      [bodyArm({ otp: '000000' }, challenge), '/otp'],
+      [bodyArm({ mfa: { otp: 123456 } }, challenge), '/mfa/otp'],
+      [{ ...arm({}, challenge), pathAndQuery: '/items/7?otp=000000' }, null],
+    ] as const)
+      assert.deepEqual(stepUpFactorTwinOf(wrong, arm({})), { kind: 'field', bodyPointer })
   })
 })
 
