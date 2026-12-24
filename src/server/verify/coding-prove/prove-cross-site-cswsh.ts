@@ -38,7 +38,10 @@ import {
 } from '../../boundary/browser/cross-site-ws-recorder.ts'
 import type { CrossSiteDiffInput } from './prove-diff.ts'
 import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
-import type { CrossSitePageRecord, CrossSiteStateReadback } from './prove-cross-site-settlement.ts'
+import type {
+  CrossSitePageRecord,
+  CrossSiteStateReadback,
+} from './prove-cross-site-round-records.ts'
 import type { CrossSiteWindowBreach } from './prove-cross-site-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'

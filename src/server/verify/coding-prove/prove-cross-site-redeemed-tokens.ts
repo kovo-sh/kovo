@@ -17,7 +17,7 @@
 import { createHash } from 'node:crypto'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { assertNever } from '../../run-status.ts'
-import { roundCrossSitePagesOf } from './prove-cross-site-settlement.ts'
+import { roundCrossSitePagesOf } from './prove-cross-site-round-records.ts'
 import { trustedCrossSiteCallbackArtifacts, type SsoPageRef } from './prove-cross-site-sso.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { spec as BROWSER_SSO_ROUTE } from './oracles/browser_sso.route.ts'

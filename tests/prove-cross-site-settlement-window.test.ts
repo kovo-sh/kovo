@@ -12,13 +12,13 @@ import type {
 } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import type { CrossSiteWireExchange } from '../src/server/boundary/browser/cross-site-wire-recorder.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { buildCrossSiteDiffRecord } from '../src/server/verify/coding-prove/prove-cross-site-record-assembly.ts'
 import {
-  buildCrossSiteDiffRecord,
   recordCrossSitePage,
   recordExchangeHostSpan,
-  settleCrossSiteRound,
   type CrossSitePageRecord,
-} from '../src/server/verify/coding-prove/prove-cross-site-settlement.ts'
+} from '../src/server/verify/coding-prove/prove-cross-site-round-records.ts'
+import { settleCrossSiteRound } from '../src/server/verify/coding-prove/prove-cross-site-settlement.ts'
 import { crossSiteContextActor } from '../src/server/verify/coding-prove/prove-cross-site-enrol.ts'
 import { CROSS_SITE_CDP_TAG } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'

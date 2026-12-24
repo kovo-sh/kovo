@@ -31,7 +31,7 @@
 import type { CrossSiteWireExchange } from '../../boundary/browser/cross-site-wire-recorder.ts'
 import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
 import { isStaticResourceType } from '../../boundary/browser/wire-tap-resource-types.ts'
-import type { CrossSitePageRecord } from './prove-cross-site-settlement.ts'
+import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import { queryPairsOf } from './prove-exchange-views.ts'
 import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
