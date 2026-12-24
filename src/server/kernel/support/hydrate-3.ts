@@ -40,6 +40,8 @@ import {
   parseRoleMemberships,
   ROLE_RANK,
   routeFamily,
+  stepMayMutate,
+  stepMutatesState,
   stepReadsState,
 } from '../../oracle-invariants.ts'
 import {
@@ -921,7 +923,7 @@ export function hydrateCryptoScope(h: HCtx): void {
       : (h.econCtx?.postChainReadbackExchangeIds ?? [])
   const replayThin = Boolean(rE && (!rRec || !hasSubstantivePayload(rRec) || isEntryStub(rE)))
   const postRb =
-    rE && !stepReadsState(rE.step) && rbIds.length > 0
+    rE && stepMutatesState(rE.step) && rbIds.length > 0
       ? mapIds(rbIds, idx.entriesById).find(rb =>
           Boolean(
             rb.exchangeId !== rE.exchangeId &&
@@ -1258,7 +1260,13 @@ export const isHostPseudoOpEntry = (e: HEntry | undefined): boolean =>
   )
 export const isRaceOpEntry = (e: HEntry | undefined): boolean =>
   Boolean(e && (e.op === 'race' || Boolean(e.raceBatchId?.trim())))
-export const isRealMut = (e: HEntry): boolean => !stepReadsState(e.step) && !isHostPseudoOpEntry(e)
+/**
+ * pmr-87718e1de873: credit polarity. A real (non-pseudo-op) step that provably writes: an `unknown` effect (persisted /
+ * repeated-key / target-less read verb, unread or truncated `POST`) is no write, so it never licenses a credit.
+ */
+export const isRealMut = (e: HEntry): boolean => stepMutatesState(e.step) && !isHostPseudoOpEntry(e)
+/** Veto polarity: a real step that may write (a confounding writer unless it provably reads). */
+export const isMayMut = (e: HEntry): boolean => stepMayMutate(e.step) && !isHostPseudoOpEntry(e)
 export const isOkMutation = (e: HEntry): boolean => is2xx(e.step.status) && isRealMut(e)
 export const methodRouteFam = (e: HEntry): string =>
   `${up(e.step.method)}|${routeFamily(entryRoute(e))}`
@@ -1269,7 +1277,7 @@ export function filterEconomicActionRecords(
   const real = actRecs.filter(a => !isHostPseudoOpEntry(entriesById.get(a.id)))
   const mutating = real.filter(a => {
     const e = entriesById.get(a.id)
-    return e ? !stepReadsState(e.step) : !isReadMethod(a.method)
+    return e ? stepMutatesState(e.step) : !isReadMethod(a.method)
   })
   return mutating.length > 0 ? mutating : real
 }

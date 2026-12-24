@@ -2,7 +2,7 @@ import { isHttp2xx as is2xx, isHttpDeniedOrNotFound } from '../fact-graph/predic
 import { sameEntryOperation } from './observed-operation.ts'
 import { shannonEntropy } from './signed-url-parse.ts'
 import { hostBefore, sealHost, type HostPoint } from './transcript-host-view.ts'
-import { stepReadsState } from '../../oracle-invariants.ts'
+import { stepMutatesState, stepReadsState } from '../../oracle-invariants.ts'
 import {
   isPreCreationNonexistenceControl,
   normalizeTerminalVulnClass,
@@ -347,7 +347,7 @@ export function inferFixedPointStateTransitions<
           isDagExecArm(e, isTerm) &&
           is2xx(e.step.status) &&
           isFiniteTs(e.timestampMs) &&
-          (!mutOnly || !stepReadsState(e.step)),
+          (!mutOnly || stepMutatesState(e.step)),
       )
   for (let pass = 0; pass < rcpt.hops.length; pass++) {
     const reaches = dagReachesTerminal(rcpt.hops, termId, outAdj),

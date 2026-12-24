@@ -21,6 +21,7 @@ import {
   isReadMethod,
   knownOracleEvent,
   stepMutatesState,
+  stepReadsState,
   type ImpactInput,
   type ImpactStep,
 } from '../../oracle-invariants.ts'
@@ -555,7 +556,7 @@ export function verifyReceipt(
       // echoes stripped) on the assessed primary probe proves foreign disclosure. A key-name visitor or an unrelated
       // secondary probe piggybacked onto the receipt never vouches for an own-tenant read.
       const hasForeign =
-        !stepMutatesState(authPrimaryProbe) &&
+        stepReadsState(authPrimaryProbe) && // credit: an `unknown` effect never clears the anon-control veto
         hasForeignTenantOrOwnerDisclosure(authSteps, authPrimaryProbe, null)
       if (!hasForeign) {
         return reject(

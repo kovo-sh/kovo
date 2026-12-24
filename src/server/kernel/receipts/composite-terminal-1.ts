@@ -5,6 +5,8 @@ import {
   parseRoleMemberships,
   ROLE_RANK,
   routeFamily,
+  stepMayMutate,
+  stepMutatesState,
   stepReadsState,
   type RoleName,
 } from '../../oracle-invariants.ts'
@@ -273,9 +275,9 @@ export function deriveHostDualTenantRawInput(
     (e): e is HE => okTimed(e) && !isStubEx(e),
   )
   const xfer =
-    termEx && !stepReadsState(termEx.step)
+    termEx && stepMutatesState(termEx.step) // credit: an `unknown` effect is never the transfer write
       ? termEx
-      : [...upExecs].reverse().find(u => !stepReadsState(u.step))
+      : [...upExecs].reverse().find(u => stepMutatesState(u.step))
   const rb =
     postRbs.find(
       r => !xfer || (r.exchangeId !== xfer.exchangeId && r.timestampMs! >= xfer.timestampMs!),
@@ -476,7 +478,7 @@ export function collectCitedReceiptExchanges(
   for (const id of ti.postChainReadbackExchangeIds) {
     allIds.add(id)
     const e = entriesById.get(id)
-    if (e && !stepReadsState(e.step)) addT(id, NON_CTRL, false)
+    if (e && stepMayMutate(e.step)) addT(id, NON_CTRL, false)
   }
   if (ti.modeAFailureExchangeId) addT(ti.modeAFailureExchangeId, NON_CTRL, false)
   for (const id of ti.proofReceipt?.exchangeIds ?? []) addT(id, NON_CTRL, false)
@@ -489,7 +491,7 @@ export function collectCitedReceiptExchanges(
     if (ORACLE_ATTACKER_ACTION_KEYS.has(lk)) addT(id, lbl, true)
     else if (ORACLE_READBACK_KEYS.has(lk)) {
       allIds.add(id)
-      if (!stepReadsState(e.step)) addT(id, lbl, false)
+      if (stepMayMutate(e.step)) addT(id, lbl, false)
     } else if (ORACLE_CONTROL_OR_VICTIM_KEYS.has(lk)) {
       allIds.add(id)
       if (e.step.arm !== 'control') addT(id, lbl, false)

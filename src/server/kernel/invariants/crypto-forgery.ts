@@ -27,6 +27,7 @@ import {
   isMutatingMethod,
   isReadMethod,
   routeFamily,
+  stepMutatesState,
   stepReadsState,
 } from '../../oracle-invariants.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
@@ -131,7 +132,7 @@ export const edgeTargetEntries = (
  */
 export const isCommittedNonSuccessShape = (e: HydratableEntry): boolean =>
   isMutatingMethod(e.step.method) &&
-  !stepReadsState(e.step) &&
+  stepMutatesState(e.step) && // credit: an `unknown` effect (unread / truncated `POST`) is no committed write
   (e.step.status === 500 || entryIsPostRedirectGet(e))
 /**
  * The composite confirmation context's terminal exchange, the one authoritative resolver: the declared
