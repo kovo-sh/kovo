@@ -53,6 +53,7 @@ import {
   type RequestPick,
 } from './lab-db-row-ownership.ts'
 import { lookupMultiColumnKeyRows, markerColumns } from './lab-db-seed-adoption-keyed.ts'
+import type { DbScopeDigest } from './db-row-digest-stream.ts'
 
 /** One keyed row the host snapshots, with the host persona its sealed custody names as owner (`null`: none / several). */
 export interface DbRowTarget {
@@ -154,6 +155,8 @@ export type DbSnapshotPort =
       ) => Promise<readonly CanaryLocation[]>
       /** KU-3: one whole-scope read of the ONE lab database (`captureDbScopeSnapshot`). */
       readonly captureScope: (signal: AbortSignal) => Promise<DbSnapshotReadOutcome>
+      /** P40: every row of EVERY verified lab database as one host-only digest (`db-row-digest-stream.ts`). */
+      readonly digestScope: (signal: AbortSignal) => Promise<DbScopeDigest>
       /** D3: the ONE row keyed by any of `pks`, over every table of every lab database (key-scoped, no row ceiling). */
       readonly locateAddressedRows: (
         pks: readonly string[],

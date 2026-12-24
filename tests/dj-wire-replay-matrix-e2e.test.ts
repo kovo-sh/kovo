@@ -347,6 +347,7 @@ async function rig(
           },
           locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),
           captureScope: signal => lab.captureScope(signal),
+          digestScope: signal => lab.digestScope(signal),
           locateAddressedRows: (pks, signal) => lab.locateAddressedRows(pks, signal),
           scanGrantRows: (plantIndex, signal) => lab.scanGrantRows(plantIndex, signal),
           locateOwnedRows: (at, ownership, signal) => lab.locateOwnedRows(at, ownership, signal),
