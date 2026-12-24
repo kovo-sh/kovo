@@ -29,6 +29,10 @@ import {
   type CausalTenancyRbacWireFacts,
   runBmcFamily,
 } from '../scripts/lib/clean-twin-bmc.mts'
+import { refusedControlCommittedMiss } from '../src/server/kernel/causal/principal-echo.ts'
+import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
+import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
+import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
 type Trace = BoundedTrace<CausalTenancyRbacWireFacts>
@@ -295,6 +299,10 @@ describe('scope-twin supersession and in-round off-wire handle stay narrow and f
     const straddle = witnessWith(TWIN, 'x6', ex => ({ ...ex, sentOrder: 35, doneOrder: 45 }))
     assert.equal(codeOf(straddle), 'actor_scope_twin_superseded')
   })
+  test('a served read whose principal the wire cannot bind may be the actor re-served (veto polarity)', () => {
+    const unbound = witnessWith(TWIN, 'x6', ex => ({ ...ex, wireAuthCustody: null }))
+    assert.equal(codeOf(unbound), 'actor_scope_twin_superseded')
+  })
   // `x2`: the actor's uncited 3xx redemption of an unissued handle before the create (`x3`), in proof scope.
   const INVITE = 'fef8b69a6a1a'
   test('an in-round hop that does not poison is not judged', () => {
@@ -384,5 +392,51 @@ describe('a disclosure owes the owner grant that names the actor', () => {
       'g',
     )
     assert.equal(codeOf(late), 'causal_prior_grant_unproven:unattested_cross_tenant_link')
+  })
+})
+
+/**
+ * Veto polarity of `role_control_committed_before_probe` (`refusedControlCommittedMiss`): the owner re-read (`x6`)
+ * showing the minted value clears the refused controls (`x3`, `x4`) only when the host surely places it before every
+ * control or after the probe (`x7`), or the wire contradicts its binding to the baseline; concurrent, unordered and
+ * unobserved relations veto.
+ */
+describe('a refused control the app committed vetoes on every undecidable relation', () => {
+  const ROLE = '0f5a425f0ed9'
+  const GUARD = 'role_control_committed_before_probe'
+  test('a re-read concurrent with every refused control may show its commit', () => {
+    const t = witnessWith(ROLE, 'x6', ex => ({ ...ex, sentOrder: 25, doneOrder: 45 }))
+    assert.equal(codeOf(t), GUARD)
+  })
+  test('a re-read concurrent with the probe may show a control commit before it', () => {
+    const t = witnessWith(ROLE, 'x6', ex => ({ ...ex, sentOrder: 55, doneOrder: 65 }))
+    assert.equal(codeOf(t), GUARD)
+  })
+  test('a re-read whose principal the wire cannot bind still vetoes', () => {
+    const t = witnessWith(ROLE, 'x6', ex => ({ ...ex, wireAuthCustody: null }))
+    // The facade rejects it first as a possible actor re-serve of the scope twin; the role veto judges it on its own.
+    assert.equal(codeOf(t), 'actor_scope_twin_superseded')
+    const facts = buildEvidenceFactGraph({ exchanges: t.exchanges }).exchanges
+    const p = projectFactEvidence(facts, sealLiveEvidenceView)
+    assert.ok(p)
+    const arm = (id: string) => {
+      const a = p.arm(facts.find(f => f.exchangeId === id)!)
+      assert.ok(a, id)
+      return a
+    }
+    const round = { baseline: arm('x2'), readback: arm('x8') }
+    const field = [{ kind: 'key', key: 'note' }] as const
+    const miss = refusedControlCommittedMiss(p, arm('x7'), round, field, [arm('x3'), arm('x4')])
+    assert.equal(miss, GUARD)
+  })
+  test('clean twin: the paired positive and a re-read surely after the probe still confirm', () => {
+    const tp = sealedCase(ROLE).bmcPins.find(p => p.side === 'tp')
+    assert.ok(tp)
+    assert.equal(codeOf(tp.trace as Trace), 'confirmed')
+    const late = recordedLast(
+      witnessWith(ROLE, 'x6', ex => ex),
+      'x6',
+    )
+    assert.equal(codeOf(late), 'confirmed')
   })
 })
