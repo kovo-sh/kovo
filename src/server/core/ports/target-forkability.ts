@@ -1,9 +1,10 @@
 /**
  * Frozen `S_0` forkability of a run's target (`layer: core`, pure types: no engine I/O, no runtime exports).
  *
- * A target is attested ONCE, at the initial snapshot (`no_lab_db`: once per primary container), as `forkable` or `permanently_unforkable`. Only the second lets a
- * proof round run on the live target, so it can never be read out of a passing engine fault: every standing reason
- * carries the topology that proves it, and anything the engine could not settle is an `unsettled` reading instead.
+ * A target is attested ONCE, at the initial snapshot (`no_lab_db`: once per primary container), as `forkable` or
+ * `permanently_unforkable`. Only the second lets a proof round run on the live target, so it can never be read out of
+ * a passing engine fault: every standing reason carries the topology that proves it, and anything the engine could
+ * not settle is an `unsettled` reading instead.
  */
 declare const S0_ATTESTED: unique symbol
 
