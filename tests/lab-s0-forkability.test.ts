@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer } from 'node:net'
+import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -522,12 +522,13 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
 
 /** A host-native server on a loopback port; `onConnect` runs for each connection it accepts. */
 async function hostNative(t: TestContext, onConnect: () => void = () => undefined) {
-  const server = createServer(socket => {
-    onConnect()
-    socket.destroy()
-  })
+  const server = createServer()
+  server.on('connection', () => onConnect())
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  const close = () => new Promise<void>(resolve => server.close(() => resolve()))
+  const close = async () => {
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+  }
   t.after(close)
   const { port } = server.address() as AddressInfo
   return { port, origin: `http://127.0.0.1:${port}`, close }
