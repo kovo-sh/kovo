@@ -282,6 +282,11 @@ describe('c60-7b04425a97: GraphQL codec and request-view residuals', () => {
     assert.equal(dup.isReadOperation, false)
     const twin = decodeProtocolRequest({ method: 'GET', path: `/graphql?query=${enc('{viewer}')}` })
     assert.equal(twin.isReadOperation, true, 'clean twin: one URL document stays a read')
+    const same = decodeProtocolRequest({
+      method: 'GET',
+      path: `/graphql?query=${enc('{viewer}')}&query=${enc('{viewer}')}`,
+    })
+    assert.equal(same.isReadOperation, true, 'clean twin: a byte-identical repeat has one reading')
   })
 
   test('a body-carrying request with no recorded target has no single query reading', () => {

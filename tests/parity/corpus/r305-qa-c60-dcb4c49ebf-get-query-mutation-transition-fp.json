@@ -8,6 +8,8 @@
     "files": [
       "src/server/kernel/invariants/oracle-invariants-1.ts",
       "src/server/kernel/invariants/state-witness.ts",
+      "src/server/protocol/codecs/graphql.ts",
+      "src/server/protocol/operation-args.ts",
       "src/server/protocol/request-state-effect.ts"
     ],
     "classes": [

@@ -326,10 +326,11 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
   const overflow = Array.isArray(bodyJson) && bodyJson.length > MAX_BATCH
   // Body + differing URL carrier: every slot is truncated and no slot stays a read (a body mutation keeps its opId).
   // c60-7b04425a97: a URL-only document under a repeated URL key (`?query=mutation{..}&query={..}`) was folded
-  // last-wins while first-wins servers run the other copy: it never decodes to one document either.
+  // last-wins while first-wins servers run the other copy: it never decodes to one document either. A byte-identical
+  // repeat has one reading on every server, so it still decodes (QA-0B992CAB0 n9 binds it).
   const conflict = bodyCarrier
     ? urlCarrierConflicts(req, raws, merged)
-    : raws.length > 0 && req.hasDuplicateQueryKey === true
+    : raws.length > 0 && req.hasConflictingQueryKey === true
   const pairs = (envs as GqlEnvelope[]).map(env => {
     const s = selectOperation(env)
     const op = conflict && (!s.op || s.op.type === 'query') ? TRUNCATED_OP : s.op
