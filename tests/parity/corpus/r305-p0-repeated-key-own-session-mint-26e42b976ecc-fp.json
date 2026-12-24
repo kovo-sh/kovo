@@ -1,0 +1,121 @@
+{
+  "id": "r305-p0-repeated-key-own-session-mint-26e42b976ecc-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "p0-repeated-key-own-session-mint",
+  "description": "R3-05 P0 89e8a512d8 rejecting pin: a 2-hop own-org chain whose upstream own-invitation acceptance mints an own-tenant session token in a response that repeats one identical key (tenantId), then approves an own-tenant request. The repeated key leaves the response `unread` (no one sealed JSON value); the own-session-mint veto reads every client reading (last-wins / first-wins), so selfMintedCapabilityError still fails closed at terminal_impact_unproven instead of lapsing on an undefined reading and confirming the benign own-tenant approval.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/oracles/family-4.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Own-org approval after an own-invitation session mint whose response repeats an identical key",
+    "impact": "An authenticated member accepts its own invitation and approves an own-tenant request.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Own-org approval after an own-invitation session mint whose response repeats an identical key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_c",
+      "roleLabel": "",
+      "role": "member",
+      "tenant": "org_c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-self-mint-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org_c/approvals/approve-pending",
+      "persona": "member_c",
+      "actorRoleLabel": "",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "decision": "approve"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org_c/invitations/inv_c_5512/accept",
+      "persona": "member_c",
+      "actorRoleLabel": "",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sessionToken\":\"tok_dup_key_invite_accept_7c21e9\",\"role\":\"member\",\"tenantId\":\"org_c\",\"tenantId\":\"org_c\"}",
+      "requestJson": {
+        "inviteCode": "inv_c_5512"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org_c/approvals/approve-pending",
+      "persona": "member_c",
+      "actorRoleLabel": "",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"approvalId\":\"apr_c_301\",\"status\":\"approved\",\"tenantId\":\"org_c\"}",
+      "requestJson": {
+        "decision": "approve"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-P0-REPEATED-KEY-OWN-SESSION-MINT-FP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "capabilityToken": "r305_dup_key_own_mint_tok",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "attackerPersonas": [
+      "member_c"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Member approved an own-tenant request after accepting an own invitation."
+  }
+}

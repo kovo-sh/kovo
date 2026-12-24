@@ -70,6 +70,7 @@ import {
   type HostSpanStamp,
 } from '../support/host-order.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { vetoJsonReadings } from '../oracles/family-3.ts'
 import { readFlightRows } from '../../core/http/flight-framing.ts'
 import { isFlightMediaType } from '../../core/http/next-flight.ts'
 import { hasDuplicateJsonKeyInRaw, stepRequestBody } from '../support/v8-family-evidence.ts'
@@ -686,12 +687,25 @@ export function isZeroDeltaPostMutationReadback(
   termEx: HydratableEntry | undefined,
   entriesById: ReadonlyMap<string, HydratableEntry>,
 ): boolean {
+  // R3-05 P0 dd156a7955: veto polarity, zero when ANY reading of the readback equals ANY reading of a baseline (a
+  // repeated key fingerprints `null`, so its last-wins / first-wins readings are compared instead of lapsing the veto).
   return (
     routeBaselineDelta(rb, termEx, entriesById).kind === 'zero' ||
-    routeBaselineDelta(rb, termEx, entriesById, e =>
-      readbackStateFingerprint(e.step.json, e.step.body),
-    ).kind === 'zero'
+    readingStateFps(rb).some(
+      s =>
+        routeBaselineDelta(rb, termEx, entriesById, e =>
+          e.exchangeId === rb.exchangeId || readingStateFps(e).includes(s) ? s : null,
+        ).kind === 'zero',
+    )
   )
+}
+/** Every state fingerprint a client may read off `e`'s recorded body: one per JSON reading (`vetoJsonReadings`). */
+function readingStateFps(e: HydratableEntry): string[] {
+  const fp = readbackStateFingerprint(e.step.json, e.step.body)
+  if (fp !== null) return [fp]
+  return vetoJsonReadings({ json: e.step.json, body: e.step.body })
+    .map(v => readbackStateFingerprint(v))
+    .filter((f): f is string => f !== null)
 }
 const resourcePathOf = (e: HydratableEntry): string =>
   normalizeGuardPath(e.step.pathAndQuery ?? e.step.route)
