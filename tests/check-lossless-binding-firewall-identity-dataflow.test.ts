@@ -5,7 +5,7 @@
  *   1. a decoded JSON double stringified into an equality without the wire numerals (`decoded-json-identity`);
  *   2. `String(n)` handed to a callback a caller binds to `ids.add` (`parsed-number-identity` through one hop);
  *   3. `${k}=${v}` over pairs decoded into a local array by a `forEachKv`-style callback (`unencoded-query-rejoin`);
- *   4. a `parseJsonOrBody` quantity operand without `repeatsJsonKey` (`unguarded-json-quantity`).
+ *   4. a body-field `asJson(b.body)` quantity operand without `repeatsJsonKey` / the sealed reading (`unguarded-json-quantity`).
  * The four real kernel sites migrated in the same change scan clean, and the real script process fails each planted
  * shape outside its ratchet.
  */
@@ -75,16 +75,27 @@ const QUERY_REJOIN_TWIN = QUERY_REJOIN.map(l =>
 )
 const QUANTITY = [
   'export function delta(b: { json?: unknown; body?: string }, f: { json?: unknown; body?: string }): number {',
-  '  const before = readNumber(parseJsonOrBody(b.json, b.body))',
-  '  const after = readNumber(parseJsonOrBody(f.json, f.body))',
+  '  const before = readNumber(asJson(b.body))',
+  '  const after = readNumber(asJson(f.body))',
   '  return after - before',
   '}',
 ]
+/** The sealed three-state reading (`readBodyJson`: `unread` on a repeated key) is the migrated twin. */
 const QUANTITY_TWIN = [
   'export function delta(b: { json?: unknown; body?: string }, f: { json?: unknown; body?: string }): number {',
+  '  const [rb, rf] = [readBodyJson(b), readBodyJson(f)]',
+  "  if (rb.kind !== 'parsed' || rf.kind !== 'parsed') return Number.NaN",
+  '  const before = readNumber(rb.value)',
+  '  const after = readNumber(rf.value)',
+  '  return after - before',
+  '}',
+]
+/** A repeated-key gate keeps an `asJson` body read a guarded twin too. */
+const QUANTITY_GUARDED_TWIN = [
+  'export function delta(b: { json?: unknown; body?: string }, f: { json?: unknown; body?: string }): number {',
   '  if (repeatsJsonKey(b.body) || repeatsJsonKey(f.body)) return Number.NaN',
-  '  const before = readNumber(parseJsonOrBody(b.json, b.body))',
-  '  const after = readNumber(parseJsonOrBody(f.json, f.body))',
+  '  const before = readNumber(asJson(b.body))',
+  '  const after = readNumber(asJson(f.body))',
   '  return after - before',
   '}',
 ]
@@ -112,9 +123,12 @@ describe('rules 13-15 dataflow: planted lossy shapes', () => {
     assert.deepEqual(hits(KERNEL_FILE, QUERY_REJOIN_TWIN.join('\n')), [])
   })
 
-  it('a parseJsonOrBody quantity operand without repeatsJsonKey', () => {
+  it('a body-field asJson quantity operand without repeatsJsonKey or the sealed reading', () => {
     assert.deepEqual(hits(KERNEL_FILE, QUANTITY.join('\n')), ['4:unguarded-json-quantity'])
     assert.deepEqual(hits(KERNEL_FILE, QUANTITY_TWIN.join('\n')), [])
+    assert.deepEqual(hits(KERNEL_FILE, QUANTITY_GUARDED_TWIN.join('\n')), [])
+    // A non-body `asJson` operand (a parsed value, not a body re-parse) is out of the rule.
+    assert.deepEqual(hits(KERNEL_FILE, QUANTITY.join('\n').replaceAll('.body)', '.json)')), [])
   })
 
   it('a re-encoding canonicalizer is no raw decoder, and files outside the trees stay out of scope', () => {

@@ -25,7 +25,6 @@
     "src/server/kernel/receipts/proof-receipt-3.ts": 1,
     "src/server/kernel/receipts/proof-receipt-4.ts": 1,
     "src/server/kernel/support/hydrate-4.ts": 1,
-    "src/server/kernel/support/hydrated-entry-primitives.ts": 1,
     "src/server/kernel/support/missing-authentication-anon-carriers.ts": 1,
     "src/server/kernel/support/observed-operation.ts": 3,
     "src/server/kernel/support/signed-url-exchange.ts": 1,

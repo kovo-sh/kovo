@@ -6,14 +6,15 @@
  * through locals, assignments, `for ... of`, callback parameters over a tainted receiver / argument, and container
  * writes (`arr.push(x)` taints `arr`), plus one interprocedural hop into a same-file function's parameter.
  *   - `decoded-json-identity`: a `String(x)` / `x.toString()` / `${x}` of a value decoded by `JSON.parse`,
- *     `parseWireJsonText`, `parseJsonOrBody` or a `responseJson` / `requestJson` read reaches an identity sink (a
+ *     `parseWireJsonText` or a `responseJson` / `requestJson` read reaches an identity sink (a
  *     collection key / probe or an equality operand) in a scope that never reads the wire numerals (`exactNumerals`,
  *     `spelledJsonReading`, `readSpelledLeaf`, `Number.isSafeInteger`): `12345678901234567891` and
  *     `12345678901234567890` decode to one double, so the key binds a wire-distinct id;
  *   - `unencoded-query-rejoin` (extended): `${k}=${v}` over pairs decoded by `decodeURIComponent` / `decodeURI` or a
  *     same-file function wrapping one, whatever container carried them (an array filled in a `forEachKv` callback);
- *   - `unguarded-json-quantity`: a `parseJsonOrBody` value used as an arithmetic / ordering operand in a scope that
- *     never consults `repeatsJsonKey`: the last-wins fold picks one of two wire quantities;
+ *   - `unguarded-json-quantity`: a body-field re-parse (`asJson(b.body)`, the last-wins codec fold of a step / exchange
+ *     body) used as an arithmetic / ordering operand in a scope that never consults `repeatsJsonKey` or the sealed
+ *     three-state reading (`readStepJson` / `readBodyJson`): the last-wins fold picks one of two wire quantities;
  *   - `callFlowsToIdentitySink`: rule 13's hop through a callback (`visit(String(n))` where a caller passes
  *     `leaf => ids.add(leaf)`) or a same-file function parameter.
  * Pure TS-AST (`typescript-v6`), no type checker, no source-text regexes.
@@ -309,9 +310,16 @@ const isJsonDecode: Seed = e => {
       (unwrap(c.expression) as ts.Identifier).text === 'JSON'
     )
   const name = calleeName(e)
-  return name === 'parseWireJsonText' || name === 'parseJsonOrBody'
+  return name === 'parseWireJsonText'
 }
-const isJsonOrBodyRead: Seed = e => ts.isCallExpression(e) && calleeName(e) === 'parseJsonOrBody'
+/** Wire body fields of an impact step / transcript exchange. */
+const BODY_FIELDS: ReadonlySet<string> = new Set(['body', 'requestBody', 'responseBody'])
+/** A last-wins codec fold (`asJson`) of a body field (`asJson(b.body)`): a repeated key reads as its last copy. */
+const isLastWinsJsonRead: Seed = e => {
+  if (!ts.isCallExpression(e) || calleeName(e) !== 'asJson' || e.arguments[0] === undefined) return false
+  const arg = unwrap(e.arguments[0])
+  return ts.isPropertyAccessExpression(arg) && BODY_FIELDS.has(arg.name.text)
+}
 /** Reads that carry the wire numerals: a scope consulting one is migrated onto exact numerals. */
 const EXACT_NUMERAL_READS: ReadonlySet<string> = new Set([
   'exactNumerals',
@@ -319,16 +327,16 @@ const EXACT_NUMERAL_READS: ReadonlySet<string> = new Set([
   'readSpelledLeaf',
   'isSafeInteger',
 ])
-const REPEAT_GUARDS: ReadonlySet<string> = new Set(['repeatsJsonKey'])
+/** A repeated-key gate, or the sealed three-state reading that is `unread` on one. */
+const REPEAT_GUARDS: ReadonlySet<string> = new Set(['repeatsJsonKey', 'readStepJson', 'readBodyJson'])
 /** Prefilters: a scope naming no decode has nothing to taint. */
 const JSON_DECODE_NAMES: ReadonlySet<string> = new Set([
   'parse',
   'parseWireJsonText',
-  'parseJsonOrBody',
   'responseJson',
   'requestJson',
 ])
-const JSON_OR_BODY: ReadonlySet<string> = new Set(['parseJsonOrBody'])
+const LAST_WINS_JSON: ReadonlySet<string> = new Set(['asJson'])
 
 /** Decoders: `decodeURIComponent` / `decodeURI`, or a same-file function whose body calls one. */
 function queryDecodeSeed(sf: ts.SourceFile): Seed {
@@ -404,7 +412,7 @@ export function scanIdentityDataflow(rel: string, sf: ts.SourceFile): DataflowHi
   }
   for (const scope of sf.statements) {
     const exact = !mentions(scope, JSON_DECODE_NAMES) || mentions(scope, EXACT_NUMERAL_READS)
-    const guarded = !mentions(scope, JSON_OR_BODY) || mentions(scope, REPEAT_GUARDS)
+    const guarded = !mentions(scope, LAST_WINS_JSON) || mentions(scope, REPEAT_GUARDS)
     const visit = (n: ts.Node): void => {
       if (!exact) {
         const operand = stringifiedOperand(n)
@@ -427,7 +435,7 @@ export function scanIdentityDataflow(rel: string, sf: ts.SourceFile): DataflowHi
           (n.operatorToken.kind === ts.SyntaxKind.PlusToken &&
             !isStringLike(n.left) &&
             !isStringLike(n.right))) &&
-        (scopeTaint(n, isJsonOrBodyRead)(n.left) || scopeTaint(n, isJsonOrBodyRead)(n.right))
+        (scopeTaint(n, isLastWinsJsonRead)(n.left) || scopeTaint(n, isLastWinsJsonRead)(n.right))
       )
         hit(n, 'unguarded-json-quantity')
       ts.forEachChild(n, visit)

@@ -20,12 +20,12 @@ import {
   vetoCreationExchanges,
 } from '../support/pre-creation-control.ts'
 import { originsAgree } from '../support/v8-family-evidence.ts'
+import { readBodyJson } from '../support/json-leaves.ts'
 import {
   normStr,
   normKey,
   type WithVerifier,
   type HRec,
-  parseJsonOrBody,
   findNonErrorBatchRecord,
   extractTenantMarkers,
   type HEntry,
@@ -129,12 +129,12 @@ export function accessReadImpactError(input: AccessDifferentialInput): string | 
   const v = input.variant,
     pid = normStr(input.protectedRecordId)
   if (stubRec(v)) return 'terminal_impact_unproven_intermediate_stub'
+  // c60-f7910c6032: an `unread` variant (a repeated key, a cut) returns no one reading of the protected record and
+  // can satisfy no own-tenant or masked veto below, so it never proves protected data (fail closed, never last-wins).
+  const reading = readBodyJson(v)
+  if (reading.kind === 'unread') return 'protected_data_not_returned_or_mutated'
   const rec = pid ? findNonErrorBatchRecord(v.json, v.body, pid) : null
-  if (
-    pid &&
-    (input.protectedRecordReturned !== true ||
-      (parseJsonOrBody(v.json, v.body) !== undefined && !rec))
-  ) {
+  if (pid && (input.protectedRecordReturned !== true || (reading.kind === 'parsed' && !rec))) {
     return 'protected_data_not_returned_or_mutated'
   }
   // Scope the intermediate-stub veto to the cited protected record too: clear sibling rows never unstub it.
@@ -269,14 +269,16 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
   )
   const flip = isDenied(cSt) && (hasValBind || hasCrypto || hasStTrans),
     sh = scanPayloadShape(guardJson(term))
+  // c60-f7910c6032: veto polarity, an `unread` terminal (`{"projects":[..],"projects":null}`) may be the own
+  // collection, so it holds the own-collection veto; never the last-wins `null` that reads as no array.
+  const termUnread = readBodyJson(term.step).kind === 'unread'
   if (
     reads &&
     lastSeg &&
     !DYNAMIC_SEG_RE.test(lastSeg) &&
     !flip &&
     !hasStTrans &&
-    sh.arr &&
-    !sh.sens
+    (termUnread || (sh.arr && !sh.sens))
   ) {
     if (ownScoped || (!hasForeign && !pathForeign && attackerTenants.size > 0 && !escCap))
       return OWN_COLLECTION_GET_ERR

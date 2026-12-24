@@ -17,7 +17,12 @@
  * re-parses sit in their own shrink-only {@link BODY_FIELD_DEBT}. QA c60-6de1f3a4fb: the body ban also sees through
  * `String(step.body)`, `step.body ?? ''`, `step.body.trim()`, a destructured `body`, aliases and a one-level helper
  * whose own parameter it parses (`parseBody(e.step.body)`). Decode a response through `readStepJson` instead.
+ * QA c60-9115017b76 / c60-f7910c6032: it also sees a body alias (`const raw = step.body`), a template literal
+ * (`` `${step.body}` ``), the last-wins codec fold `asJson(step.body)` (outside a `readStepJson(...)` gate, which
+ * reads that fold `unread` on a repeated key) and a body-parsing helper imported from another kernel file (directly or
+ * through a re-export). `parseJsonOrBody`, the last of those helpers, is deleted.
  */
+import { posix } from 'node:path'
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
 import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
@@ -50,7 +55,6 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/receipts/proof-receipt-3.ts': 1,
   'src/server/kernel/receipts/proof-receipt-4.ts': 1,
   'src/server/kernel/support/hydrate-4.ts': 1,
-  'src/server/kernel/support/hydrated-entry-primitives.ts': 1,
   'src/server/kernel/support/missing-authentication-anon-carriers.ts': 1,
   'src/server/kernel/support/observed-operation.ts': 3,
   'src/server/kernel/support/signed-url-exchange.ts': 1,
@@ -63,6 +67,31 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
 const BODY_FIELD_DEBT: Readonly<Record<string, number>> = {}
 /** Wire body fields of an impact step / transcript exchange. */
 const BODY_FIELDS: ReadonlySet<string> = new Set(['body', 'requestBody', 'responseBody'])
+
+/** The last-wins codec fold (`json-leaves.ts`): a body-field argument is a re-parse of the refused body. */
+const LAST_WINS_CODEC = 'asJson'
+/** The sealed three-state reading: an `asJson(body)` handed to it reads `unread` on a repeated key (not a re-parse). */
+const SEALED_READING = 'readStepJson'
+
+/**
+ * Lossless reading primitives: a function that also reads the first-wins copy keeps EVERY parser reading of a repeated
+ * key (`observed-operation.ts` `parserReadings`), so its last-wins parse beside it folds nothing away.
+ */
+const LOSSLESS_READINGS: ReadonlySet<string> = new Set(['parseFirstWins'])
+
+/** The enclosing function of `n` also calls a lossless reading primitive (every parser reading is kept). */
+function keepsEveryReading(n: ts.Node): boolean {
+  const fn = scopeOf(n)
+  if (ts.isSourceFile(fn)) return false
+  const visit = (x: ts.Node): boolean => {
+    if (ts.isCallExpression(x)) {
+      const callee = unwrapExpression(x.expression)
+      if (ts.isIdentifier(callee) && LOSSLESS_READINGS.has(callee.text)) return true
+    }
+    return ts.forEachChild(x, visit) === true
+  }
+  return visit(fn)
+}
 
 /** Roots that hold the global `JSON` object (`globalThis.JSON.parse` is `JSON.parse`). */
 const GLOBAL_ROOTS: ReadonlySet<string> = new Set(['globalThis', 'self', 'window', 'global'])
@@ -90,11 +119,85 @@ const isJsonParseRef = (n: ts.Expression): boolean => {
   return m !== null && m.name === 'parse' && isJsonObject(m.obj)
 }
 
-/** Per-file bindings: `JSON.parse` aliases, destructured body-field names, and one-level `parse(param)` helpers. */
+/**
+ * Per-file bindings: `JSON.parse` aliases, body-field names (destructured or aliased), one-level `parse(param)`
+ * helpers (declared here or imported from another kernel file: `name -> parameter index`).
+ */
 interface Bindings {
   readonly aliases: Set<string>
-  readonly bodyNames: Set<string>
+  /** Declarations (a destructured `body` binding element, a `const raw = step.body` alias) that hold a body field. */
+  readonly bodyDecls: Set<ts.Node>
   readonly helpers: Map<string, number>
+}
+
+/** The nearest function-like (or the source file) scope of `n`. */
+function scopeOf(n: ts.Node): ts.Node {
+  let p = n.parent
+  while (p && !ts.isFunctionLike(p) && !ts.isSourceFile(p)) p = p.parent
+  return p ?? n
+}
+/** Every binding identifier of a declaration name (`a`, `{ a, b: c }`, `[d]`). */
+function boundIds(name: ts.BindingName): ts.Identifier[] {
+  if (ts.isIdentifier(name)) return [name]
+  return name.elements.flatMap(el => (ts.isBindingElement(el) ? boundIds(el.name) : []))
+}
+/** Lexical scope index: scope -> name -> its (innermost, last) declaration. */
+function scopeIndex(sf: ts.SourceFile): ReadonlyMap<ts.Node, ReadonlyMap<string, ts.Node>> {
+  const out = new Map<ts.Node, Map<string, ts.Node>>()
+  const visit = (n: ts.Node): void => {
+    if (ts.isVariableDeclaration(n) || ts.isParameter(n)) {
+      // A parameter belongs to its own function; a variable to the enclosing one.
+      const scope = ts.isParameter(n) ? n.parent : scopeOf(n)
+      for (const id of boundIds(n.name)) {
+        const m = out.get(scope) ?? new Map<string, ts.Node>()
+        m.set(id.text, id.parent)
+        out.set(scope, m)
+      }
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return out
+}
+const SCOPES = new WeakMap<ts.SourceFile, ReadonlyMap<ts.Node, ReadonlyMap<string, ts.Node>>>()
+/** The declaration an identifier reference resolves to by lexical scope (`null`: a global / unresolved name). */
+function declOf(id: ts.Identifier): ts.Node | null {
+  const sf = id.getSourceFile()
+  let idx = SCOPES.get(sf)
+  if (!idx) SCOPES.set(sf, (idx = scopeIndex(sf)))
+  for (let s: ts.Node | undefined = scopeOf(id); s; s = s.parent ? scopeOf(s) : undefined) {
+    const hit = idx.get(s)?.get(id.text)
+    if (hit) return hit
+    if (ts.isSourceFile(s)) break
+  }
+  return null
+}
+
+/** The `asJson(x)` argument of a last-wins codec call, else `null`. */
+function codecArg(call: ts.CallExpression): ts.Expression | null {
+  const callee = unwrapExpression(call.expression)
+  return ts.isIdentifier(callee) && callee.text === LAST_WINS_CODEC ? (call.arguments[0] ?? null) : null
+}
+
+/** `n` sits inside the arguments of a `readStepJson(...)` call (the sealed gate of an `asJson(body)` fold). */
+function insideSealedReading(n: ts.Node): boolean {
+  for (let p = n.parent; p && !ts.isStatement(p); p = p.parent) {
+    if (!ts.isCallExpression(p)) continue
+    const callee = unwrapExpression(p.expression)
+    if (ts.isIdentifier(callee) && callee.text === SEALED_READING) return true
+  }
+  return false
+}
+
+/**
+ * The text a call decodes last-wins: a `JSON.parse` argument (any spelling) or an `asJson(x)` argument outside a
+ * `readStepJson(...)` gate.
+ */
+function decodedArg(call: ts.CallExpression, b: Bindings): ts.Expression | undefined | null {
+  const parsed = parsedArg(call, b)
+  if (parsed !== null) return parsed
+  const codec = codecArg(call)
+  return codec && !insideSealedReading(call) ? codec : null
 }
 
 /** The text argument a call hands to `JSON.parse` (direct, alias, `.call(this, x)`, `.apply(this, [x])`), else none. */
@@ -119,7 +222,10 @@ function parsedArg(call: ts.CallExpression, b: Bindings): ts.Expression | undefi
 function readsBodyField(arg: ts.Expression | undefined, b: Bindings): boolean {
   if (!arg) return false
   const e = unwrapExpression(arg)
-  if (ts.isIdentifier(e)) return b.bodyNames.has(e.text)
+  if (ts.isIdentifier(e)) {
+    const d = declOf(e)
+    return d !== null && b.bodyDecls.has(d)
+  }
   const m = ts.isCallExpression(e) ? null : memberOf(e)
   if (m !== null) return BODY_FIELDS.has(m.name)
   if (ts.isBinaryExpression(e)) {
@@ -131,6 +237,7 @@ function readsBodyField(arg: ts.Expression | undefined, b: Bindings): boolean {
   }
   if (ts.isConditionalExpression(e))
     return readsBodyField(e.whenTrue, b) || readsBodyField(e.whenFalse, b)
+  if (ts.isTemplateExpression(e)) return e.templateSpans.some(sp => readsBodyField(sp.expression, b))
   if (!ts.isCallExpression(e)) return false
   const callee = unwrapExpression(e.expression)
   if (ts.isIdentifier(callee)) return callee.text === 'String' && readsBodyField(e.arguments[0], b)
@@ -161,11 +268,20 @@ function helperParam(call: ts.CallExpression, arg: ts.Expression): [string, numb
   return i < 0 ? null : [name, i]
 }
 
-function bindingsOf(sf: ts.SourceFile): Bindings {
-  const b: Bindings = { aliases: new Set(), bodyNames: new Set(), helpers: new Map() }
+const LOCAL_BINDINGS = new WeakMap<ts.SourceFile, Bindings>()
+/** The file's own bindings (memoized: one walk per file) plus the helpers it imports from other kernel files. */
+function bindingsOf(sf: ts.SourceFile, imported: ReadonlyMap<string, number>): Bindings {
+  let local = LOCAL_BINDINGS.get(sf)
+  if (!local) LOCAL_BINDINGS.set(sf, (local = localBindingsOf(sf)))
+  return imported.size === 0 ? local : { ...local, helpers: new Map([...imported, ...local.helpers]) }
+}
+function localBindingsOf(sf: ts.SourceFile): Bindings {
+  const b: Bindings = { aliases: new Set(), bodyDecls: new Set(), helpers: new Map() }
   const visit = (n: ts.Node): void => {
     if (ts.isVariableDeclaration(n) && n.initializer) {
       const init = unwrapExpression(n.initializer)
+      // A body alias (`const raw = step.body`, `const t = raw.trim()`): source order, so a chain resolves in one pass.
+      if (ts.isIdentifier(n.name) && readsBodyField(init, b)) b.bodyDecls.add(n)
       const bound = ts.isCallExpression(init) ? memberOf(init.expression) : null
       if (
         ts.isIdentifier(n.name) &&
@@ -177,7 +293,7 @@ function bindingsOf(sf: ts.SourceFile): Bindings {
           const key = el.propertyName ?? el.name
           if (!ts.isIdentifier(el.name) || !ts.isIdentifier(key)) continue
           if (key.text === 'parse' && isJsonObject(init)) b.aliases.add(el.name.text)
-          if (BODY_FIELDS.has(key.text)) b.bodyNames.add(el.name.text)
+          if (BODY_FIELDS.has(key.text)) b.bodyDecls.add(el)
         }
     }
     ts.forEachChild(n, visit)
@@ -186,7 +302,7 @@ function bindingsOf(sf: ts.SourceFile): Bindings {
   // Helpers after aliases: `const parse = JSON.parse; const f = (t) => parse(t)` is a helper too.
   const visitHelpers = (n: ts.Node): void => {
     if (ts.isCallExpression(n)) {
-      const arg = parsedArg(n, b),
+      const arg = decodedArg(n, b),
         h = arg ? helperParam(n, arg) : null
       if (h) b.helpers.set(h[0], h[1])
     }
@@ -211,10 +327,10 @@ interface BareParses {
   readonly lines: number[]
   readonly bodyLines: number[]
 }
-function bareParses(sf: ts.SourceFile): BareParses {
+function bareParses(sf: ts.SourceFile, imported: ReadonlyMap<string, number>): BareParses {
   const lines: number[] = []
   const bodyLines: number[] = []
-  const b = bindingsOf(sf)
+  const b = bindingsOf(sf, imported)
   const lineOf = (n: ts.Node): number => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
   const visit = (n: ts.Node): void => {
     // Every `JSON.parse` reference counts once (a call, an alias, `.call` / `.apply`, a destructuring).
@@ -227,8 +343,8 @@ function bareParses(sf: ts.SourceFile): BareParses {
     if (ts.isCallExpression(n)) {
       const callee = unwrapExpression(n.expression),
         helper = ts.isIdentifier(callee) ? b.helpers.get(callee.text) : undefined
-      const arg = helper === undefined ? parsedArg(n, b) : n.arguments[helper]
-      if (arg && readsBodyField(arg, b)) bodyLines.push(lineOf(n))
+      const arg = helper === undefined ? decodedArg(n, b) : n.arguments[helper]
+      if (arg && readsBodyField(arg, b) && !keepsEveryReading(n)) bodyLines.push(lineOf(n))
     }
     ts.forEachChild(n, visit)
   }
@@ -236,22 +352,111 @@ function bareParses(sf: ts.SourceFile): BareParses {
   return { lines, bodyLines }
 }
 
+/** Exported declaration names of a top-level statement (`export function f`, `export const f = ...`). */
+function exportedNames(st: ts.Statement): string[] {
+  const exported = (ts.getModifiers(st as ts.HasModifiers) ?? []).some(
+    m => m.kind === ts.SyntaxKind.ExportKeyword,
+  )
+  if (!exported) return []
+  if (ts.isFunctionDeclaration(st) && st.name) return [st.name.text]
+  if (!ts.isVariableStatement(st)) return []
+  return st.declarationList.declarations.flatMap(d => (ts.isIdentifier(d.name) ? [d.name.text] : []))
+}
+
+/** Local name -> (resolved kernel file, exported name) of every named value import / re-export of `rel`. */
+function namedImports(
+  ctx: RepoInvariantContext,
+  rel: string,
+  sf: ts.SourceFile,
+  reexportsOnly: boolean,
+): Array<{ readonly local: string; readonly from: string; readonly name: string }> {
+  const resolved = new Map<string, string>()
+  for (const edge of ctx.imports(rel))
+    if (edge.resolved !== null && edge.kind === 'value') resolved.set(edge.specifier, edge.resolved)
+  const resolve = (spec: ts.Expression | undefined): string | null => {
+    if (!spec || !ts.isStringLiteral(spec)) return null
+    const hit = resolved.get(spec.text)
+    if (hit !== undefined) return hit
+    return spec.text.startsWith('.') ? posix.normalize(posix.join(posix.dirname(rel), spec.text)) : null
+  }
+  const out: Array<{ local: string; from: string; name: string }> = []
+  for (const st of sf.statements) {
+    const decl = ts.isImportDeclaration(st) && !reexportsOnly ? st : null
+    const re = ts.isExportDeclaration(st) && !st.isTypeOnly ? st : null
+    const from = resolve(decl?.moduleSpecifier ?? re?.moduleSpecifier)
+    if (from === null || !from.startsWith(`${ROOT}/`)) continue
+    const els =
+      decl?.importClause?.namedBindings && ts.isNamedImports(decl.importClause.namedBindings)
+        ? decl.importClause.namedBindings.elements
+        : re?.exportClause && ts.isNamedExports(re.exportClause)
+          ? re.exportClause.elements
+          : []
+    for (const el of els)
+      if (!el.isTypeOnly)
+        out.push({ local: el.name.text, from, name: (el.propertyName ?? el.name).text })
+  }
+  return out
+}
+
+/**
+ * Cross-file body-parsing helpers: per kernel file, its exported `name -> parameter index` helpers (declared there
+ * or re-exported from another kernel file), so `parseBody(e.step.body)` trips in every importer.
+ */
+function exportedHelperIndex(ctx: RepoInvariantContext, files: readonly string[]) {
+  const memo = new Map<string, ReadonlyMap<string, number>>()
+  const exportsOf = (rel: string, stack: ReadonlySet<string>): ReadonlyMap<string, number> => {
+    const known = memo.get(rel)
+    if (known !== undefined) return known
+    const out = new Map<string, number>()
+    if (!ctx.exists(rel) || CODECS.has(rel) || stack.has(rel)) return out
+    const sf = ctx.sourceFile(rel)
+    const local = bindingsOf(sf, new Map()).helpers
+    for (const st of sf.statements)
+      for (const name of exportedNames(st)) {
+        const i = local.get(name)
+        if (i !== undefined) out.set(name, i)
+      }
+    const next = new Set([...stack, rel])
+    for (const r of namedImports(ctx, rel, sf, true)) {
+      const i = exportsOf(r.from, next).get(r.name)
+      if (i !== undefined) out.set(r.local, i)
+    }
+    memo.set(rel, out)
+    return out
+  }
+  const importedOf = (rel: string): ReadonlyMap<string, number> => {
+    const out = new Map<string, number>()
+    for (const r of namedImports(ctx, rel, ctx.sourceFile(rel), false)) {
+      const i = exportsOf(r.from, new Set([rel])).get(r.name)
+      if (i !== undefined) out.set(r.local, i)
+    }
+    return out
+  }
+  const kernel = new Set(files)
+  return (rel: string): ReadonlyMap<string, number> => (kernel.has(rel) ? importedOf(rel) : new Map())
+}
+
 function check(ctx: RepoInvariantContext): string[] {
   const out: string[] = []
   const seen = new Map<string, number>()
   const seenBody = new Map<string, number>()
-  for (const rel of ctx.files(ROOT)) {
-    if (!rel.endsWith('.ts') || CODECS.has(rel) || !ctx.read(rel).includes('JSON')) continue
-    const { lines, bodyLines } = bareParses(ctx.sourceFile(rel))
-    if (lines.length === 0) continue
-    seen.set(rel, lines.length)
+  const files = ctx.files(ROOT).filter(rel => rel.endsWith('.ts') && !CODECS.has(rel))
+  const importedHelpers = exportedHelperIndex(ctx, files)
+  for (const rel of files) {
+    const imported = importedHelpers(rel)
+    const text = ctx.read(rel)
+    if (!text.includes('JSON') && !text.includes(LAST_WINS_CODEC) && imported.size === 0) continue
+    const { lines, bodyLines } = bareParses(ctx.sourceFile(rel), imported)
+    if (lines.length === 0 && bodyLines.length === 0) continue
+    if (lines.length > 0) seen.set(rel, lines.length)
     if (bodyLines.length > 0) seenBody.set(rel, bodyLines.length)
     const bodyDebt = BODY_FIELD_DEBT[rel] ?? 0
     if (bodyLines.length > bodyDebt)
       out.push(
         `${rel}:${bodyLines.join(',')} JSON.parse of a step / exchange body field (${bodyLines.length} > debt ` +
-          `${bodyDebt}): the host decoder left \`step.json\` unset because it refused that body (repeated key, ` +
-          'malformed or cut); read `step.json` and fail closed when it is absent, never re-parse the body last-wins',
+          `${bodyDebt}; also \`asJson\`, a body alias or a kernel body-parsing helper): the host decoder left ` +
+          '`step.json` unset because it refused that body (repeated key, malformed or cut); read it through ' +
+          '`readStepJson` / `readBodyJson` and fail closed on `unread`, never re-parse the body last-wins',
       )
     const debt = SHRINK_ONLY_DEBT[rel] ?? 0
     if (lines.length > debt)
@@ -297,7 +502,19 @@ const CLEAN_DEBT_FILE = [
   '}',
   '',
 ].join('\n')
+/** A kernel body-parsing helper (the last-wins codec of its own parameter) and a re-export shim of it. */
+const HELPER_FILE = `${ROOT}/support/body-codec.ts`
+const HELPER = [
+  "import { asJson } from './json-leaves.ts'",
+  'export const parseBody = (text) => asJson(text)',
+  '',
+].join('\n')
+const SHIM_FILE = `${ROOT}/oracles/body-codec-shim.ts`
+const SHIM = "export { parseBody as decodeBody } from '../support/body-codec.ts'\n"
 const VIOLATING_DEBT_FILE = [
+  "import { asJson } from '../support/json-leaves.ts'",
+  "import { parseBody } from '../support/body-codec.ts'",
+  "import { decodeBody } from '../oracles/body-codec-shim.ts'",
   'export function parseStepJson(step) {',
   '  if (step.json !== undefined) return step.json',
   '  try {',
@@ -306,6 +523,23 @@ const VIOLATING_DEBT_FILE = [
   '    return undefined',
   '  }',
   '}',
+  // c60-9115017b76 / c60-f7910c6032: a body alias, a template literal, the last-wins codec of a body field, and a
+  // body-parsing helper imported from another kernel file (directly and through a re-export shim).
+  'export const aliased = (step) => { const raw = step.body; return asJson(raw.trim()) }',
+  'export const templated = (step) => asJson(`${step.body}`)',
+  'export const codec = (e) => asJson(e.step.body)',
+  'export const imported = (e) => parseBody(e.step.body)',
+  'export const reexported = (e) => decodeBody(e.step.body)',
+  '',
+].join('\n')
+/** The clean twins: the codec gated by `readStepJson`, an imported helper over non-body text, a scoped `body` param. */
+const CLEAN_HELPER_USER = [
+  "import { asJson, readStepJson } from '../support/json-leaves.ts'",
+  "import { parseBody } from '../support/body-codec.ts'",
+  'export const sealed = (step) => readStepJson({ json: asJson(step.body), body: step.body })',
+  'export const params = (query) => parseBody(query)',
+  'export const lower = (canary) => { const body = canary.body.toLowerCase(); return body }',
+  'export const spelled = (body) => asJson(`[${body}]`)',
   '',
 ].join('\n')
 
@@ -315,8 +549,19 @@ export const invariant: RepoInvariant = {
     'confirmation-kernel modules decode JSON through the canonical codecs, never a last-wins bare JSON.parse',
   check,
   fixtures: {
-    clean: { [`${ROOT}/oracles/veto.ts`]: CLEAN_ORACLE, [DEBT_FILE]: CLEAN_DEBT_FILE },
-    // Isolated: only the body-field re-parse trips (`veto.ts` stays clean, so a bare-parse hit never masks the ban).
-    violating: { [`${ROOT}/oracles/veto.ts`]: CLEAN_ORACLE, [DEBT_FILE]: VIOLATING_DEBT_FILE },
+    clean: {
+      [`${ROOT}/oracles/veto.ts`]: CLEAN_ORACLE,
+      [DEBT_FILE]: CLEAN_DEBT_FILE,
+      [HELPER_FILE]: HELPER,
+      [SHIM_FILE]: SHIM,
+      [`${ROOT}/oracles/helper-user.ts`]: CLEAN_HELPER_USER,
+    },
+    // Isolated: only the body-field re-parses trip (`veto.ts` stays clean, so a bare-parse hit never masks the ban).
+    violating: {
+      [`${ROOT}/oracles/veto.ts`]: CLEAN_ORACLE,
+      [DEBT_FILE]: VIOLATING_DEBT_FILE,
+      [HELPER_FILE]: HELPER,
+      [SHIM_FILE]: SHIM,
+    },
   },
 }

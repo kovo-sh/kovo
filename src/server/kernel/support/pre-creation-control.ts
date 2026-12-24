@@ -19,13 +19,13 @@ import {
   originsCompat,
   ownEntries,
   ownVal,
-  parseJsonOrBody,
   splitPq,
   stepPq,
   tryDecodeSeg,
   type GuardChronoEntry,
 } from './hydrated-entry-primitives.ts'
 import { allHeaderStrings, singleHeader } from './v8-family-evidence.ts'
+import { readBodyJson } from './json-leaves.ts'
 
 type HEntry = HydratableEntry
 
@@ -96,12 +96,11 @@ const jsonHasLeafAnywhere = (root: unknown, id: string): boolean => {
   }
   return false
 }
-/** A recorded JSON-shaped body that does not parse (wire-truncated): its content is unknown, never read as absence. */
-const unreadableJsonBody = (e: HEntry): boolean => {
-  if (e.step.json !== undefined || typeof e.step.body !== 'string') return false
-  const t = e.step.body.trimStart()
-  return (t.startsWith('{') || t.startsWith('[')) && parseJsonOrBody(undefined, t) === undefined
-}
+/**
+ * A recorded JSON-shaped body with no one sealed reading (`unread`: wire-truncated, a repeated key, a cut mark): its
+ * content is unknown, never read as absence.
+ */
+const unreadableJsonBody = (e: HEntry): boolean => readBodyJson(e.step).kind === 'unread'
 const jsonHasLeafAt = (parsed: unknown, id: string, reach: LeafReach): boolean => {
   switch (reach) {
     case 'whole':
@@ -123,7 +122,9 @@ const tokenWindow = (body: string, reach: LeafReach): string => {
   }
 }
 const respRefsEntityAt = (e: HEntry, id: string, anyLoc: boolean, reach: LeafReach): boolean => {
-  const parsed = parseJsonOrBody(e.step.json, e.step.body)
+  // c60-f7910c6032: an `unread` body binds no one reading; the raw-token scan below sees every repeated copy instead.
+  const reading = readBodyJson(e.step),
+    parsed = reading.kind === 'parsed' ? reading.value : undefined
   if (jsonHasLeafAt(parsed, id, reach)) return true
   const h = anyLoc ? null : singleHeader(e.step.responseHeaders, 'location')
   const locs = anyLoc
@@ -272,7 +273,8 @@ function creationExchangeAt<T extends HydratableEntry>(
   const before = hostBefore(pool)
   const shadowReach = shadowReachOf(read)
   const hasCrFlag = (e: T): boolean => {
-    const j = parseJsonOrBody(e.step.json, e.step.body)
+    const reading = readBodyJson(e.step) // `unread`: no creation flag (`mayHideCreation` holds its veto)
+    const j = reading.kind === 'parsed' ? reading.value : undefined
     return (
       isObj(j) &&
       (ownVal(j, 'created') === true ||

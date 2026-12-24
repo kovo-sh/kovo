@@ -10,7 +10,7 @@ import {
 } from '../../oracle-invariants.ts'
 import { isHttpAuthDenied as isDenied } from '../fact-graph/index.ts'
 import { isVolatileStateKey } from '../support/volatile-state-keys.ts'
-import { repeatsJsonKey } from '../support/json-leaves.ts'
+import { readBodyJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import {
   decodeUrlencodedPlane,
@@ -60,7 +60,6 @@ import {
   isReadVerb,
   allPos,
   DEFAULT_TOL,
-  parseJsonOrBody,
   round6,
   extractTenantMarkers,
   type HEntry,
@@ -186,6 +185,9 @@ export function evaluateStateDeltaAndConservation(input: StateDeltaConservationI
     tol = input.tolerance ?? DEFAULT_TOL
   if (input.structuralOnly) {
     if (stubRec(f)) return pDeny(P_STATE, 'terminal_impact_unproven_intermediate_stub')
+    // c60-f7910c6032: an `unread` side has no fingerprint, so a null-vs-state mismatch is never a persisted delta.
+    if (readBodyJson(b).kind === 'unread' || readBodyJson(f).kind === 'unread')
+      return pDeny(P_STATE, 'unread_state_readback', 'structural_delta')
     return readbackStateFingerprint(b.json, b.body) === readbackStateFingerprint(f.json, f.body)
       ? pDeny(P_STATE, 'zero_state_delta', 'structural_delta')
       : pOk(P_STATE, 'structural_delta', 'persisted_state_delta_observed', {
@@ -200,12 +202,12 @@ export function evaluateStateDeltaAndConservation(input: StateDeltaConservationI
     return pDeny(P_STATE, 'ambiguous_conservation_quantity', 'quantity_conservation', {
       quantitySelector: sel,
     })
-  const before = sel
-    ? evaluateJsonPathNumber(parseJsonOrBody(b.json, b.body), sel)
-    : input.quantityBefore
-  const after = sel
-    ? evaluateJsonPathNumber(parseJsonOrBody(f.json, f.body), sel)
-    : input.quantityAfter
+  const quantityOf = (r: typeof b): unknown => {
+    const reading = readBodyJson(r) // c60-f7910c6032: an `unread` readback names no quantity (fail closed)
+    return reading.kind === 'parsed' ? evaluateJsonPathNumber(reading.value, sel) : undefined
+  }
+  const before = sel ? quantityOf(b) : input.quantityBefore
+  const after = sel ? quantityOf(f) : input.quantityAfter
   if (typeof before !== 'number' || typeof after !== 'number') {
     return pDeny(
       P_STATE,
@@ -378,6 +380,8 @@ function wireImpactError(input: WireFramingCacheDifferentialInput): string | nul
   if (victim && cacheControlPrincipalUnbound(c, v)) return 'clean_control_not_principal_bound'
   if (victim && cachePrimedCredUnbound(c, v)) return 'clean_control_credential_plane_unbound'
   if (victim) return responseCacheHit(v.responseHeaders) ? null : 'cache_hit_not_observed'
+  const vReading = readBodyJson(v) // c60-f7910c6032: an `unread` variant carries no one tenant reading
+  if (vReading.kind === 'unread') return 'variant_missing_substantive_data'
   if (vt) {
     const prime = normKey(input.primeTenant),
       kn = new Set([prime, vt].filter(Boolean))
@@ -393,7 +397,7 @@ function wireImpactError(input: WireFramingCacheDifferentialInput): string | nul
     cDig = normStr(c.artifactDigest)
   if (pDig && cDig && pDig === cDig) return 'variant_artifact_already_in_control'
   // BH62: only a substantive body proves the read (never a digest or capability handle, never a bare scalar)
-  const top = typeof parseJsonOrBody(v.json, v.body)
+  const top = typeof (vReading.kind === 'parsed' ? vReading.value : undefined)
   return hasSubstantivePayload({ ...v, artifactDigest: null, capabilityHandle: null }) &&
     top !== 'boolean' &&
     top !== 'number'
@@ -459,8 +463,10 @@ export const matchesAnyOwn = (cand: string | null | undefined, own: ReadonlySet<
   Boolean(cand && [...own].some(t => matchesExactTenantIdentifier(cand, t)))
 export const guardActorOf = (e: HEntry): string | null =>
   e.actorPersona !== undefined ? e.actorPersona : (e.step.actor.handle ?? null)
-export const guardJson = (e: HEntry | undefined): unknown =>
-  e ? parseJsonOrBody(e.step.json, e.step.body) : undefined
+export const guardJson = (e: HEntry | undefined): unknown => {
+  const reading = e ? readBodyJson(e.step) : null
+  return reading?.kind === 'parsed' ? reading.value : undefined
+}
 /**
  * `%XX`-decoded, dot-resolved path segments. `token`: case-folded, trimmed, `;matrix` params dropped (the segment-token
  * reading). `concrete`: the object a case-sensitive, matrix-aware server addresses (`/a/ABC;v=2` is not `/a/abc`).
@@ -559,8 +565,10 @@ export function writtenText(es: readonly HEntry[]): string | null {
     .toLowerCase()
 }
 /** The recorded request body decoded as JSON (`undefined`: none, unreadable, or not JSON). */
-export const reqJsonOf = (e: HEntry): unknown =>
-  parseJsonOrBody(undefined, stepRequestBody(e) ?? undefined)
+export const reqJsonOf = (e: HEntry): unknown => {
+  const reading = readBodyJson({ body: stepRequestBody(e) ?? undefined })
+  return reading.kind === 'parsed' ? reading.value : undefined
+}
 /** Shallow (depth <= 2) string values of a session body: tenancy is read by value, never by key name. */
 const strsOf = (o: unknown, d = 0): string[] =>
   ownEntries(d > 2 ? 0 : o).flatMap(([, v]) => (typeof v === 'string' ? [v] : strsOf(v, d + 1)))
@@ -773,7 +781,9 @@ function canonicalReadbackState(node: unknown, d = 0): unknown {
   return Object.fromEntries(es.map(([k, v]) => [k, canonicalReadbackState(v, d + 1)]))
 }
 export function readbackStateFingerprint(json: unknown, body?: string): string | null {
-  const parsed = parseJsonOrBody(json, body)
+  const reading = readBodyJson({ json, body })
+  if (reading.kind === 'unread') return null // c60-f7910c6032: a repeated key or a cut has no one state
+  const parsed = reading.kind === 'parsed' ? reading.value : undefined
   if (parsed !== undefined) {
     try {
       return `json:${JSON.stringify(canonicalReadbackState(parsed))}`

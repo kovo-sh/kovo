@@ -1,5 +1,6 @@
 import type { RecordedRequest } from '../support/evidence-binding.ts'
 import { flattenJson, type ImpactAssessment } from '../../oracle-invariants.ts'
+import { readBodyJson } from '../support/json-leaves.ts'
 import { resolveTerminalContractKind } from '../../oracle-spec.ts'
 import {
   buildEvidenceFactGraph,
@@ -44,7 +45,6 @@ import {
   TENANT_MARKER_KEYS,
   ID_KEY_RE,
   SCOPE_KEY_RE,
-  parseJsonOrBody,
   isVerifiedSessionGrant,
   hwords,
   words,
@@ -251,7 +251,10 @@ export function isJobOrHandleStub(
   deniedCtrl = false,
 ): boolean {
   const trimmed = normStr(body),
-    val = parseJsonOrBody(json, trimmed)
+    reading = readBodyJson({ json, body: trimmed })
+  // c60-f7910c6032: an `unread` body has no reading to type as a job / handle stub, so only its raw text is tested
+  // here; every crediting caller vetoes `unread` itself (`hasSubstantivePayload`, the receipt / family unread checks).
+  const val = reading.kind === 'parsed' ? reading.value : undefined
   const isTok = (s: string): boolean =>
     Boolean(s && !/[\r\n\s,;]/.test(s) && (s.length <= 32 || URL_OR_PATH_VAL_RE.test(s)))
   if (val == null) return isTok(trimmed)
@@ -334,7 +337,9 @@ function hasNonDeniedContent(v: unknown, d = 0): boolean {
 }
 export function hasSubstantivePayload(record: HostSignedRecord): boolean {
   if (stubRec(record)) return false
-  const parsed = parseJsonOrBody(record.json, record.body)
+  const reading = readBodyJson(record)
+  if (reading.kind === 'unread') return false // c60-f7910c6032: no one sealed reading is no substantive payload
+  const parsed = reading.kind === 'parsed' ? reading.value : undefined
   if (parsed !== undefined && parsed !== null) return hasNonDeniedContent(parsed)
   if (record.json === null) return false
   const body = normStr(record.body)
@@ -537,7 +542,9 @@ export function isMaskedReadPayload(json: unknown, body?: string): boolean {
       else if (v.trim()) clear += 1
     } else if (typeof v === 'number' && !isMetaNum(k, v)) clear += 1
   }
-  walk(parseJsonOrBody(json, body), '', 0)
+  const reading = readBodyJson({ json, body })
+  if (reading.kind === 'unread') return true // c60-f7910c6032: masked-veto polarity, an `unread` body holds the veto
+  walk(reading.kind === 'parsed' ? reading.value : undefined, '', 0)
   return masked > 0 && clear === 0
 }
 

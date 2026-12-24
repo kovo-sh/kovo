@@ -1497,3 +1497,311 @@ describe('composite-terminal-3 isThirdPartyMutation: an unread terminal response
     assert.equal(guard(cut), ROLE_MUTATION_PROTECTED_EFFECT_HINT)
   })
 })
+
+describe('R3 part B (c60-f7910c6032 / c60-9115017b76): parseJsonOrBody is deleted, every caller reads three states', () => {
+  const MIGRATED = [
+    'src/server/kernel/oracles/family-1.ts',
+    'src/server/kernel/oracles/family-2.ts',
+    'src/server/kernel/oracles/family-3.ts',
+    'src/server/kernel/oracles/family-4.ts',
+    'src/server/kernel/support/pre-creation-control.ts',
+    'src/server/kernel/invariants/crypto-forgery.ts',
+  ]
+  const src = (rel: string): string => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
+  /** `{"projects":[..],"projects":null}`: a repeated collection key, so no one sealed reading exists. */
+  const ROW = '{"id":"p_a1","name":"Q3 roadmap","owner":"bob","budget":1200,"tenant":"tenant-a"}'
+  const DUP_COLLECTION = `{"projects":[${ROW}],"projects":null}`
+  const ONE_COLLECTION = `{"projects":[${ROW}]}`
+  const SIG = 'host-sig-c60-f7910c6032-step-json'
+  const DUP_BASELINE = '{"id":"42","role":"admin","role":"member"}'
+
+  test('parseJsonOrBody is gone from the primitives leaf, its re-export and every migrated caller', async () => {
+    const leaf = await import('../src/server/kernel/support/hydrated-entry-primitives.ts')
+    const fam1 = await import('../src/server/kernel/oracles/family-1.ts')
+    assert.equal('parseJsonOrBody' in leaf, false)
+    assert.equal('parseJsonOrBody' in fam1, false)
+    for (const rel of [...MIGRATED, 'src/server/kernel/support/hydrated-entry-primitives.ts'])
+      assert.equal(src(rel).includes('parseJsonOrBody'), false, rel)
+    for (const rel of MIGRATED) assert.match(src(rel), /\bread(?:Step|Body)Json\(/, rel)
+  })
+
+  test('family-1 extractors bind no record, marker, URL or scope from an unread body (readable twins bind)', async () => {
+    const f1 = await import('../src/server/kernel/oracles/family-1.ts')
+    assert.equal(f1.findNonErrorBatchRecord(undefined, DUP_COLLECTION, 'p_a1'), null)
+    assert.notEqual(f1.findNonErrorBatchRecord(undefined, ONE_COLLECTION, 'p_a1'), null)
+    const dupTenant = '{\n"tenant":"tenant-b",\n"tenant":"tenant-a"\n}'
+    // `unread` never falls through to the text-marker scan (it would read both copies as one reading).
+    assert.equal(f1.extractTenantMarkers(undefined, dupTenant, false, new Set(['tenant-b', 'tenant-a'])).size, 0)
+    assert.deepEqual([...f1.extractTenantMarkers(undefined, '{"tenant":"tenant-b"}')], ['tenant-b'])
+    assert.deepEqual([...f1.extractTenantMarkers(undefined, 'tenant=tenant-b', false, new Set(['tenant-b']))], [
+      'tenant-b',
+    ])
+    assert.equal(f1.extractResponseScope(undefined, '{"scope":"admin","scope":"read"}'), '')
+    assert.equal(f1.extractResponseScope(undefined, '{"scope":"read"}'), 'read')
+  })
+
+  test('family-2: an unread body is never substantive and holds the masked veto', async () => {
+    const f2 = await import('../src/server/kernel/oracles/family-2.ts')
+    const rec = (body: string) =>
+      ({ id: 'v', hostSignature: SIG, timestampMs: T0, status: 200, method: 'GET', route: '/api/projects', body }) as const
+    // No reading to type as a stub: only its raw text is tested there; the substantive-payload gate vetoes it.
+    assert.equal(f2.isJobOrHandleStub(undefined, DUP_COLLECTION, 200, 'GET', '/api/projects'), false)
+    assert.equal(f2.hasSubstantivePayload(rec(DUP_COLLECTION)), false)
+    assert.equal(f2.hasSubstantivePayload(rec(ONE_COLLECTION)), true)
+    assert.equal(f2.isMaskedReadPayload(undefined, '{"ssn":"123-45-6789","ssn":"***"}'), true)
+    assert.equal(f2.isMaskedReadPayload(undefined, '{"ssn":"123-45-6789"}'), false)
+  })
+
+  test('family-4 accessReadImpactError: an unread variant never proves the protected record (readable twin does)', async () => {
+    const { accessReadImpactError } = await import('../src/server/kernel/oracles/family-4.ts')
+    const rec = (id: string, ts: number, body: string) => ({
+      id,
+      hostSignature: SIG,
+      timestampMs: ts,
+      status: 200,
+      method: 'GET',
+      route: '/api/projects',
+      body,
+    })
+    const input = (body: string) => ({
+      control: rec('ctl', T0, '{"error":"forbidden"}'),
+      variant: rec('var', T0 + 10, body),
+      protectedRecordId: 'p_a1',
+      protectedRecordReturned: true,
+      ownTenants: ['tenant-b'],
+    })
+    assert.equal(accessReadImpactError(input(DUP_COLLECTION)), 'protected_data_not_returned_or_mutated')
+    // `{..}` with the last-wins `json` a lossy recorder kept beside the repeated-key body is still unread.
+    assert.equal(
+      accessReadImpactError({ ...input(DUP_COLLECTION), variant: { ...rec('var', T0 + 10, DUP_COLLECTION), json: { projects: null } } }),
+      'protected_data_not_returned_or_mutated',
+    )
+    // Even with the data-observed flag set (no substantive-payload gate), the unread variant binds no protected record.
+    assert.equal(
+      accessReadImpactError({ ...input(DUP_COLLECTION), protectedDataObserved: true }),
+      'protected_data_not_returned_or_mutated',
+    )
+    assert.equal(accessReadImpactError(input(ONE_COLLECTION)), null)
+    assert.equal(accessReadImpactError({ ...input(ONE_COLLECTION), protectedDataObserved: true }), null)
+  })
+
+  test('family-4 own-collection veto: an unread terminal list holds OWN_COLLECTION_GET_ERR, never the last-wins null', async () => {
+    const { evaluateOwnScopeTerminalGuard } = await import('../src/server/kernel/oracles/family-4.ts')
+    const { OWN_COLLECTION_GET_ERR } = await import('../src/server/kernel/oracles/family-3.ts')
+    const term = (body: string, json?: unknown) =>
+      ({
+        exchangeId: 'term',
+        origin: ORIGIN,
+        seq: 10,
+        timestampMs: T0 + 10,
+        cleanSession: true,
+        actorPersona: 'member_a',
+        actorRoleLabel: 'member (tenant-a)',
+        step: {
+          arm: 'probe',
+          method: 'GET',
+          status: 200,
+          pathAndQuery: '/api/v1/projects',
+          actor: { handle: 'member_a', role: 'member', tenant: 'tenant-a' },
+          ...(json === undefined ? {} : { json }),
+          body,
+          responseHeaders: { 'content-type': 'application/json' },
+        },
+      }) as unknown as HostTranscriptEntry
+    const guard = (t: HostTranscriptEntry): string | null =>
+      evaluateOwnScopeTerminalGuard({
+        normCls: 'broken_access_control',
+        contract: 'access_control',
+        isPrivEscCls: false,
+        isCrossTenantCls: false,
+        termEx: t,
+        terminalCtrl: undefined,
+        attackerTenants: new Set(['tenant-a']),
+        ownTenantOnly: true,
+        hasForeignTenantData: false,
+        hasPostMutation: false,
+        hasV8Oracle: false,
+        isReadOnlyDir: false,
+        hasTermDerivedCrypto: false,
+        hasVerifiedTermStateTransition: false,
+        hasVerifiedTermValueBinding: false,
+        entriesById: new Map([[t.exchangeId, t]]),
+      } as Parameters<typeof evaluateOwnScopeTerminalGuard>[0])
+    assert.equal(guard(term(DUP_COLLECTION)), OWN_COLLECTION_GET_ERR)
+    assert.equal(guard(term(DUP_COLLECTION, { projects: null })), OWN_COLLECTION_GET_ERR)
+    assert.equal(guard(term(ONE_COLLECTION)), OWN_COLLECTION_GET_ERR) // the readable own list keeps the veto too
+    // A readable single (non-collection) object is no own collection: the veto never fires on a sealed non-list.
+    assert.notEqual(guard(term('{"project":{"id":"p_a1"}}')), OWN_COLLECTION_GET_ERR)
+  })
+
+  test('family-3 state delta: an unread baseline fingerprints null and never credits a structural delta', async () => {
+    const f3 = await import('../src/server/kernel/oracles/family-3.ts')
+    assert.equal(f3.readbackStateFingerprint(undefined, DUP_BASELINE), null)
+    assert.notEqual(f3.readbackStateFingerprint(undefined, '{"id":"42","role":"member"}'), null)
+    const rec = (id: string, ts: number, o: Record<string, unknown> = {}) => ({
+      id,
+      hostSignature: SIG,
+      timestampMs: ts,
+      status: 200,
+      method: 'GET',
+      route: '/api/users/42',
+      actorId: 'member_a',
+      ...o,
+    })
+    const evaluate = (baselineBody: string) =>
+      f3.evaluateStateDeltaAndConservation({
+        baselineReadback: rec('base', 100, { body: baselineBody }),
+        actions: [rec('act', 200, { method: 'PATCH', json: { ok: true } })],
+        finalReadback: rec('fin', 300, { body: '{"id":"42","role":"admin"}' }),
+        structuralOnly: true,
+      } as Parameters<typeof f3.evaluateStateDeltaAndConservation>[0])
+    const fp = evaluate(DUP_BASELINE)
+    assert.equal(fp.satisfied, false)
+    assert.equal(fp.reason, 'unread_state_readback')
+    const tp = evaluate('{"id":"42","role":"member"}')
+    assert.equal(tp.satisfied, true, tp.reason)
+  })
+
+  test('crypto-forgery wholeStateFp: an unread baseline never brackets a persisted delta (readable twin does)', async () => {
+    const { hasBracketingBaselineDelta } = await import('../src/server/kernel/invariants/crypto-forgery.ts')
+    const PATH = '/api/users/42'
+    const entry = (id: string, ts: number, method: string, o: Record<string, unknown>, extra = {}) =>
+      ({
+        exchangeId: id,
+        origin: ORIGIN,
+        timestampMs: ts,
+        startedAt: ts,
+        endedAt: ts + 10,
+        actorPersona: 'alice',
+        ...extra,
+        step: {
+          id,
+          arm: 'probe',
+          method,
+          pathAndQuery: PATH,
+          status: 200,
+          actor: { handle: 'alice', role: null, tenant: null, auth: 'bearer', sameSite: null },
+          requestHeaders: { 'content-type': 'application/json' },
+          ...o,
+        },
+      }) as unknown as HostTranscriptEntry
+    const mut = entry('mut', 100, 'PUT', { json: { id: '42' }, requestJson: { role: 'admin' } }, { entityId: '42' })
+    const rb = entry('rb', 350, 'GET', { json: { id: '42', role: 'admin' } })
+    const run = (baselineBody: string) =>
+      hasBracketingBaselineDelta(
+        rb,
+        mut,
+        new Map([entry('base', 10, 'GET', { body: baselineBody }), mut, rb].map(e => [e.exchangeId, e])),
+      )
+    assert.equal(run(DUP_BASELINE), false)
+    assert.equal(run('{"id":"42","role":"member"}'), true)
+    // A broker-cut baseline is unread even beside a complete-looking recorded `json`: no fingerprint, no delta.
+    const cutBase = (headers: Record<string, string>) =>
+      entry('base', 10, 'GET', { json: { id: '42', role: 'member' }, responseHeaders: headers })
+    const bracket = (base: HostTranscriptEntry) =>
+      hasBracketingBaselineDelta(rb, mut, new Map([base, mut, rb].map(e => [e.exchangeId, e])))
+    assert.equal(bracket(cutBase({ 'x-kovo-truncated': '1' })), false)
+    assert.equal(bracket(cutBase({ 'content-type': 'application/json' })), true)
+  })
+
+  test('pre-creation control: a repeated-key creation response is unreadable (it may hide the creation)', async () => {
+    const live = src('src/server/kernel/support/pre-creation-control.ts')
+    assert.match(live, /const unreadableJsonBody = \(e: HEntry\): boolean => readBodyJson\(e\.step\)\.kind === 'unread'/)
+  })
+
+  test('both FP corpus pins exist as rejecting fp cases covering the migrated files', () => {
+    for (const [id, files] of [
+      ['r305-qa-c60-f7910c6032-family4-own-collection-unread-fp', ['src/server/kernel/oracles/family-4.ts']],
+      [
+        'r305-qa-c60-f7910c6032-whole-state-fp-unread-baseline-fp',
+        ['src/server/kernel/oracles/family-3.ts', 'src/server/kernel/invariants/crypto-forgery.ts'],
+      ],
+    ] as const) {
+      const c = JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as {
+        id: string
+        side: string
+        expected: { confirmed: boolean }
+        covers: { files: string[] }
+      }
+      assert.equal(c.id, id)
+      assert.equal(c.side, 'fp')
+      assert.equal(c.expected.confirmed, false)
+      for (const f of files) assert.ok(c.covers.files.includes(f), `${id} covers ${f}`)
+      assert.ok(readFileSync(new URL(`./parity/pin-signatures/${id}.json`, import.meta.url), 'utf8').includes(id))
+    }
+  })
+})
+
+describe('R3 part B invariants: every newly caught pattern trips in isolation beside its clean twin', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'kovo-c60-f791-'))
+  after(() => rmSync(scratch, { recursive: true, force: true }))
+  const LAYER_MAP = readFileSync(new URL('../scripts/layer-map.json', import.meta.url), 'utf8')
+  let n = 0
+  const ctxOf = (files: FixtureFiles) => {
+    const root = join(scratch, `t${(n += 1)}`)
+    for (const [rel, text] of Object.entries({ 'scripts/layer-map.json': LAYER_MAP, ...files })) {
+      mkdirSync(dirname(join(root, rel)), { recursive: true })
+      writeFileSync(join(root, rel), text)
+    }
+    return createRepoContext(root)
+  }
+  const ORACLE = 'src/server/kernel/oracles/veto.ts'
+  const HELPER = {
+    'src/server/kernel/support/body-codec.ts':
+      "import { asJson } from './json-leaves.ts'\nexport const parseBody = (text) => asJson(text)\n",
+    'src/server/kernel/oracles/body-codec-shim.ts':
+      "export { parseBody as decodeBody } from '../support/body-codec.ts'\n",
+  }
+
+  test('no-kernel-bare-json-parse: the shipped fixtures and each new body read in isolation', () => {
+    assert.deepEqual(bareJsonParse.check(ctxOf(bareJsonParse.fixtures.clean)), [])
+    const bad = bareJsonParse.check(ctxOf(bareJsonParse.fixtures.violating))
+    assert.equal(bad.length, 1, bad.join('\n'))
+    assert.match(bad[0]!, /proof-receipt-3\.ts:7,12,13,14,15,16 JSON\.parse of a step \/ exchange body field/)
+    for (const [label, body] of [
+      ['body alias', 'export const f = (step) => { const raw = step.body; return asJson(raw) }'],
+      ['alias chain', 'export const f = (e) => { const raw = e.step.body; const t = raw.trim(); return asJson(t) }'],
+      ['template literal', 'export const f = (step) => asJson(`${step.body}`)'],
+      ['JSON.parse template', 'export const f = (step) => JSON.parse(`${step.body}`)'],
+      ['asJson(step.body)', 'export const f = (e) => asJson(e.step.body)'],
+      ['cross-file helper', "import { parseBody } from '../support/body-codec.ts'\nexport const f = (e) => parseBody(e.step.body)"],
+      ['re-exported helper', "import { decodeBody } from './body-codec-shim.ts'\nexport const f = (e) => decodeBody(e.step.body)"],
+    ] as const) {
+      const v = bareJsonParse.check(ctxOf({ ...HELPER, [ORACLE]: body }))
+      assert.ok(v.some(m => /body field/.test(m)), `${label}: ${v.join('\n')}`)
+    }
+    for (const [label, body] of [
+      ['sealed asJson gate', 'export const f = (step) => readStepJson({ json: asJson(step.body), body: step.body })'],
+      ['helper over non-body text', "import { parseBody } from '../support/body-codec.ts'\nexport const f = (q) => parseBody(q)"],
+      ['a `body` param outside the alias scope', 'export const g = (c) => { const body = c.body; return body }\nexport const f = (body) => asJson(body)'],
+      ['asJson of a parsed json field', 'export const f = (step) => asJson(step.json)'],
+    ] as const)
+      assert.deepEqual(bareJsonParse.check(ctxOf({ ...HELPER, [ORACLE]: body })), [], label)
+  })
+
+  test('no-unsealed-response-json-read: st.json / s.json over a step-bound name trips, a non-step receiver does not', async () => {
+    const { invariant: unsealed } = await import('../scripts/static-invariants/no-unsealed-response-json-read.mts')
+    assert.deepEqual(unsealed.check(ctxOf(unsealed.fixtures.clean)), [])
+    assert.ok(unsealed.check(ctxOf(unsealed.fixtures.violating)).length > 0)
+    const rel = 'src/server/kernel/oracles/fresh.ts'
+    for (const body of [
+      'export const f = (e) => { const st = e.step; return st.json }',
+      'export const f = (e) => { const st = e?.step; const s = st; return s.json }',
+      'export const f = ({ step: s }) => s.json',
+      'export const f = (e) => { const { step: st } = e; return st["json"] }',
+      'export const f = (s: ImpactStep) => s.json',
+      "export const f = (s: HEntry['step']) => s.json",
+    ]) {
+      const v = unsealed.check(ctxOf({ [rel]: body }))
+      assert.equal(v.length, 1, `${body}: ${v.join('\n')}`)
+      assert.match(v[0]!, /reads the last-wins `step\.json` fold/, body)
+    }
+    for (const body of [
+      'export const f = (res) => res.json',
+      'export const f = (s: Response) => s.json',
+      'export const f = (e) => { const st = e.step; return readStepJson(st) }',
+      'export const f = (e) => { const st = e.step; const r = readBodyJson(st); return r.kind === "parsed" ? st.json : null }',
+    ])
+      assert.deepEqual(unsealed.check(ctxOf({ [rel]: body })), [], body)
+  })
+})
