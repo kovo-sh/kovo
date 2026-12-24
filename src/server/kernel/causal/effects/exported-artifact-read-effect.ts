@@ -208,7 +208,11 @@ const ROUND_ARMS = [
   need({ kind: 'whole', a: 'after' }, 'source_reread_not_whole'),
 ] as const
 const ROUND_QUIET = quiet('plant', 'probe', 'otherWrites', 'artifact_grant_window_intruded')
-const ROUND = all(...ROUND_ARMS, need({ kind: 'whole', a: 'probe' }, 'probe_not_whole'), ROUND_QUIET)
+const ROUND = all(
+  ...ROUND_ARMS,
+  need({ kind: 'whole', a: 'probe' }, 'probe_not_whole'),
+  ROUND_QUIET,
+)
 /** P42-B1: a whole archive probe is held as bytes, never wire text: {@link wholeArchiveTexts} proves it whole. */
 const ARCHIVE_ROUND = all(...ROUND_ARMS, ROUND_QUIET)
 const CONTROLS = all(

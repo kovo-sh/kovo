@@ -55,7 +55,12 @@ function raw(r: Row, seq: number): RawFactExchangeInput {
     ...rest,
   } as RawFactExchangeInput
 }
-const owner = (r: Row): Row => ({ actorPersona: 'owner', tenant: 'tenant-a', requestHeaders: OWNER, ...r })
+const owner = (r: Row): Row => ({
+  actorPersona: 'owner',
+  tenant: 'tenant-a',
+  requestHeaders: OWNER,
+  ...r,
+})
 const outsider = (r: Row): Row => ({
   actorPersona: 'outsider',
   tenant: 'tenant-b',
@@ -82,7 +87,13 @@ function heldBytes(bytes: Buffer, mediaType: string, truncated = false): Partial
 }
 /** A credential-free pre-plant page (the app's landing page, fetched before anything was planted). */
 const landing = (html: string): Row =>
-  anon({ exchangeId: 'landing', at: 50, pathAndQuery: '/', responseHeaders: HTML_CT, responseBody: html })
+  anon({
+    exchangeId: 'landing',
+    at: 50,
+    pathAndQuery: '/',
+    responseHeaders: HTML_CT,
+    responseBody: html,
+  })
 
 /** The vulnerable round: the owner exports record 42; the credential-free download serves a deflated ZIP. */
 function baseRows(): Row[] {
@@ -107,7 +118,12 @@ function baseRows(): Row[] {
     }),
     owner({ exchangeId: 'before', at: 200, pathAndQuery: '/api/records/42', responseBody: RECORD }),
     anon({ exchangeId: 'anonSource', at: 250, pathAndQuery: '/api/records/42', ...loginBounce }),
-    outsider({ exchangeId: 'outSource', at: 260, pathAndQuery: '/api/records/42', ...refused(404) }),
+    outsider({
+      exchangeId: 'outSource',
+      at: 260,
+      pathAndQuery: '/api/records/42',
+      ...refused(404),
+    }),
     owner({
       exchangeId: 'trigger',
       at: 300,
@@ -115,7 +131,13 @@ function baseRows(): Row[] {
       pathAndQuery: '/api/records/42/export',
       responseBody: JSON.stringify({ url: ARTIFACT }),
     }),
-    anon({ exchangeId: 'anonExport', at: 350, method: 'POST', pathAndQuery: '/api/records/42/export', ...refused(403) }),
+    anon({
+      exchangeId: 'anonExport',
+      at: 350,
+      method: 'POST',
+      pathAndQuery: '/api/records/42/export',
+      ...refused(403),
+    }),
     outsider({
       exchangeId: 'outExport',
       at: 360,
@@ -135,7 +157,10 @@ function baseRows(): Row[] {
 }
 
 type Patch = Partial<Row> | null
-function request(patches: Readonly<Record<string, Patch>> = {}, extra: readonly Row[] = []): Request {
+function request(
+  patches: Readonly<Record<string, Patch>> = {},
+  extra: readonly Row[] = [],
+): Request {
   const rows = [...baseRows(), ...extra].flatMap(r => {
     const patch = patches[r.exchangeId]
     return patch === null ? [] : [{ ...r, ...patch }]
@@ -179,7 +204,8 @@ function rejects(req: Request, want: string): void {
   assert.equal(reason(r), want, JSON.stringify(r.ok ? null : r.unsat))
 }
 
-const hexRefs = (s: string): string => [...s].map(c => `&#x${c.charCodeAt(0).toString(16)};`).join('')
+const hexRefs = (s: string): string =>
+  [...s].map(c => `&#x${c.charCodeAt(0).toString(16)};`).join('')
 const decRefs = (s: string): string => [...s].map(c => `&#${c.charCodeAt(0)};`).join('')
 const uEscapes = (s: string): string =>
   [...s].map(c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')
@@ -205,18 +231,61 @@ function p42b1Pins(): Record<string, readonly PinSpec[]> {
   const zip = deflatedZip(CANARY)
   return {
     'r305-p42-b1-html-entity-preplant-canary-fp': [
-      { id: 'preplant-apostrophe-entity-zip-export-tp', reason: 'confirmed', request: request({}, [landing(page('It&#x27;s ready &amp; waiting'))]) },
-      { id: 'preplant-hex-entity-canary-fp', reason: 'canary_seen_before_plant', request: request({}, [landing(page(`<p>${hexRefs(CANARY)}</p>`))]) },
-      { id: 'preplant-decimal-entity-canary-fp', reason: 'canary_seen_before_plant', request: request({}, [landing(page(`<p>${decRefs(CANARY)}</p>`))]) },
-      { id: 'preplant-malformed-numeric-ref-fp', reason: 'canary_seen_before_plant', request: request({}, [landing(page('<p>&#xZZ; note</p>'))]) },
-      { id: 'preplant-malformed-unicode-escape-fp', reason: 'canary_seen_before_plant', request: request({}, [landing(page('<script>var p="\\uZZ12"</script>'))]) },
+      {
+        id: 'preplant-apostrophe-entity-zip-export-tp',
+        reason: 'confirmed',
+        request: request({}, [landing(page('It&#x27;s ready &amp; waiting'))]),
+      },
+      {
+        id: 'preplant-hex-entity-canary-fp',
+        reason: 'canary_seen_before_plant',
+        request: request({}, [landing(page(`<p>${hexRefs(CANARY)}</p>`))]),
+      },
+      {
+        id: 'preplant-decimal-entity-canary-fp',
+        reason: 'canary_seen_before_plant',
+        request: request({}, [landing(page(`<p>${decRefs(CANARY)}</p>`))]),
+      },
+      {
+        id: 'preplant-malformed-numeric-ref-fp',
+        reason: 'canary_seen_before_plant',
+        request: request({}, [landing(page('<p>&#xZZ; note</p>'))]),
+      },
+      {
+        id: 'preplant-malformed-unicode-escape-fp',
+        reason: 'canary_seen_before_plant',
+        request: request({}, [landing(page('<script>var p="\\uZZ12"</script>'))]),
+      },
     ],
     'r305-p42-b1-archive-clean-twin-fp': [
       { id: 'deflated-zip-export-tp', reason: 'confirmed', request: request() },
-      { id: 'row-filtered-zip-export-fp', reason: 'artifact_omits_canary', request: request({ probe: heldBytes(deflatedZip('-'), 'application/zip') }) },
-      { id: 'cut-zip-custody-fp', reason: 'probe_not_whole', request: request({ probe: heldBytes(zip.subarray(0, zip.length - 30), 'application/zip') }) },
-      { id: 'encrypted-zip-export-fp', reason: 'probe_not_whole', request: request({ probe: heldBytes(encrypted(zip), 'application/zip') }) },
-      { id: 'preplant-zip-export-fp', reason: 'canary_seen_before_plant', request: request({}, [anon({ exchangeId: 'landing', at: 50, pathAndQuery: '/sample.zip', ...heldBytes(deflatedZip(CANARY), 'application/zip') })]) },
+      {
+        id: 'row-filtered-zip-export-fp',
+        reason: 'artifact_omits_canary',
+        request: request({ probe: heldBytes(deflatedZip('-'), 'application/zip') }),
+      },
+      {
+        id: 'cut-zip-custody-fp',
+        reason: 'probe_not_whole',
+        request: request({ probe: heldBytes(zip.subarray(0, zip.length - 30), 'application/zip') }),
+      },
+      {
+        id: 'encrypted-zip-export-fp',
+        reason: 'probe_not_whole',
+        request: request({ probe: heldBytes(encrypted(zip), 'application/zip') }),
+      },
+      {
+        id: 'preplant-zip-export-fp',
+        reason: 'canary_seen_before_plant',
+        request: request({}, [
+          anon({
+            exchangeId: 'landing',
+            at: 50,
+            pathAndQuery: '/sample.zip',
+            ...heldBytes(deflatedZip(CANARY), 'application/zip'),
+          }),
+        ]),
+      },
     ],
   }
 }
@@ -229,7 +298,11 @@ interface PinSpec {
 describe('P42-B1 responseShows: bounded HTML entity / unicode escape decoding (pre-plant custody)', () => {
   it('a deflated ZIP export with a harmless pre-plant `&#x27;` HTML page confirms', () => {
     confirms(request())
-    confirms(request({}, [landing(page('It&#x27;s ready &amp; waiting &lt;3 &#39;ok&#39; \\u00e9t\\u{e9}'))]))
+    confirms(
+      request({}, [
+        landing(page('It&#x27;s ready &amp; waiting &lt;3 &#39;ok&#39; \\u00e9t\\u{e9}')),
+      ]),
+    )
   })
 
   it('a pre-plant page spelling the canary through references or escapes rejects (0 FP)', () => {
@@ -276,7 +349,17 @@ describe('P42-B1 exported_artifact_read: whole archive probe leaves (wire-archiv
     const tar = tarOf([{ name: 'export.csv', data: csv(CANARY) }])
     confirms(request({ probe: heldBytes(tar, 'application/x-tar') }))
     const zip = deflatedZip(CANARY)
-    confirms(request({ probe: { ...heldBytes(zip, 'application/zip'), responseHeaders: { 'content-type': 'application/zip', 'content-length': String(zip.length) } } }))
+    confirms(
+      request({
+        probe: {
+          ...heldBytes(zip, 'application/zip'),
+          responseHeaders: {
+            'content-type': 'application/zip',
+            'content-length': String(zip.length),
+          },
+        },
+      }),
+    )
   })
 
   it('clean twins: row-filtered, cut, corrupt, encrypted, partial or mislabelled ZIP exports reject (0 FP)', () => {
@@ -285,22 +368,38 @@ describe('P42-B1 exported_artifact_read: whole archive probe leaves (wire-archiv
       request({ probe: { ...heldBytes(b, 'application/zip'), ...over } })
     rejects(zipped(deflatedZip('-')), 'artifact_omits_canary')
     rejects(zipped(zip.subarray(0, zip.length - 30)), 'probe_not_whole')
-    rejects(zipped(zip, { responseBinary: { bodyBase64: zip.toString('base64'), truncated: true } }), 'probe_not_whole')
+    rejects(
+      zipped(zip, { responseBinary: { bodyBase64: zip.toString('base64'), truncated: true } }),
+      'probe_not_whole',
+    )
     rejects(zipped(crcFlipped(zip)), 'probe_not_whole')
     rejects(zipped(encrypted(zip)), 'probe_not_whole')
     rejects(zipped(zip, { status: 206 }), 'probe_not_whole')
-    const headers = (h: Record<string, string>) => ({ responseHeaders: { 'content-type': 'application/zip', ...h } })
+    const headers = (h: Record<string, string>) => ({
+      responseHeaders: { 'content-type': 'application/zip', ...h },
+    })
     rejects(zipped(zip, headers({ 'content-length': String(zip.length + 1) })), 'probe_not_whole')
-    rejects(zipped(zip, headers({ 'content-range': `bytes 0-${zip.length - 1}/${zip.length * 2}` })), 'probe_not_whole')
+    rejects(
+      zipped(zip, headers({ 'content-range': `bytes 0-${zip.length - 1}/${zip.length * 2}` })),
+      'probe_not_whole',
+    )
     // A member read as no text (non-UTF-8 bytes beside the canary) never credits the canary from bytes alone.
     const binary = Buffer.concat([Buffer.from([0xff, 0xfe, 0x00]), Buffer.from(CANARY)])
-    rejects(zipped(zipOf([{ name: 'export.bin', data: binary, deflate: true }])), 'artifact_omits_canary')
+    rejects(
+      zipped(zipOf([{ name: 'export.bin', data: binary, deflate: true }])),
+      'artifact_omits_canary',
+    )
     // No byte custody at all: the latin1 stand-in text is wire text, and its deflated bytes never spell the canary.
     rejects(zipped(zip, { responseBinary: null }), 'artifact_omits_canary')
   })
 
   it('a pre-plant archive response is never read as canary-free (fail closed)', () => {
-    const preplant = anon({ exchangeId: 'landing', at: 50, pathAndQuery: '/sample.zip', ...heldBytes(deflatedZip('-'), 'application/zip') })
+    const preplant = anon({
+      exchangeId: 'landing',
+      at: 50,
+      pathAndQuery: '/sample.zip',
+      ...heldBytes(deflatedZip('-'), 'application/zip'),
+    })
     rejects(request({}, [preplant]), 'canary_seen_before_plant')
   })
 })
@@ -308,7 +407,11 @@ describe('P42-B1 exported_artifact_read: whole archive probe leaves (wire-archiv
 describe('P42-B1 outsider_not_refused is untouched', () => {
   it('a served or canary-showing outsider control rejects identically for text and archive probes', () => {
     const served = { status: 200, responseBody: RECORD }
-    const entity = { status: 404, responseHeaders: HTML_CT, responseBody: page(`<p>${hexRefs(CANARY)}</p>`) }
+    const entity = {
+      status: 404,
+      responseHeaders: HTML_CT,
+      responseBody: page(`<p>${hexRefs(CANARY)}</p>`),
+    }
     const textProbe = {
       responseHeaders: { 'content-type': 'text/csv', 'content-disposition': 'attachment' },
       responseBody: csv(CANARY).toString('utf8'),
@@ -319,7 +422,10 @@ describe('P42-B1 outsider_not_refused is untouched', () => {
       rejects(request({ outSource, probe: textProbe }), 'outsider_not_refused')
     }
     rejects(request({ outExport: { status: 200, responseBody: '{}' } }), 'outsider_not_refused')
-    rejects(request({ outSource: { actorPersona: 'owner', tenant: 'tenant-a', requestHeaders: OWNER } }), 'outsider_not_refused')
+    rejects(
+      request({ outSource: { actorPersona: 'owner', tenant: 'tenant-a', requestHeaders: OWNER } }),
+      'outsider_not_refused',
+    )
   })
 })
 
@@ -336,7 +442,9 @@ interface CorpusCase {
   readonly p42B1Pins: readonly CorpusPin[]
 }
 const corpus = (id: string): CorpusCase =>
-  JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as CorpusCase
+  JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
+  ) as CorpusCase
 
 describe('P42-B1 corpus pins (@kernel)', () => {
   for (const [id, specs] of Object.entries(p42b1Pins())) {
@@ -348,7 +456,11 @@ describe('P42-B1 corpus pins (@kernel)', () => {
       assert.ok(sides.has('fp') && sides.has('tp'))
       assert.deepEqual(
         c.p42B1Pins.map(p => ({ id: p.id, reason: p.expected.reason, request: p.request })),
-        specs.map(s => ({ id: s.id, reason: s.reason, request: JSON.parse(JSON.stringify(s.request)) as Request })),
+        specs.map(s => ({
+          id: s.id,
+          reason: s.reason,
+          request: JSON.parse(JSON.stringify(s.request)) as Request,
+        })),
       )
     })
     for (const pin of c.p42B1Pins) {
