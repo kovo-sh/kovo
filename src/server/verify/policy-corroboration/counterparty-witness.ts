@@ -13,6 +13,7 @@
  *     read the selector and restricts it (`restrictingPeerDenials`).
  */
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,
@@ -44,6 +45,26 @@ function wholeLeavesOf(f: KisFact): Leaves | null {
   if (!isServedStatus(f.status) || carriesBrokerCutMark(f.responseHeaders)) return null
   const projected = responseLeavesOf(f)
   return projected.kind === 'json' || projected.kind === 'markup' ? projected.leaves : null
+}
+
+/**
+ * A baseline's leaves. A complete JSON body holding no scalar (`[]`, `{"items":[]}`) is a readable empty state that
+ * shows the actor nothing, not an unreadable body; a cut, binary, blank or non-JSON body stays `null`.
+ */
+function baselineLeavesOf(f: KisFact): Leaves | null {
+  const whole = wholeLeavesOf(f)
+  if (whole !== null || !isServedStatus(f.status) || carriesBrokerCutMark(f.responseHeaders))
+    return whole
+  if (f.responseBinary !== undefined || responseLeavesOf(f).kind !== 'undecodable') return null
+  const parsed = f.responseJson === undefined ? parseJsonSafe(f.responseBody) : null
+  const json = parsed === null ? f.responseJson : parsed.ok ? parsed.value : undefined
+  if (json === null || typeof json !== 'object') return null
+  try {
+    return scalarLeaves(json).length === 0 ? new Map() : null
+  } catch (err) {
+    if (err instanceof NonAuthzLeafDepthExceededError) return null
+    throw err
+  }
 }
 
 const equalLeaves = (a: Leaves, b: Leaves): boolean =>
@@ -97,7 +118,7 @@ export function counterpartyWitnessOf(
       isSameOperation(f, probe, snapshot.opId) &&
       !namesProbedObject(snapshot, f, probe),
   )
-  const baselineLeaves = baselines.map(wholeLeavesOf)
+  const baselineLeaves = baselines.map(baselineLeavesOf)
   // An unreadable baseline may hold anything, the probed values included.
   if (baselineLeaves.includes(null)) return null
   const shownToActor = (value: string): boolean =>
