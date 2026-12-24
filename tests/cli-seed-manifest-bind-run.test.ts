@@ -223,3 +223,32 @@ test('scan CLI --seed-manifest: a refused binding fails closed and leaves nothin
   })
   assertGenerationIntact(gen)
 })
+
+test('scan CLI --seed-manifest: the engine stop (stopAll) before close keeps the run sensor report', async t => {
+  const gen = await publishGeneration('stopped', 'http://mock-idp:8080')
+  await withSeedHome(t, async home => {
+    const runner = labRunner(t)
+    const seed = await openSeed(t, runner, gen)
+    const runId = `run-${randomUUID()}`
+    await seed.bindRun(
+      runId,
+      runner,
+      labRunAttachScope(false, ORIGIN),
+      new AbortController().signal,
+    )
+    // `scripts/cli.ts` order: `engine.stop()` (an owned LabRunner's `stopAll`) runs before `closeLabSeed()`.
+    await runner.stopAll()
+    const report = await seed.close()
+    assert.ok(report)
+    assert.notEqual(report.ebpfSensors.kind, 'detached', 'a sensor that ran never reports detached')
+    assert.deepEqual(report.forkSensorCgroups, {
+      watched: 0,
+      unwatched: 0,
+      refused: 0,
+      lastRefusal: null,
+    })
+    assert.equal(await runner.releaseExternalServices(runId), null, 'the stop report is read once')
+    assertSeedReleased(home)
+  })
+  assertGenerationIntact(gen)
+})

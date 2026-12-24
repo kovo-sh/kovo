@@ -10,6 +10,8 @@
  *   `watchFork` joins a fork's app container to them (a run with nothing bound watches nothing).
  * - `release` / `releaseAll` close every bound run's sensors, then its host, exactly once and forget the run
  *   (LabRunner stop / stopAll); `release` returns the run's final sensor report (`null`: nothing was bound).
+ *   A run `releaseAll` closed (engine stop) keeps its final report until its owner's later `release` reads it once,
+ *   so a stop that runs before the owner's own release never turns a sensor that ran into `null` / detached.
  */
 import { LabExtResolverMap } from './lab-ext-resolver.ts'
 import type { LabExtCanonicalOrigin } from './lab-ext-resolver.ts'
@@ -70,6 +72,8 @@ export class LabRunExtServices {
       close: () => Promise<LabRunSensorReport | null>
     }
   >()
+  /** Final reports of the runs the last `releaseAll` closed, each read (and dropped) by that run's next `release`. */
+  #stopped = new Map<string, LabRunSensorReport>()
 
   /** Validate + record the binding, then attach its sensors to `targets` (a failed attach releases the binding). */
   async bind(
@@ -81,6 +85,7 @@ export class LabRunExtServices {
     try {
       if (this.#runs.has(runId))
         throw new Error(`lab run ${runId} already has external services bound`)
+      this.#stopped.delete(runId) // a rebound run's stale stop report is never its new binding's report
       resolver = LabExtResolverMap.fromEndpoints(binding.endpoints, binding.canonical)
     } catch (err) {
       try {
@@ -140,14 +145,24 @@ export class LabRunExtServices {
 
   async release(runId: string): Promise<LabRunSensorReport | null> {
     const bound = this.#runs.get(runId)
-    if (bound === undefined) return null
+    if (bound === undefined) {
+      const stopped = this.#stopped.get(runId) ?? null
+      this.#stopped.delete(runId)
+      return stopped
+    }
     this.#runs.delete(runId)
     return bound.close()
   }
 
   async releaseAll(): Promise<void> {
     const outcomes = await Promise.allSettled(
-      [...this.#runs.keys()].map(runId => this.release(runId)),
+      [...this.#runs.keys()].map(async runId => ({ runId, report: await this.release(runId) })),
+    )
+    this.#stopped = new Map(
+      outcomes.flatMap(o => {
+        if (o.status !== 'fulfilled' || o.value.report === null) return []
+        return [[o.value.runId, o.value.report] as const]
+      }),
     )
     const errors = outcomes.flatMap(o => (o.status === 'rejected' ? [o.reason as unknown] : []))
     if (errors.length === 1) throw errors[0]
