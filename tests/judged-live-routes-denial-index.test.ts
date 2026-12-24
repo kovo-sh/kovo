@@ -111,7 +111,12 @@ async function judge(
     recordPolicyCorroboratedAssessment: () => undefined,
     findingsRepo: { listRunBrokerOriginRows: () => BROKER_ROWS },
     listEndpoints: (_: string, page: { offset: number }) =>
-      page.offset > 0 ? [] : persisted.map(r => ({ origin: ORIGIN, authRequirement: null, ...r })),
+      page.offset > 0 ? [] : persisted.map(r => ({
+            origin: ORIGIN,
+            authRequirement: null,
+            source: 'surface_probe',
+            ...r,
+          })),
     listProjectSpecsFull: () => [],
   }
   const session = {
