@@ -204,6 +204,8 @@ interface WireLeadRowSummary {
   readonly oracle: string
   readonly reasonCode: string
   readonly missingFact: string | null
+  /** A kernel oracle evaluated the row; `false` for a host gap (`custody` set), which settles no attempt. */
+  readonly kernelJudged: boolean
   readonly bound: BoundRowSummary | null
 }
 
@@ -408,6 +410,7 @@ const summaryOf = (row: SealedKisRow): WireLeadRowSummary => ({
   oracle: kisOracleIdentityOf(row.snapshot),
   reasonCode: rowCode(row.snapshot),
   missingFact: row.snapshot.verdict.missingFact ?? null,
+  kernelJudged: row.snapshot.custody === undefined,
   bound: boundSummaryOf(row.snapshot),
 })
 
@@ -488,9 +491,12 @@ export interface WireLeadAccumulator {
   attemptedOperations(): readonly LeadOperation[]
 }
 
-/** The attempt was confirmed, refuted (or failed integrity), or its reject class can itself carry a lead. */
+/**
+ * A kernel oracle judged the attempt: it was confirmed, refuted (or failed integrity), or its reject class can itself
+ * carry a lead. A host gap (a round the host rejected before any oracle ran) settles nothing, like `refutationOf`.
+ */
 const judgedAttempt = (r: WireLeadRowSummary, b: BoundRowSummary): boolean =>
-  r.outcome === 'confirmed' || b.refutes !== 'none' || !isHardDropRejectClass(b.cls)
+  r.kernelJudged && (r.outcome === 'confirmed' || b.refutes !== 'none' || !isHardDropRejectClass(b.cls))
 
 export function createWireLeadAccumulator(): WireLeadAccumulator {
   const rows: WireLeadRowSummary[] = []
