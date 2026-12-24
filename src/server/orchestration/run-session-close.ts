@@ -36,6 +36,7 @@ import {
 } from './run-session-judged.ts'
 import { openReviewWall, reviewEvent, type ReviewWall } from './pinned-repo-reviewer.ts'
 import { RunAbortError } from '../run-context.ts'
+import { TIER2_JUDGED_DRAIN_HOLD_MS } from '../run-safety-budgets.ts'
 import type { Run } from '../store.ts'
 
 /** Every fallible close step, named so a failure is attributable in `seam.close.step_failed`. */
@@ -268,8 +269,8 @@ export function postLoopReviewMandateOf(
 
 /**
  * The `deadline_stop` review's own signal. A run being disposed (`RunAbortError`, before or during the review) lets it
- * go on until the drain window runs out, then aborts it so the close teardown lands while the drain still waits. Any
- * other abort during the review (kill switch, superseded session) ends it at once; one that came before it is the
+ * go on under its own wall while the drain waits for it (`TIER2_JUDGED_DRAIN_HOLD_MS`); a drain bounded by its caller
+ * aborts it at that bound, so the close teardown lands while the drain still waits. Any other abort during the review (kill switch, superseded session) ends it at once; one that came before it is the
  * Phase-1 stop the mandate already accounts for.
  */
 function openDeadlineReviewSignal(runSignal: AbortSignal): {
@@ -279,7 +280,10 @@ function openDeadlineReviewSignal(runSignal: AbortSignal): {
   const review = new AbortController()
   let releaseHold = (): void => undefined
   const holdDrainWindow = (reason: RunAbortError): void => {
-    releaseHold = reason.drainWindow.hold(expired => review.abort(expired))
+    releaseHold = reason.drainWindow.hold(
+      expired => review.abort(expired),
+      TIER2_JUDGED_DRAIN_HOLD_MS,
+    )
   }
   const onRunAbort = (): void => {
     const reason: unknown = runSignal.reason

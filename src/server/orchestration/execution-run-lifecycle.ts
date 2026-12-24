@@ -20,6 +20,7 @@ import {
   type TerminalRunActorState,
 } from '../run-actor.ts'
 import type { RunDrainReport } from '../run-context.ts'
+import { TIER2_JUDGED_DRAIN_HOLD_MS } from '../run-safety-budgets.ts'
 import { recordRunCompletedTelemetry } from './telemetry/telemetry-hooks.ts'
 import { deferRunCleanup, settleOrReportAsync } from '../run-disposers.ts'
 import { closeOwnedScopedBrowser, releaseScopedBrowserForRun } from './browser-lifecycle.ts'
@@ -313,7 +314,11 @@ export function disposeRun(
   options: RunActorDisposeOptions = {},
 ): Promise<RunDrainReport | null> {
   const inflight = ctx.disposingRuns.get(runId)
-  if (inflight) return inflight
+  if (inflight) {
+    // A bounded caller (run delete) also bounds a disposal still waiting for a deadline review.
+    if (options.timeoutMs !== undefined) void ctx.actors.get(runId)?.drainAndDispose(options)
+    return inflight
+  }
   const work = (async () => {
     const actor = ctx.actors.get(runId)
     let report: RunDrainReport | null = null
@@ -534,15 +539,17 @@ async function performStop(ctx: ExecutionContext) {
   ])
   ctx.disposingRuns.clear()
 
+  for (const job of ctx.active.values()) job.controller.abort()
+  for (const task of ctx.coordinator.values()) task.controller.abort()
+  for (const task of ctx.threatModeling.values()) task.controller.abort()
+  for (const task of ctx.plannerTasks.values()) task.controller.abort()
+  await settleUnwindingRunTasks(ctx, new Set([...activeActors, ...ctx.timedOutActors.values()]))
+
   // Tear down any remaining staging grants not covered by an actor.
   for (const runId of [...ctx.stagingGrants.keys()]) {
     await teardownRunStaging(stagingTeardownInput(ctx, runId))
   }
 
-  for (const job of ctx.active.values()) job.controller.abort()
-  for (const task of ctx.coordinator.values()) task.controller.abort()
-  for (const task of ctx.threatModeling.values()) task.controller.abort()
-  for (const task of ctx.plannerTasks.values()) task.controller.abort()
   try {
     await ctx.backend.closeWarmPool?.()
   } catch {
@@ -580,6 +587,30 @@ async function performStop(ctx: ExecutionContext) {
   } catch {
     /* ignore */
   }
+}
+
+/**
+ * Wait for every aborted run task that outlived its drain (a run session still in its close tail): the caller closes the
+ * store as soon as `stop()` resolves, so none may still be writing to it. Bounded by the registered review hold; a task
+ * wedged past it is reported, never silently abandoned.
+ */
+async function settleUnwindingRunTasks(
+  ctx: ExecutionContext,
+  actors: ReadonlySet<RunActor>,
+): Promise<void> {
+  await Promise.all(
+    [...actors].map(async ({ runId, supervisor }) => {
+      if (supervisor.activeCount === 0) return
+      ctx.safeEvent(runId, 'run.stop.awaiting_unwind', 'Stop waits for run tasks to unwind.', {
+        tasks: supervisor.activeLabels(),
+      })
+      const { timedOut } = await supervisor.drain(TIER2_JUDGED_DRAIN_HOLD_MS)
+      if (timedOut > 0)
+        ctx.safeEvent(runId, 'run.stop.unwind_timed_out', 'Run tasks never unwound after stop.', {
+          tasks: supervisor.activeLabels(),
+        })
+    }),
+  )
 }
 
 /**
