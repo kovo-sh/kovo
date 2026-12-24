@@ -136,3 +136,15 @@ export function casDeleteBranch(
   // Ref still at `sha` (the delete itself faulted) or gone without our delete succeeding: no CAS verdict.
   return { ...fault, detail: `${fault.detail} (ref now ${tip || 'absent'})` }
 }
+
+/**
+ * Runner-agnostic `git diff` argv listing EVERY path `revs` touch (NUL-separated; parse with `changedPathsOf`).
+ * Rename detection is off: a `git mv` lists its source as well as its destination, so a lease, holder or kernel
+ * check sees both sides of a rename (with detection on, only the destination shows and the source reads as free).
+ */
+export function changedPathsArgv(...revs: readonly string[]): string[] {
+  return ['diff', '--name-only', '--no-renames', '-z', ...revs, '--']
+}
+
+/** The paths of a `changedPathsArgv` run's stdout. */
+export const changedPathsOf = (stdout: string): string[] => stdout.split('\0').filter(Boolean)

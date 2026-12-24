@@ -8,14 +8,14 @@
  * A stored legacy `open_p0` critical admission reads as `high` (merge-train-queue.mjs `readQueue`).
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { admissionUrgency } from '../scripts/lib/merge-train-critical-scope.mts'
 import { admitTicketLane, laneAdmissionLine } from '../scripts/lib/merge-train-priority.mts'
-import { p0DispatchArgv } from '../scripts/lib/post-merge-p0-dispatch.mts'
+import { isKernelFile, p0DispatchArgv } from '../scripts/lib/post-merge-p0-dispatch.mts'
 import * as ledger from '../scripts/lib/post-merge-review-ledger.mts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
@@ -182,4 +182,19 @@ test('the P0 dispatcher rides the high merge lane', () => {
     assert.equal(argv[i + 1], 'high')
     assert.ok(!argv.includes('critical'))
   }
+})
+
+test('isKernelFile matches the kernel manifest guard fence: src/server/kernel/** and the manifest itself', t => {
+  const repo = mkdtempSync(join(tmpdir(), 'kovo-p0-kernel-fence-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  mkdirSync(join(repo, 'scripts'))
+  writeFileSync(
+    join(repo, 'scripts', 'kernel-manifest.json'),
+    JSON.stringify({ files: ['src/server/kernel/listed.ts', 'src/server/elsewhere/listed.ts'] }),
+  )
+  assert.equal(isKernelFile(repo, 'src/server/kernel/unlisted.ts'), true)
+  assert.equal(isKernelFile(repo, 'scripts/kernel-manifest.json'), true)
+  assert.equal(isKernelFile(repo, 'src/server/kernel/listed.ts'), true)
+  assert.equal(isKernelFile(repo, 'src/server/elsewhere/listed.ts'), true)
+  assert.equal(isKernelFile(repo, 'src/server/elsewhere/other.ts'), false)
 })

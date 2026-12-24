@@ -209,3 +209,33 @@ test('a worker repair commit touching the manifest is still refused as outside t
   )
   assert.deepEqual(audit.outOfLease, [MANIFEST])
 })
+
+test('a repair commit that git-mvs a file from outside the lease into it is refused (rename source counts)', t => {
+  const f = fixture(t)
+  const j = f.job('mover', TARGET, TARGET)
+  f.write(j.wt, 'docs/outside.md', 'a file long enough for git to detect the move as a rename\n')
+  const head = f.commit(j.wt, 'outside file')
+  const first = {
+    range: { head, base: head, gateBase: head },
+    gate: { ok: false, infra: null, output: 'not ok 1 - tests/mover.test.ts\n' },
+  }
+  const outcome = preflightAutoRepair({ ...j.ctx, noPreflightRepair: false }, first, {
+    repoRoot: f.repo,
+    say: () => {},
+    runRepair: () => {
+      mkdirSync(join(j.wt, 'tests'), { recursive: true })
+      f.git(j.wt, 'mv', 'docs/outside.md', 'tests/mover.test.ts')
+      f.commit(j.wt, 'repair by moving')
+      return { ok: true, infra: null, exit: 0 }
+    },
+    regate: () => {
+      const next = f.git(f.repo, 'rev-parse', j.branch)
+      return { range: { head: next, base: head, gateBase: head }, gate: { ok: true, infra: null } }
+    },
+  })
+  assert.equal(outcome.kind, 'rejected')
+  assert.match(
+    outcome.kind === 'rejected' ? outcome.reason : '',
+    /outside the lease: docs\/outside\.md$/,
+  )
+})

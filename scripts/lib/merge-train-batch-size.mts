@@ -48,6 +48,7 @@ import { claimEndedByStop } from './merge-train-claim-stop.mts'
 import { inCriticalScope } from './merge-train-critical-scope.mts'
 import {
   settleRequeue,
+  type RequeueCauseKind,
   type RequeueRow,
   type SettleRequeueKind,
 } from './merge-train-first-enqueue.mts'
@@ -643,8 +644,10 @@ const SETTLE_REQUEUE_CAUSES: readonly string[] = [
  * Read off its typed `requeues` rows (merge-train-first-enqueue.mts `carryFirstEnqueue`): the LATEST enqueue-time row
  * (settle-time re-queues skipped: an infra retry or a speculative release after the re-arm keeps the standing)
  * replaced a `failed` ticket whose verdict was a gate failure (GATE_FAILED / FAIL). A `flake` re-arm (the head's one
- * cross-host flake retry) and every other verdict are `clean`. A pass lands the ticket, and a landed ticket's next
- * enqueue starts with no rows, so the standing clears once the branch passes a gate.
+ * cross-host flake retry) and every other verdict are `clean`. A `new_head` row (a push over a still queued /
+ * in-flight ticket) carries no verdict either, so the scan reads past it: [GATE_FAILED, new_head] stays re-armed.
+ * A pass lands the ticket, and a landed ticket's next enqueue starts with no rows, so the standing clears only once
+ * the branch passes a gate.
  */
 type GateFailureStanding =
   | { readonly kind: 'clean' }
@@ -661,6 +664,7 @@ function gateFailureStanding(t: { readonly requeues?: unknown }): GateFailureSta
     const row = rows[i] as Partial<Record<keyof RequeueRow, unknown>> | null
     const cause = (row?.cause as { readonly kind?: unknown } | null | undefined)?.kind
     if (typeof cause !== 'string' || SETTLE_REQUEUE_CAUSES.includes(cause)) continue
+    if (cause === ('new_head' satisfies RequeueCauseKind)) continue
     const failed =
       cause !== 'flake' && row?.prevState === 'failed' && FAIL.includes(String(row.prevStatus))
     return failed
