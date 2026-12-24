@@ -7,6 +7,7 @@
  * - Clean-twin fail-closed: a fabricated span that still fails on the resubmission settles `abstain.span_unverified`
  *   (0 FP, nothing persisted), and the resubmission ends the conversation (never a second span retry).
  */
+import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -103,7 +104,7 @@ async function fixture(t: TestContext) {
       runtime: liveHostRuntime,
       trace: createSeamTrace(),
       storage: recording,
-      signal: new AbortController().signal,
+      signal: brandPhase1AbortSignal(new AbortController().signal),
       backend: null,
       profiles: [],
     },

@@ -6,6 +6,8 @@
  * The reviewer cases run the real `bindPinnedRepoReviewer` (store, git intake, turn driver, provider transport) against
  * a loopback `/v1/responses` server: only the model and the container exec boundary are stand-ins.
  */
+import { brandPhase1AbortSignal, brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
+import { livePhase2Signal, repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -77,7 +79,7 @@ async function pinned(t: TestContext): Promise<PinnedRepo> {
   git('init', '-q')
   git('add', '-f', '.')
   git('commit', '-qm', 'fixture')
-  const pin = await pinRepoIntake(repo, join(dir, 'pins'), new AbortController().signal)
+  const pin = await pinRepoIntake(repo, join(dir, 'pins'), livePhase2Signal())
   assert.ok(pin.kind === 'pinned', JSON.stringify(pin))
   return pin.repo
 }
@@ -132,7 +134,7 @@ describe('span-claim prompt', () => {
 
 test('F-11: a guard attribute is shown tagged, never live; a commented-out one stays masked', async t => {
   const repo = await pinned(t)
-  const span = { path: 'src/Keys.php', startLine: 3, endLine: 6 }
+  const span = { path: repoPath('src/Keys.php'), startLine: 3, endLine: 6 }
   const lines = maskedSpanText(LEXICAL_SPAN_LIVENESS, repo, span).split('\n')
   assert.equal(lines[0], "  #[IsGranted('ROLE_OWNER')] [attribute or comment] [masked]")
   assert.deepEqual(lines.slice(2), ['[masked]', '[masked]'])
@@ -246,12 +248,12 @@ async function reviewerOver(t: TestContext, answer: Answer) {
         assignment: { id: 'w-sa-w1' } as never,
         secrets: [],
         turnSource: 'llm',
-        graph: { storage, signal, backend, profiles: [profile], runtime: liveHostRuntime },
+        graph: { storage, signal: brandPhase1AbortSignal(signal), backend, profiles: [profile], runtime: liveHostRuntime },
       },
       config: { kind: 'run_pool' },
       repo,
       leadCount: 1,
-      signal,
+      signal: brandPhase2AbortSignal(signal),
       deadlineMs: Date.now() + 600_000,
       maxWallMs: 600_000,
       reviewerId: 'tier2-attorney',

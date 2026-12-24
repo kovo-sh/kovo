@@ -7,6 +7,7 @@
  * (owned by the run's `WireTemplateCatalog`), a child `RunScope` of the run's native scope, and a fresh `SeamTrace`. Both `agentic` and `--no-llm` sessions (`orchestration/run-session.ts`) run over it; every
  * default (`?? new X()`) is resolved HERE, once, never at a call site.
  */
+import { brandPhase1AbortSignal } from '../../core/lifecycle/phase-signals.ts'
 import { disposeRunFactorSteps } from '../../boundary/auth/factor-custody.ts'
 import type { PersonaAuthManager } from '../../boundary/auth/persona-auth.ts'
 import type { ScopedBrowser } from '../../boundary/browser/scoped-browser.ts'
@@ -157,7 +158,7 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
     canaryBroker: deps.canaryBroker,
     backend: deps.backend ?? null,
     profiles: deps.profiles,
-    signal: deps.signal,
+    signal: brandPhase1AbortSignal(deps.signal),
     permitted: deps.permitted,
     claimLiveAssignment: deps.claimLiveAssignment ?? (() => null),
     priorQuarantine: deps.priorQuarantine ?? (() => []),

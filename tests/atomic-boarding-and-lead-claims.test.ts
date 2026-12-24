@@ -5,6 +5,7 @@
  *   2. `boardLeadRows` lists every `kovo-board lead` note verbatim: the host folds no coverage / settlement claim
  *      over spawns, stops or confirmations (the Root judges that), so the footer's `board_leads` only grows.
  */
+import { operationKey } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -93,7 +94,7 @@ describe('recordBoardConfirmation: board and ledger move together', () => {
 describe('boardLeadRows: raw lead notes, no host claim fold', () => {
   it('lists every lead note in board order without its kind / audience tags; other notes never appear', () => {
     const board = newBoard()
-    board.postLead('w9', 'src/billing', 'lead', { route: 'GET /billing', oracle: null })
+    board.postLead('w9', 'src/billing', 'lead', { route: operationKey('GET /billing'), oracle: null })
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src' })
     board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
     board.markConfirmed(agentic('w2', 'r1', 'GET /billing'))
@@ -105,7 +106,7 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
         {
           workerId: 'w9',
           targetArea: 'src/billing',
-          route: 'GET /billing',
+          route: operationKey('GET /billing'),
           oracle: null,
           text: 'lead',
         },
@@ -164,7 +165,7 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
       leadPacket: () => null,
       now: () => 0,
     })
-    board.postLead('w9', 'src', 'lead', { route: 'GET /api', oracle: 'bola' })
+    board.postLead('w9', 'src', 'lead', { route: operationKey('GET /api'), oracle: 'bola' })
     assert.match(root.hostFacts(), / board_leads=1 /)
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src/api' })
     board.markConfirmed(agentic('w1', 'r1', 'GET /api'))

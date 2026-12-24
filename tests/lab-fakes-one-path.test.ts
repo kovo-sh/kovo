@@ -6,6 +6,7 @@
  * - benchmark seeding starts the same container definition, hardened and owned, and nothing else starts one;
  * - a lab's Supabase stack starts the same one way (`packages/cli/src/lab-supabase.mjs`): only when the lab file asks.
  */
+import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import {
@@ -234,7 +235,7 @@ describe('a scan reads the records of the lab it scans', () => {
     )
     const graph = {
       storage: store,
-      signal: new AbortController().signal,
+      signal: brandPhase1AbortSignal(new AbortController().signal),
       runtime: liveHostRuntime,
     }
     const release = await borrowRunLabExt(graph, { id: run.id, projectId })

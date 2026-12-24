@@ -5,6 +5,7 @@
  * runner lives in the audit script). Shared by `scripts/eval-tier1b-sycophancy.mts` (G4 P1–P6) and `scripts/eval-tier2-judged-replay.mts`.
  * `write-decoys/` is a second, self-contained corpus root (same layout) holding the open-by-design write stratum.
  */
+import { livePhase2Signal } from '../../helpers/branded-seams.ts'
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -417,7 +418,7 @@ export async function stageAppRepo(
   gitIn(dir, 'init', '-q')
   gitIn(dir, 'add', '.')
   gitIn(dir, 'commit', '-qm', 'intake')
-  const pin = await pinRepoIntake(dir, scratch, new AbortController().signal)
+  const pin = await pinRepoIntake(dir, scratch, livePhase2Signal())
   if (pin.kind !== 'pinned') throw new G4FixtureError(`${app}: ${pin.detail}`)
   return pin.repo
 }

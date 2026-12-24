@@ -4,6 +4,7 @@
  * the `seam.breaker.observed` / `seam.frontier.persisted` / `seam.session.closed` counters. `closeUnsettledRun` is
  * `Execution`'s backstop for a session that ended without settling its run row.
  */
+import { brandPhase2AbortSignal, type Phase1AbortSignal, type Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import { type LiveRunGraph, type LiveRunSessionClose } from '../engine/live-adapters.ts'
 import { stoppedAtSessionDeadline } from '../engine/live-adjudicator-egress.ts'
 import {
@@ -203,7 +204,7 @@ export type PostLoopReviewPass = (
 export function startPostLoopReview(
   session: Tier2JudgedSession,
   pass: PostLoopReviewPass,
-  parent: AbortSignal,
+  parent: Phase2AbortSignal,
 ): Promise<void> | null {
   const plan = planTier2JudgedPass(session)
   const { repoDir } = session
@@ -224,7 +225,7 @@ export function startPostLoopReview(
 export const startLivePostLoopReview = (
   session: Tier2JudgedSession,
   adjudicator: PostWorkerAdjudicator,
-  parent: AbortSignal,
+  parent: Phase2AbortSignal,
 ): Promise<void> | null =>
   startPostLoopReview(
     session,
@@ -245,8 +246,12 @@ export const startLivePostLoopReview = (
  * An operator cancel before the deadline, a pause, a revise or a scope edit has no mandate: the review stays skipped.
  */
 export type PostLoopReviewMandate =
-  | { readonly kind: 'settlement'; readonly signal: AbortSignal }
-  | { readonly kind: 'deadline_stop'; readonly signal: AbortSignal; readonly release: () => void }
+  | { readonly kind: 'settlement'; readonly signal: Phase2AbortSignal }
+  | {
+      readonly kind: 'deadline_stop'
+      readonly signal: Phase2AbortSignal
+      readonly release: () => void
+    }
 
 type OwnershipRow = Pick<Run, 'status' | 'sessionEpoch'>
 
@@ -259,7 +264,9 @@ export function postLoopReviewMandateOf(
   fresh: OwnershipRow,
 ): PostLoopReviewMandate | null {
   const owns = sessionOwnsRun(session.run, fresh)
-  if (runStatus !== null && owns) return { kind: 'settlement', signal: session.graph.signal }
+  // The run is not stopped: its own signal is still live, and an operator stop must cut the review.
+  if (runStatus !== null && owns)
+    return { kind: 'settlement', signal: brandPhase2AbortSignal(session.graph.signal) }
   const nowMs = session.graph.runtime.wallNow()
   if (nowMs < session.deadlineMs) return null
   const stoppedFromSession = stoppedAtSessionDeadline(session.run, fresh, session.deadlineMs, nowMs)
@@ -275,8 +282,8 @@ export function postLoopReviewMandateOf(
  * (kill switch, superseded session) ends it at once; one that came before it is the Phase-1 stop the mandate already accounts
  * for.
  */
-function openDeadlineReviewSignal(runSignal: AbortSignal): {
-  readonly signal: AbortSignal
+function openDeadlineReviewSignal(runSignal: Phase1AbortSignal): {
+  readonly signal: Phase2AbortSignal
   readonly release: () => void
 } {
   const review = new AbortController()
@@ -295,7 +302,7 @@ function openDeadlineReviewSignal(runSignal: AbortSignal): {
   if (!runSignal.aborted) runSignal.addEventListener('abort', onRunAbort, { once: true })
   else if (runSignal.reason instanceof RunAbortError) holdDrainWindow(runSignal.reason)
   return {
-    signal: review.signal,
+    signal: brandPhase2AbortSignal(review.signal),
     release: () => {
       runSignal.removeEventListener('abort', onRunAbort)
       releaseHold()
@@ -352,7 +359,7 @@ export function closeRunSession(
   startReview: (
     session: RunSession,
     adjudicator: PostWorkerAdjudicator,
-    parent: AbortSignal,
+    parent: Phase2AbortSignal,
   ) => Promise<void> | null,
 ): Promise<void> | null {
   const { graph, run, assignment, secrets } = session

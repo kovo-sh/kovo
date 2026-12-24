@@ -7,6 +7,7 @@
  *      references within and across capsules, and `settleRunSessionLeads` streams through it (then disposes it);
  *   3. the Tier 2 Judged pass hydrates ONLY its leads' snapshots (zero reads for an unreferenced run capsule).
  */
+import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -317,7 +318,7 @@ async function pinnedRepo(t: TestContext) {
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'fixture')
-  const pin = await pinRepoIntake(root, join(dir, 'pins'), new AbortController().signal)
+  const pin = await pinRepoIntake(root, join(dir, 'pins'), livePhase2Signal())
   assert.equal(pin.kind, 'pinned')
   return { dir: root, repo: (pin as Extract<typeof pin, { kind: 'pinned' }>).repo }
 }

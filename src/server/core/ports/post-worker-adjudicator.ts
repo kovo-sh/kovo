@@ -6,6 +6,7 @@
  * `post_worker_adjudicator` caller, so the seam send refuses any method but `GET` / `HEAD` (`isBodilessReadMethod`)
  * before the wire; the round never settles, never persists a finding and never feeds the scan's coverage ledger.
  */
+import type { Phase2AbortSignal } from '../lifecycle/phase-signals.ts'
 import type { ExploreScriptOutcome } from './kovo-scan-runtime-proof.ts'
 
 /**
@@ -33,7 +34,7 @@ export interface AdjudicatorExploreRequest {
    * The Judged pass wall's own signal (`openReviewWall`), shared by every round of the pass: the handle's egress aborts
    * on it, never on Phase 1's run signal, which a deadline stop has already aborted.
    */
-  readonly passSignal: AbortSignal
+  readonly passSignal: Phase2AbortSignal
 }
 
 /** A round's end: it ran (its outcome), or the handle was already disposed (zero requests sent). */

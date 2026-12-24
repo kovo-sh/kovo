@@ -9,6 +9,7 @@
  * count and never show an internal row; `confirmedCount` is Tier 1 only; a `complete` run whose only rows are Tier 2 / 3
  * exits 0 even at `failOn: 'low'`.
  */
+import { repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -120,7 +121,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
         kind: 'verified' as const,
         span: {
           spanId: 'span-1',
-          path: 'src/notes.ts',
+          path: repoPath('src/notes.ts'),
           startLine: 3,
           endLine: 9,
           commitSha: 'c'.repeat(40),

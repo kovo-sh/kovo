@@ -10,6 +10,7 @@
  * Invariant (locked by `tests/run-graph-composition-root.test.ts` and `check-architecture-ratchets` G3): `RunGraph`
  * has ZERO optional `?` members — a missing service fails at composition time, never as a silent `?? new X()`.
  */
+import type { Phase1AbortSignal } from '../lifecycle/phase-signals.ts'
 import type { HostRuntime } from '../fx/host-runtime.ts'
 import type { RunScope as NativeRunScope } from '../fx/run-scope.ts'
 import type { NamedSecret } from '../redact/redact-types.ts'
@@ -371,7 +372,8 @@ export interface RunGraph<T extends RunGraphBindings> {
   readonly canaryBroker: T['canaryBroker']
   readonly backend: T['backend']
   readonly profiles: T['profiles']
-  readonly signal: AbortSignal
+  /** The run's own signal: a deadline stop aborts it, so no Phase-2 seam takes it. */
+  readonly signal: Phase1AbortSignal
   readonly permitted: (run: T['run'], origin: string) => boolean
   readonly claimLiveAssignment: (assignment: T['assignment']) => (() => void) | null
   readonly priorQuarantine: (run: T['run']) => readonly T['quarantine'][]

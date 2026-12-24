@@ -5,6 +5,7 @@
  *   (b) a spawn on a lead takes it out of `unassigned_leads`; each row is named once per conversation;
  *   (c) the Root prompt carries one dispatch sentence beside the untouched scoring objective.
  */
+import { operationKey, repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -226,10 +227,10 @@ describe('(b) spawned lead seqs and once-per-conversation rows', () => {
     const h = harness((seq, use) => {
       uses.push(`${use} #${seq}`)
       return seq === 1
-        ? { path: 'src/items/get.ts', line: 12, startLine: 12, endLine: 12, text: 'x' }
+        ? { path: repoPath('src/items/get.ts'), line: 12, startLine: 12, endLine: 12, text: 'x' }
         : null
     })
-    const anchor = { route: 'GET /items/:id', oracle: 'cross_tenant_read' }
+    const anchor = { route: operationKey('GET /items/:id'), oracle: 'cross_tenant_read' }
     h.board.postLead('w9', 'src/items', 'owner check skipped', anchor)
     h.board.postLead('w9', 'src/web', 'role read from the body')
     const first = h.progress()

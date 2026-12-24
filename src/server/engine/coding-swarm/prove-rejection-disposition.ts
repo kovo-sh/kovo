@@ -28,13 +28,15 @@ import type {
   ProofScriptTimelineExchange,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { RejectReasonCode } from '../../core/ports/reject-reason-codes.ts'
-import { canonicalParamsOf } from '../../core/url/exact-operation.ts'
-import { foldHostMarkers } from '../../core/url/host-marker-path.ts'
+import {
+  operationPartsOf,
+  parseCanonicalOperationKey,
+  type CanonicalOperationKey,
+} from '../../core/url/lead-operation-key.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
-import { dispatchQueryOf } from '../../core/http/request-dispatch-identity.ts'
 import { assertNever } from './seam-contracts.ts'
 
 export type ProveDispositionKind = 'confirmed' | 'not_applicable' | ProveGapKind | 'transient'
@@ -77,28 +79,20 @@ export function settlesOperation(d: ProveDisposition): boolean {
   }
 }
 
-/** `METHOD /template` of an operation key (`null`: the key is not that shape). */
-function routeOfKey(operationKey: string): { method: string; template: string } | null {
-  const [method, template] = operationKey.split(' ', 2)
-  return method === undefined || template === undefined ? null : { method, template }
-}
-
 /**
  * The single host-attested actor persona the rejecting round's timeline shows refused (status >= 400) on the operation
  * (method-exact, template-matched); `null` when none or more than one distinct persona was refused (fail closed).
  */
 function refusedActorOf(
-  operationKey: string | null,
+  operation: CanonicalOperationKey | null,
   timeline: readonly ProofScriptTimelineExchange[],
 ): string | null {
-  const route = operationKey === null ? null : routeOfKey(operationKey)
-  if (route === null) return null
+  if (operation === null) return null
   // The timeline's wire route is a pathname: an operation's `?dispatch` query never spells into it.
-  const path = splitOperationSuffix(route.template).path.split('?', 1)[0]!
+  const { method, template: path } = operationPartsOf(operation)
   const personas = new Set<string>()
   for (const x of timeline) {
-    if (x.status < 400 || x.wireRoute === null || canonicalMethod(x.method) !== route.method)
-      continue
+    if (x.status < 400 || x.wireRoute === null || canonicalMethod(x.method) !== method) continue
     const wire = normalizePathTemplate(x.wireRoute)
     if (wire !== path && !matchesTemplate(wire, path) && !matchesTemplate(path, wire)) continue
     personas.add(x.persona)
@@ -117,53 +111,6 @@ const ACTOR_RANK_CODE: RejectReasonCode = 'actor_role_not_below_required'
 const probingActorOf = (outcome: Pick<ProofScriptOutcome, 'decisive'>): string | null => {
   const probe = outcome.decisive?.probe ?? null
   return probe === null || probe.probeAnchor === 'none' ? null : probe.persona
-}
-
-/**
- * `/template[?dispatch][#protocol-op]` of one path under a canonical method. A protocol op or dispatch query carrying a
- * host marker is dropped, as the hop tap drops it.
- */
-export function operationTemplateOf(method: string, path: string): string {
-  const { path: transport, opId } = splitOperationSuffix(path)
-  const template = normalizePathTemplate(foldHostMarkers(transport))
-  const query = transport.includes('?')
-    ? dispatchQueryOf(
-        method,
-        new URL(transport.slice(transport.indexOf('?')), `http://host${template}`),
-      )
-    : ''
-  const route = `${template}${foldHostMarkers(query) === query ? query : ''}`
-  return withOperationSuffix(route, foldHostMarkers(opId) === opId ? opId : '')
-}
-
-/**
- * THE operation identity every prover and explorer surface keys on (prove dispositions, board confirmations, lead
- * anchors, source routes): `METHOD /template[?dispatch][#protocol-op]` of an exact `METHOD /path` text, else `null`
- * (fail closed). Operations multiplexed on one URL stay distinct; any other query or fragment is dropped.
- */
-export function operationRouteOf(raw: string): string | null {
-  const text = raw.trim()
-  const space = text.indexOf(' ')
-  if (space <= 0) return null
-  const method = canonicalMethod(text.slice(0, space))
-  const path = text.slice(space + 1).trim()
-  if (!path.startsWith('/') || path.includes(' ')) return null
-  return `${method} ${operationTemplateOf(method, path)}`
-}
-
-/** {@link operationRouteOf} of a route a worker spelled from source: its parameters (`{id}`, `<int:id>`) read `:id`. */
-export function namedOperationOf(raw: string): string | null {
-  const route = operationRouteOf(raw)
-  if (route === null) return null
-  // The suffix comes off first: `{id}#next-action:x` is a parameter segment carrying an operation.
-  const { path, opId } = splitOperationSuffix(route)
-  return withOperationSuffix(canonicalParamsOf(path), opId)
-}
-
-/** `<operation> oracle`, the settlement key of one operation under one oracle. */
-function operationKeyFrom(op: string, oracle: string): string | null {
-  const route = operationRouteOf(op)
-  return route === null ? null : `${route} ${oracle}`
 }
 
 /**
@@ -188,16 +135,15 @@ type AttestedOperation = Pick<
 > &
   Partial<Pick<ProofScriptOutcome, 'oracle'>>
 
-/** The key of a rejection's decisive probe; `null` without a host anchor or a sound wire route (fail closed). */
-function rejectedProbeKeyOf(probe: ProofDecisiveProbe, oracle: string): string | null {
+/** The operation of a rejection's decisive probe; `null` without a host anchor or a sound wire route (fail closed). */
+function rejectedOperationOf(probe: ProofDecisiveProbe): CanonicalOperationKey | null {
   switch (probe.probeAnchor) {
     case 'tagged':
     case 'adjudicated':
       return probe.wireRoute === null
         ? null
-        : operationKeyFrom(
+        : parseCanonicalOperationKey(
             `${probe.probeMethod} ${withOperationSuffix(`${probe.wireRoute}${probe.dispatch}`, probe.protocolOp)}`,
-            oracle,
           )
     case 'none':
       return null
@@ -212,12 +158,12 @@ function receiptOperationOf(
     ProofScriptOutcome,
     'probeMethod' | 'probeDispatch' | 'probeProtocolOp' | 'pathTemplate'
   >,
-): string | null {
+): CanonicalOperationKey | null {
   const { probeMethod: method, pathTemplate: template, probeProtocolOp } = outcome
   if (!method || !template) return null
   // The receipt probe's own dispatch query: the oracle's path template is a pathname (`normalizePathTemplate`).
   const route = `${template}${outcome.probeDispatch ?? ''}`
-  return operationRouteOf(`${method} ${withOperationSuffix(route, probeProtocolOp)}`)
+  return parseCanonicalOperationKey(`${method} ${withOperationSuffix(route, probeProtocolOp)}`)
 }
 
 /**
@@ -227,34 +173,30 @@ function receiptOperationOf(
 export const confirmedSubjectOf = (
   outcome: Parameters<typeof receiptOperationOf>[0],
   op: string | undefined,
-): string | null => receiptOperationOf(outcome) ?? (op === undefined ? null : operationRouteOf(op))
+): CanonicalOperationKey | null => receiptOperationOf(outcome) ?? (op === undefined ? null : parseCanonicalOperationKey(op))
 
-/** The key the verdict's own host record attests: the confirmed receipt's probe, else the rejection's decisive one. */
-function attestedKeyOf(outcome: AttestedOperation, oracle: string): string | null {
+/** The operation the verdict's own host record attests: the confirmed receipt's probe, else the rejection's decisive one. */
+function attestedOperationOf(outcome: AttestedOperation): CanonicalOperationKey | null {
   const receipt = receiptOperationOf(outcome)
-  if (receipt !== null) return `${receipt} ${oracle}`
+  if (receipt !== null) return receipt
   const probe = outcome.decisive?.probe ?? null
-  return probe === null ? null : rejectedProbeKeyOf(probe, oracle)
+  return probe === null ? null : rejectedOperationOf(probe)
 }
 
 /**
- * The operation key: the `opId` the prove named, else (a flagless `kovo.prove(...)` script names none) the attested one
- * (`attestedKeyOf`). A named `METHOD /path` without its protocol op takes the op the host attests on that same route. A
- * universal proof keys under the oracle its set settlement confirmed through (the verdict's `oracle`), never the
- * `universal` placeholder.
+ * The settled operation: the `opId` the prove named, else (a flagless `kovo.prove(...)` script names none) the attested
+ * one. A named `METHOD /path` without its protocol op takes the op the host attests on that same route.
  */
-function operationKeyOf(
-  input: Pick<ProofScriptInput, 'oracle' | 'opId'>,
+function settledOperationOf(
+  input: Pick<ProofScriptInput, 'opId'>,
   outcome: AttestedOperation,
-): string | null {
-  const oracle = settledOracleOf(input.oracle, outcome)
-  const op = input.opId?.trim()
-  const attested = attestedKeyOf(outcome, oracle)
-  if (op === undefined) return attested
-  const named = operationKeyFrom(op, oracle)
+): CanonicalOperationKey | null {
+  const attested = attestedOperationOf(outcome)
+  if (input.opId === undefined) return attested
+  const named = parseCanonicalOperationKey(input.opId)
   if (named === null || attested === null) return named
   const { path: route, opId } = splitOperationSuffix(attested)
-  return opId !== '' && `${route} ${oracle}` === named ? attested : named
+  return opId !== '' && route === named ? attested : named
 }
 
 /**
@@ -267,7 +209,10 @@ export function proveDispositionOf(
   outcome: ProveOutcomeEvidence & Pick<ProofScriptOutcome, 'timeline'> & AttestedOperation,
 ): ProveDisposition {
   const settlement = classifyProveSettlement(outcome)
-  const operationKey = operationKeyOf(input, outcome)
+  const operation = settledOperationOf(input, outcome)
+  // A universal proof keys under the oracle its set settlement confirmed through, never the `universal` placeholder.
+  const operationKey =
+    operation === null ? null : `${operation} ${settledOracleOf(input.oracle, outcome)}`
   const noRound = reachedNoProveRound(outcome)
   const kind = ((): ProveDispositionKind => {
     if (noRound) return settlement.outcome === 'transient_error' ? 'transient' : 'no_round'
@@ -289,7 +234,7 @@ export function proveDispositionOf(
   const scope = ((): ProveDispositionScope => {
     if (noRound) return { kind: 'no_round' }
     if (settlement.outcome === 'enforced_control')
-      return { kind: 'actor', persona: refusedActorOf(operationKey, outcome.timeline ?? []) }
+      return { kind: 'actor', persona: refusedActorOf(operation, outcome.timeline ?? []) }
     const actorRank = [outcome.reasonCode, outcome.failedStage].includes(ACTOR_RANK_CODE)
     return kind === 'not_applicable' && actorRank
       ? { kind: 'actor', persona: probingActorOf(outcome) }

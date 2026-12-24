@@ -36,10 +36,13 @@ import { createHash } from 'node:crypto'
 import type { Finding } from '../../../domain.ts'
 import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
-import { splitOperationSuffix } from '../../protocol/operation-key.ts'
+import {
+  operationPartsOf,
+  parseCanonicalOperationKey,
+  type CanonicalOperationKey,
+} from '../../core/url/lead-operation-key.ts'
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
 import { BoardReadCursors } from './board-read-cursors.ts'
-import { operationRouteOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import {
   confirmationSeverityOf,
@@ -93,11 +96,11 @@ export type SwarmNoteAudience =
 
 /**
  * The exact operation a lead names (`kovo-board lead <area> --route "METHOD /path" --oracle X`): `route` is the
- * canonical `METHOD /template[?dispatch][#protocol-op]` ({@link operationRouteOf}), `null` when the lead names no operation. Only a confirmation
+ * parsed `METHOD /template[?dispatch][#protocol-op]`, `null` when the lead names no operation. Only a confirmation
  * whose `operationKey` is that operation (and whose oracle matches a non-null `oracle`) settles the lead.
  */
 export interface LeadAnchor {
-  readonly route: string | null
+  readonly route: CanonicalOperationKey | null
   readonly oracle: string | null
 }
 
@@ -109,16 +112,6 @@ export type LeadPost =
   | { readonly kind: 'posted'; readonly event: SwarmBoardEvent }
   | { readonly kind: 'duplicate'; readonly event: SwarmBoardEvent }
 
-/** The parts of an exact operation ({@link operationRouteOf}; `''`: no dispatch / protocol op), `null` for any other shape. */
-function routeOf(raw: string) {
-  const route = operationRouteOf(raw)
-  if (route === null) return null
-  const { path, opId } = splitOperationSuffix(route)
-  const space = path.indexOf(' ')
-  const [template = '', dispatch = ''] = path.slice(space + 1).split('?', 2)
-  return { method: path.slice(0, space), template, dispatch, opId }
-}
-
 /**
  * Whether a confirmation's `operationKey` is the lead's exact route: method-exact, and the same path template (or one
  * template matching the other's concrete path). A lead naming a dispatch query or protocol op takes only that operation;
@@ -126,9 +119,12 @@ function routeOf(raw: string) {
  * absolute URL) never matches: an unrelated confirmation never settles a lead.
  */
 export function operationMatchesLeadRoute(route: string, operationKey: string): boolean {
-  const a = routeOf(route)
-  const b = routeOf(operationKey)
-  if (a === null || b === null || a.method !== b.method) return false
+  const lead = parseCanonicalOperationKey(route)
+  const confirmed = parseCanonicalOperationKey(operationKey)
+  if (lead === null || confirmed === null) return false
+  const a = operationPartsOf(lead)
+  const b = operationPartsOf(confirmed)
+  if (a.method !== b.method) return false
   if (a.opId !== '' && a.opId !== b.opId) return false
   if (a.dispatch !== '' && a.dispatch !== b.dispatch) return false
   const [x, y] = [a.template, b.template]
@@ -270,13 +266,11 @@ function anchorTagOf(a: LeadAnchor): string {
   return anchor === '' ? '' : ` [${anchor}]`
 }
 
-/** A {@link LeadAnchor} in canonical form (`route` via {@link operationRouteOf}, trimmed `oracle`); throws on a bad route. */
-function canonicalAnchorOf(caller: string, anchor: LeadAnchor): LeadAnchor {
-  const route = anchor.route === null ? null : operationRouteOf(anchor.route)
-  if (anchor.route !== null && route === null)
-    throw new Error(`SwarmBoard.${caller}: route '${anchor.route}' is not 'METHOD /path'`)
-  return { route, oracle: anchor.oracle?.trim() || null }
-}
+/** A {@link LeadAnchor} with its free-text oracle trimmed (blank: `null`); its route was parsed when it was minted. */
+const trimmedAnchorOf = ({ route, oracle }: LeadAnchor): LeadAnchor => ({
+  route,
+  oracle: oracle?.trim() || null,
+})
 
 /**
  * One raw board event as a single deterministic line (worker deltas, Coordinator footers, handoff seeds). The lines a
@@ -505,7 +499,7 @@ export class SwarmBoard {
    * canonicalized to a whole-segment path prefix ({@link canonicalLeaseArea}, no whitespace inside a segment); any
    * other (label-style) area falls back to the poster's spawn area, so a lead never starves on a label no area can
    * overlap (`board.lead_area_fallback`). An identical lead (same canonical area, route and whitespace-folded uncut
-   * text hash) is not re-appended (`board.lead_duplicate`). A non-null `anchor.route` must be the `METHOD /path` shape.
+   * text hash) is not re-appended (`board.lead_duplicate`).
    */
   postLead(
     workerId: string,
@@ -516,7 +510,7 @@ export class SwarmBoard {
     this.assertLive()
     const raw = targetArea.trim()
     if (raw.length === 0) throw new Error('SwarmBoard.postLead: target area is required')
-    const { route, oracle } = canonicalAnchorOf('postLead', anchor)
+    const { route, oracle } = trimmedAnchorOf(anchor)
     const area = this.leadAreaOf(workerId, raw)
     const body = boundBoardEntryText(text, this.onTruncated)
     if (body.length === 0) throw new Error('SwarmBoard.postLead: text must be non-empty')
@@ -582,7 +576,7 @@ export class SwarmBoard {
     if (this.factPlane.kind === 'unbound')
       throw new Error('SwarmBoard.postFact: no vault scrubber bound (fail closed)')
     const { plane } = this.factPlane
-    const scope = canonicalAnchorOf('postFact', anchor)
+    const scope = trimmedAnchorOf(anchor)
     const body = boundBoardEntryText(plane.scrubber.scrub(text), this.onTruncated)
     if (body.length === 0) throw new Error('SwarmBoard.postFact: text must be non-empty')
     const key = `${scope.route ?? ''}\u0000${scope.oracle ?? ''}\u0000${body}`

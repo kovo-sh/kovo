@@ -13,6 +13,7 @@
  * input: `sessionSecretValuesOf`) never anchors an actor's identity. It is dropped from each witness's member custody before
  * the resolver and the kernel premise it builds see it.
  */
+import { NO_FRAMING_HEADERS } from '../../../core/http/framing-headers.ts'
 import { norm } from '../../inline/live-tenancy-baseline-helpers.ts'
 import { assertNever } from '../../../../shared/run-status.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
@@ -616,7 +617,7 @@ export async function corroborateSingleSoftDenial(input: {
     brokeredReadRequest({
       origin: probe.origin,
       pathAndQuery: route,
-      framingHeaders: [],
+      framingHeaders: NO_FRAMING_HEADERS,
       credKey: probe.actorPersona,
       timeoutMs: port.budgetMs(),
     }),

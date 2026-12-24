@@ -17,6 +17,7 @@
  *
  * Exit 0 ok, 1 when `--fail-on-regression` and `--diff` lost a confirmation or an admitted lead, 2 usage / input error.
  */
+import { brandPhase2AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -89,7 +90,7 @@ async function judgeConfigOf(values: {
   const pin = await pinRepoIntake(
     resolve(values.repo),
     resolveKovoTmpDir(),
-    new AbortController().signal,
+    brandPhase2AbortSignal(new AbortController().signal),
   )
   if (pin.kind === 'unpinned')
     throw new UsageError(`--repo ${values.repo}: no intake commit (${pin.detail})`)

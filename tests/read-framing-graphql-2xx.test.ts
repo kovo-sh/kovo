@@ -14,6 +14,7 @@
  *    `planRoleOrderMirrors` mints that superior's `RoleOrderWitness` arms; a mutation, a served 2xx, an
  *    unauthenticated envelope, a lossy (JSON-only) body or a batch is never replayed.
  */
+import { framingHeadersOf, NO_FRAMING_HEADERS } from '../src/server/core/http/framing-headers.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
@@ -456,7 +457,7 @@ describe('host re-deny replay of a GraphQL POST read: 200 structured denial + Ro
       hop: {
         method: 'POST',
         pathAndQuery: GQL,
-        framingHeaders: [['content-type', 'application/json']] as const,
+        framingHeaders: framingHeadersOf({ 'content-type': 'application/json' }, () => false),
         body: JSON.stringify(gql('42')),
       },
     }
@@ -474,5 +475,5 @@ describe('host re-deny replay of a GraphQL POST read: 200 structured denial + Ro
 
 const aliveArm = {
   exchangeId: 'alive',
-  hop: { method: 'GET', pathAndQuery: '/api/me', framingHeaders: [], body: null },
+  hop: { method: 'GET', pathAndQuery: '/api/me', framingHeaders: NO_FRAMING_HEADERS, body: null },
 }

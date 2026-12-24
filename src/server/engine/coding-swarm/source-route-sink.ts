@@ -14,11 +14,12 @@
  */
 import { join } from 'node:path'
 import { isHttpMethod } from '../../core/url/exact-operation.ts'
+import { parseSourceOperationKey, splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import { parseRepoRelativePath, type RepoRelativePath } from '../../core/path/repo-relative-path.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { redact } from '../../redact.ts'
 import { loadJailedSourceLines, type JailedSourceLines } from '../source-tools.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
-import { namedOperationOf } from './prove-rejection-disposition.ts'
 import { operationShapeKeyOf } from './route-ledger-operation.ts'
 import { routeShapeKeyOf } from './route-mount-prefix.ts'
 import { isStateChangingOp } from './route-write-siblings.ts'
@@ -31,7 +32,7 @@ const SOURCE_ANCHOR_CONTEXT_LINES = 12
 
 /** One host-verified `path:line` (repo-relative, 1-based) that exists in the run's checkout. */
 export interface SourceAnchorPacket {
-  readonly path: string
+  readonly path: RepoRelativePath
   readonly line: number
 }
 
@@ -85,50 +86,51 @@ type SinkState =
   | { readonly kind: 'unbound' }
   | { readonly kind: 'bound'; readonly run: SourceRouteRun }
 
-type SourceLoader = (path: string) => JailedSourceLines
+type SourceLoader = (path: RepoRelativePath) => JailedSourceLines
 
-const REPOS_PREFIX = '/repos/'
 const UNBOUND = 'no run is bound to the source-route sink'
 
 const refused = (reason: string) => ({ kind: 'refused', reason }) as const
 
-/** Verify `[/repos/]path:line` against the checkout; `lines` is its whole file. */
-function anchoredFileOf(load: SourceLoader, raw: string) {
+/** Parse `[/repos/]path:line` (lexically jailed) and verify it against the checkout. */
+function anchorPacketOf(load: SourceLoader, raw: string): AnchorRead {
   const text = raw.trim()
   const colon = text.lastIndexOf(':')
   const line = Number(text.slice(colon + 1))
   if (colon <= 0 || !Number.isSafeInteger(line) || line < 1)
     return refused(`'${text}' is not file:line (one 1-based line)`)
-  const named = text.slice(0, colon)
-  const source = load(named.startsWith(REPOS_PREFIX) ? named.slice(REPOS_PREFIX.length) : named)
-  if (!source.ok) return refused(`${text}: ${source.errorCode}: ${source.message}`)
-  const { relPath, lines } = source
-  // A final newline ends the last line; it does not open another one.
-  const total = lines.at(-1) === '' ? lines.length - 1 : lines.length
-  if (line > total) return refused(`${text}: line out of range (${relPath} has ${total} lines)`)
-  return { kind: 'verified', path: relPath, line, lines: lines.slice(0, total) } as const
+  const parsed = parseRepoRelativePath(text.slice(0, colon).trim())
+  if (parsed.kind === 'rejected') return refused(`${text}: ${parsed.code}: ${parsed.message}`)
+  const packet = { path: parsed.path, line }
+  const read = anchoredFileOf(load, packet)
+  return read.kind === 'refused' ? read : { kind: 'verified', packet }
 }
 
-function anchorPacketOf(load: SourceLoader, raw: string): AnchorRead {
-  const read = anchoredFileOf(load, raw)
-  if (read.kind === 'refused') return read
-  return { kind: 'verified', packet: { path: read.path, line: read.line } }
+/** Read an anchor's whole file (`lines`); refused when it no longer reads or lost the anchored line. */
+function anchoredFileOf(load: SourceLoader, { path, line }: SourceAnchorPacket) {
+  const text = `${path}:${line}`
+  const source = load(path)
+  if (!source.ok) return refused(`${text}: ${source.errorCode}: ${source.message}`)
+  const { lines } = source
+  // A final newline ends the last line; it does not open another one.
+  const total = lines.at(-1) === '' ? lines.length - 1 : lines.length
+  if (line > total) return refused(`${text}: line out of range (${path} has ${total} lines)`)
+  return { kind: 'verified', lines: lines.slice(0, total) } as const
 }
 
 /** One `METHOD /path file:line [guard note]` row, tab- or blank-separated (`string`: why it is refused). */
 function routeRowOf(load: SourceLoader, raw: string): SourceRouteRow | string {
   const cells = raw.includes('\t') ? raw.split('\t') : raw.split(' ')
   const [method = '', path = '', at = '', ...note] = cells.map(c => c.trim()).filter(Boolean)
-  const route = namedOperationOf(`${method} ${path}`)
+  const route = parseSourceOperationKey(`${method} ${path}`)
   if (route === null || at === '') return 'not METHOD /path file:line [guard]'
-  const space = route.indexOf(' ')
-  const verb = route.slice(0, space)
+  const { method: verb, path: pathTemplate } = splitLeadOperationKey(route)
   if (!isHttpMethod(verb)) return `'${method}' is not one HTTP method (write one row per method)`
   const read = anchorPacketOf(load, at)
   if (read.kind === 'refused') return read.reason
   return {
     method: verb,
-    pathTemplate: route.slice(space + 1),
+    pathTemplate,
     at: `${read.packet.path}:${read.packet.line}`,
     note: redact(note.join(' ')),
   }
@@ -222,9 +224,10 @@ export class SourceRouteSink {
     if (anchor === undefined) return { kind: 'unanchored' }
     const load = this.loader()
     if (typeof load === 'string') return refused(load)
-    const read = anchoredFileOf(load, `${anchor.path}:${anchor.line}`)
+    const read = anchoredFileOf(load, anchor)
     if (read.kind === 'refused') return read
-    const { path, line, lines } = read
+    const { path, line } = anchor
+    const { lines } = read
     const startLine = Math.max(1, line - SOURCE_ANCHOR_CONTEXT_LINES)
     const endLine = Math.min(lines.length, line + SOURCE_ANCHOR_CONTEXT_LINES)
     const text = lines.slice(startLine - 1, endLine).join('\n')

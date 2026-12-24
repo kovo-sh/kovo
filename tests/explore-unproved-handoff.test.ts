@@ -5,6 +5,7 @@
  * principal of equal or higher rank is recorded on the very object the probe read (fail closed otherwise, before any
  * attorney call; advisory `ciExitPolicy: 0`).
  */
+import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -284,7 +285,7 @@ async function fixture(
       runtime: liveHostRuntime,
       trace: createSeamTrace(),
       storage: recording,
-      signal: new AbortController().signal,
+      signal: brandPhase1AbortSignal(new AbortController().signal),
       backend: null,
       profiles: [],
     },

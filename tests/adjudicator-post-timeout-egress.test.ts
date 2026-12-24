@@ -12,6 +12,7 @@
  * `buildV9LiveSeam` wires `v9AdjudicatorTransportOf`) against one
  * host-owned 127.0.0.1 HTTP fixture. Defensive QA verification only.
  */
+import { livePhase2Signal } from './helpers/branded-seams.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
@@ -139,7 +140,7 @@ async function explore(f: Fixture, script: string, passDeadlineMs: number): Prom
     signal: new AbortController().signal,
     timeoutMs: 3_000,
     passDeadlineMs,
-    passSignal: new AbortController().signal,
+    passSignal: livePhase2Signal(),
   })
   assert.equal(res.kind, 'ran')
   if (res.kind !== 'ran') throw new Error('unreachable')

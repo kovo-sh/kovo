@@ -10,6 +10,7 @@
  *      `finally` BEFORE teardown, and disposes it at once when no pass runs.
  *   4. Prompt + tool surface: `There is no network.` / `No network` only offline; the live text names `kovo-run`.
  */
+import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -186,7 +187,7 @@ async function attorneyKovoRun(
     leadId: 'lead-1',
     signal: new AbortController().signal,
     passDeadlineMs: Date.now() + 5_000,
-    passSignal: new AbortController().signal,
+    passSignal: livePhase2Signal(),
   })
 }
 

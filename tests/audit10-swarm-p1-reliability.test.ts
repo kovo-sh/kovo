@@ -10,6 +10,7 @@
  *   12 a message to a finishing child is read, else listed undelivered in its report;
  *   13 `wait_for_workers` never wakes on what the Root already read.
  */
+import { operationKey } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import {
   existsSync,
@@ -206,7 +207,7 @@ describe('A10-06: the receipt plane is a projection of the board', () => {
 describe('A10-07: an attempt cancels only siblings whose lead it settled', () => {
   it('keeps every sibling running on an unrelated confirmation; the matching one stops the anchored ones', async () => {
     const f = poolOf({ complete: parked })
-    const lead = { route: 'GET /api/items/:id', oracle: 'bola' }
+    const lead = { route: operationKey('GET /api/items/:id'), oracle: 'bola' }
     for (const id of ['w1', 'w2', 'w3']) f.launch(id, lead, 'g1')
     f.launch('w4', UNANCHORED_LEAD, 'g1')
     const stopping = (): (number | undefined)[] => [

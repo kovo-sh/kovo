@@ -25,6 +25,7 @@
  * already attempted this run (keyed on the caller's `runScope`, never the per-round send port), sends nothing. The brokered pair arms the agent's NEXT proof round only: this never re-resolves or
  * re-runs a proof (zero automatic re-proof loops).
  */
+import { NO_FRAMING_HEADERS } from '../../../../core/http/framing-headers.ts'
 import { headerCI } from '../../../../core/http/header-read.ts'
 import {
   foldSetCookieEntry,
@@ -230,7 +231,7 @@ async function arm(
       brokeredReadRequest({
         origin: probe.origin,
         pathAndQuery: target,
-        framingHeaders: [],
+        framingHeaders: NO_FRAMING_HEADERS,
         credKey,
         timeoutMs,
       }),
@@ -417,7 +418,7 @@ async function sendParentPair(
       brokeredReadRequest({
         origin: probe.origin,
         pathAndQuery: target,
-        framingHeaders: [],
+        framingHeaders: NO_FRAMING_HEADERS,
         credKey,
         timeoutMs,
       }),

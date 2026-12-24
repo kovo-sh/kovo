@@ -6,6 +6,7 @@
  * proves the look-alike is refused; its vulnerable twin, differing only in the fact that matters, still passes, so no
  * seal holds by refusing everything.
  */
+import { livePhase2Signal } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -695,7 +696,7 @@ async function pinned(t: TestContext, files: Readonly<Record<string, string>>) {
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'fixture')
-  const pin = await pinRepoIntake(dir, tmpdir(), new AbortController().signal)
+  const pin = await pinRepoIntake(dir, tmpdir(), livePhase2Signal())
   assert.ok(pin.kind === 'pinned')
   t.after(() => releaseRepoIntake(pin))
   return pin.repo

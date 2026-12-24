@@ -8,6 +8,7 @@
  *   - dismissal is run-scoped, persists its note and leaves every machine count alone;
  *   - the run model counts open reviewed rows only, and no lead of any tier enters `confirmed`.
  */
+import { repoPath } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -122,7 +123,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
         kind: 'verified' as const,
         span: {
           spanId: 'span-1',
-          path: 'src/notes.ts',
+          path: repoPath('src/notes.ts'),
           startLine: 3,
           endLine: 9,
           commitSha: 'c'.repeat(40),
@@ -166,6 +167,7 @@ function sourceEvidence(intake: SourceEvidenceIntakeRef): SettledSourceEvidence 
           kind: 'verified',
           span: {
             ...citation,
+            path: repoPath(citation.path),
             spanId: 'span-t3',
             commitSha,
             fileSha256: 'f'.repeat(64),

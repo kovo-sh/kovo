@@ -27,6 +27,7 @@
  * Live artifacts: `<out-dir>/trials.jsonl` (one line per conversation, as it settles) and `<out-dir>/report.json`.
  * Exit: 0 dry run valid / an arm passes Gate G1, 1 no arm passes (failed or incomplete), 2 usage / setup error.
  */
+import { brandPhase1AbortSignal, brandPhase2AbortSignal } from '../../src/server/core/lifecycle/phase-signals.ts'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -800,7 +801,7 @@ function openSession(
     assignment: { id: 'stratified-fp' } as ReviewerSession['assignment'],
     secrets: [],
     turnSource: 'llm',
-    graph: { storage, signal: opts.signal, backend, profiles, runtime: liveHostRuntime },
+    graph: { storage, signal: brandPhase1AbortSignal(opts.signal), backend, profiles, runtime: liveHostRuntime },
   }
 }
 
@@ -821,7 +822,10 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport> {
   const trials: Trial[] = []
   try {
     const session = openSession(storage, opts, backend)
-    const wall = openReviewWall(session.graph, opts.wallMs)
+    const wall = openReviewWall(
+      { signal: brandPhase2AbortSignal(session.graph.signal), runtime: session.graph.runtime },
+      opts.wallMs,
+    )
     try {
       const appKey = (c: ScreenCase): string => join(c.root, 'apps', c.item.app)
       // Every app binds before the first conversation: binding resets the run's shared provider circuit.

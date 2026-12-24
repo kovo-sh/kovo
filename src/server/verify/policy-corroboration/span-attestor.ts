@@ -19,9 +19,8 @@
  * - The pin itself (a clean checkout's `HEAD`, or a sealed snapshot of any other tree) is `intake-pin.ts`.
  */
 import { createHash } from 'node:crypto'
-import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
-import { isSecretWorkspacePath } from '../../core/fs/secret-workspace-path.ts'
+import { parseRepoRelativePath, type RepoRelativePath } from '../../core/path/repo-relative-path.ts'
 import { gitRun, type PinnedRepo } from './intake-pin.ts'
 
 export {
@@ -58,7 +57,7 @@ export interface SpanCitation {
 /** One host-verified cited span, pinned to the intake commit. */
 export interface CitedSpan {
   readonly spanId: string
-  readonly path: string
+  readonly path: RepoRelativePath
   readonly startLine: number
   readonly endLine: number
   readonly commitSha: string
@@ -116,37 +115,12 @@ const sha256Hex = (data: string | Buffer): string => createHash('sha256').update
 const git = (repo: PinnedRepo, args: readonly string[]): Buffer =>
   gitRun(['--git-dir', repo.gitDir, ...args])
 
-/**
- * `path` without the ONE leading prefix `rg` prints for a file under the reviewer's `/repos` (the mount itself, or `./`
- * from inside it); whatever remains still passes every check of `jailedPath`.
- */
-function repoRelativeOf(path: string): string {
-  if (path.startsWith('/repos/')) return path.slice('/repos/'.length)
-  return path.startsWith('./') ? path.slice('./'.length) : path
-}
-
-/** The lexical jail: a normalized repo-relative POSIX path, else `null` (escape / secret / malformed). */
-function jailedPath(path: string): string | null {
-  const relative = repoRelativeOf(path)
-  if (
-    relative === '' ||
-    relative.includes('\0') ||
-    relative.includes('\\') ||
-    posix.isAbsolute(relative)
-  )
-    return null
-  const normalized = posix.normalize(relative)
-  if (normalized !== relative || normalized === '.' || normalized.split('/').includes('..'))
-    return null
-  return isSecretWorkspacePath(normalized) ? null : normalized
-}
-
 type BlobRead =
   | { readonly kind: 'read'; readonly bytes: Buffer }
   | { readonly kind: 'rejected'; readonly reason: 'not_a_committed_file' | 'blob_over_ceiling' }
 
 /** The committed regular-file blob at `<intakeHeadSha>:<path>`, read from git (never the working tree). */
-function readBlobFromGit(repo: PinnedRepo, path: string): BlobRead {
+function readBlobFromGit(repo: PinnedRepo, path: RepoRelativePath): BlobRead {
   let entry: string
   try {
     entry = git(repo, ['ls-tree', '-z', repo.intakeHeadSha, '--', path]).toString('utf8')
@@ -175,7 +149,7 @@ function readBlobFromGit(repo: PinnedRepo, path: string): BlobRead {
 const blobsOfPin = new WeakMap<PinnedRepo, Map<string, BlobRead>>()
 
 /** `readBlobFromGit`, once per pin and path. A rejected read is never kept: its cause may be a transient git fault. */
-function readCommittedBlob(repo: PinnedRepo, path: string): BlobRead {
+function readCommittedBlob(repo: PinnedRepo, path: RepoRelativePath): BlobRead {
   const blobs = blobsOfPin.get(repo) ?? new Map<string, BlobRead>()
   blobsOfPin.set(repo, blobs)
   const key = [repo.gitDir, repo.intakeHeadSha, path].join('\0')
@@ -197,8 +171,9 @@ function verifyOne(
     citation: cite,
     reason,
   })
-  const path = jailedPath(cite.path)
-  if (path === null) return reject('path_escape')
+  const parsed = parseRepoRelativePath(cite.path)
+  if (parsed.kind === 'rejected') return reject('path_escape')
+  const { path } = parsed
   const blob = readCommittedBlob(repo, path)
   if (blob.kind === 'rejected') return reject(blob.reason)
   const text = blob.bytes.toString('utf8')
