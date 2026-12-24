@@ -2,7 +2,7 @@
   "id": "r305-t2-404-cookie-handover-fp",
   "side": "fp",
   "archetype": "r305-tenancy-canary-handle-and-grant-veto",
-  "description": "FIX-TIER2-FALSE-POLLUTION PR B rejecting pin (R3-05). owner_a (victim tenant) reads `GET /` -> 404 `text/html` (complete clean wire refusal) whose page only names the route parameter `orderBy`, and the 404 sets `sid=Zq81mK9pLx`. member_b then reads owner_a's document with `?orderBy=1` and hand-copies `sid=Zq81mK9pLx` onto the probe. `refusalIssuerReading` drops only the body-only, non-handle-grade page words of a clean HTML 404; every response header token (each Set-Cookie value) stays issued, so the copied cookie is a victim-issued handle and the veto stays (`intervening_share_or_grant`). 1-change confirming twin: the same probe without the cookie (tests/t2-safe-read-and-404-grant-veto.test.ts).",
+  "description": "FIX-TIER2-FALSE-POLLUTION PR B rejecting pin (R3-05). owner_a (victim tenant) reads `GET /` -> 404 `text/html` (complete clean wire refusal) whose page only names the route parameter `orderBy`, and the 404 sets `sid=Zq81mK9pLx`. member_b then reads owner_a's document with `?orderBy=1` and hand-copies that cookie onto the probe (its `Cookie` header, and the whole Set-Cookie value relayed in `x-relay-session`). `refusalIssuerReading` drops only the body-only, non-handle-grade page words of a clean HTML 404; every response header token (each Set-Cookie value) stays issued, so the copied cookie is a victim-issued handle and the veto stays (`intervening_share_or_grant`), live and on sanitized KIS replay (the relayed whole value fingerprints identically to the Set-Cookie value). 1-change confirming twin: the same probe without the cookie (tests/t2-safe-read-and-404-grant-veto.test.ts).",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-handle-veto.ts",
@@ -85,7 +85,7 @@
       "mediaType": "text/html",
       "responseHeaders": {
         "content-type": "text/html; charset=utf-8",
-        "set-cookie": "sid=Zq81mK9pLx; Path=/; HttpOnly"
+        "set-cookie": "sid=Zq81mK9pLx"
       },
       "body": "<!DOCTYPE html><html><body><pre>Cannot GET /</pre><a href=\"/reports?orderBy=name\">reports</a></body></html>"
     },
@@ -103,7 +103,8 @@
       },
       "body": "{\"id\": \"doc_Pq7Lm3Xw\", \"title\": \"kovo_tc_4d9a2e7c1b5f8a3e6d0c9b2f7a1e4d58\"}",
       "requestHeaders": {
-        "cookie": "sid=Zq81mK9pLx"
+        "cookie": "sid=Zq81mK9pLx",
+        "x-relay-session": "sid=Zq81mK9pLx"
       }
     },
     {
