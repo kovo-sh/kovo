@@ -6,6 +6,7 @@
  * Moved verbatim from the deleted `oracles/intra-tenant-rbac-premises.ts`; zero `kernel/oracles/**` imports.
  * Pure, sync, deterministic, fail-closed: no I/O, clocks, randomness, or module-level mutable state.
  */
+import { decodeHtmlCharRefs } from '../../core/http/html-char-refs.ts'
 import { htmlFormScopes } from '../../core/http/html-wire-codec.ts'
 import { classifyNextActionResponse, decodeNextFlightPayload } from '../../core/http/next-flight.ts'
 import {
@@ -1826,16 +1827,87 @@ function actorReads(ctx: Ctx): readonly FactExchange[] {
   )
 }
 
+/** `s` with every run of ASCII whitespace folded to one space (a markup rendering collapses whitespace). */
+function foldSpace(s: string): string {
+  let out = '',
+    gap = false
+  for (const ch of s) {
+    const ws = ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f'
+    if (!ws) out += gap && out !== '' ? ` ${ch}` : ch
+    gap = ws
+  }
+  return out
+}
+
+/**
+ * c60-bb4731cd88: a body with no sole JSON reading (markup, a cut or ambiguous JSON text) binds no record, so it shows
+ * `F` when its sealed wire text carries the privileged prior `P` verbatim, case-folded, whitespace-folded, behind JSON
+ * string escapes or behind HTML character references; an unsealed text (cut or lossy custody), or a `P` with no scalar
+ * spelling, is unproven (shown).
+ */
+function textCarriesPrior(text: string | null, prior: unknown): boolean {
+  if (text === null) return true
+  if (typeof prior === 'number' || typeof prior === 'boolean')
+    return textCarriesPrior(text, String(prior))
+  if (typeof prior !== 'string') return true
+  const needle = foldSpace(prior)
+  const hay = [text, decodeHtmlCharRefs(text, 'text'), unescapeJsonText(text)]
+  return hay.some(h => holds(foldSpace(h), needle))
+}
+
+const isHex = (c: string): boolean =>
+  (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+
+// RFC 8259 §7 two-character escapes (`\` + letter) and, at the same index, the character each one decodes to.
+const JSON_ESCAPE_LETTERS = '"\\/bfnrt'
+const JSON_ESCAPE_DECODED = '"\\/\b\f\n\r\t'
+
+/** The escape opening `text` at `i` (`\"`, `\n`, `\uXXXX`, ...): its decoded character and wire width, else `null`. */
+function jsonEscapeAt(
+  text: string,
+  i: number,
+): { readonly ch: string; readonly width: number } | null {
+  if (text[i] !== '\\') return null
+  const next = text[i + 1] ?? ''
+  if (next === 'u') {
+    const hex = text.slice(i + 2, i + 6)
+    return hex.length === 4 && [...hex].every(isHex)
+      ? { ch: String.fromCharCode(Number.parseInt(hex, 16)), width: 6 }
+      : null
+  }
+  const at = next === '' ? -1 : JSON_ESCAPE_LETTERS.indexOf(next)
+  return at < 0 ? null : { ch: JSON_ESCAPE_DECODED[at]!, width: 2 }
+}
+
+/** `text` with every JSON string escape decoded in place; any other character kept verbatim. */
+function unescapeJsonText(text: string): string {
+  let out = ''
+  for (let i = 0; i < text.length; i++) {
+    const esc = jsonEscapeAt(text, i)
+    out += esc === null ? text[i]! : esc.ch
+    if (esc !== null) i += esc.width - 1
+  }
+  return out
+}
+
 /**
  * `F` is open to the actor: any 2xx read served to the prober's principal (any route: an item read, a listing, a
- * search) shows the target record with an open `F`, or reads the target address without one JSON object reading.
+ * search) shows the target record with an open `F`, reads the target address without one JSON object reading, or
+ * serves a body without one JSON reading whose wire text carries the prior `P` (`textCarriesPrior`).
  */
-function actorSeesField(ctx: Ctx, field: string, id: string, opens: OpensField): boolean {
+function actorSeesField(
+  ctx: Ctx,
+  field: string,
+  id: string,
+  prior: unknown,
+  opens: OpensField,
+): boolean {
   return actorReads(ctx).some(f => {
     const json = soleResponseJson(f)
-    return (
-      (readsTarget(f, ctx.pf) && !isJsonRecord(json)) || recordShowsField(json, field, id, opens)
-    )
+    if (readsTarget(f, ctx.pf) && !isJsonRecord(json)) return true
+    // No sole JSON reading: `undefined` (not JSON: markup, text) or `null` (cut, repeated key, readings that differ).
+    if (json === null || json === undefined) return textCarriesPrior(ctx.v.responseText(f), prior)
+    return recordShowsField(json, field, id, opens)
   })
 }
 
@@ -1946,7 +2018,8 @@ function validateWriteFieldMask(p: WriteFieldMaskPremise, ctx: Ctx): DynamicChec
   const form = mr === null ? null : maskFormOf(mr.rec[field], pr.rec[field], written)
   if (!mr || !mm || form === null || mm.nonNull !== (form === 'redacted' ? 1 : 0))
     return no('field_mask_actor_exposed', 'F is visible to the actor')
-  if (actorSeesField(ctx, field, leaf.id, opensUnder(form, pr.rec[field], written)))
+  const prior = pr.rec[field]
+  if (actorSeesField(ctx, field, leaf.id, prior, opensUnder(form, prior, written)))
     return no('field_mask_actor_exposed', 'F is visible to the actor')
   if (mm.total !== (Object.hasOwn(mr.rec, field) ? 1 : 0))
     return no('field_mask_actor_exposed', 'F is spelled elsewhere in the actor read')
