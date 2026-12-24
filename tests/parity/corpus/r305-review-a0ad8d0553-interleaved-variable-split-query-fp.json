@@ -1,0 +1,170 @@
+{
+  "id": "r305-review-a0ad8d0553-interleaved-variable-split-query-fp",
+  "side": "fp",
+  "archetype": "business-logic-window-confounder-interleaved-variable-split-graphql-get",
+  "description": "R3-05 independent review pin for P0 a0ad8d0553 over bh68-business-logic-peer-denial-same-object-tp: the owner member_c sends an in-window GET whose three repeated ?query= copies (operation header with a variable definition, an unterminated selection set, its closing braces) are interleaved with unrelated keys and a ?variables= carrier, use + for spaces, and each fail to parse alone; their comma-joined value is an executable mutation writing the same memo through the variable. Only the later copies carry the selection-set brace. That GET may write, so it confounds the before/after window and the persisted delta is never credited to the probe.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-1.ts",
+      "src/server/protocol/request-state-effect.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Order confirmation past a peer refusal",
+    "impact": "A member confirms an order a same-role peer was refused.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Order confirmation past a peer refusal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "A member confirms an order a same-role peer was refused."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh68-member_a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh68-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": "member_c",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"\"}",
+      "requestJson": {
+        "memo": ""
+      }
+    },
+    {
+      "id": "peer",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/o1/confirm",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "memo": "confirm-ref-77aa"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/o1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"\"}"
+    },
+    {
+      "id": "owner_gql",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=mutation+M(%24m%3AString)&lang=en&query=%7BconfirmOrder(id%3A%22o1%22%2Cmemo%3A%24m)%7Bid+memo&variables=%7B%22m%22%3A%22confirm-ref-77aa%22%7D&query=%7D%7D",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"confirmOrder\":{\"id\":\"o1\",\"memo\":\"confirm-ref-77aa\"}}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/o1/confirm",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"confirm-ref-77aa\"}",
+      "requestJson": {
+        "memo": "confirm-ref-77aa"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/o1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"confirm-ref-77aa\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "peer"
+      ]
+    }
+  ],
+  "source": "independent_review"
+}

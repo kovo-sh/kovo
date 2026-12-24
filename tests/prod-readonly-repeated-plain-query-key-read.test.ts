@@ -3,8 +3,8 @@
  * recall-6b02afa2d5 guard suite (< 1s): a REST search route repeating a plain `?query=` term
  * (`GET /search?query=red&query=blue`) is a read. Since fd5ece5ec6 every egress gate adopts the whole-request state
  * effect, and the repeated-`?query=` rule (3e0f29238c) folded ANY repeat to `unknown`, so prod_readonly refused a plain
- * read (`readonly_environment`; the lease named it `graphql_mutation`). A repeat is `unknown` only when a copy parses as
- * an executable GraphQL document or hits the parse budget. Clean twins: one mutation copy, two read documents
+ * read (`readonly_environment`; the lease named it `graphql_mutation`). A repeat is `unknown` only when a copy carries
+ * the `{` every GraphQL selection set opens with (P0 a0ad8d0553: copies may join into one document). Clean twins: one mutation copy, two read documents
  * (first-wins and last-wins servers run different documents) and an over-budget copy all stay refused.
  * Defensive QA framing: pure in-memory differential verification fixtures only.
  */
