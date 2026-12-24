@@ -596,6 +596,96 @@ describe('systemic-26480daf7e: ONE required arm-relation check on every sameTarg
     assert.equal(sameTargetExceptValue(rpc({ id: 7 }), rpc({ id: 7 }), denied), true)
   })
 
+  it('c60-1aea7042f6: a GraphQL denied control re-sends the raw wire body, never only its decoded variables', () => {
+    const anon: ControlVariation = {
+      kind: 'denied_control',
+      principal: 'credential_free',
+      body: EQUAL,
+    }
+    const victim = persona('victim', 'org-a', OWNER_A_TOKEN)
+    const json = { 'content-type': 'application/json' }
+    const probeOf = (body: string) =>
+      planes('POST', '/graphql', { ...json, authorization: 'Bearer owner-a' }, body, victim)
+    const anonOf = (body: string) => planes('POST', '/graphql', json, body, credentialFree())
+    const del = (id: string) => JSON.stringify({ query: `mutation{deleteProject(id:"${id}"){id}}` })
+    // 1. An inline literal swap: one opId, `args {}` on both sides, another object on the wire.
+    assert.equal(sameTargetExceptValue(probeOf(del('p-A')), anonOf(del('p-B')), anon), false)
+    assert.equal(sameTargetExceptValue(probeOf(del('p-A')), anonOf(del('p-A')), anon), true)
+    // 2. Another operationName or selection set over one root field.
+    const named = (name: string, selection: string) =>
+      JSON.stringify({
+        operationName: name,
+        query: `query ${name}($id: ID!) { project(id: $id) { ${selection} } }`,
+        variables: { id: 'p-A' },
+      })
+    assert.equal(
+      sameTargetExceptValue(probeOf(named('OpA', 'id')), anonOf(named('OpB', 'id')), anon),
+      false,
+    )
+    assert.equal(
+      sameTargetExceptValue(probeOf(named('OpA', 'id')), anonOf(named('OpA', 'secret')), anon),
+      false,
+    )
+    // 3. A variable past 2^53 compares by its exact wire numeral, never the double both round to.
+    const big = (n: string) =>
+      `{"query":"mutation Del($id: Int!) { deleteProject(id: $id) { id } }","variables":{"id":${n}}}`
+    assert.equal(
+      sameTargetExceptValue(
+        probeOf(big('1790000000000000001')),
+        anonOf(big('1790000000000000003')),
+        anon,
+      ),
+      false,
+    )
+    // 4. Clean twin: the probe's own query and variables, JSON key order and whitespace free.
+    const query = 'mutation Del($id: ID!) { deleteProject(id: $id) { id } }'
+    assert.equal(
+      sameTargetExceptValue(
+        probeOf(JSON.stringify({ query, variables: { id: 'p-A' } })),
+        anonOf(`{ "variables": { "id": "p-A" }, "query": ${JSON.stringify(query)} }`),
+        anon,
+      ),
+      true,
+    )
+    assert.equal(
+      sameTargetExceptValue(
+        probeOf(big('1790000000000000001')),
+        anonOf(big('1790000000000000001')),
+        anon,
+      ),
+      true,
+    )
+  })
+
+  it('c60-1aea7042f6: a freed or caller-bound GraphQL leaf is a decoded argument, never the query or operationName', () => {
+    const json = { 'content-type': 'application/json' }
+    const req = (body: unknown) => planes('POST', '/graphql', json, JSON.stringify(body))
+    const query = 'mutation Pw($pw: String!) { changePassword(password: $pw) { ok } }'
+    const rotated: ControlVariation = {
+      kind: 'denied_control',
+      principal: 'same',
+      body: { kind: 'one_leaf_caller_bound' },
+    }
+    const probe = req({ query, variables: { pw: 'old' } })
+    assert.equal(sameTargetExceptValue(probe, req({ query, variables: { pw: 'new' } }), rotated), true)
+    for (const body of [
+      // The query leaf never spends the one-leaf budget (same `args`, another inline literal).
+      { query: query.replace('{ ok }', '{ ok token }'), variables: { pw: 'old' } },
+      { query, operationName: 'Pw', variables: { pw: 'old' } },
+      // A JSON-text `variables` packing the rotated leaf is no argument reading.
+      { query, variables: JSON.stringify({ pw: 'new' }) },
+    ])
+      assert.equal(sameTargetExceptValue(probe, req(body), rotated), false, JSON.stringify(body))
+    const csrf: ControlVariation = { kind: 'csrf_valid_control' }
+    const bio = (q: string, v: string) => req({ query: q, variables: { bio: v } })
+    const write = 'mutation Bio($bio: String!) { setBio(bio: $bio) { id } }'
+    assert.equal(sameTargetExceptValue(bio(write, 'x'), bio(write, 'ctrl'), csrf), true)
+    assert.equal(
+      sameTargetExceptValue(bio(write, 'x'), bio(write.replace('{ id }', '{ id role }'), 'ctrl'), csrf),
+      false,
+    )
+  })
+
   it('c60-8c7ee98750: a CSRF unauth control differs from the probe only in its canary slots', () => {
     const canary = 'kovo-canary-1'
     const slots: ControlVariation = {
@@ -929,6 +1019,7 @@ describe('R3-05 W1 R2 Step 2 corpus pins: one arm-relation + negotiation check o
     'r305-arm-id-w1-r2-same-read-repeat-accept-fp',
     'r305-arm-id-w1-r2-denied-control-arm-mismatch-fp',
     'r305-arm-id-w1-r2-rest-denied-body-selector-fp',
+    'r305-arm-id-w1-r4-gql-inline-denied-control-fp',
   ]) {
     it(`${id}: every rejecting case rejects and every clean twin binds`, () => {
       const pin = JSON.parse(

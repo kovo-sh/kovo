@@ -90,30 +90,54 @@ export function jsonLeafDiffs(
   exactA: ReadonlyMap<string, string> = NO_EXACT_NUMERALS,
   exactB: ReadonlyMap<string, string> = NO_EXACT_NUMERALS,
 ): number | null {
-  const stack: [unknown, unknown, string][] = [[a, b, '']]
-  let diffs = 0
+  const walk = leafWalk(a, b, exactA, exactB, 'same_keys')
+  return walk === null || walk.masked ? null : walk.diffs.length
+}
+
+/**
+ * One scalar-leaf walk of `x` against `y` at the same RFC 6901 paths: `same_keys` (one key set, arity and container
+ * kind at every step) or `y_may_add` (`y` carries every key path of `x` and may add object keys, never array
+ * elements). `diffs` keys each differing leaf by its two readings (`[x, y]`; an exact wire numeral never reads as the
+ * double it rounds to); `masked` = some compared leaf is a masked / redacted placeholder (it hides the wire value);
+ * `null` = the shapes differ.
+ */
+function leafWalk(
+  x0: unknown,
+  y0: unknown,
+  exactX: ReadonlyMap<string, string>,
+  exactY: ReadonlyMap<string, string>,
+  keys: 'same_keys' | 'y_may_add',
+): { readonly diffs: readonly string[]; readonly masked: boolean } | null {
+  const stack: [unknown, unknown, string][] = [[x0, y0, '']]
+  const diffs: string[] = []
+  let masked = false
   while (stack.length > 0) {
     const [x, y, at] = stack.pop()!
     if (!isJsonContainer(x) || !isJsonContainer(y)) {
       if (isJsonContainer(x) || isJsonContainer(y)) return null
-      // c60-80c664c601 G8: a masked / redacted placeholder leaf hides the wire value, so it equals nothing.
-      if ([x, y].some(v => typeof v === 'string' && isMaskedWireValue(v))) return null
-      const [ex, ey] = [exactA.get(at), exactB.get(at)]
-      if (x !== y || ex !== ey) diffs += 1
+      if ([x, y].some(v => typeof v === 'string' && isMaskedWireValue(v))) masked = true
+      const [ex, ey] = [exactX.get(at), exactY.get(at)]
+      if (x !== y || ex !== ey) diffs.push(JSON.stringify([leafReading(x, ex), leafReading(y, ey)]))
       continue
     }
     if (Array.isArray(x) !== Array.isArray(y)) return null
-    const [kx, ky] = [Object.keys(x).sort(), Object.keys(y).sort()]
-    if (kx.length !== ky.length || kx.some((k, i) => k !== ky[i])) return null
-    for (const k of kx)
-      stack.push([
-        (x as Record<string, unknown>)[k],
-        (y as Record<string, unknown>)[k],
-        at + pointerToken(k),
-      ])
+    const kx = Object.keys(x)
+    if (keys === 'same_keys') {
+      const ky = Object.keys(y).sort()
+      if (kx.length !== ky.length || [...kx].sort().some((k, i) => k !== ky[i])) return null
+    } else if (Array.isArray(y) && y.length !== (x as readonly unknown[]).length) return null
+    for (const k of kx) {
+      if (!Object.hasOwn(y, k)) return null
+      const [xv, yv] = [(x as Record<string, unknown>)[k], (y as Record<string, unknown>)[k]]
+      stack.push([xv, yv, at + pointerToken(k)])
+    }
   }
-  return diffs
+  return { diffs, masked }
 }
+
+/** One scalar leaf's reading: its exact wire numeral (`#`) or its JSON text (`=`), never equal across the two. */
+const leafReading = (v: unknown, exact: string | undefined): string =>
+  exact === undefined ? `=${JSON.stringify(v)}` : `#${exact}`
 
 /**
  * systemic-26480daf7e: `outer` carries every key path of `inner` (one reading each) with the same container kind at
@@ -130,25 +154,9 @@ export function jsonShapeCovers(
   exactOuter: ReadonlyMap<string, string> = NO_EXACT_NUMERALS,
   exactInner: ReadonlyMap<string, string> = NO_EXACT_NUMERALS,
 ): boolean {
-  const stack: [unknown, unknown, string][] = [[outer, inner, '']]
-  while (stack.length > 0) {
-    const [o, i, at] = stack.pop()!
-    if (!isJsonContainer(i)) {
-      if (isJsonContainer(o)) return false
-      if (values === 'free') continue
-      if ([o, i].some(v => typeof v === 'string' && isMaskedWireValue(v))) return false
-      if (o !== i || exactOuter.get(at) !== exactInner.get(at)) return false
-      continue
-    }
-    if (!isJsonContainer(o) || Array.isArray(o) !== Array.isArray(i)) return false
-    if (Array.isArray(o) && o.length !== (i as readonly unknown[]).length) return false
-    for (const k of Object.keys(i)) {
-      if (!Object.hasOwn(o, k)) return false
-      const [ov, iv] = [(o as Record<string, unknown>)[k], (i as Record<string, unknown>)[k]]
-      stack.push([ov, iv, at + pointerToken(k)])
-    }
-  }
-  return true
+  const walk = leafWalk(inner, outer, exactInner, exactOuter, 'y_may_add')
+  if (walk === null) return false
+  return values === 'free' || (!walk.masked && walk.diffs.length === 0)
 }
 
 /**
@@ -279,11 +287,16 @@ function differsOnlyAtCanary(
 
 /**
  * c60-96d53360f6 G3 / c60-8c7ee98750: a denied control runs the probe's decoded operation over the probe's own body.
- * REST binds its body fields ({@link restBodyBinds}); a body- or carrier-addressed operation (GraphQL, tRPC, JSON-RPC)
+ * REST binds its body fields ({@link restBodyBinds}). A body- or carrier-addressed operation (GraphQL, tRPC, JSON-RPC)
  * binds its canonical arguments by value (`equal`: none differs; an added, dropped, renamed, swapped or masked argument
  * never binds), its raw JSON body minus the attested factor fields (`factor_added`), or its argument shape alone (the
  * accepted CSRF control writes its own value beside the probe's canary). An unobserved body or undecoded / other
  * operation on either side is the caller's own decoded-operation verdict (every caller binds `armOperation`).
+ *
+ * c60-1aea7042f6: the decoded arguments never carry the whole wire body (a GraphQL inline literal, `operationName` or
+ * selection set, a JSON-RPC `id`, a numeral past 2^53 read as its double), so the raw body also binds under the same
+ * relation ({@link restBodyBinds}, exact wire numerals), and a relation that frees leaf values frees only the leaves
+ * the decoded arguments themselves vary ({@link wireDiffsAreArguments}).
  */
 export function deniedBodyBinds(
   probe: BodyPlanes,
@@ -296,22 +309,56 @@ export function deniedBodyBinds(
     return restBodyBinds(probe, control, relation)
   if (!isObservedOperation(a) || !isObservedOperation(b) || !operationsAgree(a, b)) return true
   switch (relation.kind) {
-    case 'csrf_valid':
-    case 'shape_caller_bound':
-      return jsonLeafDiffs(a.args, b.args) !== null
     case 'factor_added':
       return probe.body === control.body || restBodyBinds(probe, control, relation)
     case 'canary_leaves':
-      return differsOnlyAtCanary(a.args, b.args, relation.canary, NO_NUMERALS, NO_NUMERALS)
+      return (
+        differsOnlyAtCanary(a.args, b.args, relation.canary, NO_NUMERALS, NO_NUMERALS) &&
+        restBodyBinds(probe, control, relation)
+      )
     case 'equal':
+      return jsonLeafDiffs(a.args, b.args) === 0 && restBodyBinds(probe, control, relation)
     case 'one_leaf_caller_bound':
-      return withinLeafBudget(jsonLeafDiffs(a.args, b.args), relation)
+    case 'csrf_valid':
+    case 'shape_caller_bound': {
+      const args = leafWalk(a.args, b.args, NO_NUMERALS, NO_NUMERALS, 'same_keys')
+      if (args === null || args.masked) return false
+      if (relation.kind === 'one_leaf_caller_bound' && args.diffs.length > 1) return false
+      return restBodyBinds(probe, control, relation) && wireDiffsAreArguments(probe, control, args.diffs)
+    }
     default:
       return assertNeverRelation(relation)
   }
 }
 
 const NO_NUMERALS: ReadonlyMap<string, string> = new Map()
+
+/**
+ * c60-1aea7042f6: every raw body leaf where the control differs from the probe is one differing decoded argument
+ * (`argDiffs`, multiset by both readings), so no wire leaf outside the arguments (a GraphQL `query` / `operationName`,
+ * a JSON-RPC `id`, an exact numeral) ever spends a freed or caller-bound leaf. A leaf packing several arguments (a
+ * JSON-text `variables`) is no argument reading. Equal text binds; two bodies that are not both unique JSON, a masked
+ * leaf, or a probe key path the control lacks never bind.
+ */
+function wireDiffsAreArguments(
+  probe: BodyPlanes,
+  control: BodyPlanes,
+  argDiffs: readonly string[],
+): boolean {
+  if (probe.body === control.body) return true
+  const [jp, jc] = [parseWireJsonText(probe.body!), parseWireJsonText(control.body!)]
+  if (jp.kind !== 'unique' || jc.kind !== 'unique') return false
+  const wire = leafWalk(jp.value, jc.value, jp.exactNumerals, jc.exactNumerals, 'y_may_add')
+  if (wire === null || wire.masked) return false
+  const left = new Map<string, number>()
+  for (const d of argDiffs) left.set(d, (left.get(d) ?? 0) + 1)
+  for (const d of wire.diffs) {
+    const n = left.get(d) ?? 0
+    if (n === 0) return false
+    left.set(d, n - 1)
+  }
+  return true
+}
 
 /**
  * systemic-26480daf7e / c60-8c7ee98750: a REST denied control's body under `relation`. Equal text binds; empty binds
