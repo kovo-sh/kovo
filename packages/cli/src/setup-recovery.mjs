@@ -186,8 +186,8 @@ export function runtimeOutcome(result) {
     case 'needs_human':
       return {
         ...needsHuman(result.reason, result.action),
-        fixes: [remediation(result.action, result.resumeCommand)],
-        // Only the Linux runtime hands the user a root script.
+        // Only the Linux runtime hands the user a root script, and other routes (`later`) whose commands cannot run yet.
+        fixes: [remediation(result.action, result.resumeCommand), ...normalizeRemediation('later' in result ? result.later : [])],
         ...('script' in result ? { data: { sandboxScript: result.script } } : {}),
       }
     case 'restart_required':

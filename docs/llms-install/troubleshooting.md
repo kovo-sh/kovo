@@ -27,8 +27,8 @@ on a branch whose commit has no image yet, it runs the nearest published one and
 server after every start and stops with an `error` envelope naming both versions if they differ; run its
 `remediation[].command` (`kovo up --pull --json`). After a reinstall, the next `kovo setup` or `kovo lab boot` moves
 a running server to the new CLI's image by itself; only a `--tag` you pass or `KOVO_IMAGE` overrides it.
-`kovo status --json` (`data.server`) and `kovo doctor` report the pair. The CLI and its server move together: on a git install, `kovo upgrade` refuses, and upgrading means running the
-installer again.
+`kovo status --json` (`data.server`) and `kovo doctor` report the pair. The CLI and its server move together: on a git install, `kovo upgrade` never swaps the server alone. It says when
+the install is already the newest commit of its ref, and otherwise gives the installer line for that same ref.
 
 ## Setting up on a remote machine (SSH)
 
@@ -86,9 +86,10 @@ admin rights. Kovo never uses `sudo` itself: it writes the changes to `~/.kovo/r
    at the `runtime` step. If it asks for the script again, something is still missing or the script failed: relay the
    new text and ask what the script printed.
 
-When the text starts with "Quickest:", there is another way that skips the script: an admin gives the account access to
-KVM. After the steps in the text (they include a new login), run `kovo setup --runtime vm --json`. The user needs only
-one of the two; after the script, run plain `kovo setup --json`, not the `--runtime vm` command.
+When a second `remediation[]` entry starts with "Instead of the script", there is another way that skips the script: an
+admin gives the account access to KVM. Its command, `kovo setup --runtime vm --json`, works only after the steps in its
+text (they include a new login), so never run it before the user says they are done. The user needs only one of the two;
+after the script, run plain `kovo setup --json`, not the `--runtime vm` command.
 
 ## After a restart
 
@@ -105,6 +106,19 @@ Kovo's managed engine by itself.
 `kovo persona test` with `data.check.outcome` `page_refused` means the sign-in worked and the page named in `message`
 refused this account, most likely because of its role. Keep the account and its secret. Test again with `--verify-path`
 set to a page that role may open, such as its own profile page. `rejected` means the app refused the credentials.
+
+## Sign-in does not work at the app's 127.0.0.1 address
+
+The address a boot gives after "Open it on this computer at" (such as `http://127.0.0.1:3000`) shows the app, but signing
+in through the lab's own sign-in provider gets nowhere there: that provider has a name only inside the lab, which a
+browser on this computer cannot look up. Nothing is wrong with the lab file. Kovo's own browsers run inside the lab and
+sign in normally, so check a test account with `kovo persona test <handle> --json`.
+
+## An image build prints nothing new
+
+While an image builds, the progress says how long the build has printed nothing (`no new build output for 14 min`). Some
+steps are quiet for a while, such as compiling. If a download stays at the same line, run `kovo lab down --json`, then
+`kovo lab boot --json` again.
 
 ## An image build cannot reach a host
 

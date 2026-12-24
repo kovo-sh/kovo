@@ -1,10 +1,10 @@
 // The per-lab lock is the lab's background job (`lab-<slug>`, `setup-jobs.mjs`): while it runs, a boot or restore owns
 // the lab. `kovo lab down` must not tear the lab out from under it (the boot would then fail on a builder that vanished
 // and blame the sandbox engine), so it stops the job first and leaves a finished record that says why: the next
-// `kovo lab boot` or `kovo setup` poll reports "stopped by `kovo lab down`" instead of a misleading failure.
+// `kovo lab boot` or `kovo setup` poll reports it `cancelled` by `kovo lab down`, which is no failure of Kovo or of the lab file.
 import { JOB_WAIT_MS, peekJob, publishJob, readJob, signalJob } from './background-job.mjs'
 import { isPidAlive } from './openrouter-signin.mjs'
-import { labJobName, LAB_BOOT } from './setup-jobs.mjs'
+import { labJobName } from './setup-jobs.mjs'
 
 /** How often the stop re-checks that the job process is gone. */
 const STOP_POLL_MS = 200
@@ -28,8 +28,7 @@ const osStopPort = {
 
 /** What the stopped job's readers are told. @param {'lab_boot' | 'lab_restore'} task @param {string} was */
 export const stoppedReason = (task, was) =>
-  `The lab ${task === 'lab_boot' ? 'boot' : 'restore'} was stopped by \`kovo lab down\` while it was ${was}. ` +
-  `Run \`${LAB_BOOT}\` to boot the lab again.`
+  `The lab ${task === 'lab_boot' ? 'boot' : 'restore'} was stopped by \`kovo lab down\` while it was ${was}.`
 
 /**
  * Stop the lab boot or restore running for `repo`, if any, waiting (on the existing job-poll budget) until its process
@@ -55,6 +54,6 @@ export async function stopLabJob(home, repo, port = osStopPort) {
       }
     await port.sleep(STOP_POLL_MS)
   }
-  publishJob(home, name, { ...record, kind: 'finished', result: { kind: 'error', reason: stoppedReason(task, was) } })
+  publishJob(home, name, { ...record, kind: 'finished', result: { kind: 'cancelled', reason: stoppedReason(task, was) } })
   return { kind: 'stopped', task, was }
 }

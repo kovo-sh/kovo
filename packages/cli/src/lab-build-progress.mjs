@@ -1,8 +1,9 @@
 // What a lab image build is doing. A first build can take an hour (native extensions), so while `docker compose build`
 // runs the boot job republishes its progress every BUILD_HEARTBEAT_MS and whenever BuildKit starts another step: the
 // image being built (not just the first service that uses it), the time spent so far, the build step and the last line
-// it printed. An Emulate sidecar's build also says what it waits on (its npm install from the registry). Progress
-// only: the build keeps the boot's own wall clock.
+// it printed. When the build has printed nothing new for a minute or more, it says for how long and how to start over
+// (a stalled download looks like a slow one otherwise). An Emulate sidecar's build also says what it waits on (its npm
+// install from the registry). Progress only: the build keeps the boot's own wall clock.
 //
 // BuildKit's plain progress numbers every line of a step:
 //   #7 [builder 2/9] RUN bundle install       the step's header
@@ -138,18 +139,23 @@ export function buildFollower(mask) {
  * The progress of a build step `elapsedMs` in.
  * @param {StageProgress} base @param {number} elapsedMs @param {boolean} emulate whether the service is an Emulate
  *   sidecar (`EmulateProbe.composeService`) @param {BuildSubject} subject @param {BuildActivity} activity
+ * @param {number} quietMs how long the build has printed nothing
  * @returns {JobProgress}
  */
-export function buildProgress(base, elapsedMs, emulate, subject, { step, output }) {
+export function buildProgress(base, elapsedMs, emulate, subject, { step, output }, quietMs) {
   const minutes = Math.floor(elapsedMs / 60_000)
   const spent = minutes < 1 ? 'under a minute so far' : `${minutes} min so far`
   const waits = emulate
-    ? '; it installs emulate@0.15.0 from the npm registry, so if it stays here the registry is slow or the sandbox ' +
-      'cannot reach it (`kovo lab down --json` stops the boot)'
+    ? '; it installs emulate@0.15.0 from the npm registry, so a long wait means the registry is slow or the sandbox ' +
+      'cannot reach it'
     : ''
+  const quietMinutes = Math.floor(quietMs / 60_000)
+  const quiet = quietMinutes < 1
+    ? ''
+    : `; no new build output for ${quietMinutes} min: if it stays here, run \`kovo lab down --json\`, then boot again`
   const at = step === null ? '' : `; build step: ${step}`
   const printed = output === null ? '' : `; last output: ${output}`
-  return { ...base, label: `${base.label} (${spent}${waits}${at}${printed})`, build: { ...subject, step, output } }
+  return { ...base, label: `${base.label} (${spent}${waits}${at}${printed}${quiet})`, build: { ...subject, step, output } }
 }
 
 /**
@@ -163,10 +169,12 @@ export function buildProgress(base, elapsedMs, emulate, subject, { step, output 
 export async function withBuildHeartbeat({ report, base, emulate, now, subject, mask, every = realEvery }, run) {
   const started = now()
   const follower = buildFollower(mask)
-  const publish = () => report(buildProgress(base, now() - started, emulate, subject, follower.activity()))
+  let printedAt = started
+  const publish = () => report(buildProgress(base, now() - started, emulate, subject, follower.activity(), now() - printedAt))
   const stop = every(BUILD_HEARTBEAT_MS, publish)
   try {
     return await run(line => {
+      printedAt = now()
       if (follower.read(line)) publish()
     })
   } finally {

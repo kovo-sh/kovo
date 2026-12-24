@@ -6,6 +6,7 @@ import {
   resolveHome,
 } from './rpc.mjs'
 import { ServerMismatchError, assertImagePin, describePin, serverMismatchEnvelope } from './server-pin.mjs'
+import { installUpdate } from './install-update.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
   assertChromiumSandbox, assertDockerPreflights, compose, composeUpFailure, dockerFailure, materializeStack, pullStackImages,
@@ -60,7 +61,8 @@ export async function detectActiveScans(ctx, config, flags = {}) {
  * (compose + seccomp; `.env`, compose.override.yml, and Docker volumes are never touched), always pull
  * the pinned kovo + kovo-worker images, recreate the containers with `docker compose up -d`, and wait
  * for /health. Kovo never updates itself from inside the container. A git install (install.json pins a `sha-` image) is
- * refused: its CLI and server move together, so upgrading means re-running the installer.
+ * never upgraded in place: its CLI and server move together, so upgrading means re-running the installer it came from,
+ * and an install that is already the newest commit of its ref says so.
  */
 export async function cmdUpgrade(ctx, flags) {
   if (!flags.json) return upgradeStack(ctx, flags)
@@ -88,6 +90,7 @@ export async function cmdUpgrade(ctx, flags) {
     const fixes = error.hint ? [{ code: 'next_step', message: redactText(error.hint), command: null }] : []
     return emitAgentEnvelope(envelope(status, { message }, fixes), { write: ctx.write })
   }
+  if (summary.kind === 'current') return emitAgentEnvelope(envelope('ok', { message: summary.message }, []), { write: ctx.write })
   const message = `Kovo ${summary.healthy ? 'upgraded' : 'upgrading'} to ${summary.tag}.`
   return emitAgentEnvelope(envelope('ok', { ...summary, message }, []), { write: ctx.write })
 }
@@ -99,10 +102,18 @@ async function upgradeStack(ctx, flags) {
   const timeoutSec = parseIntOption('timeout', flags.timeout ?? '180', { min: 1, max: 3600 })
   const log = flags.json ? () => {} : ctx.err
   if (config.pin.kind !== 'release') {
+    const update = await installUpdate(ctx)
+    if (update.kind === 'current') {
+      const message = `Nothing to upgrade: this Kovo is already the newest (${update.what}).`
+      if (flags.json) return { kind: 'current', message }
+      ctx.out(message)
+      return 0
+    }
     const pinned = describePin(config.pin)
     const message = `This Kovo was installed from git and pins the server ${pinned}; \`kovo upgrade\` never pulls a different server alone.`
     throw new CliError(message, {
-      hint: 'To upgrade, re-run the installer from https://kovo.sh/llms-install.md: the CLI and its server image move together.',
+      hint: `To upgrade${update.kind === 'available' ? ` to ${update.what}` : ''}, re-run the installer this Kovo came from ` +
+        `(the CLI and its server image move together; setup progress is kept): ${update.command}`,
     })
   }
   requireStack(config)
@@ -167,6 +178,7 @@ async function upgradeStack(ctx, flags) {
   }
 
   const summary = {
+    kind: 'upgraded',
     dir: home,
     url: config.origin,
     from: previousTag,

@@ -166,14 +166,18 @@ function errorResponseFix(r, again) {
   }]
 }
 
+/** Kovo's own proxy refused a request the sign-in needs. @param {SignInObservation} o */
+export const blockedByKovo = o => o.blockedRequests.some(blocked => blocked.needed)
+
 /**
  * The concrete next step for a sign-in that failed at the observed step, or for the app's or identity provider's error
  * answer when there was one. `null`: the outcome's own remediation applies (the completion check is a refusal of the
  * credentials, which `rejected` already handles).
  * @param {SignInObservation} o @param {string[]} handles every persona that stopped this way @param {string} projectId
+ * @param {import('./install-update.mjs').InstallUpdate} update whether a newer Kovo exists, for a failure that is Kovo's
  * @returns {Fix[] | null}
  */
-export function signInObservationFix(o, handles, projectId) {
+export function signInObservationFix(o, handles, projectId, update) {
   // The password form was the wrong way in for an account of the provider, whatever the app answered it.
   if (o.providerControl !== null) {
     return removeEach(handles, projectId,
@@ -186,11 +190,14 @@ export function signInObservationFix(o, handles, projectId) {
   const answer = o.errorResponses.at(-1)
   if (answer !== undefined) return errorResponseFix(answer, `kovo persona test ${handles.join(' ')} --project ${projectId}`)
   // Kovo's own proxy refused a request of the page, and the app answered no error: nothing in the persona can fix that.
-  if (o.blockedRequests.some(blocked => blocked.needed)) {
+  if (blockedByKovo(o)) {
+    const [next, command] = update.kind === 'current'
+      ? ['This Kovo is already the newest, so updating does not help:', null]
+      : ['Update Kovo and test again. Until it signs in,', 'kovo upgrade']
     return [{
-      text: 'Kovo itself refused what data.check.signIn.blockedRequests lists, so do not change --login-url or the secret: '
-        + 'update Kovo and test again. Until it signs in, add the account with --storage-state <file> or --kind cookie',
-      command: 'kovo upgrade',
+      text: 'Kovo itself refused what data.check.signIn.blockedRequests lists, so do not change --login-url or the secret. '
+        + `${next} add the account with --storage-state <file> or --kind cookie`,
+      command,
     }]
   }
   switch (o.step) {

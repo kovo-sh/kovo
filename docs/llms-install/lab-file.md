@@ -19,9 +19,12 @@ Many apps refuse to build or start when a variable is missing, and each boot sho
 boot, list every environment variable the app reads (search the code for `process.env`, `import.meta.env`, `os.environ`
 and the like, plus `.env.example` and the framework's config files), at build time and at run time. Then set them all in
 the lab file in one pass: lab values for the database and other lab services, the vendor variables Kovo's vendor choice
-gives (`.kovo/.env`, or the Clerk keys a boot names), and a made-up placeholder (such as `lab-placeholder`) for every
-variable of a vendor set to `off` and every other service the lab does not run. Pass the build-time ones as `build.args`
-too. One complete list saves a boot per missing variable.
+gives (`.kovo/.env`, or the Clerk keys a boot names). Pass the build-time ones as `build.args` too. One complete list
+saves a boot per missing variable.
+
+**Leave the variables of a vendor set to `off`, and of every other service the lab does not run, unset**: many apps turn
+an integration on as soon as its variable has any value. Give one a made-up placeholder (such as `lab-placeholder`) only
+when the app refuses to build or start without it.
 
 **The app's own public URL** (such as `APP_URL`, `FRONTEND_URL` or `NEXTAUTH_URL`) must be the address Kovo opens, or
 sign-in redirects, cookies and links lead away from the lab. Ask Kovo for that address before the first boot, with the
@@ -136,9 +139,11 @@ git tracks, plus untracked files `.gitignore` does not exclude; never `.git` or 
 also enables local-lab targets on the Kovo server (the `KOVO_ALLOW_LOCAL_LAB=1` consent) and restarts it once; later
 boots skip that. Do not edit the lab file while a boot is still running. Only one boot of a lab runs at a time:
 `kovo setup` and `kovo lab boot` share it, so running either one again only checks on the boot that is already
-running.
+running. When files in `.kovo/` changed after setup started (or after the lab last booted), `kovo setup` does not boot
+the lab on its own: finish writing them, then run `kovo lab boot --json`.
 
-`kovo lab down --json` stops the lab and removes its containers, network and volumes.
+`kovo lab down --json` stops the lab and removes its containers, network and volumes. It also stops a boot that is still
+running: the next call then returns `ok` with `data.job.kind` `cancelled` (nothing failed), and the one after boots again.
 
 `kovo lab boot` and `kovo lab down` act on `--repo <path>` when given; else on the git repo holding the current
 directory when it has a `.kovo/` lab; else on the app `kovo setup` selected. `data.labRepo` names the repo used

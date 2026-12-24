@@ -426,9 +426,11 @@ function runTrustCopy(t, override) {
   }
   for (const v of svc.volumes) mkdirSync(at(v.target), { recursive: true })
   const copies = JSON.parse(svc.environment.KOVO_TRUST_COPY).map(pair => pair.map(at))
+  const split = JSON.parse(svc.environment.KOVO_TRUST_SPLIT)
+  const splitAt = { ...split, from: at(split.from), dirs: split.dirs.map(at) }
   return () => {
     const res = spawnSync(process.execPath, svc.entrypoint.slice(1), {
-      env: { KOVO_TRUST_COPY: JSON.stringify(copies) },
+      env: { KOVO_TRUST_COPY: JSON.stringify(copies), KOVO_TRUST_SPLIT: JSON.stringify(splitAt) },
       encoding: 'utf8',
     })
     assert.equal(res.status, 0, res.stderr)
@@ -555,8 +557,9 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
   for (const name of ['web', 'emulate']) {
     const svc = override.services[name]
     assert.equal(svc.environment.NODE_EXTRA_CA_CERTS, '/etc/kovo/lab-ca.pem', name)
-    for (const v of ['SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE'])
+    for (const v of ['REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE'])
       assert.equal(svc.environment[v], '/etc/kovo/ca-bundle.pem', `${name} ${v}`)
+    assert.equal(svc.environment.SSL_CERT_DIR, '/etc/kovo/certs', name)
     assert.equal(svc.configs, undefined, `${name} gets no configs`)
     const volume = name === 'emulate' ? 'kovo-trust-emulate' : 'kovo-trust'
     assert.deepEqual(svc.volumes, [
@@ -582,12 +585,12 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
   // sidecar's holds its leaf key), read-only; a second run (a reboot) replaces them.
   const delivered = runTrustCopy(t, override)
   assert.deepEqual(delivered(), {
-    'kovo-trust': ['ca-bundle.pem', 'lab-ca.pem'],
-    'kovo-trust-emulate': ['ca-bundle.pem', 'fake-tls.json', 'lab-ca.pem'],
+    'kovo-trust': ['ca-bundle.pem', 'certs', 'lab-ca.pem'],
+    'kovo-trust-emulate': ['ca-bundle.pem', 'certs', 'fake-tls.json', 'lab-ca.pem'],
   })
   assert.deepEqual(delivered(), {
-    'kovo-trust': ['ca-bundle.pem', 'lab-ca.pem'],
-    'kovo-trust-emulate': ['ca-bundle.pem', 'fake-tls.json', 'lab-ca.pem'],
+    'kovo-trust': ['ca-bundle.pem', 'certs', 'lab-ca.pem'],
+    'kovo-trust-emulate': ['ca-bundle.pem', 'certs', 'fake-tls.json', 'lab-ca.pem'],
   })
   assert.equal(
     override.services.web.environment.KOVO_COMPAT_TLS,
