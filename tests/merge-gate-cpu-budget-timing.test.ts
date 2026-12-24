@@ -7,11 +7,11 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { gateTimeoutFiles, isGateTimingLine } from '../scripts/lib/kovo-dispatch-unrelated-flake.mts'
 import {
-  type HeadRefusalIo,
-  sameHeadRefusal,
-} from '../scripts/lib/merge-train-head-refusal.mts'
+  gateTimeoutFiles,
+  isGateTimingLine,
+} from '../scripts/lib/kovo-dispatch-unrelated-flake.mts'
+import { type HeadRefusalIo, sameHeadRefusal } from '../scripts/lib/merge-train-head-refusal.mts'
 import { crossHostRetryClears } from '../scripts/lib/sharded-gate-cross-host-retry.mts'
 
 const QUIRK = 'tests/quirk-matrix-shard-authz.test.ts'
@@ -34,7 +34,12 @@ const ASSERT_FAIL = [
 ].join('\n')
 const SHA = 'a'.repeat(40)
 const io = (log: string): HeadRefusalIo => ({ readLog: () => log, mainTouched: () => false })
-const ticket = { branch: 'agents/x', sha: SHA, state: 'failed', failure: { sha: SHA, logPath: '/gate.log' } }
+const ticket = {
+  branch: 'agents/x',
+  sha: SHA,
+  state: 'failed',
+  failure: { sha: SHA, logPath: '/gate.log' },
+}
 
 test('gateTimeoutFiles: a CPU-budget-only FAIL row is a timeout file', () => {
   assert.deepEqual([...gateTimeoutFiles(REAL_EXCERPT)], [QUIRK])

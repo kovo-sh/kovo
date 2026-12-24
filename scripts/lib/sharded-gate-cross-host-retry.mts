@@ -119,7 +119,12 @@ export async function retryFailedShardCrossHost(
           c === 0 && PASS_RE.test(out) ? 'pass' : FAIL_RE.test(out) ? 'fail' : null,
         ),
       )
-  const cleared = crossHostRetryClears(output, files, passed, v.kind === 'conclusive' && v.value === 'pass')
+  const cleared = crossHostRetryClears(
+    output,
+    files,
+    passed,
+    v.kind === 'conclusive' && v.value === 'pass',
+  )
   const line =
     `GATE_CROSS_HOST_RETRY shard=${failed.spec} from=${failed.node.name} to=${node.name} exit=${code} ` +
     `files=${files.length} passed=${passed.length} failed_again=${files.filter(f => again.has(f)).length}` +
