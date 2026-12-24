@@ -12,12 +12,12 @@
  */
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
 import {
-  leadRouteOf,
   ROOT_ONLY_LEAD_AREA,
   UNANCHORED_LEAD,
   type LeadAnchor,
   type SwarmBoard,
 } from './swarm-board.ts'
+import { operationRouteOf } from './prove-rejection-disposition.ts'
 import { renderWireAnomaly, type WireAnomaly } from './swarm-route-ledger.ts'
 import type { SwarmSessionRole } from './root-session.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
@@ -52,13 +52,13 @@ export class SourceLeadEmitter {
     return out
   }
 
-  /** Persist every lead this worker posted on the board since the previous call. */
+  /** Persist every lead this worker posted since the previous call, uncut (the board event is display-clipped). */
   private persistOwnLeads(): void {
     const { cursor, events } = this.o.board.readDeltaSince(this.cursor)
     this.cursor = cursor
     for (const e of events) {
       if (e.kind !== 'note' || e.audience !== 'lead' || e.workerId !== this.o.workerId) continue
-      this.emit('board_lead', e.targetArea, e, e.text)
+      this.emit('board_lead', e.targetArea, e, this.o.board.uncutTextOf(e))
     }
   }
 
@@ -109,7 +109,7 @@ export interface WireFactLeadSink {
 export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
   const { rt, board, workerId, area, sources } = sink
   const text = renderWireAnomaly(a)
-  const anchor = { route: leadRouteOf(`${a.method} ${a.pathTemplate}`), oracle: null }
+  const anchor = { route: operationRouteOf(`${a.method} ${a.pathTemplate}`), oracle: null }
   const targetArea =
     a.kind === 'unexplored_template'
       ? ROOT_ONLY_LEAD_AREA

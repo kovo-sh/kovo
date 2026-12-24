@@ -33,6 +33,7 @@ import {
   leadOperationKeyCovers,
   splitLeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
+import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import { kisOracleIdentityOf, type KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import {
@@ -439,9 +440,13 @@ function boardSubjectOf(
   const { method, path } = splitLeadOperationKey(post.route ?? '')
   if (!isExactOperation(method, path)) return 'unrouted_board_lead'
   const operationKey = canonicalLeadOperationKey(method, path)
-  const known = routes.find(r =>
-    leadOperationKeyCovers(canonicalLeadOperationKey(r.method, r.pathTemplate), operationKey),
-  )
+  const routeCovering = (key: string) =>
+    routes.find(r =>
+      leadOperationKeyCovers(canonicalLeadOperationKey(r.method, r.pathTemplate), key),
+    )
+  // A route catalog names the URL an operation is multiplexed on (`/graphql`), not always the operation.
+  const transport = canonicalLeadOperationKey(method, splitOperationSuffix(path).path)
+  const known = routeCovering(operationKey) ?? routeCovering(transport)
   const origin = known?.origin ?? primary
   return origin === undefined
     ? 'no_approved_origin'

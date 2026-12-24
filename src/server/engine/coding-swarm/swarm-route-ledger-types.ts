@@ -95,7 +95,8 @@ export interface RouteLedgerCoverage extends RouteLedgerProbeCoverage {
 }
 
 export type WireAnomalyKind =
-  | RouteLedgerFactKind
+  | StatusSplitKind
+  | 'multi_persona_write'
   | 'foreign_canary'
   | 'redirect_canary'
   | 'vertical_canary'
@@ -128,7 +129,15 @@ export interface RouteLedgerRoundFold {
   readonly wireIndexFile: string | null
 }
 
-export type RouteLedgerFactKind = 'status_split' | 'multi_persona_write'
+/**
+ * Whose answers a status split sets apart, each its own fact and lead (one never consumes the other's):
+ * `authentication_split`, an unauthenticated sighting against one in another status bucket; `principal_split`,
+ * attested authenticated sightings only.
+ */
+export type StatusSplitKind = 'authentication_split' | 'principal_split'
+
+/** `redirect_split` (one write, personas redirected to different targets) is a raw delta fact, never an anomaly. */
+export type RouteLedgerFactKind = StatusSplitKind | 'redirect_split' | 'multi_persona_write'
 
 /** One cross-round differential on one exact `(method, pathTemplate)`; `sightings` in first-seen order. */
 export interface RouteLedgerFact {

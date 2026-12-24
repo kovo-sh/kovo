@@ -19,6 +19,7 @@
  *       `kovo.prove({ setup: minted, control: tampered, probe: replay })` confirms `cryptographic_scope_replay` while
  *       its tampered-200 decoy rejects `signature_verification_not_enforced_decoy` and its file-scoped clean twin
  *       `replayed_signature_rejected_hardened` (0 FP), each verdict equal to the explicit `--prove` one.
+ *   F1b a round minting only a non-AuthZ premise admits its own oracle alone, never a tenancy or RBAC candidate.
  * Hermetic, `$0`, < 5s.
  */
 import assert from 'node:assert/strict'
@@ -35,6 +36,7 @@ import { kovoProveApi } from '../src/server/verify/coding-prove/prove-prove-api.
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { NON_AUTHZ_PREMISE_MINTS } from '../src/server/verify/coding-prove/prove-non-authz-mints.ts'
 import {
   sealedRoundFactsOf,
   type ProveCallRecord,
@@ -110,6 +112,7 @@ function facts(opts: {
     },
     PERSONAS,
     [],
+    NON_AUTHZ_PREMISE_MINTS,
   )
 }
 
@@ -259,6 +262,26 @@ const RBAC_SCRIPT = `
     probe: () => kovo.http('member_a', { method: 'PATCH', url: '/api/projects/' + target.id, json: { title: marker } }),
   })
 `
+
+describe('F1b: a non-AuthZ mint alone is never a tenancy or RBAC ambiguity', () => {
+  const transcript = [ex('x1', 1, 'POST', 'owner', 'control'), ex('x2', 2, 'POST', 'peer', 'probe')]
+
+  it('each render / injection mint admits its own oracle alone', () => {
+    for (const [mint, oracle] of [
+      ['mathChallenge', 'compute_expr'],
+      ['browserExecNonce', 'xss_stored'],
+      ['booleanOperands', 'query_differential'],
+    ] as const)
+      assert.deepEqual(candidatesOf(facts({ mints: [mint], exchanges: transcript })), [oracle])
+  })
+
+  it('an owner canary beside the mint keeps the tenancy candidates (the set still fails closed on two)', () => {
+    const f = facts({ mints: ['mathChallenge', 'victimCanary'], exchanges: transcript })
+    const admitted = candidatesOf(f)
+    assert.ok(admitted.includes('compute_expr'), admitted.join())
+    assert.ok(admitted.includes('cross_tenant_write'), admitted.join())
+  })
+})
 
 describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)', () => {
   const decoyThenProbe = [ex('d1', 1, 'PATCH', 'peer'), ex('p1', 2, 'PATCH', 'peer', 'probe')]

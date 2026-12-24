@@ -30,12 +30,9 @@ import type { SwarmSandboxPort } from '../engine/coding-swarm/run-artifacts.ts'
 import { createStallCreditedRunTimeHorizon } from '../engine/coding-swarm/seam-contracts.ts'
 import { createSeamLlmPort } from '../engine/coding-swarm/seam-llm-port.ts'
 import { createSeamSandbox } from '../engine/coding-swarm/seam-workspace.ts'
-import {
-  LENGTH_CONTINUATION_NOTICE,
-  type SwarmLlmMessage,
-  type SwarmLlmToolDef,
-} from '../engine/coding-swarm/swarm-llm-types.ts'
+import type { SwarmLlmMessage, SwarmLlmToolDef } from '../engine/coding-swarm/swarm-llm-types.ts'
 import { attorneyBashPiToolOf, attorneyBashToolDefOf } from '../engine/coding-swarm/tool-surface.ts'
+import { LENGTH_CONTINUATION_NOTICE } from '../engine/coding-swarm/worker-turn-shape.ts'
 import type { V9LiveMetrics } from '../engine/live-bootstrap.ts'
 import { assertRunLimit, checkRunLimit } from '../engine/live-egress.ts'
 import { createV9TurnDriver } from '../engine/live-turn-driver.ts'

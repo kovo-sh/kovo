@@ -556,7 +556,7 @@ describe('oracle-keyed swarm route settlement', () => {
     ])
     assert.deepEqual(
       posted.map(a => a.kind),
-      ['status_split'],
+      ['principal_split'],
     )
     const leak = matrixRow({
       kind: 'rejected',
@@ -568,10 +568,10 @@ describe('oracle-keyed swarm route settlement', () => {
     ledger.foldRound({ workerId: 'w1', roundId: 'r2', autoMatrix: [leak], wireIndexFile: null })
     assert.deepEqual(
       posted.map(a => a.kind),
-      ['status_split', 'wire_leak_unconfirmed'],
+      ['principal_split', 'wire_leak_unconfirmed'],
     )
     settle(ledger, 'intra_tenant_rbac', 'GET /api/docs/5', true)
-    assert.equal(counters['wire_lead.retired.status_split'], 1)
+    assert.equal(counters['wire_lead.retired.principal_split'], 1)
     assert.equal(counters['wire_lead.retired.wire_leak_unconfirmed'], undefined)
     settle(ledger, 'tenancy_canary', 'GET /api/docs/5', true)
     assert.equal(counters['wire_lead.retired.wire_leak_unconfirmed'], 1)

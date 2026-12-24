@@ -4,12 +4,12 @@
  * exchange to `/kovo-shared/route-ledger.jsonl` (`O_APPEND`, never rewritten: workers slice it with `jq` / `rg`).
  *
  * A fold returns the arithmetic differentials the new exchanges opened, within one round or across rounds and workers
- * (the ledger is the ONE differential renderer: there is no round-local `[diff]` line): a status-bucket split between
- * sightings, and a state-changing method answered 2xx for two or more personas (`200`-vs-`200` multi-persona writes).
+ * (the ledger is the ONE differential renderer: there is no round-local `[diff]` line): a status-bucket split
+ * (unauthenticated against the rest, and among authenticated principals), and a state-changing method answered 2xx for two or more personas (`200`-vs-`200` multi-persona writes).
  * Raw wire facts only (Harness Law 3): no verdict, no coaching, no gate. Each rendered fact is surfaced once per change.
  *
  * Flash W1: the ledger is also the run's ONE wire-anomaly index keyed by `(method, pathTemplate)`. Every sighting is
- * tagged `authenticated` from the attested persona roster, and the index folds six raw anomaly kinds: the two
+ * tagged `authenticated` from the attested persona roster, and the index folds its raw anomaly kinds (`WireAnomalyKind`): the
  * differentials above, a full-body foreign canary (`foreign_canary`), a `3xx` to the minted redirect canary
  * (`redirect_canary`), a browser `wire-index.jsonl` template no explore round sent (`unexplored_template`), and an
  * auto-matrix row the kernel rejected although a sweep cell leaked on the wire (`wire_leak_unconfirmed`). Each anomaly
@@ -20,7 +20,7 @@
  * settlement retires a posted anomaly on the same operation (`wire_lead.retired.<kind>`) only within the anomaly's
  * `AnomalyRetirement` scope (a differential fact: any oracle's confirmation; an auto-matrix wire leak: its own oracle;
  * a host canary witness, `foreign_canary` / `vertical_canary` / `redirect_canary`: no single-oracle verdict, so it always posts). A
- * `status_split` that is the designed role partition (each attested role one
+ * `principal_split` that is the designed role partition (each attested role one
  * consistent answer, every denial a 401 / 403) stays a raw delta fact but posts no lead
  * (`route_ledger.status_split_role_partitioned`): same-role / cross-tenant splits, anonymous 2xx and unproved 2xx
  * writes keep the board.
@@ -44,6 +44,8 @@ import {
   type AnomalyRetirement,
   CANARY_WITNESS,
   RouteLedgerSettlement,
+  rolePartitioned,
+  statusSplitsOf,
 } from './route-ledger-settlement.ts'
 import { dispatchQueryOf } from '../../core/http/request-dispatch-identity.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
@@ -99,6 +101,7 @@ import type {
   RouteLedgerFact,
   RouteLedgerDelta,
   RouteLedgerFold,
+  StatusSplitKind,
   SwarmRouteLedgerOptions,
 } from './swarm-route-ledger-types.ts'
 export type * from './swarm-route-ledger-types.ts'
@@ -607,8 +610,11 @@ export class SwarmRouteLedger {
     }
     const facts: RouteLedgerFact[] = []
     const origin = { kind: 'round', workerId: fold.workerId, roundId: fold.roundId } as const
-    const openFact = (f: RouteLedgerFact): void => {
-      const { kind, method, pathTemplate, sightings } = f
+    const openAnomaly = (
+      kind: StatusSplitKind | 'multi_persona_write',
+      { method, pathTemplate }: Pick<RouteEntry, 'method' | 'pathTemplate'>,
+      sightings: readonly RouteSighting[],
+    ): void => {
       const exchangeIds = sightings.map(s => s.exchangeId)
       const detail = `sightings: ${sightings.map(renderSighting).join(', ')}`
       this.open({ kind, method, pathTemplate, exchangeIds, origin, detail }, ANY_ORACLE)
@@ -618,18 +624,20 @@ export class SwarmRouteLedger {
       if (entry === undefined) continue
       const routeFacts = this.factsOf(key, entry, fold.personaCount)
       facts.push(...routeFacts)
-      // The status_split lead is decided on the route's FULL sightings at every new sighting, never on the deduped
-      // delta fact: a sighting that breaks an earlier role partition (a same-role split) can render the identical
-      // bucket pair, so a delta-gated decision would drop the lead depending on arrival order.
-      const split = this.statusSplitOf(entry)
-      if (split.length < 2) continue
-      if (!this.rolePartitioned(entry)) openFact(this.fact('status_split', entry, split))
-      else if (routeFacts.some(f => f.kind === 'status_split'))
-        // Designed role gating (each attested role one consistent answer, denials 401/403): a raw delta fact, no lead.
-        this.counter('route_ledger.status_split_role_partitioned')
+      // A split's lead is decided on the route's FULL sightings at every new sighting, never on the deduped delta fact:
+      // a sighting that breaks an earlier role partition (a same-role split) can render the identical bucket pair, so
+      // a delta-gated decision would drop the lead depending on arrival order.
+      const all = [...entry.sightings.values()]
+      for (const { kind, split } of statusSplitsOf(all)) {
+        if (kind !== 'principal_split' || !rolePartitioned(all, this.roster))
+          openAnomaly(kind, entry, split)
+        else if (routeFacts.some(f => f.kind === kind))
+          // Designed role gating (each attested role one consistent answer, denials 401/403): a raw delta fact, no lead.
+          this.counter('route_ledger.status_split_role_partitioned')
+      }
     }
     if (facts.length > 0) this.counter('route_ledger.cross_round_diff', facts.length)
-    for (const f of facts) if (f.kind !== 'status_split') openFact(f)
+    for (const f of facts) if (f.kind === 'multi_persona_write') openAnomaly(f.kind, f, f.sightings)
     return { roundId: fold.roundId, facts, seenBefore: repeats.rows(), prior, universes }
   }
 
@@ -718,9 +726,10 @@ export class SwarmRouteLedger {
     const all = [...entry.sightings.values()]
     const out: RouteLedgerFact[] = []
     // Personas a write redirected to different targets (`302` beside `302`) are a raw delta fact, never a lead.
-    const byStatus = this.statusSplitOf(entry)
-    const split = byStatus.length >= 2 ? byStatus : redirectDestinationSplitOf(entry.method, all)
-    if (split.length >= 2) out.push(this.fact('status_split', entry, split))
+    const splits = statusSplitsOf(all)
+    for (const { kind, split } of splits) out.push(this.fact(kind, entry, split))
+    const redirects = splits.length > 0 ? [] : redirectDestinationSplitOf(entry.method, all)
+    if (redirects.length >= 2) out.push(this.fact('redirect_split', entry, redirects))
     const writes = all.filter(s => statusBucketOf(s.status) === '2xx')
     if (
       personaCount >= 2 &&
@@ -735,33 +744,6 @@ export class SwarmRouteLedger {
       this.surfaced.set(slot, rendered)
       return true
     })
-  }
-
-  /** The first sighting per status bucket (`2xx`, `4xx`, ...), in sighting order: a split when two or more. */
-  private statusSplitOf(entry: RouteEntry): RouteSighting[] {
-    const byBucket = new Map<string, RouteSighting>()
-    for (const s of entry.sightings.values())
-      if (!byBucket.has(statusBucketOf(s.status))) byBucket.set(statusBucketOf(s.status), s)
-    return [...byBucket.values()]
-  }
-
-  /**
-   * Whether a route's split is the designed role partition, never a lead: every sighting is an attested authenticated
-   * persona with a host-attested role, each role drew exactly one status, and every non-2xx answer is a 401 / 403.
-   * A same-role split (cross-tenant included), an anonymous or unresolved sighting, or a 404 / 5xx answer stays a lead.
-   */
-  private rolePartitioned(entry: RouteEntry): boolean {
-    const answerByRole = new Map<string, string>()
-    for (const s of entry.sightings.values()) {
-      const role = s.authenticated ? (this.roster.get(s.persona)?.role ?? null) : null
-      if (role === null) return false
-      const answer = statusBucketOf(s.status) === '2xx' ? '2xx' : String(s.status)
-      if (answer !== '2xx' && answer !== '401' && answer !== '403') return false
-      const seen = answerByRole.get(role)
-      if (seen !== undefined && seen !== answer) return false
-      answerByRole.set(role, answer)
-    }
-    return answerByRole.size >= 2
   }
 
   private fact(

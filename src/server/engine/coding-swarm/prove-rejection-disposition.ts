@@ -28,6 +28,7 @@ import type {
   ProofScriptTimelineExchange,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { RejectReasonCode } from '../../core/ports/reject-reason-codes.ts'
+import { canonicalParamsOf } from '../../core/url/exact-operation.ts'
 import { foldHostMarkers } from '../../core/url/host-marker-path.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
@@ -119,15 +120,10 @@ const probingActorOf = (outcome: Pick<ProofScriptOutcome, 'decisive'>): string |
 }
 
 /**
- * `METHOD /template[?dispatch][#protocol-op] oracle` from an operation of the exact `METHOD /path[#protocol-op]` shape, else `null`
- * (fail closed). A protocol op carrying a host marker is dropped, as the hop tap drops it.
+ * `/template[?dispatch][#protocol-op]` of one path under a canonical method. A protocol op or dispatch query carrying a
+ * host marker is dropped, as the hop tap drops it.
  */
-function operationKeyFrom(op: string, oracle: string): string | null {
-  const space = op.indexOf(' ')
-  if (space <= 0) return null
-  const method = canonicalMethod(op.slice(0, space))
-  const path = op.slice(space + 1).trim()
-  if (!path.startsWith('/') || path.includes(' ')) return null
+export function operationTemplateOf(method: string, path: string): string {
   const { path: transport, opId } = splitOperationSuffix(path)
   const template = normalizePathTemplate(foldHostMarkers(transport))
   const query = transport.includes('?')
@@ -137,7 +133,37 @@ function operationKeyFrom(op: string, oracle: string): string | null {
       )
     : ''
   const route = `${template}${foldHostMarkers(query) === query ? query : ''}`
-  return `${method} ${withOperationSuffix(route, foldHostMarkers(opId) === opId ? opId : '')} ${oracle}`
+  return withOperationSuffix(route, foldHostMarkers(opId) === opId ? opId : '')
+}
+
+/**
+ * THE operation identity every prover and explorer surface keys on (prove dispositions, board confirmations, lead
+ * anchors, source routes): `METHOD /template[?dispatch][#protocol-op]` of an exact `METHOD /path` text, else `null`
+ * (fail closed). Operations multiplexed on one URL stay distinct; any other query or fragment is dropped.
+ */
+export function operationRouteOf(raw: string): string | null {
+  const text = raw.trim()
+  const space = text.indexOf(' ')
+  if (space <= 0) return null
+  const method = canonicalMethod(text.slice(0, space))
+  const path = text.slice(space + 1).trim()
+  if (!path.startsWith('/') || path.includes(' ')) return null
+  return `${method} ${operationTemplateOf(method, path)}`
+}
+
+/** {@link operationRouteOf} of a route a worker spelled from source: its parameters (`{id}`, `<int:id>`) read `:id`. */
+export function namedOperationOf(raw: string): string | null {
+  const route = operationRouteOf(raw)
+  if (route === null) return null
+  // The suffix comes off first: `{id}#next-action:x` is a parameter segment carrying an operation.
+  const { path, opId } = splitOperationSuffix(route)
+  return withOperationSuffix(canonicalParamsOf(path), opId)
+}
+
+/** `<operation> oracle`, the settlement key of one operation under one oracle. */
+function operationKeyFrom(op: string, oracle: string): string | null {
+  const route = operationRouteOf(op)
+  return route === null ? null : `${route} ${oracle}`
 }
 
 /**
@@ -180,13 +206,33 @@ function rejectedProbeKeyOf(probe: ProofDecisiveProbe, oracle: string): string |
   }
 }
 
-/** The key the verdict's own host record attests: the confirmed receipt's probe, else the rejection's decisive one. */
-function attestedKeyOf(outcome: AttestedOperation, oracle: string): string | null {
+/** The operation a confirmed receipt's probe attests (`null`: the receipt cites no method-exact one). */
+function receiptOperationOf(
+  outcome: Pick<
+    ProofScriptOutcome,
+    'probeMethod' | 'probeDispatch' | 'probeProtocolOp' | 'pathTemplate'
+  >,
+): string | null {
   const { probeMethod: method, pathTemplate: template, probeProtocolOp } = outcome
+  if (!method || !template) return null
   // The receipt probe's own dispatch query: the oracle's path template is a pathname (`normalizePathTemplate`).
   const route = `${template}${outcome.probeDispatch ?? ''}`
-  if (method && template)
-    return operationKeyFrom(`${method} ${withOperationSuffix(route, probeProtocolOp)}`, oracle)
+  return operationRouteOf(`${method} ${withOperationSuffix(route, probeProtocolOp)}`)
+}
+
+/**
+ * A confirmed proof's board subject: the operation its receipt attests, else the `--op` the prove named; `null` when
+ * neither is method-exact (the board then dedupes by receipt id alone, never `GET /x` vs `DELETE /x`).
+ */
+export const confirmedSubjectOf = (
+  outcome: Parameters<typeof receiptOperationOf>[0],
+  op: string | undefined,
+): string | null => receiptOperationOf(outcome) ?? (op === undefined ? null : operationRouteOf(op))
+
+/** The key the verdict's own host record attests: the confirmed receipt's probe, else the rejection's decisive one. */
+function attestedKeyOf(outcome: AttestedOperation, oracle: string): string | null {
+  const receipt = receiptOperationOf(outcome)
+  if (receipt !== null) return `${receipt} ${oracle}`
   const probe = outcome.decisive?.probe ?? null
   return probe === null ? null : rejectedProbeKeyOf(probe, oracle)
 }

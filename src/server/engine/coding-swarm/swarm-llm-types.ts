@@ -76,7 +76,3 @@ export interface SwarmLlmPort {
   calls(): number
   spendUsd(): number
 }
-
-/** The host notice appended after a reply the provider truncated at its output-token ceiling (`finishReason: length`). */
-export const LENGTH_CONTINUATION_NOTICE =
-  '[host notice] Your previous reply was cut off at the output-token limit. Continue exactly where it stopped.'

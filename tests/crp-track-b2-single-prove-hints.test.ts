@@ -87,7 +87,7 @@ function factsWitnessing(witness: ProveWitnessKind) {
     ],
     settleSeries: [],
   } as unknown as SealedRoundSource
-  return sealedRoundFactsOf(source, new Map([['alice', { authenticated: true }]]), [])
+  return sealedRoundFactsOf(source, new Map([['alice', { authenticated: true }]]), [], new Set())
 }
 
 describe('CRP Track B2: one kovo.prove proof API', () => {

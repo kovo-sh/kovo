@@ -35,11 +35,11 @@
 import { createHash } from 'node:crypto'
 import type { Finding } from '../../../domain.ts'
 import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../../core/budgets/run-safety-budgets-swarm.ts'
-import { canonicalMethod } from '../../core/http/method-semantics.ts'
-import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
+import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
 import { BoardReadCursors } from './board-read-cursors.ts'
+import { operationRouteOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import {
   confirmationSeverityOf,
@@ -93,7 +93,7 @@ export type SwarmNoteAudience =
 
 /**
  * The exact operation a lead names (`kovo-board lead <area> --route "METHOD /path" --oracle X`): `route` is the
- * canonical `METHOD /path/template` ({@link leadRouteOf}), `null` when the lead names no operation. Only a confirmation
+ * canonical `METHOD /template[?dispatch][#protocol-op]` ({@link operationRouteOf}), `null` when the lead names no operation. Only a confirmation
  * whose `operationKey` is that operation (and whose oracle matches a non-null `oracle`) settles the lead.
  */
 export interface LeadAnchor {
@@ -109,31 +109,28 @@ export type LeadPost =
   | { readonly kind: 'posted'; readonly event: SwarmBoardEvent }
   | { readonly kind: 'duplicate'; readonly event: SwarmBoardEvent }
 
-/** `METHOD /path` -> `{ method, template }` (canonical method, normalized path template); `null` for any other shape. */
-function routeOf(raw: string): { readonly method: string; readonly template: string } | null {
-  const text = raw.trim()
-  const space = text.indexOf(' ')
-  if (space <= 0) return null
-  const path = text.slice(space + 1).trim()
-  if (!path.startsWith('/') || path.includes(' ')) return null
-  return { method: canonicalMethod(text.slice(0, space)), template: normalizePathTemplate(path) }
-}
-
-/** Canonical lead route `METHOD /path/template`, or `null` when `raw` is not the exact `METHOD /path` shape. */
-export function leadRouteOf(raw: string): string | null {
-  const r = routeOf(raw)
-  return r === null ? null : `${r.method} ${r.template}`
+/** The parts of an exact operation ({@link operationRouteOf}; `''`: no dispatch / protocol op), `null` for any other shape. */
+function routeOf(raw: string) {
+  const route = operationRouteOf(raw)
+  if (route === null) return null
+  const { path, opId } = splitOperationSuffix(route)
+  const space = path.indexOf(' ')
+  const [template = '', dispatch = ''] = path.slice(space + 1).split('?', 2)
+  return { method: path.slice(0, space), template, dispatch, opId }
 }
 
 /**
  * Whether a confirmation's `operationKey` is the lead's exact route: method-exact, and the same path template (or one
- * template matching the other's concrete path). A key that is not `METHOD /path` (an oracle name, a bare path, an
+ * template matching the other's concrete path). A lead naming a dispatch query or protocol op takes only that operation;
+ * one naming the bare URL takes any operation on it. A key that is not `METHOD /path` (an oracle name, a bare path, an
  * absolute URL) never matches: an unrelated confirmation never settles a lead.
  */
 export function operationMatchesLeadRoute(route: string, operationKey: string): boolean {
   const a = routeOf(route)
   const b = routeOf(operationKey)
   if (a === null || b === null || a.method !== b.method) return false
+  if (a.opId !== '' && a.opId !== b.opId) return false
+  if (a.dispatch !== '' && a.dispatch !== b.dispatch) return false
   const [x, y] = [a.template, b.template]
   return x === y || matchesTemplate(x, y) || matchesTemplate(y, x)
 }
@@ -273,9 +270,9 @@ function anchorTagOf(a: LeadAnchor): string {
   return anchor === '' ? '' : ` [${anchor}]`
 }
 
-/** A {@link LeadAnchor} in canonical form (`route` via {@link leadRouteOf}, trimmed `oracle`); throws on a bad route. */
+/** A {@link LeadAnchor} in canonical form (`route` via {@link operationRouteOf}, trimmed `oracle`); throws on a bad route. */
 function canonicalAnchorOf(caller: string, anchor: LeadAnchor): LeadAnchor {
-  const route = anchor.route === null ? null : leadRouteOf(anchor.route)
+  const route = anchor.route === null ? null : operationRouteOf(anchor.route)
   if (anchor.route !== null && route === null)
     throw new Error(`SwarmBoard.${caller}: route '${anchor.route}' is not 'METHOD /path'`)
   return { route, oracle: anchor.oracle?.trim() || null }
@@ -402,6 +399,8 @@ export class SwarmBoard {
   private readonly spawnAreas = new Map<string, string>()
   /** Lead dedup keys (`area route textHash`) -> the first such lead: a repeat post appends nothing. */
   private readonly leadKeys = new Map<string, SwarmBoardEvent>()
+  /** Lead seq -> its uncut text, for the leads the display ceiling clipped ({@link uncutTextOf}). */
+  private readonly uncutLeads = new Map<number, string>()
   /** Anchor + exact (scrubbed, bounded) text of every fact on the board: a repeat post is a no-op. */
   private readonly factTexts = new Set<string>()
   private factPlane: FactPlaneState = { kind: 'unbound' }
@@ -505,8 +504,8 @@ export class SwarmBoard {
    * A `lead` hand-off for `targetArea`, delivered to every other worker whose area overlaps it. The area is
    * canonicalized to a whole-segment path prefix ({@link canonicalLeaseArea}, no whitespace inside a segment); any
    * other (label-style) area falls back to the poster's spawn area, so a lead never starves on a label no area can
-   * overlap (`board.lead_area_fallback`). An identical lead (same canonical area, route and whitespace-folded text
-   * hash) is not re-appended (`board.lead_duplicate`). A non-null `anchor.route` must be the `METHOD /path` shape.
+   * overlap (`board.lead_area_fallback`). An identical lead (same canonical area, route and whitespace-folded uncut
+   * text hash) is not re-appended (`board.lead_duplicate`). A non-null `anchor.route` must be the `METHOD /path` shape.
    */
   postLead(
     workerId: string,
@@ -521,7 +520,7 @@ export class SwarmBoard {
     const area = this.leadAreaOf(workerId, raw)
     const body = boundBoardEntryText(text, this.onTruncated)
     if (body.length === 0) throw new Error('SwarmBoard.postLead: text must be non-empty')
-    const key = `${area}\u0000${route ?? ''}\u0000${oracle ?? ''}\u0000${leadTextHash(body)}`
+    const key = `${area}\u0000${route ?? ''}\u0000${oracle ?? ''}\u0000${leadTextHash(text)}`
     const prior = this.leadKeys.get(key)
     if (prior !== undefined) {
       this.count('board.lead_duplicate')
@@ -537,7 +536,15 @@ export class SwarmBoard {
       oracle,
     })
     this.leadKeys.set(key, event)
+    const uncut = text.trim()
+    if (uncut !== body) this.uncutLeads.set(event.seq, uncut)
     return { kind: 'posted', event }
+  }
+
+  /** A posted lead's raw text before the display ceiling clipped it: what its durable record persists (redacted there). */
+  uncutTextOf(lead: { readonly seq: number; readonly text: string }): string {
+    this.assertLive()
+    return this.uncutLeads.get(lead.seq) ?? lead.text
   }
 
   /** A canonical whitespace-free path prefix as given, else the poster's spawn area, else the trimmed raw area. */
@@ -711,6 +718,7 @@ export class SwarmBoard {
     this.operations.clear()
     this.spawnAreas.clear()
     this.leadKeys.clear()
+    this.uncutLeads.clear()
     this.factTexts.clear()
     this.factPlane = { kind: 'unbound' }
     this.receiptPlane = { kind: 'unbound' }

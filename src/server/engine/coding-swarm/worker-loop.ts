@@ -11,7 +11,7 @@
 import { SWARM_ROOT_EMPTY_RESPONSE_RESETS } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import { settleDeadlineMs } from '../../core/budgets/run-safety-budgets-deadline.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../../verify/coding-prove/kovo-run-grammar.ts'
-import { settledOracleOf } from './prove-rejection-disposition.ts'
+import { confirmedSubjectOf, settledOracleOf } from './prove-rejection-disposition.ts'
 import { classifyUnifiedKovoRun } from '../../verify/coding-prove/kovo-run-unified-route.ts'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -33,7 +33,7 @@ import {
   exploreAutoMatrixConfirmationsOf,
 } from './host-confirmation-boarding.ts'
 import { RoundProjections } from './round-projections.ts'
-import { leadRouteOf, renderSwarmBoardEvent } from './swarm-board.ts'
+import { renderSwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmHostFacts } from './swarm-host-facts.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import * as role from './root-session.ts'
@@ -75,12 +75,12 @@ import {
 import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explore-state.ts'
 import { SessionShell } from './session-shell.ts'
 import { workerExploreAdmission } from './worker-explore-admission.ts'
-import { WorkerTurnShape } from './worker-turn-shape.ts'
+import { LENGTH_CONTINUATION_NOTICE, WorkerTurnShape } from './worker-turn-shape.ts'
 import { FRESH_ROOT_FOOTER, type RootFooterDeltaState } from './root-finish-telemetry.ts'
 import { renderCheckpointResumeFacts } from './worker-checkpoint-state.ts'
 import { SourceLeadEmitter } from './source-leads.ts'
 import { SourceRouteSink } from './source-route-sink.ts'
-import { isContextLengthRejection, LENGTH_CONTINUATION_NOTICE } from './swarm-llm-types.ts'
+import { isContextLengthRejection } from './swarm-llm-types.ts'
 import type { SwarmLlmPort, SwarmLlmResponse } from './swarm-llm-types.ts'
 import type { RouteHopTap } from './swarm-hop-tap.ts'
 import { RunReplayStore } from './run-replay-store.ts'
@@ -150,14 +150,6 @@ export interface MinimalConfirmation {
   readonly subject: string | null
   readonly receiptId: string
 }
-
-/**
- * A confirmed proof's method-exact board subject: the host's `<probe METHOD> <path template>`, else a `METHOD /path`
- * `--op`; `null` when neither is method-exact (the board then dedupes by receipt id alone, never `GET /x` vs `DELETE /x`).
- */
-const provedOperationOf = (o: ProofScriptOutcome, op: string | undefined): string | null =>
-  (o.probeMethod && o.pathTemplate ? leadRouteOf(`${o.probeMethod} ${o.pathTemplate}`) : null) ??
-  (op === undefined ? null : leadRouteOf(op))
 
 export interface MinimalWorkerOptions {
   readonly rt: MinimalSwarmRuntime
@@ -365,13 +357,14 @@ class MinimalCodingWorker {
       this.turnShape.noteTurn(res)
       await this.appendServedTurn(res, turnStartMs)
       if (signal.aborted) {
-        if (res.toolCalls.length === 0) this.leads.finalReply(res.text)
+        if (res.toolCalls.length === 0) this.leads.finalReply(this.turnShape.reply)
         stopReason = 'aborted' // stopped while the pre-stop turn was appended: its tool calls never execute
         break
       }
       if (res.toolCalls.length === 0 && res.finishReason === 'length') {
         // Cut at the provider's output ceiling: the truncated reply stays verbatim (Law 1); one appended notice continues.
         this.counter('llm.length_continuation')
+        this.turnShape.holdCutReply()
         await session.append(
           { role: 'user', content: LENGTH_CONTINUATION_NOTICE },
           { metadata: { lengthContinuation: true } },
@@ -395,7 +388,7 @@ class MinimalCodingWorker {
           continue
         }
         if (textOnly.kind === 'reply') {
-          this.leads.finalReply(res.text) // persisted before the session ends
+          this.leads.finalReply(this.turnShape.reply) // persisted before the session ends
           // A note or confirmation landed while this reply was generated: the child reads it before it may exit.
           const late = await this.deliverBoardDelta()
           const unread = late.some(e => e.kind !== 'lifecycle')
@@ -417,6 +410,8 @@ class MinimalCodingWorker {
       await runToolCallBatch(res.toolCalls, this.toolBatch)
       if (this.finished) break // the Root's accepted finish_scan (stopReason stays `finished`)
     }
+    // A cut reply the stop left without its continuation is still the session's last word.
+    if (!this.o.board.isDisposed()) this.leads.finalReply(this.turnShape.unfinishedReply)
     const { turns, toolCalls, confirmed, o } = this
     const spills = this.shellExec.spills
     const counts = { turns, toolCalls, spills, checkpointResets: session.checkpointResets }
@@ -477,7 +472,7 @@ class MinimalCodingWorker {
     this.counter('turn.final_reply_after_stop')
     this.turnShape.noteTurn(res)
     board.reads.acknowledge(workerId, this.session.seenSeq)
-    this.leads.finalReply(res.text)
+    this.leads.finalReply(this.turnShape.reply)
     await this.appendServedTurn(res, turnStartMs)
   }
 
@@ -726,7 +721,7 @@ class MinimalCodingWorker {
     } else if (r.confirmed && outcome.receiptId) {
       // A universal proof (bare `--prove`) boards the one oracle its set settlement confirmed.
       const settled = settledOracleOf(oracle, outcome)
-      const subject = provedOperationOf(outcome, args.op)
+      const subject = confirmedSubjectOf(outcome, args.op)
       this.boardConfirmation({ oracle: settled, subject, receiptId: outcome.receiptId }, script)
     }
     this.boardAutoRefusedThenDone(outcome, script)

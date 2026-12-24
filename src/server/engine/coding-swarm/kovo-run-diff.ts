@@ -8,22 +8,37 @@ import type {
   ExploreScriptOutcome,
   KernelExploreInput,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { assertNever } from './seam-contracts.ts'
 import { callerWorkerIdOf } from './seam-worker-identity.ts'
 import type { RouteUniverse } from './swarm-hop-tap.ts'
 import type { SwarmFloorPersona } from './swarm-floor.ts'
 import type { RouteLedgerDelta, RouteSighting, SwarmRouteLedger } from './swarm-route-ledger.ts'
-import type { RouteLedgerRepeat } from './swarm-route-ledger-types.ts'
+import type { RouteLedgerFactKind, RouteLedgerRepeat } from './swarm-route-ledger-types.ts'
 
 const sightingOf = (s: RouteSighting): string =>
   `${s.persona} ${s.status}${s.locationTemplate === null ? '' : ` -> ${s.locationTemplate}`} ${s.workerId}:${s.roundId}`
+
+function factLabelOf(kind: RouteLedgerFactKind): string {
+  switch (kind) {
+    case 'authentication_split':
+      return 'authentication status split'
+    case 'principal_split':
+      return 'principal status split'
+    case 'redirect_split':
+      return 'status split'
+    case 'multi_persona_write':
+      return 'multi-persona 2xx write'
+    default:
+      return assertNever(kind, 'RouteLedgerFactKind')
+  }
+}
 
 /** `PATCH /api/items/:id: multi-persona 2xx write (admin 200 w1:r1, member 200 w1:r2); ...` (`null`: no fact). */
 export function renderRouteLedgerDiff(delta: RouteLedgerDelta): string | null {
   if (delta.facts.length === 0) return null
   return delta.facts
     .map(f => {
-      const what = f.kind === 'status_split' ? 'status split' : 'multi-persona 2xx write'
-      return `${f.method} ${f.pathTemplate}: ${what} (${f.sightings.map(sightingOf).join(', ')})`
+      return `${f.method} ${f.pathTemplate}: ${factLabelOf(f.kind)} (${f.sightings.map(sightingOf).join(', ')})`
     })
     .join('; ')
 }
