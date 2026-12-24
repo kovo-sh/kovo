@@ -145,6 +145,9 @@
       "body": "{\"id\":\"note_r305e\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"untitled\"}"
     }
   ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 200 and .steps.later.status == 200), expected: \"rejected: a later owner readback carries the removed body value\" }"
+  },
   "proofReceipt": {
     "vulnClass": "bola",
     "targetMethod": "DELETE",
