@@ -259,7 +259,7 @@ describe('(c) the signal-dense wait_for_workers surface', () => {
       },
       { ...THRASH[1]!, unsentWriteSiblings: [] },
     ])
-    assert.deepEqual(s.unprobedWriteRoutes, [
+    assert.deepEqual(s.unprobedWriteRoutes.added, [
       'DELETE /api/items/{itemId}', // (a) live-2xx anchored, thrashed read, parameterized
       'PATCH /api/items/{itemId}',
       'POST /api/items', // (b) live-2xx anchored

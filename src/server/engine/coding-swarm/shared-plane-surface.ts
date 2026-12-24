@@ -51,6 +51,7 @@ import {
   type MountPrefixEvidence,
 } from './route-mount-prefix.ts'
 import {
+  APP_PRELUDE_FILE,
   CODE_GRAPH_HEADS_FILE,
   CODE_GRAPH_SUMMARY_FILE,
   isInFlightPlaneEntry,
@@ -481,7 +482,9 @@ export function renderSharedPlaneFacts(plane: RunSharedPlane): string {
     entries = readdirSync(plane.hostDir, { withFileTypes: true })
       // The seed manifest is documented by the static README only: listing it here would make the session opening
       // (the turn-0 prefix) differ between seeded and unseeded runs.
-      .filter(e => !isInFlightPlaneEntry(e.name) && e.name !== SEED_MANIFEST_FILE)
+      // The app prelude is these facts, frozen: listing it would make every later opening differ from the frozen head.
+      .filter(e => !isInFlightPlaneEntry(e.name))
+      .filter(e => e.name !== SEED_MANIFEST_FILE && e.name !== APP_PRELUDE_FILE)
       .map(e => (e.isDirectory() ? `${e.name}/` : e.name))
       .sort()
   }

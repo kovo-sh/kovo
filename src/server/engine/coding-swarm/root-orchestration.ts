@@ -70,7 +70,11 @@ import {
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
 import { type PersonaExchangeCount } from './persona-exchange-coverage.ts'
-import { rootIdleSurfaceOf, type RootIdleSurfaceFacts } from './root-idle-surface.ts'
+import {
+  rootIdleSurfaceOf,
+  UnprobedWriteRouteDeltas,
+  type RootIdleSurfaceFacts,
+} from './root-idle-surface.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
   FINISH_SCAN_PI_TOOL,
@@ -283,6 +287,7 @@ export class RootOrchestrator {
   private routeLedger: (() => RouteLedgerTally) | null = null
   /** Path of the latest `route-coverage.json` spill (`null` until the first one). */
   private routeCoverageFile: string | null = null
+  private readonly writeRouteDeltas = new UnprobedWriteRouteDeltas()
 
   constructor(o: RootOrchestratorOptions) {
     this.o = o
@@ -343,6 +348,11 @@ export class RootOrchestrator {
    */
   acknowledgeDeliveries(): void {
     this.unread = NOTHING_UNREAD
+  }
+
+  /** The Root's conversation was reset: idle results restart from the full unprobed write list. */
+  noteFreshConversation(): void {
+    this.writeRouteDeltas.reset()
   }
 
   /** Dispatch one Root control-tool call (`bash` and every other tool stay with the caller's tool surface). */
@@ -441,6 +451,7 @@ export class RootOrchestrator {
       unprobedRouteFamilies: () => host.unprobedRouteFamilies(),
       routes: host.routeCoverage(),
       routeCoverageFile: this.routeCoverageFile,
+      writeRouteDeltas: this.writeRouteDeltas,
       repeatedRejectClasses: host.repeatedRejectClasses(),
     })
   }

@@ -116,7 +116,7 @@ describe('idleSurface names the unprobed write routes, live-2xx siblings first',
       { op: 'GET /api/items', unsentWriteSiblings: ['POST /api/items', 'DELETE /api/items/:id'] },
       { op: 'GET /api/records', unsentWriteSiblings: ['PATCH /api/records/{recordId}'] },
     ])
-    assert.deepEqual(surface.unprobedWriteRoutes, [
+    assert.deepEqual(surface.unprobedWriteRoutes.added, [
       'PATCH /api/records/{recordId}',
       'POST /api/items',
       'DELETE /api/items/:id',

@@ -22,6 +22,7 @@ import {
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import {
   rootIdleSurfaceOf,
+  UnprobedWriteRouteDeltas,
   type RootIdleSurfaceFacts,
 } from '../src/server/engine/coding-swarm/root-idle-surface.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
@@ -84,6 +85,7 @@ describe('(a) busy spec-less rows', () => {
       unprobedRouteFamilies: () => [],
       routes: { ...ledger.coverage(), untouchedDirs: [], thrashRoutes: [] },
       routeCoverageFile: null,
+      writeRouteDeltas: new UnprobedWriteRouteDeltas(),
     })
   }
 

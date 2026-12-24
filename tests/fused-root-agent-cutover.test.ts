@@ -313,7 +313,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       seen.find(s => s.id === 'w2')!.req.messages[0]!.content,
       'children share one prompt head',
     )
-    const w2Opening = seen.find(s => s.id === 'w2')!.req.messages[1]!.content ?? ''
+    const w2Opening = seen.find(s => s.id === 'w2')!.req.messages[2]!.content ?? ''
     assert.match(
       w2Opening,
       /probe your area live with kovo-run/,

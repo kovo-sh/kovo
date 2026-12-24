@@ -7,6 +7,9 @@
  * explore scripts, own board events, last reasoning) and swaps in a NEW conversation (`<worker>.r<N>`) whose opening
  * turn carries only POINTERS to them (zero tail carry-over; the model reads them with `sed -n` / `jq`, Harness Law 1).
  *
+ * Every conversation opens with three messages: `messages[0]` the role's system prompt, `messages[1]` the shared head
+ * (`worker-prelude.ts`: byte-identical for every child of the run) and `messages[2]` this worker's own assignment.
+ *
  * Overflow estimate: the last provider-reported `inputTokens + outputTokens` (the assistant turn, its tool calls and
  * reasoning are already in `outputTokens`) plus the bytes of user / tool turns appended since, at the one registered
  * `LLM_CHARS_PER_TOKEN` ratio.
@@ -28,7 +31,6 @@ import type { WorkerScratch } from './run-artifacts.ts'
 import {
   observedSurfaceLines,
   publishObservedSurface,
-  renderSharedPlaneFacts,
 } from './shared-plane-surface.ts'
 import { ProveRejectRepeatCounter } from '../../verify/coding-prove/prove-rejection-facts.ts'
 import { KovoRunRecipeCards } from './kovo-run-prove-render.ts'
@@ -47,7 +49,7 @@ import {
   renderCheckpointLedger,
 } from './worker-checkpoint-state.ts'
 import type { MinimalWorkerOptions } from './worker-loop.ts'
-import { codeGraphOpeningLine } from './code-graph-plane.ts'
+import { sharedOpeningHead } from './worker-prelude.ts'
 
 /** Upper bound on one `renderNewestWithinBytes` omission marker line, excluding its hint. */
 const OMISSION_MARKER_RESERVE_BYTES = 64
@@ -58,9 +60,9 @@ export interface OpeningTurnLayout {
   readonly workerId: string
   /** The checkpoint resume header; `''` on a fresh session. */
   readonly checkpointHeader: string
-  /** `renderSharedPlaneFacts(plane)`. */
+  /** The shared head (`sharedOpeningHead`), sent as its own message ahead of the assignment. */
   readonly sharedPlaneFacts: string
-  /** `observedSurfaceNote(...)`. */
+  /** Plane facts newer than the shared head, if any, then `observedSurfaceNote(...)`. */
   readonly surface: string
   readonly kind: SwarmSessionKind
   /** The verbatim role brief (the Root's carries its Turn-0 orientation card). */
@@ -85,16 +87,15 @@ export function observedSurfaceNote(
 export const boardSectionTitle = (cursor: number): string =>
   `Board (#1..#${cursor}, sibling events):`
 
-/** The opening user turn: area, worker id, resume header, plane facts, surface, sections, session tail, brief. */
-export function renderOpeningTurn(
-  l: OpeningTurnLayout,
+/** The per-worker assignment (`messages[2]`): area, worker id, resume header, surface, sections, session tail, brief. */
+function renderAssignment(
+  l: Omit<OpeningTurnLayout, 'sharedPlaneFacts'>,
   sections: readonly OpeningSection[],
 ): string {
   return [
     `Your area: ${l.area}`,
     `Worker id: ${l.workerId}`,
     l.checkpointHeader,
-    l.sharedPlaneFacts,
     l.surface,
     ...sections.map(s => (s.text === null ? `${s.title} none` : `${s.title}\n${s.text}`)),
     SESSION_OPENING_TAIL[l.kind],
@@ -102,6 +103,14 @@ export function renderOpeningTurn(
   ]
     .filter(Boolean)
     .join('\n\n')
+}
+
+/** The whole opening text in wire order: the shared head, then the assignment. */
+export function renderOpeningTurn(
+  l: OpeningTurnLayout,
+  sections: readonly OpeningSection[],
+): string {
+  return [l.sharedPlaneFacts, renderAssignment(l, sections)].filter(Boolean).join('\n\n')
 }
 
 /** The opening board section: its title, lines (oldest first) and the scratch file holding its full text. */
@@ -282,7 +291,9 @@ export class WorkerSession {
     await this.append({ role: 'system', content: this.d.systemPrompt })
     const meta =
       checkpointHeader === null ? undefined : { metadata: { checkpointReset: this.resets } }
-    await this.append({ role: 'user', content: await this.openingUser(checkpointHeader) }, meta)
+    const { head, assignment } = await this.opening(checkpointHeader)
+    await this.append({ role: 'user', content: head })
+    await this.append({ role: 'user', content: assignment }, meta)
   }
 
   private async record(
@@ -305,11 +316,13 @@ export class WorkerSession {
   }
 
   /**
-   * Fresh-session opening turn: the run-shared plane facts (the observed surface is published there first), then the
-   * role-scoped board view (`unseenBoardEvents`: no foreign DMs / Root-only notes for a child) within the registered
+   * Fresh-session opening: the shared head (the observed surface is published to the plane first), then the worker's
+   * assignment with the role-scoped board view (`unseenBoardEvents`: no foreign DMs / Root-only notes for a child) within the registered
    * brief budget, then the role's full, untruncated brief. A rollover adds only its pointer header.
    */
-  private async openingUser(checkpointHeader: string | null): Promise<string> {
+  private async opening(
+    checkpointHeader: string | null,
+  ): Promise<{ readonly head: string; readonly assignment: string }> {
     const { o, scratch } = this.d
     const { workerId, area, scratchDir, rt } = o
     const { cursor, events } = role.unseenBoardEvents(o, 0, this.d.swarmCounter)
@@ -322,15 +335,13 @@ export class WorkerSession {
       this.d.counter('surface.observed_lines_published', observed.length)
     }
     const kind = sessionKindOf(o.role)
+    const { head, update } = sharedOpeningHead(plane, kind, this.d.swarmCounter)
     const layout: OpeningTurnLayout = {
       area,
       workerId,
       checkpointHeader: checkpointHeader ?? '',
-      // The plane facts line, plus the `kovo-graph` facts once the run's code graph is ready (children: + summary).
-      sharedPlaneFacts: [renderSharedPlaneFacts(plane), codeGraphOpeningLine(plane, kind)]
-        .filter(Boolean)
-        .join('\n'),
-      surface: observedSurfaceNote(published),
+      sharedPlaneFacts: head,
+      surface: [update, observedSurfaceNote(published)].filter(Boolean).join('\n\n'),
       kind,
       brief: o.role.brief,
     }
@@ -342,7 +353,7 @@ export class WorkerSession {
       lines: events.map(renderSwarmBoardEvent),
       path: join(scratchDir, 'board.md'),
     }
-    return renderOpeningTurn(layout, [await this.brief(board, spare)])
+    return { head, assignment: renderAssignment(layout, [await this.brief(board, spare)]) }
   }
 
   private hintOf(s: BriefSection): string {
