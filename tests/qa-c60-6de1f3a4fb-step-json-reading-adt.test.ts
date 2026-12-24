@@ -1472,7 +1472,7 @@ describe('composite-terminal-3 isThirdPartyMutation: an unread terminal response
       term('{"id":"42","role":"member","role":"admin"}', { id: '42', role: 'admin' }),
       term('cb({"id":"42","role":"member"})'),
     ])
-      assert.equal(guard(t), ROLE_MUTATION_PROTECTED_EFFECT_HINT, t.step.body)
+      assert.equal(guard(t), ROLE_MUTATION_PROTECTED_EFFECT_HINT, String(t.step.body))
     const cut = term('{"id":"42","role":"admin"}', { id: '42', role: 'admin' })
     cut.step.responseHeaders = { ...cut.step.responseHeaders, 'x-kovo-truncated': 'framing' }
     assert.equal(guard(cut), ROLE_MUTATION_PROTECTED_EFFECT_HINT)

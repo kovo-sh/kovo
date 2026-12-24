@@ -130,6 +130,10 @@ const UNREAD_READING: StepJsonReading = Object.freeze({ kind: 'unread' })
  * JSON value (`cb({...})`, `jQuery_1.cb([...])`, `cb("...")`). A wrapper of any of them carries a JSON document the host
  * decoder never read, so it is `unread`, never `absent` (never plain text). Character grammar only: no wordlist.
  */
+// @syntactic-regex: wire-grammar RFC 8259 — the JSON literal names a JSONP callback argument may open with
+const JSON_LITERAL_NAMES: readonly string[] = ['true', 'false', 'null']
+// @syntactic-regex: wire-grammar ECMA-262 — the loop keywords of the `while(1);` / `for(;;);` anti-hijacking guards
+const GUARD_LOOP_KEYWORDS: readonly string[] = ['while', 'for']
 const isLeadSpace = (c: string): boolean => c === '\u200b' || c === '\ufeff' || c.trim() === ''
 const isIdentStart = (c: string | undefined): boolean =>
   c !== undefined &&
@@ -161,7 +165,7 @@ function opensJsonValue(body: string, i: number): boolean {
   const c = body[i]
   if (c === undefined) return false
   if (c === '{' || c === '[' || c === '"' || c === '-' || (c >= '0' && c <= '9')) return true
-  return ['true', 'false', 'null'].some(lit => body.startsWith(lit, i))
+  return JSON_LITERAL_NAMES.some(lit => body.startsWith(lit, i))
 }
 
 /** A JSONP call at `i`: a dotted identifier path, then `(` and a JSON value (spaces and comments allowed between). */
@@ -190,7 +194,7 @@ function isJsonShapedText(body: string): boolean {
   const i = skipLead(body, 0)
   const c = body[i]
   if (c === '{' || c === '[' || body.startsWith(')]}', i)) return true
-  for (const loop of ['while', 'for'])
+  for (const loop of GUARD_LOOP_KEYWORDS)
     if (keywordAt(body, i, loop)) return body[skipLead(body, i + loop.length)] === '('
   // Express `typeof cb === 'function' && cb(...)`: the guard names the callback the JSONP call below it applies.
   if (keywordAt(body, i, 'typeof')) {
