@@ -16,6 +16,8 @@
  * load average nor a busy-core sample, or no core count) counts as overloaded and ranks last (fail closed). `local` is
  * a pad: when picked it always goes after the picked remotes (headless first).
  */
+import { OVERLOAD_LOAD_PER_CORE } from './pool-shard-floor-foreign.mts'
+
 const headroom = (await import(new URL('./pool-headroom.mjs', import.meta.url).href)) as {
   dualHorizonCpuLoad(node: LoadProbe): number
 }
@@ -36,8 +38,8 @@ function nodeCpuLoad(node: LoadProbe): number | undefined {
   return sampled ? headroom.dualHorizonCpuLoad(node) : undefined
 }
 
-/** One runnable task per core. This is a definition, not a tunable cap (no env knob). */
-export const OVERLOAD_LOAD_PER_CORE = 1.0
+// One runnable task per core: one definition, shared with the sharded gate's non-yielding load floor guard.
+export { OVERLOAD_LOAD_PER_CORE }
 
 export interface GatePlacementCandidate {
   readonly name: string

@@ -123,6 +123,14 @@ describe('remote probe line carries the fast pressure fields', () => {
       [p.pressure.io.peak, p.pressure.procsRunning, p.pressure.procsBlocked],
       [70, 9, 4],
     )
+    const sampled = pool.parseRemoteProbe(
+      `0.5 0.4 32 96000000 70000000 1 1 0 0 ${500 * GB} 0 0 0 -1 -1 1 2 3 40 0 1 70 5 9 4 0.5 0.25\n`,
+    )
+    assert.deepEqual(
+      [sampled.pressure.cpuBusyRatio, sampled.pressure.poolCpuShare, p.pressure.poolCpuShare],
+      [0.5, 0.25, null],
+      'the trailing kovo.slice CPU share parses; absent on older probe lines',
+    )
     const legacy = pool.parseRemoteProbe('0.5 0.4 32 96000000 70000000 1 1 0 0')
     assert.equal('pressure' in legacy, false)
   })

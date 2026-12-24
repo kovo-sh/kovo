@@ -5,7 +5,10 @@
  *  - the gate-lease rank penalty (pool-placement-spread `placementRankPenalty`) and the shard floor pick
  *    (pool-headroom `selectShardFloorNode`) rank a gate-holding node behind an idle sibling;
  *  - one gate never takes two shards on one machine through two pool rows aliasing the same host;
- *  - the gateDisabled kovo-worker-4 never takes a shard.
+ *  - the gateDisabled kovo-worker-4 never takes a shard;
+ *  - the shard floor skips a node whose load outside the pool's slices (`pressure.poolCpuShare`) leaves no core for a
+ *    shard while another node can take it, still floor-places the same load when it is pool-worker load (it yields to
+ *    kovo-gates.slice), and fails open (every node placed) when every node is saturated that way.
  * Real scheduler / headroom / ranking code; the lease ledger is an in-memory stand-in whose leases start 10 minutes
  * ago (past LAUNCH_CPU_DECAY_MS).
  */
@@ -16,6 +19,7 @@ import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
 import { placementRankPenalty } from '../scripts/lib/pool-placement-spread.mts'
+import { shardPickCapacity } from '../scripts/lib/pool-shard-floor-foreign.mts'
 import {
   defaultShardedGateDeps,
   poolLibs,
@@ -198,5 +202,87 @@ describe('gate-lease-aware ranking', () => {
     assert.equal(d.node, W(1))
     // Without live gate leases the freer node still wins.
     assert.equal(selectShardFloorNode(rows, {}, {}).node, W(0))
+  })
+})
+
+/** A fully busy 32-core node whose CPU time is `poolShare` pool-slice load (the rest runs outside `kovo.slice`). */
+const saturated = (name: string, poolShare: number): Row =>
+  node(name, {
+    load1: 57,
+    load5: 57,
+    pressure: {
+      cpu: null,
+      memory: null,
+      io: null,
+      procsRunning: null,
+      procsBlocked: null,
+      cpuBusyRatio: 1,
+      poolCpuShare: poolShare,
+      unreadable: [],
+    },
+  })
+/** Stderr lines written while `fn` runs (the placement log channel). */
+async function logged<T>(fn: () => Promise<T>): Promise<{ value: T; lines: string[] }> {
+  const lines: string[] = []
+  const write = process.stderr.write.bind(process.stderr)
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    lines.push(...String(chunk).split('\n').filter(Boolean))
+    return true
+  }) as typeof process.stderr.write
+  try {
+    return { value: await fn(), lines }
+  } finally {
+    process.stderr.write = write
+  }
+}
+const names = (picked: readonly ShardNode[]): string[] => picked.map(p => p.name).sort()
+
+describe('shard floor counts load that does not yield to kovo-gates.slice', () => {
+  it('skips a node saturated by load outside the pool slices while another node takes the shard', async () => {
+    // kovo-worker-3 idle (headroom pass); 1 and 2 busy with pool-worker load; 0 busy with a VM outside kovo.slice.
+    const rows = [saturated(W(0), 0.1), saturated(W(1), 0.95), saturated(W(2), 0.95), node(W(3))]
+    const { value, lines } = await logged(() => place(hermeticLib(rows, []), 4))
+    assert.deepEqual(names(value), [W(1), W(2), W(3)])
+    const skip = lines.filter(l => l.startsWith(`SHARD_FLOOR_FOREIGN_SKIP node=${W(0)} `))
+    assert.ok(skip.length > 0, lines.join('\n'))
+    assert.match(skip[0]!, /nonyielding_cores=28\.8 with_shard_per_core=1\.15 fit_held=\d/)
+  })
+
+  it('still floor-places the same saturation when it is pool-worker load (it yields to the gate slice)', async () => {
+    const rows = [saturated(W(0), 0.95), saturated(W(1), 0.95), saturated(W(2), 0.95), node(W(3))]
+    const { value, lines } = await logged(() => place(hermeticLib(rows, []), 4))
+    assert.deepEqual(names(value), [W(0), W(1), W(2), W(3)])
+    assert.deepEqual(
+      lines.filter(l => l.startsWith('SHARD_FLOOR_FOREIGN')),
+      [],
+    )
+  })
+
+  it('fails open when every node is saturated by non-yielding load: never fewer than one shard', async () => {
+    const rows = [0, 1, 2, 3].map(i => saturated(W(i), 0))
+    const { value, lines } = await logged(() => place(hermeticLib(rows, []), 4))
+    assert.ok(value.length >= 1, 'at least one shard')
+    assert.deepEqual(names(value), [W(0), W(1), W(2), W(3)])
+    assert.ok(value.every(n => n.capacity > 0))
+    assert.equal(lines.filter(l => l.startsWith('SHARD_FLOOR_FOREIGN_FAIL_OPEN')).length, 4)
+  })
+
+  it('an unsampled pool share (legacy probe, no cgroup v2) is never skipped', () => {
+    const rows = [node(W(0), { load1: 64, load5: 64 })]
+    const d = selectShardFloorNode(rows, {}, { fitHeldShards: 1 })
+    assert.equal(d.action, 'place')
+    assert.equal(d.node, W(0))
+  })
+
+  it('the floor-raised balancer weight stops at the cores non-yielding load leaves', () => {
+    const at = (foreignCores: number | null) =>
+      shardPickCapacity(
+        { effectiveFreeRatio: 0, headroom: { usableCores: 27.2 }, foreignLoad: { foreignCores } },
+        0.05,
+      )
+    assert.equal(at(null), 0.05 * 27.2)
+    assert.equal(at(4), 0.05 * 27.2)
+    assert.ok(Math.abs(at(26.7) - 0.5) < 1e-9, String(at(26.7)))
+    assert.equal(at(40), 0.05 * 27.2, 'a fail-open pick with no room keeps the plain floor weight')
   })
 })

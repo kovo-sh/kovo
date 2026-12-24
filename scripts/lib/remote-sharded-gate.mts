@@ -7,9 +7,11 @@
  * per-shard verdict/count aggregation (`aggregateGateShards`). This adapter only:
  *   1. leases EVERY online headless pool node passing pool-headroom SHARD_GATE_MIN_HEADROOM, best first, then (every
  *      lane: gate shards outrank worker load, they run in kovo-gates.slice) every other demand-eligible headless node
- *      that can take a shard (`selectShardFloorNode`: admission, gate cap, RAM; no CPU floor). K = their count, at most
- *      the selected file count; each pick records its probed free capacity (effective free ratio x usable cores,
- *      floor picks raised to the shard floor). Exactly one pick of >= 2
+ *      that can take a shard (`selectShardFloorNode`: admission, gate cap, RAM; no CPU floor). Load outside the pool's
+ *      slices does not yield to kovo-gates.slice: a node whose non-yielding load leaves no core for a shard is not
+ *      floor-placed while another node can take it (pool-shard-floor-foreign.mts; `SHARD_FLOOR_FOREIGN_SKIP` lines).
+ *      K = their count, at most the selected file count; each pick records its probed free capacity (effective free
+ *      ratio x usable cores, floor picks raised to the shard floor as far as non-yielding load leaves room). Exactly one pick of >= 2
  *      online headless nodes records the merge-gate `gateDemand` (pool-gate-demand, GATE-CAPACITY=a) in the SAME
  *      locked placement transaction (pool-leases `transactPlacement`), so non-gate heavy admissions pause, and the
  *      gate never waits idle: it LATE-JOINS. With 0 picks, shard 1 starts where the single-node gate would have run
@@ -119,6 +121,12 @@ import {
   type FloorStragglerCheck,
 } from './sharded-gate-floor-straggler.mts'
 import { mergeGateLaneCmd, type GatePriorityLane } from './gate-priority-lane.mts'
+import {
+  countFitHeldShards,
+  logForeignLoadChecks,
+  shardPickCapacity,
+  type ForeignLoadCheck,
+} from './pool-shard-floor-foreign.mts'
 import { gateUnitRoleOfLane } from './gate-unit-cache-store.mts'
 import {
   planCoverFault,
@@ -370,6 +378,8 @@ interface PoolLibs {
   selectShardFloorNode(nodes: PoolNode[], inflight: unknown, o: object): object
   /** pool-headroom: one node's straggler floor verdict (containers / CPU PSI thresholds). */
   shardFloorStragglerCheck(node: PoolNode): FloorStragglerCheck
+  /** pool-headroom: one node's non-yielding load verdict for one billed merge-gate shard. */
+  shardForeignLoadCheck(node: PoolNode): ForeignLoadCheck
   leaseTtlMs(job: string): number
   /** pool-leases: the file ledger is off (KOVO_POOL_LEASES_OFF / test runner): no gate demand is ever recorded. */
   leasesDisabled(): boolean
@@ -605,6 +615,7 @@ function placeFloorInto(
     const cleanHeldShards = countCleanHeldShards(o.headless, holding, n =>
       lib.shardFloorStragglerCheck(n),
     )
+    const fitHeldShards = countFitHeldShards(o.headless, holding, n => lib.shardForeignLoadCheck(n))
     const { decision, lease } = lib.transactPlacement({
       jobKind: 'merge-gate',
       now,
@@ -617,11 +628,12 @@ function placeFloorInto(
             now,
           ),
           inflightByNode,
-          { lastPlacedAt, cleanHeldShards },
+          { lastPlacedAt, cleanHeldShards, fitHeldShards },
         ),
       lease: () => shardLease(lib),
     })
     logFloorStragglerChecks(decision, cleanHeldShards, say)
+    logForeignLoadChecks(decision, fitHeldShards, say)
     const d = lib.parsePickDecision(
       JSON.stringify({ ...decision, ...(lease ? { leaseId: lease.id } : {}) }),
     )
@@ -661,15 +673,11 @@ function clearGateDemand(lib: PoolLibs, holder: ShardNode): void {
 }
 
 /**
- * A place decision's free core-equivalents: `effectiveFreeRatio` (raised to `minRatio`) x `headroom.usableCores`
- * (selectNode / selectShardFloorNode output).
+ * A place decision's free core-equivalents (`shardPickCapacity`: `effectiveFreeRatio` x `headroom.usableCores`, a
+ * floor pick raised toward `minRatio` as far as its non-yielding load leaves room).
  */
 function probedCapacity(decision: object, node: string, minRatio = 0): number {
-  const d = decision as { effectiveFreeRatio?: unknown; headroom?: { usableCores?: unknown } }
-  const ratio = d.effectiveFreeRatio
-  const cores = d.headroom?.usableCores
-  const capacity =
-    typeof ratio === 'number' && typeof cores === 'number' ? Math.max(ratio, minRatio) * cores : NaN
+  const capacity = shardPickCapacity(decision, minRatio)
   if (!Number.isFinite(capacity) || capacity <= 0)
     throw new Error(`pick for ${node} carries no probed free capacity`)
   return capacity

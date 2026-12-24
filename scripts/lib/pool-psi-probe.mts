@@ -12,6 +12,12 @@
  *  - `/proc/stat` aggregate `cpu ` jiffies sampled twice CPU_SAMPLE_WINDOW_MS apart -> `cpuBusyRatio` in [0, 1]
  *    (POOL-INSTANT-CPU a): measured busy cores replace the 1-minute `load1` EMA, which keeps reporting a merge
  *    gate's load for minutes after the node went idle.
+ *  - cgroup v2 `cpu.stat` `usage_usec` of the root cgroup and of the pool user's `kovo.slice` (systemd user manager:
+ *    `kovo-gates.slice`, `kovo-workers.slice`, `kovo-advisory.slice` all nest under it), sampled at the same two
+ *    instants -> `poolCpuShare` in [0, 1]: the share of the node's CPU time the pool's own slices used. Load outside
+ *    `kovo.slice` (a VM, a hand-run process, a rootful container) competes with a gate shard on equal terms instead of
+ *    yielding to `kovo-gates.slice`'s CPUWeight (pool-shard-floor-foreign.mts). Remote probe only; the local node never
+ *    takes a shard, so `readFastNodePressure` leaves it null.
  *
  * Ceilings (`computeFastPressureCeiling`) follow pool-headroom's conventions: a ratio in [0, 1] that only ever
  * lowers headroom, `cpu <= 1 - cpu%`, `mem <= 1 - MEM_PSI_WEIGHT * mem%`, plus physical queue saturation:
@@ -49,6 +55,8 @@ export type FastNodePressure = {
   readonly procsBlocked: number | null
   /** Busy share of all cores over the last CPU_SAMPLE_WINDOW_MS (`/proc/stat` delta), or null when unsampled. */
   readonly cpuBusyRatio: number | null
+  /** Share of the node's CPU time `kovo.slice` used over the same window (cgroup v2), or null when unsampled. */
+  readonly poolCpuShare: number | null
   /** Telemetry: sources that could not be read (fail-open), with the error code. */
   readonly unreadable: readonly { readonly source: FastPressureSource; readonly error: string }[]
 }
@@ -194,6 +202,7 @@ export function readFastNodePressure({
     procsRunning: queues?.procsRunning ?? null,
     procsBlocked: queues?.procsBlocked ?? null,
     cpuBusyRatio: busy == null ? null : round4(busy),
+    poolCpuShare: null, // remote probe only (module doc)
     unreadable,
   }
 }
@@ -241,21 +250,26 @@ export const REMOTE_FAST_PSI_FIELDS = Object.freeze([
   'procsR',
   'procsD',
   'cpuBusy',
+  'poolCpuShare',
 ] as const)
 
 const PROC_ROOT_RE = /^\/[\w./-]*$/
 
 /**
  * POSIX sh fragment: ONE awk process (getline on each file, so a missing / unreadable file is non-fatal) printing
- * `cpu10 cpu60 mem10 mem60 io10 io60 procsR procsD cpuBusy` on one line, `-1` for unknown. `cpuBusy` re-reads the
- * `/proc/stat` `cpu ` line after `sleep` CPU_SAMPLE_WINDOW_MS (inside the same ssh probe call; same math as
- * `parseProcStatCpuTotals` + `computeInstantBusyCores`). `procRoot` is only for tests.
+ * `cpu10 cpu60 mem10 mem60 io10 io60 procsR procsD cpuBusy poolCpuShare` on one line, `-1` for unknown. `cpuBusy`
+ * re-reads the `/proc/stat` `cpu ` line after `sleep` CPU_SAMPLE_WINDOW_MS (inside the same ssh probe call; same math
+ * as `parseProcStatCpuTotals` + `computeInstantBusyCores`); `poolCpuShare` reads the root and the awk process uid's
+ * `user@<uid>.service/kovo.slice` cgroup `cpu.stat` `usage_usec` beside both `/proc/stat` reads (delta ratio; a
+ * missing slice or root `cpu.stat` stays `-1`). `procRoot` / `cgroupRoot` are only for tests.
  */
 export function buildRemoteFastPsiProbeSnippet({
   procRoot = '/proc',
-}: { procRoot?: string } = {}): string {
-  if (!PROC_ROOT_RE.test(procRoot))
-    throw new Error(`pool-psi-probe: unsafe procRoot ${JSON.stringify(procRoot)}`)
+  cgroupRoot = '/sys/fs/cgroup',
+}: { procRoot?: string; cgroupRoot?: string } = {}): string {
+  for (const root of [procRoot, cgroupRoot])
+    if (!PROC_ROOT_RE.test(root))
+      throw new Error(`pool-psi-probe: unsafe probe root ${JSON.stringify(root)}`)
   const sleepSec = (CPU_SAMPLE_WINDOW_MS / 1000).toFixed(3)
   const awk = [
     'function psi(f,  l,n,i,a,s10,s60){s10=-1;s60=-1',
@@ -266,12 +280,20 @@ export function buildRemoteFastPsiProbeSnippet({
     'function cpu(f,  l,n,i,a,t){t="";while((getline l<f)>0)if(l~/^cpu /){n=split(l,a," ");if(n<5)break',
     't=0;for(i=2;i<=n&&i<=9;i++)t+=a[i];t=t" "(a[5]+(n>5?a[6]:0));break}',
     'close(f);return t}',
-    `BEGIN{p="${procRoot}";r=-1;b=-1;f=p"/stat";c0=cpu(f)`,
+    // us(f): cgroup v2 `cpu.stat` usage_usec, "" when absent.
+    'function us(f,  l,a,v){v="";while((getline l<f)>0)if(l~/^usage_usec /){split(l,a," ");v=a[2];break}',
+    'close(f);return v}',
+    `BEGIN{p="${procRoot}";g="${cgroupRoot}";r=-1;b=-1;f=p"/stat"`,
+    'while((getline l<(p"/self/status"))>0)if(l~/^Uid:/){split(l,a," ");id=a[2]};close(p"/self/status")',
+    'k=g"/user.slice/user-"id".slice/user@"id".service/kovo.slice/cpu.stat"',
+    'g0=us(g"/cpu.stat");k0=us(k);c0=cpu(f)',
     'while((getline l<f)>0){split(l,a," ");if(a[1]=="procs_running")r=a[2];if(a[1]=="procs_blocked")b=a[2]}',
-    `close(f);u=-1;if(c0!=""){system("sleep ${sleepSec}");c1=cpu(f)`,
+    `close(f);u=-1;s=-1;if(c0!=""){system("sleep ${sleepSec}");c1=cpu(f);g1=us(g"/cpu.stat");k1=us(k)`,
     'if(c1!=""){split(c0,x," ");split(c1,y," ");dt=y[1]-x[1];di=y[2]-x[2]',
-    'if(dt>0&&di>=0&&di<=dt)u=sprintf("%.4f",1-di/dt)}}',
-    'print psi(p"/pressure/cpu")" "psi(p"/pressure/memory")" "psi(p"/pressure/io")" "r" "b" "u}',
+    'if(dt>0&&di>=0&&di<=dt)u=sprintf("%.4f",1-di/dt)}',
+    'if(id!=""&&g0!=""&&g1!=""&&k0!=""&&k1!=""){dg=g1-g0;dk=k1-k0',
+    'if(dg>0&&dk>=0)s=sprintf("%.4f",dk>dg?1:dk/dg)}}',
+    'print psi(p"/pressure/cpu")" "psi(p"/pressure/memory")" "psi(p"/pressure/io")" "r" "b" "u" "s}',
   ].join(';')
   return `awk '${awk}' </dev/null 2>/dev/null`
 }
@@ -300,6 +322,32 @@ export function parseRemoteFastPsiLine(line: unknown): FastNodePressure {
     procsRunning: value(6),
     procsBlocked: value(7),
     cpuBusyRatio: ratio(value(8)), // absent on legacy 8-token lines -> null
+    poolCpuShare: ratio(value(9)), // absent on pre-cgroup-sample lines -> null
     unreadable: [],
+  }
+}
+
+const UNKNOWN_FAST_PSI_LINE = REMOTE_FAST_PSI_FIELDS.slice(
+  0,
+  REMOTE_FAST_PSI_FIELDS.indexOf('cpuBusy'),
+)
+  .map(() => '-1')
+  .join(' ')
+/**
+ * POSIX sh fragment setting `fp` to the fast line (`cpu10 cpu60 mem10 mem60 io10 io60 procsR procsD cpuBusy
+ * poolCpuShare`); a failed awk leaves all-unknown `-1` fields for the fixed-width prefix so the probe line's later
+ * positions never shift. The trailing optional fields are simply absent (parse null, the legacy 8-token shape).
+ * pool-headroom.mjs re-exports it for pool-scheduler's remote probe.
+ */
+export const REMOTE_FAST_PSI_PROBE_SH = `fp=$(${buildRemoteFastPsiProbeSnippet()}); [ -n "$fp" ] || fp='${UNKNOWN_FAST_PSI_LINE}'`
+/** Fields REMOTE_FAST_PSI_PROBE_SH contributes to the probe line (REMOTE_FAST_PSI_FIELDS.length tokens). */
+export const REMOTE_FAST_PSI_PROBE_FIELDS = '$fp'
+
+/** Remote fast-pressure tokens -> `{ pressure }` (FastNodePressure; `-1` / missing -> null). */
+export function parseRemotePressureFields(tokens: readonly string[] = []): {
+  readonly pressure: FastNodePressure
+} {
+  return {
+    pressure: parseRemoteFastPsiLine(tokens.slice(0, REMOTE_FAST_PSI_FIELDS.length).join(' ')),
   }
 }
