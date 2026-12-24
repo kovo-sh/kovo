@@ -33,9 +33,7 @@ import {
 import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
 import type { BrowserContext } from 'playwright-core'
-import {
-  installFormContextEgressGuards,
-} from '../src/server/boundary/auth/persona-auth-browser.ts'
+import { installFormContextEgressGuards } from '../src/server/boundary/auth/persona-auth-browser.ts'
 import type {
   PersonaAuthStrategyDeps,
   PlaywrightFormContext,
