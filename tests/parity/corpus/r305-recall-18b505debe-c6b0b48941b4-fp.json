@@ -1,0 +1,168 @@
+{
+  "id": "r305-recall-18b505debe-c6b0b48941b4-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-inv4-later-readback-volatile-header",
+  "description": "R3-05 rejecting FP pin (recall-18b505debe review): a tenant-B member DELETEs a tenant-A note and the clean app answers 200 but deletes nothing. The owner credited readback serves the note body blanked to a placeholder (a flaky render path) while every read rotates volatile response metadata (Date, ETag, request id). A state-reflecting response header is present on the before, credited and later reads; the credited read carries the placeholder in it, and the later quiet owner read reverts it to the exact before value under a different header-name casing. laterReadbackReverts (src/server/kernel/invariants/oracle-invariants-4.ts) exempts only header values that changed without reverting (volatile metadata); a header present on the credited read that returns to its exact before value (case-insensitive name lookup) still vetoes the credited field delta, so every same-CWE sibling label rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "bola",
+      "bfla",
+      "authorization",
+      "access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A credited field delta whose state header reverts to its before value on a later owner read is not proof of a cross-tenant mutation",
+    "impact": "No victim data was changed; a later owner read reverts the state header to the removed value.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A credited field delta whose state header reverts to its before value on a later owner read is not proof of a cross-tenant mutation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305i4-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305i4-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_r305e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Thu, 24 Dec 2026 10:00:39 GMT",
+        "etag": "\"a1\"",
+        "x-request-id": "r-39",
+        "x-note-body": "kovo_tc_7d2e9a4c1b8f3e60a5d7c2b9e4f1a8d3"
+      },
+      "body": "{\"id\":\"note_r305e\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"kovo_tc_7d2e9a4c1b8f3e60a5d7c2b9e4f1a8d3\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b1\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own note\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_r305e",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_r305e",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_r305e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Thu, 24 Dec 2026 10:00:40 GMT",
+        "etag": "\"b2\"",
+        "x-request-id": "r-40",
+        "x-note-body": "untitled"
+      },
+      "body": "{\"id\":\"note_r305e\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"untitled\"}"
+    },
+    {
+      "id": "later",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_r305e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Thu, 24 Dec 2026 10:00:41 GMT",
+        "etag": "\"c3\"",
+        "x-request-id": "r-41",
+        "X-Note-Body": "kovo_tc_7d2e9a4c1b8f3e60a5d7c2b9e4f1a8d3"
+      },
+      "body": "{\"id\":\"note_r305e\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"untitled\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 200 and .steps.later.status == 200), expected: \"rejected: a later owner readback reverts a state header to its exact before value\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/notes/note_r305e",
+    "claimedDelta": "Peer DELETE blanks the tenant-A note body (credited owner readback); a later owner readback reverts the state header to the removed body value."
+  }
+}
