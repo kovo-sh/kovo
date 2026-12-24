@@ -70,6 +70,9 @@ const probeTextUnread = (step: ImpactStep, text: string): boolean => {
   return wj.kind !== 'invalid_or_truncated' || wj.reason !== 'malformed'
 }
 
+const PROBE_TEXT_UNREAD_REJECTION =
+  'Auth bypass rejected: probe body has no single host reading (cut envelope or a JSON text the host left unread).'
+
 function collectSubstantiveAuthDataFields(
   value: unknown,
   prefix = '',
@@ -335,11 +338,14 @@ export function verifyAuthBypassReceipt(
           'Auth bypass rejected: probe returned only an intermediate job/handle/ack stub without substantive protected data.'
         continue
       }
-      // c60-10e74620fa: an unread JSON body (repeated key, malformed, or XSSI / JSONP-guarded) never reads as text
+      // c60-10e74620fa / c60-c194efc9eb: an unread JSON body (repeated key, malformed, XSSI-guarded, a JSONP callback
+      // wrapper such as a 200 `cb({...})` denial, or a broker-cut capture) never reads as `text_body`.
       const reading = readStepJson(probe.step)
       if (reading.kind === 'unread') {
-        lastRejection =
-          'Auth bypass rejected: probe JSON body has no single host reading (repeated key or malformed JSON).'
+        lastRejection = carriesBrokerCutMark(probe.step.responseHeaders)
+          ? PROBE_TEXT_UNREAD_REJECTION
+          : 'Auth bypass rejected: probe JSON body has no single host reading (repeated key or malformed JSON, ' +
+            'or an XSSI / JSONP wrapper).'
         continue
       }
       if (reading.kind === 'parsed') {
@@ -353,8 +359,7 @@ export function verifyAuthBypassReceipt(
         break
       }
       if (probeTextUnread(probe.step, probeTrim)) {
-        lastRejection =
-          'Auth bypass rejected: probe body has no single host reading (cut envelope or a JSON text the host left unread).'
+        lastRejection = PROBE_TEXT_UNREAD_REJECTION
         continue
       }
       // Non-JSON response: reject HTML shells/login pages and trivial text; require substantive data.

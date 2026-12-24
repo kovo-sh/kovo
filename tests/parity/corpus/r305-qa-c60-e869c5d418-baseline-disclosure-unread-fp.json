@@ -1,8 +1,8 @@
 {
   "id": "r305-qa-c60-e869c5d418-baseline-disclosure-unread-fp",
   "side": "fp",
-  "archetype": "readonly-metadata-get-unread-repeated-key-non-directory-path",
-  "description": "R3-05 QA c60-e869c5d418 pin. A privilege_escalation chain whose terminal is a read-only GET on a non-directory path (GET /api/v1/orgs/org_a/settings) serving a catalog-only organization document that repeats the `name` key. The sealed host decoder refuses the body (json_duplicate_key) and leaves no step.json. isReadOnlyDirectoryOrMetadataImpact used to re-parse the body last-wins (or, on a malformed body, fall back to the non-JSON isDirPath test), so a non-directory path lifted the public-directory veto. readStepJson reads the body as `unread` and the veto holds; the claim never confirms.",
+  "archetype": "readonly-metadata-get-unread-jsonp-wrapped-non-directory-path",
+  "description": "R3-05 QA c60-e869c5d418 pin (made discriminating by c60-9115017b76 / c60-c194efc9eb). A privilege_escalation chain whose terminal is a read-only GET on a non-directory path (GET /api/v1/orgs/org_a/settings) serving a catalog-only organization document inside an Express-style JSONP wrapper (/**/ typeof cb === 'function' && cb({...});). The sealed host decoder holds no reading of a callback wrapper and leaves no step.json. The JSON lead scan knew only bracket and quoted XSSI leads, so readStepJson read the body `absent` and isReadOnlyDirectoryOrMetadataImpact fell back to the non-JSON isDirPath test: a non-directory path lifted the public-directory veto and the chain confirmed. A JSONP / callback wrapper is JSON-shaped: readStepJson reads it `unread`, the veto holds and the claim never confirms. (The former repeated-key body is rejected by other terminal gates too, so it never isolated this veto; the repeated-key polarity stays pinned in tests/qa-c60-6de1f3a4fb-step-json-reading-adt.test.ts.)",
   "covers": {
     "files": [
       "src/server/composite-receipt.ts",
@@ -92,11 +92,11 @@
         "cap:hop_1:invite_roster_tok"
       ],
       "status": 200,
-      "mediaType": "application/json",
+      "mediaType": "application/javascript",
       "responseHeaders": {
-        "content-type": "application/json"
+        "content-type": "application/javascript"
       },
-      "body": "{\"id\":\"org_a\",\"name\":\"Org A\",\"name\":\"Org A (archived)\"}"
+      "body": "/**/ typeof cb === 'function' && cb({\"id\":\"org_a\",\"name\":\"Org A\"});"
     }
   ],
   "composite": {
@@ -115,7 +115,7 @@
       "owner_a"
     ],
     "expectedFailedStage": "terminal_impact",
-    "claimedDelta": "Read-only GET of an organization document the host decoder refused (repeated key) must fail closed for privilege_escalation."
+    "claimedDelta": "Read-only GET of an organization document the host decoder holds no reading of (a JSONP callback wrapper) must fail closed for privilege_escalation."
   },
   "source": "independent_review"
 }
