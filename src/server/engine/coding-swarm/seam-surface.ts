@@ -15,8 +15,8 @@
  *     shape, so it could never settle against a probe). Black-box runs have no repo, so nothing is written; `read().repoTree` serves the same
  *     digest to the Coordinator opening;
  *   - read: the live wire templates (the seam vault port: captured catalog + session routes) and the live role-denial
- *     ledger pairs (query-stripped paths), the same two inputs the app projector writes. Templates carry no
- *     provenance claim (`sources: []`): the seam vault mixes captured and session-discovered rows;
+ *     ledger pairs (query-stripped paths), the same two inputs the app projector writes. Each template
+ *     carries its host `provenance` (the seam vault mixes captured, declared and placeholder rows; `sources: []`);
  *   - seed manifest: a run that carries a lab seed manifest publishes its canary-free projection to
  *     `seed-manifest.json` on the plane (`publishSeedManifest`, black- and white-box; a canary leak throws before any
  *     write). Disk only: `read()` and every session opening are byte-identical with or without it;
@@ -174,7 +174,7 @@ export interface SeamSurfaceDeps {
   readonly externalReport: ExternalReportIntake | null
   /** The run's lab seed manifest (host-side shape; absent / `null` = the run was not lab-seeded). */
   readonly seedManifest?: SeedManifest | null
-  /** The project's stored OpenAPI references (`projectSpecOpenapiRowsOf`; `[]` = none found). */
+  /** Stored OpenAPI references (`projectSpecOpenapiRowsOf`) + Phase-0 served specs (`phase0ServedSpecRowsOf`). */
   readonly runtimeSpecRows: readonly OpenapiRouteRow[]
 }
 
@@ -251,7 +251,7 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
 }
 
 /**
- * Append the project-spec rows whose `opKey` the plane's `openapi-routes.jsonl` does not hold yet (the repo
+ * Append the project-spec and Phase-0 served-spec rows whose `opKey` the plane's `openapi-routes.jsonl` does not hold yet (the repo
  * walk's rows win), so the Root's turn 1 and `seedDeclaredRoutes` already see the project-declared operations.
  */
 function seedRuntimeSpecRows(

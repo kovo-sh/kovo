@@ -407,7 +407,12 @@ describe('0-byte Turn-0 repo topology pointer + settlement wire-index frames', (
     const surface = {
       read: () => ({
         templates: [
-          { method: 'GET', pathTemplate: '/api/teams/:id', sources: ['captured' as const] },
+          {
+            method: 'GET',
+            pathTemplate: '/api/teams/:id',
+            sources: ['captured' as const],
+            provenance: 'captured' as const,
+          },
         ],
         roleDenials: [],
         priorityHints: { variantLeads: [] },

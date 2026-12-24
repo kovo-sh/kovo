@@ -38,10 +38,10 @@ const REPO_TREE = '# Repository topology\n\n- app/routes.ts\n'
 
 /** The four bootstrap login templates the vault holds before any repo-discovered surface is merged. */
 const BOOTSTRAP: readonly RuntimeWireTemplate[] = [
-  { method: 'GET', pathTemplate: '/' },
-  { method: 'GET', pathTemplate: '/api/auth/csrf' },
-  { method: 'POST', pathTemplate: '/api/auth/callback/credentials' },
-  { method: 'GET', pathTemplate: '/api/v2/management/contacts' },
+  { method: 'GET', pathTemplate: '/', provenance: 'captured' },
+  { method: 'GET', pathTemplate: '/api/auth/csrf', provenance: 'captured' },
+  { method: 'POST', pathTemplate: '/api/auth/callback/credentials', provenance: 'captured' },
+  { method: 'GET', pathTemplate: '/api/v2/management/contacts', provenance: 'captured' },
 ]
 
 const rec = (opKey: string, method: string, pathTemplate: string) => ({

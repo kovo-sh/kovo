@@ -316,7 +316,7 @@ const PRODUCTS: readonly Product[] = [
 
 const wire = (method: string, pathTemplate: string): ObservedSurfaceLine => ({
   protocol: detectOperationProtocol(pathTemplate),
-  record: { source: 'wire', method, pathTemplate },
+  record: { source: 'wire', method, pathTemplate, provenance: 'captured' },
 })
 
 /** The product's observed surface: its resource collection, an admin namespace and the auth flows. */

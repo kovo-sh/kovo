@@ -142,7 +142,14 @@ describe('observed routes keep their HTTP methods', () => {
   ) =>
     ({
       protocol: 'rest',
-      record: { source, method, pathTemplate, ...(opId ? { opId } : {}), sources: [] },
+      record: {
+        source,
+        method,
+        pathTemplate,
+        ...(opId ? { opId } : {}),
+        sources: [],
+        provenance: 'captured',
+      },
     }) as ObservedSurfaceLine
   const both = (method: string, path: string, opId?: string) => [
     template('wire', method, path, opId),

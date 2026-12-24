@@ -81,7 +81,7 @@ const seamRuntime = () =>
     {
       target,
       personas: PERSONAS,
-      seedTemplates: [{ method: 'GET', pathTemplate: '/api/reports' }],
+      seedTemplates: [{ method: 'GET', pathTemplate: '/api/reports', provenance: 'captured' }],
     },
   )
 

@@ -7,6 +7,7 @@
 import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import {
   inferObservedLiveMountPrefixes,
+  inferSpecProbeMountPrefixes,
   type MountPrefixEvidence,
 } from '../../core/url/mount-prefix.ts'
 import { isLiveRouteStatus, isStateChangingOp } from './route-write-siblings.ts'
@@ -25,11 +26,45 @@ export {
 export const bootMountPrefixesOf = (
   authPaths: readonly string[],
   evidence: readonly MountPrefixEvidence[],
-): string[] =>
-  inferObservedLiveMountPrefixes([
-    ...evidence,
-    ...authPaths.map(path => ({ kind: 'auth_path' as const, path })),
-  ])
+): string[] => inferObservedLiveMountPrefixes(withAuthPaths(authPaths, evidence))
+
+const withAuthPaths = (
+  authPaths: readonly string[],
+  evidence: readonly MountPrefixEvidence[],
+): MountPrefixEvidence[] => [
+  ...evidence,
+  ...authPaths.map(path => ({ kind: 'auth_path' as const, path })),
+]
+
+/** The ledger's explored operations by `METHOD /template` (the sighting statuses are all this module reads). */
+type SightedRoutes = ReadonlyMap<
+  string,
+  { readonly sightings: ReadonlyMap<string, { readonly status: number }> }
+>
+
+/** `METHOD /template` of every explored route with a live sighting. */
+const liveOpsOf = (routes: SightedRoutes): string[] =>
+  [...routes]
+    .filter(([, e]) => [...e.sightings.values()].some(s => isLiveRouteStatus(s.status)))
+    .map(([op]) => op)
+
+const liveShapeEvidenceOf = (liveOps: readonly string[]): MountPrefixEvidence[] =>
+  liveOps.map(op => ({ kind: 'live_shape' as const, path: op.slice(op.indexOf(' ') + 1) }))
+
+/**
+ * The mount prefixes `probeMountSpecs` walks, each on its own: those of the explored live routes, then those of the boot
+ * evidence and attested auth pathnames (`inferSpecProbeMountPrefixes`; a declared route is never evidence).
+ */
+export const specProbePrefixesOf = (
+  routes: SightedRoutes,
+  authPaths: readonly string[],
+  evidence: readonly MountPrefixEvidence[],
+): string[] => [
+  ...new Set([
+    ...inferSpecProbeMountPrefixes(liveShapeEvidenceOf(liveOpsOf(routes))),
+    ...inferSpecProbeMountPrefixes(withAuthPaths(authPaths, evidence)),
+  ]),
+]
 
 /** The path of each `METHOD path` op key, in order (a cross-origin `METHOD https://...` key is no mount evidence). */
 export const opPathsOf = (ops: Iterable<string>): string[] =>
@@ -204,24 +239,15 @@ export interface UnprefixedNotFoundRoute {
  * route with a live sighting, and each `404`-only route that omits it (with the live mounted spelling, if any).
  */
 export function observedLivePrefixCoverageOf(
-  routes: ReadonlyMap<
-    string,
-    { readonly sightings: ReadonlyMap<string, { readonly status: number }> }
-  >,
+  routes: SightedRoutes,
   notFoundOnly: readonly { readonly op: string }[],
 ): {
   readonly observedLivePrefixes: string[]
   readonly unprefixedNotFoundOnly: UnprefixedNotFoundRoute[]
 } {
-  const liveOps = [...routes]
-    .filter(([, e]) => [...e.sightings.values()].some(s => isLiveRouteStatus(s.status)))
-    .map(([op]) => op)
+  const liveOps = liveOpsOf(routes)
   const liveShapes = new Set(liveOps.map(routeShapeKeyOf))
-  const evidence = liveOps.map(op => ({
-    kind: 'live_shape' as const,
-    path: op.slice(op.indexOf(' ') + 1),
-  }))
-  const observedLivePrefixes = inferObservedLiveMountPrefixes(evidence)
+  const observedLivePrefixes = inferObservedLiveMountPrefixes(liveShapeEvidenceOf(liveOps))
   const [livePrefix] = observedLivePrefixes
   if (livePrefix === undefined) return { observedLivePrefixes, unprefixedNotFoundOnly: [] }
   const unprefixedNotFoundOnly = notFoundOnly.flatMap(({ op }): UnprefixedNotFoundRoute[] => {

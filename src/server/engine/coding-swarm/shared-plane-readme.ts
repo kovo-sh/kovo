@@ -100,8 +100,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
   },
   {
     path: S('observed-surface.jsonl'),
-    writer: 'each session opening (broker wire templates, projected templates, live role denials)',
-    schema: "{protocol, source: 'wire'|'surface'|'role_denial', ...template or denial}",
+    writer:
+      'each session opening (captured wire + projected templates, declared templates never seen on the wire, live role denials)',
+    schema: "{protocol, source: 'wire'|'surface'|'declared'|'role_denial', ...template or denial}",
     oneLiner: `jq -c 'select(.source == "role_denial")' ${S('observed-surface.jsonl')}`,
   },
   {
