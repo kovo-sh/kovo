@@ -134,7 +134,7 @@ export function pgForkEngine(input: {
   /** Config files by path (default: an empty `postgresql.conf` and `postgresql.auto.conf` in the data directory). */
   readonly configFiles?: Readonly<Record<string, string>>
   readonly hba?: string
-  /** The live config files' settings (`pg_file_settings`, every include resolved), in file order (default: none). */
+  /** The live config files' settings (`pg_file_settings`, every include resolved), in file order, none in `pg_settings` (default: none). */
   readonly fileSettings?: readonly (readonly [string, string])[]
   /** `volume inspect` docs by volume name (default: a plain local volume under `/var/lib/docker/volumes`). */
   readonly volumes?: Readonly<Record<string, Record<string, unknown>>>
@@ -240,7 +240,7 @@ export function pgForkEngine(input: {
     if (
       argv.some(a => a.startsWith('--command=') && a.includes('FROM pg_catalog.pg_file_settings'))
     )
-      return `${JSON.stringify((input.fileSettings ?? []).map(([n, v]) => ({ n, v })))}\n`
+      return `${JSON.stringify((input.fileSettings ?? []).map(([n, f]) => ({ n, f, v: null, s: null })))}\n`
     if (verb === 'exec' && argv.includes('cat') && target === PG_FORK_ENGINE_HBA_FILE)
       return input.hba ?? PG_FORK_ENGINE_HBA
     if (verb === 'exec' && target === '/proc/1/cmdline') return 'postgres\u0000'
