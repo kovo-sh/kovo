@@ -73,15 +73,26 @@ describe('TP-3: a chaos failure is one replayable token', () => {
   const replay = (token: string) =>
     runStatefulSim(chaosModel, { ...search, replay: token, shrinkBudget: asIs })
 
-  test('it shrinks to the faults that matter, replays, and is refused by any other world', async t => {
+  const searchAndShrink = async () => {
     const report = await runStatefulSim(chaosModel, { ...search, replay: null })
     assert.ok(report.kind === 'failed')
+    return report
+  }
+  let shrunk: ReturnType<typeof searchAndShrink> | undefined
+  /** The one search of this file: the first case that asks runs it, and either case may run alone. */
+  const shrunkReport = () => (shrunk ??= searchAndShrink())
+
+  test('it shrinks to the faults that matter', async t => {
+    const report = await shrunkReport()
     t.diagnostic(`shrunk in ${report.shrinkTrials} scans: ${report.token}`)
     assert.equal(report.origin.id, PLANTED_ID)
     assert.match(report.token, /^ksim2_/)
     const kept = report.trace.overrides ?? []
     assert.deepEqual(kept.map(o => siteOf(o.key)).sort(), ['fault.model', 'fault.target'])
+  })
 
+  test('its token replays the same failure and is refused by any other world', async () => {
+    const report = await shrunkReport()
     const again = await replay(report.token)
     assert.ok(again.kind === 'failed')
     assert.deepEqual(
@@ -99,6 +110,7 @@ describe('TP-3: a chaos failure is one replayable token', () => {
       replay(encodeReplayTokenV2(trace, { ...id, worldConfigHash: other })),
       /world config hash mismatch/,
     )
+    const kept = report.trace.overrides ?? []
     const stale = { key: 'target\0GET /gone\x000\x000\0fault.target', value: 1 }
     await assert.rejects(
       replay(encodeReplayTokenV2({ ...trace, overrides: [...kept, stale] }, id)),
