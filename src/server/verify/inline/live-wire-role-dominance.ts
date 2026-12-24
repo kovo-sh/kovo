@@ -117,8 +117,9 @@ function separatingPairs(
 }
 
 /**
- * `rpc_batch_item`: the actor's latest pre-probe refusal of one call the batch carries, and the latest superior batch of
- * the probe's own operation (every call served) before it; `null` when the round holds no such pair.
+ * `rpc_batch_item`: the actor's latest pre-probe refusal of the one call EVERY batch item carries (a sibling call never
+ * binds: the kernel admits no in-batch effect it cannot order), and the latest superior batch of the probe's own
+ * operation (every call served) before it; `null` when the round holds no such pair.
  */
 function batchItemPair(
   facts: readonly FactExchange[],
@@ -134,7 +135,7 @@ function batchItemPair(
       f.canonicalActor === s.actor &&
       s.forbidden(f.exchangeId) &&
       one.kind === 'call' &&
-      identities.includes(one.identity)
+      identities.every(i => i === one.identity)
     )
   })
   const served =
