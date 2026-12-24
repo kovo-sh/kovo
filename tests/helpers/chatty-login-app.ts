@@ -1,0 +1,61 @@
+/** Loopback apps for the sign-in write guard: a ledger of the writes that reached the app, and a chatty login page. */
+import { once } from 'node:events'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import type { TestContext } from 'node:test'
+
+export const POLL = '/socket.io/?EIO=4&transport=polling'
+export const PRESENCE = '/api/presence'
+
+/** A loopback server that records every non-GET request it receives. */
+export async function serveWriteLedger(
+  t: TestContext,
+  handle: (req: IncomingMessage, res: ServerResponse, body: string) => void,
+) {
+  const writes: string[] = []
+  const server = createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += String(chunk)
+    if (req.method !== 'GET') writes.push(`${req.method} ${req.url}`)
+    handle(req, res, body)
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => (server.closeAllConnections(), server.close()))
+  return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, writes }
+}
+
+/** Long polling and an API call from the first moment on, and Engine.IO's JSONP polling (a form post into a frame). */
+const BACKGROUND = `<iframe name="jsonp"></iframe>
+<form id="poll" method="post" target="jsonp" action="${POLL}&j=0"><input name="d" value="40"></form>
+<script>
+  const say = (path, body) => fetch(path, { method: 'POST', body }).then(() => 'sent', () => 'refused')
+  const typed = () => document.querySelector('[name=username]').value
+  window.background = Promise.all([say('${POLL}', '40'), say('${PRESENCE}', '{"online":true}')])
+    .then(async results => { await fetch('/seen?' + results.join()) })
+  document.getElementById('poll').submit()
+  document.querySelector('[name=password]').addEventListener('input', () =>
+    say('${PRESENCE}', JSON.stringify({ typing: typed() })))
+</script>`
+
+/** An app whose sign-in page submits a form (or posts it from a script) while its background scripts write. */
+export async function chattyLoginApp(t: TestContext, extra: string) {
+  const seen: string[] = []
+  const app = await serveWriteLedger(t, (req, res, body) => {
+    if (req.url?.startsWith('/seen?')) seen.push(req.url.slice('/seen?'.length))
+    if (req.method === 'POST' && req.url === '/login') {
+      const signedIn = body.includes('loopback-pass-1')
+      res.writeHead(body.startsWith('{') ? 200 : 303, {
+        location: signedIn ? '/home' : '/login',
+        ...(signedIn ? { 'set-cookie': 'sid=loopback_session_0123456789abcdef; Path=/' } : {}),
+      })
+      return void res.end()
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    if (req.url !== '/login') return void res.end('<!doctype html><p>ok</p>')
+    res.end(`<!doctype html><form id="login" method="post" action="/login">
+      <input name="username" autocomplete="username"><input name="password" type="password">
+      <button type="submit">Go</button></form>${BACKGROUND}${extra}`)
+  })
+  return { ...app, seen }
+}

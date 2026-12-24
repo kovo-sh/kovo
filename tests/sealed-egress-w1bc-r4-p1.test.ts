@@ -1,89 +1,21 @@
 /**
- * Two ways past the live egress judge, over real loopback servers, the real sign-in driver, proxy and Chromium, and the
- * real broker: a sign-in page's own background writes, and a write to a target origin the run's seal did not name. What
- * reached a target is read off the target.
+ * Two ways past the live egress judge, over real loopback servers, the real sign-in proxy and the real broker: a sign-in
+ * page's own background writes, and a write to a target origin the run's seal did not name. What reached a target is
+ * read off the target. The same sign-in in real Chromium: `tests/ui/sealed-egress-w1bc-r4-p1.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
-import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { request } from 'node:http'
 import { describe, test, type TestContext } from 'node:test'
-import { loadPlaywrightChromium } from '../src/server/boundary/browser/launch.ts'
-import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { BrokerDenied, RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import { sealRunEgress } from '../src/server/orchestration/run-egress-seal.ts'
 import { authProxy, formPolicy } from './helpers/auth-origin-policy-helpers.ts'
+import { chattyLoginApp, POLL, PRESENCE, serveWriteLedger } from './helpers/chatty-login-app.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import { loopbackLoginProject, type ProxyConfig } from './helpers/persona-loopback-login-lab.ts'
+import type { ProxyConfig } from './helpers/persona-loopback-login-lab.ts'
 
-const POLL = '/socket.io/?EIO=4&transport=polling'
-const PRESENCE = '/api/presence'
-
-async function serve(
-  t: TestContext,
-  handle: (req: IncomingMessage, res: ServerResponse, body: string) => void,
-) {
-  const writes: string[] = []
-  const server = createServer(async (req, res) => {
-    let body = ''
-    for await (const chunk of req) body += String(chunk)
-    if (req.method !== 'GET') writes.push(`${req.method} ${req.url}`)
-    handle(req, res, body)
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  t.after(() => (server.closeAllConnections(), server.close()))
-  return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, writes }
-}
-
-// ---- the sign-in browser ---------------------------------------------------------------------------
-
-/** Long polling and an API call from the first moment on, and Engine.IO's JSONP polling (a form post into a frame). */
-const BACKGROUND = `<iframe name="jsonp"></iframe>
-<form id="poll" method="post" target="jsonp" action="${POLL}&j=0"><input name="d" value="40"></form>
-<script>
-  const say = (path, body) => fetch(path, { method: 'POST', body }).then(() => 'sent', () => 'refused')
-  const typed = () => document.querySelector('[name=username]').value
-  window.background = Promise.all([say('${POLL}', '40'), say('${PRESENCE}', '{"online":true}')])
-    .then(async results => { await fetch('/seen?' + results.join()) })
-  document.getElementById('poll').submit()
-  document.querySelector('[name=password]').addEventListener('input', () =>
-    say('${PRESENCE}', JSON.stringify({ typing: typed() })))
-</script>`
-
-const SCRIPTED = `<script>
-  document.getElementById('login').addEventListener('submit', async event => {
-    event.preventDefault()
-    const body = JSON.stringify(Object.fromEntries(new FormData(event.target)))
-    const headers = { 'content-type': 'application/json' }
-    const answer = await fetch('/login', { method: 'POST', headers, body })
-    if (answer.ok) location.href = '/home'
-  })
-</script>`
-
-/** An app whose sign-in page submits a form (or posts it from a script) while its background scripts write. */
-async function chattyLoginApp(t: TestContext, extra: string) {
-  const seen: string[] = []
-  const app = await serve(t, (req, res, body) => {
-    if (req.url?.startsWith('/seen?')) seen.push(req.url.slice('/seen?'.length))
-    if (req.method === 'POST' && req.url === '/login') {
-      const signedIn = body.includes('loopback-pass-1')
-      res.writeHead(body.startsWith('{') ? 200 : 303, {
-        location: signedIn ? '/home' : '/login',
-        ...(signedIn ? { 'set-cookie': 'sid=loopback_session_0123456789abcdef; Path=/' } : {}),
-      })
-      return void res.end()
-    }
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-    if (req.url !== '/login') return void res.end('<!doctype html><p>ok</p>')
-    res.end(`<!doctype html><form id="login" method="post" action="/login">
-      <input name="username" autocomplete="username"><input name="password" type="password">
-      <button type="submit">Go</button></form>${BACKGROUND}${extra}`)
-  })
-  return { ...app, seen }
-}
+// ---- the sign-in proxy -----------------------------------------------------------------------------
 
 /** One absolute-form request through the proxy, as Chromium sends it: the status, or `severed`. */
 async function through(proxy: ProxyConfig, method: string, target: string) {
@@ -101,23 +33,6 @@ async function through(proxy: ProxyConfig, method: string, target: string) {
 }
 
 describe('a form login in a page that writes in the background', () => {
-  for (const [kind, extra] of [
-    ['a submitted form', ''],
-    ["the page's own script", SCRIPTED],
-  ] as const) {
-    test(`signs in by ${kind}, and nothing else the page writes reaches the app`, async t => {
-      const chromium = await loadPlaywrightChromium().catch(() => null)
-      if (chromium === null) return t.skip('Playwright chromium is not installed')
-      const app = await chattyLoginApp(t, extra)
-      const { storage, projectId, personaId } = loopbackLoginProject(t, app.origin)
-      const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'] })
-      const result = await manager.authenticatePersona(storage, projectId, personaId)
-      assert.match(result.session?.value ?? '', /sid=loopback_session_/)
-      assert.deepEqual(app.writes, ['POST /login'])
-      assert.deepEqual(app.seen, ['refused,refused'], 'the page did try')
-    })
-  }
-
   test('the proxy alone refuses every write the route guard gave no pass', async t => {
     const app = await chattyLoginApp(t, '')
     const policy = formPolicy({ origin: app.origin, allowLocalLab: true })
@@ -149,7 +64,7 @@ describe('a write at a shared account on a target origin nobody approved by name
   /** A run whose personas may sign in to its app alone, sealed over `approved`, with both accounts attested. */
   async function openRun(t: TestContext, approved: readonly string[]) {
     const service = () =>
-      serve(t, (req, res) => {
+      serveWriteLedger(t, (req, res) => {
         const handle = String(req.headers.authorization ?? '').slice('Bearer '.length)
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(JSON.stringify(req.url === '/me' ? { id: IDS[handle] } : { ok: true }))
