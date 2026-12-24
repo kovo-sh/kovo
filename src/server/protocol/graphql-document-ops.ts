@@ -2,6 +2,9 @@
 import { parseGraphqlExecutableDocument } from '../core/graphql/lexer.ts'
 import { parseGraphqlDocument } from './codecs/graphql.ts'
 import { isRecord, parseJsonLoose } from './codecs/rest.ts'
+import { decodeProtocolRequest } from './operation-ir.ts'
+import { lowerHeaders } from './operation-args.ts'
+import type { ProtocolRequestInput } from './operation-types.ts'
 
 /** Every operation parses as a `query`, and a named operation must exist. */
 function docIsRead(query: string, name: string | null): boolean {
@@ -29,7 +32,7 @@ function envIsRead(env: unknown): boolean {
 }
 
 /** Read-only envelope, non-empty batch, or raw document; opaque/malformed/oversized/persisted-only fails closed. */
-export function isReadOnlyGraphqlPayload(payload: unknown): boolean {
+function isReadOnlyGraphqlPayload(payload: unknown): boolean {
   let value = payload
   if (typeof value === 'string') {
     value = parseJsonLoose(value)
@@ -38,4 +41,24 @@ export function isReadOnlyGraphqlPayload(payload: unknown): boolean {
       return !/^\s*(?:\[|\{\s*")/.test(payload as string) && docIsRead(payload as string, null)
   }
   return Array.isArray(value) ? value.length > 0 && value.every(envIsRead) : envIsRead(value)
+}
+
+/**
+ * c60-79ae91156f: the ONE read-only GraphQL `POST` verdict for the boundary and oracle planes. The protocol codec reads
+ * the whole request (path + URL `?query=` / `?extensions=` / `?operationName=` carriers + headers + body), so a read
+ * body beside a conflicting URL carrier is never read-only; the token parser additionally holds the body strictly
+ * (unbalanced / oversized / ambiguous documents fail closed). A non-envelope body the codec leaves on REST is re-read
+ * as a raw `application/graphql` document, so every URL carrier still folds against the body it rides beside.
+ */
+export function isReadOnlyGraphqlPost(req: Omit<ProtocolRequestInput, 'method' | 'body'> & {
+  readonly body: string | null | undefined
+}): boolean {
+  const { body } = req
+  if (typeof body !== 'string' || !isReadOnlyGraphqlPayload(body)) return false
+  const decoded = decodeProtocolRequest({ ...req, method: 'POST', body })
+  if (decoded.transport === 'graphql') return decoded.isReadOperation
+  if (decoded.transport !== 'rest') return false
+  const headers = { ...lowerHeaders(req.headers), 'content-type': 'application/graphql' }
+  const raw = decodeProtocolRequest({ ...req, method: 'POST', headers, body })
+  return raw.transport === 'graphql' && raw.isReadOperation
 }
