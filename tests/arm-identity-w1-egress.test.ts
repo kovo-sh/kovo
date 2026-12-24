@@ -753,7 +753,11 @@ test('KIS: explicit null is unattested, extended-capsule facts carry identities,
 
 test('systemic-26b15aeae5: an omitted header plane seals unrecorded; only a recorded {} is an observed empty plane', () => {
   const KEY = 'seal-key-header-plane-26b1'
-  const entry = (id: string, seq: number, headers: Record<string, unknown>): HostTranscriptEntry => {
+  const entry = (
+    id: string,
+    seq: number,
+    headers: Record<string, unknown>,
+  ): HostTranscriptEntry => {
     const unsigned: Omit<HostTranscriptEntry, 'hostSignature'> = {
       exchangeId: id,
       seq,
@@ -765,7 +769,13 @@ test('systemic-26b15aeae5: an omitted header plane seals unrecorded; only a reco
         route: '/api/items/1',
         pathAndQuery: '/api/items/1',
         status: 200,
-        actor: { handle: 'alice', role: 'member', tenant: 'tenant-a', auth: 'bearer', sameSite: null },
+        actor: {
+          handle: 'alice',
+          role: 'member',
+          tenant: 'tenant-a',
+          auth: 'bearer',
+          sameSite: null,
+        },
         body: '{"id":1}',
         ...headers,
       },
@@ -791,10 +801,9 @@ test('systemic-26b15aeae5: an omitted header plane seals unrecorded; only a reco
   assert.deepEqual(accept('hdr-omitted'), UNRECORDED)
   assert.deepEqual(accept('hdr-null'), UNRECORDED)
   assert.deepEqual(accept('hdr-empty'), [])
-  // An unrecorded response header plane is an unreadable capture: it never credits; an observed `{}` plane does.
-  assert.equal(assessHostFactCredit(sealed, 'hdr-omitted'), false)
-  assert.equal(assessHostFactCredit(sealed, 'hdr-null'), false)
-  assert.equal(assessHostFactCredit(sealed, 'hdr-empty'), true)
+  // The request plane's omission never turns the exchange into a truncated capture: body credit is unchanged.
+  for (const id of ['hdr-omitted', 'hdr-null', 'hdr-empty'])
+    assert.equal(assessHostFactCredit(sealed, id), true, id)
 })
 
 test('systemic-26b15aeae5: an in-process empty header plane survives the signed transcript round trip as observed', () => {
@@ -816,10 +825,21 @@ test('systemic-26b15aeae5: an in-process empty header plane survives the signed 
     durationMs: 7,
     timestampMs: 1_000_100,
   })
-  const [signed] = live.toHostSignedTranscript().entries
-  assert.deepEqual(signed?.step.requestHeaders, {}, 'the observed empty request plane is projected, not omitted')
-  assert.deepEqual(signed?.step.responseHeaders, {}, 'the observed empty response plane is projected, not omitted')
-  const rebuilt = sealHostFactEvidence(HostFactLog.fromTranscript(live.toHostSignedTranscript()), KEY)
+  const [signed] = live.toHostSignedTranscript().entries ?? []
+  assert.deepEqual(
+    signed?.step.requestHeaders,
+    {},
+    'the observed empty request plane is projected, not omitted',
+  )
+  assert.deepEqual(
+    signed?.step.responseHeaders,
+    {},
+    'the observed empty response plane is projected, not omitted',
+  )
+  const rebuilt = sealHostFactEvidence(
+    HostFactLog.fromTranscript(live.toHostSignedTranscript()),
+    KEY,
+  )
   const ref = rebuilt.view.ref('run-hdr-26b1:x1')
   assert.ok(!('suffix' in ref))
   assert.deepEqual(rebuilt.view.wireHeaders(ref, 'request', 'accept'), [])

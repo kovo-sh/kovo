@@ -984,8 +984,8 @@ function projectedResponseHeaders(
   reading: SealedResponseReading,
 ): Record<string, string> {
   return reading.kind === 'cut' && !carriesBrokerCutMark(fact.responseHeaders)
-      ? { ...fact.responseHeaders, [BROKER_CUT_MARK_HEADER]: '1' }
-      : { ...fact.responseHeaders }
+    ? { ...fact.responseHeaders, [BROKER_CUT_MARK_HEADER]: '1' }
+    : { ...fact.responseHeaders }
 }
 
 function safeJsonParse(raw: string | null | undefined): unknown {
