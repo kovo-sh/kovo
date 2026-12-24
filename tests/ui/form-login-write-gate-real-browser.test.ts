@@ -55,6 +55,26 @@ async function session(origin: string, options: DriveOptions = {}): Promise<stri
 const SIGNED_IN = /sid=loopback_session_/
 
 describe('what a page does before its sign-in leaves is nobody’s', () => {
+  test('a single-page app that posts for its configuration before it shows the form', async t => {
+    const load = `<main></main><script>
+      const read = path => fetch(path, { method: 'POST', body: '{}' }).then(answer => answer.json())
+      Promise.all([read('/api/auth.info'), read('/api/auth.config')])
+        .then(() => { document.querySelector('main').innerHTML = ${JSON.stringify(FORM)} })
+    </script>`
+    const app = await signInFlowApp(t, {
+      'GET /login': { body: load },
+      'POST /api/auth.info': { json: { user: null } },
+      'POST /api/auth.config': { json: { providers: [] }, afterMs: 300 },
+      'POST /login': LANDED,
+      'GET /home': { body: ON_LOAD_WRITE },
+    })
+    assert.match(await session(app.origin), SIGNED_IN)
+    const [login, ...reads] = app.writes.toReversed()
+    assert.equal(login, 'POST /login')
+    assert.deepEqual(reads.sort(), ['POST /api/auth.config', 'POST /api/auth.info'])
+    assert.deepEqual(app.seen, ['landing=refused'])
+  })
+
   test('UI-A: a framework that rotates its cookies on every answer (Laravel)', async t => {
     let version = 0
     const seen: string[] = []

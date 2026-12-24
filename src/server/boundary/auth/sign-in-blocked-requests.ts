@@ -48,12 +48,22 @@ interface ProxyDenial {
   readonly reason: string
 }
 
+/** A request the judge of the page's writes refused, or a redirect that would have repeated one. */
+export interface RefusedWrite extends ProxyDenial {
+  /** It may have been the sign-in itself; anything else the page sent in the background took nothing away. */
+  readonly lostSignIn: boolean
+}
+
 /** One sign-in's refused requests: the proxy reports each denial, the page tells what kind of resource it was. */
 export interface SignInBlockRecorder {
   attach(page: PlaywrightPageLike): void
   onDenied(denial: ProxyDenial): void
+  onRefusedWrite(write: RefusedWrite): void
   onRefusedHop(hop: RefusedHop): void
-  /** Returns a call that forgets every refusal recorded since: those of a control the sign-in did not go through. */
+  /**
+   * Returns a call for a control the sign-in did not go through: what was refused since cost it nothing. Refused writes
+   * stay listed, as background ones; the rest is forgotten.
+   */
   checkpoint(): () => void
   blockedRequests(secrets: readonly string[]): SignInBlockedRequest[]
 }
@@ -108,6 +118,8 @@ function coveredRequests(
 export function createSignInBlockRecorder(): SignInBlockRecorder {
   const resourceTypes = new Map<string, string>()
   const denials = new Map<string, ProxyDenial>()
+  /** By code, origin and path: a refused poll is sent again and again, each time with another query. */
+  const writes = new Map<string, RefusedWrite>()
   /** By `origin + pathname`: a page asks an outside host again and again. */
   const hops = new Map<string, RefusedHop>()
   return {
@@ -125,6 +137,11 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
       if (code === 'proxy_auth_required') return
       denials.set(`${code} ${url}`, { url, origin, code, reason })
     },
+    onRefusedWrite(write) {
+      const { origin, pathname } = new URL(write.url)
+      const key = `${write.code} ${origin}${pathname}`
+      if (write.lostSignIn || writes.get(key)?.lostSignIn !== true) writes.set(key, write)
+    },
     onRefusedHop(hop) {
       const key = `${hop.url.origin}${hop.url.pathname}`
       if (hop.carriesSecret || !hops.has(key)) hops.set(key, hop)
@@ -132,7 +149,10 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
     checkpoint() {
       const kept = [...denials]
       const keptHops = [...hops]
+      const keptWrites = new Map(writes)
       return () => {
+        for (const [key, write] of writes)
+          writes.set(key, keptWrites.get(key) ?? { ...write, lostSignIn: false })
         denials.clear()
         for (const [key, denial] of kept) denials.set(key, denial)
         hops.clear()
@@ -150,7 +170,11 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
           ...{ reason: redacted(reason), needed: carriesSecret, refusedBy },
         }
       })
-      const denied = [...denials.values()].map((denial): SignInBlockedRequest => {
+      const refused = [
+        ...[...denials.values()].map(denial => ({ ...denial, lostSignIn: true })),
+        ...writes.values(),
+      ]
+      const denied = refused.map((denial): SignInBlockedRequest => {
         // Fail closed: only a request the page announced can attest that the refusal took something it needed.
         const [first] = coveredRequests(refusalScope(denial), resourceTypes)
         const resourceType = first?.resourceType ?? null
@@ -159,7 +183,7 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
           url: sanitizedOriginPath(first?.url ?? denial.url),
           code: denial.code,
           reason: redacted(denial.reason),
-          needed: resourceType !== null && canStopSignIn(resourceType),
+          needed: denial.lostSignIn && resourceType !== null && canStopSignIn(resourceType),
           refusedBy: 'kovo',
         }
       })
@@ -170,7 +194,7 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
 }
 
 /** Chromium's presentational resource types (CDP `Network.ResourceType`) never decide whether a sign-in works. */
-function canStopSignIn(resourceType: string): boolean {
+export function canStopSignIn(resourceType: string): boolean {
   switch (resourceType) {
     case 'image':
     case 'font':

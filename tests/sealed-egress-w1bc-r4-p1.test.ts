@@ -61,7 +61,10 @@ interface Hop {
   readonly redirectedFrom?: string
 }
 
-/** The production route guard, CDP gate and proxy of one sign-in. The test is Chromium: it says what CDP says. */
+/**
+ * The production route guard, CDP gate and proxy of one sign-in, in a browser that may still hold the persona's session.
+ * The test is Chromium: it says what CDP says. One that starts empty: `sign-in-page-anonymous-reads.test.ts`.
+ */
 async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRoutes = NO_VENDOR) {
   const policy = resolveAuthOriginPolicy({
     ...{ profile: 'form_login', targetUrl: new URL(origin), allowlist: [origin] },
@@ -107,12 +110,13 @@ async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRo
     route: async (_url: string, handler: typeof onRoute) => void (onRoute = handler),
     browser: () => ({ newBrowserCDPSession: async () => browser.api }),
     newCDPSession: async () => own.api,
+    cookies: async () => [{ name: 'sid', value: 'held-1' }],
   } as unknown as PlaywrightFormContext
   const guard = await installFormLoginRouteGuard(
     { timeoutMs: 5_000, browserHostSafety: async () => ({ safe: true, addresses: [] }) },
     context,
     {
-      ...{ policy, observer, pinnedHosts: new Map(), onRefusedWrite: blocks.onDenied },
+      ...{ policy, observer, pinnedHosts: new Map(), onRefusedWrite: blocks.onRefusedWrite },
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
       onRefusedHop: blocks.onRefusedHop,
       vendor: { routes, session: new LabVendorSession(), secrets: [] },
@@ -389,6 +393,8 @@ describe('a form login in a page that writes in the background', () => {
     const reason = () => blockedSignInReason(blocks.blockedRequests([]), [])
     await ask({ url: `${app}/ingest` })
     assert.equal(reason(), null, 'a background write before any step took nothing away')
+    const [listed] = blocks.blockedRequests([])
+    assert.deepEqual([listed?.url, listed?.needed], [`${app}/ingest`, false], 'and is listed')
     const keyed = { ...login(app), headers: { ...login(app).headers, 'X-Api-Key': 'k-1' } }
     await writes.withSubmit(SIGN_IN, 5, async () => void (await ask(keyed)))
     assert.match(
