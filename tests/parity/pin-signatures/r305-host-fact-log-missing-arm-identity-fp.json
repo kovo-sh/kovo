@@ -1,0 +1,4 @@
+{
+  "id": "r305-host-fact-log-missing-arm-identity-fp",
+  "signature": "tenancy_canary/same_tenant_not_cross_tenant"
+}

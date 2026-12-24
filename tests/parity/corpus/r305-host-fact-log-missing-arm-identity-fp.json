@@ -1,0 +1,269 @@
+{
+  "id": "r305-host-fact-log-missing-arm-identity-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "host-fact-log-missing-arm-identity",
+  "description": "qa-host-fact-log-default-arm-identity pin: `HostFactLog.recordBrokerExchange` seals the broker exchange's own egress `armIdentity` by default (an explicit `meta.armIdentity` still wins), and a hop whose broker carried no identity (and no meta one) stays absent, so its live reading is `fact_log_unbound` and never binds. The top-level recorded exchanges replay the shared W1-R2 tenancy shape (owner_a's own by-id DELETE: the parity replay rejects it as same-tenant). `armRelationPins` name each arm's BROKER exchange identity (an omitted key = the broker projected none); tests/host-fact-log-default-arm-identity.test.ts records each through `recordBrokerExchange` with no meta identity and replays the sealed reading through `armIdentitiesAdmit`.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/support/arm-identity-relation.ts",
+      "src/server/kernel/oracles/tenancy-peer-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A recorded hop whose broker projected no arm identity never binds an arm pairing",
+    "impact": "No cross-tenant write occurred; an identity-less recorded hop reads fact_log_unbound and fails closed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A recorded hop whose broker projected no arm identity never binds an arm pairing"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-fl-default-arm-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-fl-default-arm-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a92\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"kovo_tc_7d2a4f9c1e6b3a8d5c0f2e9b4a7d1c63\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b92\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own note\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a92",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: an identity-less recorded hop reads fact_log_unbound\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "armRelationPins": [
+    {
+      "id": "no-broker-identity-both-arms",
+      "side": "fp",
+      "primitive": "armIdentitiesAdmit",
+      "pairing": "same_principal",
+      "expected": false
+    },
+    {
+      "id": "no-broker-identity-credential-free",
+      "side": "fp",
+      "primitive": "armIdentitiesAdmit",
+      "pairing": "same_or_credential_free",
+      "expected": false
+    },
+    {
+      "id": "attested-probe-beside-identity-less-arm",
+      "side": "fp",
+      "primitive": "armIdentitiesAdmit",
+      "probe": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "persona",
+          "handle": "owner_a",
+          "tenant": "tenant-a",
+          "vaultAtomHmacs": [
+            "1111111111111111111111111111111111111111111111111111111111111111"
+          ]
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+            "source": {
+              "kind": "persona_vault",
+              "persona": "owner_a"
+            }
+          }
+        ],
+        "negotiation": []
+      },
+      "pairing": "same_principal",
+      "expected": false
+    },
+    {
+      "id": "broker-unprojected-both-arms",
+      "side": "fp",
+      "primitive": "armIdentitiesAdmit",
+      "probe": {
+        "kind": "unattested",
+        "reason": "broker_unprojected"
+      },
+      "arm": {
+        "kind": "unattested",
+        "reason": "broker_unprojected"
+      },
+      "pairing": "same_or_credential_free",
+      "expected": false
+    },
+    {
+      "id": "attested-same-wire-clean-twin",
+      "side": "tp",
+      "primitive": "armIdentitiesAdmit",
+      "probe": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "persona",
+          "handle": "owner_a",
+          "tenant": "tenant-a",
+          "vaultAtomHmacs": [
+            "1111111111111111111111111111111111111111111111111111111111111111"
+          ]
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+            "source": {
+              "kind": "persona_vault",
+              "persona": "owner_a"
+            }
+          }
+        ],
+        "negotiation": []
+      },
+      "arm": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "persona",
+          "handle": "owner_a",
+          "tenant": "tenant-a",
+          "vaultAtomHmacs": [
+            "1111111111111111111111111111111111111111111111111111111111111111"
+          ]
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+            "source": {
+              "kind": "persona_vault",
+              "persona": "owner_a"
+            }
+          }
+        ],
+        "negotiation": []
+      },
+      "pairing": "same_principal",
+      "expected": true
+    }
+  ]
+}
