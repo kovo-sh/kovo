@@ -14,7 +14,7 @@ import type { BrowserExecCausalPort } from '../src/server/verify/coding-prove/pr
 import {
   recordCrossSitePage,
   type CrossSitePageRecord,
-} from '../src/server/verify/coding-prove/prove-cross-site-settlement.ts'
+} from '../src/server/verify/coding-prove/prove-cross-site-round-records.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
 const NONCE = 'kovo-nonce-0f1e2d3c4b5a69788796a5b4c3d2e1f0'

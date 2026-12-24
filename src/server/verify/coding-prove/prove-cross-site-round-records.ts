@@ -1,0 +1,167 @@
+/**
+ * Cross-site round records (`layer: verify`): the host-recorded facts one `kovo.crossSite(routes?)` round keeps (its
+ * pages, each `kovo.diff` cross-site call's raw pages + `observe` exchanges, the host-clock span of each brokered
+ * exchange) and their round-scoped stores. `prove-cross-site-record-assembly.ts` assembles the kernel-input records and
+ * `prove-cross-site-settlement.ts` settles them. Records are dropped with the round's deferred cleanups.
+ */
+import type {
+  CrossSiteNonceArming,
+  CrossSiteOriginPageSession,
+  CrossSiteSessionCookie,
+} from '../../boundary/browser/cross-site-browser-session.ts'
+import type { CrossSiteServedRoute } from '../../boundary/browser/cross-site-origin-server.ts'
+import type {
+  CrossSiteHostSpan,
+  CrossSiteWireExchange,
+} from '../../boundary/browser/cross-site-wire-recorder.ts'
+import type { CrossSiteClickjackingRecord } from './prove-cross-site-clickjacking.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import type { RoundState } from './prove-round-state.ts'
+
+export interface CrossSiteStateReadback {
+  readonly lossless: boolean
+  readonly stateDigest: string
+  readonly hostSpan: CrossSiteHostSpan
+}
+
+export interface CrossSiteCsrfArm {
+  readonly browserContextId: string
+  readonly authenticated: boolean
+  readonly beforeReadback: CrossSiteStateReadback
+  readonly crossSiteRequest: CrossSiteWireExchange
+  readonly afterReadback: CrossSiteStateReadback
+}
+
+export interface CrossSiteCsrfRecord {
+  readonly targetOrigin: string
+  readonly canaryOrigin: string
+  readonly sessionCookies: readonly CrossSiteSessionCookie[]
+  readonly victim: CrossSiteCsrfArm
+  readonly twin: CrossSiteCsrfArm
+}
+
+/** One cross-site page opened in the round via `xs.newPage(...)`. */
+export interface CrossSitePageRecord {
+  readonly origin: string
+  readonly targetOrigin: string
+  readonly session: CrossSiteOriginPageSession
+  /** The page's host-recorded canonical action transcript (`ActionSite` path + verb + args, in order). */
+  readonly actions: () => readonly string[]
+  /** The B4 host replay seam of this page's origin (the `browser_exec` message delivery's clean twin). */
+  readonly twinReplay: CrossSiteTwinReplay
+}
+
+/**
+ * The host's own replay of one page (`browser_exec` message twin): a FRESH virtual cross-site origin of the same target
+ * (the script's origin closes with the script phase), serving host-mapped routes to a fresh page of the same persona.
+ */
+export interface CrossSiteTwinReplay {
+  /** The routes the page's origin served when it opened (empty: the default `200 OK` document only). */
+  readonly routes: ReadonlyMap<string, CrossSiteServedRoute>
+  /** Open the replay origin under the host phase's `signal`; `run` drives it, then the origin closes. */
+  replay<T>(signal: AbortSignal, run: (origin: CrossSiteReplayOrigin) => Promise<T>): Promise<T>
+}
+
+/** One open replay origin: its canary origin, its route table and the recorded persona's armed page factory. */
+export interface CrossSiteReplayOrigin {
+  readonly origin: string
+  setRoutes(routes: ReadonlyMap<string, CrossSiteServedRoute>): void
+  newPage(arming: CrossSiteNonceArming): Promise<CrossSiteOriginPageSession>
+}
+
+/** One `kovo.diff` cross-site recording (complete record or an explicit fail-closed gap). */
+export type CrossSiteRoundRecord =
+  | {
+      readonly kind: 'recorded'
+      readonly record: CrossSiteCsrfRecord
+      readonly readbackExchangeIds: readonly string[]
+    }
+  | {
+      readonly kind: 'incomplete'
+      readonly reasonCode: string
+      readonly reason: string
+      readonly path: string | null
+      readonly readbackExchangeIds: readonly string[]
+    }
+
+/** One `kovo.diff` framed-click recording (complete record or an explicit fail-closed gap). */
+export type CrossSiteClickjackingRoundRecord =
+  | {
+      readonly kind: 'recorded'
+      readonly record: CrossSiteClickjackingRecord
+      readonly readbackExchangeIds: readonly string[]
+    }
+  | {
+      readonly kind: 'incomplete'
+      readonly reasonCode: string
+      readonly reason: string
+      readonly readbackExchangeIds: readonly string[]
+    }
+
+/** One `kovo.diff` cross-site call's pages and `observe` exchanges (`prove-diff.ts` `CrossSiteDiffInput`). */
+export interface CrossSiteDiffWindowInput {
+  readonly twinBefore: RecordedProveExchange | null
+  readonly twinPages: readonly CrossSitePageRecord[]
+  readonly twinAfter: RecordedProveExchange | null
+  readonly victimBefore: RecordedProveExchange | null
+  readonly preClickStabilityReadback: RecordedProveExchange | null
+  readonly ownerPages: readonly CrossSitePageRecord[]
+  readonly victimAfter: RecordedProveExchange | null
+}
+
+const exchangeHostSpans = new WeakMap<RecordedProveExchange, CrossSiteHostSpan>()
+const roundRecords = new WeakMap<RoundState, CrossSiteRoundRecord[]>()
+const roundPages = new WeakMap<RoundState, CrossSitePageRecord[]>()
+const roundDiffInputs = new WeakMap<RoundState, CrossSiteDiffWindowInput[]>()
+
+/** Stamp a brokered round exchange with its host-clock span (`crossSiteHostNow()`). */
+export function recordExchangeHostSpan(
+  exchange: RecordedProveExchange,
+  span: CrossSiteHostSpan,
+): void {
+  exchangeHostSpans.set(exchange, span)
+}
+
+/** Read a brokered round exchange's host-clock span (`null` if unstamped). */
+export function exchangeHostSpanOf(exchange: RecordedProveExchange): CrossSiteHostSpan | null {
+  return exchangeHostSpans.get(exchange) ?? null
+}
+
+/** Record one `xs.newPage(...)` page opened in the round (dropped on round teardown). */
+export function recordCrossSitePage(state: RoundState, page: CrossSitePageRecord): void {
+  const known = roundPages.get(state)
+  if (known !== undefined) return void known.push(page)
+  roundPages.set(state, [page])
+  state.deferred.push(() => roundPages.delete(state))
+}
+
+/** The round's `xs.newPage(...)` pages recorded so far (`[]` before the first). */
+export function roundCrossSitePagesOf(state: RoundState): readonly CrossSitePageRecord[] {
+  return roundPages.get(state) ?? []
+}
+
+/** Keep one `kovo.diff` cross-site recording for round settlement (dropped on round teardown). */
+export function recordCrossSiteRound(state: RoundState, entry: CrossSiteRoundRecord): void {
+  const known = roundRecords.get(state)
+  if (known !== undefined) return void known.push(entry)
+  roundRecords.set(state, [entry])
+  state.deferred.push(() => roundRecords.delete(state))
+}
+
+/** The round's assembled `kovo.diff` cross-site recordings (`[]` before the first). */
+export function roundCrossSiteRecordsOf(state: RoundState): readonly CrossSiteRoundRecord[] {
+  return roundRecords.get(state) ?? []
+}
+
+/** Keep one `kovo.diff` cross-site call's raw pages + `observe` exchanges for round settlement (dropped on teardown). */
+export function recordCrossSiteDiffInput(state: RoundState, input: CrossSiteDiffWindowInput): void {
+  const known = roundDiffInputs.get(state)
+  if (known !== undefined) return void known.push(input)
+  roundDiffInputs.set(state, [input])
+  state.deferred.push(() => roundDiffInputs.delete(state))
+}
+
+/** The round's raw `kovo.diff` cross-site calls (`[]` before the first). */
+export function roundCrossSiteDiffInputsOf(state: RoundState): readonly CrossSiteDiffWindowInput[] {
+  return roundDiffInputs.get(state) ?? []
+}

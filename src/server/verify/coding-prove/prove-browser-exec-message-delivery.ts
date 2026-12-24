@@ -46,7 +46,10 @@ import type {
   BrowserExecVulnClass,
   SealedBrowserExecRound,
 } from './prove-causal-browser-exec-producer.ts'
-import { roundCrossSitePagesOf, type CrossSitePageRecord } from './prove-cross-site-settlement.ts'
+import {
+  roundCrossSitePagesOf,
+  type CrossSitePageRecord,
+} from './prove-cross-site-round-records.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { inferPathTemplate, type RoundState } from './prove-round-state.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'

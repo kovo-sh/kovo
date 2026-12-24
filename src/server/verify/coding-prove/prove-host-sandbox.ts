@@ -121,14 +121,14 @@ import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.
 import { canonicalCrossSitePortOf } from './prove-fork-cross-site.ts'
 import { enrolCrossSitePageExchanges } from './prove-cross-site-enrol.ts'
 import { offerCrossSiteTokensBeforeDispatch } from './prove-cross-site-redeemed-tokens.ts'
+import { buildCrossSiteDiffRecord } from './prove-cross-site-record-assembly.ts'
 import {
-  buildCrossSiteDiffRecord,
   exchangeHostSpanOf,
   recordCrossSiteDiffInput,
   recordCrossSitePage,
   recordCrossSiteRound,
   recordExchangeHostSpan,
-} from './prove-cross-site-settlement.ts'
+} from './prove-cross-site-round-records.ts'
 import { recordScopedExchange, type ChoreographyDeps } from './prove-exchange-scope.ts'
 import { roundBrowserCustody } from './prove-browser-exec-settlement.ts'
 import { roundLiveEntry } from './prove-live-nav-arms.ts'

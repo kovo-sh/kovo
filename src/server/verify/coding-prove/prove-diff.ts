@@ -89,7 +89,7 @@ import {
   resolveCausalSlot,
   type CausalSlotRefusal,
 } from './prove-causal-slot-resolver.ts'
-import type { CrossSitePageRecord } from './prove-cross-site-settlement.ts'
+import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import type { KovoPage } from './prove-playwright-page-wrap.ts'
 import { prgCookieSwitchTarget } from './prove-prg-cookie-switch.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'

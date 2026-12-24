@@ -23,7 +23,7 @@ import type { CrossSiteWireExchange } from '../../boundary/browser/cross-site-wi
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import type { ProveBrowserCustody } from './prove-browser.ts'
-import type { CrossSitePageRecord } from './prove-cross-site-settlement.ts'
+import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import { enrolDiffArmCrossSitePage } from './prove-diff.ts'
 import { countPrimitiveCall, type ChoreographyDeps } from './prove-exchange-scope.ts'
 import type { GuardedCrossSitePort } from './prove-host-port-seams.ts'

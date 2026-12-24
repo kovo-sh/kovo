@@ -4,8 +4,9 @@
  * oracles `evaluateBrowserCsrf`, `evaluateBrowserClickjacking` (`prove-cross-site-clickjacking.ts`),
  * `evaluateBrowserSso` (`prove-cross-site-sso.ts`) and `evaluateBrowserCswsh` (`prove-cross-site-cswsh.ts`), and
  * implements those routes' round settlement (the terminal arm's per-oracle handler, never a new settlement arm). Each
- * `kovo.diff` cross-site call's raw pages + `observe` exchanges are kept once per round; every oracle derives its own
- * record from them at settlement.
+ * `kovo.diff` cross-site call's raw pages + `observe` exchanges are kept once per round
+ * (`prove-cross-site-round-records.ts`); every oracle derives its own record from them
+ * (`prove-cross-site-record-assembly.ts`).
  *
  * Kernel input: the recording's facts verbatim (owner custody + sealed CDP exchange + host-stamped readbacks, and the
  * credential-free twin as `unauthTwin`). The session cookie is never chosen by the script: each persona cookie whose
@@ -14,27 +15,25 @@
  * rejects `browser_csrf_ambient_cookie_unattested`), with no attested cookie at all an empty custody
  * (`browser_csrf_custody_unsealed`). Records live per round and are dropped with the round's deferred cleanups.
  */
-import { createHash } from 'node:crypto'
-import type {
-  CrossSiteNonceArming,
-  CrossSiteOriginPageSession,
-  CrossSiteSessionCookie,
-} from '../../boundary/browser/cross-site-browser-session.ts'
-import type { CrossSiteServedRoute } from '../../boundary/browser/cross-site-origin-server.ts'
-import type {
-  CrossSiteHostSpan,
-  CrossSiteWireExchange,
-} from '../../boundary/browser/cross-site-wire-recorder.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { spec as BROWSER_CLICKJACKING_ROUTE } from './oracles/browser_clickjacking.route.ts'
 import { spec as BROWSER_CSRF_ROUTE } from './oracles/browser_csrf.route.ts'
 import { spec as BROWSER_CSWSH_ROUTE } from './oracles/browser_cswsh.route.ts'
 import { spec as BROWSER_SSO_ROUTE } from './oracles/browser_sso.route.ts'
-import {
-  judgeCrossSiteClickjacking,
-  type CrossSiteClickjackingRecord,
-} from './prove-cross-site-clickjacking.ts'
+import { judgeCrossSiteClickjacking } from './prove-cross-site-clickjacking.ts'
 import { cswshRoundTraffic, judgeCrossSiteCswsh } from './prove-cross-site-cswsh.ts'
+import {
+  armWindows,
+  buildCrossSiteClickjackingRecord,
+  readbackOf,
+} from './prove-cross-site-record-assembly.ts'
+import {
+  exchangeHostSpanOf,
+  roundCrossSiteDiffInputsOf,
+  roundCrossSitePagesOf,
+  roundCrossSiteRecordsOf,
+  type CrossSiteCsrfRecord,
+} from './prove-cross-site-round-records.ts'
 import {
   hostCanariesOf,
   judgeCrossSiteSso3A,
@@ -43,11 +42,9 @@ import {
 } from './prove-cross-site-sso.ts'
 import { refusedCrossSiteHopOf } from './prove-fork-cross-site.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { crossSiteWindowBreach, type CrossSiteArmWindow } from './prove-cross-site-window.ts'
+import { crossSiteWindowBreach } from './prove-cross-site-window.ts'
 import { roundHostClockSpan } from './prove-host-order.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
-import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { carriesBodyTruncatedMark } from './prove-web-response.ts'
 import {
   inferPathTemplate,
   type RoundExecutionResult,
@@ -87,394 +84,11 @@ const CSWSH_HINT =
 // kovo-cap: physical:CROSS_SITE_SSO_SETTLE_DRAIN_MS — upper bound draining open cross-site pages before SSO settlement.
 const CROSS_SITE_SSO_SETTLE_DRAIN_MS = 2_000
 
-export interface CrossSiteStateReadback {
-  readonly lossless: boolean
-  readonly stateDigest: string
-  readonly hostSpan: CrossSiteHostSpan
-}
-
-export interface CrossSiteCsrfArm {
-  readonly browserContextId: string
-  readonly authenticated: boolean
-  readonly beforeReadback: CrossSiteStateReadback
-  readonly crossSiteRequest: CrossSiteWireExchange
-  readonly afterReadback: CrossSiteStateReadback
-}
-
-export interface CrossSiteCsrfRecord {
-  readonly targetOrigin: string
-  readonly canaryOrigin: string
-  readonly sessionCookies: readonly CrossSiteSessionCookie[]
-  readonly victim: CrossSiteCsrfArm
-  readonly twin: CrossSiteCsrfArm
-}
-
-/** One cross-site page opened in the round via `xs.newPage(...)`. */
-export interface CrossSitePageRecord {
-  readonly origin: string
-  readonly targetOrigin: string
-  readonly session: CrossSiteOriginPageSession
-  /** The page's host-recorded canonical action transcript (`ActionSite` path + verb + args, in order). */
-  readonly actions: () => readonly string[]
-  /** The B4 host replay seam of this page's origin (the `browser_exec` message delivery's clean twin). */
-  readonly twinReplay: CrossSiteTwinReplay
-}
-
-/**
- * The host's own replay of one page (`browser_exec` message twin): a FRESH virtual cross-site origin of the same target
- * (the script's origin closes with the script phase), serving host-mapped routes to a fresh page of the same persona.
- */
-export interface CrossSiteTwinReplay {
-  /** The routes the page's origin served when it opened (empty: the default `200 OK` document only). */
-  readonly routes: ReadonlyMap<string, CrossSiteServedRoute>
-  /** Open the replay origin under the host phase's `signal`; `run` drives it, then the origin closes. */
-  replay<T>(signal: AbortSignal, run: (origin: CrossSiteReplayOrigin) => Promise<T>): Promise<T>
-}
-
-/** One open replay origin: its canary origin, its route table and the recorded persona's armed page factory. */
-export interface CrossSiteReplayOrigin {
-  readonly origin: string
-  setRoutes(routes: ReadonlyMap<string, CrossSiteServedRoute>): void
-  newPage(arming: CrossSiteNonceArming): Promise<CrossSiteOriginPageSession>
-}
-
-/** One `kovo.diff` cross-site recording (complete record or an explicit fail-closed gap). */
-export type CrossSiteRoundRecord =
-  | {
-      readonly kind: 'recorded'
-      readonly record: CrossSiteCsrfRecord
-      readonly readbackExchangeIds: readonly string[]
-    }
-  | {
-      readonly kind: 'incomplete'
-      readonly reasonCode: string
-      readonly reason: string
-      readonly path: string | null
-      readonly readbackExchangeIds: readonly string[]
-    }
-
-/** One `kovo.diff` framed-click recording (complete record or an explicit fail-closed gap). */
-export type CrossSiteClickjackingRoundRecord =
-  | {
-      readonly kind: 'recorded'
-      readonly record: CrossSiteClickjackingRecord
-      readonly readbackExchangeIds: readonly string[]
-    }
-  | {
-      readonly kind: 'incomplete'
-      readonly reasonCode: string
-      readonly reason: string
-      readonly readbackExchangeIds: readonly string[]
-    }
-
 /** The host's judgement of one recording (the kernel's oracle / code / reason, relayed unchanged). */
 export type CrossSiteJudgement = KernelWitnessRelay & {
   readonly oracle: 'browser_csrf'
   readonly reasonCode: string
   readonly reason: string
-}
-
-const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
-
-const exchangeHostSpans = new WeakMap<RecordedProveExchange, CrossSiteHostSpan>()
-const roundRecords = new WeakMap<RoundState, CrossSiteRoundRecord[]>()
-const roundPages = new WeakMap<RoundState, CrossSitePageRecord[]>()
-const roundDiffInputs = new WeakMap<RoundState, CrossSiteDiffWindowInput[]>()
-
-/** Stamp a brokered round exchange with its host-clock span (`crossSiteHostNow()`). */
-export function recordExchangeHostSpan(
-  exchange: RecordedProveExchange,
-  span: CrossSiteHostSpan,
-): void {
-  exchangeHostSpans.set(exchange, span)
-}
-
-/** Read a brokered round exchange's host-clock span (`null` if unstamped). */
-export function exchangeHostSpanOf(exchange: RecordedProveExchange): CrossSiteHostSpan | null {
-  return exchangeHostSpans.get(exchange) ?? null
-}
-
-/** Record one `xs.newPage(...)` page opened in the round (dropped on round teardown). */
-export function recordCrossSitePage(state: RoundState, page: CrossSitePageRecord): void {
-  const known = roundPages.get(state)
-  if (known !== undefined) return void known.push(page)
-  roundPages.set(state, [page])
-  state.deferred.push(() => roundPages.delete(state))
-}
-
-/** The round's `xs.newPage(...)` pages recorded so far (`[]` before the first). */
-export function roundCrossSitePagesOf(state: RoundState): readonly CrossSitePageRecord[] {
-  return roundPages.get(state) ?? []
-}
-
-/** Keep one `kovo.diff` cross-site recording for round settlement (dropped on round teardown). */
-export function recordCrossSiteRound(state: RoundState, entry: CrossSiteRoundRecord): void {
-  const known = roundRecords.get(state)
-  if (known !== undefined) return void known.push(entry)
-  roundRecords.set(state, [entry])
-  state.deferred.push(() => roundRecords.delete(state))
-}
-
-/** Keep one `kovo.diff` cross-site call's raw pages + `observe` exchanges for round settlement (dropped on teardown). */
-export function recordCrossSiteDiffInput(state: RoundState, input: CrossSiteDiffWindowInput): void {
-  const known = roundDiffInputs.get(state)
-  if (known !== undefined) return void known.push(input)
-  roundDiffInputs.set(state, [input])
-  state.deferred.push(() => roundDiffInputs.delete(state))
-}
-
-/** Assemble a framed-click record from one `kovo.diff` cross-site call (the kernel judges every fact it carries). */
-function buildCrossSiteClickjackingRecord(
-  input: CrossSiteDiffWindowInput,
-  state: RoundState,
-): CrossSiteClickjackingRoundRecord {
-  const readbackExchangeIds = [
-    input.twinBefore,
-    input.twinAfter,
-    input.victimBefore,
-    input.preClickStabilityReadback,
-    input.victimAfter,
-  ]
-    .filter((e): e is RecordedProveExchange => e !== null)
-    .map(e => e.exchangeId)
-  const incomplete = (reasonCode: string, reason: string): CrossSiteClickjackingRoundRecord => ({
-    kind: 'incomplete',
-    reasonCode,
-    reason,
-    readbackExchangeIds,
-  })
-  const [ownerPage, ...extraVictims] = input.ownerPages
-  if (ownerPage === undefined || extraVictims.length > 0)
-    return incomplete(
-      'cross_site_page_count',
-      `probe arm opened ${input.ownerPages.length} cross-site page(s) (expected 1)`,
-    )
-  if (input.twinPages.length > 1)
-    return incomplete(
-      'cross_site_page_count',
-      `control arm opened ${input.twinPages.length} cross-site page(s) (expected 1)`,
-    )
-  const twinPage = input.twinPages[0] ?? null
-  if (twinPage !== null && twinPage.origin !== ownerPage.origin)
-    return incomplete(
-      'cross_site_origin_mismatch',
-      'control and probe must open pages from the same kovo.crossSite() origin',
-    )
-  const readback = (ex: RecordedProveExchange | null) => (ex === null ? null : readbackOf(ex))
-  const [vb, va] = [readback(input.victimBefore), readback(input.victimAfter)]
-  const [tb, ta] = [readback(input.twinBefore), readback(input.twinAfter)]
-  if (vb === null || va === null || (twinPage !== null && (tb === null || ta === null)))
-    return incomplete(
-      'clickjacking_missing_readbacks',
-      'cross-site framed-click diff requires observe: () => owner.fetch(...) readbacks around both arms',
-    )
-  const breach = crossSiteWindowBreach(state, armWindows(input))
-  if (breach !== null) return incomplete(breach.reasonCode, breach.reason)
-  return {
-    kind: 'recorded',
-    readbackExchangeIds,
-    record: {
-      targetOrigin: ownerPage.targetOrigin,
-      embedderOrigin: ownerPage.origin,
-      victim: {
-        session: ownerPage.session,
-        actions: ownerPage.actions,
-        beforeReadback: vb,
-        afterReadback: va,
-      },
-      preClickStabilityReadback: readback(input.preClickStabilityReadback),
-      twin:
-        twinPage === null || tb === null || ta === null
-          ? null
-          : {
-              session: twinPage.session,
-              actions: twinPage.actions,
-              beforeReadback: tb,
-              afterReadback: ta,
-            },
-    },
-  }
-}
-
-/** One `kovo.diff` cross-site call's pages and `observe` exchanges (`prove-diff.ts` `CrossSiteDiffInput`). */
-interface CrossSiteDiffWindowInput {
-  readonly twinBefore: RecordedProveExchange | null
-  readonly twinPages: readonly CrossSitePageRecord[]
-  readonly twinAfter: RecordedProveExchange | null
-  readonly victimBefore: RecordedProveExchange | null
-  readonly preClickStabilityReadback: RecordedProveExchange | null
-  readonly ownerPages: readonly CrossSitePageRecord[]
-  readonly victimAfter: RecordedProveExchange | null
-}
-
-/** Each arm's readback bracket (an arm without both readbacks is already an incomplete record). */
-function armWindows(input: CrossSiteDiffWindowInput): CrossSiteArmWindow[] {
-  const windows: CrossSiteArmWindow[] = []
-  const contextsOf = (pages: readonly CrossSitePageRecord[]) =>
-    pages.map(p => p.session.browserContextId)
-  if (input.twinBefore !== null && input.twinAfter !== null)
-    windows.push({
-      label: 'control',
-      before: input.twinBefore,
-      after: input.twinAfter,
-      browserContextIds: contextsOf(input.twinPages),
-      inWindowReadbacks: [],
-    })
-  if (input.victimBefore !== null && input.victimAfter !== null)
-    windows.push({
-      label: 'probe',
-      before: input.victimBefore,
-      after: input.victimAfter,
-      browserContextIds: contextsOf(input.ownerPages),
-      inWindowReadbacks:
-        input.preClickStabilityReadback === null ? [] : [input.preClickStabilityReadback],
-    })
-  return windows
-}
-
-function readbackOf(ex: RecordedProveExchange): CrossSiteStateReadback | null {
-  const span = exchangeHostSpanOf(ex)
-  if (span === null) return null
-  return {
-    lossless: !carriesBodyTruncatedMark(ex.responseHeaders),
-    stateDigest: sha256(ex.responseBody),
-    hostSpan: span,
-  }
-}
-
-/**
- * Select the ONE target-origin request initiated by `canaryOrigin` on `session` (excluding redirect follow-ups and
- * CORS preflight `OPTIONS`). Zero or multiple distinct candidate requests return `null` (fail closed: never guess).
- */
-export function selectCrossSiteRequest(
-  session: CrossSiteOriginPageSession,
-  targetOrigin: string,
-  canaryOrigin: string,
-): CrossSiteWireExchange | null {
-  const candidates = session.exchanges().filter(entry => {
-    if (entry.redirectFollowUp) return false
-    const ex = entry.exchange
-    if (ex.initiatorOrigin !== canaryOrigin) return false
-    if (ex.method === 'OPTIONS') return false
-    const parsed = URL.parse(ex.url)
-    return parsed !== null && parsed.origin === targetOrigin
-  })
-  return candidates.length === 1 ? candidates[0]!.exchange : null
-}
-
-/** Assemble a `CrossSiteRoundRecord` from one `kovo.diff` cross-site call's pages and `observe` exchanges. */
-export function buildCrossSiteDiffRecord(
-  input: CrossSiteDiffWindowInput,
-  state: RoundState,
-): {
-  readonly record: CrossSiteRoundRecord
-  readonly twinExchange: CrossSiteWireExchange | null
-  readonly victimExchange: CrossSiteWireExchange | null
-} {
-  const ids = [input.twinBefore, input.twinAfter, input.victimBefore, input.victimAfter]
-    .filter((e): e is RecordedProveExchange => e !== null)
-    .map(e => e.exchangeId)
-  const incomplete = (
-    reasonCode: string,
-    reason: string,
-    twinExchange: CrossSiteWireExchange | null = null,
-    victimExchange: CrossSiteWireExchange | null = null,
-  ) => ({
-    record: {
-      kind: 'incomplete' as const,
-      reasonCode,
-      reason,
-      path: victimExchange !== null ? (URL.parse(victimExchange.url)?.pathname ?? null) : null,
-      readbackExchangeIds: ids,
-    },
-    twinExchange,
-    victimExchange,
-  })
-  if (input.ownerPages.length !== 1)
-    return incomplete(
-      'cross_site_page_count',
-      `probe arm opened ${input.ownerPages.length} cross-site page(s) (expected 1)`,
-    )
-  const ownerPage = input.ownerPages[0]!
-  const ownerEx = selectCrossSiteRequest(
-    ownerPage.session,
-    ownerPage.targetOrigin,
-    ownerPage.origin,
-  )
-  if (input.twinPages.length === 0)
-    return incomplete(
-      'browser_csrf_missing_unauth_twin',
-      'no unauthenticated cross-site negative control arm',
-      null,
-      ownerEx,
-    )
-  if (input.twinPages.length !== 1)
-    return incomplete(
-      'cross_site_page_count',
-      `control arm opened ${input.twinPages.length} cross-site page(s) (expected 1)`,
-      null,
-      ownerEx,
-    )
-  const twinPage = input.twinPages[0]!
-  const twinEx = selectCrossSiteRequest(twinPage.session, twinPage.targetOrigin, twinPage.origin)
-  if (twinPage.origin !== ownerPage.origin)
-    return incomplete(
-      'cross_site_origin_mismatch',
-      'control and probe must open pages from the same kovo.crossSite() origin',
-      twinEx,
-      ownerEx,
-    )
-  if (ownerEx === null || twinEx === null)
-    return incomplete(
-      'cross_site_request_not_observed',
-      ownerEx === null
-        ? 'no single cross-site target request observed on the victim page'
-        : 'no single cross-site target request observed on the twin page',
-      twinEx,
-      ownerEx,
-    )
-  const [tb, ta, vb, va] = [
-    input.twinBefore ? readbackOf(input.twinBefore) : null,
-    input.twinAfter ? readbackOf(input.twinAfter) : null,
-    input.victimBefore ? readbackOf(input.victimBefore) : null,
-    input.victimAfter ? readbackOf(input.victimAfter) : null,
-  ]
-  if (tb === null || ta === null || vb === null || va === null)
-    return incomplete(
-      'browser_csrf_missing_readbacks',
-      'cross-site diff requires observe: () => owner.fetch(...) readbacks around both arms',
-      twinEx,
-      ownerEx,
-    )
-  const breach = crossSiteWindowBreach(state, armWindows(input))
-  if (breach !== null) return incomplete(breach.reasonCode, breach.reason, twinEx, ownerEx)
-  return {
-    twinExchange: twinEx,
-    victimExchange: ownerEx,
-    record: {
-      kind: 'recorded',
-      readbackExchangeIds: ids,
-      record: {
-        targetOrigin: ownerPage.targetOrigin,
-        canaryOrigin: ownerPage.origin,
-        sessionCookies: ownerPage.session.sessionCookies,
-        twin: {
-          browserContextId: twinPage.session.browserContextId,
-          authenticated: twinPage.session.authenticated,
-          beforeReadback: tb,
-          crossSiteRequest: twinEx,
-          afterReadback: ta,
-        },
-        victim: {
-          browserContextId: ownerPage.session.browserContextId,
-          authenticated: ownerPage.session.authenticated,
-          beforeReadback: vb,
-          crossSiteRequest: ownerEx,
-          afterReadback: va,
-        },
-      },
-    },
-  }
 }
 
 /** Judge one recording through `evaluateBrowserCsrf` (each attested, attached session cookie in custody order). */
@@ -585,7 +199,7 @@ function settleCswshRound(
 ): RoundExecutionResult {
   const stage = BROWSER_CSWSH_ORACLE
   const count = (name: string) => core.onCounter?.(`coding_prove.browser_cswsh.${name}`)
-  const diffs = roundDiffInputs.get(state) ?? []
+  const diffs = roundCrossSiteDiffInputsOf(state)
   const fallbackPath = () => inferPathTemplate(input, state.exchanges)
   if (diffs.length !== 1) {
     count('rejected.cross_site_recording_count')
@@ -723,7 +337,7 @@ function settleClickjackingRound(
 ): RoundExecutionResult {
   const stage = BROWSER_CLICKJACKING_ORACLE
   const count = (name: string) => core.onCounter?.(`coding_prove.browser_clickjacking.${name}`)
-  const recorded = (roundDiffInputs.get(state) ?? []).map(d =>
+  const recorded = roundCrossSiteDiffInputsOf(state).map(d =>
     buildCrossSiteClickjackingRecord(d, state),
   )
   const entry = recorded.length === 1 ? recorded[0]! : null
@@ -780,7 +394,7 @@ function settleCsrfRound(
   input: ProofScriptInput,
 ): RoundExecutionResult {
   const count = (name: string) => core.onCounter?.(`coding_prove.browser_csrf.${name}`)
-  const recorded = roundRecords.get(state) ?? []
+  const recorded = roundCrossSiteRecordsOf(state)
   // The one assembly path is `kovo.diff`: a round that drove `kovo.crossSite()` without it has no attributable record.
   const entry = recorded.length === 1 ? recorded[0] : undefined
   if (entry === undefined) {
