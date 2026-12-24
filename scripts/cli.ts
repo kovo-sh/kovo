@@ -550,7 +550,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       settlement: verdict.settlement,
       failOn: opts.failOn,
       exitCode: verdict.exitCode,
-      // Reportable = runtime-confirmed + static-verified; confirmedCount is Tier 1 Proved only. Tier 2 Judged,
+      // Reportable = runtime-confirmed + static-verified; confirmedCount is Tier 1 Proved only. Tier 2 Live Verified,
       // Tier 3 Source-Evidenced and internal leads are counted separately (`tierCounts`) and never change the exit code.
       ...tierSummary,
       leadsPath,

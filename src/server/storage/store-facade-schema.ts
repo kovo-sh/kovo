@@ -10,7 +10,10 @@ import { assertNever } from '../../shared/run-status.ts'
 import { validateCitingColumnsAgainstTables } from '../evidence-citations.ts'
 import * as tables from './schema.ts'
 import { SOURCE_EVIDENCED_FINDINGS_TABLE } from './schema-source-evidence.ts'
-import { BOARD_MESSAGE_SOURCE_LEAD_COLUMNS } from './store-facade-migrations-core.ts'
+import {
+  BOARD_MESSAGE_SOURCE_LEAD_COLUMNS,
+  POLICY_CORROBORATED_TIER_COLUMNS,
+} from './store-facade-migrations-core.ts'
 import type { MigrationContext } from './store-session.ts'
 
 // Store schema helpers moved verbatim from `src/server/store.ts` (facade re-wires them).
@@ -18,8 +21,8 @@ import type { MigrationContext } from './store-session.ts'
 /**
  * Runtime columns outside the Drizzle tables: added lazily by `RunsRepository` (`ensureDeclinedOriginsColumn`,
  * `ensureRunLabelColumn`), or additively on every writable open (`board_messages` source-lead columns, read and written
- * by raw SQL so a pre-upgrade store without them still reads). Allowed by `Store.verifySchema()` on reopened DBs so
- * existing user data dirs remain valid without relaxing drift detection on any unexpected column.
+ * by raw SQL so a pre-upgrade store without them still reads; `policy_corroborated_assessments.exported_tier` likewise).
+ * Allowed by `Store.verifySchema()` on reopened DBs so existing user data dirs remain valid without relaxing drift detection on any unexpected column.
  */
 export const ALLOWED_LAZY_RUNTIME_COLUMNS: Readonly<
   Record<string, Readonly<Record<string, true>>>
@@ -33,6 +36,9 @@ export const ALLOWED_LAZY_RUNTIME_COLUMNS: Readonly<
   },
   board_messages: Object.fromEntries(
     BOARD_MESSAGE_SOURCE_LEAD_COLUMNS.map(([column]) => [column, true] as const),
+  ),
+  policy_corroborated_assessments: Object.fromEntries(
+    POLICY_CORROBORATED_TIER_COLUMNS.map(([column]) => [column, true] as const),
   ),
 }
 

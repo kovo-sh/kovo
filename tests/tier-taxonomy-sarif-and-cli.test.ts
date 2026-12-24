@@ -2,7 +2,7 @@
  * dj-tier-taxonomy-v1 S2 (Rung 1, `<2s`, `$0`, zero internal mocks): SARIF 2.1.0 and CLI `summary.json`
  * tier separation over a real `Store`. One run persists every kind of row:
  *   - Tier 1 Proved: a host-receipt confirmation through the real FindingSink;
- *   - Tier 2 Judged: a real `settleTier2Assessment` verdict persisted over a sealed kernel-reject lead;
+ *   - Tier 2 Live Verified: a real `settleTier2Assessment` verdict persisted over a sealed kernel-reject lead;
  *   - Tier 3 Source-Evidenced: a real `settleSourceEvidencedVerdict` verdict over a kernel-reject lead;
  *   - internal: a sealed `KernelRejectLead`, an `UnprovedExploreLead` and a finding-backed `needs_review` draft.
  * `exportReportSarif`, `determineExitCodeFromSarif`, `buildCliTierSummary` and `formatReviewedLeadsJson` agree on every
@@ -244,15 +244,13 @@ test('SARIF + CLI summary + leads.json: three user-facing tiers, internal leads 
   const { log } = exportReportSarif(h.storage, h.runId)
   const expectedCounts = {
     tier1Proved: 1,
-    tier15Judged: 1,
-    tier2RuntimeEvidenced: 0,
+    tier2LiveVerified: 1,
     tier3SourceEvidenced: 1,
-    tier3Unverified: 0,
     internalInvestigationLeads: 2,
   }
   const props = log.runs[0]!.properties
   assert.equal(props.confirmedCount, 1, 'confirmedCount is Tier 1 Proved only')
-  assert.equal(props.policyCorroboratedCount, 1)
+  assert.equal(props.liveVerifiedCount, 1)
   assert.equal(props.sourceEvidencedCount, 1)
   assert.deepEqual(props.tierCounts, expectedCounts)
   assert.equal(determineExitCodeFromSarif(log, 'low', 'complete'), 2, 'Tier 1 still fails CI')
@@ -264,11 +262,11 @@ test('SARIF + CLI summary + leads.json: three user-facing tiers, internal leads 
   assert.deepEqual([t1.findingId, t1.exportedTier], [proved.id, 'tier_1_proved'])
 
   const t2 = rowIn('policy_corroborated')
-  assert.ok(t2.message.text.startsWith('[Tier 2 Judged — advisory, not confirmed]'))
+  assert.ok(t2.message.text.startsWith('[Tier 2 Live Verified — advisory, not confirmed]'))
   const k2 = t2.properties.kovo
   assert.deepEqual(
     [t2.kind, t2.level, k2.tier, k2.exportedTier, k2.countsTowardConfirmed, k2.ciExitPolicy],
-    ['review', 'none', 'judged', 'tier_1_5_judged', false, 0],
+    ['review', 'none', 'judged', 'tier_2_live_verified', false, 0],
   )
 
   const t3 = rowIn('source_evidenced')
@@ -290,18 +288,16 @@ test('SARIF + CLI summary + leads.json: three user-facing tiers, internal leads 
       },
     },
   ])
-  // Judged displays as Tier 2 (machine token `tier_1_5_judged` unchanged); the retired `Tier 1.5` label never ships.
+  // The retired Tier 1.5 label and machine token never ship.
   const sarifText = JSON.stringify(log)
-  assert.equal(sarifText.includes('Tier 1.5'), false)
+  assert.doesNotMatch(sarifText, /Tier 1\.5|tier_1_5_judged|tier_2_runtime_evidenced|tier_3_unverified/)
 
   const { summary, leads } = cliProjection(h.storage, h.runId, log)
   assert.deepEqual(summary, {
     findingsTotal: 1,
     confirmedCount: 1,
-    judgedCount: 1,
+    liveVerifiedCount: 1,
     sourceEvidencedCount: 1,
-    runtimeEvidencedLeadsCount: 0,
-    unverifiedLeadsCount: 0,
     tierCounts: expectedCounts,
   })
   const { tier1Proved: _proved, ...leadTierCounts } = expectedCounts

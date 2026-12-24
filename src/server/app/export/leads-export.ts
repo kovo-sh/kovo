@@ -2,20 +2,20 @@
  * Reviewed-lead export: the one projection behind `leads.json`, the Markdown "Reviewed Leads (Not Confirmed Findings)"
  * appendix, the SARIF review rows and the `summary.json` tier counts. Only the two advisory tiers a reviewer argued and
  * the host settled over pinned source spans are user-facing:
- *   - Tier 2 Judged (`policy_corroborated_assessments`);
+ *   - Tier 2 Live Verified (`policy_corroborated_assessments`);
  *   - Tier 3 Source-Evidenced (`source_evidenced_findings`, operator-dismissed rows excluded), explicitly not wire-proven.
  * Neither is ever a confirmed finding, a confirmed count, an exit code or a receipt. Every other live
  * `verification_leads` row is an internal investigation lead: only its count is exported here, and its record
  * (`buildStoredLeadRecord`) ships solely on the opt-in debug RPC (`app/rpc/leads.ts`).
  */
 import {
-  classifyLeadExportTier,
   exportedTierSpec,
-  JUDGED_EXPORTED_TIER,
+  internalLeadCustodyOf,
+  LIVE_VERIFIED_EXPORTED_TIER,
   SOURCE_EVIDENCED_EXPORTED_TIER,
   type ExportedTier,
   type ExportedTierCounts,
-  type LeadExportTier,
+  type InternalLeadCustody,
 } from '../../../lead.ts'
 import { redactExportJson } from '../../core/redact/redact-export.ts'
 import type { RedactionPolicy } from '../../redact.ts'
@@ -33,8 +33,8 @@ import { codeSpan, inline } from './report-export-markdown.ts'
 
 /** One internal investigation lead (debug RPC only). */
 export interface UnverifiedLeadRecord {
-  /** Exported tier (`classifyLeadExportTier`): Tier 2 only for a sealed, admitted, witnessed kernel-rejected attempt. */
-  tier: LeadExportTier
+  /** Unreviewed custody (`internalLeadCustodyOf`), never an exported tier. */
+  custody: InternalLeadCustody
   runtimeConfirmed: false
   countsTowardConfirmed: false
   ciExitPolicy: 0
@@ -58,9 +58,9 @@ export interface UnverifiedLeadRecord {
   exchangeIds: string[]
 }
 
-/** A Tier 1.5 Judged lead: advisory corroboration over host-attested source spans, CI exit `0`, never confirmed. */
+/** A Tier 2 Live Verified lead: advisory corroboration over host-attested source spans, CI exit `0`, never confirmed. */
 export interface JudgedLeadExportRecord {
-  readonly tier: typeof JUDGED_EXPORTED_TIER
+  readonly tier: typeof LIVE_VERIFIED_EXPORTED_TIER
   readonly runtimeConfirmed: false
   readonly countsTowardConfirmed: false
   readonly ciExitPolicy: 0
@@ -105,7 +105,7 @@ export interface SourceEvidencedExportRecord {
 }
 
 export interface ReviewedLeadsDocument {
-  schema: 'kovo.reviewed-leads/v1'
+  schema: 'kovo.reviewed-leads/v2'
   runId: string
   confirmed: false
   notice: string
@@ -138,7 +138,7 @@ function templatePath(raw: string): string | null {
 /** Project one stored kernel-rejected verification lead (no severity, no replay spec). */
 export function buildStoredLeadRecord(lead: StoredVerificationLead): UnverifiedLeadRecord {
   return {
-    tier: classifyLeadExportTier(lead),
+    custody: internalLeadCustodyOf(lead),
     runtimeConfirmed: false,
     countsTowardConfirmed: false,
     ciExitPolicy: 0,
@@ -160,7 +160,7 @@ export function buildStoredLeadRecord(lead: StoredVerificationLead): UnverifiedL
   }
 }
 
-/** Project one persisted Judged assessment into its exported Tier 1.5 record (span text is never stored). */
+/** Project one persisted Judged assessment into its exported Tier 2 record (span text is never stored). */
 export function buildJudgedLeadExportRecord(
   assessment: StoredPolicyCorroboratedAssessment,
 ): JudgedLeadExportRecord {
@@ -264,14 +264,12 @@ export function loadRunReviewedLeads(
   }
 }
 
-/** Per-tier counts; the two unreviewed lead tiers are never user-facing, so they stay `0` (additive keys). */
+/** Per-tier counts; unreviewed leads belong to no tier, so they are only the internal count. */
 export const reviewedTierCounts = (
   reviewed: RunReviewedLeads,
 ): Omit<ExportedTierCounts, 'tier1Proved'> => ({
-  tier15Judged: reviewed.judged.length,
-  tier2RuntimeEvidenced: 0,
+  tier2LiveVerified: reviewed.judged.length,
   tier3SourceEvidenced: reviewed.sourceEvidenced.length,
-  tier3Unverified: 0,
   internalInvestigationLeads: reviewed.internalLeadCount,
 })
 
@@ -281,7 +279,7 @@ export function buildReviewedLeadsDocument(
   reviewed: RunReviewedLeads,
 ): ReviewedLeadsDocument {
   return {
-    schema: 'kovo.reviewed-leads/v1',
+    schema: 'kovo.reviewed-leads/v2',
     runId,
     confirmed: false,
     notice: LEADS_NOTICE,
@@ -323,7 +321,7 @@ export function buildReviewedLeadsAppendix(
   const lines = [REVIEWED_LEADS_HEADING, '', LEADS_NOTICE, '']
   if (judged.length) {
     lines.push(
-      sectionHeading(JUDGED_EXPORTED_TIER, judged.length),
+      sectionHeading(LIVE_VERIFIED_EXPORTED_TIER, judged.length),
       '',
       'Advisory corroboration over host-attested source spans (CI exit 0); not runtime-confirmed.',
       '',
@@ -332,7 +330,7 @@ export function buildReviewedLeadsAppendix(
     )
     for (const j of judged)
       lines.push(
-        `| ${cell(j.operationKey)} (judged) | ${cell(j.method)} | ${cell(j.pathTemplate)} | ${cell(j.label)} | ` +
+        `| ${cell(j.operationKey)} (live-verified) | ${cell(j.method)} | ${cell(j.pathTemplate)} | ${cell(j.label)} | ` +
           `${cell(j.steelmanDefense)} | ${spansOf(j.citedSpans)} | ${codeSpan(j.packetSha256, policy)} |`,
       )
     lines.push('')

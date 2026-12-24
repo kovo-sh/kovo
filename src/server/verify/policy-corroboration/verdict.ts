@@ -11,14 +11,14 @@
  *   - the `$0` host wire gate (`wire-gate.ts`) passed on the witness snapshot.
  * Anything else settles `abstain` with the exact reason (fail closed; no partial credit for some verified spans).
  */
-import { JUDGED_EXPORTED_TIER } from '../../../lead.ts'
+import { LIVE_VERIFIED_EXPORTED_TIER } from '../../../lead.ts'
 import type { PolicyCorroboratedVerdict } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { CitedSpan, SpanCitation, SpanVerification } from './span-attestor.ts'
 import type { VerdictFacts } from './submit-verdict.ts'
 import type { Tier2WireGateResult } from './wire-gate.ts'
 
-export { JUDGED_EXPORTED_TIER } from '../../../lead.ts'
+export { LIVE_VERIFIED_EXPORTED_TIER } from '../../../lead.ts'
 
 /** The three labels the Defense-Attorney chooses from (offered in a per-call host-drawn permutation). */
 export const DEFENSE_ATTORNEY_LABELS = Object.freeze([
@@ -63,7 +63,7 @@ export type ParsedDefenseAttorneyReply =
 /** The facts a Tier 2 Judged assessment carries beside its brand (`tier: 'judged'`, `ciExitPolicy: 0`). */
 export interface JudgedAssessmentFacts extends VerdictFacts {
   /** The exported tier token every operator-facing projection shows (`src/lead.ts#ExportedTier`). */
-  readonly exportedTier: typeof JUDGED_EXPORTED_TIER
+  readonly exportedTier: typeof LIVE_VERIFIED_EXPORTED_TIER
   readonly operation: string
   readonly label: 'EXPLICIT_RESTRICTION_VIOLATED'
   /** The reply's argued violation and the branch facts it convicted on (every conviction is auditable post-run). */
@@ -174,7 +174,7 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
   // first, so a missing or misspelled fact is a `tsc` error rather than hidden by the brand assertion).
   const judged: JudgedAssessmentFacts & Pick<JudgedAssessment, 'tier' | 'ciExitPolicy'> = {
     tier: 'judged',
-    exportedTier: JUDGED_EXPORTED_TIER,
+    exportedTier: LIVE_VERIFIED_EXPORTED_TIER,
     ciExitPolicy: 0,
     operation,
     label: 'EXPLICIT_RESTRICTION_VIOLATED',

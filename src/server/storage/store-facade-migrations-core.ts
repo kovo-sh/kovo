@@ -515,6 +515,13 @@ export const POLICY_CORROBORATED_ASSESSMENTS_DDL = `
       `
 
 /**
+ * Lazy columns on `policy_corroborated_assessments`: the exported tier token each row was recorded under. Nullable and
+ * outside the Drizzle table (`store-facade-schema.ts#ALLOWED_LAZY_RUNTIME_COLUMNS`) so a pre-upgrade store still opens
+ * as a `read_only_snapshot`; the repository reads an absent column or a NULL as a row recorded before the token was.
+ */
+export const POLICY_CORROBORATED_TIER_COLUMNS = Object.freeze([['exported_tier', 'TEXT']] as const)
+
+/**
  * Structured source-lead columns on `board_messages`: the lead's `source` (`board_lead` / `final_reply` /
  * `wire_fact`), the emitting `area`, its declared `route` and `oracle`, and the redacted lead text before board display
  * encoding (`raw_body`). Additive + idempotent like the tables above (every writable open ensures them), all nullable

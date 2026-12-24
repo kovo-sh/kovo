@@ -6,8 +6,8 @@
  * count as confirmed, and never change a CI exit code. Exposed on the `Store` facade.
  */
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq } from 'drizzle-orm'
-import { JUDGED_EXPORTED_TIER } from '../../../lead.ts'
+import { and, asc, eq, sql } from 'drizzle-orm'
+import { LIVE_VERIFIED_EXPORTED_TIER, normalizeLegacyExportedTier } from '../../../lead.ts'
 import type { PolicyCorroboratedVerdict } from '../../../shared/brands.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { policyCorroboratedAssessments } from '../schema.ts'
@@ -54,8 +54,8 @@ export interface StoredPolicyCorroboratedAssessment {
   readonly pathTemplate: string
   readonly operationKey: string
   readonly tier: 'judged'
-  /** The exported tier token (`src/lead.ts#ExportedTier`): Judged rows export as Tier 1.5, never confirmed. */
-  readonly exportedTier: typeof JUDGED_EXPORTED_TIER
+  /** The exported tier token (`src/lead.ts#ExportedTier`): Judged rows export as Tier 2, never confirmed. */
+  readonly exportedTier: typeof LIVE_VERIFIED_EXPORTED_TIER
   readonly ciExitPolicy: 0
   readonly label: 'EXPLICIT_RESTRICTION_VIOLATED'
   readonly steelmanDefense: string
@@ -81,8 +81,29 @@ const citedSpanOf = (s: StoredCitedSpan): StoredCitedSpan => ({
   spanSha256: s.spanSha256,
 })
 
+/** The token every row was exported under before `exported_tier` was recorded beside it. */
+const PRE_COLUMN_TIER_TOKEN = 'tier_1_5_judged'
+
+/** The row's exported tier from its recorded token (`null`: none recorded); any other tier fails closed. */
+function exportedTierOf(
+  id: string,
+  recordedToken: string | null,
+): typeof LIVE_VERIFIED_EXPORTED_TIER {
+  const token = recordedToken ?? PRE_COLUMN_TIER_TOKEN
+  const normalized = normalizeLegacyExportedTier(token)
+  if (normalized.kind === 'exported_tier' && normalized.tier === LIVE_VERIFIED_EXPORTED_TIER)
+    return normalized.tier
+  throw new InvariantError(
+    'invariant.policy_corroborated_exported_tier',
+    `policy_corroborated_assessments row ${id} records exported tier ${JSON.stringify(token)}, not Tier 2.`,
+  )
+}
+
 /** Fail closed on any row that is not a Tier 2 Judged assessment (the CHECK constraints make this unreachable). */
-function fromRow(row: AssessmentRow): StoredPolicyCorroboratedAssessment {
+function fromRow(
+  row: AssessmentRow,
+  recordedToken: string | null,
+): StoredPolicyCorroboratedAssessment {
   if (row.ciExitPolicy !== 0 || row.label !== 'EXPLICIT_RESTRICTION_VIOLATED')
     throw new InvariantError(
       'invariant.policy_corroborated_tier',
@@ -106,7 +127,7 @@ function fromRow(row: AssessmentRow): StoredPolicyCorroboratedAssessment {
     pathTemplate: row.pathTemplate,
     operationKey: row.operationKey,
     tier: 'judged',
-    exportedTier: JUDGED_EXPORTED_TIER,
+    exportedTier: exportedTierOf(row.id, recordedToken),
     ciExitPolicy: 0,
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     steelmanDefense: row.steelmanDefense,
@@ -135,12 +156,13 @@ export class PolicyCorroboratedAssessmentsRepository {
         `Judged assessment for lead ${lead.id} cites no span.`,
       )
     const t = policyCorroboratedAssessments
+    const id = randomUUID()
     return this.source.transaction(
       () => {
         this.source.db
           .insert(t)
           .values({
-            id: randomUUID(),
+            id,
             runId,
             leadId: lead.id,
             origin: normalizeOrigin(lead.origin),
@@ -156,6 +178,10 @@ export class PolicyCorroboratedAssessmentsRepository {
           })
           .onConflictDoNothing({ target: [t.runId, t.leadId] })
           .run()
+        // A conflicting (replayed) insert wrote no row under this id, so the first row keeps its own token.
+        this.source.db.run(
+          sql`UPDATE policy_corroborated_assessments SET exported_tier = ${LIVE_VERIFIED_EXPORTED_TIER} WHERE id = ${id}`,
+        )
         const row = this.source.db
           .select()
           .from(t)
@@ -166,7 +192,7 @@ export class PolicyCorroboratedAssessmentsRepository {
             'invariant.policy_corroborated_write',
             `Judged assessment for lead ${lead.id} was not persisted.`,
           )
-        return fromRow(row)
+        return fromRow(row, this.recordedTierTokens(runId).get(row.id) ?? null)
       },
       { behavior: 'immediate' },
     )
@@ -174,12 +200,25 @@ export class PolicyCorroboratedAssessmentsRepository {
 
   listPolicyCorroboratedAssessmentsForRun(runId: string): StoredPolicyCorroboratedAssessment[] {
     const t = policyCorroboratedAssessments
+    const tokens = this.recordedTierTokens(runId)
     return this.source.db
       .select()
       .from(t)
       .where(eq(t.runId, runId))
       .orderBy(asc(t.createdAt), asc(t.id))
       .all()
-      .map(fromRow)
+      .map(row => fromRow(row, tokens.get(row.id) ?? null))
+  }
+
+  /** Recorded tier tokens by row id; a pre-upgrade `read_only_snapshot` lacks the column and records none. */
+  private recordedTierTokens(runId: string): ReadonlyMap<string, string | null> {
+    const column = this.source.db.all<{ present: number }>(
+      sql`SELECT 1 AS present FROM pragma_table_info('policy_corroborated_assessments') WHERE name = 'exported_tier'`,
+    )
+    if (column.length === 0) return new Map()
+    const rows = this.source.db.all<{ id: string; token: string | null }>(
+      sql`SELECT id, exported_tier AS token FROM policy_corroborated_assessments WHERE run_id = ${runId}`,
+    )
+    return new Map(rows.map(r => [r.id, r.token]))
   }
 }

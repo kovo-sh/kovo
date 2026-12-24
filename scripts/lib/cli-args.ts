@@ -114,7 +114,7 @@ export function formatCliHelp(): string {
     '  --budget-usd <n>           Max LLM spend budget in USD (default: 15)',
     `  --budget-requests <n>      Max brokered requests, 0..${CLI_MAX_BUDGET_REQUESTS} (default: ${CLI_DEFAULT_BUDGET_REQUESTS} public / ` +
       `${CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS} local-lab)`,
-    '  --sarif <path>             Write OASIS SARIF 2.1.0 report JSON to path (Tier 2 Judged and Tier 3',
+    '  --sarif <path>             Write OASIS SARIF 2.1.0 report JSON to path (Tier 2 Live Verified and Tier 3',
     '                             Source-Evidenced rows are kind "review": never confirmed, never an exit code)',
     '  --fail-on <severity>       Exit code 2 threshold: critical|high|medium|low (default: high)',
     '  --local-lab                Enable local-lab HTTP/port target mode (requires KOVO_ALLOW_LOCAL_LAB=1); every',

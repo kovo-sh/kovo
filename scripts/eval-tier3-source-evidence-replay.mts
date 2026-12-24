@@ -478,7 +478,7 @@ function exportOf(run: ReplayRun, name: string, wantRows: number, failures: stri
   const results = log.runs.flatMap(r => r.results)
   const report: ExportReport = {
     confirmedCount: summary.confirmedCount,
-    judgedCount: summary.judgedCount,
+    judgedCount: summary.liveVerifiedCount,
     sourceEvidencedCount: summary.sourceEvidencedCount,
     internalInvestigationLeads: summary.tierCounts.internalInvestigationLeads,
     strayResults: results.filter(

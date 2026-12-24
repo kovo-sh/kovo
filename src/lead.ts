@@ -33,7 +33,7 @@ export type LeadRejectClass =
 /**
  * The pre-close wire selector's one witness (`verify/leads/lead-admission.ts`): the sealed live authenticated 2xx probe
  * of a kernel-rejected attempt plus that attempt's sealed same-operation facts (`[probe, ...sameOperation]`), the wire
- * truth table the blind Defense-Attorney pass rebuilds. Never a confirmation (Tier 2 Judged, CI exit 0).
+ * truth table the blind Defense-Attorney pass rebuilds. Never a confirmation (CI exit 0).
  */
 export type LeadWitnessKind = 'wire_probe_2xx' | 'explore_served_2xx'
 export type OperatorLeadDisposition = 'open' | 'dismissed' | 'reverify_requested'
@@ -74,7 +74,7 @@ export interface KernelRejectLead extends VerificationLeadCore {
 /**
  * A live authenticated 2xx explore hit no prove round ever sealed (`selectUnprovedExploreLeads`): no kernel attempt,
  * so no reject code and no persisted snapshot. The Judged pass argues it over an in-memory capsule of its cited raw
- * broker rows (`judged-lead-snapshots.ts`), admitted only through the host wire gate; otherwise it stays Tier 3.
+ * broker rows (`judged-lead-snapshots.ts`), admitted only through the host wire gate; otherwise it stays an internal lead.
  */
 export interface UnprovedExploreLead extends VerificationLeadCore {
   readonly admitClass: 'explore_unproved'
@@ -101,23 +101,17 @@ export function mintVerificationLead(fields: VerificationLeadFields): Verificati
 
 /**
  * The ONE exported tier taxonomy every operator-facing projection (`leads.json`, Markdown, SARIF, CLI, RPC, UI) reads.
- * Only Tier 1 Proved counts toward confirmed findings or blocks CI by default; every other tier is advisory with CI
- * exit policy `0`. Internal identifiers (`tier2`, `JudgedAssessment.tier: 'judged'`) are unchanged storage/runtime
- * names; this is their exported projection. The machine token `tier_1_5_judged` is stable (scorecards and SARIF
- * consumers key on it) while its display tier is `Tier 2`.
+ * Only Tier 1 Proved counts toward confirmed findings or blocks CI by default; Tiers 2 and 3 are advisory with CI exit
+ * policy `0`. An unreviewed lead has no exported tier at all: it stays in `InternalLeadCustody`. Internal identifiers
+ * (`tier2`, `JudgedAssessment.tier: 'judged'`) are storage/runtime names; this is their exported projection.
  */
-export const JUDGED_EXPORTED_TIER = 'tier_1_5_judged' as const
-/** Tier 3 Source-Evidenced (`source_evidenced_findings`): blind-reviewed pinned source spans, never wire-proven. */
-export const SOURCE_EVIDENCED_EXPORTED_TIER = 'tier_3_source_evidenced' as const
+export type ExportedTier = 'tier_1_proved' | 'tier_2_live_verified' | 'tier_3_source_evidenced'
 
-export type ExportedTier =
-  | 'tier_1_proved'
-  | typeof JUDGED_EXPORTED_TIER
-  | typeof SOURCE_EVIDENCED_EXPORTED_TIER
-  | 'tier_2_runtime_evidenced'
-  | 'tier_3_unverified'
-/** The tiers a stored or finding-backed lead (never a Judged assessment, never a proof) exports as. */
-export type LeadExportTier = Extract<ExportedTier, 'tier_2_runtime_evidenced' | 'tier_3_unverified'>
+/** Tier 2 Live Verified (`policy_corroborated_assessments`): a blind review corroborated the recorded live behavior. */
+export const LIVE_VERIFIED_EXPORTED_TIER = 'tier_2_live_verified' as const satisfies ExportedTier
+/** Tier 3 Source-Evidenced (`source_evidenced_findings`): blind-reviewed pinned source spans, never wire-proven. */
+export const SOURCE_EVIDENCED_EXPORTED_TIER =
+  'tier_3_source_evidenced' as const satisfies ExportedTier
 
 interface AdvisoryTierPolicy {
   readonly runtimeConfirmed: false
@@ -135,37 +129,24 @@ export type ExportedTierSpec =
       readonly defaultCiBlocking: true
     }
   | ({
-      readonly tier: typeof JUDGED_EXPORTED_TIER
+      readonly tier: typeof LIVE_VERIFIED_EXPORTED_TIER
       readonly displayTier: 'Tier 2'
-      readonly label: 'Judged'
+      readonly label: 'Live Verified'
     } & AdvisoryTierPolicy)
   | ({
       readonly tier: typeof SOURCE_EVIDENCED_EXPORTED_TIER
       readonly displayTier: 'Tier 3'
       readonly label: 'Source-Evidenced'
     } & AdvisoryTierPolicy)
-  | ({
-      readonly tier: 'tier_2_runtime_evidenced'
-      readonly displayTier: 'Tier 2'
-      readonly label: 'Runtime-Evidenced Lead'
-    } & AdvisoryTierPolicy)
-  | ({
-      readonly tier: 'tier_3_unverified'
-      readonly displayTier: 'Tier 3'
-      readonly label: 'Unverified Lead'
-    } & AdvisoryTierPolicy)
 
 /**
- * Per-tier counts (`summary.json`, SARIF run properties, `leads.json`). Additive: the legacy keys keep their meaning
- * for existing scorecard readers, `tier3SourceEvidenced` counts reviewed `source_evidenced_findings` rows, and
- * `internalInvestigationLeads` counts the stored leads kept out of every user-facing tier.
+ * Per-tier counts (`summary.json`, SARIF run properties, `leads.json`): one key per exported tier, plus
+ * `internalInvestigationLeads`, the stored leads kept out of every tier.
  */
 export interface ExportedTierCounts {
   readonly tier1Proved: number
-  readonly tier15Judged: number
-  readonly tier2RuntimeEvidenced: number
+  readonly tier2LiveVerified: number
   readonly tier3SourceEvidenced: number
-  readonly tier3Unverified: number
   readonly internalInvestigationLeads: number
 }
 
@@ -188,21 +169,24 @@ export function exportedTierSpec(tier: ExportedTier): ExportedTierSpec {
         countsTowardConfirmed: true,
         defaultCiBlocking: true,
       }
-    case JUDGED_EXPORTED_TIER:
-      return { tier, displayTier: 'Tier 2', label: 'Judged', ...ADVISORY }
+    case LIVE_VERIFIED_EXPORTED_TIER:
+      return { tier, displayTier: 'Tier 2', label: 'Live Verified', ...ADVISORY }
     case SOURCE_EVIDENCED_EXPORTED_TIER:
       return { tier, displayTier: 'Tier 3', label: 'Source-Evidenced', ...ADVISORY }
-    case 'tier_2_runtime_evidenced':
-      return { tier, displayTier: 'Tier 2', label: 'Runtime-Evidenced Lead', ...ADVISORY }
-    case 'tier_3_unverified':
-      return { tier, displayTier: 'Tier 3', label: 'Unverified Lead', ...ADVISORY }
     default:
       return assertNever(tier, 'ExportedTier')
   }
 }
 
+/**
+ * Where an UNREVIEWED lead stands (debug drawer and opt-in RPC only), never an `ExportedTier`: `kis_sealed` is a
+ * kernel-rejected attempt bound to its sealed kernel input snapshot, `unsealed_explore` is everything else. Only a
+ * settled blind review moves a lead into a tier, so even a sealed lead may be a clean no-op write.
+ */
+export type InternalLeadCustody = 'kis_sealed' | 'unsealed_explore'
+
 /** Any lead-shaped row (`KernelRejectLead`, `UnprovedExploreLead`, a stored `verification_leads` row, a finding row). */
-export interface LeadTierClassificationInput {
+interface LeadCustodyInput {
   readonly kisSnapshotId?: string | null
   readonly admitClass?: string | null
   readonly rejectCode?: string | null
@@ -215,11 +199,11 @@ const nonEmpty = (v: string | null | undefined): v is string =>
   typeof v === 'string' && v.trim().length > 0
 
 /**
- * Deterministic, fail-closed lead tier: `tier_2_runtime_evidenced` ONLY when the row is bound to a sealed kernel input
- * snapshot, carries an admissible kernel reject class (never `explore_unproved`) and its reject code, and names at
- * least one recorded exchange; anything missing or unknown is `tier_3_unverified`.
+ * Deterministic, fail-closed custody: `kis_sealed` ONLY when the row is bound to a sealed kernel input snapshot, carries
+ * an admissible kernel reject class (never `explore_unproved`) and its reject code, and names at least one recorded
+ * exchange; anything missing or unknown is `unsealed_explore`.
  */
-export function classifyLeadExportTier(lead: LeadTierClassificationInput): LeadExportTier {
+export function internalLeadCustodyOf(lead: LeadCustodyInput): InternalLeadCustody {
   const sealed = nonEmpty(lead.kisSnapshotId)
   const admitted = nonEmpty(lead.admitClass) && isLeadAdmitClass(lead.admitClass)
   const coded = nonEmpty(lead.rejectCode ?? lead.reasonCode)
@@ -228,5 +212,32 @@ export function classifyLeadExportTier(lead: LeadTierClassificationInput): LeadE
     ...(lead.witnesses ?? []).flatMap(w => w.exchangeIds),
   ]
   const witnessed = exchanges.some(id => nonEmpty(id))
-  return sealed && admitted && coded && witnessed ? 'tier_2_runtime_evidenced' : 'tier_3_unverified'
+  return sealed && admitted && coded && witnessed ? 'kis_sealed' : 'unsealed_explore'
+}
+
+/** What a recorded tier token means today: an exported tier, an unreviewed lead's custody, or nothing known. */
+export type NormalizedExportedTier =
+  | { readonly kind: 'exported_tier'; readonly tier: ExportedTier }
+  | { readonly kind: 'internal_lead'; readonly custody: InternalLeadCustody }
+  | { readonly kind: 'unknown'; readonly token: string }
+
+/**
+ * Reads a tier token recorded before or after the three-tier taxonomy (historical stores, `read_only_snapshot`). The two
+ * retired lead tokens named UNREVIEWED leads, so they resolve to a custody and never to Tier 2 or Tier 3.
+ */
+export function normalizeLegacyExportedTier(token: string): NormalizedExportedTier {
+  switch (token) {
+    case 'tier_1_proved':
+    case LIVE_VERIFIED_EXPORTED_TIER:
+    case SOURCE_EVIDENCED_EXPORTED_TIER:
+      return { kind: 'exported_tier', tier: token }
+    case 'tier_1_5_judged':
+      return { kind: 'exported_tier', tier: LIVE_VERIFIED_EXPORTED_TIER }
+    case 'tier_2_runtime_evidenced':
+      return { kind: 'internal_lead', custody: 'kis_sealed' }
+    case 'tier_3_unverified':
+      return { kind: 'internal_lead', custody: 'unsealed_explore' }
+    default:
+      return { kind: 'unknown', token }
+  }
 }

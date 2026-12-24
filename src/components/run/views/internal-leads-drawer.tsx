@@ -33,7 +33,7 @@ function storedRunLead(l: UnverifiedLeadWire, fallbackOrigin: string): RunLead {
     trace: l.exchangeIds.map(exchangeId => ({ exchangeId })),
     state: l.status === 'dismissed' ? 'dismissed' : 'open',
     createdAt: null,
-    tier: l.tier,
+    custody: l.custody,
     kisSnapshotId: l.kisSnapshotId,
     admitClass: l.admitClass,
   }
@@ -60,14 +60,14 @@ const leadMatches = (l: RunLead, q: string): boolean =>
 
 /** The collapsed drawer; hidden when the run has no internal lead. */
 export function InternalLeadsDrawer(props: { reviewed: LeadsWire | null; filter: string }) {
-  const { leadsByTier } = useVerdict()
+  const { leadsByCustody } = useVerdict()
   const promoted = useMemo(() => promotedLeadKeys(props.reviewed), [props.reviewed])
   const leads = useMemo(
     () =>
-      [...leadsByTier.tier2RuntimeEvidenced, ...leadsByTier.tier3Unverified].filter(
+      [...leadsByCustody.kisSealed, ...leadsByCustody.unsealedExplore].filter(
         l => !promoted.has(l.id),
       ),
-    [leadsByTier, promoted],
+    [leadsByCustody, promoted],
   )
   if (!leads.length) return null
   return (

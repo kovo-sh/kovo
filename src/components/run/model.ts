@@ -4,8 +4,8 @@
 import type { RunDetail } from '../run-state.ts'
 import { isCurrentGoalRevisionFinding, normalizeFindingSeverity, projectRunFindings, runFindingsScopeContext } from '../../findings-view.ts'
 import type { CanonicalSeverity, FindingsView } from '../../findings-view.ts'
-import { groupLeadsByTier, projectRunLeads, reviewedLeadCounts } from '../../report-summary.ts'
-import type { LeadsByTier, ReviewedLeadCounts, RunLead } from '../../report-summary.ts'
+import { groupLeadsByCustody, projectRunLeads, reviewedLeadCounts } from '../../report-summary.ts'
+import type { LeadsByCustody, ReviewedLeadCounts, RunLead } from '../../report-summary.ts'
 import { isTerminalRunStatus } from '../../shared/run-status.ts'
 import { capF, firstSentence, host, sharedApex, words } from './format.ts'
 import { covCat, FSTAT_ORDER, PHASE_ORDER, SEV, SEV_ORDER } from './meta.ts'
@@ -57,9 +57,9 @@ export interface Verdict {
   confirmedBySeverity: Record<CanonicalSeverity, number>
   /** Internal investigation leads (open first): unreviewed, shown only in the Leads tab's debug drawer. */
   leads: RunLead[]
-  /** `leads` split by sealed runtime witness (both internal, never confirmed). */
-  leadsByTier: LeadsByTier
-  /** Open reviewed advisory rows: Tier 2 Judged and Tier 3 Source-Evidenced (never counted as findings). */
+  /** `leads` split by custody (both internal, never confirmed). */
+  leadsByCustody: LeadsByCustody
+  /** Open reviewed advisory rows: Tier 2 Live Verified and Tier 3 Source-Evidenced (never counted as findings). */
   reviewed: ReviewedLeadCounts
   /** `reviewed.judged + reviewed.sourceEvidenced`: the only lead count user-facing surfaces show. */
   openReviewed: number
@@ -164,7 +164,7 @@ export function buildVerdict(d: Detail, findings: readonly FindingRow[], interru
   }
   return {
     hed, dek, worst, conf, n, confirmedBySeverity: c.byConfirmedSeverity, leads,
-    leadsByTier: groupLeadsByTier(leads), reviewed, openReviewed, hosts,
+    leadsByCustody: groupLeadsByCustody(leads), reviewed, openReviewed, hosts,
     confirmed: c.confirmed, reportable: c.reportable, suppressed: c.suppressed, followups, pendingApprovals,
   }
 }

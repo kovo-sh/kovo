@@ -12,7 +12,7 @@ import type {
   VerificationTier,
 } from './domain.ts'
 import { ORIGIN_WIDE_CWE_KEYS } from './finding-keys.ts'
-import { classifyLeadExportTier, type LeadExportTier } from './lead.ts'
+import { internalLeadCustodyOf, type InternalLeadCustody } from './lead.ts'
 import { assertNever } from './shared/run-status.ts'
 import {
   HEADER_HYGIENE_CHECK_IDS,
@@ -311,7 +311,7 @@ export function reportPlanLabel(plan?: SelectedChecks) {
 
 // ---------------------------------------------------------------- reviewed and internal leads
 
-/** Open rows of the two reviewed advisory tiers (Tier 2 Judged, Tier 3 Source-Evidenced): never confirmed. */
+/** Open rows of the two reviewed advisory tiers (Tier 2 Live Verified, Tier 3 Source-Evidenced): never confirmed. */
 export interface ReviewedLeadCounts {
   readonly judged: number
   readonly sourceEvidenced: number
@@ -352,18 +352,18 @@ export interface RunLead {
   trace: { exchangeId: string }[]
   state: 'open' | 'dismissed'
   createdAt: number | null
-  /** Exported tier (`classifyLeadExportTier`): Tier 2 only for a sealed, admitted, witnessed rejected attempt. */
-  tier: LeadExportTier
+  /** Unreviewed custody (`internalLeadCustodyOf`), never an exported tier. */
+  custody: InternalLeadCustody
   /** Persisted `kernel_input_snapshots` id of the rejected attempt (`null`: no sealed attempt). */
   kisSnapshotId: string | null
   /** Stored lead admit class (`null` for finding-backed leads). */
   admitClass: string | null
 }
 
-/** Internal leads split by witness class (reviewed Tier 2 Judged / Tier 3 Source-Evidenced rows are never here). */
-export interface LeadsByTier {
-  readonly tier2RuntimeEvidenced: RunLead[]
-  readonly tier3Unverified: RunLead[]
+/** Internal leads split by custody (reviewed Tier 2 / Tier 3 rows are never here). */
+export interface LeadsByCustody {
+  readonly kisSealed: RunLead[]
+  readonly unsealedExplore: RunLead[]
 }
 
 /** Minimal finding shape the lead fallback reads (a `RunDetail` finding row satisfies it). */
@@ -403,8 +403,8 @@ function traceOf(v: unknown): RunLead['trace'] {
 }
 
 /**
- * Normalizes one persisted (Wave 1) lead record; malformed entries are dropped, never guessed. The tier is re-derived
- * by `classifyLeadExportTier` and never exceeds a tier the record itself declares (fail closed to Tier 3).
+ * Normalizes one persisted (Wave 1) lead record; malformed entries are dropped, never guessed. The custody is re-derived
+ * by `internalLeadCustodyOf` and never exceeds the custody the record itself declares (fail closed to unsealed).
  */
 function normalizePersistedLead(raw: unknown): RunLead | null {
   if (!isRecord(raw)) return null
@@ -417,13 +417,13 @@ function normalizePersistedLead(raw: unknown): RunLead | null {
   const trace = traceOf(raw.trace ?? raw.exchangeIds)
   const kisSnapshotId = text(raw.kisSnapshotId)
   const admitClass = text(raw.admitClass)
-  const derived = classifyLeadExportTier({
+  const derived = internalLeadCustodyOf({
     kisSnapshotId,
     admitClass,
     rejectCode,
     exchangeIds: trace.map(t => t.exchangeId),
   })
-  const declaredTier3 = raw.tier !== undefined && raw.tier !== 'tier_2_runtime_evidenced'
+  const declaredUnsealed = raw.custody !== undefined && raw.custody !== 'kis_sealed'
   return {
     id,
     findingId: text(raw.findingId),
@@ -436,7 +436,7 @@ function normalizePersistedLead(raw: unknown): RunLead | null {
     trace,
     state: raw.state === 'dismissed' || raw.status === 'dismissed' ? 'dismissed' : 'open',
     createdAt,
-    tier: declaredTier3 ? 'tier_3_unverified' : derived,
+    custody: declaredUnsealed ? 'unsealed_explore' : derived,
     kisSnapshotId,
     admitClass,
   }
@@ -457,7 +457,7 @@ function leadFromFinding(f: LeadFindingInput, dismissed: boolean): RunLead {
     trace: traceOf(f.exchangeIds),
     state: dismissed ? 'dismissed' : 'open',
     createdAt: typeof extra.createdAt === 'number' ? extra.createdAt : null,
-    tier: 'tier_3_unverified',
+    custody: 'unsealed_explore',
     kisSnapshotId: null,
     admitClass: null,
   }
@@ -488,19 +488,19 @@ export function projectRunLeads(input: {
   )
 }
 
-/** Split leads by exported tier, preserving order within each tier. */
-export function groupLeadsByTier(leads: readonly RunLead[]): LeadsByTier {
-  const out: LeadsByTier = { tier2RuntimeEvidenced: [], tier3Unverified: [] }
+/** Split internal leads by custody, preserving order within each class. */
+export function groupLeadsByCustody(leads: readonly RunLead[]): LeadsByCustody {
+  const out: LeadsByCustody = { kisSealed: [], unsealedExplore: [] }
   for (const lead of leads) {
-    switch (lead.tier) {
-      case 'tier_2_runtime_evidenced':
-        out.tier2RuntimeEvidenced.push(lead)
+    switch (lead.custody) {
+      case 'kis_sealed':
+        out.kisSealed.push(lead)
         break
-      case 'tier_3_unverified':
-        out.tier3Unverified.push(lead)
+      case 'unsealed_explore':
+        out.unsealedExplore.push(lead)
         break
       default:
-        assertNever(lead.tier, 'LeadExportTier')
+        assertNever(lead.custody, 'InternalLeadCustody')
     }
   }
   return out
