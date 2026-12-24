@@ -37,6 +37,7 @@ import {
   settleAlgebraicEvalRound,
   settleQueryDifferentialRound,
   evaluateTimingDose,
+  type AlgebraicEvalFacadeResult,
 } from '../../kernel/index.ts'
 
 export type NonAuthzOracleFamily =
@@ -105,23 +106,41 @@ const outcome = (
     ...(v.unsat === undefined ? {} : { obligationUnsat: v.unsat }),
   })
 
+/** The `algebraic_eval` adapter's result as the host relays it: its minted verdict, or its typed miss. */
+export type AlgebraicEvalRelay =
+  | Extract<AlgebraicEvalFacadeResult, { readonly ok: true }>['verdict']
+  | (Extract<AlgebraicEvalFacadeResult, { readonly ok: false }> & { readonly confirmed: false })
+
+/**
+ * The `algebraic_eval` relay: the adapter's typed miss gives its stage code as the reason code, its reason as the relayed
+ * text (`<code>[:<id>]`) and its next move as the one missing piece of evidence; a confirmation relays its minted kernel
+ * witness and witnesses the round's probe.
+ */
+export function algebraicEvalOutcomeOf(
+  v: AlgebraicEvalRelay,
+  probe: string,
+): NonAuthzCustodyOutcome {
+  if (v.confirmed) return outcome('compute_expr', 'algebraic_eval', v, 'confirmed', probe)
+  const miss = { confirmed: false, reason: v.unsat.reason } as const
+  return outcome('compute_expr', 'algebraic_eval', miss, v.rejectCode, null, [v.unsat.nextMove])
+}
+
+/** The `query_differential` relay: the adapter's own reason code and offending (or probe) exchange. */
+export const queryDifferentialOutcomeOf = (
+  v: ReturnType<typeof settleQueryDifferentialRound>,
+): NonAuthzCustodyOutcome =>
+  outcome('query_differential', v.oracleId, v, v.reasonCode, v.witnessExchangeId)
+
 /** Route one host-built custody request to its pure kernel oracle and relay the verdict. */
 export function dispatchNonAuthzCustody(req: NonAuthzCustodyRequest): NonAuthzCustodyOutcome {
   const f = req.family
   switch (req.family) {
     case 'compute_expr': {
-      // The adapter's typed miss: its stage code is the reason code, its reason the relayed text (`<code>[:<id>]`),
-      // and its next move the one missing piece of evidence; a confirmation relays its minted kernel witness and
-      // witnesses the round's probe.
-      const v = settleAlgebraicEvalRound(req.input)
-      if (v.ok) return outcome(f, 'algebraic_eval', v.verdict, 'confirmed', req.input.probe)
-      const miss = { confirmed: false, reason: v.unsat.reason } as const
-      return outcome(f, 'algebraic_eval', miss, v.rejectCode, null, [v.unsat.nextMove])
+      const r = settleAlgebraicEvalRound(req.input)
+      return algebraicEvalOutcomeOf(r.ok ? r.verdict : { ...r, confirmed: false }, req.input.probe)
     }
-    case 'query_differential': {
-      const v = settleQueryDifferentialRound(req.input)
-      return outcome(f, v.oracleId, v, v.reasonCode, v.witnessExchangeId)
-    }
+    case 'query_differential':
+      return queryDifferentialOutcomeOf(settleQueryDifferentialRound(req.input))
     case 'protocol_state': {
       const v = evaluateProtocolStateOracle(req.input)
       return outcome(f, v.oracleId, v, v.rejectedBy ?? 'confirmed', null, v.missingEvidence)

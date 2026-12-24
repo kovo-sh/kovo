@@ -27,12 +27,9 @@ const SENDING_MODULES: ReadonlySet<string> = new Set(
 
 /** Shrink-only: the async settlement adapters still live, by basename under `oracles/`. */
 const ASYNC_ADAPTER_DEBT: ReadonlySet<string> = new Set([
-  'compute-expr.settle.ts',
-  'header-contract.settle.ts',
   'intra-tenant-rbac.settle.ts',
   'missing-authentication.settle.ts',
   'protocol-state.settle.ts',
-  'query-differential.settle.ts',
   'tenancy.settle.ts',
   'terminal.settle.ts',
 ])

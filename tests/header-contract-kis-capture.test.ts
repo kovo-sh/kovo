@@ -22,7 +22,6 @@ import {
 } from '../src/server/kernel/wire-leaves.ts'
 import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import type { ProveCorsReadPort } from '../src/server/verify/coding-prove/prove-cors-browser-witness.ts'
-import { settleCorsReadWithInput } from '../src/server/verify/coding-prove/oracles/header-contract.settle.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   captureHeaderContractSnapshot,
@@ -31,6 +30,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
+import { settleCorsRead } from './helpers/cors-read-settlement.ts'
 
 const TARGET = 'https://qa-host.invalid'
 const CANARY = 'https://kovo-canary-7f3a9c.invalid'
@@ -298,7 +298,7 @@ test('CORS settlement hands the KIS tap the browser-witnessed input its verdict 
       attachedCookies: 1,
     }),
   }
-  const witnessed = await settleCorsReadWithInput(host(leaked), round, arms)
+  const witnessed = await settleCorsRead(host(leaked), round, arms)
   assert.equal(witnessed.verdict.confirmed, true, witnessed.verdict.reason)
   assert.deepEqual(counters, ['coding_prove.cors_browser_witness.minted'])
   assert.equal(witnessed.input.mode, 'cors_credentialed_read')
@@ -315,7 +315,7 @@ test('CORS settlement hands the KIS tap the browser-witnessed input its verdict 
       attachedCookies: null,
     }),
   }
-  const refused = await settleCorsReadWithInput(host(blocked), round, arms)
+  const refused = await settleCorsRead(host(blocked), round, arms)
   assert.equal(refused.verdict.rejectedBy, 'cors_browser_witness_missing')
   assert.equal(
     refused.input.mode === 'cors_credentialed_read' && refused.input.browserExecWitness,

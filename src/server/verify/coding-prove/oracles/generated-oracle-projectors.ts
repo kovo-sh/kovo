@@ -10,6 +10,7 @@ import { projector as browser_csrf_projector } from './browser_csrf.projector.ts
 import { projector as browser_cswsh_projector } from './browser_cswsh.projector.ts'
 import { projector as browser_exec_projector } from './browser_exec.projector.ts'
 import { projector as browser_sso_projector } from './browser_sso.projector.ts'
+import { projector as compute_expr_projector } from './compute_expr.projector.ts'
 import { projector as cross_tenant_causal_projector } from './cross_tenant_causal.projector.ts'
 import { projector as economic_conservation_projector } from './economic_conservation.projector.ts'
 import { projector as egress_exfil_projector } from './egress_exfil.projector.ts'
@@ -26,6 +27,7 @@ import { projector as missing_authentication_projector } from './missing_authent
 import { projector as mixed_op_race_projector } from './mixed_op_race.projector.ts'
 import { projector as oob_custody_projector } from './oob_custody.projector.ts'
 import { projector as protocol_state_projector } from './protocol_state.projector.ts'
+import { projector as query_differential_projector } from './query_differential.projector.ts'
 import { projector as resource_scoped_rbac_projector } from './resource_scoped_rbac.projector.ts'
 import { projector as same_tenant_refused_then_done_projector } from './same_tenant_refused_then_done.projector.ts'
 import { projector as self_role_grant_projector } from './self_role_grant.projector.ts'
@@ -50,6 +52,7 @@ const ORACLE_PROJECTORS = {
   browser_cswsh: browser_cswsh_projector,
   browser_exec: browser_exec_projector,
   browser_sso: browser_sso_projector,
+  compute_expr: compute_expr_projector,
   cross_tenant_causal: cross_tenant_causal_projector,
   economic_conservation: economic_conservation_projector,
   egress_exfil: egress_exfil_projector,
@@ -66,6 +69,7 @@ const ORACLE_PROJECTORS = {
   mixed_op_race: mixed_op_race_projector,
   oob_custody: oob_custody_projector,
   protocol_state: protocol_state_projector,
+  query_differential: query_differential_projector,
   resource_scoped_rbac: resource_scoped_rbac_projector,
   same_tenant_refused_then_done: same_tenant_refused_then_done_projector,
   self_role_grant: self_role_grant_projector,
