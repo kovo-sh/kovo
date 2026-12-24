@@ -168,6 +168,8 @@ export interface SealedSettleSeries {
 export interface SealedRoundFacts {
   /** Kinds of every host mint of the round (`victimCanary`, `mathChallenge`, `browserExecNonce`, ...). */
   readonly mintKinds: ReadonlySet<string>
+  /** {@link exclusiveNonAuthzMintOf} of those kinds ({@link hasExclusiveNonAuthzMint} reads it). */
+  readonly exclusiveNonAuthzMint: boolean
   /** Completed `kovo.prove` calls (a universal set settlement needs at least one). */
   readonly proveCalls: number
   /** Witness kinds the round's `kovo.prove` calls declared. */
@@ -211,16 +213,35 @@ const decodesToRead = (ex: RecordedProveExchange): boolean =>
     body: ex.requestBody ?? ex.requestJson,
   }).isReadOperation
 
-export function sealedRoundFactsOf(
-  state: SealedRoundSource,
-  personas: ReadonlyMap<string, { readonly authenticated: boolean }>,
-  releases: readonly BurstRelease[],
-): SealedRoundFacts {
+/** The host mint ledgers of a round. */
+export type RoundMintSource = Pick<SealedRoundSource, 'mints' | 'oobMints' | 'browserExecNonces'>
+
+/** Kinds of every host mint of the round (a composite mint's arms name the script's own mint call). */
+export function roundMintKindsOf(state: RoundMintSource): ReadonlySet<string> {
   const mintKinds = new Set(
     [...state.mints.values()].flatMap(m => [m.kind, compositeMintOf(m.kind) ?? m.kind]),
   )
   if (state.oobMints.length > 0) mintKinds.add('oobCanary')
   if (state.browserExecNonces.length > 0) mintKinds.add('browserExecNonce')
+  return mintKinds
+}
+
+/**
+ * Whether the round's mints name a non-AuthZ claim alone: one of `nonAuthzMints` (the registry-derived
+ * `NON_AUTHZ_PREMISE_MINTS`) is present and no owner canary is, so no AuthZ kernel has a disclosure to judge.
+ */
+export const exclusiveNonAuthzMintOf = (
+  mintKinds: ReadonlySet<string>,
+  nonAuthzMints: ReadonlySet<string>,
+): boolean => !mintKinds.has('victimCanary') && [...mintKinds].some(k => nonAuthzMints.has(k))
+
+export function sealedRoundFactsOf(
+  state: SealedRoundSource,
+  personas: ReadonlyMap<string, { readonly authenticated: boolean }>,
+  releases: readonly BurstRelease[],
+  nonAuthzMints: ReadonlySet<string>,
+): SealedRoundFacts {
+  const mintKinds = roundMintKindsOf(state)
   const witnesses = new Set(
     state.proveCalls.flatMap(c => (c.witness.kind === 'declared' ? [c.witness.of] : [])),
   )
@@ -241,6 +262,7 @@ export function sealedRoundFactsOf(
           }
   return {
     mintKinds,
+    exclusiveNonAuthzMint: exclusiveNonAuthzMintOf(mintKinds, nonAuthzMints),
     proveCalls: state.proveCalls.length,
     witnesses,
     boundSlots,
@@ -337,6 +359,9 @@ export const witnessedOnly = (f: SealedRoundFacts, kind: ProveWitnessKind): bool
 
 export const minted = (f: SealedRoundFacts, ...kinds: readonly string[]): boolean =>
   kinds.some(k => f.mintKinds.has(k))
+
+/** Whether the round's mints name a non-AuthZ claim alone (the tenancy and RBAC candidates have nothing to settle). */
+export const hasExclusiveNonAuthzMint = (f: SealedRoundFacts): boolean => f.exclusiveNonAuthzMint
 
 /**
  * Whether every authenticated exchange of the round acted from ONE named tenant and the probe's actor is no equal-rank

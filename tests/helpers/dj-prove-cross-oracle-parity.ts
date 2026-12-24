@@ -110,6 +110,7 @@ export function admittedCandidates(v: Variant): readonly string[] {
   for (const probe of PROBE_SHAPES) {
     const facts: SealedRoundFacts = {
       mintKinds: new Set(),
+      exclusiveNonAuthzMint: false,
       proveCalls: 1,
       witnesses: new Set(v.kind === 'none' ? [] : [v.of]),
       boundSlots: new Set(['probe', 'control', 'setup']),
