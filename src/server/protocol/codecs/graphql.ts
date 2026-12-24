@@ -250,6 +250,8 @@ interface ParsedGqlRequest {
 }
 
 const GQL_CARRIER_KEYS = ['query', 'extensions'] as const
+/** A URL key a GET GraphQL envelope reads: a differing repeat of one changes which document / operation runs. */
+const isUrlEnvelopeKey = (k: string): boolean => k === 'query' || NAMED_ENVELOPE_KEYS.has(k)
 /** Multipart-upload `operations` part that did not decode as the sole JSON envelope (repeated / non-envelope). */
 const UPLOAD_CARRIER_KEY = 'operations'
 
@@ -282,6 +284,17 @@ function urlCarrierConflicts(req: ProtocolRequestView, raws: unknown[], merged: 
   // whether URL params apply to a POST body at all, so any URL selector beside it fails closed (c60-c0c7d377c8).
   const name = req.query.operationName
   return typeof name === 'string' && (merged || only?.operationName !== name)
+}
+
+/**
+ * P0 2aa44d85ac: a URL-only conflict fails closed only when a GraphQL envelope key itself repeats with
+ * differing copies AND the folded URL decodes to a document. A REST read whose `?query=` is no GraphQL document (or
+ * whose repeated key is a facet / paging key) keeps its REST decode and its read polarity.
+ */
+function urlOnlyCarrierConflicts(req: ProtocolRequestView, envs: readonly GqlEnvelope[]): boolean {
+  const keys = req.conflictingQueryKeys ?? []
+  if (!keys.some(isUrlEnvelopeKey)) return false
+  return envs.some(env => selectOperation(env).op !== null || env.persisted.kind !== 'none')
 }
 
 const TRUNCATED_PAIR = {
@@ -330,7 +343,7 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
   // repeat has one reading on every server, so it still decodes (QA-0B992CAB0 n9 binds it).
   const conflict = bodyCarrier
     ? urlCarrierConflicts(req, raws, merged)
-    : raws.length > 0 && req.hasConflictingQueryKey === true
+    : urlOnlyCarrierConflicts(req, envs as GqlEnvelope[])
   const pairs = (envs as GqlEnvelope[]).map(env => {
     const s = selectOperation(env)
     const op = conflict && (!s.op || s.op.type === 'query') ? TRUNCATED_OP : s.op

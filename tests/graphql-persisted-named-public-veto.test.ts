@@ -138,10 +138,21 @@ describe('P0 74f8a38866: persisted named GraphQL operations join the B4 public-r
     const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
       p => mutatorCategoryOf(p.name) === 'r305_pv_anon_public_replay',
     )
-    assert.deepEqual(points.map(p => p.variant).sort(), ['same_object', 'sibling_object'])
+    assert.deepEqual(points.map(p => p.variant).sort(), [
+      'same_object',
+      'same_object_rest_repeated_search',
+      'same_object_rest_search_facet',
+      'sibling_object',
+    ])
     const { input } = judge(tpTwin())
     for (const p of points) {
       const m = p.mutate({ kind: 'oracle_input', oracle: 'tenancy_canary', input })
+      // The REST query-plane variants (P0 2aa44d85ac) skip a body-carrying GraphQL probe: a URL `?query=` beside a body
+      // document is a genuine carrier conflict; tests/graphql-url-only-conflict-rest-read.test.ts drives them.
+      if (p.variant.includes('_rest_')) {
+        assert.equal(m.applied, false, `${p.variant} must skip a GraphQL body probe`)
+        continue
+      }
       assert.ok(m.applied, `${p.variant}: ${m.applied ? '' : m.reason}`)
       const mutated = m.mutated
       assert.equal(mutated.kind, 'oracle_input')
