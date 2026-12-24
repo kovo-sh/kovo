@@ -16,7 +16,7 @@ import {
 import type { IntraTenantRbacInput } from '../src/server/kernel/index.ts'
 import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import {

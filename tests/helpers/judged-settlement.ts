@@ -1,0 +1,90 @@
+/**
+ * One production settlement step sealed and judged on its own, as an arm's preparation (`projector/sealed-settlement.ts`
+ * `sealRound`) and custody builder (`judgeSealedRound`) run it: the same sends, then every sealed judgment live on the
+ * caller's own kernel, KIS tap and counters.
+ */
+import { settleRbacAutoMatrix as sealRbacAutoMatrix } from '../../src/server/verify/coding-prove/oracles/intra-tenant-rbac/auto-matrix.obligation.ts'
+import {
+  judgeDisclosure,
+  sealDisclosure,
+  type SensitiveDisclosureCausalSettlement,
+} from '../../src/server/verify/coding-prove/projector/disclosure-settlement.ts'
+import {
+  type JudgePort,
+  judgeSealedRound,
+  newSettlementPlan,
+  sealRound,
+  type SettlementPlan,
+} from '../../src/server/verify/coding-prove/projector/sealed-settlement.ts'
+import { settleCanarylessCausalRead as sealCanarylessRead } from '../../src/server/verify/coding-prove/prove-canaryless-read-settlement.ts'
+import {
+  type CanarylessWriteSettlement,
+  settleCanarylessCausalWrite as sealCanarylessWrite,
+} from '../../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
+import {
+  bindSensitiveDisclosureSpec,
+  type SensitiveDisclosureCausalSpec,
+} from '../../src/server/verify/coding-prove/prove-causal-disclosure-producer.ts'
+import { settleHandleSquat as sealHandleSquat } from '../../src/server/verify/coding-prove/prove-handle-squat-settlement.ts'
+import type { ProveHostCore } from '../../src/server/verify/coding-prove/prove-host-core.ts'
+import {
+  type ProveRbacSettlementResult,
+  settleProveIntraTenantRbac as sealProveIntraTenantRbac,
+} from '../../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import type {
+  RoundExecutionResult,
+  RoundState,
+} from '../../src/server/verify/coding-prove/prove-round-state.ts'
+
+/** The parameters of a sealing step after its leading {@link SettlementPlan}. */
+type AfterPlan<F> = F extends (plan: SettlementPlan, ...rest: infer R) => unknown ? R : never
+
+async function judged(
+  port: JudgePort,
+  seal: (plan: SettlementPlan) => Promise<RoundExecutionResult>,
+): Promise<RoundExecutionResult> {
+  const plan = newSettlementPlan(port)
+  return judgeSealedRound(port, sealRound(plan, await seal(plan)))
+}
+
+async function judgedCanaryless(
+  port: JudgePort,
+  seal: (plan: SettlementPlan) => Promise<CanarylessWriteSettlement>,
+): Promise<CanarylessWriteSettlement> {
+  const plan = newSettlementPlan(port)
+  const out = await seal(plan)
+  return out.kind === 'settled'
+    ? { ...out, result: judgeSealedRound(port, sealRound(plan, out.result)) }
+    : out
+}
+
+export const settleCanarylessCausalWrite = (...args: AfterPlan<typeof sealCanarylessWrite>) =>
+  judgedCanaryless(args[0], plan => sealCanarylessWrite(plan, ...args))
+
+export const settleCanarylessCausalRead = (...args: AfterPlan<typeof sealCanarylessRead>) =>
+  judgedCanaryless(args[0], plan => sealCanarylessRead(plan, ...args))
+
+export const settleRbacAutoMatrix = (...args: AfterPlan<typeof sealRbacAutoMatrix>) =>
+  judged(args[0], plan => sealRbacAutoMatrix(plan, ...args))
+
+export const settleHandleSquat = (
+  port: JudgePort,
+  ...args: AfterPlan<typeof sealHandleSquat>
+): Promise<RoundExecutionResult> => judged(port, plan => sealHandleSquat(plan, ...args))
+
+/** The tenant-wide RBAC verdict before its peer-tenancy retarget (`settleTenantWideRbac` seals it with that relay). */
+export async function settleProveIntraTenantRbac(
+  ...args: AfterPlan<typeof sealProveIntraTenantRbac>
+): Promise<ProveRbacSettlementResult> {
+  const judge = await sealProveIntraTenantRbac(newSettlementPlan(args[0]), ...args)
+  return judge(args[0])
+}
+
+export async function settleSensitiveDisclosureCausal(
+  core: ProveHostCore,
+  state: RoundState,
+  spec: SensitiveDisclosureCausalSpec,
+): Promise<SensitiveDisclosureCausalSettlement> {
+  const bound = await bindSensitiveDisclosureSpec(core, state, spec)
+  return judgeDisclosure(core, sealDisclosure(core, state, bound))
+}

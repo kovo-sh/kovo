@@ -41,10 +41,7 @@ import {
 import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { queryRbacPremise } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
-import {
-  settleProveIntraTenantRbac,
-  type ProveRbacSettlementDeps,
-} from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { type ProveRbacSettlementDeps } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RolePremiseGapFacts } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
@@ -54,6 +51,7 @@ import {
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const MARK = 'kovo_rb_5e2a9c7f1d3b4a6c8e0f2d4b6a8c0e1f'

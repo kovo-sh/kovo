@@ -21,13 +21,11 @@ import {
   type RefusedThenDoneInput,
 } from '../src/server/kernel/oracles/same-tenant-refused-then-done.ts'
 import type { ProveQuiesceWindow } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
-import {
-  settleProveIntraTenantRbac,
-  type ProveRbacPersona,
-} from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { type ProveRbacPersona } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { NO_SMALL_DOMAIN_K6, NO_WIRE_AUTH_CUSTODY } from './helpers/prove-host-test-ports.ts'
+import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 
 const ORIGIN = 'http://127.0.0.1:4520'
 const CANARY = 'kovo-mut-7f3a9c2e51d4b8a6'

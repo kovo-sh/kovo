@@ -1,12 +1,13 @@
 /**
- * Auto-matrix adoption (`layer: verify`, shared by the `tenancy` and `intra_tenant_rbac` route settlements): every
+ * Auto-matrix adoption (`layer: verify`, shared by the `tenancy` and `intra_tenant_rbac` host preparations): every
  * unconfirmed access-control round, after its own settlement, runs the host's read-only planted-row auto-matrix
  * (`prove-auto-matrix.ts`). A confirmed round stays exactly as settled; a rejected one is replaced only by a
  * same-endpoint representative the untouched kernel confirmed (or, for a host-authored owner readback, typed
  * `settlementSource` `explore_auto_matrix`, its own settlement rejected only because its owner anchor never bound, by
  * the sweep's one-endpoint kernel confirmation under that confirmation's own `pathTemplate`, else the sweep's real
  * rejection / clean `auto_matrix_no_wire_leak`). Never a confirmation of its own: a same-endpoint read adoption stops
- * the sweep at its first adoptable confirmation (`commit_first_adoptable`).
+ * the sweep at its first adoptable confirmation (`commit_first_adoptable`). Every verdict here is a sealed judgment's
+ * expected one (`projector/sealed-settlement.ts`): the arm's custody builder judges the adopted representative live.
  */
 import { assertNever } from '../../../run-status.ts'
 import type { AnonControlCall } from '../auto-armer/plan.ts'
@@ -19,6 +20,7 @@ import {
   runAutoMatrixSweep,
 } from '../prove-auto-matrix.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
+import { sealRelay, type SettlementPlan } from '../projector/sealed-settlement.ts'
 import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
 import type { MissingOwnerCanaryCode } from '../prove-missing-owner-diagnostic.ts'
 import { rejectedSettlement } from '../prove-terminal-evidence.ts'
@@ -33,6 +35,7 @@ export type AutoMatrixAdoption = 'adopt_same_endpoint_read' | 'summary_only'
 
 /** A round's own settlement, then the auto-matrix sweep under `adoption` (see the module doc). */
 export async function settleWithAutoMatrix(
+  plan: SettlementPlan,
   core: ProveHostCore,
   state: RoundState,
   call: AnonControlCall,
@@ -55,10 +58,11 @@ export async function settleWithAutoMatrix(
       return settled
     case 'swept':
       // The round's verdict carries the sweep's typed reading, whichever representative it is.
-      return {
-        ...sweptVerdictOf(core, settled, sweep, adoption, ownerReadbackOnly),
-        autoMatrixSweep: sweep.reading,
-      }
+      return sealRelay(
+        plan,
+        sweptVerdictOf(core, settled, sweep, adoption, ownerReadbackOnly),
+        verdict => ({ ...verdict, autoMatrixSweep: sweep.reading }),
+      )
     default:
       return assertNever(sweep, 'AutoMatrixSweep')
   }

@@ -4,9 +4,9 @@
  *   - `oracles/<family>.projector.ts` and `projector/**` are pure and synchronous: no `async`, `await`, `Promise` or
  *     dynamic `import()`, and no value import of a host module that sends ({@link SENDING_MODULES}), so evaluating one
  *     universal candidate can never change the transcript the next one reads;
- *   - no new async settlement adapter (`*.settle.ts`, or an exported `settle` typed `RouteSettle` under any other name)
- *     under `oracles/**`. {@link ASYNC_ADAPTER_DEBT} lists the ones still live, shrink-only: each still sends or drains
- *     mid-settlement and has no live builder of its projector's custody yet. A deleted adapter's entry must go with it;
+ *   - no async settlement adapter (`*.settle.ts`, or an exported `settle` typed `RouteSettle` under any other name) under
+ *     `oracles/**`: every arm sends in `preparations/<name>.ts` and settles in `projector/builders/<name>.ts`, so
+ *     {@link ASYNC_ADAPTER_DEBT} is empty for good;
  *   - Debt D1: the legacy script replay shim (`retest-prove-script.ts`) is imported only by the customer retest path
  *     ({@link RETEST_CALLER_ROOTS}), never by the live proving layer.
  */
@@ -25,11 +25,8 @@ const SENDING_MODULES: ReadonlySet<string> = new Set(
   ),
 )
 
-/** Shrink-only: the async settlement adapters still live, by basename under `oracles/`. */
-const ASYNC_ADAPTER_DEBT: ReadonlySet<string> = new Set([
-  'intra-tenant-rbac.settle.ts',
-  'tenancy.settle.ts',
-])
+/** The async settlement adapters still live, by basename under `oracles/`: none, and none may be added. */
+const ASYNC_ADAPTER_DEBT: ReadonlySet<string> = new Set()
 
 const isPure = (rel: string): boolean =>
   rel.endsWith('.projector.ts') || rel.startsWith(`${PROVE}/projector/`)
@@ -73,7 +70,6 @@ const valueImports = (rel: string, sf: ts.SourceFile): readonly string[] =>
 
 function check(ctx: RepoInvariantContext): string[] {
   const out: string[] = []
-  const live = new Set<string>()
   for (const rel of ctx.exists(PROVE) ? ctx.files(PROVE) : []) {
     if (!rel.endsWith('.ts') || rel.endsWith('.d.ts')) continue
     if (isPure(rel)) {
@@ -88,17 +84,12 @@ function check(ctx: RepoInvariantContext): string[] {
     const adapter = rel.endsWith('.settle.ts') || exportsRouteSettle(ctx.sourceFile(rel))
     if (!adapter) continue
     const name = rel.slice(ORACLES.length + 1)
-    live.add(name)
     if (!ASYNC_ADAPTER_DEBT.has(name))
       out.push(
-        `${rel} is a new async oracle settlement adapter: project the family in ` +
-          `oracles/<family>.projector.ts and let the host tactic loop send its controls`,
+        `${rel} is an async oracle settlement adapter: send in preparations/<name>.ts and settle the finished ` +
+          `transcript in projector/builders/<name>.ts`,
       )
   }
-  // The debt is this repo's: a tree holding none of the adapters' directory has no stale entries to report.
-  if (ctx.exists(`${ORACLES}/generated-oracle-settlements.ts`))
-    for (const name of ASYNC_ADAPTER_DEBT)
-      if (!live.has(name)) out.push(`stale ASYNC_ADAPTER_DEBT entry '${name}': drop it`)
   for (const rel of ctx.exists('src/server') ? ctx.files('src/server') : []) {
     if (!rel.endsWith('.ts') || RETEST_CALLER_ROOTS.some(r => rel.startsWith(r))) continue
     if (!ctx.read(rel).includes('retest-prove-script')) continue
@@ -113,12 +104,13 @@ const PURE = 'export const projector = { project: (input) => input }\n'
 export const invariant: RepoInvariant = {
   id: 'no-async-oracle-adapters',
   description:
-    'oracle projectors are pure and synchronous, no new async settlement adapter lands, and the legacy retest shim stays isolated',
+    'oracle projectors are pure and synchronous, no async settlement adapter lands, and the legacy retest shim stays isolated',
   check,
   fixtures: {
     clean: {
       [`${ORACLES}/tenancy_canary.projector.ts`]: PURE,
-      [`${ORACLES}/tenancy.settle.ts`]: 'export const settle: RouteSettle = async ctx => ctx\n',
+      [`${PROVE}/projector/builders/tenancy.ts`]:
+        'export const settle: ProjectorSettle = ctx => ctx\n',
       'src/server/remediation/gate.ts':
         "import { retestProveScript } from '../verify/coding-prove/retest-prove-script.ts'\n",
       [RETEST_SHIM]: 'export const retestProveScript = () => null\n',

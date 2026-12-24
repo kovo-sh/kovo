@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { CodecDocument } from '../src/server/kernel/causal/entity-binding.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import { settleCanarylessCausalRead } from '../src/server/verify/coding-prove/prove-canaryless-read-settlement.ts'
+import { settleCanarylessCausalRead } from './helpers/judged-settlement.ts'
 import { deriveRehomeTarget } from '../src/server/verify/coding-prove/prove-causal-rehome-producer.ts'
 import { planSmallDomainTransition } from '../src/server/verify/coding-prove/prove-causal-small-domain-producer.ts'
 import {

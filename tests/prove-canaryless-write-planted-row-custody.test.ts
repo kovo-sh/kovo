@@ -19,7 +19,7 @@ import type { PersonaPlantedRow } from '../src/domain/persona.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
 import { createKernel, type CrossTenantDeltaRequest } from '../src/server/kernel/index.ts'
-import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
+import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
 import type {
   CodingProvePersonaInfo,
   ProveHostCore,

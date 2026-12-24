@@ -12,7 +12,7 @@ import { describe, test } from 'node:test'
 import type { CausalProofRequest } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
+import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
 import type {
   CodingProvePersonaInfo,
   ProveHostCore,

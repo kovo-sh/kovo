@@ -1,7 +1,7 @@
 /**
  * Gap 2A W2 loopback rounds (`tests/causal-small-domain-html.test.ts`, corpus `r305-gap2a-w2-cutover-fp`): one recorded
  * K6 small-domain round over a server-rendered HTML form app (or its JSON twin), armed by the live host producers
- * (`armCausalTenancyDelta`, `settleRbacSmallDomainK6`) and settled on `createKernel().evaluateCausalProof` through
+ * (`armCausalTenancyDelta`, `armRbacSmallDomainK6`) and settled on `createKernel().evaluateCausalProof` through
  * `evaluateCausalProofWithKis`. Every exchange is synthetic (labelled fixture data, never a recorded target app).
  *
  * Default round: create, owner baseline, anonymous control, third-tenant control (CONTROL_FIRST), owner re-read,
@@ -13,7 +13,8 @@ import { createKernel, type CausalProofFacadeResult } from '../../src/server/ker
 import {
   armCausalTenancyDelta,
   evaluateCausalProofWithKis,
-  settleRbacSmallDomainK6,
+  armRbacSmallDomainK6,
+  judgeRbacSmallDomainK6,
   type CausalDeltaClaim,
 } from '../../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
 import type {
@@ -364,17 +365,21 @@ export async function settleTwin(t: Twin = {}): Promise<Settled> {
   return { outcome: verdictOf(result), request: arming.request, counters }
 }
 
-/** Settles the twin through the intra-tenant RBAC settlement's K6 port (`settleRbacSmallDomainK6`). */
+/** Settles the twin through the intra-tenant RBAC settlement's K6 port (`armRbacSmallDomainK6`). */
 export async function settleRbacTwin(t: Twin = {}): Promise<Settled> {
   const { core, state, claim, counters, captured } = round(t)
-  const k6 = await settleRbacSmallDomainK6(core, state, claim)
+  const k6 = await armRbacSmallDomainK6(core, state, claim)
   switch (k6.kind) {
     case 'not_applicable':
       return { outcome: 'not_applicable', request: null, counters }
     case 'unarmed':
       return { outcome: `unarmed:${k6.reason}`, request: null, counters }
-    case 'settled':
-      return { outcome: verdictOf(k6.result), request: captured[0] ?? null, counters }
+    case 'armed':
+      return {
+        outcome: verdictOf(judgeRbacSmallDomainK6(core, k6.request)),
+        request: captured[0] ?? null,
+        counters,
+      }
     default: {
       const unreachable: never = k6
       throw new TypeError(`unknown K6 outcome ${JSON.stringify(unreachable)}`)
@@ -452,7 +457,7 @@ export const W2_TWINS: readonly W2Twin[] = [
   {
     id: 'gap2a-w2-rbac-intra-tenant-role-gated-html-form-tp',
     side: 'tp',
-    note: 'settleRbacSmallDomainK6: the outranking admin bound_denial role differential on the same HTML form',
+    note: 'armRbacSmallDomainK6: the outranking admin bound_denial role differential on the same HTML form',
     via: 'rbac',
     twin: {},
     outcome: 'confirmed',
@@ -553,7 +558,7 @@ export const W2_TWINS: readonly W2Twin[] = [
   {
     id: 'gap2a-w2-rbac-collaborative-same-tenant-toggle-fp',
     side: 'fp',
-    note: 'settleRbacSmallDomainK6: the outranking admin was also served (a collaborative toggle, no role differential)',
+    note: 'armRbacSmallDomainK6: the outranking admin was also served (a collaborative toggle, no role differential)',
     via: 'rbac',
     twin: { adminStatus: 200 },
     outcome: 'causal_boundary_uncontrolled:control_not_denied:not_denied',

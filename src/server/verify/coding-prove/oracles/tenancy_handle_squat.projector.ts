@@ -5,11 +5,19 @@
  * host-recorded, so every field is sealed host custody. Settled by the untouched kernel and returned verbatim (no
  * KIS codec captures this family yet). Data only.
  */
-import { evaluateTenancyHandleSquat } from '../../../kernel/index.ts'
-import type { TenancyHandleSquatInput } from '../../../kernel/oracles/tenancy-handle-squat.ts'
+import { evaluateTenancyHandleSquat, type KernelWitnessedVerdict } from '../../../kernel/index.ts'
+import type {
+  TenancyHandleSquatInput,
+  TenancyHandleSquatVerdict,
+} from '../../../kernel/oracles/tenancy-handle-squat.ts'
 import { defineGraphProjector } from '../projector/exchange-id-projector.ts'
 
-export const projector = defineGraphProjector<'tenancy_handle_squat', TenancyHandleSquatInput>({
+export const projector = defineGraphProjector<
+  'tenancy_handle_squat',
+  TenancyHandleSquatInput,
+  never,
+  KernelWitnessedVerdict<TenancyHandleSquatVerdict>
+>({
   family: 'tenancy_handle_squat',
   inputs: {
     witness: 'required',

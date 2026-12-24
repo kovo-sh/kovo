@@ -13,7 +13,8 @@ import type {
 import { GENERATED_ARM_PREPARATIONS } from './oracles/generated-oracle-settlements.ts'
 import { prepare as prepareTerminal } from './preparations/terminal.ts'
 import { settle as settleTerminal } from './projector/builders/terminal.ts'
-import { settleMissingAuthenticationRead } from './prove-missing-auth-read-settlement.ts'
+import { prepareMissingAuthenticationRead } from './prove-missing-auth-read-settlement.ts'
+import { judgeSealedRound } from './projector/sealed-settlement.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
 
 /** Prepare and settle a terminal round: an unrouted oracle's, or one its own arm does not judge. */
@@ -35,7 +36,7 @@ export async function settlePreparedArm(
     case 'terminal':
       return settleTerminalArm(ctx)
     case 'tenancy_read':
-      return settleMissingAuthenticationRead(ctx)
+      return judgeSealedRound(ctx.core, await prepareMissingAuthenticationRead(ctx))
     default:
       return settle({ ...ctx, prepared })
   }

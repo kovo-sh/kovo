@@ -13,12 +13,10 @@ import { describe, test } from 'node:test'
 import { normalizePathTemplate } from '../src/server/core/url/path-shape.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import type { ProveQuiesceWindow } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
-import {
-  settleProveIntraTenantRbac,
-  type ProveRbacPersona,
-} from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { type ProveRbacPersona } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { NO_SMALL_DOMAIN_K6, NO_WIRE_AUTH_CUSTODY } from './helpers/prove-host-test-ports.ts'
+import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 
 const ORIGIN = 'http://127.0.0.1:4521'
 const CANARY = 'kovo-mut-2b7e4c19d0a5f836'

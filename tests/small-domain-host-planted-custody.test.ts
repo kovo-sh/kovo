@@ -38,7 +38,7 @@ import { projectFactEvidence, type CustodyArm } from '../src/server/kernel/suppo
 import { createKernel, type CausalProofFacadeResult } from '../src/server/kernel/index.ts'
 import { FRESH_TENANTS_UNATTESTED } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import { isKisCausalCapsule } from '../src/server/verify/replay/kis-causal-capsule.ts'
-import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
+import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
 import type {
   CodingProvePersonaInfo,
   ProveHostCore,

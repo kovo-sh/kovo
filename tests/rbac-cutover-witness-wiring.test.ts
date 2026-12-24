@@ -27,7 +27,7 @@ import {
   type RbacMemberAlivePort,
 } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
 import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
-import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import { peerWritePivotOf } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import {
   type RecordedProveExchange,

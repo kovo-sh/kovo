@@ -16,8 +16,8 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { PersonaPlantedRow } from '../src/domain/persona.ts'
 import {
-  BASELINE_CUSTODY_VETO_COUNTER,
   dispatchCanarylessRound,
+  BASELINE_CUSTODY_VETO_COUNTER,
   vetoConfirmedTenancy,
   type ConfirmedTenancyClaim,
 } from '../src/server/verify/coding-prove/prove-canaryless-causal-dispatch.ts'
@@ -35,6 +35,8 @@ import type {
   RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { plantedWriteAnchorOf } from '../src/server/verify/coding-prove/prove-transition-target-derivation.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
+import { newSettlementPlan } from '../src/server/verify/coding-prove/projector/sealed-settlement.ts'
 
 const CALL = { oracle: 'cross_tenant_read', mode: 'read' } as const
 
@@ -129,10 +131,12 @@ const claimOf = (over: Partial<ConfirmedTenancyClaim>): ConfirmedTenancyClaim =>
 describe('dispatchCanarylessRound', () => {
   it('routes only a write or read round with one tagged probe; others keep the legacy diagnostic untouched', async () => {
     const state = stateOf([listing, probe])
+    const plan = newSettlementPlan({ kernel: createKernel() })
     const tagged = { kind: 'probe', probe } as const
     // A read with no host string mint planted by another persona is no disclosure claim (host custody untouched).
     for (const mode of ['read', 'delete'] as const) {
       const out = await dispatchCanarylessRound(
+        plan,
         untouchableCore,
         state,
         CALL,
@@ -143,8 +147,17 @@ describe('dispatchCanarylessRound', () => {
       assert.deepEqual(out, { kind: 'not_applicable' }, mode)
     }
     const untagged = { kind: 'missing_probe_tag', candidates: [probe] } as const
-    const out = await dispatchCanarylessRound(untouchableCore, state, CALL, 'write', untagged, '/d')
+    const out = await dispatchCanarylessRound(
+      plan,
+      untouchableCore,
+      state,
+      CALL,
+      'write',
+      untagged,
+      '/d',
+    )
     assert.deepEqual(out, { kind: 'not_applicable' })
+    assert.deepEqual(plan.judgments, [], 'no judgment was sealed')
   })
 })
 
