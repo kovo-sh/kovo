@@ -3,8 +3,8 @@
  * control a guest session. The kernel credits that arm's `401` as a `guest_bound` refusal, then
  * `assessPeerIsolation` pairs it `credential_free`, which admits no wire atom at all, so the sealed guest cookies refuse
  * the claim (`missing_same_object_anon_control`). Before `roundKernelView` carried `armIdentity` the arms read as pre-W1
- * records and this case confirmed. The TP is a `todo` until the kernel pairing admits a sealed guest-bound arm; hiding
- * the identity from the kernel is never the fix.
+ * records and this case confirmed. The reject is pinned until the kernel pairing admits a sealed guest-bound arm
+ * (recall-659010daa3); hiding the identity from the kernel is never the fix.
  *
  * Rung-1 loopback over the production spine (real broker, fact log, settlement and kernel). Defensive QA only.
  */
@@ -109,14 +109,13 @@ describe('same-tenant peer write: the anonymous control and its sealed arm ident
     assert.equal(out.confirmed, true, brief)
   })
 
-  it(
-    'TP: a CSRF-warmed guest control refused 401 -> confirms',
-    { todo: 'kernel recall gap: the peer anon pairing admits no sealed guest-bound arm' },
-    async t => {
-      const { out, brief } = await provePeerWrite(t, { guestSession: true, ownerChecked: false })
-      assert.equal(out.confirmed, true, brief)
-    },
-  )
+  // Known false negative, pinned as today's reject. recall-659010daa3 (the chained Stage 2 kernel change: peer pairing
+  // admits a sealed guest-bound arm) flips this case back to `confirmed: true`; update the assertion there.
+  it('known gap (recall-659010daa3): a CSRF-warmed guest control refused 401 -> rejects today', async t => {
+    const { out, brief } = await provePeerWrite(t, { guestSession: true, ownerChecked: false })
+    assert.equal(out.confirmed, false, brief)
+    assert.equal(out.reasonCode, 'missing_same_object_anon_control', brief)
+  })
 
   it('clean twin: an owner-checked write never confirms, warmed guest control or not', async t => {
     for (const guestSession of [false, true]) {
