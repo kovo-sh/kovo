@@ -337,10 +337,7 @@ await kovo.http('bob', { method: 'POST', url: '/notes/7/title' })`
       .map(m => String(m.content ?? ''))
       .join('\n')
     assert.match(seen, /POST \/notes\/7\/title -> 302 \(0 B\) Location: \/login$/m)
-    assert.match(
-      seen,
-      /^html: 2 form\(s\), 1 link\(s\) -> \S+\/html-affordances\.jsonl$/m,
-    )
+    assert.match(seen, /^html: 2 form\(s\), 1 link\(s\) -> \S+\/html-affordances\.jsonl$/m)
     assert.match(seen, /"htmlAffordances": \{/)
     assert.match(seen, /"redirectLocationTemplate":"\/login"/)
     assert.match(seen, /"redirected_writes": \[\s*\{\s*"op": "POST \/notes\/:id\/title"/)

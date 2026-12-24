@@ -28,7 +28,10 @@
 import { join } from 'node:path'
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
 import { exploreAutoMatrixProofsOf } from '../../core/ports/explore-auto-matrix.ts'
-import type { ExploreHtmlAffordances, ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  ExploreHtmlAffordances,
+  ExploreScriptExchange,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { foldHostMarkers } from '../../core/url/host-marker-path.ts'
@@ -673,8 +676,7 @@ export class SwarmRouteLedger {
     const out: RouteLedgerFact[] = []
     // Personas a write redirected to different targets (`302` beside `302`) are a raw delta fact, never a lead.
     const byStatus = this.statusSplitOf(entry)
-    const split =
-      byStatus.length >= 2 ? byStatus : redirectDestinationSplitOf(entry.method, all)
+    const split = byStatus.length >= 2 ? byStatus : redirectDestinationSplitOf(entry.method, all)
     if (split.length >= 2) out.push(this.fact('status_split', entry, split))
     const writes = all.filter(s => statusBucketOf(s.status) === '2xx')
     if (
