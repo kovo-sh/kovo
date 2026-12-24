@@ -47,6 +47,15 @@ function callOf(v: unknown): { readonly identity: string; readonly id: string } 
   return { identity: JSON.stringify([v.method, params]), id: rpcIdKey(v) }
 }
 
+/**
+ * The `params` member of every call of one decoded JSON-RPC body (single or batch), in wire order: the call arguments
+ * alone, never the correlation `id` (an absent `params` reads `undefined`; a non-record member contributes nothing).
+ */
+export function jsonRpcCallParams(json: unknown): readonly unknown[] {
+  const calls = Array.isArray(json) ? json : [json]
+  return calls.flatMap(c => (isRecord(c) ? [c.params] : []))
+}
+
 /** The calls one raw request body carries. */
 export function readJsonRpcCalls(rawRequest: string): JsonRpcCallReading {
   const doc = exactJson(rawRequest)

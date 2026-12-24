@@ -48,6 +48,7 @@ import {
   type WsMemberOutcome,
 } from './ws-array-frame.ts'
 import { socketIoEventFrame } from './socketio-packet.ts'
+import { numericRpcDenialEnvelope } from './trpc.ts'
 import { type WsFrameEnvelope, wsFrameEnvelopeFailure } from './ws-frame-outcome.ts'
 
 const MAX_BATCH = 32
@@ -750,8 +751,8 @@ function rpcInvalidCode(err: unknown): boolean {
 }
 
 /**
- * Outcome of one record frame, worst evidence first: a JSON-RPC reserved request-error code, the top-level error
- * envelope, an error member or a failure type token, an error envelope on a data carrier; else `ok`.
+ * Outcome of one record frame, worst evidence first: a JSON-RPC reserved request-error code, a numeric authorization
+ * code (`numericRpcDenialEnvelope`), the top-level error envelope, an error member or a failure type token, an error envelope on a data carrier; else `ok`.
  */
 function recordFrameEnvelope(
   frame: Record<string, unknown>,
@@ -761,7 +762,7 @@ function recordFrameEnvelope(
 ): WsFrameEnvelope {
   const err = frame.error
   if (rpcInvalidCode(err)) return { outcome: 'invalid' }
-  const env = wsFrameEnvelopeFailure(frame)
+  const env = numericRpcDenialEnvelope(err) ?? wsFrameEnvelopeFailure(frame)
   if (env) return env
   // A frame type spelling an auth-denial table key (`SESSION_EXPIRED`, `error:unauthorized`) or a generic failure token
   // is an error frame; the denial kind is read off the code table, never an English rewrite of the type.

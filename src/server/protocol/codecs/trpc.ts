@@ -48,6 +48,18 @@ export function numericRpcDenial(code: unknown): 'forbidden' | 'unauthenticated'
   return hit[1] === 'FORBIDDEN' ? 'forbidden' : 'unauthenticated'
 }
 
+/**
+ * A JSON-RPC `error` member whose integer `code` is an authorization denial of the numeric table, as a frame envelope
+ * (`denied` with the table's code name: `FORBIDDEN` / `UNAUTHORIZED`); `null` for any other member.
+ */
+export function numericRpcDenialEnvelope(
+  err: unknown,
+): { readonly outcome: 'denied'; readonly denialReason: string } | null {
+  const kind = isRecord(err) ? numericRpcDenial(err.code) : null
+  if (kind === null) return null
+  return { outcome: 'denied', denialReason: kind === 'forbidden' ? 'FORBIDDEN' : 'UNAUTHORIZED' }
+}
+
 /** Strip a SuperJSON `{ json, meta? }` wrapper; any other value passes through. */
 function unwrapSuperJson(value: unknown): unknown {
   if (

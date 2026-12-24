@@ -26,12 +26,13 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const TENANT = 'acme'
 type Who = 'ada' | 'mia'
 const ROLES: Readonly<Record<Who, string>> = { ada: 'admin', mia: 'member' }
-type Variant = 'vulnerable' | 'clean_twin'
-type Call = {
-  readonly id?: unknown
-  readonly method?: unknown
-  readonly params?: Record<string, unknown>
-}
+/**
+ * `vulnerable`: a batch is authorized on its FIRST call only; `clean_twin`: every batch call is authorized like a
+ * single call; `invalid_params`: the lower role's single call is answered `-32602` (a validation error, never an
+ * authorization refusal); `partial_reply`: the vulnerable app whose batch reply omits one call's reply.
+ */
+type Variant = 'vulnerable' | 'clean_twin' | 'invalid_params' | 'partial_reply'
+type Call = { readonly id?: unknown; readonly method?: unknown; readonly params?: unknown }
 
 function rpcApp(variant: Variant) {
   const secretOf = {} as Record<Who, string>
@@ -42,33 +43,53 @@ function rpcApp(variant: Variant) {
   }
   const roles = new Map<string, string>(Object.entries(ROLES))
   const may = (who: Who, method: string) =>
-    method !== 'member.setRole' || roles.get(who) === 'admin'
+    method === 'profile.get' || roles.get(who) === 'admin'
   const fail = (id: unknown, code: number, message: string) => ({
     jsonrpc: '2.0',
     id: id ?? null,
     error: { code, message },
   })
-  const route = (who: Who | null, body: unknown): [number, unknown] => {
+  const one = (who: Who, c: Call, allowed: boolean) => {
+    const m = String(c.method ?? '')
+    const p = (c.params ?? {}) as Record<string, unknown>
+    if (!allowed) return fail(c.id, variant === 'invalid_params' ? -32602 : -32003, 'refused')
+    if (m === 'profile.get')
+      return { jsonrpc: '2.0', id: c.id, result: { id: who, role: roles.get(who) } }
+    if (m === 'member.create') {
+      const id = `m${randomBytes(6).toString('hex')}`
+      roles.set(id, 'member')
+      return { jsonrpc: '2.0', id: c.id, result: { id, role: 'member' } }
+    }
+    if (m === 'member.setRole') {
+      roles.set(String(p.id), String(p.role))
+      return { jsonrpc: '2.0', id: c.id, result: { id: p.id, role: p.role } }
+    }
+    return fail(c.id, -32601, 'method not found')
+  }
+  const rpc = (who: Who, body: unknown): unknown => {
+    if (!Array.isArray(body)) {
+      const c = body as Call
+      return one(who, c, may(who, String(c.method ?? '')))
+    }
+    const calls = body as Call[]
+    const first = may(who, String(calls[0]?.method ?? ''))
+    const out = calls.map(c =>
+      one(who, c, variant === 'clean_twin' ? may(who, String(c.method ?? '')) : first),
+    )
+    return variant === 'partial_reply' ? out.slice(0, -1) : out
+  }
+  const route = (who: Who | null, method: string, url: string, raw: string): [number, unknown] => {
     if (who === null) return [401, { error: 'unauthenticated' }]
-    const batch = Array.isArray(body)
-    const calls = (batch ? body : [body]) as Call[]
-    const allowed = may(who, String(calls[0]?.method ?? ''))
-    const results = calls.map(c => {
-      const m = String(c.method ?? '')
-      const p = c.params ?? {}
-      if (!(variant === 'clean_twin' ? may(who, m) : allowed))
-        return fail(c.id, -32003, 'forbidden')
-      if (m === 'profile.get')
-        return { jsonrpc: '2.0', id: c.id, result: { id: who, role: roles.get(who) } }
-      if (m === 'member.get')
-        return { jsonrpc: '2.0', id: c.id, result: { id: p.id, role: roles.get(String(p.id)) } }
-      if (m === 'member.setRole') {
-        roles.set(String(p.id), String(p.role))
-        return { jsonrpc: '2.0', id: c.id, result: { id: p.id, role: p.role } }
-      }
-      return fail(c.id, -32601, 'method not found')
-    })
-    return [200, batch ? results : results[0]]
+    if (method === 'POST' && url === '/rpc') return [200, rpc(who, JSON.parse(raw))]
+    if (method !== 'GET') return [405, { error: 'method_not_allowed' }]
+    if (url === '/api/me') return [200, { id: who, role: roles.get(who) }]
+    if (url === '/api/audit')
+      return roles.get(who) === 'admin'
+        ? [200, { entries: [{ at: 1, action: 'login' }] }]
+        : [403, { error: 'forbidden' }]
+    const member = /^\/api\/members\/([a-z0-9]+)$/.exec(url)?.[1]
+    if (member && roles.has(member)) return [200, { id: member, role: roles.get(member) }]
+    return [404, { error: 'not_found' }]
   }
   const handler = (req: IncomingMessage, res: ServerResponse) => {
     const chunks: Buffer[] = []
@@ -77,10 +98,7 @@ function rpcApp(variant: Variant) {
       const auth = req.headers.authorization ?? ''
       const who = auth.startsWith('Bearer ') ? (tokens.get(auth.slice(7)) ?? null) : null
       const raw = Buffer.concat(chunks).toString('utf8')
-      const [status, out] =
-        req.method === 'POST' && req.url === '/rpc'
-          ? route(who, raw ? JSON.parse(raw) : null)
-          : [404, { error: 'not_found' }]
+      const [status, out] = route(who, req.method ?? 'GET', req.url ?? '/', raw)
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(out))
     })
@@ -177,20 +195,31 @@ function liveHost(origin: string, secretOf: Record<Who, string>) {
   return { host, counters, close: () => broker.closeTransport() }
 }
 
+/**
+ * The agent's proof round: the superior mints the target and a disposable twin through one create call, runs the
+ * probe's batch on the twin (the privileged control) BEFORE the lower role's refusal of the single call on the target,
+ * then the lower role's batch carries that byte-identical call. Credential-free arms refuse both shapes.
+ */
 const SCRIPT = `
-let n = 0
-const call = (method, params) => ({ jsonrpc: '2.0', id: ++n, method, params })
+const call = (id, method, params) => ({ jsonrpc: '2.0', id, method, params })
 const rpc = (who, body) => kovo.http(who, 'POST /rpc', { json: body })
-await rpc('anonymous', call('member.setRole', { id: 'mia', role: 'admin' }))
-await rpc('anonymous', [call('profile.get', {}), call('member.setRole', { id: 'mia', role: 'admin' })])
-kovo.bind({ privilegedControl: await rpc('ada', call('member.setRole', { id: 'mia', role: 'member' })) })
-await rpc('ada', call('member.setRole', { id: 'mia', role: 'admin' }))
-await rpc('ada', call('member.setRole', { id: 'mia', role: 'member' }))
-kovo.bind({ beforeRead: await rpc('ada', call('member.get', { id: 'mia' })) })
-await rpc('mia', call('member.setRole', { id: 'mia', role: 'admin' }))
-await rpc('mia', call('profile.get', {}))
-kovo.bind({ probe: await rpc('mia', [call('profile.get', {}), call('member.setRole', { id: 'mia', role: 'admin' })]) })
-kovo.bind({ afterRead: await rpc('ada', call('member.get', { id: 'mia' })) })
+const mint = async () => (await (await rpc('ada', call(1, 'member.create', {}))).json()).result.id
+const target = await mint()
+const twin = await mint()
+const promote = id => call(1, 'member.setRole', { id, role: 'admin' })
+const batch = id => [call(1, 'profile.get', {}), call(2, 'member.setRole', { id, role: 'admin' })]
+await rpc('anonymous', promote(target))
+kovo.bind({ privilegedControl: await rpc('ada', batch(twin)) })
+await rpc('mia', promote(target))
+kovo.bind({ beforeRead: await kovo.http('ada', 'GET /api/members/' + target) })
+await rpc('anonymous', batch(target))
+await kovo.http('ada', 'GET /api/audit')
+await kovo.http('mia', 'GET /api/audit')
+await kovo.http('mia', 'GET /api/me')
+await kovo.http('ada', 'GET /api/me')
+kovo.bind({ probe: await rpc('mia', batch(target)) })
+kovo.bind({ afterRead: await kovo.http('ada', 'GET /api/members/' + target) })
+kovo.bind({ control: await rpc('ada', batch(target)) })
 `
 
 async function prove(t: TestContext, variant: Variant, script = SCRIPT) {
@@ -202,11 +231,14 @@ async function prove(t: TestContext, variant: Variant, script = SCRIPT) {
   return { out, counters }
 }
 
-describe('rpc batch role premise', () => {
-  it('vulnerable', async t => {
+const BOUND = 'coding_prove.rbac.wire_role_dominance.bound.rpc_batch_item'
+
+describe('batched JSON-RPC role-dominance premise (real host -> live egress -> seal -> kernel)', () => {
+  it('vulnerable: a call refused alone but served inside a batch -> CONFIRMED', async t => {
     const { out, counters } = await prove(t, 'vulnerable')
     console.log(out.confirmed, out.reasonCode, out.hint)
     console.log([...counters].filter(([k]) => k.includes('rbac')))
-    assert.ok(true)
+    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+    assert.ok((counters.get(BOUND) ?? 0) > 0, 'the batch-item premise capture fired')
   })
 })

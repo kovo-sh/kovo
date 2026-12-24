@@ -42,6 +42,7 @@ import {
   deleteReadbackBound,
   extractTargetHint,
   isGraphqlNullDelete,
+  rpcCallsRequestRole,
   twinReadbackBound,
 } from './intra-tenant-rbac-twin.ts'
 import { isAnonExchange, normStr, oracleFactId } from './tenancy-visibility.ts'
@@ -105,6 +106,13 @@ function settleWriteReadback(
   const allowEnumOrUnlock =
     !input.readbackMarker?.trim() &&
     (premiseKind === 'role_defining_mutation' || premiseKind === 'whitebox_guard')
+  // A JSON-RPC batch-item premise settles only the enum-role escalation readback (never a capability unlock): its
+  // opaque call endpoint is never a read, so the subject moving from the actor's role to exactly `requiredRole` on a
+  // separate read target is the one durable effect it can show.
+  const rpcBatchEnum =
+    !input.readbackMarker?.trim() &&
+    input.premise?.kind === 'wire_role_dominance' &&
+    input.premise.scope.kind === 'rpc_batch_item'
   const checkUnlock = (uB: Ex, uA: Ex): IntraTenantRbacVerdict | RbacReadbackPair => {
     if (
       isAnonExchange(uB) ||
@@ -241,8 +249,10 @@ function settleWriteReadback(
             // C70-W1A: a non-wire `not_found` credits only on a structured code, never English prose.
             (isNotFoundOutcome(aFact) ||
               isGraphqlNullDelete(before, bFact, after, aFact, principals.same))))
-      // Twin control proves only target delete custody (never marker / enum-role readbacks).
-      if (dTwin && !delEffect)
+      // Twin control proves only target delete custody (never marker / enum-role readbacks), except a JSON-RPC batch-item
+      // premise's enum-role escalation: the premise already holds the actor's own refusal of the byte-identical call on
+      // the target, so the twin only shows the superior served the operation (the escalation readback is its effect).
+      if (dTwin && !delEffect && !rpcBatchEnum)
         return fail('readback_operation_mismatch', 'twin control needs target delete custody', evRb)
       if (dynDel && !delEffect && premiseKind === 'dynamic_sibling_denial') {
         return fail(
@@ -268,9 +278,10 @@ function settleWriteReadback(
       const isEnumRole =
         !delEffect &&
         input.readbackMarker === undefined &&
-        allowEnumOrUnlock &&
+        (allowEnumOrUnlock || rpcBatchEnum) &&
         readsAttestedRole(graph.exchanges, tenant, roleField, [bFact, aFact]) &&
-        ((premiseKind === 'role_defining_mutation' && eff === 'role_change') ||
+        (rpcBatchEnum ||
+          (premiseKind === 'role_defining_mutation' && eff === 'role_change') ||
           (premiseKind === 'whitebox_guard' &&
             (input.readbackField !== undefined ||
               findFieldValue(bJson, roleField) !== undefined ||
@@ -348,7 +359,10 @@ function settleWriteReadback(
             evRb,
           )
         }
-        if (!probeRequestedRole(probeFact, roleField, aHit.role))
+        const requested = rpcBatchEnum
+          ? rpcCallsRequestRole(probeFact, roleField, aHit.role)
+          : probeRequestedRole(probeFact, roleField, aHit.role)
+        if (!requested)
           return fail('enum_role_not_submitted', 'probe did not request role', evRb)
         if (serializedState(bFact) === serializedState(aFact))
           return fail('readback_no_state_delta', 'no durable delta', evRb)
