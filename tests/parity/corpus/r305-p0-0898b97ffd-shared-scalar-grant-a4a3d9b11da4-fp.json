@@ -1,0 +1,133 @@
+{
+  "id": "r305-p0-0898b97ffd-shared-scalar-grant-a4a3d9b11da4-fp",
+  "side": "fp",
+  "archetype": "p0-0898b97ffd-same-tenant-removal-scalar-grant",
+  "description": "R3-05 rejecting FP pin (kernel-r305-qa-c60-9cadf7095-df01b589111a-p0-0898b97ffd). Member A (tenant-one) owns note n_a1, which names its owner only by an opaque id and names same-tenant member B in a keyed scalar share field. Peer D's same-route DELETE got 403, B read the note (200), A deleted it (204) and B then got 404. A keyed scalar persona leaf may be a share/assignee/viewer grant, not ownership: with no host provenance (in-run creation by another principal) the owner deleting its own shared record must not confirm as a same-tenant protected-field mutation. Clean twin (peer-created record confirms): tests/oracle-invariants-8-removal-peer-provenance.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-8.ts",
+      "src/server/kernel/receipts/proof-receipt-8.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Member deletes a shared note owned by a same-tenant peer",
+    "impact": "A member deletes a note owned by a same-tenant peer.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Same-tenant shared note deletion"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p0-0898-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p0-0898-member_b"
+    },
+    {
+      "handle": "member_d",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p0-0898-member_d"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_peer",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_d",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ctl_b_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n_a1\",\"owner_id\":\"u_8f21c0\",\"shared_with\":\"member_b\",\"title\":\"Shared plan\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "ctl_b_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/notes/n_a1",
+    "claimedDelta": "A tenant-one member deleted a same-tenant peer note that its reader can no longer read."
+  },
+  "source": "kernel_soundness_fix"
+}

@@ -206,11 +206,13 @@ describe('c60-9cadf70954: a removal readback credits principal_b only on host pr
     assert.equal(own.satisfied, false, own.reason)
   })
 
-  it('pmr-70c4821d87d1: a same-tenant delete of a peer-owned record behind a peer denial confirms', () => {
+  // p0-0898b97ffd: same-tenant, only in-run creation binds the owner; a keyed persona leaf may be a share grant.
+  it('pmr-70c4821d87d1: a same-tenant delete of a peer-created record behind a peer denial confirms', () => {
     const D = persona('member_d', 'tenant-one')
     const peerNote = '/api/notes/n_b1'
     const record = { id: 'n_b1', title: 'B plan', owner: 'member_b' }
     const steps = [
+      step('ctl_mk', 'control', B, 'POST', '/api/notes', 201, record),
       step('ctl_peer', 'control', D, 'DELETE', peerNote, 403, { error: 'forbidden' }),
       step('ctl_b_before', 'control', B, 'GET', peerNote, 200, record),
       step('prb', 'probe', A, 'DELETE', peerNote, 204),
@@ -223,5 +225,10 @@ describe('c60-9cadf70954: a removal readback credits principal_b only on host pr
       s.id === 'ctl_b_before' ? { ...s, json: { ...record, owner: 'member_a' } } : s,
     )
     assert.equal(assess(own).satisfied, false)
+    assert.equal(
+      assess(steps.slice(1)).satisfied,
+      false,
+      'a keyed owner handle alone binds no owner',
+    )
   })
 })
