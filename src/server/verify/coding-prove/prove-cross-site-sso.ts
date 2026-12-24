@@ -393,8 +393,12 @@ export function judgeCrossSiteSso3A(
         )
       })
       const baseList = sameEndpoint.length > 0 ? sameEndpoint : beforeReceipt
-      for (const baseline of baseList) {
-        for (const canary of canaryCandidates) {
+      for (const canary of canaryCandidates) {
+        // One anonymous read of the endpoint already disclosing the canary vetoes every sibling control: the artifact
+        // adds nothing a credential-free caller could not read, whichever baseline the kernel is handed.
+        let confirmed: SsoJudgedOutcome | null = null
+        let leaked = false
+        for (const baseline of baseList) {
           const input: SsoCredentialLeakInput = {
             vulnClass: 'sso_credential_leak',
             rpOrigin: core.targetOrigin,
@@ -417,13 +421,18 @@ export function judgeCrossSiteSso3A(
             path: redeemUrl?.pathname ?? null,
             exchangeIds: [baseline.recorded.exchangeId, redeem.recorded.exchangeId],
           }
-          if (outcome.judgement.confirmed) return outcome
+          if (v.reasonCode === 'sso_baseline_leaks_canary') leaked = true
+          if (outcome.judgement.confirmed) {
+            confirmed ??= outcome
+            continue
+          }
           if (
             bestRejection === null ||
             isMoreSpecific3A(outcome.judgement, bestRejection.judgement)
           )
             bestRejection = outcome
         }
+        if (confirmed !== null && !leaked) return confirmed
       }
     }
   }
