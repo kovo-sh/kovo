@@ -78,6 +78,7 @@ import {
 } from '../support/evidence-binding-types.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
+import { readBodyJson } from '../support/json-leaves.ts'
 
 export { errorObjMatchesTypedCode }
 
@@ -141,15 +142,20 @@ const hostMsOf = (startedAtMs: unknown, endedAtMs: unknown): FactExchange['hostM
     : null
 const isObj = (v: unknown): v is Record<string, unknown> =>
   Boolean(v && typeof v === 'object' && !Array.isArray(v))
-function parseJsonSafe(raw: string | null | undefined): unknown {
-  const t = typeof raw === 'string' ? raw.trim() : ''
-  if (t.length === 0 || t.length > MAX_JSON_PARSE_CHARS || (t[0] !== '{' && t[0] !== '['))
-    return undefined
-  try {
-    return JSON.parse(t) as unknown
-  } catch {
-    return undefined
-  }
+/**
+ * c60-2ad13e4832 / c60-2bed9d215f: the response JSON container of an exchange recorded without one, read through the
+ * sealed wire reading (`readBodyJson`): a repeated key, a broker cut mark or a malformed / cut document stays unread
+ * (`undefined`), never a last-wins `JSON.parse` fold. Only a container document within `MAX_JSON_PARSE_CHARS` reads.
+ */
+function sealedResponseJson(
+  body: string | null,
+  responseHeaders: Readonly<Record<string, string>>,
+): unknown {
+  if (body === null || body.trim().length > MAX_JSON_PARSE_CHARS) return undefined
+  const reading = readBodyJson({ body, responseHeaders })
+  return reading.kind === 'parsed' && reading.value !== null && typeof reading.value === 'object'
+    ? reading.value
+    : undefined
 }
 /** Return non-errored GraphQL root fields or null; polarity splits probe credit (substantive) from controls/vetoes (truncated). */
 export function gqlPartialSurvivingData(
@@ -443,7 +449,9 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
   const requestWire = readRequestWireBody(requestBody, raw.requestJson)
   const requestJson = requestWireJson(requestWire, MAX_WIRE_BODY_CHARS)
   const responseJson =
-    raw.responseJson !== undefined ? raw.responseJson : parseJsonSafe(responseBody)
+    raw.responseJson !== undefined
+      ? raw.responseJson
+      : sealedResponseJson(responseBody, responseHeaders)
   const status = typeof raw.status === 'number' && Number.isFinite(raw.status) ? raw.status : null
   const reqIn = {
     origin,

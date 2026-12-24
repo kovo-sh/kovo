@@ -264,7 +264,11 @@ function readingsIn(f: FactExchange, response: PrincipalResponsePlanes): SealedJ
   const wire =
     response.kind === 'whole' ? jsonReadings(response.json) : unreadableReadings(response.cause)
   if (wire === 'cut') return CUT
-  return Object.freeze({ kind: 'read', readings: Object.freeze([...wire, f.responseJson]) })
+  // c60-2ad13e4832: the builder leaves no fold (`undefined`) of a body it declines (a repeated key, a scalar, past its
+  // ceiling); the sealed wire readings already hold every reading of those bytes, so an absent fold adds no reading. A
+  // body with no wire reading (pre-parsed, malformed, empty) keeps the fold as its one reading.
+  const fold = wire.length > 0 && f.responseJson === undefined ? [] : [f.responseJson]
+  return Object.freeze({ kind: 'read', readings: Object.freeze([...wire, ...fold]) })
 }
 
 /** pmr-566d9408f6a9: a pre-parsed body's one reading is its record; a cut / unobservable body is never its fold alone. */
