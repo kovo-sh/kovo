@@ -94,6 +94,7 @@ import {
   type WarmPoolEvent,
 } from './warm-gate-worktree-pool.mts'
 import { DEFAULT_GATE_CMD } from './merge-batch-landing.mts'
+import { abortableSleep } from './merge-train-terminal-state.mts'
 import {
   formatShardWeights,
   runShardSet,
@@ -317,8 +318,11 @@ export interface ShardedGateDeps {
    * (`holder` = the shard-1 node it ran on).
    */
   clearDemand(holder: ShardNode): void
-  /** The attach-probe wait; never holds the process open (an ended gate abandons it). */
-  sleep(ms: number): Promise<void>
+  /**
+   * A placement wait: its timer holds the process open (a caller awaits the result), and `signal` ends it early
+   * (clears the timer, resolves) so an abandoned wait never keeps an ended gate's process alive.
+   */
+  sleep(ms: number, signal: AbortSignal): Promise<void>
   now(): number
   release(node: ShardNode): void
   heartbeat(node: ShardNode): () => void
@@ -1072,7 +1076,7 @@ export function defaultShardedGateDeps(libs: () => Promise<PoolLibs> = poolLibs)
         err => say(`merge-batch: sharded gate demand clear skipped (${errLine(err)})`),
       )
     },
-    sleep: ms => new Promise(resolveP => setTimeout(resolveP, ms).unref()),
+    sleep: abortableSleep,
     now: () => Date.now(),
     release: node => {
       if (!node.leaseId) return
