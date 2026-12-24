@@ -9,7 +9,8 @@
  * - Explore hops carry no lease token (the transport admits them on its own per-hop lease).
  * - `src/` holds no `route-family-lock` module or reference.
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { type HostRuntime, liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { ORIGIN_QUIESCE_HOLD_MAX_MS } from '../src/server/run-safety-budgets.ts'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -27,6 +28,7 @@ import {
   enterBarrierLikeTransport,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -39,10 +41,12 @@ after(async () => {
 function hostOver(
   barrier: OriginQuiesceBarrier,
   send: (req: RuntimeHttpRequest, signal: AbortSignal) => Promise<void>,
+  runtime: HostRuntime = liveHostRuntime,
 ) {
   const counters = new Map<string, number>()
   const host = createCodingProveHost({
     ...proveHostTestPorts(),
+    runtime,
     runId: 'w1s3a',
     targetOrigin: ORIGIN,
     personas: [],
@@ -124,15 +128,27 @@ describe('W1-S3a prove rounds hold origin quiesce barrier leases', () => {
       'timeout',
     )
     const hung = Promise.withResolvers<void>()
-    const { host, counters } = hostOver(barrier, async req => {
+    const inFlight = Promise.withResolvers<void>()
+    const runtime = virtualHostRuntime()
+    const send = async (req: RuntimeHttpRequest): Promise<void> => {
+      if (new URL(req.url).pathname !== '/api/hang') return
+      inFlight.resolve()
       // The wire write ignores the round abort: it outlives the round's drain grace.
-      if (new URL(req.url).pathname === '/api/hang') await hung.promise
-    })
-    const out = await host.runProofScript({
+      await hung.promise
+    }
+    const { host, counters } = hostOver(barrier, send, runtime)
+    const round = host.runProofScript({
       oracle: 'tenancy_canary',
       timeoutMs: 60,
       script: `await kovo.http('anonymous', { method: 'POST', url: '/api/hang', json: {} })`,
     })
+    await inFlight.promise
+    // The round budget past the http_wait credit, then each drain grace the write ignores.
+    await runtime.advance(60 + ORIGIN_QUIESCE_HOLD_MAX_MS)
+    let ended = false
+    void round.finally(() => (ended = true))
+    while (!ended) await runtime.advance(10)
+    const out = await round
     assert.equal(out.reasonCode, 'sandbox_timeout')
     assert.equal(counters.get('coding_prove.quiesce.lease_released'), 1)
     assert.equal(counters.get('coding_prove.quiesce.uncertain_retirements'), 1)

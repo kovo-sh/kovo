@@ -12,7 +12,8 @@ import type { ProveRoundClock } from './prove-realm-microtasks.ts'
  * deadline — `aroundWait` wraps the sleep, so an `origin_subspan` round yields its exclusive hold across it (C100 M3;
  * a quiet-window round keeps its window) — then re-admits with a fresh custody stamp. A retry window that already
  * reaches past the round clock's remaining budget is deferred at once (no doomed sleep): the hop surfaces the typed
- * `BROKER_THROTTLED` fact, never an untyped `transport_error` / `sandbox_timeout`.
+ * `BROKER_THROTTLED` fact, never an untyped `transport_error` / `sandbox_timeout`. Only the in-flight `send` pauses the
+ * round clock ({@link heldForHttpWait}); a throttle sleep stays charged to the round.
  */
 export async function sendThroughThrottle<T>(
   core: ProveHostCore,
@@ -23,7 +24,7 @@ export async function sendThroughThrottle<T>(
 ): Promise<T> {
   for (;;) {
     try {
-      return await send()
+      return await heldForHttpWait(core, clock, send)
     } catch (err) {
       const throttle = brokerThrottleOf(err)
       if (throttle === null) throw err
@@ -43,5 +44,23 @@ export async function sendThroughThrottle<T>(
         }),
       )
     }
+  }
+}
+
+/** Run one in-flight target send with the round clock paused: response latency is target time, not script time. */
+async function heldForHttpWait<T>(
+  core: ProveHostCore,
+  clock: ProveRoundClock,
+  send: () => Promise<T>,
+): Promise<T> {
+  const release = clock.holdForHttpWait()
+  try {
+    return await send()
+  } finally {
+    const credit = release()
+    if (credit.creditedMs > 0)
+      core.onCounter?.('coding_prove.http_wait_credited_ms', credit.creditedMs)
+    if (credit.uncreditedMs > 0)
+      core.onCounter?.('coding_prove.http_wait_credit_exhausted_ms', credit.uncreditedMs)
   }
 }

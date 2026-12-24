@@ -12,7 +12,8 @@
  * ({@link ProveRoundClock.holdForQueueWait}); the credit per armed phase is bounded by the barrier's own registered
  * wait ceiling (`ORIGIN_QUIESCE_WAIT_MAX_MS`), so a round never times out on wait it did not spend running. A fork
  * universe checkout booting its container pauses it the same way ({@link ProveRoundClock.holdForForkWait}), credited
- * from its own bucket (`LAB_COLD_BOOT_DISCOVERY_MAX_MS`).
+ * from its own bucket (`LAB_COLD_BOOT_DISCOVERY_MAX_MS`), and so does a hop on the wire to the target
+ * ({@link ProveRoundClock.holdForHttpWait}, `ORIGIN_QUIESCE_HOLD_MAX_MS`): `timeoutMs` bounds the script, not the target.
  *
  * The watchdog is only safe in a promise-hook-free process: a drain terminated mid promise job skips Node's
  * promise-after hook, and the next callback-scope pop hard-aborts the process ("async hook stack has become
@@ -23,6 +24,7 @@ import { type Context, createContext, Script } from 'node:vm'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import {
   LAB_COLD_BOOT_DISCOVERY_MAX_MS,
+  ORIGIN_QUIESCE_HOLD_MAX_MS,
   ORIGIN_QUIESCE_WAIT_MAX_MS,
 } from '../../run-safety-budgets.ts'
 
@@ -38,15 +40,17 @@ export interface QueueWaitCredit {
 
 /**
  * Why a phase is paused: `queue` = queued behind a foreign exclusive origin quiesce hold (`ORIGIN_QUIESCE_WAIT_MAX_MS`),
- * `fork` = a fork universe checkout booting its container (`LAB_COLD_BOOT_DISCOVERY_MAX_MS`). Each kind has its own
- * credit bucket, so a cold fork boot never spends quiesce credit.
+ * `fork` = a fork universe checkout booting its container (`LAB_COLD_BOOT_DISCOVERY_MAX_MS`), `http_wait` = a hop in
+ * flight to the target (`ORIGIN_QUIESCE_HOLD_MAX_MS`, summed over the phase). Each kind has its own credit bucket, so a
+ * cold fork boot never spends quiesce credit.
  */
-type HoldKind = 'fork' | 'queue'
+type HoldKind = 'fork' | 'queue' | 'http_wait'
 
 /** Bucket order is the spill order of an overlapping pause: the fork bucket is credited first. */
 const HOLD_CEILING_MS: Readonly<Record<HoldKind, number>> = Object.freeze({
   fork: LAB_COLD_BOOT_DISCOVERY_MAX_MS,
   queue: ORIGIN_QUIESCE_WAIT_MAX_MS,
+  http_wait: ORIGIN_QUIESCE_HOLD_MAX_MS,
 })
 const HOLD_KINDS = Object.keys(HOLD_CEILING_MS) as readonly HoldKind[]
 
@@ -106,7 +110,7 @@ export class ProveRoundClock {
       kind: 'armed',
       deadlineAt: this.runtime.monotonicNow() + budgetMs,
       segmentAt: 0,
-      buckets: { fork: emptyBucket(), queue: emptyBucket() },
+      buckets: { fork: emptyBucket(), queue: emptyBucket(), http_wait: emptyBucket() },
       timer: undefined,
       onExpired,
     }
@@ -137,6 +141,14 @@ export class ProveRoundClock {
    */
   holdForForkWait(): () => QueueWaitCredit {
     return this.#hold('fork')
+  }
+
+  /**
+   * Pause the live phase while a hop is in flight to the target; same lifecycle as {@link holdForQueueWait}, credited
+   * from its own `ORIGIN_QUIESCE_HOLD_MAX_MS` bucket. A stalled target spends that bucket, then the phase expires.
+   */
+  holdForHttpWait(): () => QueueWaitCredit {
+    return this.#hold('http_wait')
   }
 
   /** Watchdog budget of the next realm drain: `undefined` only for a never-armed (`unarmed`) realm. */
