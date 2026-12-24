@@ -15,7 +15,11 @@
  * tainted, the live surface exposes no `addInitScript`, and a lease opened before any mint stays unarmed.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
+import {
+  browserExecTestHost,
+  sealedLoad,
+  settleBrowserExecRoundWithRenderSweep,
+} from './helpers/browser-exec-causal-host.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -44,7 +48,6 @@ import { withLiveWitnessEntry } from '../src/server/verify/coding-prove/prove-br
 import {
   captureRenderSweepTwinsBeforeWrite,
   mintBrowserExecNonce,
-  settleBrowserExecRoundWithRenderSweep,
   type BrowserExecRenderSweep,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import type { RenderSweepBrowserPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'

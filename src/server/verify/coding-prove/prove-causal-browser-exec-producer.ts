@@ -27,7 +27,6 @@ import type {
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { BrowserExecCausalRequest, CausalProofFacadeResult } from '../../kernel/index.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { evaluateCausalProofWithKis } from './prove-causal-authz-settlement.ts'
 import { hostMsLedger } from './prove-causal-blind-exec-producer.ts'
 import { causalMissRejection, type CausalProofMiss } from './prove-causal-veto.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
@@ -237,20 +236,19 @@ export function buildBrowserExecCausalRequest(
 export const sealedDocumentLoadOf = (rec: BrowserAttestationRecord): string | null =>
   rec.documentLoad?.hops.at(-1)?.exchangeId ?? null
 
-/** The round's sealed causal custody: its fact ledger (every cited document load included) and the KIS-tapped kernel. */
+/** The round's sealed causal custody: its fact ledger (every cited document load included). */
 export interface BrowserExecCausalPort {
   /** The round's ledger rows plus each judged navigation's sealed document load, in host order (never fabricated). */
   readonly ledgerOf: (
     state: RoundState,
     navigations: readonly BrowserAttestationRecord[],
   ) => readonly RawFactExchangeInput[]
-  readonly evaluate: (request: BrowserExecCausalRequest) => CausalProofFacadeResult
 }
 
 /**
  * The prove host's causal custody: the round's recorded exchanges and each navigation's WireTap document load, read off
  * the run fact log (broker wire-auth custody included), ordered by fact-log `seq` and re-stamped onto each exchange's
- * host-ms window (`hostMsLedger`); settled on `evaluateCausalProofWithKis` (every evaluation persists a KIS capsule).
+ * host-ms window (`hostMsLedger`).
  * An unbound fact log seals nothing (the producer fails closed `probe_load_unsealed`).
  */
 export function hostBrowserExecCausalPort(core: ProveHostCore): BrowserExecCausalPort {
@@ -275,7 +273,6 @@ export function hostBrowserExecCausalPort(core: ProveHostCore): BrowserExecCausa
       rows.sort((a, b) => a.seq - b.seq)
       return hostMsLedger(rows, id => factLog.getExchangeTiming(id))
     },
-    evaluate: request => evaluateCausalProofWithKis(core, request),
   }
 }
 
@@ -285,12 +282,44 @@ function browserExecMissReason(miss: CausalProofMiss): string {
   return 'cause' in u ? u.code : u.reason
 }
 
+/** A `browser_exec` round the host finished sealing: settled before any kernel call, or its one armed kernel request. */
+export type SealedBrowserExecRound =
+  | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
+  | {
+      readonly kind: 'armed'
+      readonly request: BrowserExecCausalRequest
+      readonly path: string | undefined
+      readonly receipt: Readonly<Record<string, unknown>>
+      /** The registered host next step for a kernel reason (`null`: none). */
+      readonly nextStep: (reason: string) => string | null
+    }
+
+/** Settle a sealed round (pure): its pre-kernel result, or the kernel's evaluation of its request relayed verbatim. */
+export function settleSealedBrowserExec(
+  sealed: SealedBrowserExecRound,
+  evaluate: (request: BrowserExecCausalRequest) => CausalProofFacadeResult,
+): RoundExecutionResult {
+  switch (sealed.kind) {
+    case 'settled':
+      return sealed.result
+    case 'armed':
+      return relayBrowserExecCausal(
+        evaluate(sealed.request),
+        sealed.path,
+        sealed.receipt,
+        sealed.nextStep,
+      )
+    default:
+      return assertNever(sealed)
+  }
+}
+
 /**
  * Relay one causal `browser_exec` evaluation verbatim: a confirmation with the host receipt, or the kernel refusal with
  * its typed reason as the machine reason code (its stage code names the failed stage), plus a registered host next
  * step for that reason (`nextStep`; `null`: none).
  */
-export function relayBrowserExecCausal(
+function relayBrowserExecCausal(
   r: CausalProofFacadeResult,
   pathTemplate: string | undefined,
   receipt: Readonly<Record<string, unknown>>,

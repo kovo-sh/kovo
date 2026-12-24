@@ -16,9 +16,9 @@
  * as another persona: the replay would carry the caller's credential, crediting a privileged principal's write or
  * trigger to the `low` / `principal_b` persona the host sends it as.
  *
- * Planning is pure. Each step runs on an isolated sub-round (`withSubRound`) through the untouched kernel and is
- * adopted ONLY when it confirms with a cited write on the planned write's endpoint template; otherwise the original
- * rejection is relayed verbatim. Telemetry and notes never carry nonce or marker plaintext.
+ * Planning is pure. `armStoredSink` runs each step on an isolated sub-round (`withSubRound`) and seals it; the pure
+ * `adoptStoredSink` settles the sealed sub-rounds through the untouched kernel and adopts one ONLY when it confirms with
+ * a cited write on the planned write's endpoint template; otherwise the original rejection is relayed verbatim. Telemetry and notes never carry nonce or marker plaintext.
  */
 import { CREDENTIAL_HEADERS } from '../../../../core/http/credential-headers.ts'
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
@@ -34,6 +34,7 @@ import {
   type DeclaredPersonaPrivilege,
   type PrivilegePersona,
 } from '../../prove-persona-privilege.ts'
+import type { SealedBrowserExecRound } from '../../prove-causal-browser-exec-producer.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import type {
   BrowserAttestationRecord,
@@ -218,10 +219,8 @@ export interface SweptPair {
   readonly twin: BrowserAttestationRecord | null
 }
 
-/** The browser host I/O of a stored-sink re-arm (production: `oracles/browser-exec.settle.ts`). */
+/** The browser host I/O of a stored-sink re-arm (production: `preparations/browser-exec.ts`). */
 export interface StoredSinkPort {
-  /** The round's original (relayed) settlement. */
-  readonly rejected: RoundExecutionResult
   /** The planned committed write (`StoredSinkPlanInput.write`). */
   readonly write: RecordedProveExchange | null
   /**
@@ -229,11 +228,20 @@ export interface StoredSinkPort {
    * its pre-write twins; `null` = no browser, no write, or nothing rendered.
    */
   readonly sweepAs: (state: RoundState, persona: string) => Promise<SweptPair | null>
-  /** Settle a sub-round through the host `browser_exec` settlement (never re-armed). */
-  readonly settle: (sub: RoundState) => Promise<RoundExecutionResult>
+  /** Seal a sub-round's `browser_exec` custody (never re-armed). */
+  readonly seal: (sub: RoundState) => Promise<SealedBrowserExecRound>
   readonly mintNonce: (sub: RoundState) => BrowserExecNonceMintRecord
   readonly dispatch: (sub: RoundState, persona: string, req: ProveHttpRequest) => Promise<unknown>
   readonly onCounter: (name: string) => void
+}
+
+/** One re-armed sub-round as the host sealed it (`sealed: null`: the step rendered or sent nothing to settle). */
+export interface StoredSinkAttempt {
+  readonly sealed: SealedBrowserExecRound | null
+  /** The planned committed write the confirmation must cite the endpoint template of. */
+  readonly write: RecordedProveExchange
+  /** The sub-round's transcript when it was sealed. */
+  readonly exchanges: readonly RecordedProveExchange[]
 }
 
 const templateOf = (e: RecordedProveExchange): string =>
@@ -242,14 +250,11 @@ const templateOf = (e: RecordedProveExchange): string =>
 /** The confirmation cites a write on the planned write's endpoint template (structural route + method + origin). */
 function citesWriteTemplate(
   out: RoundExecutionResult,
-  sub: RoundState,
-  write: RecordedProveExchange,
+  { exchanges, write }: StoredSinkAttempt,
 ): boolean {
   const cited = out.receipt?.['exchangeIds']
   if (!Array.isArray(cited)) return false
-  return sub.exchanges.some(
-    e => cited.includes(e.exchangeId) && templateOf(e) === templateOf(write),
-  )
+  return exchanges.some(e => cited.includes(e.exchangeId) && templateOf(e) === templateOf(write))
 }
 
 /**
@@ -278,13 +283,13 @@ async function armStep(
   sub: RoundState,
   step: StoredSinkStep,
   port: StoredSinkPort,
-): Promise<RoundExecutionResult | null> {
+): Promise<SealedBrowserExecRound | null> {
   switch (step.kind) {
     case 'render_as': {
       const pair = await port.sweepAs(state, step.persona)
       if (pair === null) return null
       sub.browserAttestations.push(pair.probe, ...(pair.twin === null ? [] : [pair.twin]))
-      return port.settle(sub)
+      return port.seal(sub)
     }
     case 'replant_as': {
       const write = state.exchanges.find(e => e.exchangeId === step.writeExchangeId)
@@ -292,7 +297,7 @@ async function armStep(
       if (write === undefined || from === undefined) return null
       const fresh = port.mintNonce(sub)
       await port.dispatch(sub, step.persona, replantRequest(write, from.handle, fresh.handle))
-      return port.settle(sub)
+      return port.seal(sub)
     }
     case 'retrigger_as':
       // An outbound-callback trigger: the OOB host arms own it (`prove-oob-escalation.ts`), never a browser round.
@@ -302,38 +307,55 @@ async function armStep(
   }
 }
 
-/** Run the planned steps; the first sub-round the untouched kernel confirms on the write's template is adopted. */
+/** Run every planned step on its own isolated sub-round and seal it (a declined plan sends nothing). */
 export async function armStoredSink(
   state: RoundState,
   plan: StoredSinkPlan,
   port: StoredSinkPort,
-): Promise<RoundExecutionResult> {
+): Promise<readonly StoredSinkAttempt[]> {
   if (plan.kind === 'declined') {
     port.onCounter(`${STORED_SINK_COUNTER}.declined.${plan.reason}`)
-    return port.rejected
+    return []
   }
   const write = port.write
-  if (write === null) return port.rejected
+  if (write === null) return []
+  const attempts: StoredSinkAttempt[] = []
   for (const step of plan.steps) {
     recordProveNote(
       state.notes,
       NOTE_LABEL,
       `host re-armed the stored write: ${step.kind} ${step.persona}`,
     )
-    const settled = await withSubRound(state, state.exchanges, async sub => {
-      const out = await armStep(state, sub, step, port)
-      return out === null ? null : { out, onTemplate: citesWriteTemplate(out, sub, write) }
-    })
-    if (settled === null) {
-      port.onCounter(`${STORED_SINK_COUNTER}.rejected.no_settlement`)
+    attempts.push(
+      await withSubRound(state, state.exchanges, async sub => ({
+        sealed: await armStep(state, sub, step, port),
+        write,
+        exchanges: sub.exchanges,
+      })),
+    )
+  }
+  return attempts
+}
+
+/** Adopt the first sealed sub-round the untouched kernel confirms on the write's template, else relay `rejected` (pure). */
+export function adoptStoredSink(
+  rejected: RoundExecutionResult,
+  attempts: readonly StoredSinkAttempt[],
+  settle: (sealed: SealedBrowserExecRound) => RoundExecutionResult,
+  onCounter: (name: string) => void,
+): RoundExecutionResult {
+  for (const attempt of attempts) {
+    if (attempt.sealed === null) {
+      onCounter(`${STORED_SINK_COUNTER}.rejected.no_settlement`)
       continue
     }
-    if (settled.out.confirmed && settled.onTemplate) {
-      port.onCounter(`${STORED_SINK_COUNTER}.confirmed`)
-      return settled.out
+    const out = settle(attempt.sealed)
+    if (out.confirmed && citesWriteTemplate(out, attempt)) {
+      onCounter(`${STORED_SINK_COUNTER}.confirmed`)
+      return out
     }
-    const code = settled.out.confirmed ? 'endpoint_template_mismatch' : settled.out.reasonCode
-    port.onCounter(`${STORED_SINK_COUNTER}.rejected.${code}`)
+    const code = out.confirmed ? 'endpoint_template_mismatch' : out.reasonCode
+    onCounter(`${STORED_SINK_COUNTER}.rejected.${code}`)
   }
-  return port.rejected
+  return rejected
 }

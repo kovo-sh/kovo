@@ -11,7 +11,11 @@
  * nonce (an unescaped inline script carrying it), like the scoped browser's C-8 binding.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
+import {
+  browserExecTestHost,
+  sealedLoad,
+  settleBrowserExecRoundWithRenderSweep,
+} from './helpers/browser-exec-causal-host.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, before, describe, it } from 'node:test'
@@ -34,7 +38,6 @@ import {
   captureRenderSweepTwinsBeforeWrite,
   mintBrowserExecNonce,
   recordBrowserAttestation,
-  settleBrowserExecRoundWithRenderSweep,
   type BrowserExecRenderSweep,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import {

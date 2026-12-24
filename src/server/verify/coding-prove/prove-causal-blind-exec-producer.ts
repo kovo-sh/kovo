@@ -1,7 +1,7 @@
 /**
  * P2-2B-Pre-1: the host producer of the id-addressed `blind_exec` causal request (`layer: verify`). The host assembles
- * a `BlindExecCausalRequest` from its own custody only, and `kernel.evaluateCausalProof` (`settleCausalProofRequest`,
- * `family: 'blind_exec'`) settles it:
+ * a `BlindExecCausalRequest` from its own custody only, and `kernel.evaluateCausalProof` (`family: 'blind_exec'`)
+ * settles it through the `blind_exec` projector (`projector/builders/blind-exec-sentinel.ts`):
  *  - the round's complete recorded fact ledger (`roundFactExchanges`, the prove host's attested rows), every arm cited
  *    by host exchange id, its `sentOrder` / `doneOrder` re-stamped onto the fact log's host-ms window (`hostMsLedger`):
  *    the same clock as every drop listing, so the kernel binds each leaf span to its sealed arm;
@@ -21,9 +21,8 @@ import type {
   SentinelDropMount,
 } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
-import type { BlindExecCausalRequest, CausalProofFacadeResult } from '../../kernel/index.ts'
+import type { BlindExecCausalRequest } from '../../kernel/index.ts'
 import { BLIND_EXEC_LITERAL_ENTROPY_BITS } from './prove-blind-exec-mints.ts'
-import { evaluateCausalProofWithKis, type CausalKisCore } from './prove-causal-authz-settlement.ts'
 import type { FsDropListing } from './prove-host-mints-nonauthz.ts'
 
 /** One host-minted operand pair as its probe carried it (`exchangeId`: the sole exchange carrying its handle). */
@@ -190,15 +189,4 @@ export function buildBlindExecCausalRequest(
     },
   }
   return { kind: 'armed', request }
-}
-
-/**
- * Settles an armed pair through `kernel.evaluateCausalProof` (the only verdict source), via the run's KIS tap
- * (`evaluateCausalProofWithKis`): every evaluation, confirmed AND rejected, persists a replayable causal capsule.
- */
-export function settleBlindExecCausal(
-  core: CausalKisCore,
-  arming: Extract<BlindExecCausalArming, { readonly kind: 'armed' }>,
-): CausalProofFacadeResult {
-  return evaluateCausalProofWithKis(core, arming.request)
 }

@@ -1,12 +1,13 @@
 /**
- * Prove-host `browser_exec` settlement (`layer: verify`) for `xss_stored` / `xss_reflected` / `xss_dom`.
+ * Prove-host `browser_exec` round sealing (`layer: verify`) for `xss_stored` / `xss_reflected` / `xss_dom`: the host
+ * preparation half (`preparations/browser-exec.ts`); `projector/builders/browser-exec.ts` settles what it seals.
  *
  * The host mints a per-round sink nonce (`mintBrowserExecNonce`: its handle substitutes into `kovo.http` sends like
  * every other mint) that the script plants in its variant input and arms a `kovo.browser.visit` / `session` attestation
  * with. Each armed navigation is recorded as a host-attested C-8 snapshot (`recordBrowserAttestation`), and
- * `settleBrowserExecRound` arms the `role: 'probe'` navigation plus its `role: 'control'` clean twin (same page,
+ * `sealBrowserExecRound` arms the `role: 'probe'` navigation plus its `role: 'control'` clean twin (same page,
  * no variant input, same nonce armed) as a causal `browser_exec` request (`prove-causal-browser-exec-producer.ts`) on
- * the round's sealed ledger, settled by `kernel.evaluateCausalProof` and relayed verbatim.
+ * the round's sealed ledger, which `kernel.evaluateCausalProof` settles.
  *
  * Host custody fails closed BEFORE the kernel only when the evidence cannot be shaped at all: no host-minted nonce,
  * a probe armed with a nonce the host never minted (forged), or a clean twin armed with another nonce. Stored XSS
@@ -26,10 +27,10 @@ import {
   browserExecVulnClassOf,
   buildBrowserExecCausalRequest,
   quiesceBreached,
-  relayBrowserExecCausal,
   sealedDocumentLoadOf,
   type BrowserExecCausalPort,
   type CausalAttestedNavigation,
+  type SealedBrowserExecRound,
 } from './prove-causal-browser-exec-producer.ts'
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
 import type { BrowserWriterPrivilege } from '../../kernel/causal/adapters/browser-exec-parity.ts'
@@ -44,7 +45,6 @@ import {
   inferPathTemplate,
   type BrowserAttestationRecord,
   type BrowserExecNonceMintRecord,
-  type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
 import { findHandlePlantingWrites } from './prove-browser-planting-write.ts'
@@ -60,7 +60,7 @@ import { hostBrowserExecCausalPort } from './prove-causal-browser-exec-producer.
 import { storedWriterPrivilegeOf } from './prove-persona-privilege.ts'
 import {
   buildCrossSiteMessageDelivery,
-  settleCrossSiteMessageDelivery,
+  sealCrossSiteMessageDelivery,
 } from './prove-browser-exec-message-delivery.ts'
 import type { PreProbeHop } from './prove-pre-probe-arms.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
@@ -355,8 +355,8 @@ function navigationTagged(
 }
 
 /**
- * Host facts of a `browser_exec` settlement: `credentialOf` = the persona's host credential identity, `causal` = the
- * round's sealed ledger and the KIS-tapped kernel (`hostBrowserExecCausalPort` on the prove host).
+ * Host facts of a `browser_exec` round: `credentialOf` = the persona's host credential identity, `causal` = the
+ * round's sealed ledger (`hostBrowserExecCausalPort` on the prove host).
  */
 export interface BrowserExecHost {
   readonly credentialOf: (persona: string) => string | null
@@ -372,25 +372,28 @@ export type StoredWriterPrivilegeOf = (writer: string, exchangeId: string) => Br
 /** No writer custody: every writer is `undeclared`, so the kernel rejects stored XSS fail-closed. */
 const UNDECLARED_WRITERS: StoredWriterPrivilegeOf = () => 'undeclared'
 
-/** `browser_exec` -> host custody -> the causal `browser_exec` request -> `kernel.evaluateCausalProof`, relayed. */
-export function settleBrowserExecRound(
+/** The round settled before any kernel call: its host reject code beside the coaching hint. */
+const settledReject = (
+  path: string | undefined,
+  // Closed union: a pre-kernel reject code not registered in `reject-codes/browser.ts` is a compile error.
+  code: BrowserExecSettlementRejectCode,
+  hint: string,
+): SealedBrowserExecRound => ({ kind: 'settled', result: rejectedSettlement(path, code, hint) })
+
+/** `browser_exec` -> host custody -> the causal `browser_exec` request of the recorded navigations alone. */
+export function sealBrowserExecRound(
   state: RoundState,
   input: ProofScriptInput,
   host: BrowserExecHost,
   writerPrivilegeOf: StoredWriterPrivilegeOf = UNDECLARED_WRITERS,
-): RoundExecutionResult {
-  const fallbackPath = inferPathTemplate(input, state.exchanges)
-  // Closed union: a pre-kernel reject code not registered in `reject-codes/browser.ts` is a compile error.
-  const reject = (
-    code: BrowserExecSettlementRejectCode,
-    path = fallbackPath,
-    hint = BROWSER_EXEC_HINT,
-  ): RoundExecutionResult => rejectedSettlement(path, code, hint)
+): SealedBrowserExecRound {
+  const reject = (code: BrowserExecSettlementRejectCode) =>
+    settledReject(inferPathTemplate(input, state.exchanges), code, BROWSER_EXEC_HINT)
   const probe = navigationTagged(state, PROBE_TAG)
   const twin = navigationTagged(state, CLEAN_TWIN_TAG)
   if (probe === 'ambiguous' || twin === 'ambiguous') return reject('browser_exec_ambiguous_role')
   if (probe === null) return reject('browser_exec_missing_probe_navigation')
-  return judgeBrowserExecNavigations(state, input, host, { probe, twin }, writerPrivilegeOf)
+  return sealBrowserExecNavigations(state, input, host, { probe, twin }, writerPrivilegeOf)
 }
 
 /**
@@ -404,7 +407,7 @@ async function reflectedInertGate(
   input: ProofScriptInput,
   probe: BrowserAttestationRecord,
   sweep: BrowserExecRenderSweep,
-): Promise<RoundExecutionResult | null> {
+): Promise<SealedBrowserExecRound | null> {
   const mint = state.browserExecNonces.find(m => m.nonce === probe.attestationNonce)
   const page = executingPageOf(probe)
   if (mint === undefined || page === null) return null
@@ -414,7 +417,7 @@ async function reflectedInertGate(
   const browser = sweep.kind === 'bound' ? sweep : { kind: 'unavailable' as const }
   const failed = inertControlReject(await reflectedInertControlOf(probe, mint.nonce, page, browser))
   if (failed === null) return null
-  return rejectedSettlement(inferPathTemplate(input, state.exchanges), failed.code, failed.hint)
+  return settledReject(inferPathTemplate(input, state.exchanges), failed.code, failed.hint)
 }
 
 /** The judged pair of one round: its `probe` navigation and (optional) same-nonce clean twin. */
@@ -423,20 +426,20 @@ interface JudgedNavigations {
   readonly twin: BrowserAttestationRecord | null
 }
 
-/** Arm the judged pair as a causal `browser_exec` request on the round's sealed ledger and relay the kernel verdict. */
-function judgeBrowserExecNavigations(
+/** Arm the judged pair as a causal `browser_exec` request on the round's sealed ledger. */
+function sealBrowserExecNavigations(
   state: RoundState,
   input: ProofScriptInput,
   host: BrowserExecHost,
   { probe, twin }: JudgedNavigations,
   writerPrivilegeOf: StoredWriterPrivilegeOf,
-): RoundExecutionResult {
+): SealedBrowserExecRound {
   const fallbackPath = inferPathTemplate(input, state.exchanges)
   const reject = (
     code: BrowserExecSettlementRejectCode,
     path = fallbackPath,
     hint = BROWSER_EXEC_HINT,
-  ): RoundExecutionResult => rejectedSettlement(path, code, hint)
+  ) => settledReject(path, code, hint)
   if (state.browserExecNonces.length === 0) return reject('browser_exec_nonce_not_minted')
   const mint = state.browserExecNonces.find(m => m.nonce === probe.attestationNonce)
   if (mint === undefined) return reject('browser_exec_nonce_not_host_minted')
@@ -509,9 +512,8 @@ function judgeBrowserExecNavigations(
     exchangeIds: write ? [write.exchangeId] : [],
   }
   // The kernel verdict is relayed verbatim; a registered host next step rides after a rejection's kernel reason.
-  return relayBrowserExecCausal(host.causal.evaluate(arming.request), path, receipt, reason =>
-    kernelReasonHint(reason, probe),
-  )
+  const nextStep = (reason: string) => kernelReasonHint(reason, probe)
+  return { kind: 'armed', request: arming.request, path, receipt, nextStep }
 }
 
 /**
@@ -692,29 +694,29 @@ export async function sweptNavigationsOf(
 }
 
 /**
- * `browser_exec` settlement with the cross-principal render sweep: a recorded manual `probe` navigation (and any
- * manual slot ambiguity) stays authoritative and settles exactly as {@link settleBrowserExecRound}. With no manual
+ * `browser_exec` sealing with the cross-principal render sweep: a recorded manual `probe` navigation (and any
+ * manual slot ambiguity) stays authoritative and seals exactly as {@link sealBrowserExecRound}. With no manual
  * probe, an executing auto-armed `user.newPage()` lease supplies it (`liveWitnessNavigationsOf`); else the host sweeps the round's read templates as `principal_b` after the planting write and supplies the swept
  * render (with its pre-write twin when paired) as the judged probe; nothing swept settles as the missing-probe reject.
  * A manual reflected probe first passes the host's B4 inert-mint control ({@link reflectedInertGate}) on the same
- * round browser; {@link settleBrowserExecRound} alone judges recorded navigations only and runs no browser.
+ * round browser; {@link sealBrowserExecRound} alone reads recorded navigations only and runs no browser.
  */
-export async function settleBrowserExecRoundWithRenderSweep(
+export async function sealBrowserExecRoundWithRenderSweep(
   state: RoundState,
   input: ProofScriptInput,
   host: BrowserExecHost,
   sweep: BrowserExecRenderSweep,
   writerPrivilegeOf: StoredWriterPrivilegeOf,
-): Promise<RoundExecutionResult> {
-  const manual = () => settleBrowserExecRound(state, input, host, writerPrivilegeOf)
+): Promise<SealedBrowserExecRound> {
+  const manual = () => sealBrowserExecRound(state, input, host, writerPrivilegeOf)
   const probe = navigationTagged(state, PROBE_TAG)
   const twinSlot = navigationTagged(state, CLEAN_TWIN_TAG)
   if (probe !== null && probe !== 'ambiguous' && twinSlot !== 'ambiguous') {
     return (await reflectedInertGate(state, input, probe, sweep)) ?? manual()
   }
   if (probe !== null || twinSlot === 'ambiguous') return manual()
-  const judge = (pair: JudgedNavigations) =>
-    judgeBrowserExecNavigations(state, input, host, pair, writerPrivilegeOf)
+  const seal = (pair: JudgedNavigations) =>
+    sealBrowserExecNavigations(state, input, host, pair, writerPrivilegeOf)
   const emitCounter = (name: string) => sweep.kind === 'bound' && sweep.emitCounter(name)
   const live = await liveWitnessNavigationsOf(state, {
     prewrite: prewriteTwinsByRound.get(state) ?? null,
@@ -723,35 +725,35 @@ export async function settleBrowserExecRoundWithRenderSweep(
   })
   if (live.kind === 'tainted') {
     const path = inferPathTemplate(input, state.exchanges)
-    return rejectedSettlement(path, 'browser_exec_live_witness_self_tainted', live.hint)
+    return settledReject(path, 'browser_exec_live_witness_self_tainted', live.hint)
   }
   if (live.kind === 'witnessed') {
     const twin = live.twin === null ? null : sweptRecordOf(state, live.twin, CLEAN_TWIN_TAG)
-    return judge({ probe: live.probe, twin })
+    return seal({ probe: live.probe, twin })
   }
   if (sweep.kind === 'unavailable') return manual()
   const swept = await sweptNavigationsOf(state, sweep)
-  return swept === null ? manual() : judge(swept)
+  return swept === null ? manual() : seal(swept)
 }
 
-/** The prove host's attested browser-execution settlement (no manual probe navigation: the render sweep supplies one). */
-export async function settleHostBrowserExecRound(
+/** The prove host's sealed browser-execution round (no manual probe navigation: the render sweep supplies one). */
+export async function sealHostBrowserExecRound(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
-): Promise<RoundExecutionResult> {
+): Promise<SealedBrowserExecRound> {
   const credentialOf = (persona: string) => credentialFingerprintOf(core, persona)
   const host = { credentialOf, causal: hostBrowserExecCausalPort(core) }
   // DJ-CBR-1a: an armed Mode-2 page that executed is a cross-origin message delivery, judged before navigations.
   const delivery = await buildCrossSiteMessageDelivery(state, host.causal)
-  const message = settleCrossSiteMessageDelivery(delivery, state, input, host.causal)
+  const message = sealCrossSiteMessageDelivery(delivery, state, input)
   if (message !== null) return message
   // Stored writer privilege: declared tier, `anon` only when the write's broker wire record carries no credential.
   const wireOf = (id: string) =>
     evidenceFactLog(core.evidence)?.getExchange(id)?.wireCredentialProvenance
   const writerPrivilegeOf = (writer: string, exchangeId: string) =>
     storedWriterPrivilegeOf([...core.personaMap.values()], writer, wireOf(exchangeId) ?? null)
-  return settleBrowserExecRoundWithRenderSweep(
+  return sealBrowserExecRoundWithRenderSweep(
     state,
     { ...input, oracle: input.oracle.trim().toLowerCase() },
     host,

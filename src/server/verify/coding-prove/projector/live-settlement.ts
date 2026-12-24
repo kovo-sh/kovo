@@ -2,17 +2,24 @@
  * The live settlement of one oracle family through its pure projector (`layer: verify`, synchronous, zero sends): a
  * custody builder (`projector/builders/<name>.ts`) seals the finished round's host records into the projector's custody,
  * the family's `GENERATED_ORACLE_PROJECTORS` module hands it to the untouched kernel, and the builder relays the
- * kernel's own verdict. It covers the graph projectors without witness pointers, whose whole kernel input is custody.
+ * kernel's own verdict. `settleThroughProjector` covers the graph projectors without witness pointers, whose whole kernel
+ * input is custody; `evaluateIdSlotRequest` covers the causal families, whose id-slot projector places the round's ledger.
  */
+import type { RawFactExchangeInput } from '../../../kernel/fact-graph/types.ts'
+import type { CausalProofFacadeResult, CausalProofRequest } from '../../../kernel/index.ts'
 import type { ProjectorSettlementContext } from '../oracle-module-contract.ts'
 import {
   GENERATED_ORACLE_PROJECTORS,
   type OracleFamily,
 } from '../oracles/generated-oracle-projectors.ts'
+import { evaluateCausalProofWithKis, type CausalKisCore } from '../prove-causal-authz-settlement.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
+import type { IdSlotProjectorModule } from './exchange-id-projector.ts'
+import { liveInputOf } from './live-slot-facts.ts'
 import type {
   ExchangeRef,
   ProjectionOutcome,
+  ProveFact,
   UniversalProjectionInput,
   UniversalProjectorModule,
 } from './universal-fact-projector.ts'
@@ -68,4 +75,18 @@ export function settleThroughProjector<
       throw new Error(`${family} projector refused a live round: ${JSON.stringify(out.refusal)}`)
     return built.relay(out.result.verdict)
   }
+}
+
+/**
+ * Evaluate a causal family's kernel request as its id-slot projector assembles it (cited ids from the tagged facts, the
+ * ledger from their order, every other field sealed custody), through the run's one KIS tap.
+ */
+export function evaluateIdSlotRequest<C, I extends CausalProofRequest>(
+  core: CausalKisCore,
+  projector: IdSlotProjectorModule<string, RawFactExchangeInput, C, I>,
+  facts: readonly ProveFact<RawFactExchangeInput>[],
+  custody: C,
+): { readonly request: I; readonly result: CausalProofFacadeResult } {
+  const request = liveInputOf(projector.family, projector.assemble({ facts, custody }))
+  return { request, result: evaluateCausalProofWithKis(core, request) }
 }

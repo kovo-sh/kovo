@@ -41,18 +41,14 @@ import type { BrowserExecCausalRequest } from '../../kernel/index.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
 import { inertMintOf } from './prove-browser-exec-twin-controls.ts'
-import {
-  relayBrowserExecCausal,
-  type BrowserExecCausalPort,
-  type BrowserExecVulnClass,
+import type {
+  BrowserExecCausalPort,
+  BrowserExecVulnClass,
+  SealedBrowserExecRound,
 } from './prove-causal-browser-exec-producer.ts'
 import { roundCrossSitePagesOf, type CrossSitePageRecord } from './prove-cross-site-settlement.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
-import {
-  inferPathTemplate,
-  type RoundExecutionResult,
-  type RoundState,
-} from './prove-round-state.ts'
+import { inferPathTemplate, type RoundState } from './prove-round-state.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 
 /** The arming of one round's message delivery: no Mode-2 execution, a named host gap, or the kernel request. */
@@ -438,28 +434,22 @@ async function messageDeliveryOf(
 }
 
 /**
- * The settlement hook (`settleHostBrowserExecRound`): a Mode-2 message round is judged here (`null`: the round has
- * no armed cross-site execution, so the navigation paths judge it).
+ * The sealing hook (`sealHostBrowserExecRound`): a Mode-2 message round is sealed here (`null`: the round has no armed
+ * cross-site execution, so the navigation paths seal it).
  */
-export function settleCrossSiteMessageDelivery(
+export function sealCrossSiteMessageDelivery(
   built: CrossSiteMessageDelivery,
   state: RoundState,
   input: ProofScriptInput,
-  causal: BrowserExecCausalPort,
-): RoundExecutionResult | null {
+): SealedBrowserExecRound | null {
   const path = inferPathTemplate(input, state.exchanges)
   switch (built.kind) {
     case 'none':
       return null
     case 'unarmed':
-      return rejectedSettlement(path, built.reason, MESSAGE_HINT)
+      return { kind: 'settled', result: rejectedSettlement(path, built.reason, MESSAGE_HINT) }
     case 'armed':
-      return relayBrowserExecCausal(
-        causal.evaluate(built.request),
-        path,
-        built.receipt,
-        () => MESSAGE_HINT,
-      )
+      return { ...built, path, nextStep: () => MESSAGE_HINT }
     default:
       return assertNever(built)
   }

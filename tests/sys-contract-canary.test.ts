@@ -47,7 +47,11 @@ import test, { after, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runInContext } from 'node:vm'
 import ts from 'typescript-v6'
-import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
+import {
+  browserExecTestHost,
+  sealedLoad,
+  settleBrowserExecRound,
+} from './helpers/browser-exec-causal-host.ts'
 
 import { coordinatorInstructions } from '../src/server/runtime/agent/agent-prompts.ts'
 import {
@@ -156,7 +160,6 @@ import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../src/server/boundary/brows
 import {
   mintBrowserExecNonce,
   recordBrowserAttestation,
-  settleBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import { adoptRecordedValue, newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'

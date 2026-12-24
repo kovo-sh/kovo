@@ -13,7 +13,6 @@ import {
 import { assertNever } from '../../../run-status.ts'
 import type { ProjectorSettlementContext } from '../oracle-module-contract.ts'
 import { GENERATED_ORACLE_PROJECTORS } from '../oracles/generated-oracle-projectors.ts'
-import { evaluateCausalProofWithKis } from '../prove-causal-authz-settlement.ts'
 import {
   buildSensitiveDisclosureCausalRequest,
   type SensitiveDisclosureBindResult,
@@ -27,7 +26,7 @@ import { resolveOracleRoute } from '../prove-oracle-routing.ts'
 import { withRejectFacts, type RoundRejectFacts } from '../prove-reject-facts-types.ts'
 import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
 import { confirmedSettlement, rejectedSettlement } from '../prove-terminal-evidence.ts'
-import { liveInputOf } from './live-slot-facts.ts'
+import { evaluateIdSlotRequest } from './live-settlement.ts'
 
 /** The route's canonical name (it rides the `field_scope_rls` settlement kind, dispatched by name). */
 export const SENSITIVE_DISCLOSURE_ORACLE = 'sensitive_disclosure'
@@ -162,11 +161,8 @@ export function evaluateBoundDisclosure(
     roundFactExchanges(core, state),
   )
   const { sensitive_disclosure: projector } = GENERATED_ORACLE_PROJECTORS
-  const request = liveInputOf(
-    projector.family,
-    projector.assemble({ facts: ledger.map(exchange => ({ exchange, arms: [] })), custody }),
-  )
-  const result = evaluateCausalProofWithKis(core, request)
+  const facts = ledger.map(exchange => ({ exchange, arms: [] }))
+  const { request, result } = evaluateIdSlotRequest(core, projector, facts, custody)
   core.onCounter?.(
     result.ok
       ? 'coding_prove.sensitive_disclosure.causal_confirmed'

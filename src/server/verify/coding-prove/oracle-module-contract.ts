@@ -21,7 +21,11 @@
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ResolvedAutoArmerPlan, SettlementArm } from './auto-armer/types.ts'
+import type { StoredSinkAttempt } from './auto-armer/families/stored-sink.ts'
+import type { DropWatch } from './projector/builders/blind-exec-sentinel.ts'
+import type { EgressDrain } from './projector/builders/egress-exfil.ts'
 import type { PreparedDisclosure } from './projector/disclosure-settlement.ts'
+import type { SealedBrowserExecRound } from './prove-causal-browser-exec-producer.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import type { SealedRoundFacts } from './prove-sealed-round-facts.ts'
@@ -63,13 +67,22 @@ export type ProjectorSettlementContext = Pick<RouteSettlementContext, 'core' | '
 /**
  * What the host's preparation step (`preparations/<name>.ts`) did for an arm before its settlement ran:
  *   - `transcript`: any control it sent is an ordinary recorded exchange of the round;
- *   - `disclosure` / `timing_dose`: the facts its sends produced that no recorded exchange carries (the bound citation of a
- *     `sensitive_disclosure` round, the host-timed dose trials).
+ *   - every other kind: the facts its sends or waits produced that no recorded exchange carries (the bound citation of a
+ *     `sensitive_disclosure` round, the host-timed dose trials, the closed drop-tree watch of a `blind_exec_sentinel`
+ *     round, the drained OOB callbacks of an `egress_exfil` round, a `browser_exec` round's sealed navigations and its
+ *     stored-sink re-arms).
  */
 export type PreparedRound =
   | { readonly kind: 'transcript' }
   | { readonly kind: 'disclosure'; readonly disclosure: PreparedDisclosure }
   | { readonly kind: 'timing_dose'; readonly collection: TimingDoseCollection }
+  | { readonly kind: 'drop_watch'; readonly watch: DropWatch }
+  | { readonly kind: 'oob_drain'; readonly drain: EgressDrain }
+  | {
+      readonly kind: 'browser_exec'
+      readonly round: SealedBrowserExecRound
+      readonly rearmed: readonly StoredSinkAttempt[]
+    }
 
 /** A round its arm settles, or one the arm's oracle does not judge: the terminal settlement's. */
 export type Preparation = PreparedRound | { readonly kind: 'terminal' }

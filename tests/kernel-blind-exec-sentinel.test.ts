@@ -61,7 +61,7 @@ const PRE_PROBE = 'causal_effect_unwitnessed:blind_exec_pre_probe_observation'
 /**
  * Each retired C65-W0K3 FP corpus case, replayed as its host-producer analog on the causal kernel (operands lifted to
  * the >= 128-bit host floor). Classes the causal round cannot represent are named, never silently dropped:
- *  - `single-pair-coincidence` one-pair-only: the settlement settles BOTH host pairs (`prove-blind-exec-settlement.ts`);
+ *  - `single-pair-coincidence` one-pair-only: the settlement settles BOTH host pairs (`projector/builders/blind-exec-sentinel.ts`);
  *    reused / equal operands: every pair's operands are fresh >= 96-bit host mints (`prove-blind-exec-mints.ts`).
  */
 type Analog = readonly [why: string, tweak: Partial<BlindExecCausalHostRound>, want: string]
