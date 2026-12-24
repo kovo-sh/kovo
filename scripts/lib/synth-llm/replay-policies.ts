@@ -36,7 +36,10 @@ export function scriptedPolicy(
 
 /** Strict-replay divergence counters: any non-zero value means playback did not follow the recording. */
 export interface ReplayDivergence {
-  /** Requests no unclaimed recorded entry matched: tool-bearing (settled) or tool-less (no `<key>#text` turn). */
+  /**
+   * Requests no unclaimed recorded entry matched: tool-bearing (settled) or tool-less (no `<key>#text` turn), and
+   * tool-bearing requests whose claimed entry recorded no tool call (a text-only reply the tool wire cannot replay).
+   */
   readonly unmatched: number
   /** Entries served for a different turn index than the one recorded. */
   readonly outOfOrder: number
@@ -144,6 +147,8 @@ export function replayCassettePolicy(
         tc => view.toolNames.includes(tc.name) || view.wireToolNames.includes(tc.name),
       )
       droppedCalls += entry.toolCalls.length - offered.length
+      // A recorded text-only reply to a tool-bearing turn: the scripted settle below is not the recording.
+      if (entry.toolCalls.length === 0) unmatched += 1
       const calls = offered.map(tc => ({
         name: tc.name,
         arguments: resolvePlaceholders(tc.arguments, scope) as JsonRecord, // strict parse: always an object

@@ -1264,7 +1264,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       effectiveConfigHash,
       certifying: cohort.certifying,
       nonCertifyingReason: cohort.nonCertifyingReason,
-      ...(cohort.kind === 'incomplete' ? { missingCells: cohort.missingCells, failedCells: cohort.failedCells } : {}),
+      ...(cohort.kind === 'incomplete'
+        ? { missingCells: cohort.missingCells, failedCells: cohort.failedCells, invalidCells: cohort.invalidCells }
+        : {}),
       wallMs: Date.now() - started,
       args: {
         apps: args.apps, seeds: args.seeds, modes: args.modes, budgetUsd: args.budgetUsd,
