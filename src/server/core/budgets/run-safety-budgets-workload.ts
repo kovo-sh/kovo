@@ -68,9 +68,23 @@ export const SWARM_AGENT_HOST_MEMORY_BOUNDS = Object.freeze({
   bytesPerAgent: 512 * 1024 * 1024,
 } as const)
 
-/** Live agents (Root included, >= 1) the host's physical memory runs at once (`SWARM_AGENT_HOST_MEMORY_BOUNDS`). Pure. */
-export function resolveSwarmAgentHostCeiling(hostMemoryBytes: number): number {
-  const agents = finiteNonNegative(hostMemoryBytes) / SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
+/** Memory the swarm may still take: the kernel's `MemAvailable` minus what the warm lab standbys are about to use. */
+export interface HostMemoryHeadroom {
+  readonly memAvailableBytes: number
+  readonly standbyReserveBytes: number
+}
+
+/**
+ * Live agents (Root included, >= 1) the host runs at once (`SWARM_AGENT_HOST_MEMORY_BOUNDS`): sized from the live
+ * `MemAvailable - standbyReserve` headroom, or from a plain byte count (total RAM, which ignores what is in use). Pure.
+ */
+export function resolveSwarmAgentHostCeiling(hostMemory: number | HostMemoryHeadroom): number {
+  const bytes =
+    typeof hostMemory === 'number'
+      ? finiteNonNegative(hostMemory)
+      : finiteNonNegative(hostMemory.memAvailableBytes) -
+        finiteNonNegative(hostMemory.standbyReserveBytes)
+  const agents = bytes / SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
   return Math.max(1, Math.floor(agents))
 }
 

@@ -136,7 +136,10 @@ export interface CodingSwarmToolHandlers {
   ): Promise<CodingSwarmToolOutput>
   kovoBoard(argv: string[], stdin: string | undefined): CodingSwarmToolOutput
   /** `kovo-graph` read-only query over the run plane's code graph (`code-graph-plane.ts`); `stdin` feeds `symbols -`. */
-  kovoGraph(argv: string[], stdin: string | undefined): CodingSwarmToolOutput
+  kovoGraph(
+    argv: string[],
+    stdin: string | undefined,
+  ): CodingSwarmToolOutput | Promise<CodingSwarmToolOutput>
   /** Every command that is not one plain builtin call (`argv` is the parsed `command`). */
   shell(
     command: string,

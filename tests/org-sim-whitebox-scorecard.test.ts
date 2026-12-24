@@ -566,7 +566,11 @@ test('worker attribution counts the session ids a real worker-shell-pool opens (
   t.after(() => pool.close())
   const signal = new AbortController().signal
   const shared = await pool.acquire(signal)
-  const dedicated = await pool.acquire(signal, { scratchDir: '/s', sharedDir: '/d' })
+  const dedicated = await pool.acquire(signal, {
+    kind: 'sticky',
+    scratchDir: '/s',
+    sharedDir: '/d',
+  })
   await shared.release()
   await dedicated.release()
   assert.equal(opened.length, 2)

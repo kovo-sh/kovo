@@ -44,7 +44,7 @@ export type CodeGraphArgv =
       readonly db: string | null
       /** `[<cmd>, ...args]`. */
       readonly argv: readonly string[]
-      readonly options: Omit<QueryOptions, 'stdin'>
+      readonly options: Omit<QueryOptions, 'stdin' | 'spawnChild'>
     }
 
 function parseDepth(raw: string | undefined): WalkDepth | null {
