@@ -1,12 +1,14 @@
 /**
- * The 22 empirical real-world wire transforms (`T01`-`T22`) of the TP-invariance + mirror-decoy fuzzer: encodings real
+ * The 26 empirical real-world wire transforms (`T01`-`T26`) of the TP-invariance + mirror-decoy fuzzer: encodings real
  * stacks were observed serving for the same authorization behavior (login-redirect denial grammars, PRG Location
  * shapes, envelope / bare denials, slashless special-scheme Locations, multipart / bracketed / method-override request
  * bodies, JSON:API envelopes, stringified ids, prose-embedded canaries, UJS script responses, HTML canary contexts,
  * redirect refresh bodies, Content-Type lies ...). Each transform keeps the authorization facts intact, so a confirmed TP
  * should survive (a drop is an FN death-map row) and a rejecting clean twin must stay rejected (strict 0.0% FP).
  * Pure protocol abstractions: zero app names, zero framework hardcoding, zero semantic keyword matching. Host order is
- * never permuted: appended exchanges go after every recorded exchange.
+ * never permuted: added exchanges go after every recorded exchange (`T23`: before every recorded exchange).
+ * `T23`-`T26` rewrite no recorded exchange: they add the benign background traffic a real session records around the
+ * proof (`tp-invariance-noise-wire.mts`), none of which carries a canary, a victim id or a capability.
  */
 import type { CorpusCase, CorpusExchange } from './tp-invariance-replay.mts'
 import type { TransformAxis, WireTransform } from './tp-invariance-transforms.mts'
@@ -35,6 +37,12 @@ import {
   targetIdOf,
   variantOf,
 } from './tp-invariance-empirical-wire.mts'
+import {
+  noiseMetadataRead,
+  noiseNotFoundPage,
+  noisePostProbeWrite,
+  noiseSiblingRead,
+} from './tp-invariance-noise-wire.mts'
 import {
   appendQuery,
   deepMapJson,
@@ -370,7 +378,7 @@ function t22CtLie(c: CorpusCase): void {
     if (ex.status >= 200 && ex.status < 300 && ex.body) setContentType(ex, 'image/webp')
 }
 
-/** `T01`-`T22`, registered in their natural axes (stable order; ids carry the `Tnn-` empirical tag). */
+/** `T01`-`T26`, registered in their natural axes (stable order; ids carry the `Tnn-` empirical tag). */
 export const EMPIRICAL_TRANSFORMS: readonly WireTransform[] = [
   e('session_status', 'T01-anon-login-302-grammar', c =>
     anonDenials(c).forEach(ex => redirectDenial(ex, loginLocation(ex))),
@@ -409,6 +417,10 @@ export const EMPIRICAL_TRANSFORMS: readonly WireTransform[] = [
   e('path_routing', 'T20-query-composite-id', t20QueryComposite),
   e('outbound_chain', 'T21-redirect-refresh-body', t21RefreshBody),
   e('redirect_headers', 'T22-ct-lie-image', t22CtLie),
+  e('path_routing', 'T23-safe-metadata-get', noiseMetadataRead),
+  e('redirect_headers', 'T24-html-404-unused-set-cookie', noiseNotFoundPage),
+  e('session_status', 'T25-post-probe-unrelated-write', noisePostProbeWrite),
+  e('path_routing', 'T26-unrelated-sibling-read', noiseSiblingRead),
 ]
 
 /** Looks up an empirical transform by its `Tnn` tag (stack definitions reference transforms by tag). */

@@ -414,7 +414,7 @@ const OUTBOUND: readonly WireTransform[] = [
   ),
 ]
 
-/** Every registered single transform (6 axes + the empirical `T01`-`T22` set, stable order). */
+/** Every registered single transform (6 axes + the empirical `T01`-`T26` set, stable order). */
 export const WIRE_TRANSFORMS: readonly WireTransform[] = [
   ...PATH,
   ...BODY,

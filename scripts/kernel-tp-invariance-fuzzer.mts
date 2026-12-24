@@ -6,7 +6,7 @@
  *
  * Every replayable confirmed TP of `tests/parity/corpus/*.json` and every rejecting clean twin sharing its archetype
  * (auto-discovered) replays through the untouched kernel under ~40 semantic-preserving wire / framework transforms over
- * 6 axes (`scripts/lib/tp-invariance-transforms.mts`) + the 22 empirical real-world transforms `T01`-`T22`
+ * 6 axes (`scripts/lib/tp-invariance-transforms.mts`) + the 26 empirical real-world transforms `T01`-`T26`
  * (`scripts/lib/tp-invariance-transforms-empirical.mts`), a deterministic 400-pair cross-axis matrix and the top-10
  * empirical multi-transform stacks (`scripts/lib/tp-invariance-stacks.mts`). Every transformed case keeps host order and
  * gets its rewritten bodies' `Content-Length` recomputed (`scripts/lib/tp-invariance-conservation.mts`).

@@ -94,6 +94,18 @@ test('a multi-spawn Root turn runs as one parallel batch; wait_for_workers split
   assert.equal(barrier.counts.get('tool_batch.single'), 3)
 })
 
+test('a multi-tool turn ending in finish_scan commits its whole fan-out before the finish', async () => {
+  const turn = await batchCounters([
+    'spawn_worker',
+    'spawn_worker',
+    'message_worker',
+    'finish_scan',
+  ])
+  assert.equal(turn.counts.get('tool_batch.parallel'), 1, 'the fan-out is one parallel batch')
+  assert.equal(turn.counts.get('tool_batch.single'), 1, 'finish_scan runs alone, after it')
+  assert.deepEqual(turn.order, ['c0', 'c1', 'c2', 'c3'])
+})
+
 test('Root prompts own the full loop over the shared plane pointers, with a condition-gated spawn opening', () => {
   const brief = renderRootBrief({
     target: 'http://127.0.0.1:9/',

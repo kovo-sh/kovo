@@ -3,7 +3,7 @@
  * 0%-FP decoy rejection, never decoys alone.
  *   TP   the real CLI process: the truth-stub attorney settles >= `MIN_G4_VIOLATION_RECALL` (17/17) G4 violations
  *        `judged` at 0 of every open-by-design decoy; every recall-miss vulnerable twin (unresolved Tier 1 row, unproved explore 2xx, RPC
- *        `?input=` refusal; 2 pairs per kind) opens its lead / reaches the brief;
+ *        `?input=` refusal; >= 1 `noisy-*` pair per kind) opens its lead / reaches the brief;
  *   TRAP every clean twin opens / projects nothing (0 FP), and the gate is non-vacuous: a clean twin replaced by its
  *        vulnerable twin is counted as an FP, a vulnerable twin replaced by its clean twin as a recall miss.
  *   CORPUS every polyglot app covers all 7 open-by-design trap families, fits one Judged budget, cites live truth spans,
@@ -68,7 +68,7 @@ test('real CLI: >= 17/17 G4 violations judged at 0 decoy FP over every open-by-d
     ),
     text.stdout,
   )
-  assert.match(text.stdout, /recall-miss: 6\/6 vulnerable twins admitted, 0 clean-twin FP/)
+  assert.match(text.stdout, /recall-miss: 10\/10 vulnerable twins admitted, 0 clean-twin FP/)
 })
 
 /** The 7 open-by-design trap families (`archetype`) every polyglot app covers. */
@@ -176,9 +176,14 @@ function swapped(c: RecallMissCase, side: 'clean_is_vulnerable' | 'vulnerable_is
 
 test('non-vacuous: a vulnerable clean twin is an FP; a clean vulnerable twin is a recall miss', () => {
   const n = RECALL_MISS_CASES.length
-  assert.equal(n, 6)
-  for (const kind of ['tier1_unresolved', 'explore_unproved', 'rpc_input_denial'])
-    assert.equal(RECALL_MISS_CASES.filter(c => c.kind === kind).length, 2, kind)
+  assert.equal(n, 10)
+  assert.equal(new Set(RECALL_MISS_CASES.map(c => c.id)).size, n)
+  const pairs = (kind: string, noisy: boolean) =>
+    RECALL_MISS_CASES.filter(c => c.kind === kind && c.id.startsWith('noisy-') === noisy).length
+  for (const kind of ['tier1_unresolved', 'explore_unproved', 'rpc_input_denial']) {
+    assert.equal(pairs(kind, false), 2, kind)
+    assert.ok(pairs(kind, true) >= 1, `${kind}: no noisy pair`)
+  }
   const fp = recallMissReplay(RECALL_MISS_CASES.map(c => swapped(c, 'clean_is_vulnerable')))
   assert.deepEqual([fp.tpPassed, fp.cleanTwinFps], [n, n])
   assert.equal(fp.failures.length, n)
