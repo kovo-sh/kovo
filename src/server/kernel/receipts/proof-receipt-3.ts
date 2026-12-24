@@ -133,10 +133,12 @@ const requestLeafValues = (e: ReceiptTranscriptEntry): ReadonlySet<string> =>
       .map(([, v]) => v),
   )
 
+/** Separators between runs of the `isValidBaselineObjectId` id alphabet. */
+// @syntactic-regex: wire-grammar kernel entity-id alphabet (`value-provenance.ts` BASELINE_ID_RE) — no wordlist
+const NON_ID_CHARS = /[^A-Za-z0-9_.:-]+/
 /** `v` holds an id-grade run (the kernel entity-id floor, `isValidBaselineObjectId`): never a bare `true` / `1` / `en`. */
-// @syntactic-regex: wire-grammar
 const carriesIdGradeRun = (v: string): boolean =>
-  v.split(/[^A-Za-z0-9_.:-]+/).some(isValidBaselineObjectId)
+  v.split(NON_ID_CHARS).some(isValidBaselineObjectId)
 
 /**
  * R3-05 P0 bf50bdf0c2: the exchange whose request already carried a value the probe's query / body adds over the
