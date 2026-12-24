@@ -45,7 +45,7 @@ import {
   signInAt,
   startIdpLab,
 } from './helpers/lab-idp-lab.ts'
-import { DB_REFUSED, gatewayStdout } from './helpers/lab-supabase-gateway.ts'
+import { databaseAnswer, gatewayStdout } from './helpers/lab-supabase-gateway.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -363,11 +363,17 @@ function bootWorld(
       const cmd = args.join(' ')
       if (cmd.startsWith('ps -q --filter'))
         return ok(cmd.endsWith('=supabase-db') ? 'db0000c0ffee\n' : 'kovo0000c0ffee\n')
-      if (args[2] === 'db0000c0ffee') return DB_REFUSED
+      if (args[0] === 'exec' && args.includes('db0000c0ffee')) return databaseAnswer(args)
       if (args[1] === '-i' && options?.input?.includes('"requests"')) {
-        const jwtSecret = secrets()['KOVO_SUPABASE_JWT_SECRET'] ?? ''
-        const account = { ...ADA, id: '11111111-1111-4111-8111-111111111111' }
-        return ok(gateway(gatewayStdout({ jwtSecret, account, emailSignIn: true }, options.input)))
+        const minted = (name: string) => secrets()[`KOVO_SUPABASE_${name}`] ?? ''
+        const stack = {
+          jwtSecret: minted('JWT_SECRET'),
+          s3AccessKeyId: minted('S3_ACCESS_KEY_ID'),
+          s3SecretAccessKey: minted('S3_SECRET_ACCESS_KEY'),
+          account: { ...ADA, id: '11111111-1111-4111-8111-111111111111' },
+          emailSignIn: true,
+        }
+        return ok(gateway(gatewayStdout(stack, options.input)))
       }
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.NetworkSettings.Networks')) return ok('{}\n')
@@ -507,9 +513,10 @@ describe('kovo lab boot', () => {
 })
 
 describe("a lab's Supabase stack", () => {
-  const STACK = ['auth', 'bootstrap', 'db', 'kong', 'migrate', 'rest', 'roles', 'seed'].map(
-    s => `supabase-${s}`,
-  )
+  const STACK = [
+    ...['auth', 'bootstrap', 'buckets', 'db', 'kong', 'migrate', 'rest', 'roles', 'seed'],
+    'storage',
+  ].map(s => `supabase-${s}`)
   const manifest = { supabase: { accounts: [ADA] } }
   const started = (world: ReturnType<typeof bootWorld>) =>
     Object.keys(world.services().services)
@@ -546,7 +553,7 @@ describe("a lab's Supabase stack", () => {
 
     const record = readFileSync(join(world.home, 'labs', `${world.project}.json`), 'utf8')
     const minted = Object.entries(world.secrets()).filter(([name]) => name.startsWith('KOVO_SUPA'))
-    assert.equal(minted.length, 7)
+    assert.equal(minted.length, 9)
     for (const [name, value] of minted)
       for (const [where, text] of Object.entries({
         record,

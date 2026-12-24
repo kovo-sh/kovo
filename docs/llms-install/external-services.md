@@ -25,7 +25,8 @@ Never let the lab call a real third-party service when a fake can answer. Try th
    API and OAuth apps), `stripe`, `slack`, `clerk`, `aws` (Amazon S3 and S3-compatible object storage only; see "S3
    object storage" below) and `resend` (sending email; see "Email through Resend" below). For any other vendor, use
    step 4. Use Emulate only when the app's SDK can be pointed at it with config or env alone (a base URL or host
-   setting); never patch app code.
+   setting); never patch app code. Supabase is not an Emulate service: Kovo runs its own images, Storage included. Read
+   https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/supabase.md.
 3. **Anything else local: a stand-in container**, such as a database, when neither Kovo nor Emulate covers it. Object
    storage is not one of them: use the `aws` fake.
 4. **Last resort: the real service in test mode.** Use test-mode keys in `.kovo/.env` and list the host in
@@ -488,7 +489,7 @@ claimed app). Clerk cannot deliver webhooks into the lab, so a Clerk webhook han
 ## Faked vendor hosts (transparent mode)
 
 For every vendor whose decision is `"use": "fake"`, the lab's name server answers the vendor's API host
-(`api.stripe.com`, `api.github.com`, `slack.com`, `api.clerk.com`, `s3.amazonaws.com`, `api.resend.com`) with `kovo-egress`, which sends HTTPS for it to the
+(`api.stripe.com`, `api.github.com`, `github.com`, `slack.com`, `api.clerk.com`, `s3.amazonaws.com`, `api.resend.com`) with `kovo-egress`, which sends HTTPS for it to the
 `emulate` service. There, Kovo's layer presents a certificate for that host from a certificate authority Kovo created
 for this lab, and hands the request to the matching fake. The app needs no base URL, no proxy setting and no code
 change, whatever HTTP client it uses. The ready message lists each route
@@ -522,7 +523,8 @@ mounts read-only, so it works in `read_only: true` services; do not name a servi
 Images build before Emulate starts, so the fakes are not reachable while images build. A build step that calls a
 faked vendor host (for example prerendering a page that fetches vendor data) is blocked, never sent to the real
 vendor, and listed in `data.blockedHosts` with `"phases": ["build"]`. A faked host cannot also be listed in
-`externalServices`; `kovo lab boot` refuses that. What happens next depends on the build:
+`externalServices`; `kovo lab boot` refuses that. `github.com` is the exception: it is faked only while the lab runs, for
+sign-in with GitHub, so a build that downloads from it may list it in `buildHosts`. What happens next depends on the build:
 
 - If the build keeps going (it logs the failed fetch and renders the page later), nothing to do.
 - If the build fails, a fake URL in `build.args` does not help either (no fake runs during the build). Pick, in

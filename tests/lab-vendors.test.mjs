@@ -496,6 +496,30 @@ test('fakedVendorHosts lists every host of each faked vendor, and none of a test
   )
 })
 
+test('github.com is faked while the lab runs, and an image build still downloads from it', async t => {
+  const reports = [{ vendor: 'github', use: 'fake' }]
+  const sidecars = [{ service: 'github', composeService: 'emulate' }]
+  const hosts = rows => rows.map(r => r.host).sort()
+  assert.deepEqual(hosts(await vendors.fakeVendorRoutes(ROOT, reports, sidecars)), [
+    'api.github.com',
+    'github.com',
+  ])
+  assert.deepEqual(
+    hosts(await vendors.fakedVendorHosts(ROOT, reports)),
+    ['api.github.com'],
+    'what a build is blocked from',
+  )
+
+  // Listed for the running lab it contradicts the fake; the way out for a build is `buildHosts`.
+  const listed = repoWith(t, {
+    vendors: { github: { uses: ['oauth'] } },
+    externalServices: [{ name: 'GitHub', host: 'github.com', mode: 'test' }],
+  })
+  const refused = await vendors.settleLabVendors(listed)
+  assert.equal(refused.kind, 'invalid')
+  assert.match(refused.reason, /downloads from github\.com, list it in buildHosts instead/)
+})
+
 test('committed_vendor_key stops firing once the variable is overridden in .kovo/.env or a lab service', async t => {
   const repo = repoWith(t)
   const live = `sk_${'live'}_${BODY}`

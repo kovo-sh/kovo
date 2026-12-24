@@ -21,7 +21,10 @@ export const vendor = {
   label: 'GitHub',
   // API host names the app's SDK calls: with `use: 'fake'` the lab routes them to this fake over HTTPS (transparent
   // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
-  hosts: ['api.github.com'],
+  hosts: ['api.github.com', 'github.com'],
+  // Sign-in with GitHub (`/login/oauth`) is on the same host as git, so only the running lab gets the fake there: an image
+  // build still downloads code from the real github.com, when the lab file lists it.
+  runtimeOnlyHosts: ['github.com'],
   seedHosts: () => [],
   assetHosts: [],
   testKey: null,

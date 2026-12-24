@@ -19,6 +19,7 @@ const MAIL_CATCHER = { host: 'mock-smtp', port: 2525 }
 export const vendor = {
   label: 'Resend',
   hosts: ['api.resend.com'],
+  runtimeOnlyHosts: [],
   seedHosts: () => [],
   assetHosts: [],
   testKey: null,

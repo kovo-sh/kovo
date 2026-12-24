@@ -28,6 +28,7 @@ export const vendor = {
   label: 'Amazon S3',
   // The global endpoint; the seed adds the region's and each seeded bucket's own host name.
   hosts: ['s3.amazonaws.com'],
+  runtimeOnlyHosts: [],
   seedHosts: seed => {
     const region = seedRegion(seed)
     const regional = REGION.test(region) ? [`s3.${region}.amazonaws.com`] : []

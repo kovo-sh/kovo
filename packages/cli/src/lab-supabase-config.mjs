@@ -7,6 +7,7 @@
 // app's `supabase` folder and only named here; they run inside the lab.
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join, posix } from 'node:path'
+import { readSeed } from './lab-emulate.mjs'
 import { entryOrigin } from './lab-entry.mjs'
 import { SUPABASE_PROVIDERS } from './lab-idp.mjs'
 import { readManifestObject } from './lab-vendors.mjs'
@@ -22,17 +23,23 @@ import { containment } from './path-containment.mjs'
  * @typedef {{ kind: 'on', url: string, alias: string, postgres: 15 | 17, folder: SupabaseFolder, migrations: Migration[],
  *   seeds: string[], settings: SettingReport[], env: Record<SettingTarget, Record<string, string>>, redirectPaths: string[],
  *   adminEmail: string, external: ExternalProvider[], hooks: { env: string, uri: string }[], accounts: SupabaseAccount[],
- *   untested: string[] }} SupabaseOn `env`: the settings as each service reads them; `hooks`: `env`, the prefix
+ *   buckets: StorageBucket[], untested: string[] }} SupabaseOn `env`: the settings as each service reads them; `hooks`: `env`, the prefix
  *   of its variables; `untested`: what the lab leaves out
  * @typedef {{ kind: 'off' } | { kind: 'invalid', reason: string } | SupabaseOn} LabSupabase
- * @typedef {'auth' | 'rest' | 'migrate'} SettingTarget
- * @typedef {keyof typeof SUPABASE_PROVIDERS} ExternalProvider
+ * @typedef {'auth' | 'rest' | 'migrate' | 'storage'} SettingTarget
+ * @typedef {{ kind: 'sign_in_fake', name: keyof typeof SUPABASE_PROVIDERS }
+ *   | { kind: 'github_fake', clientId: string, clientSecret: string }} ExternalProvider a provider Supabase Auth signs in
+ *   with: one the lab's sign-in fake serves, or GitHub on Kovo's GitHub fake, with the OAuth app its seed registers
+ * @typedef {{ id: string, public: boolean | null, fileSizeLimit: number, allowedMimeTypes: string[] | null }} StorageBucket
+ *   one `[storage.buckets.<id>]`; null: the app sets nothing, so the bucket keeps what the app's own SQL gave it
  */
 
 /** The port of the lab's Supabase gateway. */
 export const GATEWAY_PORT = 8000
 /** The gateway's origin, for browsers and servers alike. @param {string} alias its lab-unique name */
 export const supabaseOrigin = alias => entryOrigin(alias, GATEWAY_PORT)
+/** Where a provider sends the browser back to. @param {string} url the gateway's origin */
+export const authCallback = url => `${url}/auth/v1/callback`
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isText = v => typeof v === 'string' && v.trim() !== ''
@@ -52,12 +59,24 @@ const PASSWORD_CLASSES = Object.freeze({
   lower_upper_letters_digits_symbols: `${LOWER}:${UPPER}:${DIGITS}:!@#$%^&*()_+-=[]{};'\\\\:"|<>?,./\`~`,
 })
 
+const SIZE = /^(\d+(?:\.\d+)?) ?([kmgtp]?)i?b?$/i
+/** A size as the CLI reads one: a number of bytes, or a text whose units are powers of 1024 ("5MB" and "5MiB" are the same). */
+function sizeBytes(value) {
+  if (typeof value === 'number') return value
+  const [, amount, unit] = SIZE.exec(value) ?? []
+  return Math.trunc(Number(amount) * 1024 ** ' kmgtp'.indexOf(unit.toLowerCase() || ' '))
+}
+
 /** What a setting's value may be. */
 const TYPES = Object.freeze({
   flag: { says: 'true or false', ok: v => typeof v === 'boolean' },
   count: { says: 'a whole number', ok: v => Number.isSafeInteger(v) && v >= 0 },
   names: { says: 'a list of schema names', ok: v => isTextList(v) && v.length > 0 && v.every(n => DB_NAME.test(n)) },
   duration: { says: 'a duration such as "1s"', ok: v => isText(v) && /^(\d+(ms|s|m|h))+$/.test(v) },
+  size: {
+    says: 'a size above zero such as "50MiB"',
+    ok: v => (typeof v === 'number' ? Number.isSafeInteger(v) : isText(v) && SIZE.test(v)) && sizeBytes(v) > 0,
+  },
   passwords: {
     says: `one of ${Object.keys(PASSWORD_CLASSES).map(k => JSON.stringify(k)).join(', ')}`,
     ok: v => typeof v === 'string' && Object.hasOwn(PASSWORD_CLASSES, v),
@@ -96,11 +115,20 @@ const SETTINGS = Object.freeze([
   ['auth.rateLimit.tokenRefresh', 'count', 150, 'auth', 'GOTRUE_RATE_LIMIT_TOKEN_REFRESH'],
   ['auth.rateLimit.signInSignUps', 'count', 30, 'auth', 'GOTRUE_RATE_LIMIT_OTP'],
   ['auth.rateLimit.tokenVerifications', 'count', 30, 'auth', 'GOTRUE_RATE_LIMIT_VERIFY'],
+  ['storage.fileSizeLimit', 'size', '50MiB', 'storage', 'FILE_SIZE_LIMIT', v => String(sizeBytes(v))],
 ].map(([path, type, preset, target, env, write = String]) => /** @type {any} */ ({ path, type, preset, target, env, write })))
 
 /** Keys of the block that are not settings, each read by its own rule below. */
 const TOP_KEYS = Object.freeze(['dir', 'postgres', 'seed', 'skipMigrations', 'accounts', 'unmapped'])
-const AUTH_KEYS = Object.freeze(['auth.redirectPaths', 'auth.external', 'auth.hooks', 'auth.email.adminEmail'])
+/** The objects of settings, and the settings in them that a rule below reads. */
+const SECTIONS = Object.freeze(['api', 'auth', 'storage'])
+const OWN_RULE = Object.freeze(['auth.redirectPaths', 'auth.external', 'auth.hooks', 'auth.email.adminEmail', 'storage.buckets'])
+const BUCKET_KEYS = Object.freeze(['public', 'fileSizeLimit', 'allowedMimeTypes'])
+/** The CLI's own rule for a bucket's name. */
+const BUCKET_NAME = /^[\w!.*'() &$@=;:+,?-]+$/
+/** Supabase's name for sign-in with GitHub, which Kovo's GitHub fake serves (its `/login/oauth` pages). */
+const GITHUB = 'github'
+const EXTERNAL_NAMES = Object.freeze([...Object.keys(SUPABASE_PROVIDERS), GITHUB])
 /** Auth hooks that are a function in the app's database, and the prefix of the variables Auth reads each from. */
 const HOOKS = Object.freeze({
   customAccessToken: 'GOTRUE_HOOK_CUSTOM_ACCESS_TOKEN',
@@ -115,12 +143,12 @@ const MIGRATION_FILE = /^([0-9]+)_.*\.sql$/
 const SEED_FILE = /^[A-Za-z0-9_][A-Za-z0-9_./-]*\.sql$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** Parts of a hosted Supabase project the lab does not run. */
-const NOT_RUN = Object.freeze(['storage', 'realtime', 'edge-functions'])
+const NOT_RUN = Object.freeze(['storage-image-transformation', 'realtime', 'edge-functions'])
 
 const isFile = path => existsSync(path) && statSync(path).isFile()
 const isFolder = path => existsSync(path) && statSync(path).isDirectory()
 
-/** Every leaf of the block's `api` and `auth` objects, by dotted path; a handled path is one leaf. */
+/** Every leaf of one of the block's {@link SECTIONS}, by dotted path; a handled path is one leaf. */
 function leaves(value, path, known) {
   if (known.includes(path) || !isObject(value)) return [{ path, value }]
   return Object.entries(value).flatMap(([key, inner]) => leaves(inner, `${path}.${key}`, known))
@@ -140,12 +168,12 @@ export function readLabSupabase(repo, signIn, alias) {
   if (!isObject(block)) return invalid(' must be an object')
   const { dir = 'supabase', postgres = 17, skipMigrations = [], accounts: rawAccounts, unmapped = [] } = block
 
-  const known = [...SETTINGS.map(s => s.path), ...AUTH_KEYS]
-  const extra = Object.keys(block).find(k => !TOP_KEYS.includes(k) && k !== 'api' && k !== 'auth')
-  if (extra !== undefined) return invalid(` has "${extra}"; it takes ${['api', 'auth', ...TOP_KEYS].join(', ')}`)
+  const known = [...SETTINGS.map(s => s.path), ...OWN_RULE]
+  const extra = Object.keys(block).find(k => !TOP_KEYS.includes(k) && !SECTIONS.includes(k))
+  if (extra !== undefined) return invalid(` has "${extra}"; it takes ${[...SECTIONS, ...TOP_KEYS].join(', ')}`)
   /** @type {Map<string, unknown>} */
   const given = new Map()
-  for (const section of ['api', 'auth']) {
+  for (const section of SECTIONS) {
     if (block[section] === undefined) continue
     if (!isObject(block[section])) return invalid(`.${section} must be an object`)
     for (const { path, value } of leaves(block[section], section, known)) {
@@ -162,7 +190,7 @@ export function readLabSupabase(repo, signIn, alias) {
   /** @type {SettingReport[]} */
   const settings = []
   /** @type {SupabaseOn['env']} */
-  const env = { auth: {}, rest: {}, migrate: {} }
+  const env = { auth: {}, rest: {}, migrate: {}, storage: {} }
   for (const s of SETTINGS) {
     const fromApp = given.has(s.path)
     const value = fromApp ? given.get(s.path) : s.preset
@@ -177,13 +205,21 @@ export function readLabSupabase(repo, signIn, alias) {
     return invalid('.auth.redirectPaths must list paths of the app, such as /auth/callback')
   const adminEmail = given.get('auth.email.adminEmail') ?? 'noreply@supabase.lab.test'
   if (!isText(adminEmail) || !adminEmail.includes('@')) return invalid('.auth.email.adminEmail must be an email address')
-  const external = given.get('auth.external') ?? []
-  if (!Array.isArray(external)) return invalid('.auth.external must be a list of provider names')
-  for (const name of external) {
+  const names = given.get('auth.external') ?? []
+  if (!Array.isArray(names)) return invalid('.auth.external must be a list of provider names')
+  /** @type {ExternalProvider[]} */
+  const external = []
+  for (const name of new Set(names)) {
+    if (name === GITHUB) {
+      const github = githubProvider(repo, read.value.vendors, authCallback(supabaseOrigin(alias)))
+      if (github.kind === 'invalid') return invalid(`.auth.external has "github" ${github.why}`)
+      external.push(github)
+      continue
+    }
     if (!Object.hasOwn(SUPABASE_PROVIDERS, name))
       return invalid(
         `.auth.external has ${JSON.stringify(name)}, which the lab cannot serve yet (it serves ` +
-          `${Object.keys(SUPABASE_PROVIDERS).join(', ')}). List it ${leaveOut}`,
+          `${EXTERNAL_NAMES.join(', ')}). List it ${leaveOut}`,
       )
     const kind = SUPABASE_PROVIDERS[name]
     if (signIn.kind !== 'on' || !signIn.providers.some(p => p.kind === kind))
@@ -191,6 +227,7 @@ export function readLabSupabase(repo, signIn, alias) {
         `.auth.external has "${name}" without \`signIn.${kind}\`, the lab's fake of that provider. Add ` +
           `\`"signIn": { "${kind}": {}, "accounts": [...] }\``,
       )
+    external.push({ kind: 'sign_in_fake', name })
   }
   const rawHooks = given.get('auth.hooks') ?? {}
   if (!isObject(rawHooks)) return invalid('.auth.hooks must be an object')
@@ -204,6 +241,9 @@ export function readLabSupabase(repo, signIn, alias) {
       )
     hooks.push({ env: HOOKS[name], uri })
   }
+
+  const buckets = readBuckets(given.get('storage.buckets') ?? {}, Number(env.storage.FILE_SIZE_LIMIT))
+  if (buckets.kind === 'invalid') return invalid(buckets.why)
 
   if (!isTextList(unmapped)) return invalid('.unmapped must be a list of config.toml settings, such as "auth.sms.twilio"')
   const accounts = readAccounts(rawAccounts)
@@ -219,9 +259,60 @@ export function readLabSupabase(repo, signIn, alias) {
   const folder = isFolder(root) ? { kind: 'folder', dir: posix.normalize(dir.replaceAll('\\', '/')) } : { kind: 'none' }
   return {
     kind: 'on', url: supabaseOrigin(alias), alias, postgres, folder, migrations: sql.migrations, seeds: sql.seeds,
-    settings, env, redirectPaths, adminEmail, external: [...new Set(external)], hooks, accounts: accounts.accounts,
+    settings, env, redirectPaths, adminEmail, external, hooks, accounts: accounts.accounts, buckets: buckets.buckets,
     untested: [...new Set([...NOT_RUN, ...unmapped, ...sql.untested])],
   }
+}
+
+/**
+ * GitHub as a provider of Supabase Auth: the lab must fake GitHub, and the fake's seed must register an OAuth app that
+ * returns to the gateway.
+ * @param {string} repo @param {any} vendors the lab file's `vendors`, not checked yet @param {string} callback
+ * @returns {Extract<ExternalProvider, { kind: 'github_fake' }> | { kind: 'invalid', why: string }}
+ */
+function githubProvider(repo, vendors, callback) {
+  const invalid = why => ({ kind: /** @type {const} */ ('invalid'), why })
+  const vendor = vendors?.github
+  const faked = isObject(vendor) && (vendor.use === undefined || vendor.use === 'fake')
+  if (!faked || !Array.isArray(vendor.uses) || !vendor.uses.includes('oauth'))
+    return invalid("without Kovo's GitHub fake. Add `\"vendors\": { \"github\": { \"uses\": [\"oauth\", \"users\"] } }`, not turned off")
+  const seed = readSeed(repo)
+  if (seed.kind === 'problem') return invalid(`and its fake has no seed: ${seed.problem}. ${seed.fix}`)
+  const apps = seed.seed.github?.oauth_apps
+  const app = (Array.isArray(apps) ? apps : []).find(a => Array.isArray(a?.redirect_uris) && a.redirect_uris.includes(callback))
+  if (!isText(app?.client_id) || !isText(app.client_secret))
+    return invalid(
+      "and its fake knows no OAuth app of the lab's Supabase. Add one to `github.oauth_apps` in .kovo/emulate.config.json: " +
+        `a \`name\`, a made-up \`client_id\`, a made-up \`client_secret\` and \`redirect_uris\` ["${callback}"]`,
+    )
+  return { kind: 'github_fake', clientId: app.client_id, clientSecret: app.client_secret }
+}
+
+/**
+ * `supabase.storage.buckets`. @param {unknown} raw @param {number} limit the lab's own upload limit, which a bucket without
+ *   one gets, as the CLI does
+ * @returns {{ kind: 'buckets', buckets: StorageBucket[] } | { kind: 'invalid', why: string }}
+ */
+function readBuckets(raw, limit) {
+  const invalid = why => ({ kind: /** @type {const} */ ('invalid'), why: `.storage.buckets${why}` })
+  if (!isObject(raw)) return invalid(' must be an object of buckets by name')
+  /** @type {StorageBucket[]} */
+  const buckets = []
+  for (const [id, bucket] of Object.entries(raw)) {
+    if (!BUCKET_NAME.test(id)) return invalid(` has ${JSON.stringify(id)}, which Supabase does not take as a bucket name`)
+    if (!isObject(bucket)) return invalid(`.${id} must be an object`)
+    const unknown = Object.keys(bucket).find(k => !BUCKET_KEYS.includes(k))
+    if (unknown !== undefined)
+      return invalid(
+        `.${id} has "${unknown}"; a bucket takes ${BUCKET_KEYS.join(', ')}. List anything else in \`supabase.unmapped\` instead`,
+      )
+    const { public: open = null, fileSizeLimit = limit, allowedMimeTypes = null } = bucket
+    if (open !== null && !TYPES.flag.ok(open)) return invalid(`.${id}.public must be ${TYPES.flag.says}`)
+    if (!TYPES.size.ok(fileSizeLimit)) return invalid(`.${id}.fileSizeLimit must be ${TYPES.size.says}`)
+    if (allowedMimeTypes !== null && !isTextList(allowedMimeTypes)) return invalid(`.${id}.allowedMimeTypes must list MIME types`)
+    buckets.push({ id, public: open, fileSizeLimit: sizeBytes(fileSizeLimit), allowedMimeTypes })
+  }
+  return { kind: 'buckets', buckets }
 }
 
 /** @returns {{ kind: 'accounts', accounts: SupabaseAccount[] } | { kind: 'invalid', why: string }} */

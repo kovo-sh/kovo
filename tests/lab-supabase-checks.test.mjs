@@ -14,7 +14,7 @@ import {
   signJwt,
 } from '../packages/cli/src/lab-supabase-checks.mjs'
 import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
-import { DB_REFUSED, gatewayStdout } from './helpers/lab-supabase-gateway.ts'
+import { databaseAnswer, DB_REFUSED, gatewayStdout } from './helpers/lab-supabase-gateway.ts'
 
 const NOW = Date.UTC(2026, 0, 2)
 const SECRET = 'ab'.repeat(48)
@@ -23,7 +23,17 @@ const KEYS = {
   jwtSecret: SECRET,
   anonKey: token('anon'),
   serviceRoleKey: token('service_role'),
+  s3AccessKeyId: '0a'.repeat(16),
+  s3SecretAccessKey: '0b'.repeat(32),
 }
+/** The controls, in order; the forgeries follow. */
+const CONTROLS = [
+  "the lab's own anon key",
+  "the lab's own service_role key: GET /auth/v1/admin/users",
+  "the lab's own service_role key: GET /storage/v1/bucket",
+  "the lab's own S3 access key",
+  'ada@app-a.test signing in',
+]
 const ACCOUNT = {
   email: 'ada@app-a.test',
   password: 'lab-ada',
@@ -32,11 +42,12 @@ const ACCOUNT = {
 
 /**
  * Run the proof on a stub engine. `tamper(answer, n)` may change the n-th gateway answer (counted over the whole proof);
- * `db` answers the database sign-ins.
+ * `db` answers the database sign-ins and `policies` the question which policies let `anon` add a bucket.
  */
 async function prove({
   tamper = a => a,
   db = () => DB_REFUSED,
+  policies = databaseAnswer([]),
   emailSignIn = true,
   hooks = [],
   budgetMs = 0,
@@ -50,8 +61,9 @@ async function prove({
     docker: async (args, options) => {
       calls.push({ args, input: String(options?.input ?? '') })
       if (args[0] === 'ps') return { code: 0, stdout: 'db0001\n', stderr: '' }
+      if (args[1] === 'db0001') return policies
       if (args[2] === 'db0001') return db(args.at(-1))
-      const lab = { jwtSecret: SECRET, account: ACCOUNT, emailSignIn }
+      const lab = { ...KEYS, account: ACCOUNT, emailSignIn }
       const answers = JSON.parse(gatewayStdout(lab, options.input)).map(a => tamper(a, asked++))
       return { code: 0, stdout: JSON.stringify(answers), stderr: '' }
     },
@@ -93,13 +105,21 @@ test('controls that work and forgeries that are refused prove the stack; no toke
     "a signed-in user's token where service_role is needed",
     "a seeded account's token signed with",
     'with a wrong password',
+    "an upload with a service_role token signed with the Supabase CLI's public secret",
+    "the lab's anon key creating a bucket",
+    'a signed URL changed to name another object',
+    "a signed URL made with the Supabase CLI's public secret",
+    'a made-up S3 access key',
+    "the lab's S3 access key id with a wrong secret",
+    "the Supabase CLI's published S3 access key",
     'database role postgres',
     'database role authenticator',
   ])
     assert.ok(tried.includes(forgery), forgery)
   for (const { args } of calls) {
     assert.doesNotMatch(args.join(' '), /eyJ|sb_secret_|sb_publishable_/)
-    assert.ok(!args.join(' ').includes(ACCOUNT.password))
+    for (const secret of [...Object.values(KEYS), ACCOUNT.password])
+      assert.ok(!args.join(' ').includes(secret))
   }
   const said = JSON.stringify(proof)
   for (const secret of [...Object.values(KEYS), ACCOUNT.password]) assert.ok(!said.includes(secret))
@@ -107,11 +127,10 @@ test('controls that work and forgeries that are refused prove the stack; no toke
 
 test('any forged credential that gets a 2xx fails the boot, naming it', async () => {
   const { proof: healthy } = await prove()
-  const controls = 3
   const gateway = healthy.checks.filter(c => c.service !== 'Supabase Postgres')
   for (const [i, check] of gateway.entries()) {
     const { proof } = await prove({
-      tamper: (a, n) => (n === controls + i ? { ...a, status: 200 } : a),
+      tamper: (a, n) => (n === CONTROLS.length + i ? { ...a, status: 200 } : a),
     })
     assert.equal(proof.kind, 'failed', check.tried)
     assert.equal(proof.fixBy, 'kovo')
@@ -135,9 +154,20 @@ test('an answer that is no refusal is unproven, and fails the boot too', async (
     // A refusal by something other than PostgREST's token check says nothing about that check.
     { status: 401, code: null },
   ]) {
-    const { proof } = await prove({ tamper: (a, n) => (n === 3 ? { ...a, ...wrong } : a) })
+    const { proof } = await prove({
+      tamper: (a, n) => (n === CONTROLS.length ? { ...a, ...wrong } : a),
+    })
     assert.equal(proof.kind, 'failed', JSON.stringify(wrong))
     assert.equal(proof.checks[0].result, 'unproven')
+  }
+  // Storage says HTTP 400 both to a forged token and, past that check, to a missing bucket or object.
+  for (const code of ['NoSuchBucket', 'NoSuchKey', null]) {
+    const { proof } = await prove({ tamper: a => (a.status === 400 ? { ...a, code } : a) })
+    assert.equal(proof.kind, 'failed')
+    const storage = proof.checks.filter(
+      c => c.service === 'Supabase Storage' && !c.tried.includes('S3'),
+    )
+    assert.deepEqual(new Set(storage.map(c => c.result)), new Set(['unproven']), String(code))
   }
   const { proof } = await prove({
     db: () => ({ code: 127, stdout: '', stderr: 'sh: psql: not found\n' }),
@@ -147,11 +177,7 @@ test('an answer that is no refusal is unproven, and fails the boot too', async (
 })
 
 test('a control that fails is unproven, and no refusal counts', async () => {
-  for (const [i, control] of [
-    "the lab's own anon key",
-    "the lab's own service_role key",
-    'ada@app-a.test signing in',
-  ].entries()) {
+  for (const [i, control] of CONTROLS.entries()) {
     const { proof } = await prove({
       tamper: (a, n) => (n === i ? { ...a, status: 403, code: 'x' } : a),
     })
@@ -164,9 +190,26 @@ test('a control that fails is unproven, and no refusal counts', async () => {
     assert.match(proof.hint, /its refusals would prove nothing: .* answered 403 x/)
   }
   const hooks = ['pg-functions://postgres/public/hook']
-  const { proof } = await prove({ hooks, tamper: (a, n) => (n === 2 ? { ...a, status: 422 } : a) })
+  const { proof } = await prove({ hooks, tamper: (a, n) => (n === 4 ? { ...a, status: 422 } : a) })
   assert.equal(proof.fixBy, 'compose_file', "the app's own hook runs at sign-in")
   assert.match(proof.hint, /pg-functions:\/\/postgres\/public\/hook/)
+})
+
+test('an app whose own policy lets anyone add a bucket is not a stack that accepts forged credentials', async () => {
+  const bucket = "the lab's anon key creating a bucket"
+  const open = await prove({ policies: { code: 0, stdout: '1\n', stderr: '' } })
+  assert.equal(open.proof.kind, 'proven', JSON.stringify(open.proof))
+  assert.ok(!open.proof.checks.some(c => c.tried.includes(bucket)))
+  assert.ok(
+    !open.calls.some(c =>
+      c.input.includes('"path":"/storage/v1/bucket","headers":{"apikey":"' + KEYS.anonKey),
+    ),
+  )
+  const unread = await prove({
+    policies: { code: 2, stdout: '', stderr: 'psql: error: no server\n' },
+  })
+  assert.equal(unread.proof.kind, 'failed', 'an unread policy list proves nothing')
+  assert.match(unread.proof.hint, /storage\.buckets \(psql: error: no server\)/)
 })
 
 test('a missing answer or a server error is asked again until the deadline, then unproven', async () => {
@@ -200,6 +243,10 @@ test("the CLI's published demo keys are derived, not stored", () => {
 test('the probe program reports status, error code and user id of each request, and nothing else', async t => {
   const server = await listenDisposable(t, (req, res) => {
     if (req.url === '/hang') return
+    if (req.url === '/s3') {
+      res.statusCode = 403
+      return res.end('<?xml version="1.0"?><Error><Resource/><Code>AccessDenied</Code></Error>')
+    }
     res.statusCode = req.url === '/user' ? 200 : 403
     if (req.url === '/moved') res.writeHead(302, { location: '/user' })
     res.end(
@@ -214,7 +261,7 @@ test('the probe program reports status, error code and user id of each request, 
     stdio: ['pipe', 'pipe', 'inherit'],
   })
   const get = path => ({ method: 'GET', path, headers: {}, body: null })
-  const requests = ['/user', '/no', '/moved', '/hang'].map(get)
+  const requests = ['/user', '/no', '/s3', '/moved', '/hang'].map(get)
   child.stdin.end(
     JSON.stringify({ base: `http://127.0.0.1:${server.port}`, timeoutMs: 300, requests }),
   )
@@ -223,6 +270,7 @@ test('the probe program reports status, error code and user id of each request, 
   assert.deepEqual(JSON.parse(out), [
     { status: 200, code: null, userId: 'u1' },
     { status: 403, code: 'bad_jwt', userId: null },
+    { status: 403, code: 'AccessDenied', userId: null },
     { status: 302, code: 'bad_jwt', userId: null },
     { status: 0, code: null, userId: null },
   ])

@@ -4,8 +4,10 @@
  *
  * - every forged credential is refused and the lab's own keys and accounts work (`lab-supabase-checks.mjs`);
  * - clean twin: under `using (auth.uid() = owner)`, account A reads none of B's rows; vulnerable twin: under
- *   `using (true)`, A reads B's row. So the stack neither invents a cross-account finding nor hides one;
- * - a second boot applies nothing twice, keeps the accounts signed in, and applies a migration added since.
+ *   `using (true)`, A reads B's row; the same for files in Storage. So the stack neither invents a cross-account finding
+ *   nor hides one;
+ * - a second boot applies nothing twice, keeps the accounts signed in, and applies a migration added since;
+ * - Supabase Auth signs a user in with GitHub through Kovo's GitHub fake, on GitHub's real host names.
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine. It pulls the pinned images.
  */
@@ -15,7 +17,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -26,6 +28,10 @@ const stack: any = await cli('lab-supabase.mjs')
 const config: any = await cli('lab-supabase-config.mjs')
 const checks: any = await cli('lab-supabase-checks.mjs')
 const egress: any = await cli('lab-egress.mjs')
+const vendors: any = await cli('lab-vendors.mjs')
+const emulate: any = await cli('lab-emulate.mjs')
+const ca: any = await cli('lab-ca.mjs')
+const repoConfig: any = await cli('lab-repo-config.mjs')
 const { LAB_UP_ARGS, labDown }: any = await cli('lab-boot.mjs')
 
 const REQUIRE_DOCKER = process.env['KOVO_REQUIRE_DOCKER_TESTS'] === '1'
@@ -65,12 +71,138 @@ const MIGRATIONS = {
     create function public.add_plan(event jsonb) returns jsonb language sql stable as
       $$ select jsonb_set(event, '{claims,plan}', '"pro"') $$;
     grant execute on function public.add_plan to supabase_auth_admin;`,
+  // The same twins for files, and a bucket the config also names.
+  '0012_files.sql': `
+    create policy own_files on storage.objects for select using (bucket_id = 'private' and owner_id = auth.uid()::text);
+    create policy add_own_files on storage.objects for insert to authenticated
+      with check (bucket_id in ('private', 'open') and owner_id = auth.uid()::text);
+    create policy every_open_file on storage.objects for select using (bucket_id = 'open');
+    insert into storage.buckets (id, name) values ('open', 'open');`,
   // Postgres refuses this one in a transaction.
   '002_index.sql': 'create index concurrently notes_owner on public.notes (owner);',
 }
 const SEED = `
   insert into public.notes (owner, body) values ('${ADA.id}', 'ada costs $5'), ('${BOB.id}', 'bob');
   insert into public.open_notes (owner, body) values ('${BOB.id}', 'bob, open');`
+
+type LabFiles = { manifest: object; files: Record<string, string>; services: object }
+
+/**
+ * A repo with that `.kovo/lab.json` and a small `web` app, and what a boot does with it. The lab is removed after the test.
+ * `describe` gets the gateway's origin.
+ */
+async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFiles) {
+  const repo = mkdtempSync(join(tmpdir(), 'kovo-supabase-'))
+  const home = join(repo, 'home')
+  const tag = randomBytes(4).toString('hex')
+  const project = `kovo-lab-supabase-${tag}`
+  const alias = `supabase-${tag}-supabase`
+  const { manifest, files, services } = describe(config.supabaseOrigin(alias))
+  const write = (path: string, text: string) => {
+    mkdirSync(join(repo, path, '..'), { recursive: true })
+    writeFileSync(join(repo, path), text)
+  }
+  for (const [path, text] of Object.entries(files)) write(path, text)
+  write('.kovo/lab.json', JSON.stringify(manifest))
+  const app = `node:http').createServer((q,s)=>s.end('ok')).listen(3000)`
+  const web = {
+    image: egress.GATE_IMAGE,
+    user: 'node',
+    cap_drop: ['ALL'],
+    networks: ['default'],
+    command: ['node', '-e', `process.getBuiltinModule('${app}`],
+  }
+  write('.kovo/lab.compose.yml', JSON.stringify({ services: { web, ...services } }))
+
+  const composeFiles = ['-p', project, '-f', join(repo, '.kovo', 'lab.compose.yml')]
+  const lab = (args: string[], input?: string) =>
+    run(
+      ['compose', ...composeFiles, '--env-file', join(repo, '.kovo', '.env'), ...args],
+      input === undefined ? {} : { input: Buffer.from(input) },
+    )
+  const engine = {
+    // No such compose project: this test has no Kovo server.
+    kovoProject: `kovo-none-${tag}`,
+    docker: run,
+    compose: (args: string[], options?: { input?: Buffer }) => run(['compose', ...args], options),
+  }
+  const slot = `10.213.${randomBytes(1)[0]}`
+  const net = {
+    subnet: `${slot}.0/24`,
+    gateway: `${slot}.1`,
+    gate: `${slot}.2`,
+    ipRange: `${slot}.128/25`,
+  }
+  t.after(async () => {
+    const down = await labDown(engine, home, project)
+    // What `compose build` made for the GitHub test; there is none in the others.
+    await run(['image', 'rm', '--force', `${project}-emulate`])
+    rmSync(repo, { recursive: true, force: true })
+    assert.equal(down.kind, 'down', JSON.stringify(down))
+  })
+  /** What a boot does with the block: read, mint, merge, build, and start on the sealed network. */
+  const boot = async () => {
+    const supabase = config.readLabSupabase(repo, { kind: 'off' }, alias)
+    assert.equal(supabase.kind, 'on', JSON.stringify(supabase))
+    stack.mintLabSupabase(repo, supabase, Date.now())
+    const settled = await vendors.settleLabVendors(repo)
+    assert.equal(settled.kind, 'settled', JSON.stringify(settled))
+    emulate.prepareEmulateBuild(repo)
+    const git = async () => assert.fail('a plain folder needs no git')
+    const prepared = await repoConfig.prepareLabRepo(repo, git)
+    assert.equal(prepared.kind, 'prepared', JSON.stringify(prepared.hint))
+    const normalized = await lab(['config', '--format', 'json'])
+    assert.equal(normalized.code, 0, normalized.stderr)
+    const model = JSON.parse(normalized.stdout)
+    const own = { origin: 'http://web:3000', mount: join(repo, 'supabase') }
+    const full = stack.withLabSupabase('{"services":{}}', model, supabase, own)
+    const sidecars = settled.vendors.map((v: any) => ({
+      service: v.vendor,
+      composeService: 'emulate',
+    }))
+    const routes = await vendors.fakeVendorRoutes(repo, settled.vendors, sidecars)
+    const transparent = ca.planTransparentMode(home, project, routes, Date.now())
+    const override = egress.egressOverride(
+      full.aliases,
+      full.model,
+      [],
+      { default: net },
+      transparent,
+    )
+    const pulled = await stack.pullSupabaseImages(engine, supabase)
+    assert.equal(pulled.kind, 'pulled', JSON.stringify(pulled))
+    const built = await lab(['build'])
+    assert.equal(built.code, 0, built.stderr)
+    const up = await lab(['-f', '-', ...LAB_UP_ARGS], override)
+    const logs = await lab(['-f', '-', 'logs', '--no-color', '--tail', '60'], override)
+    assert.equal(up.code, 0, `${up.stderr}\n${logs.stdout}`)
+    return { supabase, logs: logs.stdout }
+  }
+  const { supabase } = await boot()
+  const seen = await lab(['ps', '-q', 'web'])
+  const kovoId = seen.stdout.trim()
+  const probe = stack.supabaseProbe(repo, supabase)
+  const prove = () =>
+    checks.probeLabSupabase({ now: Date.now, sleep: delay }, engine, {
+      kovoId,
+      project,
+      deadline: Date.now() + 30_000,
+      ...probe,
+    })
+  /** One request from the app's container, to the gateway unless `path` is a whole URL. Follows no redirect. */
+  const ask = async (path: string, init: object = {}) => {
+    const script =
+      "let raw='';process.stdin.on('data',d=>raw+=d).on('end',async()=>{const{url,init}=JSON.parse(raw);" +
+      "const r=await fetch(url,{redirect:'manual',...init});" +
+      'console.log(JSON.stringify({status:r.status,headers:[...r.headers],body:await r.text()}))})'
+    const url = new URL(path, supabase.url).href
+    const input = Buffer.from(JSON.stringify({ url, init }))
+    const res = await run(['exec', '-i', kovoId, 'node', '-e', script], { input })
+    assert.equal(res.code, 0, res.stderr)
+    return JSON.parse(res.stdout) as { status: number; headers: [string, string][]; body: string }
+  }
+  return { write, boot, supabase, keys: probe.keys, prove, ask }
+}
 
 for (const postgres of [17, 15])
   test(
@@ -79,86 +211,25 @@ for (const postgres of [17, 15])
       skip: REQUIRE_DOCKER ? false : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run',
     },
     async t => {
-      const repo = mkdtempSync(join(tmpdir(), 'kovo-supabase-'))
-      const tag = randomBytes(4).toString('hex')
-      const project = `kovo-lab-supabase-${tag}`
-      const write = (path: string, text: string) => {
-        mkdirSync(join(repo, path, '..'), { recursive: true })
-        writeFileSync(join(repo, path), text)
-      }
-      for (const [name, sql] of Object.entries(MIGRATIONS))
-        write(`supabase/migrations/${name}`, sql)
-      write('supabase/seed.sql', SEED)
       const accounts = [{ ...ADA, appMetadata: { role: 'admin' } }, BOB]
       const hooks = { customAccessToken: 'pg-functions://postgres/public/add_plan' }
-      const block = { postgres, auth: { redirectPaths: ['/auth/callback'], hooks }, accounts }
-      write('.kovo/lab.json', JSON.stringify({ supabase: block }))
-      const app = `node:http').createServer((q,s)=>s.end('ok')).listen(3000)`
-      const web = {
-        image: egress.GATE_IMAGE,
-        user: 'node',
-        cap_drop: ['ALL'],
-        networks: ['default'],
+      const storage = {
+        fileSizeLimit: '2KiB',
+        buckets: { private: { fileSizeLimit: '1KiB' }, open: { allowedMimeTypes: ['text/plain'] } },
       }
-      const command = ['node', '-e', `process.getBuiltinModule('${app}`]
-      write('.kovo/lab.compose.yml', JSON.stringify({ services: { web: { ...web, command } } }))
-
-      const files = ['-p', project, '-f', join(repo, '.kovo', 'lab.compose.yml')]
-      const lab = (args: string[], input?: string) =>
-        run(
-          ['compose', ...files, '--env-file', join(repo, '.kovo', '.env'), ...args],
-          input === undefined ? {} : { input: Buffer.from(input) },
-        )
-      const engine = {
-        // No such compose project: this test has no Kovo server.
-        kovoProject: `kovo-none-${tag}`,
-        docker: run,
-        compose: (args: string[], options?: { input?: Buffer }) =>
-          run(['compose', ...args], options),
-      }
-      const alias = `supabase-${tag}-supabase`
-      const slot = `10.213.${randomBytes(1)[0]}`
-      const net = {
-        subnet: `${slot}.0/24`,
-        gateway: `${slot}.1`,
-        gate: `${slot}.2`,
-        ipRange: `${slot}.128/25`,
-      }
-      /** What a boot does with the block: read, mint, merge, and start on the sealed network. */
-      const boot = async () => {
-        const supabase = config.readLabSupabase(repo, { kind: 'off' }, alias)
-        assert.equal(supabase.kind, 'on', JSON.stringify(supabase))
-        stack.mintLabSupabase(repo, supabase, Date.now())
-        const normalized = await lab(['config', '--format', 'json'])
-        assert.equal(normalized.code, 0, normalized.stderr)
-        const model = JSON.parse(normalized.stdout)
-        const own = { origin: 'http://web:3000', mount: join(repo, 'supabase') }
-        const full = stack.withLabSupabase('{"services":{}}', model, supabase, own)
-        const off = { kind: 'off' }
-        const override = egress.egressOverride(full.aliases, full.model, [], { default: net }, off)
-        const pulled = await stack.pullSupabaseImages(engine, supabase)
-        assert.equal(pulled.kind, 'pulled', JSON.stringify(pulled))
-        const up = await lab(['-f', '-', ...LAB_UP_ARGS], override)
-        const logs = await lab(['-f', '-', 'logs', '--no-color', '--tail', '60'], override)
-        assert.equal(up.code, 0, `${up.stderr}\n${logs.stdout}`)
-        return { supabase, override, logs: logs.stdout }
-      }
-      t.after(async () => {
-        const down = await labDown(engine, join(repo, 'home'), project)
-        rmSync(repo, { recursive: true, force: true })
-        assert.equal(down.kind, 'down', JSON.stringify(down))
-      })
-
-      const { supabase } = await boot()
-      const seen = await lab(['ps', '-q', 'web'])
-      const kovoId = seen.stdout.trim()
-      const prove = () =>
-        checks.probeLabSupabase({ now: Date.now, sleep: delay }, engine, {
-          kovoId,
-          project,
-          deadline: Date.now() + 30_000,
-          ...stack.supabaseProbe(repo, supabase),
-        })
+      const auth = { redirectPaths: ['/auth/callback'], hooks }
+      const block = { postgres, auth, storage, accounts }
+      const migrations = Object.entries(MIGRATIONS).map(([name, sql]) => [
+        `supabase/migrations/${name}`,
+        sql,
+      ])
+      const files = { ...Object.fromEntries(migrations), 'supabase/seed.sql': SEED }
+      const manifest = { supabase: block }
+      const { write, boot, keys, prove, ask } = await supabaseLab(t, () => ({
+        manifest,
+        files,
+        services: {},
+      }))
       const proof = await prove()
       assert.equal(proof.kind, 'proven', JSON.stringify(proof, null, 2))
       assert.deepEqual(
@@ -166,21 +237,6 @@ for (const postgres of [17, 15])
         [],
       )
 
-      /** One request to the gateway from the app's container. */
-      const ask = async (path: string, init: object = {}) => {
-        const script =
-          "let raw='';process.stdin.on('data',d=>raw+=d).on('end',async()=>{const{url,init}=JSON.parse(raw);" +
-          'const r=await fetch(url,init);console.log(JSON.stringify({status:r.status,headers:[...r.headers],body:await r.text()}))})'
-        const input = Buffer.from(JSON.stringify({ url: `${supabase.url}${path}`, init }))
-        const res = await run(['exec', '-i', kovoId, 'node', '-e', script], { input })
-        assert.equal(res.code, 0, res.stderr)
-        return JSON.parse(res.stdout) as {
-          status: number
-          headers: [string, string][]
-          body: string
-        }
-      }
-      const { keys } = stack.supabaseProbe(repo, supabase)
       const signIn = async ({ email, password }: typeof ADA) => {
         const res = await ask('/auth/v1/token?grant_type=password', {
           method: 'POST',
@@ -209,6 +265,72 @@ for (const postgres of [17, 15])
         { owner: BOB.id, body: 'bob, open' },
       ])
 
+      // The checks read these codes as refusals, so a request that passes must not get one: Storage answers it otherwise.
+      const link = (secret: string) => {
+        const exp = Math.floor(Date.now() / 1000) + 600
+        const token = checks.signJwt(secret, { url: 'private/none.txt', scope: 'download', exp })
+        return ask(`/storage/v1/object/sign/private/none.txt?token=${token}`)
+      }
+      const demo = checks.demoJwt('service_role')
+      const storageCode = async (asked: ReturnType<typeof ask>) => {
+        const res = await asked
+        const { statusCode, code } = JSON.parse(res.body)
+        return [res.status, statusCode, code]
+      }
+      const newBucket = (token: string, name: string) =>
+        ask('/storage/v1/bucket', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ name }),
+        })
+      const refused = [400, '403', 'AccessDenied']
+      assert.deepEqual(await storageCode(newBucket(keys.anonKey, 'by-anon')), refused)
+      assert.deepEqual(await storageCode(newBucket(demo, 'by-demo-key')), refused)
+      assert.deepEqual(await storageCode(link(checks.PUBLIC_CLI_DEFAULTS.jwtSecret)), [
+        400,
+        '400',
+        'InvalidJWT',
+      ])
+      assert.deepEqual(await storageCode(link(keys.jwtSecret)), [400, '404', 'NoSuchKey'])
+
+      const upload = (token: string, path: string, body: string) =>
+        ask(`/storage/v1/object/${path}`, {
+          method: 'POST',
+          headers: {
+            apikey: keys.anonKey,
+            authorization: `Bearer ${token}`,
+            'content-type': 'text/plain',
+          },
+          body,
+        })
+      const download = (token: string, path: string) =>
+        ask(`/storage/v1/object/authenticated/${path}`, {
+          headers: { apikey: keys.anonKey, authorization: `Bearer ${token}` },
+        })
+      const bob = await signIn(BOB)
+      for (const path of ['private/bob.txt', 'open/bob.txt']) {
+        const res = await upload(bob.access_token, path, 'from bob')
+        assert.equal(res.status, 200, res.body)
+        assert.equal((await download(bob.access_token, path)).body, 'from bob')
+      }
+      const hidden = await download(ada.access_token, 'private/bob.txt')
+      assert.deepEqual([hidden.status, JSON.parse(hidden.body).code], [400, 'NoSuchKey'])
+      assert.equal((await download(ada.access_token, 'open/bob.txt')).body, 'from bob')
+      const large = await upload(ada.access_token, 'private/large.txt', 'x'.repeat(1025))
+      assert.equal(JSON.parse(large.body).code, 'EntityTooLarge', "the bucket's own limit holds")
+      const buckets = async () => {
+        const res = await ask('/storage/v1/bucket', { headers: { apikey: keys.serviceRoleKey } })
+        assert.equal(res.status, 200, res.body)
+        return JSON.parse(res.body)
+          .map((b: any) => [b.id, b.public, b.file_size_limit, b.allowed_mime_types])
+          .sort()
+      }
+      const wanted = [
+        ['open', false, 2048, ['text/plain']],
+        ['private', false, 1024, null],
+      ]
+      assert.deepEqual(await buckets(), wanted)
+
       // The routes left out answer as nothing, and no answer names the gateway.
       for (const path of ['/pg/tables', '/rest-admin/v1/ready', '/functions/v1/x', '/mcp', '/']) {
         const res = await ask(path)
@@ -228,6 +350,100 @@ for (const postgres of [17, 15])
       })
       assert.equal(still.status, 200, 'a reboot signs nobody out')
       assert.equal((await read('notes', ada.access_token)).length, 1, 'and seeds nothing twice')
+      assert.deepEqual(await buckets(), wanted)
+      assert.equal((await download(bob.access_token, 'private/bob.txt')).body, 'from bob')
       assert.equal((await prove()).kind, 'proven')
     },
   )
+
+test(
+  "signs in with GitHub through Kovo's GitHub fake, on the real host names",
+  { skip: REQUIRE_DOCKER ? false : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run' },
+  async t => {
+    const app = {
+      client_id: 'Iv1.labclient',
+      client_secret: `lab${randomBytes(12).toString('hex')}`,
+    }
+    const { supabase, prove, ask } = await supabaseLab(t, gateway => ({
+      manifest: {
+        vendors: { github: { uses: ['oauth', 'users'] } },
+        supabase: { auth: { external: ['github'] }, accounts: [ADA] },
+      },
+      files: {
+        '.kovo/emulate.config.json': JSON.stringify({
+          github: {
+            port: 4001,
+            baseUrl: 'http://emulate:4001',
+            strict_scopes: true,
+            users: [
+              { login: 'grace', name: 'Grace', email: 'grace@app-a.test' },
+              { login: 'mallory', name: 'Mallory', email: 'mallory@app-a.test' },
+            ],
+            oauth_apps: [{ ...app, name: 'Lab', redirect_uris: [`${gateway}/auth/v1/callback`] }],
+          },
+        }),
+      },
+      services: {
+        emulate: {
+          build: './emulate',
+          command: [
+            'start',
+            '--host',
+            '0.0.0.0',
+            '--seed',
+            '/cfg/seed.json',
+            '--service',
+            'github',
+          ],
+          volumes: ['./emulate.config.json:/cfg/seed.json:ro'],
+          read_only: true,
+          tmpfs: ['/tmp'],
+          cap_drop: ['ALL'],
+          networks: ['default'],
+          healthcheck: {
+            test: [
+              'CMD',
+              'node',
+              '-e',
+              "fetch('http://127.0.0.1:4001/rate_limit').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+            ],
+            interval: '2s',
+            retries: 30,
+          },
+        },
+      },
+    }))
+    /** Where a redirect leads. */
+    const next = (res: Awaited<ReturnType<typeof ask>>) => {
+      assert.equal(res.status, 302, res.body)
+      return new URL(new Headers(res.headers).get('location') ?? '')
+    }
+    const back = 'http://web:3000/auth/callback'
+    const github = next(
+      await ask(`/auth/v1/authorize?provider=github&redirect_to=${encodeURIComponent(back)}`),
+    )
+    assert.equal(github.origin + github.pathname, 'https://github.com/login/oauth/authorize')
+    const page = await ask(github.href)
+    assert.equal(page.status, 200)
+    assert.match(page.body, /grace/)
+    // The button of the fake's page, as a browser posts it.
+    const picked = await ask('https://github.com/login/oauth/callback', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        ...Object.fromEntries(github.searchParams),
+        login: 'grace',
+      }).toString(),
+    })
+    const callback = next(picked)
+    assert.equal(callback.origin + callback.pathname, `${supabase.url}/auth/v1/callback`)
+    const done = next(await ask(callback.href))
+    assert.equal(done.origin + done.pathname, back, done.href)
+    const token = new URLSearchParams(done.hash.slice(1)).get('access_token')
+    const user = await ask('/auth/v1/user', { headers: { authorization: `Bearer ${token}` } })
+    assert.equal(user.status, 200, user.body)
+    const { email, app_metadata } = JSON.parse(user.body)
+    assert.deepEqual([email, app_metadata.provider], ['grace@app-a.test', 'github'])
+    assert.equal((await prove()).kind, 'proven')
+  },
+)

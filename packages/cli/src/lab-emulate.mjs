@@ -454,6 +454,23 @@ const bogusValue = () => `kovo_bogus_${randomBytes(18).toString('hex')}`
 const madeUpKey = prefix => ({ what: 'a made-up key', headers: { authorization: `Bearer ${prefix}${bogusValue()}` } })
 
 /**
+ * The headers of a bodyless S3 request signed with Signature V4, as an AWS SDK sends them (`fetch` adds `host` itself).
+ * @param {{ method: string, url: URL, region: string, keyId: string, secret: string, now: number }} request `now`: epoch ms
+ * @returns {Record<string, string>}
+ */
+export function s3SignedHeaders({ method, url, region, keyId, secret, now }) {
+  const amzDate = new Date(now).toISOString().replace(/[-:]|\.\d+/g, '')
+  const payload = sha256Hex('')
+  const sent = { 'x-amz-content-sha256': payload, 'x-amz-date': amzDate }
+  const headers = new Headers({ host: url.host, ...sent })
+  const signedHeaders = ['host', ...Object.keys(sent)]
+  const request = { method, path: url.pathname, search: url.search, headers }
+  const { scope, signature } = signatureV4({ request, signedHeaders, payload, amzDate, region, secret })
+  const parts = [`Credential=${keyId}/${scope}`, `SignedHeaders=${signedHeaders.join(';')}`, `Signature=${signature}`]
+  return { ...sent, authorization: `AWS4-HMAC-SHA256 ${parts.join(', ')}` }
+}
+
+/**
  * Every bogus credential one service is asked with: what it is, in words, and its headers.
  * @param {EmulateProbe} probe @param {string} url @param {number} now
  * @returns {{ what: string, headers: Record<string, string> }[]}
@@ -469,15 +486,8 @@ function bogusCredentials({ credential, env, method, path }, url, now) {
         { what: 'a made-up access key', keyId: bogusValue() },
         { what: "the lab's access key id with a wrong secret", keyId: env[credential.keyIdEnv] },
       ].map(({ what, keyId }) => {
-        const amzDate = new Date(now).toISOString().replace(/[-:]|\.\d+/g, '')
-        const payload = sha256Hex('')
-        const signed = { host: new URL(url).host, 'x-amz-content-sha256': payload, 'x-amz-date': amzDate }
-        const signedHeaders = Object.keys(signed)
-        const request = { method, path, search: '', headers: new Headers(signed) }
-        const { scope, signature } = signatureV4({ request, signedHeaders, payload, amzDate, region: 'us-east-1', secret: bogusValue() })
-        const { host: _sentByFetch, ...headers } = signed
-        const parts = [`Credential=${keyId}/${scope}`, `SignedHeaders=${signedHeaders.join(';')}`, `Signature=${signature}`]
-        return { what, headers: { ...headers, authorization: `AWS4-HMAC-SHA256 ${parts.join(', ')}` } }
+        const signed = { method, url: new URL(path, url), region: 'us-east-1', keyId, secret: bogusValue(), now }
+        return { what, headers: s3SignedHeaders(signed) }
       })
     default:
       throw new Error(`unexpected probe credential ${JSON.stringify(credential)}`)

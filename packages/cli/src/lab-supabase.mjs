@@ -1,5 +1,5 @@
-// The Supabase stack Kovo runs in a lab whose app needs one: Supabase's own images (Postgres, Auth, PostgREST and the Kong
-// gateway), pinned to the versions the Supabase CLI starts. The lab file never holds these services; `.kovo/lab.json` opts in:
+// The Supabase stack Kovo runs in a lab whose app needs one: Supabase's own images (Postgres, Auth, Storage, PostgREST and the
+// Kong gateway), pinned to the versions the Supabase CLI starts. The lab file never holds these services; `.kovo/lab.json` opts in:
 //
 //   { "supabase": { "auth": { "redirectPaths": ["/auth/callback"] },
 //                   "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada" }] } }
@@ -8,15 +8,15 @@
 //   secrets   each lab makes up its own JWT secret, keys and database password, once, in `.kovo/.env` (`mintLabSupabase`).
 //             The override names them only as `${KOVO_SUPABASE_*}`, which compose reads from that file, so neither the
 //             recorded override nor the lab record holds a value. The CLI's public defaults are never kept.
-//   start     supabase-db, -roles, -auth, -migrate, -bootstrap, -seed, -rest, -kong, then the lab's own services
-//             (`withLabSupabase` adds them to the override and to the model the egress gate reads).
+//   start     supabase-db, -roles, -auth, -storage, -migrate, -bootstrap, -seed, -buckets, -rest, -kong, then the lab's own
+//             services (`withLabSupabase` adds them to the override and to the model the egress gate reads).
 //   gateway   one origin for browsers and servers, `http://<lab>-supabase:8000`, a second first-party origin of the Kovo
-//             project. Kong routes Auth, PostgREST and GraphQL only: the CLI's other routes include `/pg/`, a database admin
+//             project. Kong routes Auth, Storage, PostgREST and GraphQL only: the CLI's other routes include `/pg/`, a database admin
 //             API with no login, which would be a finding of the lab's own making.
 //   checks    `lab-supabase-checks.mjs`, at every boot.
 //
 // Nothing else may start a `supabase-*` container (`tests/lab-fakes-one-path.test.ts`).
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { diagnoseRegistryFault } from './lab-boot-diagnostics.mjs'
 import { composeLiteral as literal, GATE_IMAGE } from './lab-egress.mjs'
 import { LAB_EXT_HEALTH_TIMING } from './lab-ext.mjs'
@@ -24,7 +24,7 @@ import { SUPABASE_PROVIDERS } from './lab-idp.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
 import { readLabSecrets } from './lab-repo-config.mjs'
 import { issuedClaims, PUBLIC_CLI_DEFAULTS, signJwt, SUPABASE_DB, verifiedClaims } from './lab-supabase-checks.mjs'
-import { GATEWAY_PORT } from './lab-supabase-config.mjs'
+import { authCallback, GATEWAY_PORT } from './lab-supabase-config.mjs'
 import { saveLabSecret } from './lab-vendors.mjs'
 
 /**
@@ -49,15 +49,18 @@ export const SUPABASE_IMAGES = Object.freeze({
   postgres17: 'supabase/postgres:17.12.0.006@sha256:1fe65f6411963e7aee04b9bbf4dbec784879cf179e447ca54b040454bb01e6a7',
   postgres15: 'supabase/postgres:15.20.0.006@sha256:cb0222fca06b507ddc36f1a40bb80696a24bd5aa674adf69c94b91ac2e755b8b',
   auth: 'supabase/gotrue:v2.199.0@sha256:85c8323c05854ba911a8b2968c513e7e1b4cf7ebf75a30124ae923e7127cf01f',
+  storage: 'supabase/storage-api:v1.104.6@sha256:7832191c2fd7aa0eca5c6fe7dcd65aa29feefa5f37409ea0768010af1f0ba13d',
   rest: 'postgrest/postgrest:v16.7@sha256:0afce71736e4864fddcfe3c77b8cea5861e62252dba3639dc449ebfea6c643b4',
   kong: 'kong:2.8.1@sha256:1b53405d8680a09d6f44494b7990bf7da2ea43f84a258c59717d4539abf09f6d',
 })
 
 const ROLES = 'supabase-roles'
 const AUTH = 'supabase-auth'
+const STORAGE = 'supabase-storage'
 const MIGRATE = 'supabase-migrate'
 const BOOTSTRAP = 'supabase-bootstrap'
 const SEED = 'supabase-seed'
+const BUCKETS = 'supabase-buckets'
 const REST = 'supabase-rest'
 const KONG = 'supabase-kong'
 /** Every service in start order; a one-shot runs to its end on every boot. */
@@ -65,15 +68,25 @@ const SERVICES = Object.freeze([
   { name: SUPABASE_DB, oneShot: false },
   { name: ROLES, oneShot: true },
   { name: AUTH, oneShot: false },
+  { name: STORAGE, oneShot: false },
   { name: MIGRATE, oneShot: true },
   { name: BOOTSTRAP, oneShot: true },
   { name: SEED, oneShot: true },
+  { name: BUCKETS, oneShot: true },
   { name: REST, oneShot: false },
   { name: KONG, oneShot: false },
 ])
 const DB_VOLUME = 'kovo-supabase-db'
 /** Holds the key the image makes up for encrypted columns and Vault: it must live as long as the data. */
 const DB_CONFIG_VOLUME = 'kovo-supabase-db-config'
+/** The uploaded files; Postgres holds their rows. */
+const STORAGE_VOLUME = 'kovo-supabase-storage'
+/** On the gateway: a hash of every setting the stack runs with (variables by name, so of no minted value). */
+const SETTINGS_LABEL = 'sh.kovo.lab-supabase-settings'
+const settingsLabel = services => {
+  const settings = Object.entries(services).map(([name, { environment }]) => [name, environment])
+  return { [SETTINGS_LABEL]: createHash('sha256').update(JSON.stringify(settings)).digest('hex') }
+}
 /** Where the app's `supabase` folder is mounted in the migrate and seed services. */
 const APP_DIR = '/supabase'
 
@@ -86,6 +99,8 @@ const VAR = Object.freeze({
   secretKey: 'KOVO_SUPABASE_SECRET_KEY',
   dbPassword: 'KOVO_SUPABASE_DB_PASSWORD',
   dbUrl: 'KOVO_SUPABASE_DB_URL',
+  s3AccessKeyId: 'KOVO_SUPABASE_S3_ACCESS_KEY_ID',
+  s3SecretAccessKey: 'KOVO_SUPABASE_S3_SECRET_ACCESS_KEY',
 })
 /** A compose variable reference: the only way a minted value is named in the override. @param {string} name */
 const ref = name => `\${${name}}`
@@ -126,6 +141,10 @@ export function mintLabSupabase(repo, supabase, now) {
   const password = keep(VAR.dbPassword, v => /^[0-9a-f]{48}$/.test(v), () => randomBytes(24).toString('hex'))
   const url = dbUrl('postgres', password)
   keep(VAR.dbUrl, v => v === url, () => url)
+  const hex = (name, bytes, published) =>
+    keep(name, v => v !== published && v.length === bytes * 2 && /^[0-9a-f]+$/.test(v), () => randomBytes(bytes).toString('hex'))
+  hex(VAR.s3AccessKeyId, 16, PUBLIC_CLI_DEFAULTS.s3AccessKeyId)
+  hex(VAR.s3SecretAccessKey, 32, PUBLIC_CLI_DEFAULTS.s3SecretAccessKey)
 }
 
 /** The lab's keys, for the checks. @param {string} repo @returns {import('./lab-supabase-checks.mjs').SupabaseKeys} */
@@ -136,7 +155,10 @@ function supabaseKeys(repo) {
     if (value === undefined) throw new Error(`.kovo/.env has no ${name}`)
     return value
   }
-  return { jwtSecret: read(VAR.jwtSecret), anonKey: read(VAR.anonKey), serviceRoleKey: read(VAR.serviceRoleKey) }
+  return {
+    jwtSecret: read(VAR.jwtSecret), anonKey: read(VAR.anonKey), serviceRoleKey: read(VAR.serviceRoleKey),
+    s3AccessKeyId: read(VAR.s3AccessKeyId), s3SecretAccessKey: read(VAR.s3SecretAccessKey),
+  }
 }
 
 /** What `probeLabSupabase` needs to know of this lab. @param {string} repo @param {SupabaseOn} supabase */
@@ -149,14 +171,14 @@ export function supabaseProbe(repo, supabase) {
 }
 
 /**
- * The sign-in fake's config with the gateway's callback registered for each provider Supabase Auth signs in with.
+ * The sign-in fake's config with the gateway's callback registered for each of its providers Supabase Auth signs in with.
  * @param {LabSignIn} signIn @param {LabSupabase} supabase @returns {LabSignIn}
  */
 export function withSupabaseCallback(signIn, supabase) {
   if (signIn.kind !== 'on' || supabase.kind !== 'on') return signIn
-  const kinds = supabase.external.map(name => SUPABASE_PROVIDERS[name])
+  const kinds = supabase.external.flatMap(p => (p.kind === 'sign_in_fake' ? [SUPABASE_PROVIDERS[p.name]] : []))
   const providers = signIn.providers.map(p =>
-    kinds.includes(p.kind) ? { ...p, redirectUris: [...p.redirectUris, `${supabase.url}/auth/v1/callback`] } : p)
+    kinds.includes(p.kind) ? { ...p, redirectUris: [...p.redirectUris, authCallback(supabase.url)] } : p)
   return { ...signIn, providers }
 }
 
@@ -165,8 +187,8 @@ export function withSupabaseCallback(signIn, supabase) {
  * @param {LabEngine} engine @param {SupabaseOn} supabase @returns {Promise<SupabasePull>}
  */
 export async function pullSupabaseImages(engine, supabase) {
-  const { auth, rest, kong } = SUPABASE_IMAGES
-  for (const image of [dbImage(supabase), auth, rest, kong]) {
+  const { auth, storage, rest, kong } = SUPABASE_IMAGES
+  for (const image of [dbImage(supabase), auth, storage, rest, kong]) {
     if ((await engine.docker(['image', 'inspect', '--format', '{{.Id}}', image])).code === 0) continue
     const pulled = await engine.docker(['pull', image])
     if (pulled.code === 0) continue
@@ -296,6 +318,35 @@ for (const account of JSON.parse(ACCOUNTS)) {
 `
 
 /**
+ * Create or update the buckets of the app's config through Storage's own API. After the seed, as the CLI does: the app's
+ * SQL may insert the same buckets.
+ */
+export const BUCKETS_SCRIPT = `
+const { STORAGE_URL, SERVICE_ROLE_KEY, BUCKETS } = process.env
+const ask = async (method, path, body) => {
+  const headers = { authorization: 'Bearer ' + SERVICE_ROLE_KEY, 'content-type': 'application/json' }
+  const res = await fetch(STORAGE_URL + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+  const text = await res.text()
+  if (res.ok) return JSON.parse(text)
+  console.error('kovo error: ' + method + ' ' + path + ' of Supabase Storage answered ' + res.status + ' ' + text)
+  process.exit(1)
+}
+const wanted = JSON.parse(BUCKETS)
+const have = new Set(wanted.length === 0 ? [] : (await ask('GET', '/bucket')).map(b => b.id))
+for (const { id, ...bucket } of wanted) {
+  if (have.has(id)) await ask('PUT', '/bucket/' + encodeURIComponent(id), bucket)
+  else await ask('POST', '/bucket', { id, name: id, ...bucket })
+}
+`
+/** A bucket as Storage's API takes it; what the app does not set is not sent. @param {SupabaseOn['buckets'][number]} bucket */
+const bucketRequest = ({ id, public: open, fileSizeLimit, allowedMimeTypes }) => ({
+  id,
+  file_size_limit: fileSizeLimit,
+  ...(open === null ? {} : { public: open }),
+  ...(allowedMimeTypes === null ? {} : { allowed_mime_types: allowedMimeTypes }),
+})
+
+/**
  * Kong's `Authorization` header, as a request-transformer template: a real bearer token passes through, the lab's
  * `sb_` keys become the JWT they stand for, and any other key goes on as a bearer token for PostgREST or Auth to refuse.
  * That last step differs from the Supabase CLI, which passes a bare key: PostgREST ignores a header with no `Bearer`, so
@@ -317,6 +368,7 @@ export function kongConfig() {
   const service = (name, url, path, plugins) => ({ name, url, routes: [{ name, strip_path: true, paths: [path] }], plugins })
   const auth = `http://${AUTH}:9999`
   const rest = `http://${REST}:3000`
+  const storage = `http://${STORAGE}:5000`
   return {
     _format_version: '1.1',
     services: [
@@ -326,6 +378,9 @@ export function kongConfig() {
       service('auth-v1', `${auth}/`, '/auth/v1/', [cors, authorize()]),
       service('rest-v1', `${rest}/`, '/rest/v1/', [cors, authorize()]),
       service('graphql-v1', `${rest}/rpc/graphql`, '/graphql/v1', [cors, authorize('Content-Profile: graphql_public')]),
+      // S3 clients sign their requests: `Authorization` must reach Storage as sent.
+      service('storage-v1-s3', `${storage}/s3`, '/storage/v1/s3/', [cors]),
+      service('storage-v1', `${storage}/`, '/storage/v1/', [cors, authorize()]),
     ],
   }
 }
@@ -334,20 +389,18 @@ export function kongConfig() {
 function authEnvironment({ url, env, redirectPaths, adminEmail, external, hooks }, origin) {
   const base = `${url}/auth/v1`
   const verify = `${base}/verify`
-  const provider = {
-    google: { client: 'KOVO_GOOGLE', extra: {} },
+  const minted = client => ({ CLIENT_ID: ref(`${client}_CLIENT_ID`), SECRET: ref(`${client}_CLIENT_SECRET`) })
+  const signInFake = {
+    google: minted('KOVO_GOOGLE'),
     // The issuer Auth expects is this URL's: the tenant the sign-in fake signs for.
-    azure: { client: 'KOVO_MICROSOFT', extra: { URL: `https://login.microsoftonline.com/${ref('KOVO_MICROSOFT_TENANT_ID')}` } },
+    azure: { ...minted('KOVO_MICROSOFT'), URL: `https://login.microsoftonline.com/${ref('KOVO_MICROSOFT_TENANT_ID')}` },
   }
-  const providers = external.flatMap(name => {
-    const { client, extra } = provider[name]
-    const vars = {
-      ENABLED: 'true',
-      CLIENT_ID: ref(`${client}_CLIENT_ID`),
-      SECRET: ref(`${client}_CLIENT_SECRET`),
-      REDIRECT_URI: `${base}/callback`,
-      ...extra,
-    }
+  // GitHub's client is made up in the fake's committed seed, so it is no secret (and `.kovo/.env` may not repeat it).
+  const providers = external.flatMap(p => {
+    const { name, own } = p.kind === 'github_fake'
+      ? { name: 'github', own: { CLIENT_ID: literal(p.clientId), SECRET: literal(p.clientSecret) } }
+      : { name: p.name, own: signInFake[p.name] }
+    const vars = { ENABLED: 'true', REDIRECT_URI: authCallback(url), ...own }
     return Object.entries(vars).map(([key, value]) => [`GOTRUE_EXTERNAL_${name.toUpperCase()}_${key}`, value])
   })
   return {
@@ -434,14 +487,40 @@ function supabaseServices(supabase, { origin, mount, networks }) {
       depends_on: done(ROLES),
       healthcheck: healthy(['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:9999/health']),
     },
-    // After Auth, which creates the `auth` tables the app's migrations refer to.
+    // The CLI's own settings, without its image resizing service and its API docs page.
+    [STORAGE]: {
+      ...hardened,
+      image: SUPABASE_IMAGES.storage,
+      environment: {
+        ANON_KEY: ref(VAR.anonKey),
+        SERVICE_KEY: ref(VAR.serviceRoleKey),
+        AUTH_JWT_SECRET: ref(VAR.jwtSecret),
+        DATABASE_URL: dbUrl('supabase_storage_admin', ref(VAR.dbPassword)),
+        STORAGE_BACKEND: 'file',
+        STORAGE_FILE_BACKEND_PATH: '/mnt',
+        TENANT_ID: 'stub',
+        STORAGE_S3_REGION: 'local',
+        STORAGE_S3_BUCKET: 'stub',
+        ENABLE_IMAGE_TRANSFORMATION: 'false',
+        EXPOSE_DOCS: 'false',
+        TUS_URL_PATH: '/storage/v1/upload/resumable',
+        S3_PROTOCOL_PREFIX: '/storage/v1',
+        S3_PROTOCOL_ACCESS_KEY_ID: ref(VAR.s3AccessKeyId),
+        S3_PROTOCOL_ACCESS_KEY_SECRET: ref(VAR.s3SecretAccessKey),
+        ...supabase.env.storage,
+      },
+      volumes: [{ type: 'volume', source: STORAGE_VOLUME, target: '/mnt' }],
+      depends_on: done(ROLES),
+      healthcheck: healthy(['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:5000/status']),
+    },
+    // After Auth and Storage, which create the `auth` and `storage` tables the app's migrations refer to.
     [MIGRATE]: {
       ...hardened,
       ...app,
       image: db,
       entrypoint: run(MIGRATE_SCRIPT, supabase.migrations.map(m => m.file)),
       environment: { ...psqlAs('postgres'), ...supabase.env.migrate },
-      depends_on: up(AUTH),
+      depends_on: { ...up(AUTH), ...up(STORAGE) },
     },
     // Before the seed, whose rows may refer to the accounts by their fixed ids.
     [BOOTSTRAP]: {
@@ -463,6 +542,18 @@ function supabaseServices(supabase, { origin, mount, networks }) {
       entrypoint: run(SEED_SCRIPT, supabase.seeds),
       environment: psqlAs('postgres'),
       depends_on: done(BOOTSTRAP),
+    },
+    [BUCKETS]: {
+      ...hardened,
+      image: GATE_IMAGE,
+      user: 'node',
+      entrypoint: ['node', '--input-type=module', '-e', literal(BUCKETS_SCRIPT)],
+      environment: {
+        STORAGE_URL: `http://${STORAGE}:5000`,
+        SERVICE_ROLE_KEY: ref(VAR.serviceRoleKey),
+        BUCKETS: literal(JSON.stringify(supabase.buckets.map(bucketRequest))),
+      },
+      depends_on: done(SEED),
     },
     // After the migrations, so it never serves a schema it read too early.
     [REST]: {
@@ -500,7 +591,7 @@ function supabaseServices(supabase, { origin, mount, networks }) {
         KONG_NGINX_PROXY_PROXY_BUFFER_SIZE: '160k',
         KONG_NGINX_PROXY_PROXY_BUFFERS: '64 160k',
       },
-      depends_on: up(REST),
+      depends_on: { ...up(REST), ...up(STORAGE) },
       // Through a route, so healthy means the gateway serves its config.
       healthcheck: healthy(['CMD', 'wget', '-q', '--spider', `http://127.0.0.1:${GATEWAY_PORT}/auth/v1/health`]),
     },
@@ -518,15 +609,26 @@ export function withLabSupabase(aliases, model, supabase, { origin, mount }) {
   if (supabase.kind !== 'on') return { aliases, model }
   const parsed = JSON.parse(aliases)
   const services = (parsed.services ??= {})
-  const ready = { [KONG]: { condition: 'service_healthy' }, [SEED]: { condition: 'service_completed_successfully' } }
+  const ready = { [KONG]: { condition: 'service_healthy' }, [BUCKETS]: { condition: 'service_completed_successfully' } }
   for (const name of Object.keys(model.services)) {
     const own = (services[name] ??= {})
     own.depends_on = { ...own.depends_on, ...ready }
   }
   const added = supabaseServices(supabase, { origin, mount, networks: Object.keys(model.networks ?? {}).sort() })
+  added[KONG].labels = settingsLabel(added)
   Object.assign(services, added)
-  parsed.volumes = { ...parsed.volumes, [DB_VOLUME]: {}, [DB_CONFIG_VOLUME]: {} }
+  parsed.volumes = { ...parsed.volumes, [DB_VOLUME]: {}, [DB_CONFIG_VOLUME]: {}, [STORAGE_VOLUME]: {} }
   return { aliases: JSON.stringify(parsed), model: { ...model, services: { ...model.services, ...added } } }
+}
+
+/**
+ * Whether a recorded `compose up` override runs the Supabase that `.kovo/lab.json` asks for now. A restart runs the
+ * recorded one, so a report of other settings would be false. The app's SQL is not compared: only a boot applies it.
+ * @param {string} override the lab record's @param {LabSupabase} supabase @param {string} origin the app's
+ */
+export function recordsSupabase(override, supabase, origin) {
+  if (supabase.kind !== 'on') return !override.includes(`"${SETTINGS_LABEL}":`)
+  return override.includes(JSON.stringify(settingsLabel(supabaseServices(supabase, { origin, mount: '', networks: [] }))).slice(1, -1))
 }
 
 /**
@@ -566,7 +668,7 @@ export async function diagnoseSupabaseStart(states, logTail) {
       return report(
         'compose_file',
         `The lab's Supabase could not apply the app's migrations: ${what}. The log tail has the SQL error. Do not edit the app's SQL. ` +
-          'The lab has no Supabase Storage or Realtime service yet. To go on without that migration, add its version to ' +
+          'The lab has no Supabase Realtime service yet. To go on without that migration, add its version to ' +
           '`supabase.skipMigrations` in .kovo/lab.json: Kovo then reports it as untested. Then retry.',
       )
     case SEED:
@@ -579,6 +681,12 @@ export async function diagnoseSupabaseStart(states, logTail) {
       return report(
         'compose_file',
         `The lab's Supabase could not create the accounts of \`supabase.accounts\`: ${what}. Fix them in .kovo/lab.json, ` +
+          'then retry.',
+      )
+    case BUCKETS:
+      return report(
+        'compose_file',
+        `The lab's Supabase could not create the buckets of \`supabase.storage.buckets\`: ${what}. Fix them in .kovo/lab.json, ` +
           'then retry.',
       )
     case REST:
@@ -604,7 +712,7 @@ export async function diagnoseSupabaseStart(states, logTail) {
 export function supabaseReports(supabase) {
   if (supabase.kind !== 'on') return []
   const { url, postgres, untested, settings } = supabase
-  const note = `Supabase: Kovo runs Postgres ${postgres}, Auth and PostgREST at ${url}; its keys are KOVO_SUPABASE_* in .kovo/.env. ` +
-    `Not in the lab, so untested: ${untested.join(', ')}`
+  const note = `Supabase: Kovo runs Postgres ${postgres}, Auth, Storage and PostgREST at ${url}; its keys are ` +
+    `KOVO_SUPABASE_* in .kovo/.env. Not in the lab, so untested: ${untested.join(', ')}`
   return [{ vendor: SUPABASE_NAME, use: 'fake', decidedBy: 'kovo', untested, note, routes: [], url, settings }]
 }
