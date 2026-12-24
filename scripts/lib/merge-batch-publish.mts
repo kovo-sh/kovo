@@ -19,7 +19,8 @@
  *     landing of the run is refused the same way without a push. Local landings never stack up behind a refusing origin.
  *     Push protection is a verdict on one landing's content (`content_refused`), not on origin: merge-batch splits a
  *     refused group (bisect), and a landing made only of refused members still pushes behind the incident.
- *     The incident keeps the outage's start (`at` of the carried incident, never re-stamped by later runs); once the
+ *     A transport incident keeps the outage's start (`at` of its first transport refusal, never re-stamped by later
+ *     runs; a carried incident of another reason never dates it, and any push that reaches origin clears it); once the
  *     outage outlives the registered `landingPushOutageMaxMs`, every refused landing is `LANDING_PUSH_OUTAGE_EXHAUSTED`:
  *     a violation that spends a re-queue attempt (said once, ledgered on the incident) instead of a free re-queue.
  *   - `createLandingPublisher().landed()` runs after the local fast-forward: logs `LANDING_PUSHED`, starts the
@@ -295,14 +296,25 @@ export function createLandingPublisher(io: PublisherIo) {
   let carried = readLandingPushIncident(io.stateDir)
   /** Registered bound on one origin outage as a free `environment` re-queue (run-safety-budgets merge-gate leaf). */
   const outageMaxMs = resolveMergeGateHangBudget('landingPushOutageMaxMs', process.env)
-  /** The outage started at the carried incident of the same base (never re-stamped by a later run), else now. */
-  const outageStart = (): string =>
-    carried && carried.base === io.base && Number.isFinite(Date.parse(carried.at))
+  /** An incident is on the ledger (carried in, or ledgered by this run): the next push that reaches origin clears it. */
+  let ledgered = carried !== null
+  /**
+   * A transport outage started at the first transport refusal of the outage: a carried transport incident of the same
+   * base (never re-stamped by a later run), else now. A carried incident of another reason (e.g. `push_protection`)
+   * never dates it.
+   */
+  const outageStart = (reason: PushBlockReason): string =>
+    reason === 'transport' &&
+    carried &&
+    carried.reason === 'transport' &&
+    carried.base === io.base &&
+    Number.isFinite(Date.parse(carried.at))
       ? carried.at
       : new Date(io.now()).toISOString()
   const ledger = (i: LandingPushIncident) => {
     try {
       recordLandingPushIncident(io.stateDir, i)
+      ledgered = true
     } catch (err) {
       io.warn(
         `landing push incident not ledgered (${err instanceof Error ? err.message : String(err)}); landings halted`,
@@ -347,7 +359,7 @@ export function createLandingPublisher(io: PublisherIo) {
       sha: l.sha,
       branches: l.branches,
       detail,
-      at: outageStart(),
+      at: outageStart(reason),
     }
     blocked = i
     io.say(formatLandingPushBlockedLine(i))
@@ -408,12 +420,14 @@ export function createLandingPublisher(io: PublisherIo) {
             msSincePass: io.now() - l.passedAt,
           }),
         )
-        if (carried) {
+        if (ledgered) {
+          const open = carried ?? blocked
           clearLandingPushIncident(io.stateDir)
           io.say(
-            `LANDING_PUSH_UNBLOCKED reason=${carried.reason} sha=${l.sha} (landing reached origin)`,
+            `LANDING_PUSH_UNBLOCKED reason=${open?.reason ?? '-'} sha=${l.sha} (landing reached origin)`,
           )
           carried = null
+          ledgered = false
         }
         io.startSync()
         syncedSha = l.sha
