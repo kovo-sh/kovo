@@ -149,11 +149,15 @@ function round(hops: readonly Hop[]): { core: ProveHostCore; state: RoundState }
 
 const settle = (hops: readonly Hop[]) => {
   const { core, state } = round(hops)
-  const r = settleAuthStateMachine({ core, state, input: {
-    oracle: 'auth_state_machine',
-    mode: 'state_transition',
-    script: '',
-  } })
+  const r = settleAuthStateMachine({
+    core,
+    state,
+    input: {
+      oracle: 'auth_state_machine',
+      mode: 'state_transition',
+      script: '',
+    },
+  })
   assert.ok(r, 'multi-step auth_state_machine round settles')
   return r
 }

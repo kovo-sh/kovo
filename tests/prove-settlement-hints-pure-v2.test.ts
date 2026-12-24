@@ -106,11 +106,10 @@ describe('S3 settlement hints teach pure SDK v2', () => {
 
   it('field_scope_rls: a missing victim mint plants it from the owner kovo.prove setup', async () => {
     const arms = [ex(1, 'tenant_a_mgr', 'baseline'), ex(2, 'tenant_a_viewer', 'probe')]
-    const out = await settlePrepared(
-      core,
-      roundOf(arms, { objectId: '7', fieldPath: 'notes' }),
-      { oracle: 'field_scope_rls', script: '' },
-    )
+    const out = await settlePrepared(core, roundOf(arms, { objectId: '7', fieldPath: 'notes' }), {
+      oracle: 'field_scope_rls',
+      script: '',
+    })
     assert.equal(out.reasonCode, 'missing_victim_canary')
     assert.match(String(out.hint), /kovo\.prove\(\{ setup: \(\) => owner\.fetch\(/)
     assert.match(String(out.hint), /kovo\.mint\('victimCanary'\)/)

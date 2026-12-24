@@ -520,7 +520,11 @@ const HOPS: readonly Hop[] = [
 ]
 const settle = (hops: readonly Hop[], factLog?: HostFactLog) => {
   const { core, state } = round(hops, factLog)
-  const r = settleAuthStateMachine({ core, state, input: { oracle: 'identity_binding', script: '' } })
+  const r = settleAuthStateMachine({
+    core,
+    state,
+    input: { oracle: 'identity_binding', script: '' },
+  })
   assert.ok(r, 'multi-step round settles')
   return r
 }
@@ -556,7 +560,11 @@ describe('C55-K2 settlement: identity_binding under the auth_state_machine route
       [settle(HOPS, new HostFactLog()), 'principal_custody_unattested'],
       [settle(HOPS, custodyLog([])), 'principal_custody_unattested'],
       [
-        settleAuthStateMachine({ core, state: unbound.state, input: { oracle: 'identity_binding', script: '' } }),
+        settleAuthStateMachine({
+          core,
+          state: unbound.state,
+          input: { oracle: 'identity_binding', script: '' },
+        }),
         'fact_log_unbound',
       ],
     ] as const

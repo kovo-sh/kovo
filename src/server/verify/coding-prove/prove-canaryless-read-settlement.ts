@@ -55,9 +55,7 @@ import { causalReadUnarmedOf } from './prove-custody-gap-facts.ts'
 import { withRejectFacts, type RoundRejectFacts } from './prove-reject-facts-types.ts'
 import { isHttp2xx, isTenantAttributedActor } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
-import {
-  settleSensitiveDisclosureCausal,
-} from './prove-sensitive-disclosure-route.ts'
+import { settleSensitiveDisclosureCausal } from './prove-sensitive-disclosure-route.ts'
 import { citedArmsOf, unarmedControlGapOf } from './projector/disclosure-settlement.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'

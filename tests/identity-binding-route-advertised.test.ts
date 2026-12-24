@@ -130,11 +130,15 @@ function settle(
 ) {
   const { core, state } = roundOf(c)
   const counters: string[] = []
-  const r = settleAuthStateMachine({ core: { ...core, onCounter: (n: string) => counters.push(n) }, state, input: {
-    ...input,
-    oracle: settlementOracleName(input.oracle),
-    script: '',
-  } })
+  const r = settleAuthStateMachine({
+    core: { ...core, onCounter: (n: string) => counters.push(n) },
+    state,
+    input: {
+      ...input,
+      oracle: settlementOracleName(input.oracle),
+      script: '',
+    },
+  })
   assert.ok(r, `${input.oracle} settles a multi-step round`)
   return { r, counters }
 }
