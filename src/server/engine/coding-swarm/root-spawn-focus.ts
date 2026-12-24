@@ -1,8 +1,9 @@
 /**
  * `spawn_worker` focus arguments (`lead`, `attempt`) as one parsed host value, split out of `root-orchestration.ts`: the
  * pass@k attempt slot (`SwarmBoard.claimAttempt`) and the focus lines that open the worker brief
- * (`renderWorkerFocusLines`, never the system prompt: KV prefix). A malformed argument is a usage string; a lead that is
- * not a board lead, a raw `[host facts]` line.
+ * (`renderWorkerFocusLines`, never the system prompt: KV prefix). A malformed argument is a usage string; `lead: 0`
+ * (board seqs start at 1) means omitted, like `null`; any other seq that is not a board lead is a raw `[host facts]`
+ * refusal naming the plain-spawn recovery and the board's lead seqs.
  */
 import { renderAnchorPacket, type LeadPacketReader } from './anchor-packet-attach.ts'
 import { renderWorkerFocusLines } from './coordinator-prompts.ts'
@@ -14,6 +15,7 @@ import {
   type SwarmBoard,
   type SwarmBoardEvent,
 } from './swarm-board.ts'
+import { boardLeadRows } from './root-finish-telemetry.ts'
 import type { LeadSourcePacket } from './source-route-sink.ts'
 
 /** A parsed `spawn_worker` focus (every member `null` = a plain spawn). */
@@ -29,7 +31,7 @@ export interface SpawnFocus {
 }
 
 const USAGE =
-  'spawn_worker: lead (a board lead seq) and attempt ({ group: non-empty string, k: integer >= 2 }) are optional'
+  'spawn_worker: lead (an existing kovo-board lead seq >= 1) and attempt ({ group: non-empty string, k: integer >= 2 }) are optional'
 
 /** Parse the focus arguments against the board (`string` = the refusal text to return as the tool output). */
 export function parseSpawnFocus(
@@ -41,7 +43,7 @@ export function parseSpawnFocus(
   const parsedAttempt = attempt == null ? null : attemptOf(attempt)
   if (parsedAttempt === 'invalid') return USAGE
   if (lead != null && !(typeof lead === 'number' && Number.isInteger(lead))) return USAGE
-  const leadEvent = lead == null ? null : boardLeadAt(board, lead)
+  const leadEvent = lead == null || lead === 0 ? null : boardLeadAt(board, lead)
   if (typeof leadEvent === 'string') return leadEvent
   const packet = leadEvent === null ? null : leadPacket(leadEvent.seq)
   return { attempt: parsedAttempt, lead: leadEvent, packet }
@@ -58,7 +60,11 @@ function attemptOf(raw: unknown): SpawnFocus['attempt'] | 'invalid' {
 function boardLeadAt(board: SwarmBoard, seq: number): NonNullable<SpawnFocus['lead']> | string {
   const event = seq >= 1 && seq <= board.head ? board.readDeltaSince(seq - 1).events[0] : undefined
   if (event?.kind === 'note' && event.audience === 'lead') return event
-  return `[host facts] spawn_worker refused: board #${seq} is not a kovo-board lead (board head #${board.head})`
+  const leads = boardLeadRows(board.readDeltaSince(0).events).map(l => `#${l.seq}`)
+  return (
+    `[host facts] spawn_worker refused: board #${seq} is not a kovo-board lead (board head #${board.head}); ` +
+    `omit lead for a plain area spawn; existing board leads: ${leads.join(', ') || 'none'}`
+  )
 }
 
 /** The brief the worker opens on: its focus lines, the lead's source lines, then the Root's own brief. */

@@ -38,7 +38,7 @@ import {
   type RejectedProofRounds,
 } from './prove-rejection-diagnostics.ts'
 import { proveRejectionDetailOf } from './prove-rejection-detail.ts'
-import { ProveHttpTransportError, retryAfterNoteOf } from './prove-transport-error.ts'
+import { ProveHttpTransportError, retryAfterNoteOf, roundTimeoutHintOf } from './prove-transport-error.ts'
 import {
   compileProveScript,
   lineSuffixOf,
@@ -185,7 +185,10 @@ function readRoundFailureInRealm(
       })
     clock.arm(timeoutMs, () => {
       onCounter?.('coding_prove.failure_reason_read_timeout')
-      unread('sandbox_timeout', `script failure reason unreadable within ${timeoutMs}ms`)
+      unread(
+        'sandbox_timeout',
+        roundTimeoutHintOf(`script failure reason unreadable within ${timeoutMs}ms`),
+      )
     })
     void scope
       .call(read, [])
@@ -293,7 +296,7 @@ async function runRoundScriptPhase(
         failedStage: 'sandbox_timeout',
         reasonCode: 'sandbox_timeout',
         errorClass: 'sandbox_timeout',
-        hint: msg,
+        hint: roundTimeoutHintOf(msg),
       }
     }
     if (err instanceof ProveSandboxApiMisuseError) {

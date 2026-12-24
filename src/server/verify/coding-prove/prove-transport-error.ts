@@ -6,6 +6,7 @@
 import type { ProofScriptErrorClass } from '../../core/ports/kovo-scan-runtime.ts'
 import { brokerThrottleOf } from '../../boundary/transport/broker-types.ts'
 import { egressDeniedCodeIn } from '../../boundary/transport/broker-lifecycle-custody.ts'
+import { MAX_PROVE_ROUND_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import { errorCodeOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import {
   ProveSettlementPhaseEndedError,
@@ -30,6 +31,11 @@ export class ProveHttpTransportError extends Error {
     this.reasonCode = reasonCode
     this.retryAfterMs = retryAfterMs
   }
+}
+
+/** A round-timeout message plus its recovery: the `kovo-run` flag that raises one slow round's wall clock. */
+export function roundTimeoutHintOf(message: string): string {
+  return `${message}; if the round is slow, raise its wall: kovo-run --timeout-ms <ms> (max ${MAX_PROVE_ROUND_TIMEOUT_MS})`
 }
 
 /** ` (retryAfterMs=N)` suffix for a throttle deferral's hint, else empty. */
@@ -106,7 +112,10 @@ export function settlementTransportRejection(
 ): SettlementTransportRejection {
   if (err instanceof ProveSettlementPhaseEndedError) {
     onCounter?.(`coding_prove.settlement_phase_ended.${err.end}`)
-    const hint = `host settlement phase ended before a verdict (${err.reasonCode}): ${err.message}`
+    const ended = `host settlement phase ended before a verdict (${err.reasonCode}): ${err.message}`
+    // Only the operator timeout grows with the flag: a barrier hold, a lost hold or a cancellation does not.
+    const raisable = err.end === 'deadline' && err.budget.kind === 'operator_timeout'
+    const hint = raisable ? roundTimeoutHintOf(ended) : ended
     return {
       ...rejectedSettlement(pathTemplate, 'settlement_phase_ended', hint),
       errorClass: 'sandbox_timeout',
