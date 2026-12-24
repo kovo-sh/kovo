@@ -20,6 +20,9 @@
  * it) and takes the flock as soon as the running batch releases it. The wait is bounded by the existing gate
  * budget (`MERGE_GATE_HANG_BUDGETS.remoteGateWallMs`: one gate's wall-clock ceiling), never a new number; past it
  * the pass is FAST_LANE_FAIL lock_busy.
+ * Each branch's head is fixed before the wait (its open ticket's SHA, the enqueue check; else its tip) and landed
+ * `--pin`ned to it. Under the flock, right before landing, the queue's operator admission (`branchAdmission`, the
+ * same check the claim pass uses) is re-read: a held, dropped or re-headed branch, or a tip that moved, never lands.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -30,6 +33,7 @@ import { ownerAlive, parseBootIdentity, type BootIdentity } from './boot-safe-lo
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { gitOut, gitVerdict, trainGit } from './merge-infra-git.mts'
 import { markLanded, queuePath, readQueue } from './merge-train-queue.mjs'
+import { branchAdmission, heldLine, type BranchAdmission } from './merge-train-operator.mts'
 import { clearFastLaneWait, writeFastLaneWait } from './merge-train-fast-lane-wait.mts'
 import { acquireConsumerFlockAsFastLane } from './merge-train-consumer-flock.mts'
 import { resolveMergeGateHangBudget } from '../../src/server/core/budgets/run-safety-budgets-merge-gate.ts'
@@ -313,7 +317,10 @@ export interface FastLaneDeps {
   readonly onBase: (branch: string) => string | null
   /** Current `refs/heads/<branch>` sha (the head merge-batch is about to land), or null if unknown. */
   readonly branchHead: (branch: string) => string | null
-  readonly runMergeBatch: (branch: string) => MergeBatchOutcome
+  /** `merge-batch <branch> --pin <branch>=<pin>`: lands exactly the checked head, never a later tip. */
+  readonly runMergeBatch: (branch: string, pin: string) => MergeBatchOutcome
+  /** The queue's operator admission for `branch` (merge-train-operator.mts `branchAdmission`; holds, drops). */
+  readonly admission: (branch: string) => BranchAdmission
   /** Settle `branch`'s open queue ticket as landed iff its sha equals `head` (the queue CAS decides). */
   readonly settleTicket: (branch: string, head: string, landedSha: string) => TicketSettle
   readonly now: () => number
@@ -392,7 +399,36 @@ function settleFastLaneTicket(
 }
 
 function assertNever(x: never): never {
-  throw new Error(`unhandled ticket settle ${JSON.stringify(x)}`)
+  throw new Error(`unhandled fast-lane variant ${JSON.stringify(x)}`)
+}
+
+/** The head a fast-lane branch is checked at: its open ticket's SHA (the enqueue check), else its current tip. */
+function checkedHead(deps: FastLaneDeps, branch: string): string | null {
+  const a = deps.admission(branch)
+  return a.kind === 'open' ? a.sha : deps.branchHead(branch)
+}
+
+/**
+ * Re-checked under the flock, right before landing: null when `branch` may land at `pin`, else the skip status
+ * (operator hold, drop, a re-headed ticket, or a tip that moved after the check; its ticket stays for the train).
+ */
+function fastLaneSkip(deps: FastLaneDeps, branch: string, pin: string): string | null {
+  const a = deps.admission(branch)
+  switch (a.kind) {
+    case 'held':
+      deps.log(`FAST_LANE ${heldLine(a.hold)} (not landed)`)
+      return 'HELD'
+    case 'dropped':
+      return `DROPPED_${a.status}`
+    case 'open':
+      if (a.sha !== pin) return 'STALE_HEAD'
+      break
+    case 'no_ticket':
+      break
+    default:
+      return assertNever(a)
+  }
+  return deps.branchHead(branch) === pin ? null : 'STALE_HEAD'
 }
 
 /** Land `branches` in order under the consumer flock. Returns the exit code (0 all landed, 1 otherwise). */
@@ -410,6 +446,7 @@ export async function runFastLane(
     results: [],
     heldMs: 0,
   }
+  const pins = new Map(branches.map(b => [b, checkedHead(deps, b)])) // fixed before the flock wait
   const lock = await waitForFlock(branches, startedAt, deps)
   if (!lock) {
     deps.log(`FAST_LANE_FAIL lock_busy waited_ms=${deps.now() - Date.parse(startedAt)}`)
@@ -427,10 +464,19 @@ export async function runFastLane(
         break
       }
       const t0 = deps.now()
+      const pin = pins.get(branch) ?? null
+      const skip = pin === null ? 'NO_HEAD' : fastLaneSkip(deps, branch, pin)
+      if (skip !== null || pin === null) {
+        deps.log(`FAST_LANE branch=${branch} status=${skip ?? 'NO_HEAD'} sha=${pin ?? '-'} secs=0`)
+        record.results.push({ branch, status: skip ?? 'NO_HEAD', sha: pin ?? '', secs: 0 })
+        continue
+      }
       const landed = deps.onBase(branch)
-      const head = landed ?? deps.branchHead(branch)
+      const head = landed ?? pin
       const r =
-        landed !== null ? { status: 'ALREADY_ON_BASE', sha: landed } : deps.runMergeBatch(branch)
+        landed !== null
+          ? { status: 'ALREADY_ON_BASE', sha: landed }
+          : deps.runMergeBatch(branch, pin)
       const secs = Math.round((deps.now() - t0) / 1000)
       deps.log(`FAST_LANE branch=${branch} status=${r.status} sha=${r.sha || '-'} secs=${secs}`)
       record.results.push({ branch, status: r.status, sha: r.sha, secs })
@@ -521,11 +567,14 @@ export function defaultFastLaneDeps(
       const settled = markLanded(branch, head, { file, landedSha })
       return { kind: settled ? 'landed' : 'settle_skipped', ticket: ticket.sha }
     },
-    runMergeBatch: branch => {
+    admission: branch => branchAdmission(readQueue(queuePath(process.env)), branch),
+    runMergeBatch: (branch, pin) => {
       const gate = opts.remoteGate === 'local' ? 'off' : 'auto'
       const args = [
         MERGE_BATCH_SCRIPT,
         branch,
+        '--pin',
+        `${branch}=${pin}`,
         '--base',
         opts.base,
         '--remote-gate',

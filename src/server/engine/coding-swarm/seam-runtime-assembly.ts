@@ -349,7 +349,12 @@ export function createSeamSend(
       // `csrf: 'omit'`: no host anti-forgery token / same-origin Origin binding (a differential csrf_bypass probe).
       ...(req.csrf === 'omit' ? { csrfMode: 'omit' as const } : {}),
       ...(anonymous ? {} : { principalId: persona }),
-      ...(proveHop ? { followRedirects: follow } : {}),
+      // A shared send follows by the broker default; an explicit `followRedirects: false` keeps it single-hop.
+      ...(proveHop
+        ? { followRedirects: follow }
+        : req.followRedirects === false
+          ? { followRedirects: false }
+          : {}),
       ...(proveHop && req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(proveHop && req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
       // DJ-AFL S3b: the prove host's own readback-bracket cookie custody; an explore hop never carries it.
@@ -590,7 +595,9 @@ export type SeamWorkspaceBinding =
 
 /** Bind the workspace port once per run (counted `seam.workspace.*`); an `unavailable` port allocates nothing. */
 export function bindSeamWorkspace(
-  st: SeamBridgeState,
+  st: Pick<SeamBridgeState, 'bump'> & {
+    readonly seam: Pick<V9Option7ExecutionSeam, 'signal' | 'v9RepoDir'>
+  },
   port: RunWorkspacePort,
   seedSharedPlane: SeamSandboxDeps['seedSharedPlane'],
 ): SeamWorkspaceBinding {

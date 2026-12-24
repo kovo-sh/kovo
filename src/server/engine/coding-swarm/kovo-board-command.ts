@@ -63,7 +63,7 @@ export function runKovoBoardCommand(
   return boardUsageError(`usage: ${KOVO_BOARD_USAGE}`)
 }
 
-/** `kovo-board lead`: a host-verified `--at` anchor heads the text. */
+/** `kovo-board lead`: a host-verified `--at` anchor heads the text and is kept for the worker spawned on the lead. */
 function postBoardLead(
   board: SwarmBoard,
   workerId: string,
@@ -89,6 +89,7 @@ function postBoardLead(
   const anchor = packet === null ? '' : `${packet.path}:${packet.line}`
   const text = packet === null ? words : `at ${anchor}: ${words}`
   const { kind, event: e } = board.postLead(workerId, targetArea, text, { route, oracle })
+  if (packet !== null) sources.followLead(e.seq, packet)
   const registered =
     packet === null || route === null
       ? null

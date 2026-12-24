@@ -6,28 +6,21 @@
  * record (merge-train-batch-size.mts `earlierGateFailure`) until its own gate verdict overwrites it, and a reclaim-
  * exhausted claim fails the ticket without one. Re-enqueueing the SAME head re-runs a gate whose verdict is
  * already known when a failing test file failed deterministically: the runner's FAIL verdict line names the file
- * (`gateFailFile`) and the shard that ran it shows no timing / CPU evidence ANYWHERE in its log section (a wall-cap
- * or case timeout, an open-handle hang, or an isolated retry that passed): on a starved node every failure is a
- * timing flake, whatever its own message says (`spawnSync … ETIMEDOUT`, `test did not finish before its parent`).
+ * (`gateFailFile`) and the shard that ran it shows no timing / CPU evidence ANYWHERE in its log section
+ * (`isGateTimingLine`: a wall-cap or case timeout, a shard CPU-budget overrun, an open-handle hang, or an isolated
+ * retry that passed): on a starved node every failure is a timing flake, whatever its own message says
+ * (`spawnSync … ETIMEDOUT`, `test did not finish before its parent`).
  * Shards are the `==== shard <spec> @ <node> (exit …)` sections of a sharded gate log (sharded-gate-run.mts); an
  * unsharded log is one run, so one section. A failing file no shard section names is not refused (the gate decides
  * again). Timing flakes are never refused. The refusal lifts when main changed a
  * failing test since the failure (the fix may have landed there); a new head always passes through.
  */
 import { existsSync, readFileSync } from 'node:fs'
+import { isGateTimingLine } from './kovo-dispatch-unrelated-flake.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { gateFailFile } from './merge-train-red-lock.mts'
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
-/** Runner tokens of timing / CPU evidence in a shard's log (run-fast-tests.sh + fast-test-hang-classifier.mts). */
-const TIMING_TOKENS: readonly string[] = [
-  'TEST_TIMEOUT',
-  'OPEN_HANDLE_HANG',
-  'FLAKY_PASS:',
-  '<timeout>',
-  'TIMEOUT (>',
-  'timed out after',
-]
 /** A shard section's header line (sharded-gate-run.mts `section`, sharded-gate-cross-host-retry.mts). */
 const SHARD_SPLIT_RE = /^(?===== shard \S+ @ \S+ \(exit )/m
 
@@ -45,7 +38,7 @@ function shardRuns(log: string): string[][] {
 function deterministicGateFailures(log: string): string[] {
   const runs = shardRuns(log).map(lines => ({
     failing: new Set(lines.map(gateFailFile).filter((f): f is string => f !== null)),
-    starved: lines.some(l => TIMING_TOKENS.some(t => l.includes(t))),
+    starved: lines.some(isGateTimingLine),
   }))
   const failing = new Set(runs.flatMap(r => [...r.failing]))
   // A file only the preamble names is in no run's `failing`, so never refused; one that failed in any starved

@@ -17,7 +17,11 @@ import type { FactExchange } from '../fact-graph/types.ts'
 import { sealedResponseJsonReadings } from './principal-planes.ts'
 import { storeJsonOf } from './html-store-readback.ts'
 import { hasFieldWithMarker } from './rbac-probe-marker.ts'
-import { principalCredIdentity, principalCredParity } from './request-credentials.ts'
+import {
+  credentialHeaderEntries,
+  principalCredIdentity,
+  principalCredParity,
+} from './request-credentials.ts'
 import { isAnonExchange, normStr, type TenantActor } from './tenant-identity.ts'
 
 /** A sealed exchange's actor: persona, tenant, role and the host-recorded credential fingerprint. */
@@ -30,7 +34,8 @@ type ReaderActor = TenantActor & { readonly credentialFingerprint?: string | nul
  * (`none`), masked or one-sided credential and a missing fingerprint prove nothing, so they never isolate.
  * c60-1b9cb7045d: the host fingerprint salts the persona label, so one credential sent under two labels fingerprints
  * apart. Two keyed credential planes of one kind (both sealed custody or both header) that parity leaves `unknown`
- * share an observed credential value (or contrast unreadably): differing fingerprints then prove only two labels.
+ * share an observed credential value (or contrast unreadably): differing fingerprints then prove only two labels,
+ * unless the host vault attests the two principals apart (`vaultAttestsDistinct`).
  */
 export function principalsProvablyDistinct(
   x: ReaderActor,
@@ -43,13 +48,41 @@ export function principalsProvablyDistinct(
     parity = principalCredParity(f, g)
   if ((xfp && xfp === yfp) || parity === 'same') return false
   if (parity === 'distinct') return true
-  return xfp !== '' && yfp !== '' && !(parity === 'unknown' && keyedOnOnePlane(f, g))
+  return (
+    xfp !== '' &&
+    yfp !== '' &&
+    !(parity === 'unknown' && keyedOnOnePlane(f, g) && !vaultAttestsDistinct(f, g))
+  )
 }
 /** Both sides keyed on one credential plane (sealed custody atoms, or the request header plane). */
 const keyedOnOnePlane = (f: FactExchange, g: FactExchange): boolean =>
   (f.wireAuthCustody === null) === (g.wireAuthCustody === null) &&
   principalCredIdentity(f).kind === 'key' &&
   principalCredIdentity(g).kind === 'key'
+/**
+ * QA p1-18: sealed broker custody binds each hop to a different persona (`hostPersonaBinding`) whose vault put its own
+ * credential on its own wire and never on the other's, so the atom value both wires share (an ambient jar cookie such as
+ * a locale) is not a persona credential. A liveness-ablated hop (persona deliberately degraded) or a caller-supplied
+ * credential header on either recorded request plane (a self-minted token that may authenticate instead of the vault's)
+ * attests nothing, and the header plane alone never says which value is the session.
+ */
+function vaultAttestsDistinct(f: FactExchange, g: FactExchange): boolean {
+  const [cf, cg] = [f.wireAuthCustody, g.wireAuthCustody]
+  if (
+    cf === null ||
+    cg === null ||
+    cf.livenessAblatedAtomHmac !== null ||
+    cg.livenessAblatedAtomHmac !== null
+  )
+    return false
+  const [bf, bg] = [cf.hostPersonaBinding, cg.hostPersonaBinding]
+  if (bf.kind !== 'persona' || bg.kind !== 'persona' || bf.personaHandle === bg.personaHandle)
+    return false
+  if (credentialHeaderEntries(f).length > 0 || credentialHeaderEntries(g).length > 0) return false
+  const [wf, wg] = [cf, cg].map(c => new Set<string>(c.wireCredentialAtoms.map(a => a.valueHmac)))
+  const [vf, vg] = [bf.atomHmacs.filter(h => wf!.has(h)), bg.atomHmacs.filter(h => wg!.has(h))]
+  return vf.length > 0 && vg.length > 0 && !vf.some(h => wg!.has(h)) && !vg.some(h => wf!.has(h))
+}
 /** Proven principal sameness / distinctness between two sealed facts (never defaulted from an absent plane). */
 export interface PrincipalRelation {
   readonly same: (f: FactExchange, g: FactExchange) => boolean

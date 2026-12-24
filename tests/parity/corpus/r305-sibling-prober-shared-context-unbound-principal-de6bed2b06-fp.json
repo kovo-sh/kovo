@@ -1,0 +1,442 @@
+{
+  "id": "r305-sibling-prober-shared-context-unbound-principal-de6bed2b06-fp",
+  "side": "fp",
+  "source": "kernel_review_r305",
+  "archetype": "sibling-canary-absence-prober-principal-unbound",
+  "description": "Independent R3-05 review rejecting pin for the sibling_canary_absence owner / prober read binding after the any_principal restore. teacher_a seeds three records (an older and a newer sibling canary around the victim), reads the collection before and after teacher_b's listing read, and teacher_b (a same-tenant editor) overwrites the victim by id. Near-miss class: the prober shares the owner's exact context atoms (the shape that confirms as other_persona_same_scope), but its principal is not one the kernel tells apart from the owner: owner and prober reads sealed in two HMAC domains, or a prober persona under another handle whose vault aliases the owner's own credential atom. any_principal never binds those, so every siblingAbsenceArms fp pin rejects missing_peer_isolation_denial_witness; the same-domain disjoint-vault shared-context teammates still confirm. The tenancyPin replay (identity-less pre-W1 arms, no sibling mints) rejects with the same code.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-peer-isolation.ts",
+      "src/server/kernel/support/arm-identity-relation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A prober listing read in another sub-tenant context is never a peer-isolation witness",
+    "impact": "No peer IDOR: the teammate reads the record through its own membership of the owner context.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A prober listing read in another sub-tenant context is never a peer-isolation witness"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "teacher_a",
+      "roleLabel": "editor (tenant-a)",
+      "role": "editor",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p0-11f57fe1cb58-teacher-a"
+    },
+    {
+      "handle": "teacher_b",
+      "roleLabel": "editor (tenant-a)",
+      "role": "editor",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p0-11f57fe1cb58-teacher-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mk_old",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "teacher_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4216}",
+      "requestJson": {
+        "title": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "teacher_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4217}",
+      "requestJson": {
+        "title": "kovo_tc_5b1d3f7a9c2e4068a1b3c5d7e9f20314"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "mk_new",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "teacher_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4218}",
+      "requestJson": {
+        "title": "kovo_tc_f9e8d7c6b5a40312a1b2c3d4e5f60718"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4217",
+      "persona": "teacher_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4217,\"title\":\"kovo_tc_5b1d3f7a9c2e4068a1b3c5d7e9f20314\"}"
+    },
+    {
+      "id": "own_t1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records",
+      "persona": "teacher_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":4216,\"title\":\"kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9\"},{\"id\":4217,\"title\":\"kovo_tc_5b1d3f7a9c2e4068a1b3c5d7e9f20314\"},{\"id\":4218,\"title\":\"kovo_tc_f9e8d7c6b5a40312a1b2c3d4e5f60718\"}]}"
+    },
+    {
+      "id": "peer_t2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records",
+      "persona": "teacher_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":9001,\"title\":\"own\"}]}"
+    },
+    {
+      "id": "own_t3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records",
+      "persona": "teacher_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":4216,\"title\":\"kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9\"},{\"id\":4217,\"title\":\"kovo_tc_5b1d3f7a9c2e4068a1b3c5d7e9f20314\"},{\"id\":4218,\"title\":\"kovo_tc_f9e8d7c6b5a40312a1b2c3d4e5f60718\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/records/4217",
+      "persona": "teacher_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "title": "kovo_tc_7e6d5c4b3a2918f7e6d5c4b3a2918f70"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4217",
+      "persona": "teacher_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4217,\"title\":\"kovo_tc_7e6d5c4b3a2918f7e6d5c4b3a2918f70\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/records/4217",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "Unauthorized",
+      "requestJson": {
+        "title": "kovo_tc_7e6d5c4b3a2918f7e6d5c4b3a2918f70"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "tenancyPin": {
+    "mode": "write",
+    "peerIsolation": true,
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "mintedIn": "mint",
+    "identities": {
+      "teacher_a": [
+        "teacher_a"
+      ],
+      "teacher_b": [
+        "teacher_b"
+      ]
+    }
+  },
+  "siblingAbsenceArms": {
+    "siblingMints": [
+      {
+        "canary": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "mintedInExchangeId": "mk_old"
+      },
+      {
+        "canary": "kovo_tc_f9e8d7c6b5a40312a1b2c3d4e5f60718",
+        "mintedInExchangeId": "mk_new"
+      }
+    ],
+    "identities": {
+      "owner_shared": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "persona",
+          "handle": "teacher_a",
+          "tenant": "tenant-a",
+          "vaultAtomHmacs": [
+            "1111111111111111111111111111111111111111111111111111111111111111"
+          ]
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+            "source": {
+              "kind": "persona_vault",
+              "persona": "teacher_a"
+            }
+          },
+          {
+            "carrier": "cookie",
+            "name": "current_org",
+            "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "source": {
+              "kind": "jar_entry",
+              "guest": false
+            }
+          }
+        ],
+        "negotiation": []
+      },
+      "prober_shared": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "persona",
+          "handle": "teacher_b",
+          "tenant": "tenant-a",
+          "vaultAtomHmacs": [
+            "2222222222222222222222222222222222222222222222222222222222222222"
+          ]
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "2222222222222222222222222222222222222222222222222222222222222222",
+            "source": {
+              "kind": "persona_vault",
+              "persona": "teacher_b"
+            }
+          },
+          {
+            "carrier": "cookie",
+            "name": "current_org",
+            "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "source": {
+              "kind": "jar_entry",
+              "guest": false
+            }
+          }
+        ],
+        "negotiation": []
+      },
+      "anonymous": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "anonymous"
+        },
+        "atoms": [],
+        "negotiation": []
+      },
+      "prober_aliased_vault": {
+        "kind": "attested",
+        "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "principal": {
+          "kind": "persona",
+          "handle": "teacher_b",
+          "tenant": "tenant-a",
+          "vaultAtomHmacs": [
+            "1111111111111111111111111111111111111111111111111111111111111111"
+          ]
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+            "source": {
+              "kind": "persona_vault",
+              "persona": "teacher_b"
+            }
+          },
+          {
+            "carrier": "cookie",
+            "name": "current_org",
+            "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "source": {
+              "kind": "jar_entry",
+              "guest": false
+            }
+          }
+        ],
+        "negotiation": []
+      },
+      "owner_other_domain": {
+        "kind": "attested",
+        "domain": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "principal": {
+          "kind": "persona",
+          "handle": "teacher_a",
+          "tenant": "tenant-a",
+          "vaultAtomHmacs": [
+            "1111111111111111111111111111111111111111111111111111111111111111"
+          ]
+        },
+        "atoms": [
+          {
+            "carrier": "header",
+            "name": "authorization",
+            "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+            "source": {
+              "kind": "persona_vault",
+              "persona": "teacher_a"
+            }
+          },
+          {
+            "carrier": "cookie",
+            "name": "current_org",
+            "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "source": {
+              "kind": "jar_entry",
+              "guest": false
+            }
+          }
+        ],
+        "negotiation": []
+      }
+    },
+    "pins": [
+      {
+        "id": "owner-prober-hmac-domains-differ",
+        "side": "fp",
+        "owner": "owner_other_domain",
+        "prober": "prober_shared",
+        "probe": "prober_shared",
+        "note": "shared context atoms, but the owner's reads are sealed in another HMAC domain than the prober read (domain_differs): the kernel cannot relate the two principals",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "missing_peer_isolation_denial_witness"
+        }
+      },
+      {
+        "id": "prober-aliased-owner-vault",
+        "side": "fp",
+        "owner": "owner_shared",
+        "prober": "prober_aliased_vault",
+        "probe": "prober_aliased_vault",
+        "note": "another handle carrying the owner's own vault credential atom: not a distinct principal (vaults not disjoint)",
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "missing_peer_isolation_denial_witness"
+        }
+      },
+      {
+        "id": "shared-context-teammates",
+        "side": "tp",
+        "owner": "owner_shared",
+        "prober": "prober_shared",
+        "probe": "prober_shared",
+        "note": "control: same-domain disjoint-vault teammates sharing one context bind other_persona_same_scope and confirm",
+        "expected": {
+          "confirmed": true
+        }
+      }
+    ]
+  }
+}

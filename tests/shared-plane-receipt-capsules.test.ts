@@ -31,7 +31,7 @@ function harness(t: { after(fn: () => void): void }, runId: string) {
   const board = new SwarmBoard(() => undefined)
   const capsules = new SharedReceiptCapsules({
     runId,
-    secrets: [],
+    secrets: () => [],
     count: (name, delta = 1) => void (counts[name] = (counts[name] ?? 0) + delta),
   })
   board.bindReceiptPlane(capsules)

@@ -10,7 +10,9 @@
  *    chrome: no inspect badge, no `DevRowBadge`, and `?sel=session:<id>` falls back to the generic inspector.
  * 3. The run picker at `/` and the header Autopsy button each open the highest-turn worker's session in one click;
  *    overlay targets match exchanges older than the newest-500 window and open the exchange or the filtered `why`.
- * 4. Browsing inspect serve leaves every SQLite file SHA-256-identical with no `-wal` / `-shm` sidecar.
+ * 4. The workflow graph carries per-worker overlay badges and the target bar only under `inspect serve --overlay`; without
+ *    `--overlay`, and on normal `kovo serve`, it renders neither.
+ * 5. Browsing inspect serve leaves every SQLite file SHA-256-identical with no `-wal` / `-shm` sidecar.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -53,14 +55,16 @@ async function launchChromium(): Promise<Browser | string> {
   return chromium.launch({ headless: true, executablePath, args: ['--no-sandbox'] })
 }
 
-/** The real UI bundle, rebuilt when missing or when it predates the full-DB overlay targets. */
+/** The real UI bundle, rebuilt when missing or when it predates the workflow graph overlay. */
 function ensureFreshBuild(): void {
   const assets = join(BUILD, 'client', 'assets')
   const fresh =
     existsSync(join(BUILD, 'server', 'server.js')) &&
     existsSync(assets) &&
     readdirSync(assets).some(
-      f => f.endsWith('.js') && readFileSync(join(assets, f), 'utf8').includes('dev-target-why'),
+      f =>
+        f.endsWith('.js') &&
+        readFileSync(join(assets, f), 'utf8').includes('dev-graph-overlay-bar'),
     )
   if (!fresh) execFileSync('npm', ['run', 'build'], { cwd: ROOT, stdio: 'pipe' })
 }
@@ -244,7 +248,11 @@ function seed(t: { after(fn: () => void): void }): Seeded {
   return { ...f, workerId, findingId, overlayPath }
 }
 
-async function startInspectCli(t: { after(fn: () => void): void }, s: Seeded): Promise<string> {
+async function startInspectCli(
+  t: { after(fn: () => void): void },
+  s: Seeded,
+  overlayArgs: readonly string[] = ['--overlay', s.overlayPath],
+): Promise<string> {
   const args = [
     'scripts/cli.ts',
     'inspect',
@@ -256,16 +264,11 @@ async function startInspectCli(t: { after(fn: () => void): void }, s: Seeded): P
     '--ui-build',
     BUILD,
   ]
-  const { child } = spawnDisposable(
-    t,
-    process.execPath,
-    [...HARDENED, ...args, '--overlay', s.overlayPath],
-    {
-      cwd: ROOT,
-      env: { ...process.env, NODE_ENV: 'test', KOVO_ALLOW_UNHARDENED_NODE_FOR_TEST: '1' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  )
+  const { child } = spawnDisposable(t, process.execPath, [...HARDENED, ...args, ...overlayArgs], {
+    cwd: ROOT,
+    env: { ...process.env, NODE_ENV: 'test', KOVO_ALLOW_UNHARDENED_NODE_FOR_TEST: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
   let out = ''
   child.stderr?.on('data', chunk => (out += chunk))
   return new Promise<string>((resolveUrl, rejectUrl) => {
@@ -577,6 +580,154 @@ test(
     await page.getByText('Response').first().waitFor()
     assert.equal(await page.getByText('load the full request').count(), 0, 'the exchange loads')
     await shoot('exchange')
+
+    assert.deepEqual(errors, [], 'no page errors')
+    assert.deepEqual(sqliteTree(s.dataDir), before, 'SQLite SHA-256 unchanged, no -wal / -shm')
+  },
+)
+
+/** Open the workflow view and switch it from the default list to the graph; resolves once worker cards render. */
+async function openGraph(page: Page, url: string): Promise<void> {
+  await openRun(page, url)
+  const graph = page.getByRole('radio', { name: 'Graph' })
+  await graph.click()
+  await page.locator('[data-wf-kind="worker"]').first().waitFor()
+}
+
+test(
+  'workflow graph overlay: per-worker badges and target bar only under inspect serve --overlay',
+  { timeout: 240_000 },
+  async t => {
+    const browser = await launchChromium()
+    if (typeof browser === 'string') return t.skip(browser)
+    t.after(() => browser.close())
+    ensureFreshBuild()
+    const s = seed(t)
+    const other = seedBeyondWindow(s)
+    const plain = join(s.dir, 'plain-graph')
+    cpSync(s.dataDir, plain, { recursive: true })
+    writeFileSync(
+      s.overlayPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        label: 'Graph overlay',
+        expectedTargets: [
+          { method: 'GET', pathAndQuery: '/api/notes/:id', origin: ORIGIN, note: 'note reads' },
+          { method: 'DELETE', pathAndQuery: '/api/notes/:id' },
+        ],
+        findingLabels: { [s.findingId]: { verdict: 'false_positive' } },
+      }),
+    )
+    const before = sqliteTree(s.dataDir)
+    const errors: string[] = []
+    const overlayParts = '[data-testid="dev-node-overlay"], [data-testid="dev-graph-overlay-bar"]'
+    const path = `/runs/${s.runId}?view=workflow`
+
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+    page.on('pageerror', e => errors.push(e.message))
+    await openGraph(page, `${await startInspectCli(t, s)}${path}`)
+    const bar = page.getByTestId('dev-graph-overlay-bar')
+    await bar.waitFor()
+    assert.match(await bar.innerText(), /1 reached · 1 missed/)
+    const chips = bar.getByTestId('dev-graph-target')
+    assert.deepEqual(await chips.evaluateAll(els => els.map(e => e.getAttribute('data-state'))), [
+      'reached',
+      'missed',
+    ])
+    const badgeOf = (id: string) => page.locator(`[data-n="${id}"]`).getByTestId('dev-node-overlay')
+    const badge = badgeOf(s.workerId)
+    assert.equal(await badge.getByTestId('dev-node-targets').innerText(), '1/2 targets')
+    assert.match(
+      (await badge.getAttribute('title')) ?? '',
+      /\/api\/notes\/:id · 2 exchanges · note reads/,
+    )
+    assert.deepEqual(
+      await badge
+        .locator('[data-finding-label]')
+        .evaluateAll(els =>
+          els.map(e => `${e.getAttribute('data-finding-label')}:${e.textContent}`),
+        ),
+      ['falsePositive:FP 1'],
+    )
+    assert.equal(await badgeOf(other).getByTestId('dev-node-targets').innerText(), '0/2 targets')
+    assert.equal(await badgeOf(other).locator('[data-finding-label]').count(), 0)
+
+    const shots = process.env.KOVO_UI_SHOTS_DIR
+    for (const [width, height] of [
+      [1440, 900],
+      [1280, 720],
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      const geometry = await page.evaluate(() => {
+        const rect = (q: string) => document.querySelector(q)!.getBoundingClientRect()
+        const root = document.documentElement
+        return {
+          overflow: root.scrollWidth - root.clientWidth,
+          barBottom: rect('[data-testid="dev-graph-overlay-bar"]').bottom,
+          phasesTop: rect('[data-wf-topbar]').top,
+          covered: [...document.querySelectorAll('[data-wf-kind="worker"]')].some(card => {
+            const b = card
+              .querySelector('[data-testid="dev-node-overlay"]')!
+              .getBoundingClientRect()
+            const turns = card.querySelector('[data-wf-turns]')!.getBoundingClientRect()
+            const next = card.nextElementSibling?.getBoundingClientRect()
+            return b.top < turns.bottom - 2 || (!!next && next.top > b.top && b.bottom > next.top)
+          }),
+          clipped: [...document.querySelectorAll('[data-testid="dev-node-overlay"]')].some(
+            e => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight + 2,
+          ),
+        }
+      })
+      assert.ok(geometry.overflow <= 0, 'no horizontal overflow')
+      assert.ok(geometry.barBottom <= geometry.phasesTop, 'the bar never covers the graph chrome')
+      assert.equal(geometry.covered, false, 'badges cover neither card text nor the next card')
+      assert.equal(geometry.clipped, false, 'badges are not clipped')
+      if (shots)
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await page.evaluate(theme => {
+            document.documentElement.dataset.appearance = theme
+            document.documentElement.dataset.theme = theme
+          }, colorScheme)
+          await page.waitForTimeout(400)
+          await page.screenshot({ path: join(shots, `graph-${width}-${colorScheme}.png`) })
+        }
+    }
+
+    await chips.first().click()
+    await page.waitForURL(new RegExp(`sel=worker(%3A|:)${s.workerId}`))
+    if (shots) {
+      await page.waitForTimeout(600)
+      await page.screenshot({ path: join(shots, 'graph-selected.png') })
+    }
+    await page.close()
+
+    const bare = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+    bare.on('pageerror', e => errors.push(e.message))
+    await openGraph(bare, `${await startInspectCli(t, s, [])}${path}`)
+    await bare.getByTestId('inspect-dev-badge').waitFor()
+    await bare.waitForTimeout(500)
+    assert.equal(await bare.locator(overlayParts).count(), 0, 'inspect serve without --overlay')
+    await bare.close()
+
+    const kovo = await spawnKovoServer({
+      dataDir: plain,
+      cwd: ROOT,
+      env: { KOVO_ALLOW_LOCAL_LAB: '1', KOVO_OFFLINE: '', KOVO_PUBLIC_ORIGIN: '' },
+    })
+    t.after(() => kovo.stop())
+    const normal = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+    normal.on('pageerror', e => errors.push(e.message))
+    await normal.goto(
+      `${kovo.origin}/?bootstrap=${encodeURIComponent(await kovo.readBootstrapSecret())}`,
+      { waitUntil: 'load' },
+    )
+    await openGraph(normal, `${kovo.origin}${path}`)
+    await normal.waitForTimeout(500)
+    assert.equal(
+      await normal.locator('[data-testid^="dev-"], [data-testid^="inspect-"]').count(),
+      0,
+      'normal kovo serve',
+    )
 
     assert.deepEqual(errors, [], 'no page errors')
     assert.deepEqual(sqliteTree(s.dataDir), before, 'SQLite SHA-256 unchanged, no -wal / -shm')

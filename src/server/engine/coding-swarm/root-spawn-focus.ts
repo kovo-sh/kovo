@@ -4,6 +4,7 @@
  * (`renderWorkerFocusLines`, never the system prompt: KV prefix). A malformed argument is a usage string; a lead that is
  * not a board lead, a raw `[host facts]` line.
  */
+import { renderAnchorPacket, type LeadPacketReader } from './anchor-packet-attach.ts'
 import { renderWorkerFocusLines } from './coordinator-prompts.ts'
 import {
   attemptSlotLabel,
@@ -13,6 +14,7 @@ import {
   type SwarmBoard,
   type SwarmBoardEvent,
 } from './swarm-board.ts'
+import type { LeadSourcePacket } from './source-route-sink.ts'
 
 /** A parsed `spawn_worker` focus (every member `null` = a plain spawn). */
 export interface SpawnFocus {
@@ -22,6 +24,8 @@ export interface SpawnFocus {
     SwarmBoardEvent,
     { readonly kind: 'note'; readonly audience: 'lead' }
   > | null
+  /** The source lines the followed lead was anchored on (`null`: none attached). */
+  readonly packet: LeadSourcePacket | null
 }
 
 const USAGE =
@@ -31,6 +35,7 @@ const USAGE =
 export function parseSpawnFocus(
   args: Readonly<Record<string, unknown>>,
   board: SwarmBoard,
+  leadPacket: LeadPacketReader,
 ): SpawnFocus | string {
   const { lead, attempt } = args
   const parsedAttempt = attempt == null ? null : attemptOf(attempt)
@@ -38,7 +43,8 @@ export function parseSpawnFocus(
   if (lead != null && !(typeof lead === 'number' && Number.isInteger(lead))) return USAGE
   const leadEvent = lead == null ? null : boardLeadAt(board, lead)
   if (typeof leadEvent === 'string') return leadEvent
-  return { attempt: parsedAttempt, lead: leadEvent }
+  const packet = leadEvent === null ? null : leadPacket(leadEvent.seq)
+  return { attempt: parsedAttempt, lead: leadEvent, packet }
 }
 
 function attemptOf(raw: unknown): SpawnFocus['attempt'] | 'invalid' {
@@ -55,7 +61,7 @@ function boardLeadAt(board: SwarmBoard, seq: number): NonNullable<SpawnFocus['le
   return `[host facts] spawn_worker refused: board #${seq} is not a kovo-board lead (board head #${board.head})`
 }
 
-/** The brief the worker opens on: its focus lines, then the Root's own brief. */
+/** The brief the worker opens on: its focus lines, the lead's source lines, then the Root's own brief. */
 export function focusedWorkerBrief(
   f: SpawnFocus,
   lease: AttemptLease | null,
@@ -65,7 +71,8 @@ export function focusedWorkerBrief(
     attempt: lease,
     leadLine: f.lead === null ? null : renderSwarmBoardEvent(f.lead),
   })
-  return [...lines, brief].join('\n')
+  const source = f.packet === null ? [] : [renderAnchorPacket(f.packet)]
+  return [...lines, ...source, brief].join('\n')
 }
 
 /** ` attempt=<group>#<slot>/<k> lead=#<seq>` suffix of the spawn result (empty for a plain spawn). */

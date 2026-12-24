@@ -24,12 +24,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { resolveChoice } from '../packages/cli/src/app-pick.mjs'
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
-import {
-  cmdPersonaList,
-  cmdPersonaTest,
-  personaLab,
-  personaProject,
-} from '../packages/cli/src/persona.mjs'
+import { cmdPersonaList, cmdPersonaTest } from '../packages/cli/src/persona.mjs'
+import { personaLab, personaProject } from '../packages/cli/src/persona-context.mjs'
 import * as windows from '../packages/cli/src/runtime/windows.mjs'
 import { initialSetupState, saveSetupState, SETUP_STEPS } from '../packages/cli/src/setup-state.mjs'
 import { createContext, defaultRunner } from '../packages/cli/src/util.mjs'

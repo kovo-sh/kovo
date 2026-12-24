@@ -584,10 +584,10 @@ export function dequeueReadyBatch({
     for (const line of rechecks.lines) log(line)
     const waiting = new Set([...rechecks.pending, ...prior.held])
     for (const e of q.entries) {
-      const hold = e.state === 'queued' ? op.activeHold(q, e.branch) : null
-      if (!hold) continue
+      const adm = e.state === 'queued' ? op.branchAdmission(q, e.branch) : null
+      if (adm?.kind !== 'held') continue
       waiting.add(e.branch) // operator hold: claimed once its target lands or the hold is released
-      log(`${op.heldLine(hold)} (left queued)`)
+      log(`${op.heldLine(adm.hold)} (left queued)`)
     }
     const queued = q.entries
       .filter(e => e.state === 'queued' && !waiting.has(e.branch))

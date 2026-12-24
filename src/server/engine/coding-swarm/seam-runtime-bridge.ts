@@ -71,6 +71,7 @@ import {
   createCountersCheckpoint,
 } from './seam-counters-checkpoint.ts'
 import { createRouteHopTap, type RouteHopTap } from './swarm-hop-tap.ts'
+import { seamHostFactsOf, type SwarmHostFacts } from './swarm-host-facts.ts'
 import { createSeamRepoPort } from './seam-repo-port.ts'
 import { createSeamSurface, publishPlanePersonas } from './seam-surface.ts'
 import { createSeamLlmPort } from './seam-llm-port.ts'
@@ -107,7 +108,7 @@ import {
 
 export type { SeamBrokerRefusalCode }
 
-export interface SeamCodingSwarmRuntime extends KovoScanRuntime {
+export interface SeamCodingSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
   readonly runId: string
   readonly allowedOrigins: readonly string[]
   readonly personas: readonly SeamSwarmPersona[]
@@ -571,6 +572,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     surface: surface.port,
     repo: createSeamRepoPort(repoRoot, coverage.observeSourceRead),
     ...seamWorkspaceFields(workspace, coverage),
+    ...seamHostFactsOf(seam, contract.targetMode.liveBaseUrl),
     runScratchDir,
     llm: seam.v9Llm ? createSeamLlmPort(seam.v9Llm, allowedOrigins, st.bump) : null,
     transcript: transcript.port,

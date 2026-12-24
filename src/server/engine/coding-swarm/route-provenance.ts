@@ -15,7 +15,11 @@ import { operationShapeKeyOf } from './route-ledger-operation.ts'
 import { opShapeOf } from './route-write-siblings.ts'
 import { routeShapeKeyOf } from './route-mount-prefix.ts'
 import { assertNever } from './seam-contracts.ts'
-import type { DiscoveredRouteOrigin, NamedRoute } from './swarm-route-ledger-types.ts'
+import type {
+  DiscoveredRouteOrigin,
+  LedgerPersona,
+  NamedRoute,
+} from './swarm-route-ledger-types.ts'
 
 type DiscoveredRoutes = ReadonlyMap<string, DiscoveredRouteOrigin>
 
@@ -142,4 +146,15 @@ export function owedRoutesOf(
     mapShapes: declaredShapesOf(discovered),
     sent: [...routes.keys()].filter(op => !dead.sent.has(op)),
   }
+}
+
+/**
+ * A persona's boundary stratum: `tenant=<t>,role=<r>` from the attested roster, `anonymous` for an unauthenticated
+ * persona, else `persona=<id>` (an unresolved principal is its own stratum, never guessed).
+ */
+export function stratumOf(persona: LedgerPersona | undefined, id: string): string {
+  if (persona !== undefined && !persona.authenticated) return 'anonymous'
+  if (persona === undefined || (persona.tenant === null && persona.role === null))
+    return `persona=${id}`
+  return `tenant=${persona.tenant ?? '-'},role=${persona.role ?? '-'}`
 }

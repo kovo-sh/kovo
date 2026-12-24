@@ -18,7 +18,7 @@
  */
 import { ANTI_FORGERY_HEADER_NAMES } from '../../core/http/credential-headers.ts'
 import { canonicalMethod, isBodilessReadMethod } from '../../core/http/method-semantics.ts'
-import { hasMediaType } from '../../core/http/header-read.ts'
+import { hasMediaType, isGenericAccept } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { stepRequestBody } from './v8-family-evidence.ts'
 import { isBrowserAmbientHeader } from './viewer-planes.ts'
@@ -314,7 +314,10 @@ export type ControlVariation =
    * alone and isolates no pre-chain principal state (P0 8372d3c44e). A control by another method carries no body or
    * the probe's body values (route-keyed P1: a body field can select another object), and a safe-method one (a `GET`
    * pre-chain control of the object a write probe mutates, exempt from CSRF / origin guards) may drop the write's
-   * initiator context and token carrier, never add or swap one.
+   * initiator context and token carrier, never add or swap one. `state_readback` is a `free` readback whose caller
+   * reads the object state a script's own read returned (recorded as sent, never host-aligned): it alone drops one
+   * arm's lone generic `Accept` (recall-0e2d272afe). A `free` pairing binds negotiation exactly: an S1-RK5 media-type
+   * reference is compared for the representation its negotiation selects (P0 afd12d4401).
    */
   | {
       readonly kind: 'any_operation'
@@ -325,7 +328,7 @@ export type ControlVariation =
         | 'denied'
         | 'same_or_anonymous'
         | 'capability'
-      readonly body: 'same_method' | 'free'
+      readonly body: 'same_method' | 'free' | 'state_readback'
     }
   /**
    * A denied control of the probe (missing / invalid token or factor, or anonymous): same origin, method, path and
@@ -379,9 +382,11 @@ function bodyValueDiffs(probe: SealedRequestPlanes, control: SealedRequestPlanes
  * Target-selecting header parity: every non-credential, non-volatile header ({@link nonCredHeadersMatch}). rk2 G9: RFC
  * 9110 §12 proactive negotiation (`Accept`, `Accept-Language`) binds too: a vendor media type
  * (`application/vnd.org-b+json`) can select another tenant's representation behind one route. COUNCIL-ARM-IDENTITY
- * W1-KERNEL: every pairing, a read pairing included, binds it exactly through {@link negotiationPlanesBind} (raw
- * header-name repeats first, then absent binds only absent): a one-sided `Accept` never binds, since host controls
- * carry the probe's recorded wire negotiation (`withRecordedNegotiation`). Only `content-type`,
+ * W1-KERNEL: every pairing binds it exactly through {@link negotiationPlanesBind} (raw header-name repeats first, then
+ * absent binds only absent; host controls carry the probe's recorded negotiation, `withRecordedNegotiation`). A state
+ * readback alone (`negotiation: 'state_readback'`: a script's own read, never aligned) may omit one side's lone generic
+ * `Accept` ({@link isGenericAccept}: JSON / any-media ranges, `q` only): it names no representation a tenant selects.
+ * P0 afd12d4401: a media-type reference never does (its `Accept` selects the representation it types). Only `content-type`,
  * which frames the request body, drops with a body-free variation (a compared body's `content-type` binds). A readback
  * (`initiatorFree`: `any_operation` / `body: 'free'`, the read of a cross-origin or CSRF-protected write) also drops
  * request-initiator context and the anti-forgery token carrier: a safe-method read never carries the write's token,
@@ -392,13 +397,17 @@ function targetHeadersMatch(
   b: SealedRequestPlanes,
   bodyBound: boolean,
   initiator: InitiatorPlane,
+  negotiation: NegotiationPlane,
 ): boolean {
   const framed = bodyBound && (Boolean(a.body) || Boolean(b.body))
   const isInitiator = (lk: string): boolean =>
     isInitiatorContextHeader(lk) || isAntiForgeryCarrierHeader(lk)
-  if (!negotiationBinds(a.headers!, b.headers!)) return false
+  const lone = negotiation === 'state_readback' && loneGenericAccept(a.headers!, b.headers!)
+  if (!negotiationBinds(a.headers!, b.headers!, lone)) return false
   const skip = (lk: string): boolean =>
-    (initiator !== 'bound' && isInitiator(lk)) || (!framed && isBodyFramingHeader(lk))
+    (initiator !== 'bound' && isInitiator(lk)) ||
+    (!framed && isBodyFramingHeader(lk)) ||
+    (lone && lk === 'accept')
   if (!nonCredHeadersMatch(withoutHeaders(a.headers!, skip), withoutHeaders(b.headers!, skip)))
     return false
   if (initiator !== 'drop_only') return true
@@ -421,14 +430,22 @@ const withoutHeaders = (h: HeaderPlane, skip: (lowerName: string) => boolean): H
 })
 
 /**
- * The two arms' proactive negotiation binds ({@link negotiationPlanesBind} over the raw recorded negotiation lines: a
- * repeated `Accept` never binds; any other repeated name is {@link nonCredHeadersMatch}'s raw-identical rule).
+ * The two arms' negotiation binds ({@link negotiationPlanesBind} over the raw lines: a repeated `Accept` never binds;
+ * other repeats are {@link nonCredHeadersMatch}'s), `dropAccept`: apart from a {@link loneGenericAccept}.
  */
-const negotiationBinds = (a: HeaderPlane, b: HeaderPlane): boolean =>
-  negotiationPlanesBind(
-    negotiationLinesOf(Object.entries(a.requestHeaders)),
-    negotiationLinesOf(Object.entries(b.requestHeaders)),
-  ).ok
+const negotiationBinds = (a: HeaderPlane, b: HeaderPlane, dropAccept: boolean): boolean => {
+  const lines = (h: HeaderPlane) => negotiationLinesOf(Object.entries(h.requestHeaders))
+  const kept = (h: HeaderPlane) => (dropAccept ? lines(h)?.filter(x => !isAcceptLine(x)) : lines(h))
+  return negotiationPlanesBind(kept(a), kept(b)).ok
+}
+const isAcceptLine = ([k]: readonly [string, string]): boolean =>
+  k.trim().toLowerCase() === 'accept'
+
+/** recall-0e2d272afe: one arm carries one generic `Accept` line ({@link isGenericAccept}), the other none at all. */
+const loneGenericAccept = (a: HeaderPlane, b: HeaderPlane): boolean => {
+  const lines = [a, b].flatMap(h => Object.entries(h.requestHeaders).filter(isAcceptLine))
+  return lines.length === 1 && isGenericAccept(lines[0]![1])
+}
 
 /**
  * COUNCIL-ARM-IDENTITY W1-KERNEL (no control selector drop): a denied / CSRF-valid control carries every non-credential
@@ -442,7 +459,7 @@ const deniedSelectorsBind = (
   control: HeaderPlane,
   skip: (lowerName: string) => boolean,
 ): boolean =>
-  negotiationBinds(probe, control) &&
+  negotiationBinds(probe, control, false) &&
   // Mutual cover: each side covers the other, so a one-way cover's credential-free drop never applies either way.
   nonCredHeadersCover(probe, control, skip) &&
   nonCredHeadersCover(control, probe, skip)
@@ -453,6 +470,14 @@ const deniedSelectorsBind = (
  * never add or swap one).
  */
 type InitiatorPlane = 'bound' | 'free' | 'drop_only'
+
+/**
+ * How a pairing reads proactive negotiation: `exact` ({@link negotiationPlanesBind}), or `state_readback` (a state
+ * readback's {@link loneGenericAccept} drops; P0 afd12d4401: only `any_operation` / `body: 'state_readback'`).
+ */
+type NegotiationPlane = 'exact' | 'state_readback'
+const negotiationPlaneOf = (v: ControlVariation): NegotiationPlane =>
+  v.kind === 'any_operation' && v.body === 'state_readback' ? 'state_readback' : 'exact'
 
 /**
  * c60-fce987ea7f G1 / c60-96d53360f6: the credential plane of a non-denied pairing is the probe's own, every cookie pair
@@ -582,8 +607,13 @@ export function sameTargetExceptValue(
             ch,
             lk => isBodyFramingHeader(lk) || isBrowserAmbientHeader(lk),
           ) && credentialPlaneMatch(ph, ch, 'control_subset')
-        : targetHeadersMatch(probe, control, !bodyFree, initiatorPlaneOf(varied, probe, control)) &&
-          credentialsBind(ph, ch, varied)
+        : targetHeadersMatch(
+            probe,
+            control,
+            !bodyFree,
+            initiatorPlaneOf(varied, probe, control),
+            negotiationPlaneOf(varied),
+          ) && credentialsBind(ph, ch, varied)
   if (!headersBind) return false
   const queryDiffs = pairValueDiffs(
     sortedQuery(probe.pathAndQuery!),
@@ -604,7 +634,7 @@ export function sameTargetExceptValue(
       // `QUERY`) control never binds a body-addressed write by its empty body alone (QA route-keyed P2).
       return (
         queryDiffs === 0 &&
-        (varied.body === 'free' ||
+        (varied.body !== 'same_method' ||
           (!sameMethod && control.body === '' && isBodilessReadMethod(control.method)) ||
           bodiesBind(probe, control))
       )
@@ -623,10 +653,11 @@ export function sameTargetExceptValue(
 
 const CSRF_VALID_BODY = Object.freeze({ kind: 'csrf_valid' } as const)
 
+/** A state readback by any principal (`restReadbackOnTarget`: the caller reads the object state it returned). */
 const READBACK_ANY_PRINCIPAL = Object.freeze({
   kind: 'any_operation',
   principal: 'other',
-  body: 'free',
+  body: 'state_readback',
 } as const)
 
 /**
@@ -697,7 +728,7 @@ export function readbackPlanesBind(
   return sameTargetExceptValue(retargeted, r, {
     kind: 'any_operation',
     principal: reader,
-    body: 'free',
+    body: 'state_readback',
   })
 }
 
@@ -717,9 +748,9 @@ export function entryPairPlanes(
 const bodiesBind = (probe: SealedRequestPlanes, control: SealedRequestPlanes): boolean =>
   probe.body !== null && control.body !== null && bodyValueDiffs(probe, control) === 0
 
-/** A readback pairing (`any_operation` / `body: 'free'`); a control of the probe's write (`same_method`) is never one. */
+/** A readback pairing (`any_operation` / `body: 'free' | 'state_readback'`); a `same_method` control is never one. */
 const isReadbackPairing = (v: ControlVariation): boolean =>
-  v.kind === 'any_operation' && v.body === 'free'
+  v.kind === 'any_operation' && v.body !== 'same_method'
 
 /**
  * route-keyed P1 (pmr-6d2ef2cf0a31): a readback reads initiator context and the token carrier free; a `same_method`

@@ -171,7 +171,7 @@ describe('A10-06: the receipt plane is a projection of the board', () => {
     const board = new SwarmBoard(() => {})
     const capsules = new SharedReceiptCapsules({
       runId: null,
-      secrets: [],
+      secrets: () => [],
       count: (n, d = 1) => void counts.set(n, (counts.get(n) ?? 0) + d),
     })
     t.after(() => {

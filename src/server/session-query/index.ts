@@ -26,6 +26,7 @@ import type {
   ExchangeDiff,
   ExchangeJoin,
   ExpectedTarget,
+  FindingVerdict,
   Lookup,
   OverlayCoverage,
   RunListing,
@@ -68,7 +69,11 @@ export interface SessionQuery {
    */
   why(runId: string, filter: WhyFilter): WhyResult
   /** Overlay targets matched over every exchange, lead and rejected snapshot of the run (no row window). */
-  overlayCoverage(runId: string, targets: readonly ExpectedTarget[]): OverlayCoverage
+  overlayCoverage(
+    runId: string,
+    targets: readonly ExpectedTarget[],
+    verdicts: ReadonlyMap<string, FindingVerdict>,
+  ): OverlayCoverage
 }
 
 export function createSessionQuery(dataDir: string): SessionQuery {
@@ -102,7 +107,7 @@ export function createSessionQuery(dataDir: string): SessionQuery {
           : { kind: 'found', value: diffExchanges(ra.value, rb.value) }
       }),
     why: (runId, filter) => withRunDb(dataDir, db => whyForRun(db, runId, filter)),
-    overlayCoverage: (runId, targets) =>
-      withRunDb(dataDir, db => readOverlayCoverage(db, runId, targets)),
+    overlayCoverage: (runId, targets, verdicts) =>
+      withRunDb(dataDir, db => readOverlayCoverage(db, runId, targets, verdicts)),
   }
 }

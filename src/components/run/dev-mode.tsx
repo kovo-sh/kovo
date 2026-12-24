@@ -271,10 +271,26 @@ export interface InspectTargetCoverage {
   leadIds: string[]
   rejects: { count: number; operations: { opId: string; count: number }[] }
 }
+/** What one worker (sub-workers included) reached and which labelled findings it contributed to. */
+export interface InspectWorkerOverlay {
+  reachedTargets: { targetIndex: number; target: InspectExpectedTarget; hits: number }[]
+  findings: {
+    truePositive: number
+    falsePositive: number
+    needsReview: number
+    unlabeled: number
+  }
+}
 /** An unknown run answers 404, so it reads as `missing`, never as a result kind. */
 export type InspectOverlayCoverage =
   | { kind: 'none' }
-  | { kind: 'coverage'; targets: InspectTargetCoverage[]; unattributedRejects: number }
+  | {
+      kind: 'coverage'
+      targets: InspectTargetCoverage[]
+      unattributedRejects: number
+      /** Keyed by assignment id: the id of a worker node of the workflow graph. */
+      workers: Record<string, InspectWorkerOverlay>
+    }
 /** The overlay riding beside every inspect answer: `off` when dev mode is off (normal `kovo serve`). */
 export type InspectOverlayState =
   | { kind: 'off' }

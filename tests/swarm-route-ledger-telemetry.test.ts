@@ -317,7 +317,7 @@ describe('(e) browser coverage leads', () => {
     const leadsSeenBy = (id: string) =>
       board.readScopedDeltaFor(id, 0).events.filter(e => e.kind === 'note').length
     assert.deepEqual([leadsSeenBy('w1'), leadsSeenBy('w2')], [0, 0])
-    const focus = parseSpawnFocus({ lead: leads()[0]!.seq }, board)
+    const focus = parseSpawnFocus({ lead: leads()[0]!.seq }, board, () => null)
     assert.ok(typeof focus !== 'string' && focus.lead?.route === 'GET /api/exports/:id')
 
     round('r2', [ex('alice', 'GET', '/api/x/1', 200), ex('bob', 'GET', '/api/x/1', 500)])

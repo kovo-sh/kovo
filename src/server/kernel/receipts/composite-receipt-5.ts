@@ -165,10 +165,11 @@ const prePrincipalsFor = (c: ReceiptCtx, p: Ex): ReadonlySet<string> => {
  * The anchor's own persona reads on its own credential plane (`same`: a selector cookie swapped or dropped beside an
  * off-plane vault session reads another object); another host-attested persona of the anchor's host-attested tenant
  * may read on its own wholly disjoint cookie jar (`other`); any other reader is cookie-free or re-carries the anchor's
- * cookie plane (`unattested_reader`: a disjoint jar there may be a selector-only swap).
+ * cookie plane (`unattested_reader`: a disjoint jar there may be a selector-only swap). `state_readback`: the readback
+ * is read for the object state it returns, so one arm's lone generic `Accept` drops (recall-0e2d272afe).
  */
 const readbackOf = (principal: 'same' | 'other' | 'unattested_reader') =>
-  Object.freeze({ kind: 'any_operation', principal, body: 'free' } as const)
+  Object.freeze({ kind: 'any_operation', principal, body: 'state_readback' } as const)
 const [READBACK_SAME, READBACK_OTHER, READBACK_UNATTESTED] = [
   readbackOf('same'),
   readbackOf('other'),

@@ -187,6 +187,8 @@ function orchestrator() {
     board,
     host,
     rootId: 'root',
+    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    leadPacket: () => null,
     now: () => now,
   })
   return { root, launched, board }
@@ -231,7 +233,7 @@ describe('(c) raw reject facts ride confirmed-findings.jsonl', () => {
     const board = new SwarmBoard(() => undefined)
     const capsules = new SharedReceiptCapsules({
       runId: 'run-djblh-s2a',
-      secrets: [],
+      secrets: () => [],
       count: (name, delta = 1) => void (counts[name] = (counts[name] ?? 0) + delta),
     })
     board.bindReceiptPlane(capsules)

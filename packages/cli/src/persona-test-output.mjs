@@ -11,8 +11,8 @@
  *   between two accounts is in the words, so equal words for one handle mean one group
  * @typedef {{ message: string, fixes: Fix[] }} AccountNote what is true of one account only (it repeats another one); an empty
  *   message when there is nothing to add
- * @typedef {{ persona: PersonaView, status: TestStatus, check: import('./persona.mjs').SignInCheck, say: Say,
- *   note: AccountNote, rateLimit: import('./persona.mjs').RateLimitWait | null, duplicateOf: string[] }} TestedPersona
+ * @typedef {{ persona: PersonaView, status: TestStatus, check: import('./persona-sign-in-check.mjs').SignInCheck, say: Say,
+ *   note: AccountNote, rateLimit: import('./persona-sign-in-check.mjs').RateLimitWait | null, duplicateOf: string[] }} TestedPersona
  * @typedef {{ status: TestStatus, message: string, data: Record<string, unknown>, fixes: Fix[] }} TestReport
  */
 

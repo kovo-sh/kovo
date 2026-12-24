@@ -362,6 +362,9 @@ export function assessSiblingCanaryAbsence(
   // decoded operation, query and body reading, and the `requestPlane` evidence dimension (every non-credential header)
   // over the RAW recorded header planes (c60-8c7ee98750: an unrecorded plane never binds, and the fact graph keeps one
   // value per lower-cased name, so only the raw plane shows a case-variant duplicate hiding a swapped selector).
+  // P0 11f57fe1cb58: two same-tenant personas whose context atoms differ (`atoms_differ`) never bind t1 / t2, even when
+  // the prober read rides the probe's own context: a prober whose whole session rides another sub-tenant selector reads
+  // a selector-scoped listing, and no value-only rule tells a per-session cookie from that selector.
   const sameRead = (
     a: (typeof all)[number],
     b: (typeof all)[number],
