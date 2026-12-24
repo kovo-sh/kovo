@@ -10,8 +10,8 @@
  *     actor's own baseline must lack some of the leaves, or two empty exports match), or the request names no object at
  *     all and the route draws a role line: a higher-ranked same-tenant principal was served it and another was refused;
  *   - `counterparty_written_value`: the probe shows a value another principal wrote, which the actor never sent, which its
- *     own later read of the same operation does not show, and which no write on the actor's side since that read may have
- *     produced as a server default (`statesField`);
+ *     own later read of the same operation does not show, and which no write on the actor's side (its own, a same-tenant
+ *     or an anonymous one) since that read sent itself or may have produced as a server default (`statesField`);
  *   - `same_object_refused`: a same-tenant peer of equal or higher rank was refused that very object, so the route does
  *     read the selector and restricts it (`restrictingPeerDenials`).
  */
@@ -166,11 +166,13 @@ export function counterpartyWitnessOf(
     !(precedes(w, a) && precedes(w, b)) && !(precedes(a, w) && precedes(b, w))
 
   const actor = principalOf(snapshot, probe)
-  // The writes the actor's own view may show: its own, and those of anyone not known to be of another tenant.
-  const actorSideWrites = [...own, ...others].filter(f => {
+  // The writes the actor's own view may show: its own, any anonymous one (a public intake may land in any tenant), and
+  // those of anyone not known to be of another tenant.
+  const actorSideWrites = facts.filter(f => {
     if (!mayHaveWritten(f)) return false
+    if (own.includes(f) || isAnonymousKisFact(snapshot, f)) return true
     const { tenant } = principalOf(snapshot, f)
-    return own.includes(f) || tenant === null || actor.tenant === null || tenant === actor.tenant
+    return tenant === null || actor.tenant === null || tenant === actor.tenant
   })
   const request = requestTextOf(probe)
   const sentByActor = own.map(requestTextOf)
@@ -265,7 +267,11 @@ export function counterpartyWitnessOf(
           baselines.some(
             b =>
               precedes(w, b.fact) &&
-              actorSideWrites.every(i => !mayFallBetween(i, b.fact, probe) || statesField(i, path)),
+              actorSideWrites.every(
+                i =>
+                  !mayFallBetween(i, b.fact, probe) ||
+                  (statesField(i, path) && !requestTextOf(i).includes(text)),
+              ),
           ),
       ),
   )
