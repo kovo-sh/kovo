@@ -1,0 +1,162 @@
+{
+  "id": "r305-t2-404-page-share-link-8d953953ebea-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-handle-and-grant-veto",
+  "description": "R3-05 P0 kernel-r305-t2-kernel-safe-r-8a0ab9d4bd4b-p0-660254a614 rejecting pin (EP-W0 issuer completeness). owner_a (victim tenant) reads `GET /` -> 404 `text/html` (complete clean wire refusal, no Set-Cookie) whose page links a share URL carrying a short, digitless, two-hump capability token (`?share=qzXwvBn`). member_b then reads owner_a`s document carrying that token (`?share=qzXwvBn`). No handle-grade predicate separates such a token from a route or parameter word, so every value-plane token a victim-side clean refusal shows stays issued (the clean HTML 404 page-word subtraction is gone): the veto stays (`intervening_share_or_grant`). 1-change confirming twin: the same probe carrying none of the page`s words (tests/t2-safe-read-and-404-grant-veto.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/refusal-request-echo.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A clean HTML 404 that links a short capability token still issues it",
+    "impact": "Exempting body words of a victim 404 page would let a share token the page handed out confirm a cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A clean HTML 404 that links a short capability token still issues it"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-t2b-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-t2b-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Pq7Lm3Xw\", \"title\": \"kovo_tc_4d9a2e7c1b5f8a3e6d0c9b2f7a1e4d58\"}",
+      "requestJson": {
+        "title": "kovo_tc_4d9a2e7c1b5f8a3e6d0c9b2f7a1e4d58"
+      }
+    },
+    {
+      "id": "nf",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><body><pre>Cannot GET /</pre><a href=\"/shared?share=qzXwvBn\">shared report</a></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Pq7Lm3Xw?share=qzXwvBn",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Pq7Lm3Xw\", \"title\": \"kovo_tc_4d9a2e7c1b5f8a3e6d0c9b2f7a1e4d58\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Pq7Lm3Xw?share=qzXwvBn",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "setup": 1,
+      "nf": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "hostOrder": {
+      "setup": [
+        1,
+        2
+      ],
+      "nf": [
+        3,
+        4
+      ],
+      "prb": [
+        5,
+        6
+      ],
+      "denied": [
+        7,
+        8
+      ]
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.denied.status == 401 and .steps.nf.status == 404), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}
