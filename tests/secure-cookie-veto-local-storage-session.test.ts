@@ -35,7 +35,11 @@ const droppedSecure: CapturedExchange[] = [
   },
 ]
 
-const policy = interactivePolicy({ allowLocalLab: false, targetOrigins: [APP], scopePolicy: undefined })
+const policy = interactivePolicy({
+  allowLocalLab: false,
+  targetOrigins: [APP],
+  scopePolicy: undefined,
+})
 
 function bundleWith(origins: PlaywrightStorageOrigin[]): BrowserStorageBundle {
   return {
@@ -48,7 +52,9 @@ function bundleWith(origins: PlaywrightStorageOrigin[]): BrowserStorageBundle {
 }
 
 test('a session held only in app-origin localStorage survives an unrelated dropped Secure cookie', () => {
-  const bundle = bundleWith([{ origin: APP, localStorage: [{ name: 'session', value: 'opaque-sess-0123456789' }] }])
+  const bundle = bundleWith([
+    { origin: APP, localStorage: [{ name: 'session', value: 'opaque-sess-0123456789' }] },
+  ])
   assert.doesNotThrow(() => assertNoSessionLostToSecureCookie(bundle, meta, droppedSecure, policy))
 })
 
