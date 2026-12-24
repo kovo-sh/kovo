@@ -266,9 +266,7 @@ describe('what is no counterparty witness', () => {
     ],
     [
       'a value the actor wrote itself',
-      withFacts(f =>
-        f.exchangeId === 'x2' ? { ...f, requestBody: { title: OWNER_TITLE } } : f,
-      ),
+      withFacts(f => (f.exchangeId === 'x2' ? { ...f, requestBody: { title: OWNER_TITLE } } : f)),
     ],
     [
       'a value the probe sent',

@@ -116,7 +116,7 @@ async function passOf(
   spanClaims: SpanClaimCheck,
   observedDenials: readonly ObservedDenialFact[] = PULSE13_OBSERVED_DENIALS[item.id] ?? [],
 ): Promise<{ summary: Tier2JudgedSummary; briefs: AttorneyBrief[] }> {
-  // Twin B's read has no host witness of its own: another tenant's identical read hands it over, whose guards are pinned here.
+  // Twin B's read has no host witness of its own: another tenant's identical read hands it to the reviewer.
   const sealed = g4SnapshotOf(item)
   const snapshot = item.id === TWIN_B ? withOtherTenantRead(sealed) : sealed
   const { leads } = selectWireLeads({

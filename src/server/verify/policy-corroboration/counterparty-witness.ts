@@ -13,7 +13,10 @@
  *     read the selector and restricts it (`restrictingPeerDenials`).
  */
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { NonAuthzLeafDepthExceededError, scalarLeaves } from '../coding-prove/support/json-leaves.ts'
+import {
+  NonAuthzLeafDepthExceededError,
+  scalarLeaves,
+} from '../coding-prove/support/json-leaves.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { surelyBefore } from './state-pollution.ts'
 import {
