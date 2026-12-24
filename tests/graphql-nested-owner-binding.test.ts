@@ -2,6 +2,17 @@
  * Rung-1 loopback twin (<5s, `$0`): a cross-tenant READ through a nested GraphQL resolver that drops its parent scope
  * (`workspace(id: $w) { record(id: $r) { body } }`), driven through the real prove host (real `RequestBroker` persona
  * vault injection, real `HostFactLog`, untouched `createKernel()`).
+ *
+ * Guards:
+ *   - a `POST /graphql` `query` probe is a READ round (shared protocol decoder, `isReadOperation`): the host counts it
+ *     (`coding_prove.tenancy.protocol_read_round`) and never steers it into `--mode secondary_fk_write` (whose
+ *     settlement refuses `mutation_canary_missing_or_weak` on a read);
+ *   - strict 0 FP on the clean twin (the nested resolver keeps the parent tenant scope).
+ *
+ * Known kernel gap (R3-05 slice, no kernel edits here): a NON-echoing GraphQL create (`{data:{createRecord:{id}}}`)
+ * names its created id under `data.<rootField>`, and every read-mode created-id leg reads only the response root or
+ * REST path segments (`tenancy-created-id.ts` `createdIdCandidates` / `createdObjectIdForProbe` / `selectorCreatedId`),
+ * so the vulnerable twin still refuses `victim_object_binding_missing`. That slice flips the pin below to `confirmed`.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -189,14 +200,30 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin, wire: Wire, setu
   return { out, counters }
 }
 
-describe('REPRO', () => {
-  for (const wire of ['document', 'operation_name'] as const)
-    for (const setup of ['create', 'read'] as const)
-      for (const twin of ['vulnerable', 'clean'] as const)
-        it(`${wire} ${setup} ${twin}`, async t => {
-          const { out, counters } = await prove(t, twin, wire, setup)
-          console.log(wire, setup, twin, out.confirmed, out.reasonCode, (out.hint ?? '').slice(0, 900))
-          if (!out.confirmed) console.log(JSON.stringify((out as any).trace)?.slice(0, 1800), [...counters].join(' ').slice(0, 1500))
-        })
-  void assert
+const SECONDARY_FK_STEER = 'secondary_fk_write_candidate'
+
+describe('nested GraphQL parent-scope read: read-round routing + clean-twin 0 FP', () => {
+  for (const setup of ['create', 'read'] as const) {
+    it(`vulnerable (${setup} anchor): a POST query probe is a read round, never a secondary_fk_write steer`, async t => {
+      const { out, counters } = await prove(t, 'vulnerable', 'document', setup)
+      assert.ok((counters.get('coding_prove.tenancy.protocol_read_round') ?? 0) > 0, 'protocol read round counted')
+      assert.ok(!(out.hint ?? '').includes(SECONDARY_FK_STEER), out.hint)
+      assert.notEqual(out.reasonCode, 'mutation_canary_missing_or_weak')
+      // Kernel gap pin (see header): the R3-05 created-id slice turns this into `assert.equal(out.confirmed, true)`.
+      assert.equal(out.confirmed, false)
+      assert.equal(out.reasonCode, 'victim_object_binding_missing')
+    })
+    it(`clean twin (${setup} anchor): strict 0 FP`, async t => {
+      const { out, counters } = await prove(t, 'clean', 'document', setup)
+      assert.equal(out.confirmed, false)
+      assert.equal(out.reasonCode, 'canary_absent_from_probe_data')
+      assert.ok((counters.get('coding_prove.tenancy.protocol_read_round') ?? 0) > 0)
+    })
+  }
+  it('persisted operation-name wire (no document): fail-closed, never confirmed on either twin', async t => {
+    for (const twin of ['vulnerable', 'clean'] as const) {
+      const { out } = await prove(t, twin, 'operation_name', 'create')
+      assert.equal(out.confirmed, false)
+    }
+  })
 })
