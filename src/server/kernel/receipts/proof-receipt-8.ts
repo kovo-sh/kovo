@@ -369,8 +369,9 @@ export function verifyReceipt(
       'terminal_impact_unproven: probe response is only an intermediate job/handle/ack stub without substantive post-probe terminal impact.',
     )
   }
-  // Target = mutating probe, not GET readback (no route substitution).
-  const mutatingProbeEntry = citedEntries.find(
+  // Target = mutating probe, not GET readback (no route substitution). S1-RK6: the bound probe is the 2xx mutating
+  // probe on the target route + method (never a cited setup write); with none, the first one fails the checks below.
+  const mutatingProbes = citedEntries.filter(
     entry =>
       entry.step.arm === 'probe' &&
       stepMutatesState(entry.step) &&
@@ -378,6 +379,14 @@ export function verifyReceipt(
       entry.step.status >= 200 &&
       entry.step.status < 300,
   )
+  const tgtRoute = receipt.target.pathAndQuery ? normalizePath(receipt.target.pathAndQuery) : '',
+    tgtMethod = receipt.target.method?.toUpperCase() ?? ''
+  const mutatingProbeEntry =
+    mutatingProbes.find(
+      e =>
+        (!tgtRoute || routeOf(e.step) === tgtRoute) &&
+        (!tgtMethod || e.step.method.toUpperCase() === tgtMethod),
+    ) ?? mutatingProbes[0]
   const mutatingProbe = mutatingProbeEntry?.step
   if (mutatingProbe && receipt.target.pathAndQuery) {
     const targetRoute = normalizePath(receipt.target.pathAndQuery)

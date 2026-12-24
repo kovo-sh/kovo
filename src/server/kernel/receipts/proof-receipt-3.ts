@@ -23,6 +23,7 @@ import {
   assertLegitimateControl,
   authBypassControlPrincipal,
   authBypassDenies,
+  isAnonymousPathLeavingRedirect,
   transcriptEntryToControlExchange,
 } from '../../proof-kernel/control-legitimacy.ts'
 import { isJobOrHandleStub } from '../../v8-oracle-families.ts'
@@ -93,6 +94,25 @@ function collectSubstantiveAuthDataFields(
     }
   }
   return out
+}
+
+type LoginWallEntry = Parameters<typeof transcriptEntryToControlExchange>[0] &
+  Parameters<typeof foldTranscriptEntryOutcome>[0]
+
+/**
+ * L7-Row7 / S1-RK2: a bare-anonymous login wall: an anon path-leaving 3xx ({@link isAnonymousPathLeavingRedirect})
+ * whose `Location` the one codec auth-redirect classifier folds to `auth_sink`; any other bounce is no denial.
+ */
+export function isAnonLoginWall(control: LoginWallEntry, probe: LoginWallEntry): boolean {
+  const o = foldTranscriptEntryOutcome(control)
+  return (
+    o.kind === 'redirect' &&
+    o.redirect === 'auth_sink' &&
+    isAnonymousPathLeavingRedirect(
+      transcriptEntryToControlExchange(control),
+      transcriptEntryToControlExchange(probe),
+    )
+  )
 }
 
 /**
@@ -185,8 +205,12 @@ export function verifyAuthBypassReceipt(
         transcriptEntryToControlExchange(probe),
         normalizedAuthHandle(control.step.actor.handle) !== null,
       )
+      // L7-Row7: an attested anon login wall is the 3xx spelling of a 401, never a forbidden or authenticated control;
+      // an authenticated principal still needs a changed credential header.
       if (
-        (differential !== 'header' && control.step.status !== 401) ||
+        (differential !== 'header' &&
+          control.step.status !== 401 &&
+          !isAnonLoginWall(control, probe)) ||
         (principal.authenticated && (differential !== 'header' || !principal.probeChanges))
       ) {
         lastRejection =
