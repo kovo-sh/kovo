@@ -200,6 +200,17 @@ test('the signed-in persona pays with the test card in the fake Checkout and com
   assert.equal(actions.at(-1), 'pay')
 })
 
+test('an account that signs in by username leaves the optional Checkout address empty', async () => {
+  const { page, actions } = fakePage('https://checkout.stripe.com/checkout/cs_1', APP, {
+    card: true,
+    emptyEmail: true,
+  })
+  const out = await payLabCheckout(page, { startUrl: `${APP}/buy`, routes: ROUTES, email: null })
+  assert.equal(out.kind, 'submitted')
+  assert.ok(!actions.some(a => a.includes('email')), actions.join('\n'))
+  assert.equal(actions.at(-1), 'pay')
+})
+
 test('only the project faked Stripe host is ever paid', async () => {
   for (const url of [
     'https://checkout.stripe.example/checkout/cs_1',

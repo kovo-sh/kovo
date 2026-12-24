@@ -61,6 +61,7 @@ async function fakeKovo(t, pay) {
     persona('ada', 1, { adapter: 'browser_session', email: EMAIL }),
     persona('bob', 2, { adapter: 'browser_session', email: 'bob@app-a.test' }),
     persona('cookie', 3, null),
+    persona('uma', 4, { adapter: 'browser_session', email: 'uma', signInWith: 'username' }),
   ]
   const calls = []
   const handlers = {
@@ -399,6 +400,7 @@ test('usage errors name the fix: unknown price, mixed modes, a malformed field, 
     ],
     [['ada', '--price', PRICE, '--checkout-path', 'https://x.test/'], /must be a path/],
     [['cookie', '--price', PRICE], /has no sign-in email: pass --email/],
+    [['uma', '--price', PRICE], /has no sign-in email: pass --email/],
     [['nobody', '--price', PRICE], /No persona "nobody"/],
   ]) {
     const r = await subscribe(...args)
@@ -407,6 +409,8 @@ test('usage errors name the fix: unknown price, mixed modes, a malformed field, 
   }
   const cookie = await subscribe('cookie', '--price', PRICE, '--email', 'cookie@app-a.test')
   assert.equal(cookie.status, 'ok')
+  const uma = await subscribe('uma', '--price', PRICE, '--email', 'uma@app-a.test')
+  assert.equal(uma.status, 'ok', 'a username is never sent to Stripe as an address')
 })
 
 test('coverage: a paid and a free account in one tenant cover the plan pair; all paid asks for a free one', () => {
