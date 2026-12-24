@@ -5,13 +5,15 @@
  *   - `sealed_effect`: the host sealed a live effect (`thin-wire-effect.ts`); only this case can settle Tier 2;
  *   - `source_only`: nothing on the wire shows an effect, so the source alone is argued and the review settles through the
  *     Tier 3 mint (`tier3-verdict-mint.ts`). It is a sealed lead that was only `served`, a sealed lead of a class the
- *     wire could never settle (`safety_blocked_destructive`, `unseedable_custody`), or a board lead. Posts naming the same
- *     operation and oracle are one case carrying every claim text.
+ *     wire could never settle (`safety_blocked_destructive`, `unseedable_custody`), a sealed lead whose run changed a
+ *     grant, role or the state under test (its effect proves nothing, so the raw event is disclosed instead), or a board
+ *     lead. Posts naming the same operation and oracle are one case carrying every claim text.
  *
  * Never source-reviewed (counted): an operation Tier 1 proved, or one an earlier close already corroborated or
  * source-reviewed; a class the source review does not cover; a lead with an unreadable witness; a board lead whose exact
- * operation and class a sealed lead carries, or on an operation whose live effect is argued here under the same contract. A polluted capsule, a
- * publicly served object and a sensor-confirmed no-op are refused for every review.
+ * operation and class a sealed lead carries, or on an operation whose live effect is argued here under the same contract. A
+ * publicly served object and a sensor-confirmed no-op are refused for every review; so is a polluted `explore_unproved`
+ * read, which has no sealed capsule a Tier 3 row could name.
  *
  * Blindness firewall: `SealedEffectCase` is the reviewer's whole view of a lead, and it cannot carry what any earlier
  * judge of the lead concluded. Every {@link WithheldField} is typed `never`, so handing the reviewer a reject code, a
@@ -22,7 +24,7 @@ import { isLeadAdmitClass, type LeadAdmitClass } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { DbEffectBearing } from '../../core/ports/sealed-effect-witness.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
-import type { NamedSecret } from '../../redact.ts'
+import { redact, type NamedSecret } from '../../redact.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import {
   canonicalLeadOperationKey,
@@ -38,7 +40,7 @@ import {
   type ObservedDenialFact,
 } from './case-file.ts'
 import type { HostDraw } from './host-draw.ts'
-import { statePollutionOf } from './state-pollution.ts'
+import { statePollutionEventsOf, statePollutionOf } from './state-pollution.ts'
 import {
   thinWireEffectOf,
   type LiveEffectWitness,
@@ -84,6 +86,14 @@ export interface SourceReviewSubject extends ReviewedOperationRef {
   readonly pathTemplate: string
 }
 
+/**
+ * Whether the run itself changed a grant, a role or the state under test around the recorded probe. `events` are raw
+ * redacted wire facts (`statePollutionEventsOf`), safe to show the reviewer: no reject code, no persona handle.
+ */
+export type RunInterference =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'state_changed'; readonly events: readonly string[] }
+
 /** Where a source-only review starts. */
 export type SourceOnlyOrigin =
   | {
@@ -99,6 +109,7 @@ export type SourceOnlyOrigin =
       readonly lead: StoredVerificationLead
       readonly snapshot: KernelInputSnapshotV1
       readonly witness: SourceEvidenceWireWitness
+      readonly interference: RunInterference
     }
 
 /** A case the wire cannot tell from a silent no-op, or never showed at all: never Tier 2, whatever else is known. */
@@ -186,8 +197,7 @@ export interface UnifiedIntakeInput {
 }
 
 /**
- * The ONE witness a lead is argued on, picked by host facts alone: a polluted one first (a cleaner attempt on the same
- * operation never argues around it), then a live effect on an object the actor was refused elsewhere, then any live
+ * The ONE witness an unpolluted lead is argued on, picked by host facts alone: a live effect on an object the actor was refused elsewhere, then any live
  * effect, then the refused object, then the lead's own witness.
  */
 function argumentWitnessOf(
@@ -195,8 +205,6 @@ function argumentWitnessOf(
   denied: (s: KernelInputSnapshotV1) => boolean,
   effects: SealedEffectSource,
 ): KernelInputSnapshotV1 {
-  const polluted = witnesses.find(s => statePollutionOf(s) !== null)
-  if (polluted !== undefined) return polluted
   const live = witnesses.filter(s => thinWireEffectOf(s, effects).kind === 'live_effect')
   return live.find(denied) ?? live[0] ?? witnesses.find(denied) ?? witnesses[0]
 }
@@ -223,10 +231,11 @@ const admitClassOf = ({ admitClass }: StoredVerificationLead): LeadAdmitClass | 
 function vetoesEveryReview(reason: ThinWireRefusalReason): boolean {
   switch (reason) {
     case 'probe_unrecorded':
-    case 'intervening_state_pollution':
     case 'anonymous_public_object':
     case 'db_sensor_confirmed_noop':
       return true
+    // The effect proves nothing, but the source can still be read (Tier 3 only).
+    case 'intervening_state_pollution':
     case 'probe_not_served':
     case 'own_object_disclosed':
     case 'wire_read_lacks_counterparty_data':
@@ -243,6 +252,7 @@ interface UnprovedLead {
   readonly snapshot: KernelInputSnapshotV1
   readonly complete: boolean
   readonly unproved: string
+  readonly interference: RunInterference
 }
 
 /** A lead whose live effect is argued, and the contract its sealed review argues (the case's own oracle). */
@@ -268,24 +278,41 @@ function decideLead(
   const observedDenials = input.observedDenialsOf(lead)
   const denied = (s: KernelInputSnapshotV1): boolean =>
     probeObjectSiblingDenied(observedDenials, s, lead)
-  const snapshot = argumentWitnessOf([own, ...alternates], denied, input.effects)
-  const thinWire = thinWireEffectOf(snapshot, input.effects)
-  const unproved = (why: string): LeadDecision => {
+  const admitClass = admitClassOf(lead)
+  const unsettleable = admitClass !== null && wireCannotSettle(admitClass)
+  const unproved = (
+    why: string,
+    interference: RunInterference = { kind: 'none' },
+  ): LeadDecision => {
     // One vetoed witness vetoes the lead: a cleaner attempt on the same operation never argues around it.
     for (const s of readable) {
       const refusal = thinWireEffectOf(s, input.effects)
       if (refusal.kind === 'refused' && vetoesEveryReview(refusal.reason))
         return { kind: 'refused', lead, refusal }
     }
-    return { kind: 'unproved', lead, snapshot: own, complete, unproved: why }
+    return { kind: 'unproved', lead, snapshot: own, complete, unproved: why, interference }
   }
-  switch (thinWire.kind) {
-    case 'refused': {
-      const admitClass = admitClassOf(lead)
-      return admitClass !== null && wireCannotSettle(admitClass)
-        ? unproved(thinWire.detail)
-        : { kind: 'refused', lead, refusal: thinWire }
+  // One polluted witness keeps the lead out of Tier 2: a cleaner attempt on the same operation never argues around it.
+  const polluted = readable.find(s => statePollutionOf(s) !== null)
+  if (polluted !== undefined && lead.kisSnapshotId !== null) {
+    const settled = readable.map(s => thinWireEffectOf(s, input.effects))
+    const obtained = settled.some(
+      t => t.kind !== 'refused' || t.reason === 'intervening_state_pollution',
+    )
+    if (obtained || unsettleable) {
+      const events = statePollutionEventsOf(polluted).map(e => redact(e, input.secrets))
+      return unproved(
+        `The run changed a grant, role or the state under test (${statePollutionOf(polluted)}), so the recorded ` +
+          `exchanges prove no policy violation: ${events.join('; ') || 'the verdict names no exchange'}.`,
+        { kind: 'state_changed', events },
+      )
     }
+  }
+  const snapshot = argumentWitnessOf([own, ...alternates], denied, input.effects)
+  const thinWire = thinWireEffectOf(snapshot, input.effects)
+  switch (thinWire.kind) {
+    case 'refused':
+      return unsettleable ? unproved(thinWire.detail) : { kind: 'refused', lead, refusal: thinWire }
     case 'source_only':
       return unproved(
         `The probe was answered ${thinWire.witness.status} with no disclosed data and no observed state change.`,
@@ -389,6 +416,7 @@ function sourceCaseOfLead(source: SourceReviewFactsOfRun, u: UnprovedLead): Sour
         lead: u.lead,
         snapshot: u.snapshot,
         witness: { leadId: id, kisSnapshotId, admitClass, rejectCode },
+        interference: u.interference,
       },
     },
   }

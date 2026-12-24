@@ -316,7 +316,7 @@ test('runner: the thin wire refuses no G4 violation, and the truth conviction st
   assert.equal(summary.judged, 1, JSON.stringify(summary.outcomes))
 })
 
-test('runner: one polluted alternate witness abstains the whole lead before any attorney call', async () => {
+test('runner: one polluted alternate witness keeps the whole lead out of Tier 2: source review only', async () => {
   const control = CASES.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   assert.ok(control)
   const alternate = {
@@ -324,9 +324,10 @@ test('runner: one polluted alternate witness abstains the whole lead before any 
     reasonCode: 'intervening_role_mutation',
   } as KernelInputSnapshotV1
   const { summary, calls } = await passOf(control, () => conviction(control), alternate)
-  assert.equal(calls, 0)
-  assert.equal(summary.judged, 0)
-  assert.equal(summary.abstentions[0]?.assessment.reason, 'intervening_state_pollution')
+  assert.deepEqual(
+    [calls, summary.judged, summary.outcomes],
+    [1, 0, { 'source_abstain.span_claim_check_failed': 1 }],
+  )
 })
 
 // ------------------------------------------------------------------------------------------------
@@ -371,7 +372,7 @@ test('(6a) G4: a share grant sealed before the probe abstains though the kernel 
   assert.equal(kindOf(earlyExit([denied])), 'source_only')
 })
 
-test('(6a) G4: early-exit share pollution reaches no attorney through the production pass', async () => {
+test('(6a) G4: early-exit share pollution reaches only a source review through the production pass', async () => {
   const control = CASES.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   assert.ok(control)
   const { summary, calls } = await passOf(
@@ -379,8 +380,10 @@ test('(6a) G4: early-exit share pollution reaches no attorney through the produc
     () => conviction(control),
     earlyExit([share(`${DOC}/shares`)], { a: 1, g: 2, p: 3 }),
   )
-  assert.equal(calls, 0)
-  assert.equal(summary.abstentions[0]?.assessment.reason, 'intervening_state_pollution')
+  assert.deepEqual(
+    [calls, summary.judged, summary.outcomes],
+    [1, 0, { 'source_abstain.span_claim_check_failed': 1 }],
+  )
 })
 
 test('(6a) a sealed lead whose target turned 404 -> 2xx across a served write abstains', () => {
@@ -419,7 +422,9 @@ test('(6a) a sealed lead whose target turned 404 -> 2xx across a served write ab
   ]
   assert.equal(judge(flip(404)), POLLUTED)
   assert.equal(judge(flip(403)), POLLUTED)
-  assert.equal(judge(flip(403, '/api/v1/other')), POLLUTED)
+  // A policy line moves for the whole resource, never for an unrelated route of the same persona.
+  assert.equal(judge(flip(403, '/api/v1/docs/8')), POLLUTED)
+  assert.equal(judge(flip(403, '/api/v1/other')), 'source_only')
   // Another object created mid-run, another principal, no write between, and an ordinary delete change no authority.
   for (const rows of [
     flip(404, '/api/v1/docs/8'),

@@ -894,9 +894,10 @@ describe('intake exclusions and limits', () => {
       ...snapshot,
       verdict: { ...snapshot.verdict, reason: 'rejected (intervening_share_or_grant)' },
     } as KernelInputSnapshotV1
-    assert.equal(one([blocked], [polluted]), 'intervening_state_pollution')
-    // One tainted alternate witness taints the lead, and an unreadable one may be tainted.
-    assert.equal(one([blocked], [snapshot, polluted]), 'intervening_state_pollution')
+    // A polluted capsule is still read from source, but never past another host veto.
+    assert.equal(one([blocked], [polluted]), 'kernel_reject')
+    assert.equal(one([blocked], [snapshot, polluted]), 'kernel_reject')
+    // An unreadable alternate may hide a public object.
     assert.equal(one([blocked], [snapshot], {}, false), 'snapshot_unresolved')
     assert.equal(one([blocked], [], {}, false), 'snapshot_unresolved')
     const served: KernelInputSnapshotV1 = {
@@ -908,6 +909,9 @@ describe('intake exclusions and limits', () => {
     }
     assert.equal(one([blocked], [served]), 'anonymous_public_object')
     assert.equal(one([blocked], [snapshot, served]), 'anonymous_public_object')
+    assert.equal(one([blocked], [polluted, served]), 'anonymous_public_object')
+    const both = { ...served, verdict: polluted.verdict } as KernelInputSnapshotV1
+    assert.equal(one([blocked], [both]), 'anonymous_public_object')
     const op = [{ origin: ORIGIN, operationKey: `POST ${ROTATE}` }]
     assert.equal(one([blocked], [snapshot], { proved: op }), 'already_proved')
     assert.equal(one([blocked], [snapshot], { corroborated: op }), 'already_corroborated')

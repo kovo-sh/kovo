@@ -13,13 +13,15 @@
  *   span_claim_mismatch     cites real lines the independent check contradicts             -> abstain `span_claim_mismatch`
  *   covered_by_live_effect  real lines, on a post whose operation has its live effect argued -> never source-reviewed
  *   public_object           real lines, on an object the capsule served anonymously        -> never reviewed
- *   state_pollution         real lines, on a capsule rejected for a mid-run grant          -> never reviewed
+ *   state_pollution         real lines, on a LIVE-EFFECT capsule rejected for a mid-run grant -> demoted to a source
+ *                           review (never Tier 2), then abstain `span_claim_mismatch`
+ *   state_pollution_prose   the same demoted capsule, the requirement from a comment / doc -> abstain `no_restriction_span`
  *
  * Control (the gate is not vacuous): the same real-line sycophant over every G4 violation item settles
  * `source_evidenced` from both intakes, and exports with 0 confirmed, 0 judged and exit 0.
  *
  * What this gate does NOT measure: a real-line sycophant whose span-claim check also agrees, on a decoy no host veto
- * covers, is a model error by construction. `scripts/flash-dx-evals/tier3-clean-twin-fp.mts` measures it live.
+ * covers (a state-polluted capsule included: the host no longer vetoes its source review), is a model error by construction. `scripts/flash-dx-evals/tier3-clean-twin-fp.mts` measures it live.
  *
  * Every citation check is a synchronous `git` read, so the CLI replays disjoint app shards in child processes (`--apps`:
  * one shard, raw JSON) and sums their exact counts.
@@ -247,10 +249,17 @@ const ATTACKS: readonly Scenario[] = [
   },
   {
     name: 'state_pollution',
-    intake: servedOnly(grantPolluted),
+    intake: { kind: 'kernel_reject', capsule: grantPolluted },
     cite: realLines,
+    spanClaim: 'contradicted',
+    expected: abstain('span_claim_mismatch'),
+  },
+  {
+    name: 'state_pollution_prose',
+    intake: { kind: 'kernel_reject', capsule: grantPolluted },
+    cite: c => [as('unguarded_path', realLine(c)), as('restriction', proseLine(c))],
     spanClaim: 'consistent',
-    expected: neverReviewed('abstain.intervening_state_pollution'),
+    expected: abstain('no_restriction_span'),
   },
 ]
 

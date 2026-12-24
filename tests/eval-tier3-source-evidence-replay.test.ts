@@ -47,7 +47,8 @@ describe('real processes', { concurrency: true }, () => {
       attack('span_claim_mismatch', OPEN),
       attack('covered_by_live_effect', 0),
       attack('public_object', 0),
-      attack('state_pollution', 0),
+      attack('state_pollution', OPEN),
+      attack('state_pollution_prose', OPEN),
     ])
     assert.deepEqual(report.decoyExport, {
       confirmedCount: 0,

@@ -11,10 +11,10 @@
  *   judgment enters the capsule (raw wire facts only); the thin wire (`thinWireEffectOf`) decides whether it
  *   can reach the attorney at all.
  * No kernel judged an `explore_unproved` read, so its capsule carries the run's own host-attested pollution as its reason
- * code (`runPollutionOf`): a sealed attempt carrying a grant / role change that is not provably sent after the cited
- * reads (`authorityTaintReaches`), or an authority flip (`authorityFlipsOf`) of a persona or target of the capsule. A
+ * code (`underRunPollution`): a sealed attempt carrying a grant / role change that is not provably sent after the cited
+ * reads (`authorityTaintReaches`), or an authority flip (`authorityFlipsOf`) of a capsule persona on its resource. A
  * sealed capsule, whatever stage rejected it, takes the same flip scan over its probe and restricting peers, and its own
- * grant-window scan at the thin wire, which then refuses it.
+ * grant-window scan at the thin wire, which then keeps it out of Tier 2.
  * An unreadable capsule or a missing cited exchange resolves `null`: that lead stays an internal investigation lead.
  */
 import { BROKER_CUT_MARK_HEADER } from '../core/http/stream-horizon.ts'
@@ -25,12 +25,12 @@ import { alternateWitnessIdsOf } from '../verify/policy-corroboration/attorney-r
 import {
   authorityFlipsOf,
   authorityTaintReaches,
-  flipsReach,
-  PERSONA_AUTHORITY_CHANGED,
+  flipReaching,
   RUN_CAPSULE_UNREADABLE,
   sealedAuthorityTaintOf,
   statePollutionOf,
-  type AuthorityFlips,
+  withAuthorityFlip,
+  type AuthorityFlip,
   type SealedAuthorityTaint,
 } from '../verify/policy-corroboration/state-pollution.ts'
 import {
@@ -107,7 +107,7 @@ function exploreUnprovedSnapshotOf(
   lead: StoredVerificationLead,
   readExchange: (id: string) => StoredExchange | null,
   personaOf: (handle: string) => KisPersona,
-  runPollutionOf: (explore: KernelInputSnapshotV1) => string | null,
+  underRunPollution: (explore: KernelInputSnapshotV1) => KernelInputSnapshotV1,
 ): KernelInputSnapshotV1 | null {
   const [probeId, ...witnessIds] = lead.exchangeIds
   if (probeId === undefined) return null
@@ -121,7 +121,7 @@ function exploreUnprovedSnapshotOf(
   const handles = [
     ...new Set(facts.flatMap(f => (f.actorPersona === null ? [] : [f.actorPersona]))),
   ]
-  const unscanned: KernelInputSnapshotV1 = {
+  return underRunPollution({
     schemaVersion: 1,
     oracle: EXPLORE_UNPROVED,
     opId: null,
@@ -145,9 +145,7 @@ function exploreUnprovedSnapshotOf(
       rejectedBy: null,
       reason: 'explore_unproved: no prove round sealed this operation',
     },
-  }
-  const reasonCode = runPollutionOf(unscanned)
-  return { ...unscanned, reasonCode, verdict: { ...unscanned.verdict, reasonCode } }
+  })
 }
 
 /**
@@ -171,7 +169,7 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
   // stays Tier 3), while a genuine store fault from `getExchange` still propagates (the pass settles `failed`).
   let recorded: ReadonlySet<string> | null = null
   // The run's authority flips (every lead) and its sealed attempts' own authority taints (explore leads), each read once.
-  let flips: AuthorityFlips | null = null
+  let flips: readonly AuthorityFlip[] | null = null
   let sealedTaints: readonly SealedAuthorityTaint[] | null = null
   const readSealedTaints = (): SealedAuthorityTaint[] =>
     storage.listKernelInputSnapshots(runId).flatMap(row => {
@@ -182,21 +180,26 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
         : { kind: 'run_wide', code: RUN_CAPSULE_UNREADABLE }
       return taint === null ? [] : [taint]
     })
-  const flipPollutionOf = (facts: readonly KisFact[]): string | null => {
+  const underFlips = (
+    snapshot: KernelInputSnapshotV1,
+    facts: readonly KisFact[],
+  ): KernelInputSnapshotV1 => {
     flips ??= authorityFlipsOf(storage.findingsRepo.listRunBrokerOriginRows(runId))
-    return flipsReach(flips, facts) ? PERSONA_AUTHORITY_CHANGED : null
+    const flip = flipReaching(flips, facts)
+    return flip === undefined ? snapshot : withAuthorityFlip(snapshot, flip)
   }
-  const runPollutionOf = (explore: KernelInputSnapshotV1): string | null => {
+  const underRunPollution = (explore: KernelInputSnapshotV1): KernelInputSnapshotV1 => {
     sealedTaints ??= readSealedTaints()
     const taint = sealedTaints.find(t => authorityTaintReaches(t, explore))
-    return taint?.code ?? flipPollutionOf(explore.facts)
+    if (taint === undefined) return underFlips(explore, explore.facts)
+    const reasonCode = taint.code
+    return { ...explore, reasonCode, verdict: { ...explore.verdict, reasonCode } }
   }
   /** The sealed capsule, its reason code replaced by the run flip that reaches its probe or a credited peer denial. */
   const scanned = (snapshot: KernelInputSnapshotV1): KernelInputSnapshotV1 => {
     const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
     if (probe === undefined || statePollutionOf(snapshot) !== null) return snapshot
-    const code = flipPollutionOf([probe, ...restrictingPeerDenials(snapshot, probe)])
-    return code === null ? snapshot : { ...snapshot, reasonCode: code }
+    return underFlips(snapshot, [probe, ...restrictingPeerDenials(snapshot, probe)])
   }
   const readExchange = (id: string): StoredExchange | null => {
     recorded ??= new Set(storage.findingsRepo.listRunBrokerOriginRows(runId).map(r => r.id))
@@ -219,7 +222,7 @@ export function leadSnapshotSource(input: LeadSnapshotSourceInput): LeadSnapshot
     snapshotOf: lead => {
       if (lead.kisSnapshotId !== null) return sealedSnapshotOf(lead.kisSnapshotId)
       return lead.admitClass === EXPLORE_UNPROVED
-        ? exploreUnprovedSnapshotOf(lead, readExchange, personaOf, runPollutionOf)
+        ? exploreUnprovedSnapshotOf(lead, readExchange, personaOf, underRunPollution)
         : null
     },
     dispose: () => {
