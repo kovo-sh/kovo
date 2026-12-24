@@ -1,6 +1,8 @@
 // What `kovo persona add` reads from the user: its flags, the persona's secret (stdin or a hidden prompt, never argv) and
 // a browser session file.
+import { randomBytes } from 'node:crypto'
 import { isAbsolute, resolve } from 'node:path'
+import { MAIL_SIGN_INS } from './lab-idp.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
 import { usage } from './persona-context.mjs'
 import { checkVerifyPath } from './persona-verify-request.mjs'
@@ -20,8 +22,11 @@ import { CliError } from './util.mjs'
 const HANDLE_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
 const SECRET_KINDS = Object.freeze(['login', 'cookie', 'bearer', 'header'])
 const LOGIN_ADAPTERS = Object.freeze(['browser_session', 'json'])
-/** `sso`: through the lab's sign-in provider; `form`: the app's own form, even for an account the provider also has. */
-const SIGN_IN_VIA = Object.freeze(['sso', 'form'])
+/**
+ * `sso`: through the lab's sign-in provider; `form`: the app's own form, even for an account the provider also has;
+ * `mail-link`, `mail-code`: the app mails the account a link or a code, and there is no password.
+ */
+const SIGN_IN_VIA = Object.freeze(['sso', 'form', ...MAIL_SIGN_INS])
 const PRIVILEGES = Object.freeze(['viewer', 'member', 'editor', 'admin', 'owner'])
 /** The server caps a persona secret at 4096 characters; the prompt buffer holds that many 4-byte characters. */
 const SECRET_PROMPT_BYTES = 4 * 4096 + 1
@@ -52,6 +57,20 @@ export function userPromptCommand(ctx, flags, project) {
 }
 
 /**
+ * The secret of an account that signs in with what the app mails it. It has no password, so nobody is asked for one: the
+ * server stores a random value that Kovo's sign-in never types.
+ * @param {Record<string, any>} flags @param {'asked' | 'listed'} from @returns {SecretRead}
+ */
+export function mailAccountSecret(flags, from) {
+  if (flags['secret-stdin'] || flags['secret-prompt']) {
+    const why = from === 'listed' ? '`signIn.mail` in .kovo/lab.json lists it' : '--sign-in-via says so'
+    throw usage(`${flags.email} signs in with what the app mails it (${why}), so it has no password: drop `
+      + '--secret-stdin/--secret-prompt, or pass --sign-in-via form if it does have one.', 'kovo persona add --help')
+  }
+  return { kind: 'secret', value: randomBytes(24).toString('base64url') }
+}
+
+/**
  * Read the persona secret from exactly one source: stdin or the hidden prompt.
  * @param {Record<string, any>} flags @param {SecretIo} io @returns {Promise<SecretRead>}
  */
@@ -66,7 +85,13 @@ export async function readSecret(flags, io) {
     if (!value.trim()) throw usage('--secret-stdin read an empty secret.', 'kovo persona add --help')
     return { kind: 'secret', value }
   }
-  if (!flags['secret-prompt']) return { kind: 'missing', reason: 'This persona needs its secret (password, cookie or token).' }
+  if (!flags['secret-prompt']) {
+    const mailed = flags.kind === 'login'
+      ? ' If the app has no passwords and mails a sign-in link or code instead, there is nothing to type: run the command again with '
+        + '--sign-in-via mail-link or --sign-in-via mail-code.'
+      : ''
+    return { kind: 'missing', reason: `This persona needs its secret (password, cookie or token).${mailed}` }
+  }
   const read = await io.prompt(PROMPT_LABEL[flags.kind])
   switch (read.kind) {
     case 'line':
@@ -146,10 +171,15 @@ export function checkAddFlags(flags) {
     }
     const via = flags['sign-in-via']
     if (via !== undefined && !SIGN_IN_VIA.includes(via)) {
-      throw usage("--sign-in-via must be sso (the lab's sign-in provider) or form (the app's own sign-in form).", example)
+      throw usage("--sign-in-via must be sso (the lab's sign-in provider), form (the app's own sign-in form), or mail-link or "
+        + 'mail-code (the app mails the account a link or a code; lab only).', example)
     }
-    if (via === 'sso' && flags.adapter === 'json') {
-      throw usage('--sign-in-via sso signs in with a browser: drop --adapter json.', example)
+    if (via !== undefined && via !== 'form' && flags.adapter === 'json') {
+      throw usage(`--sign-in-via ${via} signs in with a browser: drop --adapter json.`, example)
+    }
+    if (MAIL_SIGN_INS.includes(via) && (flags.email === undefined || flags['create-in-clerk'])) {
+      throw usage(`--sign-in-via ${via} needs --email, the address the app sends the mail to, and no --username or --create-in-clerk.`,
+        example.replace(/ --secret-prompt$/, ` --sign-in-via ${via}`))
     }
   } else {
     for (const name of loginOnly) {

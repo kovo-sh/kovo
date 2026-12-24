@@ -10,6 +10,8 @@
  *   started, or is the one hand-off of what an identity provider gave. Chromium reads the cookie jar when a request gets
  *   its connection, not when it is let go, so a commit first waits until every write let go before it has been answered,
  *   and while it is under way every other write to the app is held. Its answer ends the step before the page gets it, unless it is an error or leads to an identity provider.
+ * - Opening the link the app mailed the account is the host's own navigation and commits the sign-in like a pressed form
+ *   does, although it is a read: that exact URL, once. Its step lets no write leave.
  * - Any other write may be a sign-in the gate cannot recognise, so a step lets ONE of them leave. It is refused as well
  *   when an earlier step's answer gave a value it carries, in a header, a cookie, its URL or its body. A commit is never
  *   refused for such a value in its URL or body, nor for the write before it: a nonce fetched first is part of a login.
@@ -43,6 +45,8 @@ export type SignInStepIntent =
   | { readonly kind: 'identifier'; readonly typed: string }
   | { readonly kind: 'secret'; readonly typed: string; readonly account: string }
   | { readonly kind: 'mfa'; readonly typed: string }
+  /** Open the link the app mailed the account: nothing is typed. */
+  | { readonly kind: 'mailed_link'; readonly url: string }
 
 /** What an answer gave the page; the gate is told only what {@link SignInCustodyGate.inspects} asked for. */
 export type SignInDelivery =
@@ -156,6 +160,15 @@ function repeatsWrite(method: string, status: number): boolean {
 }
 
 const toApp = ({ role }: Dispatched): boolean => role.kind !== 'identity_provider'
+
+/** Whether `request` is the host opening the mailed link of `step`: the page going to exactly that URL, for the first time. */
+function opensMailedLink(request: SignInRequest, { intent, press }: HostStep): boolean {
+  if (intent.kind !== 'mailed_link' || press !== 'pressed') return false
+  if (request.target !== 'page_navigation' || request.method !== 'GET') return false
+  const [asked, mailed] = [new URL(request.url), new URL(intent.url)]
+  asked.hash = mailed.hash = ''
+  return asked.href === mailed.href
+}
 
 /** RFC 7617: the typed account, exactly. */
 function isTypedBasic(value: string, intent: SignInStepIntent): boolean {
@@ -339,16 +352,26 @@ export class SignInCustodyGate {
     return this.#dispatch(request, step, { kind: 'identity_provider', spends })
   }
 
-  /** A read passes in every phase. One that carries the typed secret signs in like a write; an account name does not. */
+  /**
+   * A read passes in every phase. One that carries the typed secret signs in like a write, and so does the host opening
+   * the mailed link; an account name does not.
+   */
   async #read(request: SignInRequest): Promise<SignInRequestRuling> {
     for (let held = false; ; held = true) {
       const step = this.#phase
       if (held && (step.kind !== 'submitting' || step.closing)) return this.#refuse(STILL_WAITING)
       if (step.kind !== 'submitting' || step.intent.kind === 'identifier')
         return this.#pass(request)
-      if (!this.#carriesTyped(request, step)) return this.#pass(request)
-      if (this.#underWay().length === 0)
-        return this.#dispatch(request, step, { kind: 'commit', by: 'typed_value' })
+      const opens = opensMailedLink(request, step)
+      if (!opens && !this.#carriesTyped(request, step)) return this.#pass(request)
+      if (this.#underWay().length === 0) {
+        if (opens) {
+          step.press = 'navigated'
+          step.wrote = true
+        }
+        const by = opens ? 'host_navigation' : 'typed_value'
+        return this.#dispatch(request, step, { kind: 'commit', by })
+      }
       await this.#changed.promise
     }
   }
@@ -368,7 +391,7 @@ export class SignInCustodyGate {
 
   #carriesTyped(request: SignInRequest, step: HostStep): boolean {
     const { intent } = step
-    if (intent.kind === 'handoff' || step.spent) return false
+    if (intent.kind === 'handoff' || intent.kind === 'mailed_link' || step.spent) return false
     return (
       request.carried.has(intent.typed) ||
       request.headers.some(
@@ -426,6 +449,8 @@ export class SignInCustodyGate {
     request: SignInRequest,
     step: HostStep,
   ): Extract<RequestRole, { kind: 'commit' | 'uncommitted' }> | SignInRefusal {
+    // The link signs in, and no write of the page it is opened from does.
+    if (step.intent.kind === 'mailed_link') return this.#refuse(null)
     const typed = this.#carriesTyped(request, step)
     const signed = credentialHeaderLines(request).find(
       ([, value]) => !(typed && isTypedBasic(value, step.intent)),

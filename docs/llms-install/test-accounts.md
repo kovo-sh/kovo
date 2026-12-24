@@ -85,8 +85,8 @@ Leave `--origin` out: Kovo then adds the app's origin first and the Supabase gat
 signs in and checks the account at the app, never at the gateway.
 
 A tenant or role comes from the app's own data: its seed (give the account a fixed `id` there), or the account's
-`appMetadata`. An app that offers only an emailed link or code cannot sign an account in this way yet: use its Google or
-Microsoft sign-in if it has one, else a cookie account (below).
+`appMetadata`. An app that offers only an emailed link or code has no password to add: see "Accounts that sign in by mailed
+link or code" below.
 
 A lab that runs Clerk in test mode (see
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md) creates its accounts in
@@ -114,6 +114,43 @@ Other sign-in through a third-party provider that is not OIDC (such as GitHub OA
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md), seeded with the same
 users. When Kovo cannot sign in such an account (`kovo persona test` is not `ok`), fall back to a cookie account:
 `kovo persona add --kind cookie`, with the signed-in session cookie given as any other secret (below).
+
+### Accounts that sign in by mailed link or code
+
+Some apps have no passwords: the sign-in page asks for an email and mails a link to open or a code to type (Auth.js email,
+Better Auth magic link or email OTP, Supabase magic link). Add such an account with `--sign-in-via mail-link` or
+`--sign-in-via mail-code`, and no secret from anyone:
+
+```sh
+kovo persona add --handle ada --tenant org-a --privilege admin --kind login --email ada@app-a.test \
+  --login-url '<data.origin>/login' --sign-in-via mail-link --json
+```
+
+Each time Kovo signs the account in, it types the email into that page, waits for the message the app sends to that address
+after that, and opens its link or types its code. This works only in a lab: Kovo reads the mail from the lab's own catcher
+(`kovo lab mail`), never from a real mailbox, and it opens only a link to one of the account's lab origins. So set the app's own public
+URL (such as `AUTH_URL` or `NEXT_PUBLIC_APP_URL`) to `data.origin`. Create the user in the seed, unless the app signs up
+whoever asks for a link.
+
+You can mark the accounts in `.kovo/lab.json` instead of passing the flag. Give a `hint` when the mail has more than one link
+to the app, or more than one word that could be the code: a part of the link that signs in, or the words right before the code
+(`kovo lab mail --to ada@app-a.test --latest` shows them):
+
+```json
+{
+  "signIn": {
+    "mail": [
+      { "email": "ada@app-a.test", "via": "mail-link", "hint": "/api/auth/callback" },
+      { "email": "bob@app-a.test", "via": "mail-code", "hint": "Your code is" }
+    ]
+  }
+}
+```
+
+`kovo persona add` saves the hint with the account: after changing it, remove the persona and add it again. The link must sign
+the account in when it is opened: Kovo does not press a second button on its page, and lets that page send no write. For a code, the
+page must show one input with `autocomplete="one-time-code"` (or `otp` in its name). An app that works another way needs a
+cookie account (below).
 
 ### Token accounts for an API that ignores cookies
 
@@ -208,6 +245,8 @@ A real secret (password, cookie, token) is never an argument, and never ask for 
   alice@example.com --json`
 - Username and password: when the app's sign-in form asks for a username, pass `--username alice` instead of `--email`
   (exactly one of the two). Usernames are compared exactly, so `Alice` and `alice` count as two accounts.
+- Mailed link or code, no password: `--email` with `--sign-in-via mail-link` or `--sign-in-via mail-code`, in a lab only (see
+  "Accounts that sign in by mailed link or code" above)
 - Cookie header, bearer token, or an API key header: `--kind cookie`, `--kind bearer`, or
   `--kind header --header-name X-Api-Key` instead of `--kind login --email …`, each with `--verify-path /<path>`: a path
   only a signed-in user can open, which every later test of the account uses

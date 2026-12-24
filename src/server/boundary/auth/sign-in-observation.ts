@@ -12,14 +12,15 @@ import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 
 /**
  * The browser sign-in step a failure happened on, set when the step starts: opening the sign-in page and finding its
- * form, following the page's control that leads to the lab's sign-in provider (`signInVia: 'sso'`), the identifier step (fill, submit, wait for what follows), the password step, the one-time-code step, or the
- * completion check.
+ * form, following the page's control that leads to the lab's sign-in provider (`signInVia: 'sso'`), the identifier step (fill, submit, wait for what follows), the password step, waiting for the
+ * account's mail and opening its link (`signInVia: 'mail-link'`, `'mail-code'`), the one-time-code step, or the completion check.
  */
 export type SignInStep =
   | 'open_sign_in'
   | 'provider_control'
   | 'identifier'
   | 'password'
+  | 'mail'
   | 'one_time_code'
   | 'completion'
 

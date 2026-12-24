@@ -9,7 +9,7 @@
  * (typed `message_too_large`). Accepted mail lands in a FIFO {@link CaptureRing}; querying a recipient or message
  * the ring evicted raises `SEED_RECIPE_DRIFT` (`stage: 'ext_capture_evicted'`).
  */
-import { Parser } from 'htmlparser2'
+import { Parser, type Handler } from 'htmlparser2'
 import { z } from 'zod'
 import { CaptureRing } from './ext-mock-http.ts'
 import type { CaptureRingTelemetry } from './ext-mock-http.ts'
@@ -170,6 +170,17 @@ export class MockSmtpInbox {
       if (part !== undefined) return { type, text: part.text }
     }
     return null
+  }
+
+  /**
+   * Host-only: the text of message `seq` line by line, its subject first. In an HTML body the text between two tags is a
+   * line of its own, so what the app put in an element of its own (a one-time code) stands alone.
+   */
+  textLines(seq: number): string[] {
+    const body = this.bodyText(seq)
+    const text =
+      body === null ? [] : body.type === 'text/html' ? htmlTexts(body.text) : body.text.split('\n')
+    return [this.#ring.get(seq).subject, ...text].map(line => line.trim()).filter(Boolean)
   }
 
   /**
@@ -572,6 +583,40 @@ function anchorLinks(html: string): string[] {
   })
   parser.end(html)
   return links
+}
+
+/** Tells end tags as they are written, still without a stack. */
+class TagParser extends StartTagParser {
+  readonly #onEndTag: () => void
+  constructor(handler: Partial<Handler>, onEndTag: () => void) {
+    super(handler)
+    this.#onEndTag = onEndTag
+  }
+  override onclosetag(start: number, endIndex: number): void {
+    this.#onEndTag()
+    super.onclosetag(start, endIndex)
+  }
+}
+
+/** The text between each two tags of `html`, character references decoded; a style sheet or script is no text. */
+function htmlTexts(html: string): string[] {
+  const texts = ['']
+  let hidden = false
+  const cut = (hides: boolean): void => {
+    hidden = hides
+    texts.push('')
+  }
+  const parser = new TagParser(
+    {
+      onopentag: name => cut(name === 'style' || name === 'script'),
+      ontext(text) {
+        if (!hidden) texts.push(`${texts.pop() ?? ''}${text}`)
+      },
+    },
+    () => cut(false),
+  )
+  parser.end(html)
+  return texts
 }
 
 /** Every RFC 3986 http(s) URL written in plain text. */

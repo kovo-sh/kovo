@@ -4,15 +4,12 @@
  *   - `kovo persona add` stores that a listed account signs in there, and a refused password form points at that way in.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { labIdpCli, postForm, signInAt, startIdpLab } from './helpers/lab-idp-lab.ts'
+import { personaAddLab } from './helpers/persona-add-lab.ts'
 
 const APP = 'http://app-a-web:3000'
 const CALLBACK = '/auth/callback'
@@ -133,64 +130,9 @@ test('tokeninfo refuses forged, altered, expired, missing and mistyped tokens', 
   await refused({ id_token: tokens.id_token }, 'expired')
 })
 
-/** A lab repo whose lab file turns on sign-in, and a fake Kovo server that stores the added persona. */
-async function personaLab(t: TestContext) {
-  const [{ labProjectName }, wire, { cmdPersonaAdd }, { createContext }] = await Promise.all(
-    ['lab-boot', 'wire', 'persona', 'util'].map(cli),
-  )
-  const root = mkdtempSync(join(tmpdir(), 'kovo-sso-choice-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const [home, repo] = [join(root, 'home'), join(root, 'app-a')]
-  mkdirSync(join(repo, '.kovo'), { recursive: true })
-  mkdirSync(join(home, 'labs'), { recursive: true })
-  const signIn = { oidc: { redirectUris: [CALLBACK] }, accounts: [ADA, CYD] }
-  writeFileSync(join(repo, '.kovo', 'lab.json'), JSON.stringify({ signIn }))
-  const record = { projectId: PROJECT, origin: APP, hostPorts: [] }
-  writeFileSync(join(home, 'labs', `${labProjectName(repo)}.json`), JSON.stringify(record))
-
-  const names = new Map(Object.keys(wire.SERVER_FNS).map(name => [wire.serverFnId(name), name]))
-  const personas: any[] = []
-  const server = createServer((req, res) => {
-    const chunks: Buffer[] = []
-    req.on('data', c => chunks.push(c))
-    req.on('end', () => {
-      const name = names.get(new URL(req.url ?? '/', 'http://x').pathname.split('/').at(-1))
-      let result: unknown = { assets: [{ origin: APP, thirdParty: false }], personas }
-      if (name === 'registerPersona') {
-        const { data } = wire.decodePayload(JSON.parse(Buffer.concat(chunks).toString('utf8')))
-        personas.push({ ...data, id: `id-${data.handle}`, secret: undefined, signInCheck: null })
-        result = { id: `id-${data.handle}`, handle: data.handle }
-      }
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(wire.encodePayload({ result }).t))
-    })
-  })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-  t.after(() => {
-    server.closeAllConnections()
-    server.close()
-  })
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  return async (flags: Record<string, unknown>) => {
-    let stdout = ''
-    const write = (text: string) => (stdout += text)
-    const ctx = createContext({
-      env: {},
-      homedir: home,
-      cwd: repo,
-      stdout: write,
-      stderr: () => {},
-    })
-    const readStdin = async () => ({ kind: 'text', text: ADA.password })
-    const common = { dir: home, url, token: 'a'.repeat(64), json: true, 'secret-stdin': true }
-    const code = await cmdPersonaAdd(ctx, { ...common, kind: 'login', ...flags }, [], { readStdin })
-    const stored = personas.find(p => p.handle === flags['handle'])?.loginConfig
-    return { code, message: String(JSON.parse(stdout).data.message), loginConfig: stored }
-  }
-}
-
 test('an account the lab provider signs in is stored as one, unless --sign-in-via says otherwise', async t => {
-  const add = await personaLab(t)
+  const signIn = { oidc: { redirectUris: [CALLBACK] }, accounts: [ADA, CYD] }
+  const { add } = await personaAddLab(t, { signIn, secret: ADA.password })
   const listed = await add({ handle: 'ada', email: ADA.email })
   assert.equal(listed.code, 0, listed.message)
   assert.equal(listed.loginConfig.signInVia, 'sso')

@@ -1,12 +1,18 @@
 /**
- * The email a booted lab's app sent, for `kovo lab mail`: read from the records the lab's `kovo-ext` service saves on
+ * The email a booted lab's app sent, for `kovo lab mail` and for an account that signs in by mail: read from the records the lab's `kovo-ext` service saves on
  * every change (`lab-ext-service.ts`), never from a store of its own. It only reads the file, which is replaced
  * atomically, so it needs no lease and also answers while a scan holds the records.
  */
 import { join } from 'node:path'
-import type { MailBody } from './ext-mock-smtp.ts'
+import { registerLabMailbox } from '../../core/ports/lab-mail.ts'
+import type { MailBody, MockSmtpInbox } from './ext-mock-smtp.ts'
 import { LAB_EXT_STATE_FILE, labExtDir } from './lab-ext-lease.ts'
 import { LabExternalServicesHost } from './lab-external-host.ts'
+
+interface LabOf {
+  readonly dataDir: string
+  readonly projectId: string
+}
 
 interface LabMailMessage {
   readonly id: number
@@ -32,6 +38,40 @@ type LabMail =
   /** The newest message, with its text (null when it has none). */
   | { readonly kind: 'latest'; readonly message: LabMailMessage; readonly body: MailBody | null }
 
+/** The lab's catcher as last saved; null when no booted lab keeps records for the project. */
+async function savedInbox(lab: LabOf): Promise<MockSmtpInbox | null> {
+  const dir = await labExtDir(lab.dataDir, lab.projectId)
+  if (dir === null) return null
+  const { smtp } = await LabExternalServicesHost.load({
+    statePath: join(dir, LAB_EXT_STATE_FILE),
+    socketDir: dir,
+    loopback: 'disabled',
+    nowMs: Date.now,
+  })
+  return smtp
+}
+
+registerLabMailbox(lab => {
+  const saved = async () => {
+    const smtp = await savedInbox(lab)
+    if (smtp === null)
+      throw new Error("the lab's mail catcher has no records: boot the lab with kovo lab boot")
+    return { smtp, all: smtp.list({}).reverse() }
+  }
+  return {
+    newestId: async () => (await saved()).all[0]?.seq ?? 0,
+    after: async id => {
+      const { smtp, all } = await saved()
+      return all
+        .filter(({ seq }) => seq > id)
+        .map(({ seq, rcptTo }) => ({
+          ...{ id: seq, to: rcptTo },
+          ...{ links: smtp.extractLinks(seq), lines: smtp.textLines(seq) },
+        }))
+    },
+  }
+})
+
 export async function readLabMail(input: {
   readonly dataDir: string
   readonly projectId: string
@@ -39,14 +79,8 @@ export async function readLabMail(input: {
   readonly to: string | null
   readonly latest: boolean
 }): Promise<LabMail> {
-  const dir = await labExtDir(input.dataDir, input.projectId)
-  if (dir === null) return { kind: 'none' }
-  const { smtp } = await LabExternalServicesHost.load({
-    statePath: join(dir, LAB_EXT_STATE_FILE),
-    socketDir: dir,
-    loopback: 'disabled',
-    nowMs: Date.now,
-  })
+  const smtp = await savedInbox(input)
+  if (smtp === null) return { kind: 'none' }
   const messages = smtp
     .list(input.to === null ? {} : { to: input.to })
     .reverse()

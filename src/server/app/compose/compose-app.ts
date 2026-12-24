@@ -14,6 +14,8 @@ import type { RequestBroker } from '../../boundary/transport/broker.ts'
 import { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { getSharedLabRunner, type LabRunner } from '../../lab-runner.ts'
+// Fills the port through which an account that signs in by mail reads the lab's catcher.
+import '../../runtime/lab/lab-mail.ts'
 import { LinuxWorkerBackend, type WorkerBackend } from '../../runtime/sandbox/worker-backend.ts'
 import type { Store } from '../../store.ts'
 

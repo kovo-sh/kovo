@@ -20,6 +20,8 @@ import type {
 } from '../../../domain.ts'
 import type { z } from 'zod'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
+import { isMailSignIn } from '../../../domain.ts'
+import { labMailboxPort, type LabMailbox } from '../../core/ports/lab-mail.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
 import { projectLabPublicHeaders } from './lab-gateway.ts'
@@ -34,10 +36,18 @@ const CLERK_TEST_EMAIL_TAG = '+clerk_test'
 /** Clerk's documented fixed verification code for test email addresses on a development instance. */
 const CLERK_TEST_EMAIL_CODE = '424242'
 
-/** The one-time code a sign-in may answer an email-code step with. */
+/** What a sign-in may answer a mailed step with. */
 export type SignInEmailCode =
   | { readonly kind: 'none' }
   | { readonly kind: 'vendor_test_code'; readonly code: string }
+  /** The account's own secret step is the mail the app sends it: a fresh one for every sign-in, from the lab's catcher. */
+  | {
+      readonly kind: 'lab_mail'
+      readonly secret: 'link' | 'code'
+      /** A part of the link, or the words right before the code; null when the mail offers only one. */
+      readonly hint: string | null
+      readonly mailbox: LabMailbox
+    }
 
 /** What a persona's credential sign-in may use beyond its own origins. */
 export interface PersonaSignIn {
@@ -181,13 +191,23 @@ function admitPersonaSignInOrigins(
   return admitted
 }
 
-/** A credential-login config with its admitted sign-in providers (the key is dropped when there are none). */
-export function withAdmittedSignInOrigins<Config extends Pick<PersonaLoginConfig, 'idpOrigins'>>(
+/**
+ * A credential-login config with its admitted sign-in providers (the key is dropped when there are none). An account that
+ * signs in by mail is admitted only in a local lab: nothing else has a mail catcher.
+ */
+export function withAdmittedSignInOrigins<
+  Config extends Pick<PersonaLoginConfig, 'idpOrigins' | 'signInVia'>,
+>(
   storage: Store,
   projectId: string,
   config: Config,
   requested: readonly string[] | undefined,
 ): Config {
+  if (isMailSignIn(config.signInVia) && storage.project(projectId).environment !== 'local-lab')
+    throw new Error(
+      'Only an account of a lab Kovo booted can sign in by a mailed link or code: Kovo reads that mail from the ' +
+        "lab's own catcher, never from a real mailbox.",
+    )
   const { idpOrigins: _requested, ...rest } = config
   const admitted = admitPersonaSignInOrigins(storage, projectId, requested)
   return (admitted.length > 0 ? { ...rest, idpOrigins: admitted } : rest) as Config
@@ -218,9 +238,15 @@ export function personaSignIn(
   return {
     idpOrigins: providers.map(p => p.origin),
     assetOrigins: [...new Set(providers.flatMap(p => p.assetOrigins))],
-    emailCode: testCode
-      ? { kind: 'vendor_test_code', code: CLERK_TEST_EMAIL_CODE }
-      : { kind: 'none' },
+    emailCode: isMailSignIn(config.signInVia)
+      ? {
+          ...{ kind: 'lab_mail', secret: config.signInVia === 'mail-link' ? 'link' : 'code' },
+          hint: config.mailHint ?? null,
+          mailbox: labMailboxPort()({ dataDir: storage.directory, projectId }),
+        }
+      : testCode
+        ? { kind: 'vendor_test_code', code: CLERK_TEST_EMAIL_CODE }
+        : { kind: 'none' },
     vendorRoutes: projectLabVendorRoutes(storage, projectId),
     publicHeaders: projectLabPublicHeaders(storage, projectId),
   }
