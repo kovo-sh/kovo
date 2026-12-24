@@ -4,6 +4,10 @@
  * `ORACLE_SPEC_REGISTRY`. Lives in the verify layer so `renderKovoSdkDts`, the per-oracle docs and the engine's
  * `kovo-run` parser (`engine/coding-swarm/kovo-run-render.ts`) share it without a layer inversion.
  */
+import {
+  DEFAULT_PROVE_ROUND_TIMEOUT_MS,
+  MAX_PROVE_ROUND_TIMEOUT_MS,
+} from '../../run-safety-budgets.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
 
 /**
@@ -25,6 +29,7 @@ export const KOVO_RUN_FLAGS = [
   'hypothesis',
   'parent-receipt',
   'args',
+  'timeout-ms',
   'dry-run',
   'json',
   'premise',
@@ -70,6 +75,13 @@ export const KOVO_RUN_FLAG_SPEC: Readonly<
   args: {
     arg: "'<json>'",
     help: 'one JSON object read in the script as kovo.args.<key> (oracle params; explore too)',
+    modes: ['explore', 'prove'],
+  },
+  'timeout-ms': {
+    arg: '<ms>',
+    help:
+      `one round's wall clock in ms (default ${DEFAULT_PROVE_ROUND_TIMEOUT_MS}; a slow list / create round asks ` +
+      `for more), clamped to ${MAX_PROVE_ROUND_TIMEOUT_MS} and the run's remaining wall clock`,
     modes: ['explore', 'prove'],
   },
   'dry-run': {

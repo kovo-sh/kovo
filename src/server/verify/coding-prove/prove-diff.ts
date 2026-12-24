@@ -83,6 +83,7 @@ import {
   type ChoreographyDeps,
   type ScriptCallback,
 } from './prove-exchange-scope.ts'
+import { consumedDeleteTargetReason } from './prove-diff-consumed-target.ts'
 import {
   causalSlotRefusalMessage,
   resolveCausalSlot,
@@ -372,7 +373,9 @@ function attributedExchange(label: DiffArmLabel, run: DiffPhaseRun): RecordedPro
     if (writes.some(w => w !== head))
       throw misuse(
         `${label} returned a response but sent ${writes.length} state-changing request(s) another request ` +
-          'among them: a phase is attributed to its one state-changing request: move preparation into setup',
+          'among them: a phase is attributed to its one state-changing request: move preparation into setup ' +
+          'and return the created id read from its create response ((await res.json()).id or its Location ' +
+          'header), which every later phase receives as its argument, rather than fetching the full list',
       )
     if (resolved.kind === 'resolved' && resolved.exchange === head) return head
     // An explicit return disambiguates reads only: a jar, order or write refusal still fails closed.
@@ -612,6 +615,8 @@ export function runDiffArms(deps: KovoDiffDeps, arms: DiffArmCallbacks): Promise
     if (controlCrossSitePages.length > 0)
       throw misuse('control used kovo.crossSite() but probe did not')
     const probeEx = attributedExchange('probe', probeRun)
+    const consumed = consumedDeleteTargetReason(controlEx, probeEx) // a control DELETE that ate the probe target
+    if (consumed !== null) throw misuse(consumed)
     // The armed hop is the phase's first claimable one: a script hop, or a state-changing page hop.
     const claimable = probeRun.recorded.find(
       e => !probeRun.pageHopIds.has(e.exchangeId) || !isReplaySafeReadMethod(e.method),

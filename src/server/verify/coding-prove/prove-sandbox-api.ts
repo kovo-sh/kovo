@@ -27,6 +27,8 @@ import {
   type ProveWireBody,
 } from './prove-wire-body.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
+import type { ProveCanaryFormat } from './prove-mint-formats.ts'
+import type { SdkMintKind } from './oracle-spec-registry.ts'
 import { parseMethodAndUrl } from './prove-request-targets.ts'
 import { isPrimitive, ProveSandboxApiMisuseError } from './prove-sandbox-misuse.ts'
 import {
@@ -313,8 +315,13 @@ function normalizeHttpArgs(scriptArgs: unknown[], byteBodies: boolean): Normaliz
 /** The host's opaque mint-handle grammar (`prove-handle-subst.ts`), anchored at one index. */
 const MINT_HANDLE_PREFIX = '__KOVO_MINT_'
 const MINT_HANDLE_AT_RE = /__KOVO_MINT_[a-f0-9]{16,}__/y
+/** The slug-shaped canary a script that needs a short / path-safe value mints instead of editing a handle. */
+const SLUG_MINT_KIND: SdkMintKind = 'victimCanary'
+const SLUG_MINT_FORMAT: ProveCanaryFormat = 'slug'
 const FORGED_HANDLE_USAGE =
-  'const h = kovo.mint(kind); send h exactly as returned (never type or edit __KOVO_MINT_ text)'
+  'const h = kovo.mint(kind); send h exactly as returned (never type or edit __KOVO_MINT_ text: ' +
+  'h.slice(), h.replace(), h.toLowerCase() or any other edit of h invalidates it; embedding h whole is fine); ' +
+  `for a short, path-safe value mint kovo.mint('${SLUG_MINT_KIND}', { format: '${SLUG_MINT_FORMAT}' })`
 
 /** Fail-closed custody guard on script-authored wire text: every `__KOVO_MINT_` occurrence must be a verbatim host
  *  handle. A typed placeholder (`__KOVO_MINT_x__`) or an edited handle is never substituted, so it would otherwise reach

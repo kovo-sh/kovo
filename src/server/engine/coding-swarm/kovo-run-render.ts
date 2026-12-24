@@ -45,6 +45,7 @@ import type { KovoRunRecipeCards } from './kovo-run-prove-render.ts'
 import { parseProveHeader, renderProveRunText } from './kovo-run-prove-text.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import { KOVO_SDK_RECIPE_LINES } from './swarm-proof-api-preamble.ts'
+import { resolveProveRoundTimeoutMs } from '../../run-safety-budgets.ts'
 import {
   KOVO_RUN_FLAG_SPEC,
   KOVO_RUN_FLAGS,
@@ -78,6 +79,8 @@ export interface KovoRunArgs {
   readonly hypothesis?: string
   /** `--args <json>`: one plain JSON object forwarded read-only as the round's `kovo.args`. */
   readonly args?: Readonly<Record<string, unknown>>
+  /** `--timeout-ms <ms>`: the requested round wall clock (a positive integer; clamped by {@link kovoRunTimeoutInput}). */
+  readonly timeoutMs?: number
   /** `--dry-run`: the host's static preflight + registry contract listing only (no round, no request). */
   readonly dryRun: boolean
   /** `--json`: an explore round / a `--prove` verdict as one JSON document (explore table / plain-text verdict otherwise). */
@@ -92,8 +95,14 @@ export interface KovoRunArgs {
 }
 
 /** Flags whose values map directly to string fields on `KovoRunArgs`. */
-type KovoRunValueFlag = Exclude<KovoRunFlag, 'args' | 'dry-run' | 'json' | 'parent-receipt'>
-type KovoRunStringKey = Exclude<keyof KovoRunArgs, 'args' | 'dryRun' | 'json' | 'parentReceiptIds'>
+type KovoRunValueFlag = Exclude<
+  KovoRunFlag,
+  'args' | 'timeout-ms' | 'dry-run' | 'json' | 'parent-receipt'
+>
+type KovoRunStringKey = Exclude<
+  keyof KovoRunArgs,
+  'args' | 'timeoutMs' | 'dryRun' | 'json' | 'parentReceiptIds'
+>
 const ARG_KEY: Readonly<Record<KovoRunValueFlag, KovoRunStringKey>> = {
   prove: 'prove',
   mode: 'mode',
@@ -135,6 +144,32 @@ function parseArgsJson(text: string): Readonly<Record<string, unknown>> | string
     return `--args must be one JSON object like '{"key":"value"}' (got ${got})`
   }
   return Object.freeze(value as Record<string, unknown>)
+}
+
+/** `--timeout-ms <ms>` as a positive integer of milliseconds, or a usage error (a too-large value clamps later). */
+function timeoutMsOf(text: string | undefined): number | undefined | string {
+  if (text === undefined) return undefined
+  const ms = Number(text)
+  return Number.isSafeInteger(ms) && ms > 0
+    ? ms
+    : `--timeout-ms needs a positive integer of milliseconds (got '${text}')`
+}
+
+/**
+ * The round input's `timeoutMs` of one `kovo-run --timeout-ms` call (`{}` when absent: the host's default), clamped to
+ * `min(MAX_PROVE_ROUND_TIMEOUT_MS, the run's remaining wall clock)`; a clamp counts `kovo_run.timeout_ms_clamped.<bound>`.
+ */
+export function kovoRunTimeoutInput(
+  a: KovoRunArgs,
+  deadlineMs: (() => number | null) | undefined,
+  now: () => number,
+  counter: (name: string) => void,
+): { readonly timeoutMs?: number } {
+  if (a.timeoutMs === undefined) return {}
+  const deadline = deadlineMs?.() ?? null
+  const r = resolveProveRoundTimeoutMs(a.timeoutMs, deadline === null ? null : deadline - now())
+  if (r.bound !== 'requested') counter(`kovo_run.timeout_ms_clamped.${r.bound}`)
+  return { timeoutMs: r.timeoutMs }
 }
 
 /** `--parent-receipt a,b` as distinct trimmed ids (`[]` when absent), or a usage error on an empty list entry. */
@@ -282,6 +317,8 @@ function parseKovoRunArgvOrWhy(rawArgv: readonly string[]): KovoRunArgs | string
   if (typeof parsedArgs === 'string') return parsedArgs
   const parentReceiptIds = parentReceiptIdsOf(out['parent-receipt'])
   if (typeof parentReceiptIds === 'string') return parentReceiptIds
+  const timeoutMs = timeoutMsOf(out['timeout-ms'])
+  if (typeof timeoutMs === 'string') return timeoutMs
   if (out.prove === UNIVERSAL_PROVE_ORACLE && out.mode !== undefined)
     return "--mode names one oracle's contract: pass it with --prove <oracle> --mode <mode>"
   const routeWhy = out.prove === undefined ? undefined : proveRouteWhy(out.prove, out.mode)
@@ -292,6 +329,7 @@ function parseKovoRunArgvOrWhy(rawArgv: readonly string[]): KovoRunArgs | string
   return {
     ...args,
     ...(parsedArgs !== undefined ? { args: parsedArgs } : {}),
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     dryRun: out['dry-run'] !== undefined,
     json: out.json !== undefined,
     parentReceiptIds,
@@ -310,6 +348,7 @@ function proofOnlyFlagsOf(a: KovoRunArgs): KovoRunFlag[] {
     hypothesis: a.hypothesis !== undefined,
     'parent-receipt': a.parentReceiptIds.length > 0,
     args: a.args !== undefined,
+    'timeout-ms': a.timeoutMs !== undefined,
     'dry-run': a.dryRun,
     json: a.json,
     premise: a.premise !== undefined,
