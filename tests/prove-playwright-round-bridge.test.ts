@@ -69,7 +69,7 @@ import {
   type ProveHostCore,
   type ProveOriginQuiescePort,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { commitRoundExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
+import { commitRoundExchange } from '../src/server/verify/coding-prove/prove-round-exchange-ledger.ts'
 import { nextHostTick, roundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'

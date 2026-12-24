@@ -24,11 +24,8 @@ import {
 } from './prove-db-row-bracket.ts'
 import type { HopDial, HopDialSource } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import {
-  hostControlFirstDispatch,
-  hostPreProbeArmDispatch,
-  type PreparedExchange,
-} from './prove-host-dispatch.ts'
+import { hostControlFirstDispatch, hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
+import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import { brokerPreProbeArms, type PreProbeHop } from './prove-pre-probe-arms.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'

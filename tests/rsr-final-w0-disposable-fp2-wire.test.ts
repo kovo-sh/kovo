@@ -30,7 +30,7 @@ import {
   releaseRoundQuiesce,
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { UNSUBSTITUTED_PLACEHOLDER_COUNTER } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
+import { UNSUBSTITUTED_PLACEHOLDER_COUNTER } from '../src/server/verify/coding-prove/prove-hop-placeholder-guard.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
