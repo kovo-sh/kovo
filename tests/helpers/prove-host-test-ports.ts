@@ -373,7 +373,10 @@ export const NO_WIRE_AUTH_CUSTODY = (): {
  * The canonical test `ProveRbacSettlementDeps.armIdentityOf` of a round with no bound fact log: every hop reads the
  * live view's `fact_log_unbound` identity (`recordedArmIdentityOf`), never the pre-W1 legacy marker.
  */
-export const NO_ARM_IDENTITY = (): { readonly kind: 'unattested'; readonly reason: 'fact_log_unbound' } => ({
+export const NO_ARM_IDENTITY = (): {
+  readonly kind: 'unattested'
+  readonly reason: 'fact_log_unbound'
+} => ({
   kind: 'unattested',
   reason: 'fact_log_unbound',
 })

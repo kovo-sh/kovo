@@ -31,11 +31,15 @@ import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { kisCapturedArmIdentityOf } from '../src/server/verify/replay/kis-arm-identity.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-const TOKENS = { owner_a: 'Bearer tok-live-view-a-5c21e8', owner_b: 'Bearer tok-live-view-b-93f0d4' }
+const TOKENS = {
+  owner_a: 'Bearer tok-live-view-a-5c21e8',
+  owner_b: 'Bearer tok-live-view-b-93f0d4',
+}
 const RUN = 'run-arm-identity-live-views'
 const UNBOUND = { kind: 'unattested', reason: 'fact_log_unbound' } as const
 
@@ -106,11 +110,10 @@ async function liveRound(t: TestContext, hops: readonly Hop[]) {
     })
   }
   const ids = [...hops.map(h => h.id), 'ex-unrecorded']
-  const core = (bound: boolean) =>
-    ({
+  const core = (bound: boolean): ProveHostCore =>
+    testProveHostCore({
       evidence: bound ? { kind: 'recorded', factLog: log, recordedIds: new Set(ids) } : { kind: 'unbound' },
-      onCounter: () => undefined,
-    }) as unknown as ProveHostCore
+    })
   const state = {
     exchanges: ids.map((exchangeId, i) => ({
       exchangeId,
@@ -166,7 +169,9 @@ test('live views project the sealed broker arm identity; live, kernel and KIS re
 })
 
 test('fail closed: an unrecorded hop or an unbound fact log reads fact_log_unbound and never binds', async t => {
-  const { core, state } = await liveRound(t, [{ id: 'ex-a1', who: 'owner_a', accept: 'application/json' }])
+  const { core, state } = await liveRound(t, [
+    { id: 'ex-a1', who: 'owner_a', accept: 'application/json' },
+  ])
   const bound = roundFactExchanges(core(true), state)
   assert.deepEqual(bound.find(r => r.exchangeId === 'ex-unrecorded')!.armIdentity, UNBOUND)
   assert.deepEqual(factLogArmIdentity(core(true), 'ex-unrecorded'), UNBOUND)
@@ -179,8 +184,16 @@ test('fail closed: an unrecorded hop or an unbound fact log reads fact_log_unbou
     assert.equal(armIdentitiesAdmit(x, y, pairing), false, pairing)
   }
   const legacy = armIdentityOfRecord(undefined)
-  assert.equal(armIdentitiesAdmit(legacy, legacy, 'same_principal'), true, 'the fail-open reading this closes')
-  assert.equal(armIdentitiesAdmit(x, legacy, 'same_principal'), false, 'one projected arm beside a legacy one')
+  assert.equal(
+    armIdentitiesAdmit(legacy, legacy, 'same_principal'),
+    true,
+    'the fail-open reading this closes',
+  )
+  assert.equal(
+    armIdentitiesAdmit(x, legacy, 'same_principal'),
+    false,
+    'one projected arm beside a legacy one',
+  )
 })
 
 test('fail closed: two live arms with mismatched negotiation headers carry distinct sealed negotiation planes', async t => {

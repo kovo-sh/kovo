@@ -27,7 +27,10 @@ const IDENTITY = 'armIdentity'
 function ownNames(node: ts.ObjectLiteralExpression): ReadonlySet<string> {
   const names = new Set<string>()
   for (const p of node.properties) {
-    if ((ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && ts.isIdentifier(p.name))
+    if (
+      (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) &&
+      ts.isIdentifier(p.name)
+    )
       names.add(p.name.text)
   }
   return names
@@ -52,7 +55,9 @@ function fileViolations(file: string, sf: ts.SourceFile): string[] {
   }
   visit(sf)
   if (projected === 0)
-    out.push(`${file}: the live exchange view never projects ${IDENTITY} (recordedArmIdentityOf / factLogArmIdentity)`)
+    out.push(
+      `${file}: the live exchange view never projects ${IDENTITY} (recordedArmIdentityOf / factLogArmIdentity)`,
+    )
   return out
 }
 
@@ -79,7 +84,10 @@ export const invariant: RepoInvariant = {
     },
     violating: {
       // The view drops the identity beside the custody plane (the systemic-e448186a86 shape).
-      [LIVE_VIEW_MAPPERS[0]!]: CLEAN_VIEWS.replace(', armIdentity: recordedArmIdentityOf(fact)', ''),
+      [LIVE_VIEW_MAPPERS[0]!]: CLEAN_VIEWS.replace(
+        ', armIdentity: recordedArmIdentityOf(fact)',
+        '',
+      ),
       // The mapper projects custody through its own literal and never the identity.
       [LIVE_VIEW_MAPPERS[1]!]:
         'export const toKernel = ex => ({ ...toRbacExchange(ex), wireAuthCustody: deps.wireAuthCustodyOf(ex.exchangeId) })\n',

@@ -37,7 +37,10 @@ export const recordedArmIdentityOf = (
 ): Readonly<HostArmIdentity> => liveFactArmIdentityOf(fact ?? {})
 
 /** The run fact log's sealed arm identity of one recorded exchange ({@link recordedArmIdentityOf}). */
-export function factLogArmIdentity(core: ProveHostCore, exchangeId: string): Readonly<HostArmIdentity> {
+export function factLogArmIdentity(
+  core: ProveHostCore,
+  exchangeId: string,
+): Readonly<HostArmIdentity> {
   return recordedArmIdentityOf(evidenceFactLog(core.evidence)?.getExchange(exchangeId))
 }
 
