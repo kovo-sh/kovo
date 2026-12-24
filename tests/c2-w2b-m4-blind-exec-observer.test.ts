@@ -158,8 +158,7 @@ async function labRun(t: TestContext, mode: Mode, daemonUp = true): Promise<LabR
         mode === 'argv_product' && products ? products : file,
       ])
       if (products !== null) {
-        if (mode === 'vuln' || mode === 'literal_at_fence')
-          await exec(`./${products}`, [products])
+        if (mode === 'vuln' || mode === 'literal_at_fence') await exec(`./${products}`, [products])
         if (mode === 'foreign') await exec(`./${products}`, [products], true)
         if (mode === 'late') lateProducts.push(products)
       }
