@@ -35,8 +35,8 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
   name: 'spawn_worker',
   description:
     'Launch one parallel sub-worker on an independent area while you investigate another (idle slots = spare wall). It has ' +
-    'your bash tool. A finder sweeps an area and posts kovo-board leads; a prover settles one focused hypothesis with ' +
-    'a kovo.prove script on its exact HTTP verb (plain `kovo-run`, no flag). Areas of running ' +
+    'your bash tool. A finder sweeps an area and posts kovo-board leads; a prover settles one focused hypothesis on ' +
+    'its exact HTTP verb with a kovo.prove script (plain `kovo-run`, no flag). Areas of running ' +
     'workers may overlap. When one attempt of a group confirms, the host posts that fact to its running ' +
     'siblings and you. ' +
     'Refused with raw host facts (never an error) when every sub-worker slot is busy or the run grants none.',

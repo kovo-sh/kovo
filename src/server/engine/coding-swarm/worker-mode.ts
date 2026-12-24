@@ -22,7 +22,7 @@ export function countWorkerModes(modes: readonly WorkerMode[]): WorkerModeCounts
 /** A `spawn_worker` `mode` argument: `null` / absent takes the lead-derived default, any other value is `'invalid'`. */
 export function workerModeOf(raw: unknown, followsLead: boolean): WorkerMode | 'invalid' {
   if (raw == null) return followsLead ? 'prover' : 'finder'
-  return WORKER_MODES.find(m => m === raw) ?? 'invalid'
+  return raw === 'finder' || raw === 'prover' ? raw : 'invalid'
 }
 
 /** The line that opens a sub-worker brief: what this worker delivers, never what it may not do. */
