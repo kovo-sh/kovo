@@ -611,7 +611,8 @@ describe('G1: a selector cookie or credential-class header on the credential pla
       probeArm({ exchangeId: 'ctrl', seq: 2, status: 403, requestHeaders })
     const bound = [
       ctrl({ cookie: 'sid=s-1; current_org=org-a', 'x-org-id': 'org-a' }),
-      ctrl({}),
+      // A credential-free control drops the credential plane, never the `x-org-id` selector (COUNCIL-ARM-IDENTITY W1).
+      ctrl({ 'x-org-id': 'org-a' }),
       ctrl({ 'x-org-id': 'org-a', origin: 'https://evil.example.net' }),
       // A CSRF control differs from its probe on the anti-forgery token carrier by design (valid vs mismatched).
       ctrl({
@@ -631,6 +632,9 @@ describe('G1: a selector cookie or credential-class header on the credential pla
       ctrl({ cookie: 'sid=s-1; current_org=org-a', 'x-org-id': 'org-b' }),
       ctrl({ cookie: 'sid=s-1; current_org=org-a' }),
       ctrl({ cookie: 'sid=s-1; current_org=org-a', 'x-org-id': 'org-a', 'X-Org-Id': 'org-b' }),
+      // COUNCIL-ARM-IDENTITY W1-KERNEL: no control drops a selector (a scrubbed control may be refused for the dropped
+      // `x-org-id`, not for its missing credential).
+      ctrl({}),
     ]
     for (const c of unbound)
       assert.equal(

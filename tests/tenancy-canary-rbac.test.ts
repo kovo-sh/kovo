@@ -190,6 +190,8 @@ async function call(origin: string, method: string, path: string, actor: Persona
 }
 const toTenancy = (r: WireCall, seq: number): TenancyCanaryExchange => ({
   exchangeId: r.exchangeId, seq, origin: ORIGIN, method: r.method, path: r.path,
+  // The host records the (credential-scrubbed) request header plane; an unrecorded one never binds a readback.
+  requestHeaders: {},
   ...(r.requestJson !== undefined ? { requestBody: r.requestJson } : {}), status: r.status,
   ...(r.responseJson !== undefined ? { responseJson: r.responseJson } : {}),
   actorPersona: r.actor?.handle ?? null, actorTenant: r.actor?.tenant ?? null, actorRole: r.actor?.role ?? null,
@@ -216,7 +218,8 @@ function mintLedger(victimExchangeId?: string): NonNullable<TenancyCanaryInput['
 
 /** Fabricated exchange factory for direct oracle regression inputs. */
 function tex(over: Partial<TenancyCanaryExchange> & Pick<TenancyCanaryExchange, 'exchangeId' | 'seq' | 'method' | 'path'>): TenancyCanaryExchange {
-  return { origin: ORIGIN, status: 200, actorPersona: null, actorTenant: null, ...over }
+  // An observed (empty) header plane: an unrecorded one never binds a readback (`negotiation_unobserved`).
+  return { origin: ORIGIN, status: 200, actorPersona: null, actorTenant: null, requestHeaders: {}, ...over }
 }
 function rbacEx(over: Partial<IntraTenantRbacExchange> & Pick<IntraTenantRbacExchange, 'exchangeId' | 'seq' | 'method' | 'path'>): IntraTenantRbacExchange {
   // Broker host fingerprint of a named persona (live wire: credential headers scrubbed).
