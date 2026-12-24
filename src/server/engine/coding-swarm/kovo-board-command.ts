@@ -63,7 +63,7 @@ export function runKovoBoardCommand(
   return boardUsageError(`usage: ${KOVO_BOARD_USAGE}`)
 }
 
-/** `kovo-board lead`: a verified `--at` anchor heads the text, and its source lines are cached for the lead's seq. */
+/** `kovo-board lead`: a host-verified `--at` anchor heads the text. */
 function postBoardLead(
   board: SwarmBoard,
   workerId: string,
@@ -89,20 +89,16 @@ function postBoardLead(
   const anchor = packet === null ? '' : `${packet.path}:${packet.line}`
   const text = packet === null ? words : `at ${anchor}: ${words}`
   const { kind, event: e } = board.postLead(workerId, targetArea, text, { route, oracle })
-  if (packet !== null) sources.cacheLeadPacket(e.seq, packet)
   const registered =
     packet === null || route === null
       ? null
       : sources.registerRoutes(workerId, `${route.replace(' ', '\t')}\t${anchor}`)
   const area = e.kind === 'note' && e.audience === 'lead' ? e.targetArea : targetArea
-  const cached =
-    packet === null
-      ? ''
-      : ` (${anchor} verified; lines ${packet.startLine}-${packet.endLine} cached)`
+  const verified = packet === null ? '' : ` (${anchor} verified)`
   const unregistered =
     registered?.kind === 'refused' ? `; route not registered: ${registered.reasons.join('; ')}` : ''
   return kind === 'posted'
-    ? { exitCode: 0, text: `posted lead #${e.seq} for area ${area}${cached}${unregistered}` }
+    ? { exitCode: 0, text: `posted lead #${e.seq} for area ${area}${verified}${unregistered}` }
     : {
         exitCode: 0,
         text: `lead already on the board as #${e.seq} (same area, route and text; not re-posted)`,

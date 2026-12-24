@@ -2,7 +2,7 @@
  * C3 W1 `kovo-board route` / `lead --at` / `fact --prelude` (Rung 1, no mocks inside Kovo):
  *   - an anchor naming a missing file, a line past its end or a path outside the checkout exits 2 and writes nothing;
  *   - a batch lands in `source-routes.jsonl` and the route ledger only: the board and `board_messages` stay empty;
- *   - `lead --at` caches the verbatim lines around the anchor and persists one anchored lead;
+ *   - `lead --at` verifies the anchor and persists one anchored lead (no unserved line cache is promised);
  *   - a wire-fact lead on a registered route reaches only the workers on that code;
  *   - `fact --prelude` posts the fact and freezes it into the app prelude once;
  *   - the production engine binds the sink: a scripted Root registers routes end to end.
@@ -245,18 +245,15 @@ describe('registered routes in the route ledger', () => {
 })
 
 describe('kovo-board lead --at', () => {
-  it('caches the exact 12 lines on each side and posts one anchored lead', t => {
+  it('verifies the anchor and posts one anchored lead', t => {
     const h = harness(t)
     const argv = ['lead', '--at', `${VIEW}:44`, '--route', 'POST /templates/preview']
     const out = h.run([...argv, '--oracle', 'template_eval', 'renders', 'user', 'input'])
     assert.equal(out.exitCode, 0, out.text)
-    const text = Array.from({ length: 25 }, (_, i) => viewLine(32 + i)).join('\n')
-    assert.deepEqual(h.sourceRoutes.leadPacket(1), {
-      path: VIEW,
-      line: 44,
-      startLine: 32,
-      endLine: 56,
-      text,
+    assert.equal(out.text, `posted lead #1 for area ${VIEW} (${VIEW}:44 verified)`)
+    assert.deepEqual(h.sourceRoutes.readAnchor(`/repos/${VIEW}:44`), {
+      kind: 'verified',
+      packet: { path: VIEW, line: 44 },
     })
     const [event] = h.board.readDeltaSince(0).events
     assert.ok(event?.kind === 'note' && event.audience === 'lead')
@@ -268,25 +265,22 @@ describe('kovo-board lead --at', () => {
     assert.equal(h.routeLedger.tally().discovered, 1, 'its verified route joins the ledger')
   })
 
-  it('clips the window at both ends of the file', t => {
+  it('admits both ends of the file and never promises a line cache no reader serves', t => {
     const h = harness(t)
-    for (const line of [1, 60])
-      assert.equal(h.run(['lead', '--at', `${VIEW}:${line}`, 'x']).exitCode, 0)
-    const spans = [1, 2].map(seq => h.sourceRoutes.leadPacket(seq))
-    assert.deepEqual(
-      spans.map(p => [p?.startLine, p?.endLine]),
-      [
-        [1, 13],
-        [48, 60],
-      ],
-    )
+    for (const line of [1, 60]) {
+      const out = h.run(['lead', '--at', `${VIEW}:${line}`, `x${line}`])
+      assert.equal(out.exitCode, 0, out.text)
+      assert.match(out.text, new RegExp(`\\(${VIEW}:${line} verified\\)$`))
+      assert.doesNotMatch(out.text, /cached/)
+    }
   })
 
   it('an unanchored lead needs its area', t => {
     const h = harness(t)
     assert.equal(h.run(['lead', '--oracle', 'template_eval', 'x']).exitCode, 2)
-    assert.equal(h.run(['lead', 'app', 'x']).exitCode, 0)
-    assert.equal(h.sourceRoutes.leadPacket(1), null)
+    const out = h.run(['lead', 'app', 'x'])
+    assert.equal(out.exitCode, 0)
+    assert.equal(out.text, 'posted lead #1 for area app')
   })
 
   it('a wire fact on a registered route reaches only the workers on its handler', t => {
