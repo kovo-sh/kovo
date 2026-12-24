@@ -3,7 +3,8 @@
  *  - L7-Row12: a mixed-case `HTTPS://` scheme is the same URL as `https://` for signed-URL extraction.
  *  - S1-RK2: a composite anon login wall (auth_sink 3xx, auth_bypass parity) controls an unauthenticated terminal only.
  *  - S1-RK3: `objectAddress` binds short numeric ids (`/orders/1`) without binding another order.
- *  - S1-RK6: the impact gate binds the mutating probe on the target route + method, never a cited setup write.
+ *  - S1-RK6: the impact gate binds the first cited 2xx mutating probe (the one the impact oracles evaluate) to the target
+ *    route + method; a later target-matching write never displaces it (P0 746df26ae92d: no route substitution).
  *  - L7-Row7: an anon login-wall `auth_bypass` control admits a query/body differential like a 401.
  */
 import assert from 'node:assert/strict'
@@ -342,7 +343,8 @@ describe('S1-RK6: target route + method mutating probe binding', () => {
     verifyReceipt(r, { entries })
   const NOT_TARGET = 'is not the mutating probe exchange'
 
-  it('TP: a cited setup write ahead of the target write no longer displaces the target probe', () => {
+  // P0 746df26ae92d: the oracles evaluate the FIRST cited write, so a later target-matching write cannot rebind the gate.
+  it('FP: a cited write ahead of the target write stays the bound probe and fails the target gate', () => {
     const entries = [
       setupWrite(0),
       rte('prb', 'probe', 'PATCH', '/api/notes/note_q3plan', 200, memberB, 1, {
@@ -354,7 +356,8 @@ describe('S1-RK6: target route + method mutating probe binding', () => {
       entries,
       receiptOf('bola', 'PATCH', '/api/notes/note_q3plan', ['setup_note', 'prb']),
     )
-    assert.ok(!v.reason.includes(NOT_TARGET), v.reason)
+    assert.equal(v.confirmed, false)
+    assert.ok(v.reason.includes(NOT_TARGET), v.reason)
   })
 
   it('FP twin: a GET target cited with an unrelated mutating probe stays rejected at the target gate', () => {

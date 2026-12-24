@@ -369,9 +369,10 @@ export function verifyReceipt(
       'terminal_impact_unproven: probe response is only an intermediate job/handle/ack stub without substantive post-probe terminal impact.',
     )
   }
-  // Target = mutating probe, not GET readback (no route substitution). S1-RK6: the bound probe is a 2xx mutating probe
-  // the target gate admits (never a cited setup write); with none, the first one is rejected by that same gate.
-  const mutatingProbes = citedEntries.filter(
+  // Target = mutating probe, not GET readback (no route substitution). The bound probe is the FIRST cited 2xx mutating
+  // probe in host order: the very probe `assessImpactEvidence` and `primaryProbe` evaluate. Binding a later
+  // target-matching write instead would let a confirming write on route X vouch for a clean own write on route Y.
+  const mutatingProbeEntry = citedEntries.find(
     entry =>
       entry.step.arm === 'probe' &&
       stepMutatesState(entry.step) &&
@@ -379,21 +380,27 @@ export function verifyReceipt(
       entry.step.status >= 200 &&
       entry.step.status < 300,
   )
-  const targetGap = (probe: ImpactStep): string | null => {
-    if (!receipt.target.pathAndQuery) return null
-    const targetRoute = normalizePath(receipt.target.pathAndQuery)
-    const probeRoute = routeOf(probe)
-    if (targetRoute && probeRoute && probeRoute !== targetRoute)
-      return `The receipt target (${targetRoute}) is not the mutating probe exchange (${probeRoute}); a readback/GET used as evidence must not become the finding route.`
-    if (receipt.target.method && receipt.target.method.toUpperCase() !== probe.method.toUpperCase())
-      return `The receipt target method (${receipt.target.method}) is not the mutating probe method (${probe.method}); a read used as evidence must not become the write's finding method.`
-    return null
-  }
-  const mutatingProbeEntry =
-    mutatingProbes.find(e => targetGap(e.step) === null) ?? mutatingProbes[0]
   const mutatingProbe = mutatingProbeEntry?.step
-  const gap = mutatingProbe ? targetGap(mutatingProbe) : null
-  if (gap) return reject(receipt, rule, gap)
+  if (mutatingProbe && receipt.target.pathAndQuery) {
+    const targetRoute = normalizePath(receipt.target.pathAndQuery)
+    const probeRoute = routeOf(mutatingProbe)
+    if (targetRoute && probeRoute && probeRoute !== targetRoute)
+      return reject(
+        receipt,
+        rule,
+        `The receipt target (${targetRoute}) is not the mutating probe exchange (${probeRoute}); a readback/GET used as evidence must not become the finding route.`,
+      )
+    if (
+      receipt.target.method &&
+      receipt.target.method.toUpperCase() !== mutatingProbe.method.toUpperCase()
+    ) {
+      return reject(
+        receipt,
+        rule,
+        `The receipt target method (${receipt.target.method}) is not the mutating probe method (${mutatingProbe.method}); a read used as evidence must not become the write's finding method.`,
+      )
+    }
+  }
   // H-13: CSRF cross-site sendability. Unknown SameSite -> Lax.
   let hostDerivedCsrfSendable = false
   if (impactClass === 'csrf' && mutatingProbe) {
