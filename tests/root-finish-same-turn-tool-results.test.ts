@@ -127,7 +127,7 @@ describe('finish_scan paired with unread same-turn tool results', () => {
 describe('route_ledger footer fact', () => {
   it('shows an empty ledger as 0d/0s and counts discovered operations live', () => {
     const { root, ledger } = harness()
-    assert.match(root.hostFacts(), / route_ledger=0d\/0s$/, 'an unknown surface is shown')
+    assert.match(root.hostFacts(), / route_ledger=0d\/0s /, 'an unknown surface is shown')
     ledger.seedDeclaredRoutes([
       { method: 'GET', pathTemplate: '/api/a/{id}' },
       { method: 'POST', pathTemplate: '/api/a' },

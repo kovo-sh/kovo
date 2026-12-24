@@ -174,6 +174,7 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
   let exited = 0
   let pumpFault: string | null = null
   const joins: number[] = []
+  const gateOver = new AbortController() // ends the abandoned attach-probe wait once the pump is done
   const msOf = medianExpectedMs(readPlacementTimings(req.timingsPath, req.repo, process.env))
   const batchMs = (b: readonly string[]) => b.reduce((ms, f) => ms + msOf(f), 0)
   const failFast = (i: number) => {
@@ -257,7 +258,7 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
         logLine(stop)
         return false
       }
-      await deps.sleep(late.pollMs)
+      await deps.sleep(late.pollMs, gateOver.signal)
       const node = live() ? await late.probe() : null
       if (!node) continue
       // Same tick: no shard exits, fails or claims between this check and the spawn.
@@ -294,6 +295,7 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
     }
   })()
   await pump // ends once every shard (a late one included: it spawns only while one is live) has exited
+  gateOver.abort()
   await Promise.all(exits)
   return { codes, walls, first, pumpFault: pumpFault as string | null, joins }
 }

@@ -20,7 +20,7 @@ import { CliError } from './util.mjs'
  *   `vmState`: the Kovo VM's state when Linux setup selected it, else null
  */
 
-/** Production ports (`setup.mjs` spreads them into its deps; tests override them). @type {RuntimeChoiceDeps} */
+/** Production ports (`setup-deps.mjs` spreads them into its deps; tests override them). @type {RuntimeChoiceDeps} */
 export const runtimeChoiceDeps = {
   probeKvm: () => probeKvm(/** @type {any} */ ({ fs: fsp })),
   stopSandbox,

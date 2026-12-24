@@ -12,6 +12,18 @@ import type {
   WriteFootholdJoin,
 } from './route-write-siblings.ts'
 
+/**
+ * How the run learned of a discovered operation: the repo's declared spec, a spec document served live, a browser frame,
+ * or a write form of a received HTML page (precedence order, `route-provenance.ts`).
+ */
+export type DiscoveredRouteOrigin = 'declared_spec' | 'served_spec' | 'wire_index' | 'html_form'
+
+/** One route named by its method and path template (a declared-spec row). */
+export interface NamedRoute {
+  readonly method: string
+  readonly pathTemplate: string
+}
+
 /** One first-seen `(persona, status, redirect target)` sighting of a route: who sent it and which worker round showed it. */
 export interface RouteSighting {
   readonly persona: string
@@ -55,12 +67,14 @@ export type RouteStrataGap =
   | ({ readonly kind: 'no_write_sibling'; readonly op: string } & WriteFootholdJoin)
   | ObservedReadOnlyIdRouteGap
 
-/** Raw operation counts of the run's route ledger (the footer's `route_ledger=<discovered>d/<wire_sent>s`). */
+/** Raw counts of the run's route ledger (the footer's `route_ledger=<discovered>d/<wire_sent>s` and `verbs_sent`). */
 export interface RouteLedgerTally {
-  /** Distinct operations a declared spec, served spec, browser wire index or received HTML form named. */
+  /** Distinct operations any `DiscoveredRouteOrigin` named. */
   readonly discovered: number
   /** Distinct operations a brokered hop or folded explore round sent. */
   readonly wireSent: number
+  /** Answered sends per effective HTTP method (every send counted, not distinct operations; unsent methods absent). */
+  readonly verbsSent: Readonly<Record<string, number>>
 }
 
 /** The ledger's raw route-coverage queries (complete, unclipped; never a gate). */

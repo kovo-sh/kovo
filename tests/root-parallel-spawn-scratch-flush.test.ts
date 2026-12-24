@@ -147,7 +147,7 @@ test('Root prompts own the full loop over the shared plane pointers, with a cond
   assert.doesNotMatch(root, /fan them out to parallel sub-workers/)
   assert.match(root, /you own the full loop/)
   assert.match(SESSION_OPENING_TAIL.root, /multiple disjoint areas and idle_worker_slots > 0/)
-  assert.match(SESSION_OPENING_TAIL.root, /single-area target, read and probe solo/)
+  assert.doesNotMatch(SESSION_OPENING_TAIL.root, /solo|single-area/)
 })
 
 test('the unwind flush grace is a registered, positive, shell-clamp-compatible ceiling', () => {

@@ -36,6 +36,7 @@
     "src/server/core/json/wire-json.ts",
     "src/server/core/ports/arm-identity-port.ts",
     "src/server/core/ports/kernel-host-ports.ts",
+    "src/server/core/text/sql-tokens.ts",
     "src/server/core/text/unicode-tokens.ts",
     "src/server/core/url/path-shape.ts",
     "src/server/evidence-provenance.ts",
@@ -107,6 +108,7 @@
     "src/server/kernel/causal/effects/private-read-custody.ts",
     "src/server/kernel/causal/effects/read-disclosure-effect.ts",
     "src/server/kernel/causal/effects/retained-read-effect.ts",
+    "src/server/kernel/causal/effects/sql-containment.ts",
     "src/server/kernel/causal/effects/tenancy-canary-effect.ts",
     "src/server/kernel/causal/entity-binding.ts",
     "src/server/kernel/causal/entity-request-custody.ts",
@@ -333,6 +335,7 @@
     "src/server/kernel/support/evidence-binding.ts",
     "src/server/kernel/support/fetch-cors-safelist.ts",
     "src/server/kernel/support/field-scope-membership.ts",
+    "src/server/kernel/support/file-boundary-vfs-sensor.ts",
     "src/server/kernel/support/first-sight.ts",
     "src/server/kernel/support/followed-login-bounce.ts",
     "src/server/kernel/support/forgery-plane-drift.ts",
@@ -1440,6 +1443,16 @@
       ]
     },
     {
+      "file": "src/server/core/text/sql-tokens.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound"
+      ]
+    },
+    {
       "file": "src/server/core/text/unicode-tokens.ts",
       "reasons": [
         "call_graph_reachable"
@@ -2112,6 +2125,16 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/effects/sql-containment.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound"
+      ]
     },
     {
       "file": "src/server/kernel/causal/effects/tenancy-canary-effect.ts",
@@ -5071,6 +5094,14 @@
       "reachableFrom": [
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/file-boundary-vfs-sensor.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/first-sight.ts",

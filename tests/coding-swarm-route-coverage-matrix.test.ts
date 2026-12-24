@@ -384,7 +384,7 @@ describe('Root route-coverage spill and footer', () => {
     const before = root.hostFacts()
     assert.match(
       before,
-      / unproved_2xx_ops=1 untested_strata_ops=1 no_write_sibling=2$/,
+      / unproved_2xx_ops=1 untested_strata_ops=1 redirected_writes=0 verbs_sent=unbound no_write_sibling=2$/,
       'no path cited before a spill',
     )
     const hostDir = tmp()
@@ -401,7 +401,7 @@ describe('Root route-coverage spill and footer', () => {
     assert.equal(footer.slice(before.length), ' route_coverage=/kovo-shared/route-coverage.json')
   })
 
-  it('elides every route-coverage segment at zero', () => {
+  it('elides every counted route-coverage segment at zero; untouched directories alone keep the spill pointer', () => {
     const { root } = rootOf({
       redirected_writes: [],
       unprovedLive2xxOps: [],
@@ -416,9 +416,10 @@ describe('Root route-coverage spill and footer', () => {
     root.bindSharedPlane({ hostDir: tmp(), mountedAt: '/kovo-shared' })
     root.spillRouteCoverage()
     const footer = root.hostFacts()
-    assert.doesNotMatch(
+    assert.doesNotMatch(footer, /unproved_2xx_ops|untested_strata_ops|no_write_sibling/)
+    assert.match(
       footer,
-      /unproved_2xx_ops|untested_strata_ops|no_write_sibling|route_coverage/,
+      / dirs_touched=1\/3 .* route_coverage=\/kovo-shared\/route-coverage\.json$/,
     )
   })
 
@@ -447,7 +448,10 @@ describe('Root route-coverage spill and footer', () => {
       unprovedLive2xxOps: [],
       routeStrataGaps: FACTS.routeStrataGaps.filter(g => g.kind === 'no_write_sibling'),
     })
-    assert.match(root.hostFacts(), / dirs_touched=1\/3 route_ledger=unbound no_write_sibling=2$/)
+    assert.match(
+      root.hostFacts(),
+      / dirs_touched=1\/3 route_ledger=unbound redirected_writes=0 verbs_sent=unbound no_write_sibling=2$/,
+    )
     assert.doesNotMatch(root.hostFacts(), /untested_strata_ops/)
     const hostDir = tmp()
     root.bindSharedPlane({ hostDir, mountedAt: '/kovo-shared' })

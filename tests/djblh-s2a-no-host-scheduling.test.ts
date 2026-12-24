@@ -66,7 +66,7 @@ const tempDir = (tag: string): string => {
 
 /** Every Turn-0 fan-out / lens / lane-split cue the cutover deleted. */
 // Unconditional host-style fan-out cues. The model-decided, condition-gated spawn opening (multiple disjoint areas
-// AND idle_worker_slots > 0, else solo) is asserted separately below: the model still decides, the host schedules nothing.
+// AND idle_worker_slots > 0) is asserted separately below: the model still decides, the host schedules nothing.
 const SCHEDULING_CUES = [
   /fan (them|it) out/i,
   /balance the first spawn_worker lanes/,
@@ -127,13 +127,13 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
     assert.match(brief, /spawn_worker delegates an independent source area/)
     assert.ok(brief.includes('Personas (planted record markers): owner=2'), 'the card is inlined')
     assert.match(head, /you own the full loop/)
-    // The spawn opening is ONE model decision gated on raw facts (the opening tail only), with an explicit solo branch.
+    // The spawn opening is ONE model decision gated on raw facts (the opening tail only), with no stay-solo cue.
     assert.doesNotMatch(head, /spawn_worker sub-workers/)
     assert.equal(brief.includes('Action for this turn:'), false)
     assert.match(SESSION_OPENING_TAIL.root, /multiple disjoint areas/)
     assert.match(SESSION_OPENING_TAIL.root, /idle_worker_slots > 0/)
     assert.match(SESSION_OPENING_TAIL.root, /one disjoint area each/)
-    assert.match(SESSION_OPENING_TAIL.root, /on a single-area target, read and probe solo/)
+    assert.doesNotMatch(SESSION_OPENING_TAIL.root, /solo|single-area/)
   })
 })
 

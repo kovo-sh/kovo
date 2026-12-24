@@ -52,7 +52,7 @@ test('the opening tail follows the session kind', () => {
     /idle_worker_slots > 0/,
     'spawn opening is gated on raw slot facts',
   )
-  assert.match(SESSION_OPENING_TAIL.root, /read and probe solo/, 'single-area targets stay solo')
+  assert.doesNotMatch(SESSION_OPENING_TAIL.root, /solo|single-area/, 'no stay-solo cue')
 })
 
 test('the Root-written brief names only the worker and its area', () => {

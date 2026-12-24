@@ -33,7 +33,7 @@ import type {
   RuntimeSurfaceTemplate,
   RuntimeWireTemplate,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { REPO_FILES_DOC, REPO_TREE_DOC } from '../../discovery/repo-topology.ts'
+import { REPO_FILES_DOC, REPO_TREE_DOC, topDirectoryRows } from '../../discovery/repo-topology.ts'
 import {
   appendLineShared,
   mkdirShared,
@@ -379,7 +379,9 @@ export interface RootOrientationCard {
   readonly bytes: number
   /** Bytes of the repo topology facts (counts line + on-disk doc pointers); `0` on a black-box run. */
   readonly repoTopologyBytes: number
-  /** Namespace / code-graph lines dropped to fit `maxBytes` (each section points at its full doc). */
+  /** Top-level directory rows the card shows; `0` on a black-box run or before the file list exists. */
+  readonly sourceDirectoryRows: number
+  /** Directory / namespace / code-graph lines dropped to fit `maxBytes` (each section points at its full doc). */
   readonly omittedLines: number
 }
 
@@ -387,9 +389,10 @@ export interface RootOrientationCard {
  * The Root's Turn-0 orientation card (c90 M3): pure structural facts the Root slices areas from, rendered ONCE at boot
  * into its brief (so every checkpoint reset re-delivers it verbatim): the host floor result, every configured persona
  * with its planted-record count, the observed live base prefixes, the declared route count, the distinct observed routes
- * by canonical API namespace with their HTTP methods and (white-box) the file count, the on-disk topology docs and (once
- * built) the plane's `code-graph.md` summary. The repo tree itself stays on disk. The namespace and code-graph sections
- * share `maxBytes` via `proportionalByteShares`; dropped lines are counted and point at the full doc.
+ * by canonical API namespace with their HTTP methods and (white-box) the file count, the on-disk topology docs, one
+ * row per top-level directory and (once built) the plane's `code-graph.md` summary. Deeper directories stay on disk
+ * (`repo-tree.md`). The directory, namespace and code-graph sections share `maxBytes` via `proportionalByteShares`;
+ * dropped lines are counted and point at the full doc.
  * `seed-manifest.json` never renders.
  */
 export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrientationCard {
@@ -398,7 +401,9 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
   const personas = personaPlantedFact(i.personas)
   const livePrefixes = observedLivePrefixesFact(i)
   const declared = declaredRoutesFact(i.planeHostDir, i.whitebox)
-  const files = planeDocLines(i.planeHostDir, REPO_FILES_DOC)?.length ?? 'absent'
+  const repoFiles = planeDocLines(i.planeHostDir, REPO_FILES_DOC)
+  const files = repoFiles?.length ?? 'absent'
+  const directoryRows = i.whitebox && repoFiles !== null ? topDirectoryRows(repoFiles) : []
   const topology = [
     `Structural counts: ${i.whitebox ? `files=${files} ` : ''}${declared}`,
     i.whitebox ? sourceDocPointers(i.planeHostDir) : '',
@@ -419,7 +424,13 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
   const graphLines = (readCodeGraphSummary(i.planeHostDir) ?? '')
     .split('\n')
     .filter(l => l.trim() !== '')
+  const directories = {
+    title: `Top-level source directories (${directoryRows.length}; files = whole subtree):`,
+    lines: directoryRows,
+    doc: REPO_TREE_DOC,
+  }
   const sections = [
+    directories,
     {
       title: `Observed surface by API namespace (${routes.length} distinct route(s)):`,
       lines: observedNamespaceRows(routes),
@@ -439,6 +450,7 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
     })),
   )
   let omittedLines = 0
+  let sourceDirectoryRows = 0
   const rendered = sections.map((s, n) => {
     if (s.lines.length === 0) return ''
     const r = headWithinBytes(
@@ -447,6 +459,7 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
       s.doc,
     )
     omittedLines += r.omitted
+    if (s === directories) sourceDirectoryRows = s.lines.length - r.omitted
     return `${s.title}\n${r.text}`
   })
   const text = [head, ...rendered].filter(Boolean).join('\n')
@@ -454,6 +467,7 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
     text,
     bytes: Buffer.byteLength(text, 'utf8'),
     repoTopologyBytes: i.whitebox ? Buffer.byteLength(topology, 'utf8') : 0,
+    sourceDirectoryRows,
     omittedLines,
   }
 }

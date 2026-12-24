@@ -53,13 +53,18 @@ import {
   discoveredWriteShapeMatcher,
   routeShapeKeyOf,
   unprobedRoutesOf,
-} from './route-mount-prefix.ts'
-import { observedLivePrefixCoverageOf } from './route-mount-prefix.ts'
-import {
   expandMountPrefixAncestors,
+  observedLivePrefixCoverageOf,
   specProbePrefixesOf,
   type MountPrefixEvidence,
 } from './route-mount-prefix.ts'
+import {
+  admitRoute,
+  declaredOpOf,
+  declaredShapesOf,
+  mountEvidenceOf,
+  specShapesOf,
+} from './route-provenance.ts'
 import { RoundRepeats } from './route-ledger-repeats.ts'
 import { hopFactsOf, type RouteHop, RoutePriorIndex } from './swarm-hop-tap.ts'
 import { isLiveWriteFoothold, wireRetiresRoute } from './route-write-siblings.ts'
@@ -76,6 +81,8 @@ import { MountPrefixSingleFlight } from './mount-prefix-single-flight.ts'
 import { hopTemplateOf, operationShapeKeyOf, transportOf } from './route-ledger-operation.ts'
 import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
 import type {
+  DiscoveredRouteOrigin,
+  NamedRoute,
   RouteSighting,
   LedgerPersona,
   UnprovedLive2xxOp,
@@ -93,6 +100,7 @@ import type {
   SwarmRouteLedgerOptions,
 } from './swarm-route-ledger-types.ts'
 export type {
+  DiscoveredRouteOrigin,
   RouteSighting,
   LedgerPersona,
   UnprovedLive2xxOp,
@@ -136,16 +144,14 @@ interface RouteEntry {
 /** Run-scoped `(method, pathTemplate)` ledger shared by every worker of one run (disposed with the run). */
 export class SwarmRouteLedger {
   private readonly routes = new Map<string, RouteEntry>()
+  /** Answered sends per effective method: each tapped hop once, plus each folded exchange no tap saw. */
+  private readonly verbsSent = new Map<string, number>()
   /** Last rendered fact per `route kind`: a fact resurfaces only when its sightings change. */
   private readonly surfaced = new Map<string, string>()
   /** What settled proves closed: operations, route families and the handed-off anomalies in their scope. */
   private readonly settlement: RouteLedgerSettlement
-  /** Every declared-spec, served-spec, browser wire-index and HTML write-form `METHOD /template`, first-seen order. */
-  private readonly discovered = new Set<string>()
-  /** Shape keys (`routeShapeKeyOf`) of the seeded repo declared-spec routes: the only possibly mount-stripped ones. */
-  private readonly declaredShapes = new Set<string>()
-  /** Shape keys of every spec-declared route, repo or served: a path among them is a route, never a slug. */
-  private readonly specShapes = new Set<string>()
+  /** Every discovered `METHOD /template` with the strongest origin that named it, first-seen order (`admitRoute`). */
+  private readonly discovered = new Map<string, DiscoveredRouteOrigin>()
   /** `<read op> <write op>` pairs already counted by `route_ledger.template_joined_write_siblings`. */
   private readonly templateJoins = new Set<string>()
   /** Served OpenAPI / Swagger scan state: folded document digests + in-scope wire origins (`servedSpecOpsOf`). */
@@ -252,14 +258,8 @@ export class SwarmRouteLedger {
    * order) as normalized `METHOD /template` keys: raw `unprobedRoutes` / `route-coverage.json` telemetry only (no
    * anomaly, no lead, never a gate).
    */
-  seedDeclaredRoutes(rows: readonly Pick<OpenapiRouteRow, 'method' | 'pathTemplate'>[]): void {
-    // A declared template (`/x/{id}`), never a URL: `new URL` would percent-encode its placeholder syntax.
-    for (const r of rows) {
-      const op = `${canonicalMethod(r.method)} ${normalizePathTemplate(r.pathTemplate)}`
-      this.discovered.add(op)
-      this.declaredShapes.add(routeShapeKeyOf(op))
-      this.specShapes.add(routeShapeKeyOf(op))
-    }
+  seedDeclaredRoutes(rows: readonly NamedRoute[]): void {
+    for (const r of rows) admitRoute(this.discovered, declaredOpOf(r), 'declared_spec')
     this.counter('route_ledger.declared_routes_seeded', rows.length)
   }
 
@@ -279,7 +279,7 @@ export class SwarmRouteLedger {
    */
   foldHtmlAffordances(f: HtmlAffordanceFold): ExploreHtmlAffordances | null {
     const { writeOps, shown } = this.html.fold(f)
-    for (const op of writeOps) this.discovered.add(op)
+    for (const op of writeOps) admitRoute(this.discovered, op, 'html_form')
     return shown
   }
 
@@ -310,11 +310,8 @@ export class SwarmRouteLedger {
   private admitServedOps(ops: readonly { op: string; row: OpenapiRouteRow }[], dir: string): void {
     const rows: OpenapiRouteRow[] = []
     for (const { op, row } of ops) {
-      this.specShapes.add(routeShapeKeyOf(op))
       // A served op is a live mounted spelling, never a map shape: it drives the declared-mount projection.
-      if (this.discovered.has(op)) continue
-      this.discovered.add(op)
-      rows.push(row)
+      if (admitRoute(this.discovered, op, 'served_spec') === null) rows.push(row)
     }
     if (rows.length === 0) return
     this.counter('route_ledger.served_spec_ops', rows.length)
@@ -359,7 +356,7 @@ export class SwarmRouteLedger {
     const pathTemplate = withOperationSuffix(transport.pathTemplate, protocolOp)
     const route = { method: transport.method, pathTemplate }
     const op = `${route.method} ${pathTemplate}`
-    this.discovered.add(op)
+    admitRoute(this.discovered, op, 'wire_index')
     // An explore round sent it: this exact operation, or anything on the transport when the frame names none.
     if (this.routes.has(op) || (op === transportOf(op) && this.entriesOn(route).length > 0)) return
     const bound = f.visit !== null && f.line !== null
@@ -463,7 +460,10 @@ export class SwarmRouteLedger {
       ),
     ]
     const out: RouteStrataGap[] = []
-    const declares = declaredPathMatcher(this.specShapes, this.declaredShapes)
+    const declares = declaredPathMatcher(
+      specShapesOf(this.discovered),
+      declaredShapesOf(this.discovered),
+    )
     const index = declaredTemplateIndexOf(unprobedRoutes, declares)
     const sentWrites = [...this.routes.keys()].filter(isStateChangingOp)
     const joinedReads = new Set<RouteEntry>()
@@ -484,7 +484,10 @@ export class SwarmRouteLedger {
       for (const write of foothold.templateJoined) this.countTemplateJoin(`${op} ${write}`)
     }
     // Per shape: a write discovered on a GET's own shape is the join above; one on another shape says nothing about it.
-    const joined = discoveredWriteShapeMatcher(this.discovered, this.declaredShapes)
+    const joined = discoveredWriteShapeMatcher(
+      this.discovered.keys(),
+      declaredShapesOf(this.discovered),
+    )
     const specless = [...this.routes.values()].filter(
       e => !joinedReads.has(e) && !joined(e.pathTemplate),
     )
@@ -503,14 +506,15 @@ export class SwarmRouteLedger {
     const retired = [...this.routes].filter(([, e]) => wireRetiresRoute(e)).map(([op]) => op)
     const proved = this.settlement.ops()
     const unprobedRoutes = unprobedRoutesOf({
-      discovered: [...this.discovered],
+      discovered: [...this.discovered.keys()],
+      mountEvidence: mountEvidenceOf(this.discovered),
+      mapShapes: declaredShapesOf(this.discovered),
       // An answered operation covers itself and the bare transport a declared spec names, never a sibling operation.
       coveredShapes: [...retired, ...proved].flatMap(op => [
         operationShapeKeyOf(op),
         routeShapeKeyOf(op),
       ]),
       wireShapes: [...this.routes.keys(), ...proved].map(routeShapeKeyOf),
-      mapShapes: this.declaredShapes,
       operationKeyOf: operationShapeKeyOf,
       counter: this.counter,
     })
@@ -525,9 +529,17 @@ export class SwarmRouteLedger {
     return { unprobedRoutes, notFoundOnlyRoutes, ...live }
   }
 
-  /** Raw discovered / wire-sent operation counts: `0` / `0` is an empty ledger, never a covered one. */
+  private countVerb(method: string): void {
+    this.verbsSent.set(method, (this.verbsSent.get(method) ?? 0) + 1)
+  }
+
+  /** Raw discovered / wire-sent operation and per-method send counts: `0` / `0` is an empty ledger, never a covered one. */
   tally(): RouteLedgerTally {
-    return { discovered: this.discovered.size, wireSent: this.routes.size }
+    return {
+      discovered: this.discovered.size,
+      wireSent: this.routes.size,
+      verbsSent: Object.fromEntries(this.verbsSent),
+    }
   }
 
   /** Every raw route-coverage query in one read (the `route-coverage.json` spill and the footer counts). */
@@ -565,6 +577,7 @@ export class SwarmRouteLedger {
       const where = url.origin === targetOrigin ? '' : url.origin
       // The tapped hop's effective method (an override carrier applied); the JSONL line keeps the raw wire one.
       const method = hop?.method ?? canonicalMethod(ex.method)
+      if (hop === undefined) this.countVerb(method) // a tapped hop was counted when it landed (`recordHop`)
       const route = `${where}${normalizePathTemplate(url.pathname)}`
       const pathTemplate = hopTemplateOf(route, hop)
       const { workerId, roundId } = fold
@@ -631,6 +644,7 @@ export class SwarmRouteLedger {
    */
   recordHop(hop: RouteHop): void {
     const { lane, method, persona, status, exchangeId } = hop
+    this.countVerb(method)
     if (lane.kind === 'explore_round') return this.priors.hold(hop)
     const { workerId, roundId } = lane
     this.priors.add(hop, workerId, roundId)

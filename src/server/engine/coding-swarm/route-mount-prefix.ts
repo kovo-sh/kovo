@@ -155,13 +155,13 @@ export function inferDominantMountPrefix(
 }
 
 function declaredMountProjection(
-  discovered: readonly string[],
+  mountEvidence: readonly string[],
   coveredShapes: readonly string[],
   mapShapes: ReadonlySet<string>,
 ): (op: string) => string {
   const wireShapes = new Set([
     ...coveredShapes,
-    ...discovered.map(routeShapeKeyOf).filter(k => !mapShapes.has(k)),
+    ...mountEvidence.map(routeShapeKeyOf).filter(k => !mapShapes.has(k)),
   ])
   const prefix = inferDominantMountPrefix(wireShapes, mapShapes)
   if (prefix === null) return op => op
@@ -226,6 +226,8 @@ export function declaredPathMatcher(
  */
 export function unprobedRoutesOf(o: {
   readonly discovered: readonly string[]
+  /** The discovered ops whose spelling may attest the deployment mount (`mountEvidenceOf`). */
+  readonly mountEvidence: readonly string[]
   readonly coveredShapes: readonly string[]
   readonly wireShapes: readonly string[]
   readonly mapShapes: ReadonlySet<string>
@@ -235,7 +237,7 @@ export function unprobedRoutesOf(o: {
   const { discovered, coveredShapes, wireShapes, mapShapes, counter } = o
   const covered = new Set(coveredShapes)
   const mounted = mountStrippedShapesOf(coveredShapes, mapShapes)
-  const project = declaredMountProjection(discovered, wireShapes, mapShapes)
+  const project = declaredMountProjection(o.mountEvidence, wireShapes, mapShapes)
   return discovered.map(project).filter(op => {
     const key = o.operationKeyOf(op)
     if (covered.has(key)) return false

@@ -35,7 +35,6 @@ const CODECS: ReadonlySet<string> = new Set([
 /** Shrink-only debt (file -> exact bare `JSON.parse` call count), each a follow-up stream. */
 const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/causal/anon-read-entitlement.ts': 1,
-  'src/server/kernel/fact-graph/builder.ts': 1,
   'src/server/kernel/fact-graph/predicates.ts': 1,
   'src/server/kernel/invariants/credential-provenance.ts': 1,
   'src/server/kernel/invariants/crypto-forgery.ts': 1,

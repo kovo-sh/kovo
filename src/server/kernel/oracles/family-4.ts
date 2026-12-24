@@ -20,7 +20,8 @@ import {
   vetoCreationExchanges,
 } from '../support/pre-creation-control.ts'
 import { originsAgree } from '../support/v8-family-evidence.ts'
-import { readBodyJson } from '../support/json-leaves.ts'
+import { isWholeJsonFrameSequence, readBodyJson } from '../support/json-leaves.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import {
   normStr,
   normKey,
@@ -125,12 +126,32 @@ export interface AccessDifferentialInput extends WithVerifier {
   isolatedControl?: boolean
   labels?: { control?: string; variant?: string; readback?: string }
 }
+/**
+ * recall-e69ee7f335: a whole, lossless JSON frame sequence (NDJSON, a multi-frame payload text) read as the array of
+ * its frame documents, each decoded once by the sealed codec, so every veto below reads decoded documents. Any other
+ * `unread` body (a cut, a repeated key, a broker cut mark, a refused `[`-leading text) has no view: `null`.
+ */
+function wholeFrameSequenceView(v: HRec): HRec | null {
+  if (!isWholeJsonFrameSequence(v) || typeof v.body !== 'string') return null
+  const frames: unknown[] = []
+  for (const line of v.body.split('\n')) {
+    const w = parseWireJsonText(line)
+    if (w.kind === 'unique') frames.push(w.value)
+    else if (![...line].every(c => c === ' ' || c === '\t' || c === '\r')) return null
+  }
+  const { body: _wholeFrames, ...rest } = v
+  return { ...rest, json: frames }
+}
 export function accessReadImpactError(input: AccessDifferentialInput): string | null {
-  const v = input.variant,
+  const raw = input.variant,
     pid = normStr(input.protectedRecordId)
-  if (stubRec(v)) return 'terminal_impact_unproven_intermediate_stub'
+  if (stubRec(raw)) return 'terminal_impact_unproven_intermediate_stub'
   // c60-f7910c6032: an `unread` variant (a repeated key, a cut) returns no one reading of the protected record and
   // can satisfy no own-tenant or masked veto below, so it never proves protected data (fail closed, never last-wins).
+  // A whole frame sequence is read as its decoded frames instead (recall-e69ee7f335), never as its raw text.
+  const v = readBodyJson(raw).kind === 'unread' ? wholeFrameSequenceView(raw) : raw
+  if (v === null) return 'protected_data_not_returned_or_mutated'
+  if (stubRec(v)) return 'terminal_impact_unproven_intermediate_stub'
   const reading = readBodyJson(v)
   if (reading.kind === 'unread') return 'protected_data_not_returned_or_mutated'
   const rec = pid ? findNonErrorBatchRecord(v.json, v.body, pid) : null

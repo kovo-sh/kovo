@@ -3,7 +3,7 @@
  *
  *   - `renderRootBrief()` — the Root's assignment, appended once after its opening facts: target mode, the Turn-0
  *     orientation card (`buildRootOrientationCard`: floor result, live prefixes, declared + observed routes and, white-box,
- *     on-disk topology pointers + the code-graph summary; checkpoint resets re-deliver it verbatim), the resolved
+ *     top directory rows, on-disk topology pointers + the code-graph summary; checkpoint resets re-deliver it verbatim), the resolved
  *     sub-worker topology (`max_children`, `spawn_worker` stays offered even at 0), the shared plane pointers and the
  *     run-shared wire index. The Root owns the full loop (read, explore, prove) and spawns only on its own judgment:
  *     no lens, lane or class cue and no Turn-0 fan-out imperative, only the timing fact that initial spawns made before
@@ -21,6 +21,7 @@
  * Zero framework hints, zero ranked probe-class checklists and no tenancy-only bias: the model decides from the facts.
  */
 import { assertNever, type TargetMode } from './seam-contracts.ts'
+import { OPENAPI_ROUTES_DOC } from './shared-plane-readme.ts'
 import { STRUCTURAL_INDEX_DOC } from '../../discovery/stage1-structural-index.ts'
 
 function targetModeLine(mode: TargetMode): string {
@@ -89,7 +90,8 @@ function planePointersLine(mode: TargetMode): string {
         `/kovo-shared/${STRUCTURAL_INDEX_DOC}, /kovo-shared/code-graph.md (kovo-graph ` +
         'overview|callers|decorated|subclasses), '
   return (
-    `Shared plane pointers: ${docs}/kovo-shared/observed-surface.jsonl — rg / jq them yourself; a spawned worker ` +
+    `Shared plane pointers: ${docs}/kovo-shared/${OPENAPI_ROUTES_DOC} (declared-spec operations; empty or absent ` +
+    'until a spec declares or serves one), /kovo-shared/observed-surface.jsonl — rg / jq them yourself; a spawned worker ' +
     'gets its slice (paths / route families) in its brief to read itself.'
   )
 }

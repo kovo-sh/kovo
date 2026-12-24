@@ -31,6 +31,7 @@ export function gatePlacement(
 ): () => Promise<PoolPlacement> {
   return async () => {
     const start = gate.now()
+    const awaited = new AbortController().signal // the caller awaits every wait: never ended early
     for (;;) {
       // A non-`full` lane: no solo rule, one node leased.
       const round = await gate.placeNodes('graph', 1, [])
@@ -50,7 +51,7 @@ export function gatePlacement(
       o.say(
         `BASE_RERUN_GATE_PLACEMENT label=${o.label} wait busy=${busy} (${secs(elapsedMs)}s/${secs(o.budgetMs)}s)`,
       )
-      await gate.sleep(pollMs)
+      await gate.sleep(pollMs, awaited)
     }
   }
 }

@@ -10,6 +10,7 @@ import { signInFailureMessage } from './signin-failure.mjs'
 import { resolveStackConfig } from './stack.mjs'
 import { CliError } from './util.mjs'
 
+export const STEP_COMMAND_RESUME = 'kovo setup --json'
 export const RESUME = 'kovo setup --json --resume'
 export const remediation = (text, command = RESUME) => ({ text, command })
 /**
@@ -26,6 +27,11 @@ export const completed = details => ({ kind: 'done', details })
 export const failed = (reason, fixes) => ({ kind: 'failed', reason, remediation: fixes })
 export const needsHuman = (reason, action) => ({ kind: 'needs_human', reason, action })
 export const FINISH_MODEL_KEY = SKIPPABLE_STEPS.model_key
+export function skippedFixes(state) {
+  return state.steps.model_key.status === 'skipped'
+    ? [remediation('Add the OpenRouter key now, or later in the dashboard', FINISH_MODEL_KEY)]
+    : []
+}
 export const SKIP_MODEL_KEY = remediation(
   'Skip for now and add the OpenRouter key later in the dashboard',
   'kovo setup --json --skip-model-key',
