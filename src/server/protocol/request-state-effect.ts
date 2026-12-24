@@ -4,9 +4,8 @@
  * write-credit wants it read as no read), so every caller now picks its own fail-closed polarity over one verdict:
  *
  * - `read`: a replay-safe read verb (`GET` / `HEAD` / `OPTIONS`) on a recorded target whose URL carries no GraphQL
- *   write, no `?extensions=` persisted document and no repeated executable `?query=` key; or a verified read-only
- *   GraphQL `POST`
- *   (every operation a `query`, no conflicting URL carrier).
+ *   write, no `?extensions=` persisted document and no repeated `?query=` key whose copies may form a document; or a
+ *   verified read-only GraphQL `POST` (every operation a `query`, no conflicting URL carrier).
  * - `write`: an explicit write verb (`PUT` / `PATCH` / `DELETE`, a non-GraphQL `POST`) or an unambiguous GraphQL `POST`
  *   mutation / subscription slot.
  * - `unknown`: everything else. No recorded target (never defaulted to `/`); a read verb whose URL GraphQL carrier is a
@@ -18,7 +17,6 @@
  */
 import { canonicalMethod, isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
-import { parseGraphqlExecutableDocument } from '../core/graphql/lexer.ts'
 import { graphqlPostStateEffect } from './graphql-document-ops.ts'
 import { decodeProtocolRequest } from './operation-ir.ts'
 import type { ProtocolRequestInput, RequestStateEffect } from './operation-types.ts'
@@ -45,23 +43,22 @@ function urlQueryValues(pathAndQuery: string, key: string): string[] {
 }
 
 /**
- * recall-6b02afa2d5: one `?query=` copy a GraphQL server could execute, under the ONE spec parser. A budget-truncated
- * parse fails closed; a non-executable copy (`red`, `hello`) is a plain REST search term no server runs.
+ * A repeated `?query=` copy that may contribute to a GraphQL document. Servers read a repeated key in more ways than
+ * any one copy (first-wins, last-wins, an index, or a comma-joined value; GraphQL lexes commas and whitespace as
+ * ignored tokens), so copies that each fail to parse may join into an executable document. Every executable definition
+ * carries a selection set, which opens with the `{` punctuator, so a reading built only from `{`-free copies executes
+ * nothing; a copy carrying a `{` keeps every reading open and the repeat stays `unknown`.
  */
-function mayExecuteAsGraphql(value: string): boolean {
-  const parsed = parseGraphqlExecutableDocument(value, null)
-  return parsed.ok || parsed.truncated
-}
+const mayOpenSelectionSet = (copy: string): boolean => copy.includes('{')
 
 /**
- * A read verb is a read unless its URL GraphQL carrier may run something else: a repeated `?query=` key with a copy a
- * GraphQL server may execute (first-wins and last-wins servers run different documents; a repeated plain search term
- * runs none), a decoded non-read GraphQL document, or a `?extensions=` persisted document (the hash may name a
- * mutation).
+ * A read verb is a read unless its URL GraphQL carrier may run something else: a repeated `?query=` key whose copies
+ * may form a GraphQL document under some server reading (a repeated plain search term forms none), a decoded non-read
+ * GraphQL document, or a `?extensions=` persisted document (the hash may name a mutation).
  */
 function readVerbEffect(req: ProtocolRequestInput): RequestStateEffect {
   const queries = urlQueryValues(req.path, 'query')
-  if (queries.length > 1 && queries.some(mayExecuteAsGraphql)) return 'unknown'
+  if (queries.length > 1 && queries.some(mayOpenSelectionSet)) return 'unknown'
   const decoded = decodeProtocolRequest(req)
   if (decoded.transport !== 'graphql') return 'read'
   if (!decoded.isReadOperation) return 'unknown'
