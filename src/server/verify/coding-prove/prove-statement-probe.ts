@@ -184,9 +184,16 @@ function standingReads(reads: readonly JournalRead[]): StandingReads {
 }
 
 /**
- * Send the round's one statement probe (module doc), or name why none was sent: no journal attached, or the settled
- * false arm carries no host `booleanPair` record (its slot is the record's `baseValue + falseSuffix`). A replay
- * transport failure throws, like `replayExchange`.
+ * Counted when a round whose arms could carry the statement probe sent none because no DB statement journal is attached:
+ * the six-arm windows alone judged it, so its refutation says nothing of a statement-only containment.
+ */
+export const STATEMENT_PROBE_UNJOURNALED_COUNTER =
+  'coding_prove.query_diff.statement_probe_unjournaled'
+
+/**
+ * Send the round's one statement probe (module doc), or name why none was sent: the settled false arm carries no host
+ * `booleanPair` record (its slot is the record's `baseValue + falseSuffix`), or no journal is attached
+ * ({@link STATEMENT_PROBE_UNJOURNALED_COUNTER}). A replay transport failure throws, like `replayExchange`.
  */
 export async function sendStatementProbe(
   core: ProveHostCore,
@@ -198,15 +205,19 @@ export async function sendStatementProbe(
     swaps: readonly (readonly [string, string])[],
   ) => Promise<RecordedRoundExchange>,
 ): Promise<StatementProbeOutcome> {
-  const port = core.statementJournal
-  if (port.kind === 'unavailable') return { kind: 'not_probed', reason: port.reason }
-  const journals = port.journals()
-  if (journals.length === 0) return { kind: 'not_probed', reason: 'no_statement_journal_attached' }
   const rec = state.booleanPairs.findLast(
     bp =>
       trueEx.usedHandles.includes(bp.trueHandle) && falseEx.usedHandles.includes(bp.falseHandle),
   )
   if (rec === undefined) return { kind: 'not_probed', reason: 'false_arm_not_boolean_pair' }
+  const unjournaled = (reason: string): StatementProbeOutcome => {
+    core.onCounter?.(STATEMENT_PROBE_UNJOURNALED_COUNTER)
+    return { kind: 'not_probed', reason }
+  }
+  const port = core.statementJournal
+  if (port.kind === 'unavailable') return unjournaled(port.reason)
+  const journals = port.journals()
+  if (journals.length === 0) return unjournaled('no_statement_journal_attached')
   const signal = effectiveRoundSignal(state.signal)
   const v = mintBreakoutCanaryValue()
   const plaintext = `${rec.pair.baseValue}${v.value}`

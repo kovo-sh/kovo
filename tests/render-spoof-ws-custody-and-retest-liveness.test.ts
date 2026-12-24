@@ -250,6 +250,11 @@ describe('retestProveScript: fixed only over same-persona 2xx liveness', () => {
       proof: { oracle: 'query_differential', mode: 'sqli_boolean', script: SCRIPT },
       targetOrigin: ORIGIN,
       personas: PERSONAS,
+      // The response windows confirmed this finding, so they alone may refute it (no statement journal in a retest).
+      receipt: {
+        round1: { queryEvidence: 'wire_windows' },
+        round2: { queryEvidence: 'wire_windows' },
+      },
       createdAt: 0,
     })
     const res = await retestProveScript(artifact, {

@@ -663,6 +663,7 @@ export function createSeamKernelPort(
   function persistProveArtifact(
     input: ProofScriptInput,
     findingId: string,
+    receipt: ProofScriptOutcome['receipt'],
   ): PersistedProveArtifact | null {
     const persist = st.seam.swarmRuntime?.persistProveArtifact
     if (!persist) {
@@ -674,6 +675,7 @@ export function createSeamKernelPort(
         proof: input,
         targetOrigin: allowedOrigins[0]!,
         personas,
+        receipt,
         createdAt: st.seam.hostRuntime.wallNow(),
       })
       persist(findingId, artifact)
@@ -753,7 +755,8 @@ export function createSeamKernelPort(
     st.bump('kernel.script_host_receipt_persisted')
     const receiptId = persisted.ref.findingId
     // The run's receipt capsule plane takes the persisted proof + its host calibration (`shared-plane-receipts.ts`).
-    publishHostConfirmedProof(st.runId, persisted.ref, persistProveArtifact(input, receiptId))
+    const artifact = persistProveArtifact(input, receiptId, outcome.receipt)
+    publishHostConfirmedProof(st.runId, persisted.ref, artifact)
     return { ...outcome, receiptId, ...calibrationFieldOf(persisted.ref) }
   }
 

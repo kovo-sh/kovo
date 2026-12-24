@@ -28,6 +28,7 @@ import type {
 } from '../../../../kernel/causal/effects/observational-quotient-effect.ts'
 import { assertNever } from '../../../../run-status.ts'
 import { queryDifferentialOutcomeOf } from '../../../inline/non-authz-dispatch.ts'
+import type { ProveArtifactQueryEvidence } from '../../prove-artifact.ts'
 import type { ProjectorSettle } from '../../oracle-module-contract.ts'
 import { toOutcomeOracleExchange } from '../../prove-exchange-views.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
@@ -276,6 +277,9 @@ export function sealContainmentRound(
 const probedRecordOf = (o: StatementProbeOutcome): StatementProbeRecord | null =>
   o.kind === 'probed' ? o.record : null
 
+/** The receipt's evidence kind: a retest without a statement journal re-settles `wire_windows` only. */
+const queryEvidence = (kind: ProveArtifactQueryEvidence) => ({ queryEvidence: kind })
+
 const CONTAINED_DRIFT_HINT =
   'the statement probe sent no six-arm window and its sealed containment round did not confirm: re-run the round'
 
@@ -329,7 +333,8 @@ export const settle: ProjectorSettle = ({ core, state, input, prepared }) => {
     core.onCounter?.(`coding_prove.query_diff.containment.${containedCode}`)
   if (containedJudged?.out.confirmed === true) {
     const { exchangeIds, out } = containedJudged
-    const receipt = { vulnClass, witnessId: out.witnessId, exchangeIds }
+    const evidence = queryEvidence('statement_journal')
+    const receipt = { vulnClass, witnessId: out.witnessId, exchangeIds, ...evidence }
     return relayCustodyOutcome(out, replay.path, receipt, out.reason)
   }
   // The preparation's pure reading confirmed, yet the builder's own sealing did not: never a confirmation.
@@ -356,6 +361,7 @@ export const settle: ProjectorSettle = ({ core, state, input, prepared }) => {
   core.onCounter?.(`coding_prove.query_differential.observational_quotient.${out.reasonCode}`)
   const replayNote =
     notes.length > 0 ? `; host replayed untried boolean styles: ${notes.join(', ')}` : ''
-  const receipt = { vulnClass, witnessId: out.witnessId, exchangeIds }
+  const evidence = queryEvidence('wire_windows')
+  const receipt = { vulnClass, witnessId: out.witnessId, exchangeIds, ...evidence }
   return relayCustodyOutcome(out, replay.path, receipt, `${out.reason}${replayNote}`)
 }
