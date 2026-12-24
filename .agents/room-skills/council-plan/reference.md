@@ -186,7 +186,7 @@ Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary
 Run an independent ~2-minute read-only Bitter-Lesson counterexample falsification pass:
 
 - **Strict input isolation:** pass **ONLY** the Draft Blueprint (`<artifactDir>/<slug>-architecture.md`) + the verbatim smoking-gun code snippets from `main` (omit the 5 raw seat drafts and coordinator commentary so the falsification reviewer cannot anchor on group consensus).
-- **Dispatch (~2m, read-only):** run `opus --effort high` AND/OR `gemini-4-neon-xhigh`:
+- **Dispatch (~2m, read-only):** run `opus --effort high` AND/OR `gemini-4-neon-xhigh` (Neon is required whenever the blueprint adopts Seat 1 claims):
   - **Opus (`--model opus --effort high`; on `exit=42` re-run by hand with `--model opus-cyber` ([`routing-ladder.md`](../room-manager/rules/routing-ladder.md))):**
     ```bash
     node scripts/kovo-dispatch.mjs --stream c<N>-bl-audit --model opus --effort high \
@@ -195,7 +195,7 @@ Run an independent ~2-minute read-only Bitter-Lesson counterexample falsificatio
       --out "<artifactDir>/scratch/council-<slug>-bl-audit.md" --timeout-sec 900
     ```
     (Apply [§3](#3-shared-defensive-framing--brief-anonymization) neutral anonymized framing + stdout-only instruction.)
-  - **Gemini Neon (`gemini-4-neon-xhigh`, optional parallel or alternative):** `swarm(action="add", workspace="inherit", name="c<N>-bl-audit", model="gemini-4-neon-xhigh", ...)` writing ONLY `scratch/council-<slug>-bl-audit-neon.md`, killed immediately via `swarm(action="kill", ...)` once its file lands.
+  - **Gemini Neon (`gemini-4-neon-xhigh`, parallel or alternative; required whenever the blueprint adopts Seat 1 claims):** `swarm(action="add", workspace="inherit", name="c<N>-bl-audit", model="gemini-4-neon-xhigh", ...)` writing ONLY `scratch/council-<slug>-bl-audit-neon.md`, killed immediately via `swarm(action="kill", ...)` once its file lands.
 - **Sole mandate:** rigorously stress-test every move in the Draft Blueprint that smells like:
   1. **Benchmark overfitting** (target-/fixture-specific patches dressed up as general architecture),
   2. **Schema or key-name guessing** (hardcoded JSON field names, cookie/header/route wordlists, regex sniffers),

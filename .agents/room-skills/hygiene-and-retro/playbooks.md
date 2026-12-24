@@ -99,7 +99,7 @@ Run `node scripts/velocity-gate.mjs --json` (default `--window-hours 6`; `--wind
 
 ### A2c. R305GAP: kernel P0 mutator coverage (daily)
 
-The hygiene runner checks every merged `fix-p0-kernel-r305-*` branch: each needs a clean-twin mutator citing its P0 id ([R3-05 rule 8](../../rules/r3-05-kernel-review.md)). File uncovered P0s to coord-backlog as infra p2 items, batched 5 per row. Owner: `@qa-bug-hunt-hygiene-ops`.
+The hygiene runner checks every merged `fix-p0-kernel-*` branch: each needs a clean-twin mutator citing its P0 id ([R3-05 rule 8](../../rules/r3-05-kernel-review.md)). File uncovered P0s to coord-backlog as infra p2 items, batched 5 per row. Owner: `@qa-bug-hunt-hygiene-ops`.
 
 ### A3. Green night (ALL of A–G green): silent
 
