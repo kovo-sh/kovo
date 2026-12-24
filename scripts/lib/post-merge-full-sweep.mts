@@ -41,8 +41,9 @@
  * Every child exit is read through merge-infra-verdict.mts: a crash / timeout / unnamed
  * failure is `inconclusive` (recorded, nothing locked). Failing files are confirmed on the
  * same SHA by the MAIN_RED classifier (merge-batch-main-red.mts, BASE_CONFIRM_RUNS re-runs, open FLAKY records never
- * red); confirmed-red files stamp `main-red.lock` (`source=merge_batch_main_red`, `failed_tests=`), which the existing
- * red-lock / auto-revert hook (merge-train-red-revert.mts) consumes, plus a `regression` incident record.
+ * red); confirmed-red files stamp `main-red.lock` (`source=merge_batch_main_red`, `failed_tests=`; only while the swept
+ * head is still a base head: post-merge-full-sweep-red-lock.mts), which the existing red-lock / auto-revert hook
+ * (merge-train-red-revert.mts) consumes, plus a `regression` incident record.
  *
  *   node scripts/lib/post-merge-full-sweep.mts run --repo <dir> --base <ref> --state-dir <dir>
  */
@@ -89,8 +90,8 @@ import {
   failingTestFilesFromGateLog,
   openFlakyTests,
   rerunTestsOnBase,
-  writeMainRedLock,
 } from './merge-batch-main-red.mts'
+import { stampSweptRedLock } from './post-merge-full-sweep-red-lock.mts'
 import { rerunChecksOnBase } from './merge-batch-main-red-checks.mts'
 import {
   type ChildExit,
@@ -674,21 +675,23 @@ async function sweepOnce(
       })
       const red = await classifier.classify({ baseSha: sha, logPath })
       if (red.tests.length) {
-        const lockFile = join(stateDir, 'main-red.lock')
-        writeMainRedLock(lockFile, {
+        const lock = stampSweptRedLock({
+          lockFile: join(stateDir, 'main-red.lock'),
           base,
-          baseSha: sha,
+          sha,
           tests: red.tests,
           checks: [],
-          at: new Date().toISOString(),
+          heads: () => baseHeads(repo, base),
+          say,
         })
         appendConclusiveSweepRow(repo, stateDir, sha, {
           event: 'regression',
           tests: red.tests,
-          lockFile,
+          lock,
           note: red.note,
         })
-        say(`POST_MERGE_FULL_SWEEP_RED sha=${sha} tests=${red.tests.join(',')} lock=${lockFile}`)
+        const where = lock.kind === 'locked' ? `lock=${lock.file}` : `lock=none(${lock.reason})`
+        say(`POST_MERGE_FULL_SWEEP_RED sha=${sha} tests=${red.tests.join(',')} ${where}`)
         latchConsult(process.env, { reason: 'full_sweep_regression', sha }, say)
         return 'regression'
       }

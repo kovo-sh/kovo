@@ -260,19 +260,33 @@ function writeRow(queueDir: string, row: LedgerRow): void {
 }
 
 /**
- * Ledger `verdict` on `branch` @ `sha` against the current train main. An inconclusive re-check never clears a FAIL
- * computed against the SAME main (the FAIL stands); any other verdict replaces the key's row.
+ * The main a result's verdict is anchored to: the main the check merged with (`testedMain`), never the train main
+ * read at write time (main may move while the check runs: that FAIL must re-arm on the next read). A result naming
+ * no tested main (a skip / deferral raised before the check resolved the refs) carries no fact about any main: it is
+ * anchored to the train main at write time.
+ */
+function verdictAnchor(queueDir: string, r: PreEnqueueResult): MainAnchor {
+  const tested = r.testedMain
+  if (tested === undefined) return trainMainAnchor(queueDir)
+  if (!SHA_RE.test(tested))
+    throw new Error(`pre-enqueue verdict: tested main ${tested} is not a 40-hex sha`)
+  return { kind: 'main', sha: tested }
+}
+
+/**
+ * Ledger `verdict` on `branch` @ `sha` against `main` (the main the check tested). An inconclusive re-check never
+ * clears a FAIL computed against the SAME main (the FAIL stands); any other verdict replaces the key's row.
  */
 function ledgerVerdict(
   queueDir: string,
   head: { readonly branch: string; readonly sha: string | null },
   verdict: PreEnqueueVerdict,
+  main: MainAnchor,
   now: () => Date,
 ): void {
   const { branch, sha } = head
   if (sha === null || !SHA_RE.test(sha))
     throw new Error(`pre-enqueue verdict: ${branch} needs a 40-hex sha, got ${sha}`)
-  const main = trainMainAnchor(queueDir)
   if (verdict.kind === 'inconclusive') {
     const cur = readRow(queueDir, branch, sha)
     if (cur.kind === 'read-error') {
@@ -297,7 +311,8 @@ export function recordPreEnqueueVerdict(
   now: () => Date = () => new Date(),
 ): void {
   const verdict = preEnqueueVerdictOf(row.result)
-  if (verdict !== null) ledgerVerdict(queueDir, row, verdict, now)
+  if (verdict !== null)
+    ledgerVerdict(queueDir, row, verdict, verdictAnchor(queueDir, row.result), now)
 }
 
 /** `recordFlakeRecheckOutcome`'s outcome: the final verdict was ledgered, or the head keeps its row (`why`). */

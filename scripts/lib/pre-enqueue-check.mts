@@ -134,6 +134,12 @@ export interface PreEnqueueStats {
   matchedGuards?: number
   /** Per-phase wall ms (pre-enqueue-phase-ms.mts); absent on a skip, a deferral, or a pre-check refusal. */
   phasesMs?: PreEnqueuePhaseMs | SettledPhaseMs
+  /**
+   * The `refs/heads/main` commit the check merged the head with (runPrepared, read once at its start): the main its
+   * verdict was computed against, ledgered as the verdict's anchor (pre-enqueue-deferral.mts). Absent when no main
+   * was resolved (a skip, or a deferral raised before the check reached the refs).
+   */
+  testedMain?: string
 }
 export type PreEnqueueResult =
   /** `ran`: the fast suites the runner passed (the fan-out's exact-cover check; absent / [] = none). */
@@ -247,11 +253,14 @@ function runPrepared(
   const now = deps.now ?? Date.now
   const started = now()
   const setup = setupClock(now)
+  // Every verdict past the ref resolution names the main it merged with (set once, right below).
+  let tested: { testedMain?: string } = {}
   const stats: Stats = (selected, deferredBuild, selection) => ({
     elapsedMs: now() - started,
     selected,
     deferredBuild,
     selection,
+    ...tested,
   })
   const skipped = (why: string): PreEnqueueResult => skippedResult(why, now() - started)
   if (skip) return skipped('disabled')
@@ -261,6 +270,7 @@ function runPrepared(
   const tip = rev(sha || `refs/heads/${branch}`)
   if (main.code !== 0 || tip.code !== 0)
     throw new Error(`pre-enqueue: cannot resolve ${MAIN_REF} or ${sha || branch} in ${repoRoot}`)
+  tested = { testedMain: main.stdout }
   const fork = forkDiff(git, repoRoot, main.stdout, tip.stdout)
   const changedFiles = fork.changed
   if (changedFiles.length === 0) return skipped('no-changes')
@@ -321,7 +331,7 @@ function runPrepared(
   const elapsedMs = now() - started
   const settled = (p: PreEnqueuePhaseMs) => withSetupMs(p, elapsedMs, setup.snapshot())
   const phases = checked.phasesMs ? { phasesMs: settled(checked.phasesMs) } : {}
-  return { ...checked, elapsedMs, ...phases }
+  return { ...checked, elapsedMs, ...phases, ...tested }
 }
 
 /** The merged tree's check in a scratch worktree of `prep.merged` on THIS host. */

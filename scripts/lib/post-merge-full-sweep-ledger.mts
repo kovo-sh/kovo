@@ -32,6 +32,11 @@ const LEDGER_LOCK_STALE_MS = 120_000
 const LEDGER_LOCK_TIMEOUT_MS = 30_000
 const LEDGER_LOCK_RETRY_MS = 10
 
+/** A `regression` row's lock outcome: stamped on the swept head, or not (the base no longer sits on it). */
+export type SweepRedLock =
+  | { readonly kind: 'locked'; readonly file: string }
+  | { readonly kind: 'not_locked'; readonly reason: string; readonly heads: readonly string[] }
+
 /** One ledger row. `passed` / `regression` / `not_reproduced` cover their `sha`; `retired` voids every row of its sha. */
 export type SweepRecord = { readonly at: string; readonly sha: string } & (
   | { readonly event: 'scheduled'; readonly base: string }
@@ -41,7 +46,8 @@ export type SweepRecord = { readonly at: string; readonly sha: string } & (
   | {
       readonly event: 'regression'
       readonly tests: readonly string[]
-      readonly lockFile: string
+      /** post-merge-full-sweep-red-lock.mts: stamped only while the swept head is still a base head. */
+      readonly lock: SweepRedLock
       readonly note: string
     }
   | { readonly event: 'not_reproduced'; readonly tests: readonly string[]; readonly note: string }
