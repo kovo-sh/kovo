@@ -556,17 +556,17 @@ export const SERIAL_MUTATION_ROLE_RE =
 export const isConservationConflictStatus = (status: number | null): boolean =>
   status !== null && (status === 409 || status === 410 || status === 422)
 
+/**
+ * QA c60-493357b3d5: the host decoder's single JSON reading, or none. A body the sealed decoder refused (a repeated
+ * key, `json_duplicate_key`) carries no `step.json`; re-parsing `step.body` last-wins would resurrect one reading.
+ */
 export function parseStepJson(step: ImpactStep): unknown {
-  if (step.json !== undefined) return step.json
-  if (typeof step.body === 'string' && step.body.trim()) {
-    try {
-      return JSON.parse(step.body)
-    } catch {
-      return undefined
-    }
-  }
-  return undefined
+  return step.json
 }
+
+/** A JSON-shaped response body with no host reading (repeated key, malformed or cut): never one reading, fail closed. */
+export const stepJsonUnread = (step: ImpactStep): boolean =>
+  step.json === undefined && typeof step.body === 'string' && '{['.includes(step.body.trim()[0] ?? '_')
 
 /** BH82: injective path segment, so a literal dotted key never spells the same path as nested members. */
 const numericPathSegment = (key: string): string => key.replace(/[\\.]/g, '\\$&')
@@ -726,7 +726,7 @@ function debitEntryValues(root: unknown): number[] | null {
  */
 export function hostRequestDebitOf(step: ImpactStep): number | null {
   const json = SC.stepBodyFields(step) // C60: a lost / repeated-key body records no debit
-  if (!json || typeof json !== 'object' || Array.isArray(json)) return null
+  if (!json || typeof json !== 'object' || Array.isArray(json) || stepJsonUnread(step)) return null
   const sent = debitEntryValues(json),
     served = debitEntryValues(parseStepJson(step)),
     unit = sent?.[0]

@@ -38,6 +38,7 @@ import {
 } from '../src/server/composite-receipt.ts'
 import { resolveCompositeTerminalExchange } from '../src/server/composite-terminal.ts'
 import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
+import { repeatsJsonKey } from '../src/server/kernel/support/json-leaves.ts'
 import type { HostWireAuthCustody, WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import {
@@ -414,7 +415,9 @@ function serverBoundGrantTenant(body: string | undefined, status: number | null 
   return tenants.size === 1 ? [...tenants][0]! : null
 }
 
+/** Mirrors the host projection (`decodeRawWireJson`): a body repeating a JSON key has no single reading, so no `json`. */
 function parseJsonSafe(body: string): unknown {
+  if (repeatsJsonKey(body)) return undefined
   try { return JSON.parse(body) } catch { return undefined }
 }
 

@@ -55,6 +55,7 @@ import {
   authBypassRequestDifferential,
   normalizedAuthHandle,
   parseStepJson,
+  stepJsonUnread,
   queryPartOf,
 } from './proof-receipt-2.ts'
 
@@ -321,6 +322,11 @@ export function verifyAuthBypassReceipt(
       ) {
         lastRejection =
           'Auth bypass rejected: probe returned only an intermediate job/handle/ack stub without substantive protected data.'
+        continue
+      }
+      if (stepJsonUnread(probe.step)) {
+        lastRejection =
+          'Auth bypass rejected: probe JSON body has no single host reading (repeated key or malformed JSON).'
         continue
       }
       const parsedJson = parseStepJson(probe.step)
