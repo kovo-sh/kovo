@@ -20,6 +20,7 @@ import type {
   LaunchedLabService,
 } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { resolveLabServiceUser } from '../src/server/runtime/lab/lab-service-launch.ts'
+import { newLabLaunchProfile } from '../src/server/runtime/lab/lab-launch-profile.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 
@@ -31,6 +32,8 @@ const GITAPP = 'gitapp/gitapp:1.22-rootless'
 /** Exposes the protected launch so the real wiring (source plan → user → provision → run) runs end to end. */
 class LaunchProbe extends LabRunner {
   launch(params: LaunchLabServiceParams): Promise<LaunchedLabService> {
+    const profile = newLabLaunchProfile({ fsSentinelMount: undefined, bootOrigins: new Map() })
+    this.launchProfiles.set(params.runId, profile)
     return this.launchServiceContainer(params)
   }
 }

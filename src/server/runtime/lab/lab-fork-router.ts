@@ -123,11 +123,8 @@ import type {
   LabForkMountArgs,
 } from './lab-fork-shared-mounts.ts'
 import { buildLabContainerRunArgs } from './lab-proxy-container-args.ts'
-import type {
-  LabContainerResolver,
-  LabContainerRunArgsInput,
-  PlannedLabDb,
-} from './lab-proxy-container-args.ts'
+import type { LabContainerResolver, LabContainerRunArgsInput } from './lab-proxy-container-args.ts'
+import type { LabServiceLaunch } from './lab-launch-profile.ts'
 import {
   createForkLoopbackForwarder,
   removeLabForkTarget,
@@ -162,8 +159,8 @@ export interface LabForkTemplate {
   readonly runArgs: LabContainerRunArgsInput
   readonly primaryContainer: { readonly name: string; readonly id: string }
   readonly primaryData: LabPrimaryData
-  /** Every database service the run launched. */
-  readonly plannedDbs: readonly PlannedLabDb[]
+  /** What every service container the run launched can keep. */
+  readonly services: readonly LabServiceLaunch[]
   readonly proxyDir: string
   /** The live primary's own origin: a fork answers under its scheme and host. */
   readonly liveOrigin: string
@@ -255,33 +252,6 @@ export function buildLabForkRunArgs(
   })
   const [verb, detach, ...rest] = argv
   return [verb, detach, '--label', `${LAB_LABELS.role}=fork`, ...rest]
-}
-
-/** The run's fork template, or `undefined` while the run has no live primary / proxy. */
-export function labForkTemplateOf(input: {
-  readonly launch: LabForkPrimaryLaunch | undefined
-  readonly primaryData: LabPrimaryData
-  readonly plannedDbs: readonly PlannedLabDb[]
-  readonly target:
-    | { readonly origin: string; readonly internalPort: number; readonly healthPath: string }
-    | undefined
-  readonly proxyDir: string | undefined
-  readonly healthTimeoutMs: number
-}): LabForkTemplate | undefined {
-  const { launch, target, proxyDir } = input
-  if (launch?.kind !== 'launched' || target === undefined || proxyDir === undefined)
-    return undefined
-  return {
-    runArgs: launch.runArgs,
-    primaryContainer: launch.container,
-    primaryData: input.primaryData,
-    plannedDbs: input.plannedDbs,
-    proxyDir,
-    liveOrigin: target.origin,
-    internalPort: target.internalPort,
-    healthPath: target.healthPath,
-    healthTimeoutMs: input.healthTimeoutMs,
-  }
 }
 
 /** Name a post-boot fork container in the run's write-ahead record (owned by this process) before `docker run`. */
@@ -463,8 +433,8 @@ export class LabForkRouter {
     if (selected.kind === 'unavailable') {
       if (selected.reason === 'no_lab_db') {
         const rediscover = () => this.#deps.discover(runId, signal)
-        const { plannedDbs: planned } = template
-        return noLabDbFinding(exec, { runId, primary, planned, signal, rediscover })
+        const { services } = template
+        return noLabDbFinding(exec, { runId, primary, services, signal, rediscover })
       }
       const holders = discovery.conns.map(conn => conn.container)
       return ambiguousDbFinding(exec, { runId, primary, holders, signal })

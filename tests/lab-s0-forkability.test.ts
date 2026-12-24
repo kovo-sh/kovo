@@ -8,13 +8,15 @@
  *   - The value is deep-frozen, one per run whichever router attests it, and outlives `disposeRun` and `disposeAll`.
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { Server } from 'node:net'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test, { describe } from 'node:test'
+import test, { after, describe } from 'node:test'
 import type { TestContext } from 'node:test'
 import { startRunForkPrewarm } from '../src/server/orchestration/run-fork-prewarm.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
@@ -40,11 +42,15 @@ import type {
   LabForkStarted,
 } from '../src/server/runtime/lab/lab-fork-run-state.ts'
 import type { LabForkLiveDbDiscovery } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
+import type { LabServiceLaunch } from '../src/server/runtime/lab/lab-launch-profile.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
+import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-types.ts'
+import { mintLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import type { S0Reading } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { bootedLabEngine } from './helpers/booted-lab-engine.ts'
+import type { BootedLabEngine } from './helpers/booted-lab-engine.ts'
 import type { ShimContainer, ShimTopology } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
 import type { DockerShim } from './helpers/sealed-egress-lab.ts'
@@ -54,6 +60,10 @@ import {
   S0Ledger,
   unsettled,
 } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+
+// One opt-in for the whole file: its tests run concurrently.
+const optIn = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+after(() => optIn[Symbol.dispose]())
 
 const RUN = 'run-s0'
 const ORIGIN = 'http://127.0.0.1:3000'
@@ -902,11 +912,22 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     containers,
   })
 
+  /** The launch record of each service of `RUN` in `topology`: read-only, and nothing writable mounted. */
+  const servicesOf = ({ containers }: ShimTopology): LabServiceLaunch[] =>
+    containers.flatMap(c => {
+      const labels = c.lifecycle.kind === 'plain' ? c.lifecycle.labels : {}
+      const service = labels['dev.kovo.run'] === RUN ? labels['dev.kovo.service'] : undefined
+      if (service === undefined) return []
+      const stateless = { readOnlyRootfs: true, writableMounts: [], sentinelWriteDirs: [] }
+      return [{ service, containerId: c.id, ...stateless }]
+    })
+
   /** The booted-lab router over `topology`, whose first container is the primary; `discover` answers each discovery. */
   function bootedPort(
     t: TestContext,
     topology: ShimTopology,
     discover: (nth: number, shim: DockerShim) => LabForkLiveDbDiscovery = () => NO_CONNS,
+    launched: Partial<LabServiceLaunch> = {},
   ) {
     const shim = dockerShim(t, topology)
     const [{ name, id }] = topology.containers as [ShimContainer]
@@ -930,7 +951,7 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
         },
         primaryContainer: { name, id },
         primaryData: { kind: 'none' },
-        plannedDbs: [],
+        services: servicesOf(topology).map(s => (s.containerId === id ? { ...s, ...launched } : s)),
         ...{ proxyDir: '/nonexistent', liveOrigin: ORIGIN, internalPort: 3000 },
         ...{ healthPath: '/', healthTimeoutMs: 1_000 },
       }),
@@ -946,13 +967,16 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
 
   test('a stateless lab Kovo booted settles no_lab_db, whatever plain words its env and command hold', async t => {
     const web = bootedContainer('web')
+    // Kovo's own proxy runs beside it, without a service label.
+    const own = { 'dev.kovo.lab': '1', 'dev.kovo.run': RUN, 'dev.kovo.role': 'proxy' }
+    const proxy = plain('kovo-lab-proxy-0a', { lifecycle: { kind: 'plain', labels: own } })
     // Neither another run's stopped container nor an unlabelled one is of this run.
     const labels = { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-other' }
     const others = [
       plain('kovo-lab-old', { state: 'exited', lifecycle: { kind: 'plain', labels } }),
       plain('stray', { state: 'exited' }),
     ]
-    const h = bootedPort(t, bootedTopology(web, bootedContainer('worker'), ...others))
+    const h = bootedPort(t, bootedTopology(web, proxy, ...others))
     assert.deepEqual(standingOf(await h.port.forkability(t.signal)), {
       reason: 'no_lab_db',
       topology: { kind: 'primary', primary: { containerId: web.id, composeOneOff: false } },
@@ -962,7 +986,8 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
   })
 
   test('a booted container that is down, restarts or changes leaves "no database" unsettled', async t => {
-    const [web, db] = [bootedContainer('web'), bootedContainer('db')]
+    const web = bootedContainer('web')
+    const step = bootedContainer('step', { state: 'exited' })
     const unsettledOver = async (
       topology: ShimTopology,
       discover?: Parameters<typeof bootedPort>[2],
@@ -972,30 +997,39 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
       return reading.kind === 'unsettled' ? reading.detail : ''
     }
     for (const state of ['created', 'exited', 'restarting'] as const) {
-      const down = { ...db, state, exitCode: 1 }
+      const down = { ...step, state, exitCode: 1 }
       assert.match(await unsettledOver(bootedTopology(web, down)), /is not up/, state)
-      assert.match(await unsettledOver(bootedTopology({ ...web, state }, db)), /is not up/, state)
+      assert.match(await unsettledOver(bootedTopology({ ...web, state }, step)), /is not up/, state)
     }
-    // Up at both readings, yet another start, or another set of containers, by the second one.
-    for (const next of [
-      [web, { ...db, startedAt: '2026-01-01T00:00:09Z' }],
-      [web, { ...db, restartCount: 1 }],
-      [web, { ...db, state: 'exited' as const }],
-      [web, { ...db, id: 'f'.repeat(64) }],
-      [web],
-      [web, db, bootedContainer('cache')],
-    ]) {
-      const detail = await unsettledOver(bootedTopology(web, db), (nth, shim) => {
+    // Settled at the first reading; another start, or another set of containers, by the second one.
+    for (const [next, detail] of [
+      [[web, { ...step, startedAt: '2026-01-01T00:00:09Z' }], /started or stopped during/],
+      [[{ ...web, restartCount: 1 }, step], /started or stopped during/],
+      [[web, { ...step, state: 'running' as const }], /step is a long-running sidecar/],
+      [[web, { ...step, id: 'f'.repeat(64) }], /service step has no container of the run now/],
+      [[web], /service step has no container of the run now/],
+      [[web, step, bootedContainer('cache')], /cache-0a is no service the run launched/],
+      [[step], /is no container of the run now/],
+    ] as const) {
+      const got = await unsettledOver(bootedTopology(web, step), (nth, shim) => {
         if (nth === 2) shim.setTopology(bootedTopology(...next))
         return NO_CONNS
       })
-      assert.match(detail, /started or stopped during the discovery/)
+      assert.match(got, detail)
     }
-    const gone = await unsettledOver(bootedTopology(web, db), (nth, shim) => {
-      if (nth === 2) shim.setTopology(bootedTopology(db))
-      return NO_CONNS
-    })
-    assert.match(gone, /is no container of the run now/)
+  })
+
+  test('a primary with a writable rootfs, or without a launch record, is never "no database"', async t => {
+    const topology = bootedTopology(bootedContainer('web'))
+    for (const [launched, detail] of [
+      [{ readOnlyRootfs: false }, /^service web has a writable rootfs$/],
+      [{ containerId: 'e'.repeat(64) }, /has no launch record$/],
+    ] as const) {
+      const { port } = bootedPort(t, topology, undefined, launched)
+      const reading = await port.forkability(t.signal)
+      assert.equal(faultOf(reading), 'db_discovery_incomplete')
+      assert.match(reading.kind === 'unsettled' ? reading.detail : '', detail)
+    }
   })
 
   test('a one-shot container that completed blocks nothing; one that failed does', async t => {
@@ -1012,17 +1046,26 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     )
   })
 
-  /** A lab a real `LabRunner` boots (`web`, a `migrate` step that exits, and `more`), discovered for real. */
-  async function bootedByRunner(
-    t: TestContext,
-    more: readonly { name: string; image: string; env?: Record<string, string> }[],
-    migrateExit = 0,
-  ): Promise<S0Reading> {
+  /** A compose service of the booted lab; a `volumes` entry is `<name>:<target>[:ro]`. */
+  interface ComposeService {
+    readonly image?: string
+    readonly environment?: Readonly<Record<string, string>>
+    readonly volumes?: readonly string[]
+    readonly user?: string
+  }
+  interface Booted {
+    readonly services?: Readonly<Record<string, ComposeService>>
+    readonly web?: ComposeService
+    readonly migrateExit?: number
+    readonly fsSentinelMount?: LabFsSentinelMount
+    /** Changes the engine once the lab is up. */
+    readonly then?: (engine: BootedLabEngine) => void
+  }
+
+  /** A real `LabRunner` over the fake engine; `boot` starts a compose stack of `web`, a `migrate` step that exits, and `services`. */
+  function labRunnerOf(t: TestContext) {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-s0-boot-'))
-    const [repoDir, runId] = [
-      join(dir, 'repo'),
-      `run-s0-boot-${more[0]?.name ?? 'none'}-${migrateExit}`,
-    ]
+    const [repoDir, runId] = [join(dir, 'repo'), `run-s0-boot-${randomUUID()}`]
     mkdirSync(repoDir)
     writeFileSync(join(repoDir, 'server.js'), '')
     const engine = bootedLabEngine(t)
@@ -1033,46 +1076,111 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
       rmSync(dir, { recursive: true, force: true })
     })
     const app = { image: 'node:24-bookworm-slim', command: 'node /app/server.js' }
-    await runner.startLabTarget({
-      ...{ runId, environment: 'local-lab', repoDir },
-      labConfig: {
-        ...{ enabled: true, healthPath: '/health' },
-        services: [
-          { ...app, name: 'web', internalPort: 8080 },
-          { ...app, name: 'migrate' },
-          ...more,
-        ],
-      },
-    })
-    engine.containerOf('migrate').exitCode = migrateExit
-    for (const { name, env = {} } of more)
-      for (const key of Object.keys(env))
-        assert.ok(engine.containerOf(name).env.some(kv => kv.startsWith(`${key}=`)))
-    return runner.forkPortFor(runId, { kind: 'lab' }).forkability(t.signal)
+    const boot = async ({ services = {}, web, migrateExit = 0, ...rest }: Booted = {}) => {
+      const all: Record<string, ComposeService> = {
+        web: { ...app, ...web },
+        migrate: app,
+        ...services,
+      }
+      const names = Object.values(all).flatMap(s => (s.volumes ?? []).map(v => v.split(':')[0]))
+      const volumes = Object.fromEntries(names.map(name => [name, {}]))
+      const compose = { services: { ...all, web: { ...all.web, expose: ['8080'] } }, volumes }
+      writeFileSync(join(repoDir, 'compose.yml'), JSON.stringify(compose))
+      const { origin } = await runner.startLabTarget({
+        ...{ runId, environment: 'local-lab', repoDir },
+        ...(rest.fsSentinelMount ? { fsSentinelMount: rest.fsSentinelMount } : {}),
+        labConfig: {
+          ...{ enabled: true, healthPath: '/health', internalPort: 8080 },
+          dockerComposeFile: 'compose.yml',
+        },
+      })
+      engine.containerOf('migrate').exitCode = migrateExit
+      rest.then?.(engine)
+      return origin
+    }
+    const read = () => runner.forkPortFor(runId, { kind: 'lab' }).forkability(t.signal)
+    return { runner, runId, boot, read }
   }
 
-  test('LabRunner: a database service it launched is never "no database", whatever discovery misses', async t => {
-    const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
-    t.after(() => env[Symbol.dispose]())
-    assert.equal(standingOf(await bootedByRunner(t, [])).reason, 'no_lab_db')
-    const crashed = await bootedByRunner(t, [], 1)
-    assert.match(crashed.kind === 'unsettled' ? crashed.detail : '', /is not up/)
-    const login = {
-      POSTGRESQL_USERNAME: 'app',
-      POSTGRESQL_PASSWORD: 'pw',
-      POSTGRESQL_DATABASE: 'app',
+  async function bootedByRunner(t: TestContext, booted: Booted = {}): Promise<S0Reading> {
+    const lab = labRunnerOf(t)
+    await lab.boot(booted)
+    return lab.read()
+  }
+
+  const incompleteOf = (reading: S0Reading): string => {
+    assert.equal(faultOf(reading), 'db_discovery_incomplete')
+    return reading.kind === 'unsettled' ? reading.detail : ''
+  }
+  const VALKEY = { image: 'valkey/valkey:8', volumes: ['vdata:/data'] }
+
+  test('LabRunner: a strictly stateless lab settles no_lab_db, its completed one-shot step included', async t => {
+    assert.equal(standingOf(await bootedByRunner(t)).reason, 'no_lab_db')
+    const crashed = await bootedByRunner(t, { migrateExit: 1 })
+    assert.match(incompleteOf(crashed), /is not up/)
+    const web = { volumes: ['cfg:/etc-app:ro'] }
+    assert.equal(standingOf(await bootedByRunner(t, { web })).reason, 'no_lab_db')
+  })
+
+  test("LabRunner: the host's own FS sentinel is no state of the app", async t => {
+    const baseDir = mkdtempSync(join(tmpdir(), 'kovo-s0-sentinel-'))
+    t.after(() => rmSync(baseDir, { recursive: true, force: true }))
+    const fsSentinelMount = mintLabFsSentinel({ baseDir })
+    const mounts = [{ Destination: fsSentinelMount.writeDir, RW: true }]
+    const reading = await bootedByRunner(t, {
+      fsSentinelMount,
+      then: engine => void engine.containerOf('web').mounts.push(...mounts),
+    })
+    assert.equal(standingOf(reading).reason, 'no_lab_db')
+  })
+
+  test('LabRunner: a long-running or stateful service is never "no database", whatever its image is called', async t => {
+    const environment = { REDIS_URL: 'redis://cache:6379' }
+    const image = 'registry.example/app-b/thing:1'
+    const oneShot = (engine: BootedLabEngine) => void (engine.containerOf('cache').exitCode = 0)
+    const cases: readonly [Booted, RegExp][] = [
+      [
+        { web: { environment }, services: { cache: VALKEY } },
+        /^service cache has writable mounts: \/data$/,
+      ],
+      [
+        {
+          services: {
+            roach: {
+              image: 'cockroachdb/cockroach:v24.1.0',
+              volumes: ['roach:/cockroach/cockroach-data'],
+            },
+          },
+        },
+        /^service roach has writable mounts: \/cockroach\/cockroach-data$/,
+      ],
+      // Read-only and without a mount, a service that still runs may hold its data in memory.
+      [{ services: { cache: { image } } }, /^service cache is a long-running sidecar$/],
+      // A completed step that wrote to a volume left state behind.
+      [
+        { services: { cache: { ...VALKEY, image } }, then: oneShot },
+        /^service cache has writable mounts: \/data$/,
+      ],
+      [{ services: { docs: { image: 'mongo:7' } } }, /^service docs has a writable rootfs$/],
+    ]
+    for (const [booted, detail] of cases)
+      assert.match(incompleteOf(await bootedByRunner(t, booted)), detail)
+  })
+
+  test('LabRunner: a primary that can write a volume or its rootfs is never "no database"', async t => {
+    // A labelled volume under a declared user; a tmpfs in its place under the lab's own.
+    for (const user of [{ user: '1000:1000' }, {}]) {
+      const reading = await bootedByRunner(t, { web: { volumes: ['vdata:/data'], ...user } })
+      assert.equal(incompleteOf(reading), 'service web has writable mounts: /data')
     }
-    for (const [service, kind] of [
-      [{ name: 'store', image: 'bitnami/postgresql:16', env: login }, 'postgres'],
-      [{ name: 'docs', image: 'mongo:7' }, 'mongo'],
-    ] as const) {
-      const reading = await bootedByRunner(t, [service])
-      assert.equal(faultOf(reading), 'db_discovery_incomplete')
-      assert.equal(
-        reading.kind === 'unsettled' && reading.detail,
-        `the run launched database services that discovery did not find: ${service.name} (${kind})`,
-      )
-    }
+    const rootfs = await bootedByRunner(t, { web: { image: 'mongo:7' } })
+    assert.equal(incompleteOf(rootfs), 'service web has a writable rootfs')
+    // An image `VOLUME` is an anonymous writable mount no launch argv shows.
+    const anonymous = await bootedByRunner(t, {
+      then: engine =>
+        void engine.containerOf('web').mounts.push({ Destination: '/var/lib/x', RW: true }),
+    })
+    assert.equal(incompleteOf(anonymous), 'service web has a writable mount: /var/lib/x')
   })
 
   test('a DSN whose query says where it dials is a typed gap, never "no alias"', async t => {
@@ -1085,6 +1193,23 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
       const { anchored, gaps } = await dsnAliasAnchors(exec, [meta ?? assert.fail()], t.signal)
       assert.deepEqual([anchored, gaps.map(g => g.reason)], [[], ['dsn_unread']], query)
       assert.match(gaps[0]?.detail ?? '', /^DATABASE_URL of /)
+      assert.doesNotMatch(gaps[0]?.detail ?? '', /s3cret/)
+    }
+  })
+
+  test('an unread value of any form that names an outside container is a typed gap', async t => {
+    const full = stack(['web', 'cache'])
+    const [web, cache] = [serviceOf(full, 'web'), serviceOf(full, 'cache')]
+    for (const [value, reasons] of [
+      ['app:s3cret@tcp(cache:3306)/app', ['dsn_unread']],
+      ['app:s3cret@tcp(elsewhere:3306)/app', []],
+      ['/usr/local/bin:/usr/bin', []],
+    ] as const) {
+      const env = [`DB_DSN=${value}`]
+      const exec = { run: dockerShim(t, { ...full, containers: [{ ...web, env }, cache] }).run }
+      const meta = await inspectContainerMeta(exec, web.id, t.signal)
+      const { anchored, gaps } = await dsnAliasAnchors(exec, [meta ?? assert.fail()], t.signal)
+      assert.deepEqual([anchored, gaps.map(g => g.reason)], [[], reasons], value)
       assert.doesNotMatch(gaps[0]?.detail ?? '', /s3cret/)
     }
   })
@@ -1125,9 +1250,33 @@ describe('S_0 forkability through the routers', { concurrency: true }, () => {
     for (const origin of ['null', 'file:///srv/app']) {
       h.template.origin = origin
       assert.equal(faultOf(await h.port.forkability(t.signal)), 'not_started', origin)
+      const refused = { kind: 'unavailable', reason: 'not_started' }
+      assert.deepEqual(await h.port.fork(t.signal), refused, origin)
+      assert.deepEqual(await h.port.prewarm(t.signal), refused, origin)
     }
+    assert.deepEqual(h.shim.calls(), [], 'nothing starts for a target nobody can name')
     h.template.origin = ORIGIN
     assert.equal(valueOf(await h.port.forkability(t.signal)).kind, 'forkable')
+  })
+
+  test('LabRunner: a re-launch of the run on the same port never answers from the earlier boot', async t => {
+    const lab = labRunnerOf(t)
+    const first = await lab.boot()
+    const settled = await lab.read()
+    assert.equal(standingOf(settled).reason, 'no_lab_db')
+    assert.equal(await lab.read(), settled, 'one boot has one reading')
+    await lab.runner.stopLabTarget(lab.runId)
+    // The port the kernel would pick for the next boot's origin is the one the first boot had.
+    const listen = Server.prototype.listen
+    const port = Number(new URL(first).port)
+    const relaunch = new AsyncLocalStorage<true>() // no other test's listener is touched
+    t.mock.method(Server.prototype, 'listen', function (this: Server, ...args: unknown[]) {
+      const pick = relaunch.getStore() === true && args[0] === 0
+      return Reflect.apply(listen, this, pick ? [port, ...args.slice(1)] : args)
+    })
+    const again = await relaunch.run(true, () => lab.boot({ services: { cache: VALKEY } }))
+    assert.equal(again, first)
+    assert.match(incompleteOf(await lab.read()), /^service cache has writable mounts/)
   })
 
   test('a DB holder named by a short id or a name is the primary it inspects as', async t => {

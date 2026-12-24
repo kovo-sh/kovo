@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path'
 import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import { LabRunner } from '../../src/server/lab-runner.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
+import { newLabLaunchProfile } from '../../src/server/runtime/lab/lab-launch-profile.ts'
 
 /** The container the attached run booted with (the first patch swap retires it). */
 export const BOOT_CONTAINER = 'kovo-lab-web-boot'
@@ -72,6 +73,18 @@ export interface ScriptedPatchLabOptions {
   readonly files: Readonly<Record<string, string>>
   /** Engine fault injection: the error the `n`-th (1-based) launch attempt fails with, else `undefined`. */
   readonly failLaunch?: (attempt: number) => Error | undefined
+}
+
+/** A runner that holds the launch profile a real boot records before it registers the run active. */
+class AttachableLabRunner extends LabRunner {
+  recordBoot(runId: string, origin: string): void {
+    const bootOrigins = new Map([
+      ['web', origin],
+      ['primary', origin],
+    ])
+    const profile = newLabLaunchProfile({ fsSentinelMount: undefined, bootOrigins })
+    this.launchProfiles.set(runId, profile)
+  }
 }
 
 type Cleanup = { after: (fn: () => void | Promise<void>) => void }
@@ -153,7 +166,7 @@ export async function startScriptedPatchLab(
     if (argv.includes('{{json .Config.OnBuild}}')) return 'null\n'
     return ''
   }
-  const runner = new LabRunner({ docker, stateDir: join(workspace, 'state') })
+  const runner = new AttachableLabRunner({ docker, stateDir: join(workspace, 'state') })
 
   let attached: string | undefined
   t.after(async () => {
@@ -169,6 +182,7 @@ export async function startScriptedPatchLab(
   const attach = (runId: string): LabRunner => {
     if (attached !== undefined) throw new Error(`scripted lab already attached to ${attached}`)
     attached = runId
+    runner.recordBoot(runId, origin)
     runner.supervisor.registerActiveRun(runId, {
       handle: {
         targetId: `${runId}:${BOOT_CONTAINER}`,
