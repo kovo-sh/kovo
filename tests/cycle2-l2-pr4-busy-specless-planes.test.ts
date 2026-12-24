@@ -86,6 +86,7 @@ describe('(a) busy spec-less rows', () => {
       routes: { ...ledger.coverage(), untouchedDirs: [], thrashRoutes: [] },
       routeCoverageFile: null,
       writeRouteDeltas: new UnprobedWriteRouteDeltas(),
+      provesRun: { authz: 0, nonAuthz: 0 },
     })
   }
 

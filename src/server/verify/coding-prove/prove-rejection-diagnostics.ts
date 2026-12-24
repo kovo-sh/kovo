@@ -133,8 +133,8 @@ export interface CodingProveRejection {
 export type RejectedRoundResult = Omit<RoundExecutionResult, 'confirmed' | 'receipt'>
 
 /**
- * The oracle a rejection rests on: an unconfirmed universal set's first candidate (the verdict's reason, stage and facts
- * are that candidate's own), else the oracle the proof was called with.
+ * The oracle a rejection rests on: an unconfirmed universal set's first (attributed) candidate (the verdict's reason,
+ * stage and facts are that candidate's own), else the oracle the proof was called with.
  */
 export const rejectingOracleOf = (called: string, r: RejectedRoundResult): string =>
   r.witness?.kind === 'unconfirmed' ? (r.witness.rejects[0]?.oracle ?? called) : called

@@ -482,6 +482,8 @@ export function appendSharedFact(
   const line = JSON.stringify({
     seq: fact.seq,
     workerId: fact.workerId,
+    route: fact.route,
+    oracle: fact.oracle,
     text: redact(fact.text, secrets),
   })
   appendLineShared(join(plane.hostDir, SHARED_FACTS_FILE), line)

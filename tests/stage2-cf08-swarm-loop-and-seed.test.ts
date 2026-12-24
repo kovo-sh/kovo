@@ -318,6 +318,7 @@ describe('(d) the reject tally and the solo surface reach the Root', () => {
       },
       routeCoverageFile: null,
       writeRouteDeltas: new UnprobedWriteRouteDeltas(),
+      provesRun: { authz: 0, nonAuthz: 0 },
       repeatedRejectClasses: rejects,
     })
 

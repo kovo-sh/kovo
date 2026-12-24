@@ -55,7 +55,8 @@ records your script created and avoid mutating a shared admin persona's own cred
 export const WORKER_TOOL_DOCS = `\
 Worker tools (Root and sub-workers):
 - bash: rg / jq / sed -n / ls / find over /repos (source), /kovo-scratch (spills/HARs) and read-only /kovo-shared;
-  white-box: kovo-graph overview|callers|decorated|subclasses (/kovo-shared/code-graph.md).`
+  white-box: kovo-graph overview|callers|decorated|subclasses (/kovo-shared/code-graph.md).
+- kovo-board route: register each route you read in source; the route ledger lists it unprobed until a round sends it.`
 
 /**
  * Which universe each round's sends reach (`prove-fork-universe.ts`): a run-constant `Run facts` line, conditional on
@@ -187,11 +188,13 @@ export const ROOT_RUNWAY_FRAMING =
 
 /**
  * C54 M5 board visibility (children's static head): a `fact` is appended to every sibling worker's scoped board view
- * (live siblings and later spawns alike), a `note` reaches the Root only.
+ * (live siblings and later spawns alike), scoped to its `(route, oracle)` when it rules one pair out; a `note` reaches
+ * the Root only. The fact flags themselves live once, in the bash schema (`KOVO_BOARD_USAGE`).
  */
 const BOARD_VISIBILITY_LINE =
   'Share a reusable discovery with kovo-board fact: it is appended to every sibling worker (live and later ' +
-  'spawns); kovo-board note reaches the Root only.'
+  'spawns); scope a rule-out to the route and oracle you tested, never the whole route. kovo-board note reaches ' +
+  'the Root only.'
 
 /** Run-invariant session heads: byte-identical across every session of a role, run and target (one KV prefix). */
 const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {

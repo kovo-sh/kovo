@@ -110,7 +110,8 @@ describe('intra_tenant_rbac: a target-denied probe settles through the kernel (n
     assert.equal(out.reasonCode, 'missing_role_restriction_premise')
     assert.match(
       out.hint ?? '',
-      / probe_outcome=\w+ probe=POST \/api\/settings\/:id status=403 typedDenial=false/,
+      // P40 S3: the target's own denial leads the hint, ahead of the kernel's premise veto.
+      /^probe_denied: probe_outcome=denied probe=POST \/api\/settings\/:id status=403 typedDenial=false; /,
     )
     assert.equal(out.facts, undefined, JSON.stringify(out.facts))
     assert.equal(out.intentReview, undefined)

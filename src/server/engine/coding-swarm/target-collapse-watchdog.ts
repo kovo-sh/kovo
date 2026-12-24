@@ -6,7 +6,7 @@
  */
 import { isStrictSafeMethod } from '../../core/http/crud-methods.ts'
 import type { ExploreScriptExchange, KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
-import type { SwarmBoard } from './swarm-board.ts'
+import { UNANCHORED_LEAD, type SwarmBoard } from './swarm-board.ts'
 
 export type CollapseExchange = Pick<ExploreScriptExchange, 'persona' | 'method' | 'path' | 'status'>
 /** An accepted non-GET exchange (query-free path), numbered in observation order. */
@@ -117,7 +117,7 @@ export function bindTargetCollapseWatchdog(
   const w = createTargetCollapseWatchdog(target, c => {
     counter('target_collapse.detected')
     const fact = renderTargetSurfaceCollapse(c, counter)
-    board.postFact(hostId, `[host] ${fact}: the target state changed under the run.`)
+    board.postFact(hostId, `[host] ${fact}: the target state changed under the run.`, UNANCHORED_LEAD)
   })
   watchdogs.set(board, w)
   /** The runtime with floor sends + explore rounds folded into the watchdog (results untouched). */

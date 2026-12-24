@@ -203,6 +203,7 @@ describe('single-stratum live write footholds surface as unprovedLive2xxOps', ()
       routes,
       routeCoverageFile: null,
       writeRouteDeltas: new UnprobedWriteRouteDeltas(),
+      provesRun: { authz: 0, nonAuthz: 0 },
     })
     assert.equal(surface?.slots, 'idle')
     if (surface?.slots !== 'idle') return

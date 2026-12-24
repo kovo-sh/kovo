@@ -136,6 +136,8 @@ describe('Root untouched-surface raw facts', () => {
         routeCoverageFile: null,
         notFoundOnlyRoutes: [],
         thrashRoutes: [],
+        untouchedDirs: [],
+        provesRun: { authz: 0, nonAuthz: 0 },
         repeatedRejectClasses: [],
       },
     ])

@@ -12,7 +12,7 @@ import { describe, it } from 'node:test'
 import type { DynamicPremiseUnresolvedReason } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { tenancyAnchorFactsNote } from '../src/server/verify/coding-prove/prove-request-targets.ts'
-import { missingPremiseHint } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import { missingPremiseHint } from '../src/server/verify/coding-prove/prove-rbac-hints.ts'
 import { peerWritePivotOf } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 
 const CANARY = 'kovo_tc_DDDDDDDDDDDDDDDDDDDDDDDDDDDD'
