@@ -866,7 +866,7 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
         lines.join('\n'),
       /fixtures tp=[1-9]\d* fp=[1-9]\d* .*single_survival=[1-9]\d*\/[1-9]\d* .*decoys=[1-9]\d* mirrorDecoyFp=0 regressions=0 /,
     )
-    assert.doesNotMatch(tpInvariance.stderr, /^(?:MIRROR_DECOY_FP|TP_INVARIANCE_REGRESSION) /m)
+    assert.doesNotMatch(tpInvariance.stderr, /^(?:MIRROR_DECOY_FP|FP_IDENTITY_MISS|TP_INVARIANCE_REGRESSION) /m)
   })
   test('a TP cell the baseline records as surviving that drops rejects (real TP-invariance fuzzer)', () => {
     // Every recorded FN re-recorded as surviving: to the real fuzzer each one is a TP this kernel now drops.
@@ -894,14 +894,11 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
     assert.equal(String(artifact.match(/^TP_INVARIANCE_REGRESSION /gm)?.length), count)
     assert.ok(lines.some(l => l.includes('KERNEL_TP_INVARIANCE_FUZZ_EXCERPT_TRUNCATED ')))
   })
-  test('a transformed clean twin that confirms rejects as a mirror-decoy FP (real TP-invariance fuzzer)', () => {
-    // The real CLI over an evaluator that confirms every transformed clean twin, never the recorded one.
-    const wt = tpWorktree(
-      'wt-mirror-decoy',
-      `import { registerHooks } from 'node:module'
+  // The real CLI over the real corpus with an evaluator that confirms the clean twins `confirms` selects.
+  const confirmingFuzzer = (confirms: string): string => `import { registerHooks } from 'node:module'
 const call = 'runFuzz(source.fixtures, source.evaluate,'
 const broken = \`runFuzz(source.fixtures, c =>
-  c.side === 'fp' && !source.fixtures.some(f => f.source === c)
+  c.side === 'fp' && ${confirms}
     ? { confirmed: true, reason: 'confirmed' }
     : source.evaluate(c),\`
 registerHooks({
@@ -914,13 +911,28 @@ registerHooks({
   },
 })
 await import(${JSON.stringify(REAL_TP_FUZZER)})
-`,
-    )
-    const { out, lines } = run(wt, join(scratch, 'state-mirror-decoy'))
-    assert.ok(out?.rejection, JSON.stringify(out))
-    assert.match(out.detail, /TP-invariance fuzzer rejected: MIRROR_DECOY_FP \{/)
-    assert.ok(lines.some(l => l.includes('KERNEL_TP_INVARIANCE_FUZZ_REJECT job=fuzz-stream')))
-  })
+`
+  for (const [name, title, confirms, prefix] of [
+    [
+      'mirror-decoy',
+      'a transformed clean twin that confirms rejects as a mirror-decoy FP',
+      '!source.fixtures.some(f => f.source === c)',
+      'MIRROR_DECOY_FP',
+    ],
+    [
+      'identity-miss',
+      'an untransformed clean twin that confirms rejects as an FP identity miss',
+      "c === source.fixtures.find(f => f.side === 'fp').source",
+      'FP_IDENTITY_MISS',
+    ],
+  ] as const)
+    test(`${title} (real TP-invariance fuzzer)`, () => {
+      const wt = tpWorktree(`wt-${name}`, confirmingFuzzer(confirms))
+      const { out, lines } = run(wt, join(scratch, `state-${name}`))
+      assert.ok(out?.rejection, JSON.stringify(out))
+      assert.match(out.detail, new RegExp(`TP-invariance fuzzer rejected: ${prefix} \\{`))
+      assert.ok(lines.some(l => l.includes('KERNEL_TP_INVARIANCE_FUZZ_REJECT job=fuzz-stream')))
+    })
   test('a TP-invariance fuzzer that reaches no verdict fails closed without a rejection', () => {
     for (const [name, body, why] of [
       [
