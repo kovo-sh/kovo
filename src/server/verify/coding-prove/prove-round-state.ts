@@ -353,6 +353,8 @@ export interface RoundDbSnapshotLedger {
   }[]
   /** The write bracket's third-tenant peer replay and the dispatch it rode (`null`: none armed). */
   peerReplay: DbPeerReplay | null
+  /** The proof's host-nominated write bracket peer (`ProofScriptInput.bracketPeer`; `null`: none nominated). */
+  nominatedPeer: string | null
   /** The round's read bracket (`null`: none opened). */
   read: ReadBracketState | null
   /** A G5b replay's own locate, consumed by the pre-window its dispatch opens (`null`: no replay in flight). */
@@ -387,6 +389,7 @@ export const newRoundExecLedgers = (): Pick<
     scope: null,
     snapshots: [],
     peerReplay: null,
+    nominatedPeer: null,
     read: null,
     replayLocated: null,
     createBracket: null,

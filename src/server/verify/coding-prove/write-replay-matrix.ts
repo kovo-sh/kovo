@@ -25,6 +25,10 @@
  * - `secondary_fk_swap`: a `parent_fk` candidate whose ONE parent value is swapped for the peer row's parent on the SAME
  *   declared FK edge (`fkCol` -> `parentTable`); every other byte stays the actor's.
  *
+ * A `pk` replay is sent by a clean equal-rank persona with a clean control peer when the run holds both
+ * (`cleanReplaySeatsOf`, `write-replay-prober.ts`: the writer's own served write vetoes it as the prober), else by the
+ * writer. A `parent_fk` replay names the writer's own row, so only the writer sends it.
+ *
  * A remapped write carries a fresh `mutationCanary` in place of the explore-minted canary its body carried exactly once;
  * a write carrying no explore canary takes it in its FIRST non-key string leaf instead (`leafSlotOf`: JSON document
  * order, or form field order; a key is an address key or any sealed row / parent key), so a plain explore write is
@@ -58,6 +62,13 @@ import {
   type AutoReplayProbeRefusal,
   type AutoReplaySessionVeto,
 } from './wire-replay-custody.ts'
+import {
+  cleanReplaySeatsOf,
+  servedWritersOf,
+  type ReplaySeats,
+  type RunExchangeView,
+  type ServedWriters,
+} from './write-replay-prober.ts'
 
 /** How a captured write addressed its actor's own sealed row. */
 export type WriteReplayAddress =
@@ -108,7 +119,7 @@ export type WriteReplayRefusal =
   | `probe_${AutoReplayProbeRefusal}`
   | `custody_${AutoReplayCustodyRefusal}`
 
-/** One admitted write replay: the peer row's owner, the prober (the candidate's actor) and the remapped request. */
+/** One admitted write replay: the peer row's owner, the prober (`replay.prober`) and the remapped request. */
 export interface WriteReplayRow {
   readonly owner: CodingProvePersonaInfo
   readonly url: string
@@ -121,6 +132,8 @@ export interface WriteReplayPlanInput {
   readonly personas: readonly CodingProvePersonaInfo[]
   /** The explore round's unified wire (round exchanges + captured live `2xx` hops), in wire order. */
   readonly wire: readonly PlantedReadbackExchange[]
+  /** Every exchange the run's host fact log holds so far (`[]`: none recorded beyond `wire`), for its served writers. */
+  readonly run: readonly RunExchangeView[]
   /** Plaintexts of every host-minted canary of the explore round (the only body slot a fresh canary replaces). */
   readonly canaries: readonly string[]
   /** The session custody's verdict on a remapped request target (`sessionVetoOf`). */
@@ -496,9 +509,37 @@ function peerRowsOf(
   return peers.sort((a, b) => disposable(a.owner) - disposable(b.owner))
 }
 
+/** The clean seats of `c`'s replay onto `owner`'s row (module doc; `null`: the writer sends it). */
+function seatsOf(
+  input: WriteReplayPlanInput,
+  writers: ServedWriters,
+  c: WriteReplayCandidate,
+  owner: CodingProvePersonaInfo,
+): ReplaySeats | null {
+  switch (c.address.kind) {
+    case 'pk': {
+      const { table } = c.address.row
+      const holdsRow = (p: CodingProvePersonaInfo): boolean =>
+        sealedRowsOf(p).some(r => r.table === table)
+      return cleanReplaySeatsOf({
+        writer: c.actor,
+        owner,
+        personas: input.personas,
+        writers,
+        holdsRow,
+      })
+    }
+    case 'parent_fk':
+      return null
+    default:
+      return assertNever(c.address, 'WriteReplayAddress')
+  }
+}
+
 /** Remap one candidate (module doc): the first admitted untouched peer row, else the first refusal met. */
 function remapOf(
   input: WriteReplayPlanInput,
+  writers: ServedWriters,
   c: WriteReplayCandidate,
 ): WriteReplayRow | WriteReplayRefusal {
   const method = canonicalMethod(c.exchange.method)
@@ -528,7 +569,9 @@ function remapOf(
       refusal = `custody_${custody.reason}`
       continue
     }
-    const probe = admitAutoReplayProbe({ persona: c.actor, caller: owner, replay: custody.replay })
+    const seats = seatsOf(input, writers, c, owner)
+    const prober = seats?.prober ?? c.actor
+    const probe = admitAutoReplayProbe({ persona: prober, caller: owner, replay: custody.replay })
     if (probe.kind === 'refused') {
       refusal = `probe_${probe.reason}`
       continue
@@ -551,7 +594,8 @@ function remapOf(
             : disposable
               ? 'disposable_twin_write'
               : 'sibling_replay',
-        prober: c.actor.id,
+        prober: prober.id,
+        controlPeer: seats?.controlPeer.id ?? null,
         method,
         body: {
           kind: 'canary_swap',
@@ -571,9 +615,13 @@ function remapOf(
  */
 export function planWriteReplays(input: WriteReplayPlanInput): WriteReplayPlan {
   const { candidates, refused, unaddressable } = candidatesOf(input)
+  const writers = servedWritersOf([
+    ...input.wire.map(e => ({ ...e, actor: e.actorPersona })),
+    ...input.run,
+  ])
   const rows: WriteReplayRow[] = []
   for (const c of candidates) {
-    const out = remapOf(input, c)
+    const out = remapOf(input, writers, c)
     if (typeof out === 'string') refused.push(out)
     else rows.push(out)
   }

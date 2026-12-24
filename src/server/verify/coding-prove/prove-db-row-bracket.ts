@@ -449,7 +449,13 @@ export async function bracketDbRowPreWindow(
   })
   const anon = anonDeleteControlArm(core, state, hop, decoded, onCounter)
   const arm: CausalArm = intent.mode === 'delete' ? anon : { ...anon, code: 'control_first_anon' }
-  const peer = bracketPeerOf(core, address, liveOwnedIn(state, ['s0PreControl']), hop.persona)
+  const peer = bracketPeerOf(
+    core,
+    address,
+    liveOwnedIn(state, ['s0PreControl']),
+    hop.persona,
+    state.dbRowSnapshots.nominatedPeer,
+  )
   const demandKey = controlDemandKeyOf(core, state, decoded.operationKey, hop.resolvedHref)
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
   const peerArm =
@@ -618,7 +624,13 @@ export async function armDbRowDiffRequest(
   const anon = controls.find(e => e.roleTag === 'anon')
   if (anon === undefined) return { kind: 'unarmed', reason: 'db_bracket_anon_control_missing' }
   // G1: the third-tenant peer's replay is the outsider (the kernel never discharges on an anonymous denial alone).
-  const peer = bracketPeerOf(core, scope, liveOwnedIn(state, ['s0PreControl']), probe.actorPersona)
+  const peer = bracketPeerOf(
+    core,
+    scope,
+    liveOwnedIn(state, ['s0PreControl']),
+    probe.actorPersona,
+    state.dbRowSnapshots.nominatedPeer,
+  )
   const outsider = controls.find(e => e.roleTag === 'control' && e.actorPersona === peer)
   if (peer === null || outsider === undefined)
     return { kind: 'unarmed', reason: 'db_bracket_outsider_control_missing' }
