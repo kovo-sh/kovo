@@ -11,7 +11,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { isCutoverStream, parseDeliverableCheck } from '../scripts/lib/cutover-manifest-check.mts'
-import { resolverBrief, resolverStream } from '../scripts/lib/kovo-dispatch-target-branch.mts'
+import {
+  type ResolverRequest,
+  resolveTargetSyncConflict,
+  resolverBrief,
+  resolverStream,
+} from '../scripts/lib/kovo-dispatch-target-branch.mts'
 import type { ProcessRow } from '../scripts/lib/merge-train-dispatch-owners.mts'
 import {
   type BriefFinding,
@@ -25,6 +30,18 @@ const { lintDispatchJobs } = (await import(
 )) as {
   lintDispatchJobs(jobs: Array<{ stream: string; promptFile: string }>): {
     jobs: Array<{ status: string; findings?: Array<{ id: string }> }>
+  }
+}
+
+const { parseDispatchArgs } = (await import(
+  new URL('../scripts/kovo-dispatch.mjs', import.meta.url).href
+)) as {
+  parseDispatchArgs(argv: string[]): {
+    allowKernel: boolean
+    kernelReview: boolean
+    targetBranch: string | null
+    noTargetSync?: boolean
+    autoRepair?: number
   }
 }
 
@@ -182,4 +199,78 @@ test('a target-sync resolver stream is never cutover-shaped, so its generated br
     resolverStream('agents/c-arm-identity-cutover', now),
     'tsync-agents_c_arm_identity_cutover_20261223231151',
   )
+})
+
+test('a kernel-touching target-sync resolver always takes the kernel review lane; a non-kernel one takes neither flag', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-tsync-kernel-lane-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const repo = join(root, 'repo')
+  const env = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'tsync fixture',
+    GIT_AUTHOR_EMAIL: 'tsync@example.test',
+    GIT_COMMITTER_NAME: 'tsync fixture',
+    GIT_COMMITTER_EMAIL: 'tsync@example.test',
+  }
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', env }).trim()
+  mkdirSync(join(repo, 'scripts'), { recursive: true })
+  mkdirSync(join(repo, 'src'), { recursive: true })
+  git('init', '-q', '-b', 'main')
+  writeFileSync(join(repo, 'scripts/kernel-manifest.json'), JSON.stringify({ files: ['src/k.ts'] }))
+  writeFileSync(join(repo, 'src/k.ts'), 'export const k = 1\n')
+  writeFileSync(join(repo, 'src/a.ts'), 'export const a = 1\n')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'base')
+  const upstream = { ref: 'origin/main', sha: git('rev-parse', 'HEAD') }
+  const branch = (ref: string, file: string) => {
+    git('checkout', '-q', '-b', ref, upstream.sha)
+    writeFileSync(join(repo, file), 'export const changed = 2\n')
+    git('commit', '-q', '-am', `touch ${file}`)
+  }
+  branch('agents/int-kernel', 'src/k.ts')
+  branch('agents/int-plain', 'src/a.ts')
+
+  const resolve = async (ref: string) => {
+    const reqs: ResolverRequest[] = []
+    const lines: string[] = []
+    const out = await resolveTargetSyncConflict({
+      conflict: { ok: false, status: 'conflict', upstream, files: ['src/a.ts'], line: 'conflict' },
+      ref,
+      repoRoot: repo,
+      script: 'scripts/kovo-dispatch.mjs',
+      scratchRoot: root,
+      pool: 'auto',
+      run: async req => (reqs.push(req), { exit: 0 }),
+      resync: async () => ({ ok: true, status: 'merged', sha: 'b'.repeat(40), line: 'synced' }),
+      say: line => lines.push(line),
+      now: () => new Date('2026-12-23T23:11:51.000Z'),
+    })
+    assert.equal(out.ok, true, out.line)
+    assert.equal(reqs.length, 1)
+    return { req: reqs[0]!, lines }
+  }
+
+  const kernel = await resolve('agents/int-kernel')
+  assert.deepEqual(kernel.req.kernelFiles, ['src/k.ts'])
+  assert.ok(kernel.req.argv.includes('--allow-kernel'), kernel.req.argv.join(' '))
+  assert.ok(kernel.req.argv.includes('--kernel-review'), kernel.req.argv.join(' '))
+  assert.ok(kernel.lines.some(l => l.includes('kernel_lane=review')), kernel.lines.join('\n'))
+  // The dispatcher accepts --kernel-review beside --target-branch / --no-target-sync / --auto-repair 0 / --no-auto-escalate.
+  const parsed = parseDispatchArgs(kernel.req.argv.slice(1))
+  assert.equal(parsed.allowKernel, true)
+  assert.equal(parsed.kernelReview, true)
+  assert.equal(parsed.targetBranch, 'agents/int-kernel')
+  assert.equal(parsed.noTargetSync, true)
+  assert.equal(parsed.autoRepair, 0)
+
+  const plain = await resolve('agents/int-plain')
+  assert.deepEqual(plain.req.kernelFiles, [])
+  assert.equal(plain.req.argv.includes('--allow-kernel'), false, plain.req.argv.join(' '))
+  assert.equal(plain.req.argv.includes('--kernel-review'), false, plain.req.argv.join(' '))
+  const plainParsed = parseDispatchArgs(plain.req.argv.slice(1))
+  assert.equal(plainParsed.allowKernel, false)
+  assert.equal(plainParsed.kernelReview, false)
 })
