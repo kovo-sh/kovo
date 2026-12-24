@@ -99,24 +99,7 @@ import type {
   RouteLedgerFold,
   SwarmRouteLedgerOptions,
 } from './swarm-route-ledger-types.ts'
-export type {
-  DiscoveredRouteOrigin,
-  RouteSighting,
-  LedgerPersona,
-  UnprovedLive2xxOp,
-  RouteStrataGap,
-  RouteLedgerCoverage,
-  RouteLedgerTally,
-  WireAnomalyKind,
-  WireAnomalyOrigin,
-  WireAnomaly,
-  RouteLedgerRoundFold,
-  RouteLedgerFactKind,
-  RouteLedgerFact,
-  RouteLedgerDelta,
-  RouteLedgerFold,
-  SwarmRouteLedgerOptions,
-} from './swarm-route-ledger-types.ts'
+export type * from './swarm-route-ledger-types.ts'
 
 /** `/kovo-shared/<file>`: one raw JSONL line per explored exchange of the whole run. */
 export const ROUTE_LEDGER_FILE = 'route-ledger.jsonl'
