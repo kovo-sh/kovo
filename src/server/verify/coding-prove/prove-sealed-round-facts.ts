@@ -36,6 +36,8 @@ const COMPOSITE_MINT_OF_LEDGER_KIND: Readonly<Record<RoundLedgerMintKind, ProveM
   booleanOperandA: 'booleanOperands',
   booleanOperandEqual: 'booleanOperands',
   booleanOperandUnequal: 'booleanOperands',
+  // Minted only beside the script's bound `victimCanary`, so it adds no kind of its own.
+  prg_witness: 'victimCanary',
 }
 const compositeMintOf = (kind: string): string | null =>
   Object.hasOwn(COMPOSITE_MINT_OF_LEDGER_KIND, kind)

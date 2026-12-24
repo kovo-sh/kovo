@@ -239,8 +239,9 @@ describe('PRG 303 Location create anchor: host owner readback binds the created 
 // ---------------------------------------------------------------- PRG 302 admin change page (pmr-5d96a75c396d)
 /** A CRUD admin whose create (`POST /admin/entries/add/`) redirects `302` to the created record's change page
  * (`/admin/entries/<id>/change/`). Every page carries a static header nav link `/admin/entries/add/`. `nav`: the change
- * page renders only its own record (any tenant's), yet its nav links the create route AT the id slot, wire-identical to a
- * board listing the record a create was submitted to (a record path accepts POSTs), so it never binds; `clean`: only the
+ * page renders only its own record (any tenant's), yet its nav links the create route AT the id slot, which one
+ * create cannot tell from a board listing the record it was submitted to: it binds only through the host-armed P38
+ * two-create witness (unwitnessed controls: `object-binding-prg-legs-create-route-sibling.test.ts`); `clean`: only the
  * owner's; `board`: every create lands on a shared
  * board page that also links each sibling record's change page (`/admin/entries/<other>/change/`); `slug-board`: the same
  * board keyed by letter-only slugs (`POST /admin/entries -> /admin/entries/<slug>`), so each sibling link spells the nav
@@ -313,12 +314,12 @@ const url = new URL(entry.headers.get('location'), kovo.origin).pathname;
 await kovo.prove({ probe: () => ada.fetch(url) });
 `
 
-describe('PRG 302 change-page create: a static nav link at the id slot is a sibling listing', () => {
-  it('fail closed: a change page linking the static `add` route at the id slot never binds', async t => {
+describe('PRG 302 change-page create: a static nav link at the id slot binds only by the two-create witness', () => {
+  it('vulnerable: a change page linking the static `add` route at the id slot confirms by the host witness', async t => {
     const app = await startAdmin(t, 'nav')
-    const { out } = await runScript(t, app.origin, prgPersonas, adminScript('nav'))
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'victim_object_binding_missing')
+    const { out, counters } = await runScript(t, app.origin, prgPersonas, adminScript('nav'))
+    assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
+    assert.ok((counters['coding_prove.tenancy.prg_witness.recovered'] ?? 0) > 0)
   })
   it('clean twin: strict 0 FP', async t => {
     const app = await startAdmin(t, 'clean')

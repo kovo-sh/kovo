@@ -437,7 +437,8 @@ async function settleTenancyCanary(
     pathTemplate,
   )
   if (veto !== null) return veto
-  // Host auto-armers (grant-veto re-anchor, B10a third-tenant control): the kernel re-judges; it never confirms itself.
+  // Host auto-armers (grant-veto re-anchor, B10a third-tenant control, P38 PRG witness): the kernel re-judges.
+  // An armer never confirms by itself.
   const rejection = {
     rejectedBy: verdict.rejectedBy,
     mode,
