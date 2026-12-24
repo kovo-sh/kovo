@@ -1,9 +1,10 @@
 /**
  * Frozen `S_0` forkability of a run's target (`layer: core`, pure types: no engine I/O, no runtime exports).
  *
- * A target is attested ONCE, at the initial snapshot, as `forkable` or `permanently_unforkable`. Only the second lets a
- * proof round run on the live target, so it can never be read out of a passing engine fault: every standing reason
- * carries the topology that proves it, and anything the engine could not settle is an `unsettled` reading instead.
+ * A target is attested ONCE, at the initial snapshot (`no_lab_db`: once per primary container), as `forkable` or
+ * `permanently_unforkable`. Only the second lets a proof round run on the live target, so it can never be read out of
+ * a passing engine fault: every standing reason carries the topology that proves it, and anything the engine could
+ * not settle is an `unsettled` reading instead.
  */
 declare const S0_ATTESTED: unique symbol
 
@@ -12,7 +13,11 @@ export type StandingUnforkableReason =
   /** ONLY the static run-open binding of a remote / non-lab run (never a runtime `template_retargeting`). */
   | 'run_has_no_lab'
   | 'engine_unforkable'
-  /** ONLY a lab Kovo booted itself, its every container up around a second discovery; never an attached stack. */
+  /**
+   * ONLY a lab Kovo booted itself, its every container up around a second discovery; never an attached stack. State the
+   * primary keeps in its own process memory or RAM is accepted: no database file or server holds it, and no fork could
+   * copy it. It is about one primary container: a patch swap that replaces it has the target attested again.
+   */
   | 'no_lab_db'
   | 'db_connections_ambiguous'
   /** ONLY a static DSN / env no fork can rewrite. */

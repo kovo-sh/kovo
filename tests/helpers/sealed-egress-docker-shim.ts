@@ -46,6 +46,10 @@ export interface ShimContainer {
   readonly entrypoint?: readonly string[]
   readonly cmd?: readonly string[]
   readonly mounts: readonly ShimMount[]
+  /** Its `--tmpfs` targets and options (none when omitted). */
+  readonly tmpfs?: Readonly<Record<string, string>>
+  /** Whether it runs `--read-only` (it does not when omitted). */
+  readonly readonlyRootfs?: boolean
   /** `hostIp`: the host address it is published on (`127.0.0.1` when omitted); one entry per address. */
   readonly ports: readonly {
     readonly container: number
@@ -149,6 +153,9 @@ function containerDoc(c: ShimContainer, at: number, topology: ShimTopology): Doc
       NetworkMode: network,
       AutoRemove: c.lifecycle.kind === 'one_off',
       PortBindings: bindings,
+      IpcMode: 'private',
+      Tmpfs: c.tmpfs ?? null,
+      ReadonlyRootfs: c.readonlyRootfs ?? false,
     },
     Mounts: c.mounts.map(m =>
       m.kind === 'volume'

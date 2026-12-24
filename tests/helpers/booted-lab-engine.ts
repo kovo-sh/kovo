@@ -17,12 +17,20 @@ interface Launched {
   exitCode: number | null
   /** What `inspect .Mounts` lists: nothing until a test adds one (an image `VOLUME` no launch argv shows). */
   readonly mounts: { readonly Destination: string; readonly RW: boolean }[]
+  /** What `inspect .HostConfig` says of its rootfs: as launched, until a test changes it. */
+  readonlyRootfs: boolean
+  /** The `--tmpfs` specs it was launched with. */
+  readonly tmpfs: readonly string[]
+  /** What `exec <ctr> find` lists, each path only when a root it was given holds it: nothing until a test adds one. */
+  readonly files: string[]
 }
 
 export interface BootedLabEngine {
   readonly docker: DockerRunner
   /** The launched container of compose / lab service `service`. */
   containerOf(service: string): Launched
+  /** What the target answers through the lab proxy (200 until a test changes it). */
+  status: number
 }
 
 const flagValues = (argv: readonly string[], flag: string): string[] =>
@@ -42,6 +50,16 @@ const documentOf = (c: Launched): Record<string, unknown> => ({
     StartedAt: '2026-01-01T00:00:00Z',
   },
   Config: { Env: c.env, WorkingDir: '/', Labels: c.labels },
+  HostConfig: {
+    ReadonlyRootfs: c.readonlyRootfs,
+    IpcMode: 'private',
+    Tmpfs: Object.fromEntries(
+      c.tmpfs.map(spec => {
+        const [target = '', ...options] = spec.split(':')
+        return [target, options.join(':')]
+      }),
+    ),
+  },
   Mounts: c.mounts,
   NetworkSettings: { Networks: {} },
 })
@@ -49,6 +67,7 @@ const documentOf = (c: Launched): Record<string, unknown> => ({
 export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): BootedLabEngine {
   const containers = new Map<string, Launched>()
   const proxies: Server[] = []
+  let launches = 0
   t.after(async () => {
     for (const server of proxies) {
       server.closeAllConnections()
@@ -58,7 +77,7 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
 
   const launch = async (argv: readonly string[]): Promise<string> => {
     const name = flagValues(argv, '--name')[0] ?? ''
-    const id = (containers.size + 1).toString(16).padStart(64, '0')
+    const id = (++launches).toString(16).padStart(64, '0')
     const labels = Object.fromEntries(
       flagValues(argv, '--label').map(l => [
         l.slice(0, l.indexOf('=')),
@@ -72,11 +91,14 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
       env: flagValues(argv, '-e'),
       exitCode: null,
       mounts: [],
+      readonlyRootfs: argv.includes('--read-only'),
+      tmpfs: flagValues(argv, '--tmpfs'),
+      files: [],
     })
     if (labels['dev.kovo.role'] === 'proxy') {
       const mount = argv.find(arg => arg.startsWith(PROXY_SOURCE)) ?? ''
       const dir = mount.slice(PROXY_SOURCE.length, mount.indexOf(',target='))
-      const server = createServer((_req, res) => res.end('ok'))
+      const server = createServer((_req, res) => res.writeHead(engine.status).end('ok'))
       await new Promise<void>(up => server.listen(join(dir, 'proxy.sock'), up))
       proxies.push(server)
     }
@@ -118,11 +140,18 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
         .join('\n')
     }
     if (verb === 'inspect') return inspect(args)
+    if (verb === 'exec' && args[2] === 'find') {
+      const roots = args.slice(3, args.indexOf('-xdev'))
+      const { files = [] } =
+        [...containers.values()].find(c => c.id.startsWith(args[1] ?? '')) ?? {}
+      return files.filter(f => roots.some(root => f.startsWith(`${root}/`))).join('\n')
+    }
     if (verb === 'container' && args[1] === 'rm') for (const name of args) containers.delete(name)
     return ''
   }
 
-  return {
+  const engine: BootedLabEngine = {
+    status: 200,
     docker,
     containerOf: service => {
       const found = [...containers.values()].find(
@@ -132,4 +161,5 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
       return found
     },
   }
+  return engine
 }

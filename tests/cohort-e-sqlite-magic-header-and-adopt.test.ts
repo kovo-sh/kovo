@@ -60,7 +60,7 @@ describe('1. magic-header SQLite discovery', () => {
       },
     }
     const found = await discoverSqliteFiles(
-      { id: 'ctr-app', workdir: app, mounts: [] },
+      { id: 'ctr-app', workdir: app, mounts: [], ram: { tmpfs: [], shm: 'absent' } },
       exec,
       signal,
     )

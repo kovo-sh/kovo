@@ -263,7 +263,8 @@ describe('4. an unsearchable sidecar directory', () => {
   const req = [{ persona: 'alice', plaintext: M.c }]
 
   test('discovery prunes the OS-attested directory and reports it as typed provenance', async () => {
-    const meta = { id: 'ctr-side', workdir: '/opt/side', mounts: [] }
+    const ram = { tmpfs: [], shm: 'absent' } as const
+    const meta = { id: 'ctr-side', workdir: '/opt/side', mounts: [], ram }
     const exec: DbPlantExecutor = {
       async run(argv) {
         assertSandboxRuleArgv(argv, 'lab')
