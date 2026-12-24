@@ -224,11 +224,7 @@ describe('kovo.diff over persisted POST /graphql: quiet probe -> control and cre
     assert.equal(count('coding_prove.rejected.missing_same_object_anon_control'), 0)
     assert.equal(count('coding_prove.rejected.intervening_victim_mutation'), 0)
     assert.deepEqual([count(REPLAYED), count(CONTROL_FIRST)], [1, 3])
-    const tail = [
-      'alice Workspace 200',
-      'anon Workspace 401',
-      'bob Workspace 200',
-    ]
+    const tail = ['alice Workspace 200', 'anon Workspace 401', 'bob Workspace 200']
     // The replaced first attempt, then the two confirming rounds.
     assert.deepEqual(wire, [
       'bob CreateWorkspace 200',
