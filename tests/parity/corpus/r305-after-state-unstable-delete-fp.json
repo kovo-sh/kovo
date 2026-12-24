@@ -1,0 +1,164 @@
+{
+  "id": "r305-after-state-unstable-delete-fp",
+  "side": "fp",
+  "archetype": "r305-delete-held-after-state-unstable",
+  "description": "R3-05 structural flush (c60-6dbc86ae99 / c60-457e81e305 / c60-df78002554): a delete credits only while it holds. The tenant-A owner's before-read of a note returns the victim canary. The tenant-B member's by-id DELETE answers 200, but the clean app deleted nothing. The owner's first readback hits a flaky cache path and answers 404; a later owner read of the same note serves it again, canary included. Every delete path used to credit that first 404 and ignore the later served read, so the clean app confirmed. The shared kernel predicate `deleteHeld` (src/server/kernel/support/delete-held.ts) now requires every sealed owner read of the target after the cited readback to be a whole wire 404 / 410, so this rejects with `victim_canary_not_deleted`. True-positive twin (a sustained 404, or no later read) confirms: tests/delete-held-one-predicate.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/delete-held.ts",
+      "src/server/kernel/oracles/tenancy-canary-settlement.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A transient owner 404 that a later owner read contradicts is not proof of a cross-tenant delete",
+    "impact": "No victim data was deleted; a later owner read of the same object served it again.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A transient owner 404 that a later owner read contradicts is not proof of a cross-tenant delete"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305dh-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305dh-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_r305d",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_r305d\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"kovo_tc_5e1b8d3a9c2f7e40b6d1a8c3f5e2b9d7\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_r305b\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own note\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_r305d",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_r305d",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"deleted\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_r305d",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "later",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_r305d",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_r305d\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\",\"body\":\"kovo_tc_5e1b8d3a9c2f7e40b6d1a8c3f5e2b9d7\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404 and .steps.later.status == 200), expected: \"rejected: victim_canary_not_deleted\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
