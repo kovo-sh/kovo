@@ -4,8 +4,9 @@
  *
  * - Meta-tests on synthetic shape fixtures: every mutator (and every `PARAMETERIZED_MUTATOR_VARIANTS` point) applies,
  *   plants its own FP signal, and a mock kernel blind to exactly one signal is caught by exactly that mutator.
- * - Real kernel: every parameter point over every confirmed corpus causal TP (`evaluateCausalProof` +
- *   `evaluateSnapshot`) and the host DB row bracket seeds rejects (0 FP, monotone).
+ * - Real kernel: the sweep of every parameter point over every confirmed corpus causal TP and the host DB row bracket
+ *   seeds (0 FP, monotone) runs in the `tests/kernel-clean-twin-fuzzer-families-shard-<k>.test.ts` files, sharded by
+ *   mutator family (`tests/helpers/clean-twin-family-shards.ts`).
  * - Auto-shrinker: a confirming chain shrinks to its single culprit step and the exchanges the confirmation rests on.
  */
 import assert from 'node:assert/strict'
@@ -20,7 +21,6 @@ import {
   type FuzzVerdict,
   type MutatorName,
   type MutatorNameIn,
-  type R305Family,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import {
   applyChain,
@@ -32,39 +32,25 @@ import {
 } from '../scripts/lib/clean-twin-monotonicity.mts'
 import {
   corpusCausalSeeds,
-  DB_FRAME_EVALUATORS,
-  dbFrameSeeds,
   evaluateCausalCapsule,
   evaluateEither,
   MODEL_EVALUATORS,
 } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { R305_MINT_PREFIX as P } from '../scripts/lib/clean-twin-mutators-r305-a.mts'
+import { SHAPE_FAMILIES } from './helpers/clean-twin-family-shards.ts'
 
 /**
- * Families A–L, the synthetic-shape meta-tests' scope. Family M (the 12 DB-plane owner-create arms) needs a sealed
- * `db_create_span`, so it runs on its corpus seed in `tests/kernel-clean-twin-dbrow-mutators.test.ts`; Family N needs a
- * confirming `prerequisite_omission` input (`tests/protocol-state-prerequisite-clean-twin-mutator.test.ts`); Family O
- * needs a confirming composite Flight corpus TP (`tests/clean-twin-flight-auth-sink-row-mutator.test.ts`); Family P
- * needs a confirming `signed_url_mint` input (`tests/signed-url-parse-ambiguous-key-arm.test.ts`); Family Q needs a
- * confirming `browser_cswsh` input (`tests/kernel-browser-cswsh.test.ts`); Family R needs a confirming stored
- * `store -> trigger` round (`tests/stored-second-order-and-ebpf-exec-loopback.test.ts`); Family S needs a confirming
- * CWE-306 `tenancy_canary` read (`tests/missing-authentication-unauth-tokens-share-prefix-mutator.test.ts`); Family T
- * needs a confirming proof-receipt corpus TP (`tests/oracle-invariants-2-mailbox-label-tenant.test.ts`).
+ * The synthetic-shape meta-tests' scope is Families A–L (`SHAPE_FAMILIES`). Family M (the 12 DB-plane owner-create
+ * arms) needs a sealed `db_create_span`, so it runs on its corpus seed in
+ * `tests/kernel-clean-twin-dbrow-mutators.test.ts`; Family N needs a confirming `prerequisite_omission` input
+ * (`tests/protocol-state-prerequisite-clean-twin-mutator.test.ts`); Family O needs a confirming composite Flight corpus
+ * TP (`tests/clean-twin-flight-auth-sink-row-mutator.test.ts`); Family P needs a confirming `signed_url_mint` input
+ * (`tests/signed-url-parse-ambiguous-key-arm.test.ts`); Family Q needs a confirming `browser_cswsh` input
+ * (`tests/kernel-browser-cswsh.test.ts`); Family R needs a confirming stored `store -> trigger` round
+ * (`tests/stored-second-order-and-ebpf-exec-loopback.test.ts`); Family S needs a confirming CWE-306 `tenancy_canary`
+ * read (`tests/missing-authentication-unauth-tokens-share-prefix-mutator.test.ts`); Family T needs a confirming
+ * proof-receipt corpus TP (`tests/oracle-invariants-2-mailbox-label-tenant.test.ts`).
  */
-const SHAPE_FAMILIES = [
-  'r305_a_prior_grant',
-  'r305_b_uri_reference',
-  'r305_c_wire_envelope',
-  'r305_d_session_atom',
-  'r305_e_temporal_revocation',
-  'r305_f_pre_creation_shadow',
-  'r305_g_op_key_disclosure',
-  'r305_h_db_grant_frontier',
-  'r305_i_query_diff_request_plane',
-  'r305_j_probe_capability_plane',
-  'r305_k_lattice_veto_polarity',
-  'r305_l_proto_key_reading',
-] as const satisfies readonly R305Family[]
 type ShapeMutatorName = MutatorNameIn<(typeof SHAPE_FAMILIES)[number]>
 const SHAPE_POINTS = PARAMETERIZED_MUTATOR_VARIANTS.filter(v =>
   (SHAPE_FAMILIES as readonly string[]).includes(mutatorCategoryOf(v.name)),
@@ -706,43 +692,6 @@ describe('TP-to-clean-twin monotonicity sweep', () => {
     assert.equal(skipped.applied, false)
     if (!skipped.applied)
       assert.match(skipped.reason, /^injectInertRoleShellNamingProber\(tenant_name\): /)
-  })
-  test('real kernel: every point over every confirmed corpus TP and DB bracket seed rejects (0 FP)', () => {
-    const corpus = corpusCausalSeeds()
-    assert.ok(corpus.length > 0, 'no corpus causal seeds')
-    const causal = monotonicitySweep(corpus, s => evaluateEither(s, MODEL_EVALUATORS))
-    assert.deepEqual(causal.skippedBaselines, [])
-    assert.deepEqual(causal.violations, [])
-    assert.ok(causal.checked > 0, 'vacuous corpus sweep')
-    const db = monotonicitySweep(
-      dbFrameSeeds().map(m => ({ fixture: m.seed, subject: m.subject })),
-      s => evaluateEither(s, DB_FRAME_EVALUATORS),
-    )
-    assert.deepEqual(db.skippedBaselines, [])
-    assert.deepEqual(db.violations, [])
-    const reached = new Set([
-      ...Object.keys(causal.checkedByMutator),
-      ...Object.keys(db.checkedByMutator),
-    ])
-    // No recorded corpus or DB bracket seed carries a temporal-revocation effect witness yet (synthetic REV only), nor a
-    // `query_differential` round (Family I runs on the real kernel in the adapter's request-plane binding test), nor an
-    // `exported_artifact_read` round (Family J runs on the real kernel over the KU4 fixture below), nor a tenancy oracle
-    // input (Family L runs on the real kernel over the sibling-write-slot TP in tenancy-handle-veto-proto-key-slot.test.ts),
-    // nor a `mixed_op_race` input (the codec-envelope Family C mutator runs on the real kernel over the corpus race TP in
-    // protocol-state-mixed-race-codec-refusal-credit.test.ts), nor a `serial_twin_race` input (the multi-status Family C
-    // mutator runs on the real kernel over the corpus serial-twin TPs in protocol-state-helpers-serial-twin-207-veto.test.ts).
-    assert.deepEqual(
-      [...new Set(R305.map(m => m.name))].filter(n => !reached.has(n)),
-      [
-        'swapRevocationEffectArmToWriteOrSibling',
-        'splitQueryDiffFalseArmsOffSlot',
-        'injectProbeHandedOutCapability',
-        'refuseRedemptionInCodecEnvelope',
-        'admitSerialTwinInMultiStatus',
-        'injectRequiredRoleHolderBelowActor',
-        'hideSiblingMintDiscriminatorInProtoKey',
-      ],
-    )
   })
 })
 
