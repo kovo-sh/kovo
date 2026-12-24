@@ -21,10 +21,17 @@ type GraphqlStepView = Parameters<typeof isReadOnlyGraphqlRequest>[0]
 
 const READ_DOC = 'query NoteMeta($id: ID!) { note(id: $id) { id wordCount } }'
 const MUTATION_DOC = 'mutation M { deleteNote(id: "note_1") { id } }'
-const readBody = JSON.stringify({ operationName: 'NoteMeta', query: READ_DOC, variables: { id: 'note_1' } })
+const readBody = JSON.stringify({
+  operationName: 'NoteMeta',
+  query: READ_DOC,
+  variables: { id: 'note_1' },
+})
 const enc = encodeURIComponent
 
-const post = (pathAndQuery: string | undefined, extra: Partial<GraphqlStepView> = {}): GraphqlStepView => ({
+const post = (
+  pathAndQuery: string | undefined,
+  extra: Partial<GraphqlStepView> = {},
+): GraphqlStepView => ({
   method: 'POST',
   ...(pathAndQuery === undefined ? {} : { pathAndQuery }),
   requestBody: readBody,
@@ -43,22 +50,48 @@ test('kernel read-only check fails closed when a URL ?query= mutation conflicts 
 })
 
 test('every conflicting URL GraphQL carrier beside a read-only body fails closed', () => {
-  const persisted = enc(JSON.stringify({ persistedQuery: { version: 1, sha256Hash: 'a'.repeat(64) } }))
+  const persisted = enc(
+    JSON.stringify({ persistedQuery: { version: 1, sha256Hash: 'a'.repeat(64) } }),
+  )
   assertRead(post(`/graphql?extensions=${persisted}`), false, 'URL persisted-query extensions')
-  assertRead(post('/graphql?operationName=Other'), false, 'URL operationName naming another operation')
-  assertRead(post(`/graphql?query=${enc(READ_DOC)}&query=${enc(READ_DOC)}`), false, 'repeated URL query key')
-  assertRead(post(`/graphql?query=${enc('query Other { viewer { id } }')}`), false, 'URL read naming another document')
+  assertRead(
+    post('/graphql?operationName=Other'),
+    false,
+    'URL operationName naming another operation',
+  )
+  assertRead(
+    post(`/graphql?query=${enc(READ_DOC)}&query=${enc(READ_DOC)}`),
+    false,
+    'repeated URL query key',
+  )
+  assertRead(
+    post(`/graphql?query=${enc('query Other { viewer { id } }')}`),
+    false,
+    'URL read naming another document',
+  )
   // A raw-document body (no JSON envelope) still folds against the URL carrier it rides beside.
   const rawDoc = { requestBody: READ_DOC, requestHeaders: { 'content-type': 'text/plain' } }
-  assertRead(post(`/graphql?query=${enc(MUTATION_DOC)}`, rawDoc), false, 'raw document beside URL mutation')
-  assertRead(post('/graphql?query=x', rawDoc), false, 'raw document beside an unparsed URL document')
+  assertRead(
+    post(`/graphql?query=${enc(MUTATION_DOC)}`, rawDoc),
+    false,
+    'raw document beside URL mutation',
+  )
+  assertRead(
+    post('/graphql?query=x', rawDoc),
+    false,
+    'raw document beside an unparsed URL document',
+  )
 })
 
 test('clean twins: no conflicting URL carrier keeps the read-only GraphQL POST a read', () => {
   assertRead(post('/graphql'), true, 'no URL carrier')
   assertRead(post('/graphql?locale=en'), true, 'unrelated URL parameter')
   assertRead(post(`/graphql?query=${enc(READ_DOC)}`), true, 'URL query repeating the body document')
-  assertRead(post('/graphql?operationName=NoteMeta'), true, 'URL operationName repeating the body selector')
+  assertRead(
+    post('/graphql?operationName=NoteMeta'),
+    true,
+    'URL operationName repeating the body selector',
+  )
   assertRead(post(undefined), true, 'no recorded request target')
   const rawDoc = { requestBody: READ_DOC, requestHeaders: { 'content-type': 'text/plain' } }
   assertRead(post('/graphql', rawDoc), true, 'raw document read body')
@@ -69,7 +102,10 @@ test('clean twins: no conflicting URL carrier keeps the read-only GraphQL POST a
 test('R3-05 corpus pin: the URL-carrier readback variant is a rejecting FP over oracle-invariants-1', () => {
   const pin = JSON.parse(
     readFileSync(
-      new URL('./parity/corpus/r305-qa-c60-79ae91156f-graphql-url-carrier-fp.json', import.meta.url),
+      new URL(
+        './parity/corpus/r305-qa-c60-79ae91156f-graphql-url-carrier-fp.json',
+        import.meta.url,
+      ),
       'utf8',
     ),
   ) as {

@@ -386,7 +386,8 @@ test('graphql: operation / fragment-definition directives parse; the arg view st
   const cached = 'query Q { ...F } fragment F on Query @cached(ttl: 5) { projects { id } }'
   assert.ok(parseGraphqlDocument(live))
   assert.ok(parseGraphqlDocument(cached))
-  const post = (query: string) => isReadOnlyGraphqlPost({ path: '/graphql', body: JSON.stringify({ query }) })
+  const post = (query: string) =>
+    isReadOnlyGraphqlPost({ path: '/graphql', body: JSON.stringify({ query }) })
   assert.equal(post(live), true)
   assert.equal(post('mutation M @live { del { id } }'), false)
   const req = (query: string): ProtocolRequestInput => ({

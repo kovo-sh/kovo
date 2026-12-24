@@ -52,7 +52,8 @@ function constantUrlPlane(arg: ts.Expression | undefined): boolean {
   let spread = false
   for (const p of arg.properties) {
     if (ts.isSpreadAssignment(p)) spread = true
-    const name = p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : null
+    const name =
+      p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : null
     if (name !== 'path') continue
     if (!ts.isPropertyAssignment(p)) return false
     return ts.isStringLiteral(p.initializer) || ts.isNoSubstitutionTemplateLiteral(p.initializer)
@@ -106,15 +107,21 @@ const isProductionTs = (rel: string): boolean =>
 
 function check(ctx: RepoInvariantContext): string[] {
   const out: string[] = []
-  if (!ctx.exists(PRIMITIVE_FILE) || !ctx.read(PRIMITIVE_FILE).includes(`export function ${PRIMITIVE}(`))
-    out.push(`${PRIMITIVE_FILE}: the shared \`${PRIMITIVE}\` request-level read verdict is missing (fail closed)`)
+  if (
+    !ctx.exists(PRIMITIVE_FILE) ||
+    !ctx.read(PRIMITIVE_FILE).includes(`export function ${PRIMITIVE}(`)
+  )
+    out.push(
+      `${PRIMITIVE_FILE}: the shared \`${PRIMITIVE}\` request-level read verdict is missing (fail closed)`,
+    )
   else if (exportsBodyOnly(ctx.sourceFile(PRIMITIVE_FILE)))
     out.push(
       `${PRIMITIVE_FILE}: body-only-classifier: \`${BODY_ONLY}\` is exported; keep it protocol-private and export ` +
         `only the request-level \`${PRIMITIVE}\``,
     )
   for (const rel of KEPT.keys())
-    if (!ctx.exists(rel)) out.push(`${rel}: kept constant-path caller vanished; delete its KEPT entry`)
+    if (!ctx.exists(rel))
+      out.push(`${rel}: kept constant-path caller vanished; delete its KEPT entry`)
   if (!ctx.exists(SRC)) return out
   for (const rel of ctx.files(SRC)) {
     if (!isProductionTs(rel) || rel.startsWith(PROTOCOL)) continue
@@ -127,7 +134,7 @@ function check(ctx: RepoInvariantContext): string[] {
           ? `${rel}:${h.line} ${h.shape}: \`${h.text}\` reads GraphQL read-ness from the body alone; call ` +
               `\`${PRIMITIVE}\` (${PRIMITIVE_FILE}) with the request's path, headers and body`
           : `${rel}:${h.line} ${h.shape}: \`${h.text}\` decodes a request with a constant URL plane (body-only ` +
-              'reader in disguise); pass the request\'s own path + query so URL `?query=` / `?extensions=` carriers fold',
+              "reader in disguise); pass the request's own path + query so URL `?query=` / `?extensions=` carriers fold",
       )
   }
   return out
@@ -159,11 +166,15 @@ const CLEAN: Readonly<Record<string, string>> = {
     'export const decodeStep = step => decodeProtocolRequest({ ...step, method: "POST" })',
     '',
   ].join('\n'),
-  [ADMISSION]: "export const rpc = body => !decodeProtocolRequest({ method: 'POST', path: '/', body }).isReadOperation\n",
+  [ADMISSION]:
+    "export const rpc = body => !decodeProtocolRequest({ method: 'POST', path: '/', body }).isReadOperation\n",
 }
 const VIOLATING: Readonly<Record<string, string>> = {
   ...CLEAN,
-  [PRIMITIVE_FILE]: PRIMITIVE_CLEAN.replace('function isReadOnlyGraphqlPayload', 'export function isReadOnlyGraphqlPayload'),
+  [PRIMITIVE_FILE]: PRIMITIVE_CLEAN.replace(
+    'function isReadOnlyGraphqlPayload',
+    'export function isReadOnlyGraphqlPayload',
+  ),
   [BROWSER]: [
     "import { isReadOnlyGraphqlPayload } from '../../protocol/graphql-document-ops.ts'",
     'export const readPost = input => typeof input.body === "string" && isReadOnlyGraphqlPayload(input.body)',

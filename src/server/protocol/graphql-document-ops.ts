@@ -50,9 +50,11 @@ function isReadOnlyGraphqlPayload(payload: unknown): boolean {
  * (unbalanced / oversized / ambiguous documents fail closed). A non-envelope body the codec leaves on REST is re-read
  * as a raw `application/graphql` document, so every URL carrier still folds against the body it rides beside.
  */
-export function isReadOnlyGraphqlPost(req: Omit<ProtocolRequestInput, 'method' | 'body'> & {
-  readonly body: string | null | undefined
-}): boolean {
+export function isReadOnlyGraphqlPost(
+  req: Omit<ProtocolRequestInput, 'method' | 'body'> & {
+    readonly body: string | null | undefined
+  },
+): boolean {
   const { body } = req
   if (typeof body !== 'string' || !isReadOnlyGraphqlPayload(body)) return false
   const decoded = decodeProtocolRequest({ ...req, method: 'POST', body })
