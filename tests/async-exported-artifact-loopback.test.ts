@@ -285,9 +285,9 @@ async function proveGauntlet(
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-async-export-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const { id: caseId, routeModule, extraFiles = {} } = gauntletCase
+  const { id: caseId, routeModule, extraFiles = {}, noise: knobs = {} } = gauntletCase
   await writeNoisyRepo(
-    generateNoisyRepo({ caseId, seed: 1, route: routeModule(variant), extraFiles }),
+    generateNoisyRepo({ caseId, seed: 1, route: routeModule(variant), extraFiles, knobs }),
     dir,
   )
   const principals = mintPrincipals(gauntletCase.principals)
