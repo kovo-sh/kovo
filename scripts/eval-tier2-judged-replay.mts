@@ -144,7 +144,7 @@ function checkRun(
 ): { leadRows: string[]; briefs: number } {
   const sealed: SealedKisRow[] = rows.map(r => ({ id: r.id, snapshot: r.snapshot }))
   const { leads } = selectWireLeads({ rows: sealed, confirmed: [] })
-  const keys = leads.map(l => `${l.origin} ${l.operationKey}`)
+  const keys = leads.map(l => `${l.oracle} ${l.origin} ${l.operationKey}`)
   if (new Set(keys).size !== keys.length)
     failures.push(`duplicate lead operation keys: ${keys.join(', ')}`)
   const twice = selectWireLeads({
