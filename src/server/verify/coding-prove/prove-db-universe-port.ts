@@ -79,7 +79,7 @@ export function snapshotPortOfRound(core: BracketPortCore, state: Pick<RoundStat
 
 /**
  * Council 2 M6 (Seam Edge `E12`): seal the probe's `(s1PreProbe, s2PostProbe)` row delta as the run's
- * `HostDbMutationWitness` (`core.dbMutationWitnesses`, read-only for Council 1), in the universe the bracket read. A
+ * `HostDbMutationWitness` (`core.dbMutationWitnesses`), in the universe the bracket read. A
  * probe fork is always a fresh zero-traffic checkout and its sole client (`clean_s0_heap`, `sole_client_fork`); the
  * canonical lab's app heap served the whole run, so its delta is never `clean_s0_heap`, and it is sealed only when
  * the broker attests the origin quiesced over the bracket so far (`quiesce`, read only for a canonical round). A window
@@ -100,8 +100,14 @@ export function sealRoundMutationWitness(
   if (pre === undefined || post === undefined || ambientTables === null) return count('unsealed')
   const sealed = sealedUniverseOf(db, quiesce)
   if (typeof sealed === 'string') return count(sealed)
-  core.dbMutationWitnesses.seal({ probeExchangeId, ...sealed, pre, post, ambientTables })
-  count('sealed')
+  const witness = core.dbMutationWitnesses.seal({
+    probeExchangeId,
+    ...sealed,
+    pre,
+    post,
+    ambientTables,
+  })
+  count(`sealed.${witness.capture.kind}`)
 }
 
 /** Which universe a witness is sealed in, and its isolation and attribution (a string: why none is sealed). */
