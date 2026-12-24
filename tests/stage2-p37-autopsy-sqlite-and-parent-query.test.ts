@@ -48,7 +48,10 @@ describe('(1) SQLite discovery ignores the fork pool scratch copies', () => {
       run: async argv => {
         if (argv[0] === 'ps') return 'ctr-app\n'
         if (argv[0] === 'inspect')
-          return JSON.stringify(['/lab-app-1', [], '/data', [{ Destination: '/data', RW: true }]])
+          return JSON.stringify([
+            ...['/lab-app-1', [], '/data', [{ Destination: '/data', RW: true }]],
+            ...[null, null, 'none'], // no networks, no tmpfs, no `/dev/shm`
+          ])
         const host = argv.slice(3).map(a => (a.startsWith('/data') ? join(fs, a) : a))
         if (argv[2] === 'find' || argv[2] === 'od')
           return execFileSync(argv[2], host, { encoding: 'utf8' }).replaceAll(fs, '')

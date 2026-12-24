@@ -307,7 +307,9 @@ async function readRunLiveness(
       if (up && doc.Id !== primary.id)
         return unproven(`service ${launch.service} is a long-running sidecar`)
       if (asRecord(doc.HostConfig).ReadonlyRootfs !== launch.readOnlyRootfs)
-        return unproven(`service ${launch.service} has another rootfs mode than it was launched with`)
+        return unproven(
+          `service ${launch.service} has another rootfs mode than it was launched with`,
+        )
       const held = parseMounts(doc.Mounts).find(
         mount => mount.writable && !launch.sentinelWriteDirs.includes(mount.destination),
       )

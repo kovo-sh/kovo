@@ -139,8 +139,7 @@ export async function discoverSqliteFiles(
   const roots = new Set<string>()
   for (const m of meta.mounts)
     if (m.writable && m.destination.startsWith('/')) roots.add(posix.normalize(m.destination))
-  for (const target of meta.ram.tmpfs)
-    if (target.startsWith('/')) roots.add(posix.resolve(target))
+  for (const target of meta.ram.tmpfs) if (target.startsWith('/')) roots.add(posix.resolve(target))
   if (meta.workdir !== '/') roots.add(posix.normalize(meta.workdir))
   roots.delete('/')
   if (roots.size === 0) return { kind: 'no_roots' }

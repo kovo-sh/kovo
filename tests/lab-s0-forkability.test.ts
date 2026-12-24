@@ -27,10 +27,7 @@ import {
   inspectContainerMeta,
   readDsn,
 } from '../src/server/runtime/lab/lab-db-anchor.ts'
-import {
-  discoverSqliteFiles,
-  parseRamMounts,
-} from '../src/server/runtime/lab/lab-db-discovery.ts'
+import { discoverSqliteFiles, parseRamMounts } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { LabAttachForkRouter } from '../src/server/runtime/lab/lab-attach-fork.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import {

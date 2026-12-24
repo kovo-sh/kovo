@@ -142,7 +142,8 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
     if (verb === 'inspect') return inspect(args)
     if (verb === 'exec' && args[2] === 'find') {
       const roots = args.slice(3, args.indexOf('-xdev'))
-      const { files = [] } = [...containers.values()].find(c => c.id.startsWith(args[1] ?? '')) ?? {}
+      const { files = [] } =
+        [...containers.values()].find(c => c.id.startsWith(args[1] ?? '')) ?? {}
       return files.filter(f => roots.some(root => f.startsWith(`${root}/`))).join('\n')
     }
     if (verb === 'container' && args[1] === 'rm') for (const name of args) containers.delete(name)
