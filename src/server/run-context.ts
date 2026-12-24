@@ -18,7 +18,7 @@ import { RunScope } from './core/fx/run-scope.ts'
 import { KillSwitchTrippedError } from './kill-switch.ts'
 import type { GlobalKillSwitch } from './kill-switch.ts'
 import { brandAcrossModuleCopies } from './core/js/module-copy-brand.ts'
-import { RunDrainWindow } from './run-drain-window.ts'
+import { RunDrainWindow } from './core/fx/run-drain-window.ts'
 
 export class InvalidRunIdError extends Error {
   readonly code = 'INVALID_RUN_ID'

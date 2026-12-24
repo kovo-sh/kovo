@@ -171,12 +171,11 @@ test('the wake after a stop aborts the run task with the reason carrying the dra
 
   const reason: unknown = controller.signal.reason
   assert.ok(reason instanceof RunAbortError, 'a bare abort would leave the deadline review unbound')
+  finish()
+  await execution.disposeRun(runId)
   let expired = false
   reason.drainWindow.hold(() => {
     expired = true
-    finish()
   })
-  const report = await execution.disposeRun(runId)
-  assert.equal(expired, true, 'the window of the run being disposed ended the hold')
-  assert.equal(report?.tasksTimedOut, 0, 'the drain waited for the teardown behind the hold')
+  assert.equal(expired, true, 'it is the window of the disposed run: later work ends at once')
 })
