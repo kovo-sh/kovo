@@ -254,16 +254,22 @@ export function readbackPairInOrder<S extends BindingStep>(
   probe: S,
   opts: { readonly probeIsDelete: boolean; readonly anyBaseline: (after: S) => boolean },
 ): { before: S | null; after: S | null } {
-  const pairBy = (oneReader: (r: S, t: S) => boolean) => {
-    const baselineOf = (t: S | null): S | null =>
-      [...reads]
+  const pairBy = (oneReader: (r: S, t: S) => boolean, negotiated: boolean) => {
+    // recall-373d5e0562: a one-reader baseline negotiating the readback's own Accept wins over a later drifted read
+    // (which W2 `sameReadbackNegotiation` vetoes); with none, the last candidate stays the pick, so the veto still runs.
+    const baselineOf = (t: S | null): S | null => {
+      const candidates = [...reads]
         .reverse()
-        .find(
+        .filter(
           r =>
             order.citedBefore(r, probe) &&
             outcomeIsOk(foldStatus(r.status)) &&
             (!t || (oneReader(r, t) && (opts.anyBaseline(t) || sameImpactTarget(r, t)))),
-        ) ?? null
+        )
+      const bound =
+        t && negotiated ? candidates.find(r => sameReadbackNegotiation(r, t)) : undefined
+      return bound ?? candidates[0] ?? null
+    }
     const after =
       reads.find(
         r =>
@@ -273,9 +279,9 @@ export function readbackPairInOrder<S extends BindingStep>(
       ) ?? null
     return { before: baselineOf(after), after }
   }
-  const own = pairBy(sameReadbackReader)
+  const own = pairBy(sameReadbackReader, true)
   if (own.after) return own
-  const base = pairBy(() => true)
+  const base = pairBy(() => true, false)
   return base.before && base.after && sameImpactPrincipal(base.before, base.after)
     ? { before: null, after: base.after }
     : base
