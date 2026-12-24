@@ -869,11 +869,14 @@ function requestValueSink(skipKey: (k: string) => boolean, includeNumbers = true
     )
     if (kind === 'budget_exhausted') walk = kind
   }
+  // pmr-a3ca59f3b06e: a JSON-container value the sealed codec refuses (repeated key, malformed) may still be read by a
+  // lenient server, so its members are unproven: the walk is exhausted, never a complete walk of the raw text alone.
   const addParams = (params: URLSearchParams): void => {
     for (const [k, v] of params.entries())
       if (!skipKey(k.trim()) && v.trim()) {
         add(v)
-        walkVal(jsonText(v))
+        if (hasFoldedJsonString(v, false)) walk = 'budget_exhausted'
+        else walkVal(jsonText(v))
       }
   }
   return {
