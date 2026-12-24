@@ -40,9 +40,22 @@ import { isNamedTenant } from './tenant-identity.ts'
 
 /**
  * What the probe claims of a PRG-created node (the canary's readbacks as sealed ledger rows; an absent fact is an
- * explicit `null`). `delete` carries the owner before-read its delete arm anchors on.
+ * explicit `null`). `delete` carries the owner before-read its delete arm anchors on. Every claim carries the host's
+ * second-create witness tokens (`witnessCanaries`, see {@link PrgWitnessCustody}).
  */
-export type PrgClaim =
+export type PrgClaim = PrgEffectClaim & PrgWitnessCustody
+
+/**
+ * P38 host custody of the two-create differential injectivity witness: the host-minted owner seed canaries OTHER than
+ * the victim canary (`victim_seed` records the victim canary's own owner persona and tenant minted, each clearing the
+ * seed entropy bar; `tenancy-sealed-run.ts` `prgWitnessCanaries`). Never a model claim: `[]` when the ledger mints none.
+ */
+export interface PrgWitnessCustody {
+  readonly witnessCanaries: readonly string[]
+}
+
+/** The probe's claimed effect on the PRG-created node (the {@link PrgClaim} variants). */
+type PrgEffectClaim =
   | { readonly kind: 'read'; readonly baseline: BindingExchange | null }
   | {
       readonly kind: 'write'

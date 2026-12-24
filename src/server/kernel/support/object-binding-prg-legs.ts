@@ -73,8 +73,10 @@ import {
   idAddressedPage,
   nonJsonCreate,
   nonJsonText,
+  prgDisjointCreateWitness,
   prgSource,
   rendersCanary,
+  siblingSlotValues,
   siteId,
 } from './object-binding-prg-source.ts'
 import type { CustodiedPrg } from './object-binding-prg-source.ts'
@@ -473,41 +475,6 @@ export function prgStartIds(c: PrgSealedCase): readonly string[] {
   return src === null ? [] : [siteId(src.page)]
 }
 
-/**
- * FL-ANCHOR-ID: the owner readback `x` of the node's page also references ANOTHER object at the node's own path slot
- * (`/entries/<other>` on the page of `/entries/<node>`): the page lists sibling records, so the canary it renders may
- * sit on any of them, never provably on the node (an unrelated `303 Location` landing on a board / listing page). Fail
- * closed: an unreadable body, an undecidable attribute plane, an unparsable reference, or a reference path carrying a
- * character reference (`&`: its raw and decoded spellings differ) or an undecodable escape.
- *
- * No reference at the slot is exempt as a "route": a character class never separates a route word from a record id (a
- * minted hex token without a digit, a slug), and a create's own target path is attested only as where the canary was
- * sent (a record path accepts POSTs too), so a static nav link at the slot is a sibling as well (fail closed). Nor is a
- * reference on another origin: an absolute link spelled with a host alias of the app (`localhost` for `127.0.0.1`, a
- * configured public host) addresses the same records, so every origin's decoded path is read (as `refSegments` does).
- */
-function listsSibling(view: BindingView, x: BindingExchange, page: PrgPage, id: string): boolean {
-  const body = responseTextOf(view, x)
-  const from = URL.parse(x.request.target, x.origin)
-  if (body.kind !== 'text' || from === null) return true
-  const plane = decodeHtmlAttrPlane(body.text)
-  if (plane.kind === 'undecidable') return true
-  const prefix = page.segments.slice(0, page.index)
-  return plane.attrs.some(a => {
-    if (!URL_ATTRS.has(a.name)) return false
-    if (a.value.split('#', 1)[0]!.split('?', 1)[0]!.includes('&')) return true
-    const url = URL.parse(a.value.trim(), from)
-    if (url === null) return true
-    const segs = requestPathSegments(url.pathname)
-    return (
-      segs === null ||
-      (segs.length > page.index &&
-        sameSegments(segs.slice(0, page.index), prefix) &&
-        segs[page.index] !== id)
-    )
-  })
-}
-
 /** The PRG-created node with its owner lineage and anchoring readback (legacy `prgCreatedObject`). */
 function prgCreated(c: PrgLegCase, mint: BindingExchange): CustodiedPrg | PrgRefusal | null {
   const src = prgSource(c, mint)
@@ -519,7 +486,11 @@ function prgCreated(c: PrgLegCase, mint: BindingExchange): CustodiedPrg | PrgRef
   )
     return 'unattested_create'
   const id = siteId(page)
-  const own = (x: BindingExchange): boolean => !listsSibling(c.view, x, page, id)
+  // FL-ANCHOR-ID: a readback referencing values at the node's id slot anchors only with the P38 two-create witness.
+  const own = (x: BindingExchange): boolean => {
+    const s = siblingSlotValues(c.view, x, page, id)
+    return s !== null && (s.size === 0 || prgDisjointCreateWitness(c, src, mint, x, s))
+  }
   const at =
     src.at !== null
       ? own(src.at)
@@ -603,10 +574,10 @@ function deleteArm(
     bf === null ||
     bfSegs === null ||
     k < 0 ||
-    flashSlot(c, [o.mint, ...o.lineage], k + 1) ||
+    flashSlot(c, [o.mint, ...o.lineage], k + 1, c.canary) ||
     !surelyBefore(c.view, bf, c.probe) ||
     bf.origin !== o.mint.origin ||
-    !rendersCanary(c, bf) ||
+    !rendersCanary(c, bf, c.canary) ||
     !idAddressedPage(bfSegs, o.page, o.id)
   )
     return refuse('no_owner_readback')

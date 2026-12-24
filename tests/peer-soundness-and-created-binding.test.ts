@@ -276,6 +276,7 @@ function htmlWrite(extra: readonly TenancyCanaryExchange[] = [], peer = false) {
     {
       mode: 'write',
       victimCanary: VC,
+      hostMintLedger: [],
       beforeReadExchange: before,
       probeExchange: probe,
       afterReadExchange: after,
