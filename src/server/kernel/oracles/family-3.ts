@@ -1,4 +1,5 @@
 import type { RecordedRequest } from '../support/evidence-binding.ts'
+import { requestHeaderIdentity } from '../support/resource-identity.ts'
 import {
   ROLE_RANK,
   normalizeRole,
@@ -142,6 +143,12 @@ export function checkConservationWindow(
   if (!isGH(f)) return 'final_readback_not_read'
   if (routeMismatch(b, f) || !sameRequest(b, f)) return 'baseline_and_final_route_mismatch'
   if (actorUnbound(b, f)) return 'baseline_and_final_actor_mismatch'
+  // QA-5F6F7F95E n5: the two readbacks bind on the full shared request-header identity (`requestHeaderIdentity`, the
+  // `exactReadKey` header key), never method + path + actor alone: an unlisted selector header reading a second wallet
+  // on one path is another balance. A repeated header name has no single reading and fails closed.
+  const bh = requestHeaderIdentity(b, [])
+  if (bh === null || bh !== requestHeaderIdentity(f, []))
+    return 'baseline_and_final_request_header_mismatch'
   // QA-799F24772 n5 + residual: window order is host order (`host-order.ts`), never a raw stamp comparison. Spanned
   // records order only by `x.done < y.sent`, so an action sent before the baseline completed (or a final read sent
   // before an action completed) straddles and orders nothing; a malformed or mixed spanned/untimed pair fails closed.
