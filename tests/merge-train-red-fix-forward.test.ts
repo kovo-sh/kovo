@@ -548,7 +548,10 @@ test('a reported MERGED row whose claimed head is not on the base never marks th
     }),
   })
   assert.equal(r.kind === 'attempted' && r.record.outcome, 'head_moved')
-  assert.match(r.kind === 'attempted' ? r.record.detail : '', /^HEAD_MISMATCH: MERGED tip .* is not on main$/)
+  assert.match(
+    r.kind === 'attempted' ? r.record.detail : '',
+    /^HEAD_MISMATCH: MERGED tip .* is not on main$/,
+  )
   assert.equal(f.ticket('agents/fix-a').state, 'failed')
 })
 
