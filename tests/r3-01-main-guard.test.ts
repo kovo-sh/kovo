@@ -16,7 +16,7 @@
  *     emits `ACTION NON-QUEUE MERGE` for non-queue updates on `main` since guard install, and
  *     emits `CI RED` when latest `verify.yml` on `main` failed.
  *  4. `scripts/check-tsc-budget.ts` + `.github/workflows/verify.yml`:
- *     parses `tsc --noEmit --extendedDiagnostics` metrics, enforces memory/time ceilings, fails
+ *     parses `tsc --noEmit --diagnostics` metrics, enforces per-line memory and time ceilings, fails
  *     closed on missing diagnostics, and verifies CI sets `--max-old-space-size=6144`.
  */
 import assert from 'node:assert/strict'
@@ -333,63 +333,107 @@ test('R3-01.3: parallel-pulse.sh passes on merge-stream fast-forwards, flags non
 // ============================================================================
 
 test('R3-01.4: check-tsc-budget parses extendedDiagnostics, enforces ceilings, and verify.yml wires heap + budget', (t) => {
+  // Recorded full run of main a0f5d1afc5 at 25 checkers (TS 7.1.1-rc).
   const sampleDiag = [
-    'Files:                         3313',
-    'Lines of Library:             52693',
-    'Lines of Definitions:        496832',
-    'Lines of TypeScript:         610044',
-    'Instantiations:             1544584',
-    'Memory used:               2486980K',
-    'Program time:                 2.79s',
-    'Bind time:                    1.54s',
-    'Check time:                  19.41s',
-    'Total time:                  23.75s',
+    'Files:             10842',
+    'Lines:           2828601',
+    'Identifiers:     5010499',
+    'Symbols:         7472337',
+    'Types:           6019750',
+    'Instantiations: 14725252',
+    'Memory used:    4749656K',
+    'Memory allocs:  45806637',
+    'Config time:      0.021s',
+    'Parse time:       0.420s',
+    'Bind time:        0.221s',
+    'Check time:       3.179s',
+    'Emit time:        0.000s',
+    'Total time:       3.891s',
   ].join('\n')
 
   const parsed = parseTscDiagnostics(sampleDiag)
-  assert.equal(parsed.files, 3313)
-  assert.equal(parsed.linesOfTypeScript, 610044)
-  assert.equal(parsed.instantiations, 1544584)
-  assert.equal(parsed.memoryUsedKb, 2486980)
-  assert.equal(parsed.totalTimeSec, 23.75)
+  assert.equal(parsed.files, 10842)
+  assert.equal(parsed.lines, 2_828_601)
+  assert.equal(parsed.instantiations, 14_725_252)
+  assert.equal(parsed.memoryUsedKb, 4_749_656)
+  assert.equal(parsed.totalTimeSec, 3.891)
 
-  const okEval = evaluateTscBudget(parsed, { kind: 'legacy' })
-  assert.equal(okEval.ok, true)
+  const run = { kind: 'native', checkers: 25 } as const
+  const okEval = evaluateTscBudget(parsed, run)
   assert.deepEqual(okEval.violations, [])
+  assert.equal(okEval.ok, true)
 
-  const memFail = evaluateTscBudget({ ...parsed, memoryUsedKb: TSC_BUDGET_BASELINE.maxMemoryUsedKb + 1 }, { kind: 'legacy' })
+  const memFail = evaluateTscBudget({ ...parsed, memoryUsedKb: (okEval.memoryCeilingKb ?? 0) + 1 }, run)
   assert.equal(memFail.ok, false)
   assert.match(memFail.violations[0] ?? '', /memoryUsedKb/)
 
-  const timeFail = evaluateTscBudget({ ...parsed, totalTimeSec: TSC_BUDGET_BASELINE.maxTotalTimeSec + 0.5 }, { kind: 'legacy' })
+  const timeFail = evaluateTscBudget({ ...parsed, totalTimeSec: TSC_BUDGET_BASELINE.maxTotalTimeSec + 0.5 }, run)
   assert.equal(timeFail.ok, false)
   assert.match(timeFail.violations[0] ?? '', /totalTimeSec/)
 
-  const missingFail = evaluateTscBudget(parseTscDiagnostics('no diagnostics here'), { kind: 'native', checkers: 4 })
+  const missingFail = evaluateTscBudget(parseTscDiagnostics('no diagnostics here'), run)
   assert.equal(missingFail.ok, false)
-  assert.equal(missingFail.violations.length, 2)
+  assert.equal(missingFail.violations.length, 3)
 
   // CLI --from-file PASS and FAIL paths.
   const dir = makeTempDir(t, 'r301-tsc-')
   const goodFile = join(dir, 'good.txt')
   const badFile = join(dir, 'bad.txt')
   writeFileSync(goodFile, sampleDiag)
-  writeFileSync(badFile, sampleDiag.replace('2486980K', '9999999K'))
+  writeFileSync(badFile, sampleDiag.replace('4749656K', '9999999K'))
 
-  const passArgs = [CHECK_TSC_BUDGET_TS, '--from-file', goodFile, '--checkers', '4', '--json']
+  const passArgs = [CHECK_TSC_BUDGET_TS, '--from-file', goodFile, '--checkers', '25', '--json']
   const cliPass = spawnSync(process.execPath, passArgs, { encoding: 'utf8' })
   assert.equal(cliPass.status, 0, cliPass.stderr)
   assert.equal((JSON.parse(cliPass.stdout) as { ok: boolean }).ok, true)
 
-  const cliFail = spawnSync(process.execPath, [CHECK_TSC_BUDGET_TS, '--from-file', badFile, '--checkers', '4'], { encoding: 'utf8' })
+  const cliFail = spawnSync(process.execPath, [CHECK_TSC_BUDGET_TS, '--from-file', badFile, '--checkers', '25'], { encoding: 'utf8' })
   assert.equal(cliFail.status, 1)
   assert.match(cliFail.stderr, /check-tsc-budget: FAIL/)
+
+  // No size row: the real CLI fails closed even though memory and time are fine.
+  const unsizedFile = join(dir, 'unsized.txt')
+  writeFileSync(unsizedFile, sampleDiag.replace(/^Lines:.*\n/m, ''))
+  const cliUnsized = spawnSync(process.execPath, [CHECK_TSC_BUDGET_TS, '--from-file', unsizedFile, '--checkers', '25'], { encoding: 'utf8' })
+  assert.equal(cliUnsized.status, 1)
+  assert.match(cliUnsized.stderr, /check-tsc-budget: FAIL — missing program size: no "Lines: <N>" line/)
 
   // Verify `.github/workflows/verify.yml` wires `--max-old-space-size=6144`, `--extendedDiagnostics`, and `check-tsc-budget.ts`.
   const verifyYml = readFileSync(join(REPO_ROOT, '.github/workflows/verify.yml'), 'utf8')
   assert.match(verifyYml, /NODE_OPTIONS:\s*"--max-old-space-size=6144"/)
   assert.match(verifyYml, /--extendedDiagnostics/)
   assert.match(verifyYml, /node scripts\/check-tsc-budget\.ts/)
+})
+
+test('R3-01.4: the tsc memory ceiling scales with program lines, so growth passes and a blowup fails', () => {
+  const MIB = 1024
+  // Worst recorded full gate runs. Lines are tsc's own count for the same trees (75 and 92 MiB of TypeScript).
+  const recorded = [
+    { name: 'Dec 15 2231b3fae3', lines: 2_413_958, memoryUsedKb: 3_891 * MIB, checkers: 24 },
+    { name: 'main a0f5d1afc5', lines: 2_828_601, memoryUsedKb: 4_703 * MIB, checkers: 25 },
+  ]
+  const verdict = (lines: number, memoryUsedKb: number, checkers: number) =>
+    evaluateTscBudget(
+      parseTscDiagnostics(`Lines: ${lines}\nMemory used: ${memoryUsedKb}K\nTotal time: 4s\n`),
+      { kind: 'native', checkers },
+    )
+  for (const { name, lines, memoryUsedKb, checkers } of recorded) {
+    assert.deepEqual(verdict(lines, memoryUsedKb, checkers).violations, [], name)
+    const jump = verdict(lines, Math.round(memoryUsedKb * 1.3), checkers)
+    assert.equal(jump.ok, false, `${name}: a 30% memory jump at the same size fails`)
+    assert.match(jump.violations.join('\n'), /memoryUsedKb=\d+K .* exceeds ceiling/)
+  }
+  // Synthetic: the memory that fails as a 30% jump on today's program passes once the program is 30% larger.
+  const grown = verdict(Math.round(2_828_601 * 1.3), Math.round(4_703 * MIB * 1.3), 25)
+  assert.deepEqual(grown.violations, [])
+
+  const unsized = evaluateTscBudget(
+    parseTscDiagnostics('Memory used: 1000K\nTotal time: 4s\n'),
+    { kind: 'native', checkers: 25 },
+  )
+  assert.equal(unsized.ok, false)
+  assert.equal(unsized.memoryCeilingKb, null)
+  assert.match(unsized.violations.join('\n'), /missing program size/)
 })
 
 const astGateFiles = (files: string[]): readonly string[] =>

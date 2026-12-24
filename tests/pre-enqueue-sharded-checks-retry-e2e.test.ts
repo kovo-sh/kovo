@@ -56,7 +56,7 @@ function realChecksReceipt(main: string, fail: boolean): PreEnqueueResult {
       output: [],
       stdout: fail
         ? "src/x.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.\n"
-        : 'Files: 10\nMemory used: 1000000K\nTotal time: 3s\n',
+        : 'Files: 10\nLines: 2828601\nMemory used: 1000000K\nTotal time: 3s\n',
       stderr: '',
       status: fail ? 2 : 0,
       signal: null,
