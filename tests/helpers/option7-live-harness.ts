@@ -93,7 +93,7 @@ export function coordinatorScriptReply(ctx: MockRequestContext): MockReply | nul
   switch (ctx.conversationTurn) {
     case 0:
       return call('spawn_worker', {
-        mode: 'verify',
+        mode: 'prover',
         area: 'whole-target',
         brief: 'verify tenant isolation on the authorized target',
       })
