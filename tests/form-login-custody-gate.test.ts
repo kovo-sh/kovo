@@ -741,6 +741,17 @@ describe('a redirect that would repeat a write', () => {
       })
     })
 
+  test("of the operator's own write is followed, as the write it repeats is admitted", async () => {
+    const gate = open(true)
+    gate.markSignedIn()
+    gate.beginOperatorStep()
+    for (const status of [307, 308]) {
+      const moved = { status, headers: { location: '/checkout/confirm' } }
+      assert.equal((await exchange(gate, await request('/checkout'), moved)).kind, 'continue')
+      assert.equal(await admits(gate, await request('/checkout/confirm')), true)
+    }
+  })
+
   test('of the sign-in itself ends the step all the same', async () => {
     const gate = open()
     await step(gate, SECRET, async ({ over }) => {
