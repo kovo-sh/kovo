@@ -23,8 +23,12 @@ export type TenancyNegControlRequest =
       readonly victimMinted: boolean
       /** Host-minted plaintexts the same-object control keeps verbatim (owner id, the probe's mutation canary). */
       readonly keepSecrets: readonly string[]
-      /** The owner's `Location`-named small-int path id premise (`smallIntPathControlPremiseOf`). */
-      readonly pathIntControl: SmallIntPathControlPremise
+    }
+  | {
+      readonly family: 'tenancy_unissued_id'
+      readonly probe: RecordedProveExchange
+      /** The owner's small-int id premise, path- or query-addressed (`smallIntPathControlPremiseOf`). */
+      readonly premise: SmallIntPathControlPremise
     }
   | {
       readonly family: 'handle_squat'
@@ -43,8 +47,10 @@ export type TenancyNegControlRequest =
  * The tenancy family's planned controls, in host send order:
  *  - `tenancy_canary`: the same-object anonymous replay (pre-probe for `delete`, whose kernel judges the dispatch-time
  *    control; post-probe otherwise). A minted owner's credential-free anonymous read probe IS that request, so a
- *    byte-equal replay could only self-veto: none is planned. Then, on a small-int path premise only, the prober's
- *    unissued path-id replay (`prove-tenancy-path-int-control.ts`);
+ *    byte-equal replay could only self-veto: none is planned;
+ *  - `tenancy_unissued_id`: on a small-int id premise only, the authenticated prober's unissued-id replay
+ *    (`prove-tenancy-path-int-control.ts`). Its settlement plans it after the owner readbacks: a write control an app
+ *    answers `2xx` would otherwise land between `beforeRead` and `afterRead` as an intervening mutation;
  *  - `handle_squat`: the post-probe anonymous replay keeping the squat's minted secrets;
  *  - `secondary_fk`: the canary-blank post-probe anonymous replay, then the small-int unissued-id control (kernel leg
  *    c), which the int-control planner skips itself for a non-small-int premise, then the `own_fk_differential` attach
@@ -58,10 +64,12 @@ export function planTenancyNegControls(req: TenancyNegControlRequest): readonly 
         mode === 'read' && isAnonExchange(probe) && probe.credentialFingerprint === null
       if (req.victimMinted && anonRead) return []
       const placement = mode === 'delete' ? 'before_probe' : 'after_probe'
-      const anon = anonReplayArm(probe, { placement, keepSecrets: req.keepSecrets })
-      if (req.pathIntControl.kind === 'none') return [anon]
-      const premise = req.pathIntControl
-      return [anon, Object.freeze({ kind: 'small_int_path_unissued', probe, premise })]
+      return [anonReplayArm(probe, { placement, keepSecrets: req.keepSecrets })]
+    }
+    case 'tenancy_unissued_id': {
+      const { probe, premise } = req
+      if (premise.kind === 'none' || isAnonExchange(probe)) return []
+      return [Object.freeze({ kind: 'small_int_path_unissued', probe, premise })]
     }
     case 'handle_squat':
       return [anonReplayArm(req.probe, { placement: 'after_probe', keepSecrets: req.keepSecrets })]

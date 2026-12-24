@@ -376,7 +376,6 @@ async function settleTenancyCanary(
       probe,
       victimMinted: ownerMint !== undefined,
       keepSecrets: [victimCanary, ...(mutationMint ? [mutationMint.plaintext] : [])],
-      pathIntControl: smallIntPathControlPremiseOf(mode, victimSetup, probe),
     })
   // The bound resource owner's own readbacks only: a same-tenant peer's read never stands in for the owner's.
   const readbacks = selectOwnerReadbacks(
@@ -405,6 +404,16 @@ async function settleTenancyCanary(
       : armsDue
         ? ((await sendArms()).afterRead ?? readbacks.afterRead)
         : readbacks.afterRead
+  // Strictly after the owner readbacks: a write control the app answers `2xx` never lands in their before / after window.
+  if (armsDue)
+    await armPlannedNegControls(core, state, {
+      family: 'tenancy_unissued_id',
+      probe,
+      premise: smallIntPathControlPremiseOf(mode, victimSetup, probe, {
+        victimCanary,
+        baselineId: baseline?.canary ?? null,
+      }),
+    })
   // The bound round facts -> the kernel's input (the one assembly seam: `prove-tenancy-kernel-input.ts`).
   const bound = {
     mode,

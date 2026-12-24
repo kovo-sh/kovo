@@ -82,7 +82,7 @@ export type NegControlArm =
       readonly premise: SmallIntFkControlPremise
     }
   | {
-      /** The prober's replay of `probe` with the owner's small-int path id swapped to a never-served integer. */
+      /** The prober's replay of `probe` with the owner's small-int path / query id swapped to a never-served integer. */
       readonly kind: 'small_int_path_unissued'
       readonly probe: RecordedProveExchange
       readonly premise: SmallIntPathControlPremise
@@ -147,6 +147,7 @@ export type NegControlFamily = NegControlRequest['family']
 export function planNegControls(req: NegControlRequest): readonly NegControlArm[] {
   switch (req.family) {
     case 'tenancy_canary':
+    case 'tenancy_unissued_id':
     case 'handle_squat':
     case 'secondary_fk':
       return planTenancyNegControls(req)

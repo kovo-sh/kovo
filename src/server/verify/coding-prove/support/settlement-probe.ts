@@ -3,6 +3,7 @@
  * the only judge). The probe is exactly the ONE exchange the script tagged `role: 'probe'`, verbatim whatever its persona: the
  * host never picks, substitutes or retags one. The `beforeRead` / `afterRead` pair is read off one owner persona's own reads.
  */
+import { isBodilessReadMethod } from '../../../core/http/method-semantics.ts'
 import type { AuthenticatedPersona } from '../../../core/ports/surface-types.ts'
 import { ambiguousProbeTagOf, type AmbiguousProbeTag } from '../prove-probe-tag.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
@@ -86,13 +87,19 @@ export const RECORDED_AFTER_READ: SettledAfterRead = Object.freeze({ kind: 'reco
 /** The tenancy settlement modes these hints serve (`secondary_fk_write` settles through its own planner). */
 export type TenancyHintMode = 'read' | 'write' | 'delete'
 
+/** A decoded bodiless owner read the host can replay verbatim (its `afterRead` arm; a bodied read or a create never). */
+export const isReplayableRead = (ex: RecordedProveExchange): boolean =>
+  isBodilessReadMethod(ex.method) && decodedRequestOf(ex).isReadOperation
+
 /**
  * Chronological owner readbacks of ONE owner persona (a second persona of the same tenant never stands in, so the
  * kernel never sees a `victim_anchor_persona_mismatch` the host introduced), with matching paths preferred and no
  * invented exchanges. A tagged `beforeRead` is the LATEST tagged pre-probe read (the state right before the probe).
  * An untagged write / delete `beforeRead` first prefers the latest earlier owner 2xx readback whose response carries
  * the bound owner canary (the object's pre-mutation state, by host custody value), before the probe-path /
- * latest-read fallbacks.
+ * latest-read fallbacks. The kernel judges a write / delete `afterRead` only as the `beforeRead`'s own operation, so
+ * beside a replayable `beforeRead` an untagged one must be that exact request (method, origin, path + query); with none
+ * recorded the slot stays empty and the host replays the `beforeRead` (`afterReadReplayOf`).
  */
 export function selectOwnerReadbacks<E extends RecordedProveExchange>(
   exchanges: readonly E[],
@@ -135,11 +142,23 @@ export function selectOwnerReadbacks<E extends RecordedProveExchange>(
   ]
   const picked = picks.find(([, e]) => e !== undefined)
   const beforeRead = picked?.[1]
+  const hostReplays =
+    victim.mode !== 'read' &&
+    beforeRead !== undefined &&
+    beforeRead.actorPersona !== probe.actorPersona &&
+    isReplayableRead(beforeRead)
   const afterRead =
     after.find(e => e.roleTag === 'afterRead') ??
-    after.find(e => e.origin === beforeRead?.origin && e.path === beforeRead.path) ??
-    after.find(e => e.origin === probe.origin && e.path === probe.path) ??
-    after[0]
+    (hostReplays
+      ? after.find(
+          e =>
+            e.method.toUpperCase() === beforeRead.method.toUpperCase() &&
+            e.origin === beforeRead.origin &&
+            e.pathAndQuery === beforeRead.pathAndQuery,
+        )
+      : (after.find(e => e.origin === beforeRead?.origin && e.path === beforeRead.path) ??
+        after.find(e => e.origin === probe.origin && e.path === probe.path) ??
+        after[0]))
   return {
     ...(beforeRead ? { beforeRead } : {}),
     ...(afterRead ? { afterRead } : {}),

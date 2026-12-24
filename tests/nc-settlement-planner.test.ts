@@ -69,7 +69,6 @@ const anonReadProbe = exchange({
 type Sent = { readonly kind: string; readonly persona: string; readonly detail: string }
 
 const OWN_UNARMED = { kind: 'unarmed', reason: 'no_after_read' } as const
-const NO_PATH_INT = { kind: 'none' } as const
 
 /** Recording ports: each send resolves only after a macrotask, so an unawaited next arm would interleave. */
 function recordingPorts(): { readonly ports: NegControlPorts; readonly log: string[] } {
@@ -104,7 +103,6 @@ describe('planNegControls', () => {
       probe: anonReadProbe,
       victimMinted: true,
       keepSecrets: ['victim'],
-      pathIntControl: NO_PATH_INT,
     })
     assert.deepEqual(arms, [])
   })
@@ -116,7 +114,6 @@ describe('planNegControls', () => {
       probe: anonReadProbe,
       victimMinted: false,
       keepSecrets: ['baseline'],
-      pathIntControl: NO_PATH_INT,
     })
     assert.equal(arms.length, 1)
     assert.equal(arms[0]!.kind, 'anon_replay')
@@ -130,7 +127,6 @@ describe('planNegControls', () => {
         probe: exchange(),
         victimMinted: true,
         keepSecrets: ['victim', 'mutation'],
-        pathIntControl: NO_PATH_INT,
       })
     const [del] = plan('delete')
     const [write] = plan('write')

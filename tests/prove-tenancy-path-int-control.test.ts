@@ -2,7 +2,7 @@
  * The tenancy small-int path unissued-id control (`prove-tenancy-path-int-control.ts`): its premise arms only a write
  * round whose owner create named a small-int id solely in its custodied created `Location` and the probe addresses it
  * by path segment; the planned control is the prober's verbatim probe replay with ONLY that segment swapped to a
- * never-served integer and every host mint blanked; the unified planner orders it after the anonymous replay.
+ * never-served integer and every host mint blanked; the unified planner arms it for an authenticated prober only.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -13,9 +13,11 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import {
   planSmallIntPathControl,
   smallIntPathControlPremiseOf,
+  type SmallIntPathControlPremise,
 } from '../src/server/verify/coding-prove/prove-tenancy-path-int-control.ts'
 
 const ORIGIN = 'http://127.0.0.1:4000'
+const OWNER = { victimCanary: 'kovo_tc_5f0e1d2c3b4a59687766554433221100', baselineId: null }
 
 function exchange(over: Partial<RecordedProveExchange> = {}): RecordedProveExchange {
   return {
@@ -73,7 +75,7 @@ describe('small-int path control premise', () => {
 
   test('a write whose Location-named small int the probe addresses by path arms the control', () => {
     assert.deepEqual(
-      smallIntPathControlPremiseOf('write', locationCreate('/records/1001'), probe),
+      smallIntPathControlPremiseOf('write', locationCreate('/records/1001'), probe, OWNER),
       {
         kind: 'small_int',
         victimId: '1001',
@@ -83,19 +85,25 @@ describe('small-int path control premise', () => {
 
   test('read / delete rounds, a JSON-only create, a missing setup or an opaque id arm nothing', () => {
     const create = locationCreate('/records/1001')
-    assert.deepEqual(smallIntPathControlPremiseOf('read', create, probe), { kind: 'none' })
-    assert.deepEqual(smallIntPathControlPremiseOf('delete', create, probe), { kind: 'none' })
-    assert.deepEqual(smallIntPathControlPremiseOf('write', undefined, probe), { kind: 'none' })
+    assert.deepEqual(smallIntPathControlPremiseOf('read', create, probe, OWNER), { kind: 'none' })
+    assert.deepEqual(smallIntPathControlPremiseOf('delete', create, probe, OWNER), { kind: 'none' })
+    assert.deepEqual(smallIntPathControlPremiseOf('write', undefined, probe, OWNER), {
+      kind: 'none',
+    })
     const jsonCreate = exchange({ exchangeId: 'ex-create', method: 'POST', status: 201 })
-    assert.deepEqual(smallIntPathControlPremiseOf('write', jsonCreate, probe), { kind: 'none' })
+    assert.deepEqual(smallIntPathControlPremiseOf('write', jsonCreate, probe, OWNER), {
+      kind: 'none',
+    })
     const opaque = exchange({ path: '/records/r_9f2c', pathAndQuery: '/records/r_9f2c' })
     const opaqueCreate = locationCreate('/records/r_9f2c')
-    assert.deepEqual(smallIntPathControlPremiseOf('write', opaqueCreate, opaque), { kind: 'none' })
+    assert.deepEqual(smallIntPathControlPremiseOf('write', opaqueCreate, opaque, OWNER), {
+      kind: 'none',
+    })
   })
 
   test('an uncustodied Location never names the id', () => {
     const { headerCustody: _custody, ...bare } = locationCreate('/records/1001')
-    assert.deepEqual(smallIntPathControlPremiseOf('write', bare, probe), { kind: 'none' })
+    assert.deepEqual(smallIntPathControlPremiseOf('write', bare, probe, OWNER), { kind: 'none' })
   })
 })
 
@@ -151,20 +159,21 @@ describe('small-int path control plan', () => {
   })
 })
 
-describe('tenancy canary planner order', () => {
-  test('a small-int path premise plans the unissued path control after the anonymous replay', () => {
-    const probe = exchange()
-    const arms = planNegControls({
-      family: 'tenancy_canary',
-      mode: 'write',
-      probe,
-      victimMinted: true,
-      keepSecrets: ['victim', 'mutation'],
-      pathIntControl: { kind: 'small_int', victimId: '1001' },
-    })
-    assert.deepEqual(
-      arms.map(a => a.kind),
-      ['anon_replay', 'small_int_path_unissued'],
-    )
+describe('unissued-id control plan', () => {
+  const probe = exchange()
+  const kinds = (over: Partial<RecordedProveExchange>, premise: SmallIntPathControlPremise) =>
+    planNegControls({
+      family: 'tenancy_unissued_id',
+      probe: { ...probe, ...over },
+      premise,
+    }).map(a => a.kind)
+
+  test('a small-int premise plans one arm; no premise or an anonymous probe plans none', () => {
+    assert.deepEqual(kinds({}, { kind: 'small_int', victimId: '1001' }), [
+      'small_int_path_unissued',
+    ])
+    assert.deepEqual(kinds({}, { kind: 'none' }), [])
+    const anon = { actorPersona: 'anonymous', actorTenant: null, credentialFingerprint: null }
+    assert.deepEqual(kinds(anon, { kind: 'small_int', victimId: '1001' }), [])
   })
 })

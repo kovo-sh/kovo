@@ -45,6 +45,7 @@ import {
   tryParseJson,
 } from '../support/json-leaves.ts'
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
+import { isReplayableRead } from '../support/settlement-probe.ts'
 import { assertNever } from '../../../run-status.ts'
 import { dispatchExchange } from '../prove-host-dispatch.ts'
 import { ProveHttpTransportError } from '../prove-transport-error.ts'
@@ -448,8 +449,7 @@ function afterReadReplayOf(
     return { kind: 'not_applicable' }
   if (beforeRead.actorPersona === probe.actorPersona) return { kind: 'not_applicable' }
   const method = beforeRead.method.toUpperCase()
-  if (!decodedRequestOf(beforeRead).isReadOperation || !isBodilessReadMethod(method))
-    return { kind: 'skipped.unreplayable_before_read' }
+  if (!isReplayableRead(beforeRead)) return { kind: 'skipped.unreplayable_before_read' }
   const url = `${beforeRead.origin}${beforeRead.pathAndQuery}`
   const headers = credentialFreeHeaders(core, beforeRead)
   return postProbeArm('after_read_replay', beforeRead.actorPersona, 'afterRead', {

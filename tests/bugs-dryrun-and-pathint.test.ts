@@ -17,6 +17,7 @@ import { tenancyRejectFactsOf } from '../src/server/verify/coding-prove/prove-te
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4000'
+const OWNER = { victimCanary: 'kovo_tc_5f0e1d2c3b4a59687766554433221100', baselineId: null }
 
 function exchange(over: Partial<RecordedProveExchange> & { path: string }): RecordedProveExchange {
   return {
@@ -121,8 +122,10 @@ describe('newly minted Location id', () => {
   const onObject = exchange({ path: '/lang/123/items/42' })
 
   test('the control premise picks 42, never the mount segment 123', () => {
-    assert.deepEqual(smallIntPathControlPremiseOf('write', create, elsewhere), { kind: 'none' })
-    assert.deepEqual(smallIntPathControlPremiseOf('write', create, onObject), {
+    assert.deepEqual(smallIntPathControlPremiseOf('write', create, elsewhere, OWNER), {
+      kind: 'none',
+    })
+    assert.deepEqual(smallIntPathControlPremiseOf('write', create, onObject, OWNER), {
       kind: 'small_int',
       victimId: '42',
     })

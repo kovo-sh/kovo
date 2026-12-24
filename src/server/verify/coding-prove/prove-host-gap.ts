@@ -88,10 +88,11 @@ function hostGapOf(
       anchor: slot('victimSetup'),
       before: slot('beforeRead'),
       after: slot('afterRead'),
+      privilegedControl: slot('privilegedControl'),
       anonControls: state.exchanges
         .filter(e => e.actorPersona === 'anonymous')
         .map(e => e.exchangeId),
-      controls: [],
+      controls: state.exchanges.filter(e => e.roleTag === 'control').map(e => e.exchangeId),
       transcript: state.exchanges.map(e => e.exchangeId),
       priorRunGrants: priorRunGrants.map(e => e.exchangeId),
     },

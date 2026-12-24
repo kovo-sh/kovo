@@ -74,6 +74,5 @@ export async function armPostProbeReadControl(
     probe,
     victimMinted: owned.length > 0,
     keepSecrets: owned.map(c => c.plaintext),
-    pathIntControl: { kind: 'none' },
   })
 }
