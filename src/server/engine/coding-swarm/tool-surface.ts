@@ -512,18 +512,26 @@ export function splitCommandLine(line: string): string[] | null {
   return out
 }
 
+/** The omission marker of a spilled result: the exact gap and the command that reads it back (as `spill-output.ts`). */
+function sandboxSpillMarker(r: RuntimeSandboxExecResult): string {
+  const path = r.outputPath ?? '(no path)'
+  const gap = r.omitted
+  const range = gap
+    ? `; omitted bytes ${gap.firstByte}-${gap.lastByte}, lines ${gap.firstLine}-${gap.lastLine}: ` +
+      `sed -n '${gap.firstLine},${gap.lastLine}p' ${path}`
+    : '; omitted range not reported'
+  const ceiling = r.spillTruncated ? '; the spill itself hit the sandbox disk ceiling' : ''
+  return `… [sandbox output spilled: ${r.totalBytes ?? 'unknown'} bytes total; full output: ${path}${range}${ceiling}] …`
+}
+
 /**
  * Render a sandbox exec result without dropping any port field: when the sandbox spilled the combined output
- * (`truncated`, empty streams), the head / tail slices, total size and the in-sandbox `outputPath` are surfaced.
+ * (`truncated`, empty streams), the head / tail slices, total size, omitted range and `outputPath` are surfaced.
  */
 export function renderSandboxResult(r: RuntimeSandboxExecResult): string {
+  // The head ends with its own newline, which the join below supplies.
   const spill = r.truncated
-    ? [
-        r.head ?? '',
-        `… [sandbox output spilled: ${r.totalBytes ?? 'unknown'} bytes total; full output: ${r.outputPath ?? '(no path)'}` +
-          `${r.spillTruncated ? '; the spill itself hit the sandbox disk ceiling' : ''}; read ranges with sed -n] …`,
-        r.tail ?? '',
-      ]
+    ? [(r.head ?? '').replace(/\n$/, ''), sandboxSpillMarker(r), r.tail ?? '']
     : []
   const parts = [
     r.stdout,

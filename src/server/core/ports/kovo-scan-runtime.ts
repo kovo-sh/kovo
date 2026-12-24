@@ -29,6 +29,14 @@ export * from './kovo-scan-runtime-http.ts'
 export * from './kovo-scan-runtime-proof.ts'
 export * from './kovo-scan-runtime-browser.ts'
 
+/** The gap between a spill's `head` and `tail`: 0-based inclusive bytes, 1-based inclusive lines of the raw output. */
+export interface RuntimeSandboxOmittedRange {
+  readonly firstByte: number
+  readonly lastByte: number
+  readonly firstLine: number
+  readonly lastLine: number
+}
+
 export interface RuntimeSandboxExecRequest {
   readonly command: string
   readonly cwd?: string
@@ -36,6 +44,8 @@ export interface RuntimeSandboxExecRequest {
   readonly timeoutMs?: number
   /** Host-served time not billed to `timeoutMs`, at most (a workspace shell whose command relays host builtins). */
   readonly hostWaitMs?: number
+  /** Combined output bytes returned inline before the sandbox spills to disk (absent = the registered default). */
+  readonly maxInlineBytes?: number
 }
 
 export interface RuntimeSandboxExecResult {
@@ -51,9 +61,11 @@ export interface RuntimeSandboxExecResult {
   readonly totalBytes?: number
   /** `true` when the combined output exceeded the inline budget and spilled to `outputPath`. */
   readonly truncated?: boolean
-  /** Spill-only: leading / trailing slices of the interleaved combined output. */
+  /** Spill-only: leading / trailing slices of the interleaved combined output, cut at line boundaries. */
   readonly head?: string
   readonly tail?: string
+  /** Spill-only: what `head` and `tail` leave out of `outputPath`. */
+  readonly omitted?: RuntimeSandboxOmittedRange
   /** Spill-only: absolute path of the full raw output inside the sandbox scratch dir. */
   readonly outputPath?: string
   /** Spill-only: the on-disk spill itself hit the sandbox disk ceiling. */
@@ -85,6 +97,7 @@ export type RuntimeSandboxExecOutcome =
       readonly stderr: ''
       readonly head: string
       readonly tail: string
+      readonly omitted: RuntimeSandboxOmittedRange
       readonly outputPath: string
       readonly spillTruncated: boolean
     })
