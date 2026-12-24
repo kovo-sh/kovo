@@ -55,6 +55,7 @@ import {
   stepReadsState,
   actorsAreCrossTenant,
   isProtectedField,
+  isPriceField,
   normalizeFieldLeaf,
   isVolatileMetadataField,
   isMutatingMethod,
@@ -551,8 +552,9 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     // c60-9cadf70954: a removal readback (2xx -> 404/410, or a 200 collection without the row) shows only that a record
     // its reader could see is gone. It binds an owner only by host provenance: created in-run by another principal or,
     // cross-tenant, a tenant-attributed host canary or a protected keyed field naming a foreign persona / tenant with no
-    // protected probe value and every owner-identity leaf a persona (recall-14804836f9: `visibility`, `amount_cents` are
-    // no owner), never beside a keyed probe identity. Opaque owners fail closed. c60-5f8a77e32f: a peer
+    // protected probe value and every other protected keyed leaf a persona, never beside a keyed probe identity. Opaque
+    // owners fail closed: an opaque `account_id` / `org_id` may be the probe's own (pmr-e8058747abff). Only a typed
+    // price leaf (`isPriceField`: `amount_cents`) is never an owner (recall-14804836f9). c60-5f8a77e32f: a peer
     // handle in an unprotected field (`updated_by`, `share.with`) is a mention, not ownership. p0-0898b97ffd: same-tenant,
     // only in-run creation binds.
     const removedRecordOwnedByPeer = (b: ImpactStep | null, cross: boolean): boolean => {
@@ -596,10 +598,13 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
       const label =
         (named.length > 0 || foreignTenant) &&
         [...owners].every(v => !mine.has(v)) &&
-        [...flattenJson(probeReadView(b))].every(([k, raw]) => {
-          const v = raw.trim().toLowerCase()
-          return !ownerIdentityLeaf(k, v) || personas.has(v)
-        })
+        [...flattenJson(probeReadView(b))].every(
+          ([k, raw]) =>
+            k.endsWith(']') ||
+            !isProtectedField(k) ||
+            isPriceField(k) ||
+            personas.has(raw.trim().toLowerCase()),
+        )
       return !probeNamed && (label || canary || created)
     }
     const victimReadMatchesObserved = (b: ImpactStep, a: ImpactStep): boolean => {
