@@ -1,6 +1,6 @@
 /**
  * Recall-miss replay corpus for `scripts/eval-tier2-judged-replay.mts` (synthetic `app-a`, zero real app names): three
- * Tier 2 intake paths a live run once missed, two vulnerable / clean-twin pairs each, over recorded wire facts only.
+ * Tier 2 intake paths a live run once missed, vulnerable / clean-twin pairs over recorded wire facts only.
  *
  *   - `tier1_unresolved`: a sealed kernel rejection (a structural host block, not a refutation) on a live authenticated
  *     2xx probe must open a lead through the streaming `WireLeadAccumulator`; its clean twin (the same operation
@@ -12,6 +12,10 @@
  *   - `rpc_input_denial`: the actor's RPC-over-GET `?input=` refusal of the probed object (`observedDenialIndexOf`)
  *     must reach the lead's blinded brief with its full input query; its clean twin (every persona served) must
  *     project zero denials (nothing fabricated), including when only another tenant's persona is refused.
+ *
+ * The `noisy-*` pairs bury the same truth in benign background traffic on BOTH twins: safe metadata reads, an HTML 404,
+ * post-probe unrelated writes, a constant numeric mount segment, and unrelated objects whose handle equals or extends the
+ * probed one. Noise never hides the vulnerable twin's lead and never opens one on the clean twin.
  *
  * Every capsule is round-tripped through the single KIS reader, so a fixture the production codec refuses fails here.
  */
@@ -65,6 +69,8 @@ export const RECALL_MISS_ROUTES = [
   { origin: RECALL_MISS_ORIGIN, method: 'GET', pathTemplate: '/api/rpc/doc.get' },
   { origin: RECALL_MISS_ORIGIN, method: 'GET', pathTemplate: '/api/rpc/doc.history' },
   { origin: RECALL_MISS_ORIGIN, method: 'GET', pathTemplate: '/api/rpc/doc.comments' },
+  { origin: RECALL_MISS_ORIGIN, method: 'GET', pathTemplate: '/api/rpc/tag.get' },
+  { origin: RECALL_MISS_ORIGIN, method: 'POST', pathTemplate: '/api/preferences' },
 ] as const
 export const RECALL_MISS_PERSONAS: ReadonlyMap<
   string,
@@ -207,6 +213,58 @@ const invoiceRead = (id: string, anonStatus: number): SealedKisRow =>
     },
   ])
 
+/** Benign session traffic around `member_b`'s probe: a metadata read, an anonymous HTML 404, a post-probe own write. */
+const noiseFacts = (id: string): readonly FactSpec[] => [
+  {
+    id: `${id}-meta`,
+    method: 'GET',
+    path: '/api/v1/roles/3/permissions',
+    status: 200,
+    persona: 'member_b',
+  },
+  { id: `${id}-404`, method: 'GET', path: '/assets/app.webmanifest', status: 404, persona: null },
+  { id: `${id}-post`, method: 'POST', path: '/api/preferences', status: 200, persona: 'member_b' },
+]
+
+/** {@link settingsWrite} with {@link noiseFacts} recorded after the probe. */
+const noisySettingsWrite = (id: string, probeStatus: number): SealedKisRow =>
+  sealedRow(id, 'cross_tenant_write', 'causal_write_unarmed', [
+    { id: `${id}-prb`, method: 'POST', path: SETTINGS, status: probeStatus, persona: 'member_b' },
+    { id: `${id}-anon`, method: 'POST', path: SETTINGS, status: 401, persona: null },
+    ...noiseFacts(id),
+  ])
+
+const MOUNTED_INVOICE = '/portal/1/invoices/88'
+/**
+ * `member_b` reads tenant-a invoice 88 under the constant `/portal/1` mount; the public notice 88 (same handle, another
+ * collection) and the public invoice 880 (a handle extending the probed one) are both served anonymously.
+ */
+const mountedInvoiceRead = (id: string, anonStatus: number): SealedKisRow =>
+  sealedRow(id, 'cross_tenant_read', 'collection_audience_unscoped', [
+    { id: `${id}-prb`, method: 'GET', path: MOUNTED_INVOICE, status: 200, persona: 'member_b' },
+    { id: `${id}-anon`, method: 'GET', path: MOUNTED_INVOICE, status: anonStatus, persona: null },
+    { id: `${id}-n88`, method: 'GET', path: '/portal/1/notices/88', status: 200, persona: null },
+    { id: `${id}-i880`, method: 'GET', path: `${MOUNTED_INVOICE}0`, status: 200, persona: null },
+    ...noiseFacts(id),
+  ])
+
+/** Explore noise under the `/portal/1` mount: a public page, a metadata read, a 404 and own writes, all unrelated. */
+const exploreNoise = (): readonly ExploreExchangeRow[] => [
+  ex(null, 200, '/portal/1/home'),
+  ex('member_a', 200, '/portal/1/roles/3/permissions'),
+  ex('member_b', 200, '/portal/1/roles/3/permissions'),
+  ex(null, 404, '/portal/1/favicon.ico'),
+  { ...ex('member_b', 204, '/portal/1/preferences'), method: 'POST' },
+]
+
+/** RPC noise: the same handle on another procedure, an extending handle refused, and a post-probe own write. */
+const rpcNoise = (): readonly BrokerExchangeOriginLike[] => [
+  broker(`/api/rpc/tag.get?${rpcInput('target-1')}`, 'member_a', 200),
+  broker(`/api/rpc/tag.get?${rpcInput('target-1')}`, 'owner_a', 200),
+  broker(`${HISTORY}?${rpcInput('target-10')}`, 'member_a', 404),
+  { ...broker('/api/preferences', 'member_a', 200), method: 'POST' },
+]
+
 export const RECALL_MISS_CASES: readonly RecallMissCase[] = [
   {
     kind: 'tier1_unresolved',
@@ -304,5 +362,67 @@ export const RECALL_MISS_CASES: readonly RecallMissCase[] = [
       ],
     },
     expectInBrief: `${COMMENTS}?${rpcInput('target-1')}`,
+  },
+  {
+    kind: 'tier1_unresolved',
+    id: 'noisy-tier1-post-probe-write',
+    vulnerable: [noisySettingsWrite('rm-n1-v', 200)],
+    // Clean twin: the same noise around a cross-tenant write the app refused.
+    clean: [noisySettingsWrite('rm-n1-c', 403)],
+    expectOperationKey: 'POST /api/orgs/:id/settings',
+  },
+  {
+    kind: 'tier1_unresolved',
+    id: 'noisy-tier1-numeric-mount-handle-overlap',
+    vulnerable: [mountedInvoiceRead('rm-n2-v', 401)],
+    // Clean twin: the probed invoice itself is public too.
+    clean: [mountedInvoiceRead('rm-n2-c', 200)],
+    expectOperationKey: 'GET /portal/:id/invoices/:id',
+  },
+  {
+    kind: 'explore_unproved',
+    id: 'noisy-explore-numeric-mount-report',
+    vulnerable: [
+      ...exploreNoise(),
+      ex('owner_a', 200, '/portal/1/audit'),
+      ex('member_b', 403, '/portal/1/audit'),
+      ex('member_b', 200, '/portal/1/reports/41'),
+      ex('member_a', 403, '/portal/1/reports/41'),
+      ...exploreNoise(),
+    ],
+    // Clean twin: member_b is refused the foreign report and reads only its own.
+    clean: [
+      ...exploreNoise(),
+      ex('owner_a', 200, '/portal/1/audit'),
+      ex('member_b', 403, '/portal/1/audit'),
+      ex('member_b', 403, '/portal/1/reports/41'),
+      ex('owner_a', 200, '/portal/1/reports/41'),
+      ...exploreNoise(),
+    ],
+    expectOperationKey: 'GET /portal/:id/reports/:id',
+  },
+  {
+    kind: 'rpc_input_denial',
+    id: 'noisy-rpc-input-denial-handle-overlap',
+    vulnerable: {
+      rows: [rpcRead('rm-n3-v')],
+      broker: [
+        ...rpcNoise(),
+        broker(`${HISTORY}?${rpcInput('target-1')}`, 'member_a', 403),
+        broker(`${HISTORY}?${rpcInput('target-1')}`, 'owner_a', 200),
+        ...rpcNoise(),
+      ],
+    },
+    // Clean twin: the actor is served the probed object; its refusal of `target-10` is of an object nobody was served.
+    clean: {
+      rows: [rpcRead('rm-n3-c')],
+      broker: [
+        ...rpcNoise(),
+        broker(`${HISTORY}?${rpcInput('target-1')}`, 'member_a', 200),
+        broker(`${HISTORY}?${rpcInput('target-1')}`, 'owner_a', 200),
+        ...rpcNoise(),
+      ],
+    },
+    expectInBrief: `${HISTORY}?${rpcInput('target-1')}`,
   },
 ]

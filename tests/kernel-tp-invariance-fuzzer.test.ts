@@ -2,7 +2,7 @@
  * TP-invariance + mirror-decoy fuzzer (`scripts/kernel-tp-invariance-fuzzer.mts`; transforms in
  * `scripts/lib/tp-invariance-transforms.mts`, engine + shrink-only baseline in `scripts/lib/tp-invariance-engine.mts`).
  *
- * - Registry: >= 40 single transforms over all 6 axes + the 22 empirical `T01`-`T22`, unique ids, a deterministic
+ * - Registry: >= 40 single transforms over all 6 axes + the 26 empirical `T01`-`T26`, unique ids, a deterministic
  *   cross-axis pairwise matrix and the top-10 empirical stacks.
  * - Empirical transforms: each `Tnn` rewrites a rich synthetic case with its documented wire shape; every rewritten body
  *   gets its `Content-Length` recomputed (dropped when chunked) and host order is never permuted (fail closed).
@@ -61,15 +61,18 @@ const BASELINE = join(ROOT, 'scripts/tp-invariance-baseline.json')
 const tmp = mkdtempSync(join(tmpdir(), 'tp-invariance-'))
 after(() => rmSync(tmp, { recursive: true, force: true }))
 
+/** The benign background-traffic transforms (added exchanges only). */
+const NOISE_TAGS = ['T23', 'T24', 'T25', 'T26'] as const
+
 const runCli = (args: readonly string[]) =>
   spawnSync(process.execPath, [CLI, ...args], { cwd: ROOT, encoding: 'utf8', timeout: 30_000 })
 
 test('registry: >= 40 unique single transforms across all 6 axes; the pairwise matrix is deterministic and cross-axis', () => {
-  assert.ok(WIRE_TRANSFORMS.length >= 62, `only ${WIRE_TRANSFORMS.length} transforms registered`)
+  assert.ok(WIRE_TRANSFORMS.length >= 68, `only ${WIRE_TRANSFORMS.length} transforms registered`)
   const tags = EMPIRICAL_TRANSFORMS.map(t => t.id.split('.')[1]!.slice(0, 3))
   assert.deepEqual(
     tags,
-    Array.from({ length: 22 }, (_, i) => `T${String(i + 1).padStart(2, '0')}`),
+    Array.from({ length: 26 }, (_, i) => `T${String(i + 1).padStart(2, '0')}`),
   )
   for (const t of EMPIRICAL_TRANSFORMS)
     assert.ok(WIRE_TRANSFORMS.includes(t), `${t.id} unregistered`)
@@ -134,6 +137,15 @@ test('real process: corpus replay exits 0 with zero new mirror-decoy FP, zero re
       report.cells.some(c => c.transformKey === t.id),
       `${t.id} never ran on the corpus`,
     )
+  for (const tag of NOISE_TAGS)
+    for (const side of ['tp', 'fp'])
+      assert.ok(
+        report.cells.some(
+          c =>
+            c.kind === 'single' && c.side === side && c.transformKey === empiricalTransform(tag).id,
+        ),
+        `${tag} never ran on a ${side} fixture`,
+      )
   const baseline = parseBaseline(JSON.parse(readFileSync(BASELINE, 'utf8')) as unknown)
   assert.match(res.stdout, /# TP-Invariance FN Death-Map/)
   assert.equal(readFileSync(md, 'utf8').trim(), res.stdout.trim())
@@ -318,7 +330,7 @@ const exOf = (c: CorpusCase, id: string): CorpusExchange => c.exchanges.find(e =
 const header = (h: Record<string, string> | undefined, name: string): string | undefined =>
   Object.entries(h ?? {}).find(([k]) => k.toLowerCase() === name)?.[1]
 
-test('empirical transforms: every T01-T22 rewrites the rich case and keeps recorded host order', () => {
+test('empirical transforms: every T01-T26 rewrites the rich case and keeps recorded host order', () => {
   const ids = richCase().exchanges.map(e => e.id)
   for (const tr of EMPIRICAL_TRANSFORMS) {
     const out = apply(tr)
@@ -380,6 +392,76 @@ test('empirical transforms: documented wire shapes (denial grammars, slashless L
   const t22 = exOf(apply(empiricalTransform('T22')), 'prb')
   assert.equal(header(t22.responseHeaders, 'content-type'), 'image/webp')
   assert.equal(t22.body, exOf(richCase(), 'prb').body, 'T22 keeps the body bytes')
+})
+
+test('noise transforms T23-T26 add exactly one canary-free exchange and leave every recorded exchange untouched', () => {
+  const recorded = richCase().exchanges
+  const added = (tag: string) => {
+    const out = apply(empiricalTransform(tag))
+    const extra = out.exchanges.filter(e => !recorded.some(r => r.id === e.id))
+    assert.equal(extra.length, 1, tag)
+    assert.deepEqual(
+      out.exchanges.filter(e => e !== extra[0]),
+      recorded,
+      `${tag} rewrote a recorded exchange`,
+    )
+    const ex = extra[0]!
+    assert.equal(ex.arm, 'setup', `${tag}: noise is never a control or the probe`)
+    assert.ok(!JSON.stringify(ex).includes(CANARY), `${tag} carries the canary`)
+    assert.ok(!JSON.stringify(ex).includes('4242'), `${tag} names the probed object`)
+    assert.equal(ex.emittedCapabilities ?? ex.consumedCapabilities, undefined, tag)
+    // An implicit "last exchange" claim keeps naming the recorded terminal, never the noise.
+    assert.equal(out.composite!.terminalExchangeId, tag === 'T23' ? undefined : 'prb_redirect')
+    return { ex, at: out.exchanges.indexOf(ex) }
+  }
+  const meta = added('T23')
+  assert.equal(meta.at, 0, 'the metadata read precedes the recorded transcript')
+  assert.deepEqual(
+    [meta.ex.method, meta.ex.pathAndQuery, meta.ex.persona, meta.ex.status],
+    ['GET', '/api/v1/roles/3/permissions', 'a', 200],
+  )
+  const lost = added('T24')
+  assert.deepEqual([lost.at, lost.ex.status, lost.ex.persona], [recorded.length, 404, null])
+  assert.match(header(lost.ex.responseHeaders, 'content-type') ?? '', /^text\/html/)
+  assert.ok(header(lost.ex.responseHeaders, 'set-cookie'))
+  const write = added('T25')
+  assert.deepEqual([write.at, write.ex.method, write.ex.status], [recorded.length, 'POST', 200])
+  const sibling = added('T26')
+  assert.deepEqual(
+    [sibling.at, sibling.ex.method, sibling.ex.status],
+    [recorded.length, 'GET', 200],
+  )
+  assert.match(sibling.ex.pathAndQuery, /^\/items\/\d+$/)
+})
+
+test('noise transforms stamp host order around the recorded stamps and pin an implicit proof target', () => {
+  const stamped = richCase()
+  stamped.exchanges = stamped.exchanges.map((e, i) => ({
+    ...e,
+    hostSeq: 10 + i,
+    startedAtOffsetMs: 100 * i,
+    endedAtOffsetMs: 100 * i + 40,
+  }))
+  for (const tag of NOISE_TAGS) {
+    const out = applyToFixture(fixtureOf(stamped), [empiricalTransform(tag)])!
+    for (const f of ['hostSeq', 'startedAtOffsetMs', 'endedAtOffsetMs'] as const) {
+      const stamps = out.exchanges.map(e => e[f]!)
+      assert.deepEqual(
+        stamps,
+        [...new Set(stamps)].sort((a, b) => a - b),
+        `${tag} ${f}`,
+      )
+    }
+  }
+  const { composite: _composite, ...rest } = richCase()
+  const receipt: CorpusCase = {
+    ...rest,
+    paths: { proofReceipt: true },
+    proofReceipt: {},
+    exchanges: [exOf(richCase(), 'anchor')],
+  }
+  const out = applyToFixture(fixtureOf(receipt), [empiricalTransform('T25')])!
+  assert.deepEqual(out.proofReceipt, { targetMethod: 'POST', targetPathAndQuery: '/items' })
 })
 
 test('Content-Length conservation: rewritten bodies are recomputed, chunked ones dropped, untouched ones kept', () => {

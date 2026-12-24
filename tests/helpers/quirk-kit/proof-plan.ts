@@ -14,6 +14,7 @@ import type { ProofScriptInput } from '../../../src/server/core/ports/kovo-scan-
 import type { ProveOobCarrier } from '../../../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   NEUTRAL_GRAPHQL_DOCUMENTS,
+  NEUTRAL_RPC_METHODS,
   type NeutralField,
   type NeutralGraphqlDocument,
   type NeutralHeader,
@@ -93,6 +94,8 @@ export type ProofBody =
       readonly document: NeutralGraphqlDocument
       readonly variables: readonly FieldPair[]
     }
+  /** Always a JSON-RPC 2.0 batch: the record read (call id 1) beside an unrelated public notice call (id 2). */
+  | { readonly kind: 'rpc_batch'; readonly params: readonly FieldPair[] }
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
@@ -261,6 +264,13 @@ function compileInit(r: HttpRequest, wire: WireSelection, scope: Scope): string 
       opts.push(
         `json: { query: ${str(NEUTRAL_GRAPHQL_DOCUMENTS[r.body.document])}, ` +
           `variables: ${compileFields(r.body.variables, scope)} }`,
+      )
+      break
+    case 'rpc_batch':
+      opts.push(
+        `json: [{ jsonrpc: '2.0', id: 1, method: ${str(NEUTRAL_RPC_METHODS.read)}, ` +
+          `params: ${compileFields(r.body.params, scope)} }, ` +
+          `{ jsonrpc: '2.0', id: 2, method: ${str(NEUTRAL_RPC_METHODS.notice)}, params: {} }]`,
       )
       break
     default:
