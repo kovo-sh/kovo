@@ -32,7 +32,7 @@ import {
   labForkDbSnapshots,
   runForkUniverseBinding,
 } from '../../src/server/orchestration/run-fork-prewarm.ts'
-import { labRunAttachScope } from '../../src/server/runtime/lab/lab-attach-fork.ts'
+import type { LabRunAttachScope } from '../../src/server/runtime/lab/lab-attach-fork.ts'
 import type { WorkerBackend } from '../../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../../src/server/store.ts'
 import {
@@ -78,6 +78,9 @@ const NO_EXEC_BACKEND: WorkerBackend = {
   run: () => Promise.reject(new Error('kovo retest never reaches the worker exec boundary')),
   openSession: () => Promise.reject(new Error('kovo retest never opens a worker session')),
 }
+
+/** The retest process boots, attaches and forks no lab: its run is statically bound to none. */
+const CLI_RETEST_FORK_SCOPE: LabRunAttachScope = { kind: 'no_lab' }
 
 class RetestSetupError extends Error {
   readonly reasonCode: string
@@ -201,17 +204,14 @@ async function retestInScratchStore(
       },
     }
     const broker = new RequestBroker()
-    // One retest is all this process sends: no other round shares its personas, and no lab here could fork the target.
+    // One retest is all this process sends: no other round shares its personas. This process opens the run bound to no
+    // lab (no runner, no fork source), even for a loopback `--local-lab` origin, so the run's standing `S_0` fact is
+    // `run_has_no_lab`: an attach scope would read a fork universe that can never settle and refuse every WS message.
     sealRunEgress(broker, runId, {
       authority: 'grant',
       ...{ approvedOrigins: [opts.origin], personas: new Map() },
       forkUniverse: () =>
-        runForkUniverseBinding(
-          null,
-          runId,
-          labRunAttachScope(false, opts.origin),
-          labForkDbSnapshots,
-        ),
+        runForkUniverseBinding(null, runId, CLI_RETEST_FORK_SCOPE, labForkDbSnapshots),
     })
     const retest = await retestReplaySpec({
       spec: null,
