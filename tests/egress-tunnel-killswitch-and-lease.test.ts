@@ -21,6 +21,12 @@ import { DEFAULT_MAX_TUNNEL_LIFETIME_MS } from '../src/server/run-safety-budgets
 
 type EgressDenialEvent = Parameters<NonNullable<EgressPolicy['onDenied']>>[0]
 
+/**
+ * Grants only the `https:` origin, so a CONNECT tunnel is relayed opaque. With its `http:` twin granted too, a non-TLS
+ * first byte would be read as a plaintext WebSocket upgrade instead (`connect-tunnel-cargo.ts`).
+ */
+const tlsOnly = (origin: string): boolean => origin.startsWith('https:')
+
 async function listen(t: TestContext, server: NetServer): Promise<number> {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -98,6 +104,7 @@ describe('loopback proxy kill-switch teardown of open flows', () => {
       admitForward: admitAnyForward,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
+      allowOrigin: tlsOnly,
       allowConnectPort: port => port === echo.port,
       resolveHost: async () => ['127.0.0.1'],
       killSwitch: ks,
@@ -177,6 +184,7 @@ describe('loopback proxy tunnel lifetime ceiling', () => {
       admitForward: admitAnyForward,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
+      allowOrigin: tlsOnly,
       allowConnectPort: port => port === echo.port,
       resolveHost: async () => ['127.0.0.1'],
       killSwitch: ks,
@@ -216,6 +224,7 @@ describe('loopback proxy per-binding socket isolation', () => {
       admitForward: admitAnyForward,
       allowLocalLab: true,
       allowLocalLabOrigin: () => true, // B5: the lab fixture grants its app.local origin explicitly
+      allowOrigin: tlsOnly,
       allowConnectPort: (port: number) => port === echo.port,
       resolveHost: async () => ['127.0.0.1'],
     }
