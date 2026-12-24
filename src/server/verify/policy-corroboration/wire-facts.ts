@@ -37,6 +37,10 @@ import type { DecodedRequest, ProtocolRequestInput } from '../../protocol/operat
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { resolveOracleRoute, routeSettlesNonAuthz } from '../coding-prove/prove-oracle-routing.ts'
+import {
+  NonAuthzLeafDepthExceededError,
+  scalarLeaves,
+} from '../coding-prove/support/json-leaves.ts'
 import { anonBatchWithholdsProbedCalls } from './jsonrpc-batch-anon-withheld.ts'
 import type { ReviewedOperation } from './verdict-facts-shared.ts'
 import { isKisScenarioFamily, type KisScenarioFamily } from '../replay/kis-extended-capsules.ts'
@@ -104,6 +108,22 @@ export function responseLeavesOf(f: KisFact): ResponseLeaves {
   const parsed = f.responseJson === undefined ? parseJsonSafe(body) : null
   const json = parsed?.ok === true ? parsed.value : f.responseJson
   return responseLeaves({ body, json, binary: f.responseBinary }, 'folded')
+}
+
+/** A complete JSON body holding no scalar (`[]`, `{"items":[]}`): a readable empty state, not an undecodable one. */
+export function servesEmptyJson(f: KisFact): boolean {
+  if (carriesBrokerCutMark(f.responseHeaders) || f.responseBinary !== undefined) return false
+  const parsed =
+    f.responseJson === undefined
+      ? parseJsonSafe(f.responseBody)
+      : { ok: true as const, value: f.responseJson }
+  if (!parsed.ok) return false
+  try {
+    return scalarLeaves(parsed.value).length === 0
+  } catch (err) {
+    if (err instanceof NonAuthzLeafDepthExceededError) return false
+    throw err
+  }
 }
 
 /**
