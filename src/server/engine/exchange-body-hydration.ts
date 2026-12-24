@@ -28,9 +28,9 @@ export class BackfillBodyHydration {
   private hydratedChars = 0
   private readonly truncated = new Map<SealedBodyTruncationReason, number>()
 
-  private readonly readExchangeBlob: (blobId: string) => string
+  private readonly readExchangeBlob: (blobId: string) => string | Uint8Array
 
-  constructor(readExchangeBlob: (blobId: string) => string) {
+  constructor(readExchangeBlob: (blobId: string) => string | Uint8Array) {
     this.readExchangeBlob = readExchangeBlob
   }
 

@@ -25,6 +25,7 @@ import {
   loadG4Cases,
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
+import { withPeerRefusal } from './helpers/witnessed-read.ts'
 
 const INLINE_ADMIN_TWIN = 'platform-admin-inline-branch'
 
@@ -68,7 +69,7 @@ test('inline platform-admin branch clean twin loads and is acquitted (0 FP); hos
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-t2-inline-admin-'))
   try {
     const repos = new Map([[twin.app, await stageAppRepo(twin.app, scratch)] as const])
-    const staged = [{ item: twin, snapshot: g4SnapshotOf(twin) }]
+    const staged = [{ item: twin, snapshot: withPeerRefusal(g4SnapshotOf(twin)) }]
     const pass = (attorney: G4Attorney) =>
       runG4Pass({
         staged,

@@ -284,14 +284,15 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
     assert.equal(missing.stdout, '')
   })
 
-  test('screen --dry-run: both arms validate offline and the G4 gate-on reach is 77 of 89', async t => {
+  test('screen --dry-run: both arms validate offline and the G4 gate-on reach is 30 of 89', async t => {
     const [dry, neither] = await Promise.all([
       run(t, SCREEN, '--dry-run', '--json'),
       run(t, SCREEN),
     ])
     assert.equal(dry.status, 0, dry.stderr)
     const report = JSON.parse(dry.stdout) as ReturnType<typeof dryRun>
-    assert.deepEqual(report.strata.g4_open, { cases: 89, gatePassed: 77 })
+    // Of the 77 disclosing reads, 47 record no counterparty witness (`counterparty-witness.ts`): the host refuses them.
+    assert.deepEqual(report.strata.g4_open, { cases: 89, gatePassed: 30 })
     assert.ok(report.strata.write_decoy.cases >= 24, dry.stdout)
     assert.ok(!report.shortStrata.some(s => s.startsWith('write_decoy')), dry.stdout)
     assert.ok(report.wireWriteAcceptedNoReadback > 0)

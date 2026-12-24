@@ -8,11 +8,13 @@
  *   - `db_sensor_confirmed_noop`: a clean, complete DB sensor bracket saw the write change no row;
  *   - `own_object_disclosed`: the only host mint in the served body is the actor's own;
  *   - `wire_read_lacks_counterparty_data`: an `explore_unproved` read (raw crawl rows, no prove round) with no
- *     equal-or-higher-rank same-tenant peer refused the same object: without this floor every crawl `200` is a lead;
+ *     equal-or-higher-rank same-tenant peer refused the same object: without this floor every crawl `200` is a lead; or
+ *     any read whose body carries no counterparty mint and that no recorded fact attests as another principal's data
+ *     (`counterparty-witness.ts`): the route may have ignored the foreign selector and served the actor's own rows;
  *   - `probe_unrecorded` / `probe_not_served`: nothing was obtained;
  *   - `intervening_state_pollution`: an effect was obtained, but the run changed a grant, role or the state under test
- *     (`state-pollution.ts`). Reported only when no other refusal holds, so the intake (`unified-intake.ts`) can argue
- *     the sealed lead from source alone without arguing past a veto.
+ *     (`state-pollution.ts`). Reported only when no other refusal holds but a missing counterparty witness, so the intake
+ *     (`unified-intake.ts`) can argue the sealed lead from source alone without arguing past a veto.
  * Otherwise the probe carries one `SealedEffectWitness`:
  *   - `disclosure` (a whole read body with non-empty leaves) or `state_delta` (below): reviewed as Tier 2;
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
@@ -38,6 +40,7 @@ import {
   type ScalarLeaf,
 } from '../coding-prove/support/json-leaves.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { statePollutionOf, surelyBefore } from './state-pollution.ts'
 import {
   claimReferencedIds,
@@ -254,13 +257,32 @@ export function thinWireEffectOf(
   effects: SealedEffectSource,
 ): ThinWireSettlement {
   const settled = obtainedEffectOf(snapshot, effects)
-  const pollution = settled.kind === 'refused' ? null : statePollutionOf(snapshot)
-  return pollution === null
-    ? settled
-    : refuse(
-        'intervening_state_pollution',
-        `${pollution}: the run changed a grant, role or the state under test`,
+  if (settled.kind === 'refused') return settled
+  const pollution = statePollutionOf(snapshot)
+  if (pollution !== null)
+    return refuse(
+      'intervening_state_pollution',
+      `${pollution}: the run changed a grant, role or the state under test`,
+    )
+  return isUnwitnessedRead(snapshot, settled)
+    ? refuse(
+        'wire_read_lacks_counterparty_data',
+        "no counterparty mint in the served body, and no recorded exchange attests that its data is not the actor's own",
       )
+    : settled
+}
+
+/** A disclosure with no counterparty mint that no recorded fact ties to another principal. */
+function isUnwitnessedRead(
+  snapshot: KernelInputSnapshotV1,
+  settled: Exclude<ThinWireSettlement, { readonly kind: 'refused' }>,
+): boolean {
+  if (settled.kind !== 'live_effect' || settled.effect.kind !== 'disclosure') return false
+  const probe = probeOf(snapshot)
+  return (
+    settled.effect.mint === 'none' &&
+    (probe === undefined || counterpartyWitnessOf(snapshot, probe) === null)
+  )
 }
 
 /** What the probe obtained, before asking whether the run itself changed the state it ran under. */
@@ -302,9 +324,9 @@ function obtainedEffectOf(
       return { kind: 'live_effect', effect, bearing }
     case 'disclosure': {
       const { mint, ...read } = effect
-      return mint === 'own'
-        ? refuse('own_object_disclosed', "the served body carries the actor's own host mint")
-        : { kind: 'live_effect', effect: { ...read, mint }, bearing }
+      if (mint === 'own')
+        return refuse('own_object_disclosed', "the served body carries the actor's own host mint")
+      return { kind: 'live_effect', effect: { ...read, mint }, bearing }
     }
     default:
       return assertNever(effect, 'SealedEffectWitness')

@@ -72,6 +72,7 @@ import {
   createSeamScanSharedHost,
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
+import { withPeerRefusal } from './helpers/witnessed-read.ts'
 
 const LABELS: LabelPermutation = [...DEFENSE_ATTORNEY_LABELS]
 const OWNER = 'owner-token-7c1e90ab42'
@@ -346,7 +347,11 @@ describe('thin-wire effect', () => {
     const probe = fact('probe', 1, 'GET', 'member', 200, OLD)
     const explore = thinWireEffectOf(capsule([probe], 'explore_unproved'), WIRE_ONLY)
     assert.equal(explore.kind === 'refused' && explore.reason, 'wire_read_lacks_counterparty_data')
-    assert.equal(kindOf([probe]), 'disclosure')
+    // A sealed read has the same floor: leaves alone never show whose data they are.
+    const sealed = capsule([probe])
+    const bare = thinWireEffectOf(sealed, WIRE_ONLY)
+    assert.equal(bare.kind === 'refused' && bare.reason, 'wire_read_lacks_counterparty_data')
+    assert.equal(thinWireEffectOf(withPeerRefusal(sealed), WIRE_ONLY).kind, 'live_effect')
   })
 
   test('0-row no-op decoys: source-only on the wire, vetoed by a sensor, never a Tier 2 case', () => {
@@ -394,7 +399,9 @@ test('blindness: a sentinel in every withheld lead and capsule field leaves prom
   const call = { leadId: 'lead', network: { kind: 'offline' }, labels: LABELS } as const
   let compared = 0
   for (const c of [...loadG4Cases(), ...loadG4WriteDecoys()]) {
-    const snapshot = g4SnapshotOf(c)
+    const sealed = g4SnapshotOf(c)
+    // Every read reaches the reviewer here, so the brief of each is compared.
+    const snapshot = c.method === 'GET' ? withPeerRefusal(sealed) : sealed
     const lead = leadOf(c.id, snapshot)
     const hiddenLead: StoredVerificationLead = {
       ...lead,

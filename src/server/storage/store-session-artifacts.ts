@@ -45,8 +45,25 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
     durable = true,
     tenantId?: string,
   ): { id: string; sha256: string } {
-    const clean = redact(content, secrets)
-    const sha256 = createHash('sha256').update(clean, 'utf8').digest('hex')
+    return this.persistBlob(Buffer.from(redact(content, secrets), 'utf8'), runId, durable, tenantId)
+  }
+
+  /**
+   * Persist an exchange's binary response body byte for byte (a ZIP / XLSX / PDF never survives a UTF-8 round trip). The
+   * caller has already cleared the bytes of secrets (`projectResponseBodyCustody`): bytes cannot be redacted in place.
+   */
+  writeBinaryBlob(bytes: Uint8Array, runId: string): { id: string; sha256: string } {
+    return this.persistBlob(bytes, runId, false, undefined)
+  }
+
+  /** The one content-addressed write: a blob file holds exactly the bytes its id digests, text or binary. */
+  private persistBlob(
+    bytes: Uint8Array,
+    runId: string | undefined,
+    durable: boolean,
+    tenantId: string | undefined,
+  ): { id: string; sha256: string } {
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
     const id = parseBlobRef('blob-' + sha256)
     if (id === null) throw new Error('Minted blob ID failed validation.')
     const resolvedTenant =
@@ -60,17 +77,23 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
       const file = tenantBlobFile(this.directory, resolvedTenant, id)
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
       try {
-        writeFileSync(file, clean, { flag: 'wx', mode: 0o600, flush: durable })
+        writeFileSync(file, bytes, { flag: 'wx', mode: 0o600, flush: durable })
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
       }
     } else {
-      this.writeArtifactFile(runId, id, clean, 'blobs', durable)
+      writeArtifactFileOnDisk(this.directory, runId, id, bytes, 'blobs', durable)
     }
     return { id, sha256 }
   }
 
+  /** A text blob decoded as UTF-8 (lossy for a binary body: {@link readBlobBytes} is the byte-exact read). */
   readBlob(blobId: string, runId?: string, tenantId?: string): string {
+    return this.readBlobBytes(blobId, runId, tenantId).toString('utf8')
+  }
+
+  /** The blob's exact stored bytes. */
+  readBlobBytes(blobId: string, runId?: string, tenantId?: string): Buffer {
     if (parseBlobRef(blobId) === null) throw new Error('Invalid blob ID.')
     let resolvedTenant: string
     if (tenantId !== undefined) {
@@ -89,12 +112,12 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
 
     // 1. Tenant-partitioned content-addressed layout: artifacts/<tenantId>/blobs/<bucket>/<blobId>.txt
     const partitioned = tenantBlobFile(this.directory, resolvedTenant, blobId)
-    if (existsSync(partitioned)) return readFileSync(partitioned, 'utf8')
+    if (existsSync(partitioned)) return readFileSync(partitioned)
 
     // 2. Run-sharded layout for the authorized run (default tenant or legacy pre-migration run).
     if (runId && isSafePathSegment(runId)) {
       const runScoped = artifactShardFile(this.directory, runId, blobId, 'blobs')
-      if (existsSync(runScoped)) return readFileSync(runScoped, 'utf8')
+      if (existsSync(runScoped)) return readFileSync(runScoped)
     }
 
     // 3. DB-indexed same-tenant run lookup (never scans other tenants' directories via readdirSync).
@@ -113,14 +136,14 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
     for (const row of sameTenantRuns) {
       if (!isSafePathSegment(row.runId)) continue
       const candidate = artifactShardFile(this.directory, row.runId, blobId, 'blobs')
-      if (existsSync(candidate)) return readFileSync(candidate, 'utf8')
+      if (existsSync(candidate)) return readFileSync(candidate)
     }
 
     // 4. Legacy flat path fallback during migration (only when owned by this tenant or unowned in default).
     const flat = join(this.directory, 'artifacts', blobId + '.txt')
     if (existsSync(flat)) {
       if (sameTenantRuns.length > 0) {
-        return readFileSync(flat, 'utf8')
+        return readFileSync(flat)
       }
       if (resolvedTenant === 'default') {
         const otherTenantRef = this.client
@@ -136,7 +159,7 @@ export abstract class StoreSessionArtifacts extends StoreSessionCore {
           )
           .get(blobId, blobId, this.workspace.id) as { hit?: number } | undefined
         if (!otherTenantRef?.hit) {
-          return readFileSync(flat, 'utf8')
+          return readFileSync(flat)
         }
       }
     }

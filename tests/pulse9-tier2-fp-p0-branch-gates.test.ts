@@ -57,6 +57,7 @@ import {
   type SpanClaimCheckInput,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { withPeerRefusal } from './helpers/witnessed-read.ts'
 
 const TEMPLATE_TWIN = 'form-template-defaults-clean'
 const PARAM_LOOKUP_TWIN = 'explicitly-open-param-lookup-clean'
@@ -231,7 +232,7 @@ test('both clean twins are acquitted; the host floor and a self-contradicting co
     const repos = new Map([
       ['records-express', await stageAppRepo('records-express', scratch)] as const,
     ])
-    const staged = cases.map(item => ({ item, snapshot: g4SnapshotOf(item) }))
+    const staged = cases.map(item => ({ item, snapshot: withPeerRefusal(g4SnapshotOf(item)) }))
     const pass = async (attorney: G4Attorney) =>
       (
         await runG4Pass({

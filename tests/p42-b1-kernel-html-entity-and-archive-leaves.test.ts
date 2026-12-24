@@ -22,7 +22,7 @@ import {
   type CausalSealedEvaluation,
 } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { tarOf, zipOf } from './helpers/archive-fixtures.ts'
+import { tarOf, zipOf } from './fixtures/archive-fixtures.ts'
 
 const ORIGIN = 'http://app-a.unit.test'
 const HEX = '0123456789abcdef'

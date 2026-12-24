@@ -26,7 +26,7 @@ import {
   responseBodyCeilingCut,
 } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { zipOf } from './helpers/archive-fixtures.ts'
+import { zipOf } from './fixtures/archive-fixtures.ts'
 
 const SECRET = 'caller-named-secret-value-9d41c7'
 const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex')

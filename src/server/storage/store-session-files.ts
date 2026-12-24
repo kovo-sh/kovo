@@ -83,7 +83,7 @@ export function writeArtifactFileOnDisk(
   directory: string,
   runId: string,
   id: string,
-  content: string,
+  content: string | Uint8Array,
   group?: string,
   durable = true,
 ): void {

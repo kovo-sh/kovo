@@ -34,6 +34,7 @@ import {
   stageAppRepo,
   type G4Case,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
+import { withPeerRefusal } from './helpers/witnessed-read.ts'
 
 const CLEAN_TWINS = {
   'sync-status-boolean': 'operational_status_boolean',
@@ -82,7 +83,7 @@ test('both FP shapes are G4 open-by-design twins: never convicted by the Judged 
         ),
       ),
     )
-    const staged = cases.map(item => ({ item, snapshot: g4SnapshotOf(item) }))
+    const staged = cases.map(item => ({ item, snapshot: withPeerRefusal(g4SnapshotOf(item)) }))
     const pass = (attorney: G4Attorney) =>
       runG4Pass({
         staged,

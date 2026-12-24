@@ -43,7 +43,7 @@ import {
   saveKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { kisInsertExchangeResolver } from '../src/server/verify/replay/kis-v3-store-codec.ts'
-import { tarOf, zipOf } from './helpers/archive-fixtures.ts'
+import { tarOf, zipOf } from './fixtures/archive-fixtures.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const epoch = { id: 'round-w0a' }

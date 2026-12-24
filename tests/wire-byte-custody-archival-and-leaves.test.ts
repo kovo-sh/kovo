@@ -18,7 +18,7 @@ import {
   buildRoundHar,
   scrubbedCustodyBytes,
 } from '../src/server/verify/coding-prove/prove-devtools-har.ts'
-import { tarOf, zipOf } from './helpers/archive-fixtures.ts'
+import { tarOf, zipOf } from './fixtures/archive-fixtures.ts'
 
 const SECRET = 'caller-named-secret-value-4e8a21'
 const SECRETS = [{ value: SECRET, placeholder: '[secret]' }]
