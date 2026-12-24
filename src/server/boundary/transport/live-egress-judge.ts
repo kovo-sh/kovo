@@ -3,19 +3,23 @@
  * behind the branded core port (`core/ports/egress-judge.ts`).
  *
  * A proof write that changes a shared persona on a live target outlives its round, while a forkable target could have
- * taken it on a disposable fork. So once a run is sealed ({@link LiveEgressJudges.bindRun}), a hop that dials the live
- * target is refused before the wire when it is
+ * taken it on a disposable fork. So a hop of a sealed run ({@link LiveEgressJudges.bindRun}) that dials the live target
+ * is refused before the wire when it is
  *   - a state-changing HTTP request whose path names a shared persona's wire-attested own principal id;
  *   - a WebSocket message nothing proves read-only (it need not name its subject: the socket's session is one);
  *   - a WebSocket upgrade or tunnel whose client bytes no host reads.
  * An upgrade whose messages ARE judged is a `GET` and is admitted.
+ *
+ * A run nobody sealed, or a disposed one, sends nothing at all: every hop of it is refused. Only a flow that names no run
+ * keeps its scope admission alone.
  *
  * The run's `S_0` attestation alone opens the live target: a `permanently_unforkable` witness admits, `forkable` refuses,
  * and a reading that settled nothing (or a resolver that threw) refuses too. No refusal reason is ever parsed.
  *
  * Refusals and the revert exemption belong to one `(runId, roundId)`: the ledger learns ids as the run reads them, so a
  * round whose own live write to a path was admitted before that keeps the path (its revert must reach the universe the
- * write changed). No other round, and no hop outside a round, inherits it.
+ * write changed). No other round, and no hop outside a round, inherits it. A round's release closes its judge: a socket
+ * still holding it sends nothing more, and its latch stays readable.
  */
 import type {
   EgressDialTarget,
@@ -36,7 +40,7 @@ import { isProvenReadOnlyClientMessage } from '../../protocol/ws-client-message-
 import { assertNever } from '../../../shared/run-status.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { GrantLoopbackOriginRemap } from './broker-origin-remap.ts'
-import type { PublicAddress } from './broker-types.ts'
+import { normalizeRunKey, type PublicAddress } from './broker-types.ts'
 import type { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
 
 /** What seals a run's live target. */
@@ -141,25 +145,65 @@ const ADMITTED = (hop: EgressHop): EgressVerdict =>
 
 type SharedLedger = Pick<PersonaSelfPrincipalLedger, 'sharedPrincipalAddressedBy'>
 
+/** The run key of a flow that names no run (login bootstrap, operator probes). */
+const NO_RUN_KEY = normalizeRunKey(null)
+
+type RunSealState =
+  | { readonly kind: 'no_run' }
+  | { readonly kind: 'unbound' }
+  | { readonly kind: 'bound'; readonly seal: RunEgressSeal }
+  | { readonly kind: 'disposed' }
+
+const NO_RUN: RunSealState = { kind: 'no_run' }
+const UNBOUND: RunSealState = { kind: 'unbound' }
+const DISPOSED: RunSealState = { kind: 'disposed' }
+
+interface MintedJudge {
+  readonly judge: EgressForwardJudge
+  /** From here on the judge refuses every hop; its latch stays readable. */
+  readonly close: () => void
+}
+
 function mintJudge(
   scope: EgressScope,
-  sealOf: () => RunEgressSeal | null,
+  stateOf: () => RunSealState,
   addressesShared: (seal: RunEgressSeal, path: string) => boolean,
-): EgressForwardJudge {
+): MintedJudge {
   let first: EgressRefusal | null = null
+  let closed = false
   /** Paths this round's admitted writes already changed on the live target. */
   const liveWrites = new Set<string>()
-  const refuse = (hop: EgressHop, code: EgressRefusalCode, problem: string): EgressRefusal => {
-    const advice = crossSite(hop.plane) ? CROSS_SITE_ADVICE : FORK_ADVICE
+  const refuse = (
+    hop: EgressHop,
+    code: EgressRefusalCode,
+    problem: string,
+    advice = crossSite(hop.plane) ? CROSS_SITE_ADVICE : FORK_ADVICE,
+  ): EgressRefusal => {
     const message = `${problem} ${advice}`
     // A withheld write reads as "the target changed nothing", which is what a negative control must prove.
     const refusal = { kind: 'refuse', code, message, plane: hop.plane, voidsRound: true } as const
     first ??= refusal
     return refusal
   }
+  /** Why no hop at all may leave through this judge (`null`: the hop itself decides). */
+  const shut = (hop: EgressHop, state: RunSealState): EgressRefusal | null => {
+    const problem = closed
+      ? 'the round this hop belongs to already ended.'
+      : state.kind === 'disposed'
+        ? 'the run this hop belongs to already ended.'
+        : state.kind === 'unbound'
+          ? 'the live target of this run is not sealed yet, so nothing of the run may be sent.'
+          : null
+    return problem === null
+      ? null
+      : refuse(hop, 'forkability_unsettled', problem, 'It was not sent.')
+  }
   const judge = async (hop: EgressHop, signal: AbortSignal): Promise<EgressVerdict> => {
-    const seal = sealOf()
-    if (seal === null || hop.dial.kind === 'fork') return ADMITTED(hop)
+    const state = stateOf()
+    const refused = shut(hop, state)
+    if (refused !== null) return refused
+    if (state.kind !== 'bound' || hop.dial.kind === 'fork') return ADMITTED(hop)
+    const { seal } = state
     if (!reachesTarget(hop.dial, new URL(seal.targetOrigin))) return ADMITTED(hop)
     const write = hop.kind === 'http_request' && !isReplaySafeReadMethod(hop.method)
     if (write && liveWrites.has(hop.url.pathname)) return ADMITTED(hop)
@@ -180,6 +224,9 @@ function mintJudge(
         `the target's forkability could not be read (${why}).`,
       )
     }
+    // The round or the run may have ended while the attestation was read.
+    const ended = shut(hop, stateOf())
+    if (ended !== null) return ended
     if (reading.kind === 'unsettled')
       return refuse(
         hop,
@@ -195,65 +242,75 @@ function mintJudge(
         return assertNever(reading.value, 'TargetForkability')
     }
   }
-  return Object.freeze({
-    scope,
-    fence: sealOf() === null ? 'non_run_explicit_policy' : 'live_principal_seal',
-    judge,
-    firstRefusal: () => first,
-  }) as EgressForwardJudge
+  return {
+    judge: Object.freeze({
+      scope,
+      fence: stateOf().kind === 'no_run' ? 'non_run_explicit_policy' : 'live_principal_seal',
+      judge,
+      firstRefusal: () => first,
+    }) as EgressForwardJudge,
+    close: () => {
+      closed = true
+    },
+  }
 }
 
 /** The run seals and the per-`(runId, roundId)` judges of one broker. */
 export class LiveEgressJudges {
   readonly #ledger: SharedLedger
-  readonly #seals = new Map<string, RunEgressSeal>()
+  readonly #seals = new Map<string, RunSealState>()
   /** `runKey` -> round id (`null`: outside any round) -> its judge. */
-  readonly #judges = new Map<string, Map<string | null, EgressForwardJudge>>()
+  readonly #judges = new Map<string, Map<string | null, MintedJudge>>()
 
   constructor(ledger: SharedLedger) {
     this.#ledger = ledger
   }
 
-  /** Seal `runKey`'s live target; judges the run already handed out obey the seal from here on. */
+  /** Seal `runKey`'s live target; the run's judges already handed out keep their latch and obey the seal from here on. */
   bindRun(runKey: string, seal: RunEgressSeal): void {
-    this.#seals.set(runKey, seal)
+    this.#seals.set(runKey, { kind: 'bound', seal })
+  }
+
+  #stateOf(runKey: string): RunSealState {
+    return this.#seals.get(runKey) ?? (runKey === NO_RUN_KEY ? NO_RUN : UNBOUND)
   }
 
   /** The judge of one round (`null`: of the run's hops outside any round). */
   judgeOf(runKey: string, roundId: string | null): EgressForwardJudge {
     const held = this.#judges.get(runKey)?.get(roundId)
-    if (held) return held
-    const judge = mintJudge(
+    if (held) return held.judge
+    const minted = mintJudge(
       roundId === null
         ? { kind: 'run_level', runId: runKey }
         : { kind: 'round', runId: runKey, roundId },
-      () => this.#seals.get(runKey) ?? null,
+      () => this.#stateOf(runKey),
       (seal, path) =>
         this.#ledger.sharedPrincipalAddressedBy(runKey, path, seal.sharedPersonas()).kind ===
         'addressed',
     )
-    // An unsealed run has nothing to latch, so nothing is retained for it.
-    if (!this.#seals.has(runKey)) return judge
-    const rounds = this.#judges.get(runKey) ?? new Map<string | null, EgressForwardJudge>()
-    rounds.set(roundId, judge)
+    // Held before the run is sealed too, so an early refusal survives the binding. A flow with no run never refuses, and
+    // a disposed run always does: neither has a latch to hold.
+    const { kind } = this.#stateOf(runKey)
+    if (kind === 'no_run' || kind === 'disposed') return minted.judge
+    const rounds = this.#judges.get(runKey) ?? new Map<string | null, MintedJudge>()
+    rounds.set(roundId, minted)
     this.#judges.set(runKey, rounds)
-    return judge
+    return minted.judge
   }
 
-  /** Round end: a holder of the judge still reads its latch, a new round of the same id starts clean. */
+  /**
+   * Round end: a holder of the judge (a socket still open) sends nothing more and still reads its latch. A later round of
+   * the same id (the post-worker adjudicator counts its rounds afresh) starts clean.
+   */
   releaseRound(runKey: string, roundId: string): void {
+    this.#judges.get(runKey)?.get(roundId)?.close()
     this.#judges.get(runKey)?.delete(roundId)
   }
 
-  /** Run end: a late hop finds its target closed (never unsealed), until the run is bound again. */
+  /** Run end: every late hop is refused, until the run is bound again; a judge handed out before stays closed even then. */
   disposeRun(runKey: string): void {
+    for (const held of this.#judges.get(runKey)?.values() ?? []) held.close()
     this.#judges.delete(runKey)
-    const seal = this.#seals.get(runKey)
-    if (seal === undefined) return
-    const forkability: ForkabilityResolver = async () => ({
-      kind: 'unsettled',
-      fault: 'run_disposed',
-    })
-    this.#seals.set(runKey, { ...seal, forkability })
+    if (this.#seals.has(runKey)) this.#seals.set(runKey, DISPOSED)
   }
 }

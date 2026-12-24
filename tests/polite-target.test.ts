@@ -21,7 +21,6 @@ import { startPoliteTargetServer } from '../local-lab/polite-target/server.ts'
 import {
   BrokerCircuitOpen,
   EXTERNAL_ORIGIN_MAX_IN_FLIGHT,
-  RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerLoadEvent, Grant } from '../src/server/boundary/transport/broker.ts'
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
@@ -39,6 +38,7 @@ import {
   THROTTLED_HTTP_STATUSES,
 } from '../src/server/run-safety-budgets.ts'
 import type { TargetClass } from '../src/server/target-load-policy.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 function makeLocalAdmissionEngine(): RequestAdmissionEngine {
   // Scoped engine allows loopback dialing cleanly WITHOUT mutating process.env.KOVO_ALLOW_LOCAL_LAB.
@@ -154,7 +154,7 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
 
   const { store, events: storeEvents } = makeRecordingEventStore()
   const callbackEvents: BrokerLoadEvent[] = []
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     admissionEngine: makeLocalAdmissionEngine(),
     storage: store,
     targetClassOverride: 'external',
@@ -249,7 +249,7 @@ test('R2-16.3: polite-target 503 and Cloudflare 52x bursts open origin breaker u
 
   const { store, events: storeEvents } = makeRecordingEventStore()
   const callbackEvents: BrokerLoadEvent[] = []
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     admissionEngine: makeLocalAdmissionEngine(),
     storage: store,
     targetClassOverride: 'external',
@@ -355,7 +355,7 @@ test('R2-16.4: per-IP aggregate RPS & concurrency buckets cap IP-literal multi-p
   // (a) Multi-port IP-literal origins (`127.0.0.1:p1` + `127.0.0.1:p2`, registrableApex === null)
   //     Use Grant-level targetClassOverride: 'external' to prove grant-level forcing works too!
   const ipEvents: BrokerLoadEvent[] = []
-  const ipBroker = new RequestBroker({
+  const ipBroker = new SealedRunBroker({
     admissionEngine: makeLocalAdmissionEngine(),
     externalIpMaxRps: 6,
     externalIpMaxInFlight: 3,
@@ -408,7 +408,7 @@ test('R2-16.4: per-IP aggregate RPS & concurrency buckets cap IP-literal multi-p
     `http://alpha.site-one.test:${serverA.port}`,
     `http://beta.site-two.test:${serverA.port}`,
   ]
-  const vhostBroker = new RequestBroker({
+  const vhostBroker = new SealedRunBroker({
     admissionEngine: makeLocalAdmissionEngine(),
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     targetClassOverride: 'external',
@@ -446,7 +446,7 @@ test('R2-16.4: per-IP aggregate RPS & concurrency buckets cap IP-literal multi-p
 
   // (c) Single loopback origin forced to external TargetClass enforces EXTERNAL_ORIGIN_MAX_IN_FLIGHT (4), not 12!
   serverA.resetStats()
-  const singleOriginBroker = new RequestBroker({
+  const singleOriginBroker = new SealedRunBroker({
     admissionEngine: makeLocalAdmissionEngine(),
     targetClassOverride: 'external',
     externalIpMaxInFlight: 12,

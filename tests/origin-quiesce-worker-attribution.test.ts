@@ -15,7 +15,6 @@
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { resolveJarKey } from '../src/server/boundary/transport/broker-jar.ts'
@@ -43,6 +42,7 @@ import {
   barrierQuiescePort,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 /** Direct kernel explore calls with no engine stop gate (auto-matrix proofs always admitted). */
 const UNGATED_AUTO_MATRIX = { kind: 'ungated', reason: 'no_engine_stop_gate' } as const
@@ -77,7 +77,7 @@ const grant: Grant = {
 function seamHarness() {
   const events: string[] = []
   let served = 0
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: async () => ({
       status: 200,

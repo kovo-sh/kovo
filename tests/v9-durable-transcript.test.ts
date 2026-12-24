@@ -36,7 +36,7 @@ import { attachAssistantOutput, MAX_TRANSCRIPT_STRING_CHARS } from '../src/serve
 import { readWorkerSession } from '../src/server/worker-session-reader.ts'
 import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant, type RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { attachRawCapture } from '../src/server/engine/engine-contracts.ts'
 import { currentWireSecrets } from '../src/server/boundary/transport/broker-exact-wire-view.ts'
 import { projectExactScrubbedWireView } from '../src/server/engine/live-wire-body.ts'
@@ -49,6 +49,7 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 import { attestedPersonas, testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'http://127.0.0.1:49997'
 const BEARER = 'Bearer secret-123'
@@ -441,7 +442,7 @@ test('redaction: a rotated persona-vault Set-Cookie is scrubbed from the live wi
   const rotated = 'kovo-rotated-sess-7f3a9c2e1b4d'
   const targetCsrf = 'kovo-target-csrf-55aa'
   const body = `{"echo":"${rotated}","csrf":"${targetCsrf}"}`
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async (): Promise<RawHttpResponse> => ({
       status: 200,

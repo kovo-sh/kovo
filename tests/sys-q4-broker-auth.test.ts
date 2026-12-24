@@ -47,6 +47,7 @@ import { extractBearerTokenDigest, validateCallerHeaders } from '../src/server/b
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { runScopeKey } from '../src/server/boundary/transport/broker-jar-scope.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP_ORIGIN = 'https://app.q4test.example'
 const API_ORIGIN = 'https://api.q4test.example'
@@ -153,7 +154,7 @@ test('Q4.1: broker auto-reauth triggers on 302 /login (pre-redirect), 403 sessio
     session: { headerType: 'bearer', value: activeToken, adapterUsed: 'json' },
   })
 
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     reauth: async () => {
       reauthCalls += 1
@@ -317,7 +318,7 @@ test('Q4.2: first server-issued Set-Cookie rotation wins immediately while untou
   const seenCookies: string[] = []
   let shouldExpireAfterRot = false
 
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     reauth: async () => {
       // Simulate Vault refreshing `sid` to a brand-new session value after expiry!
@@ -564,7 +565,7 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
   const forgedJwt = makeSignedJwt({ sub: 'forged_attacker', role: 'admin' }, 'forged_sig_deadbeef123456')
   const seenAuthHeaders: Array<string | undefined> = []
 
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: async (url, _addr, _sig, opts) => {
       seenAuthHeaders.push(opts?.headers?.authorization ?? opts?.headers?.Authorization)

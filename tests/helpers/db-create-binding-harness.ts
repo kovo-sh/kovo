@@ -20,7 +20,7 @@ import type { HttpMethod } from '../../src/domain.ts'
 import { withBrowserQuiesce } from '../../src/server/boundary/browser/scoped-browser-grant.ts'
 import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../../src/server/boundary/transport/broker.ts'
 import {
   responseCredentialAttestationOf,
@@ -50,6 +50,7 @@ import type { captureTenancyCanarySnapshot } from '../../src/server/verify/repla
 import { listenDisposable } from './disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
 import { runFakeSqlite3Cli } from './fake-sqlite3-cli.ts'
+import { SealedRunBroker } from './sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -461,7 +462,7 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     personas: new Map(IDS.map(id => [id, resolvedPersona(id, origin)])),
     secrets: IDS.map(id => ({ value: PERSONAS[id].token, placeholder: `[redacted:${id}]` })),
   }
-  const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  const broker = new SealedRunBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   t.after(() => broker.closeTransport())
   const factLog = new HostFactLog()
   const attestedIds = IDS.filter(id => id !== s.unattested)

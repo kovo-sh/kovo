@@ -19,7 +19,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { after, describe, it, type TestContext } from 'node:test'
 
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker, Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -49,6 +49,7 @@ import {
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('prove-quiesce-window-parked-sibling', after)
 
@@ -197,7 +198,7 @@ function worker(
 }
 
 function newBroker(): RequestBroker {
-  return new RequestBroker({ rejectUnauthorized: false, storage: brokerStore })
+  return new SealedRunBroker({ rejectUnauthorized: false, storage: brokerStore })
 }
 
 /** Counts sibling mutations entering the broker (each one has already opened its dispatch-ledger entry). */

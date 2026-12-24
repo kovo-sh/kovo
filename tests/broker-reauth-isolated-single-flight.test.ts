@@ -7,7 +7,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
@@ -19,6 +18,7 @@ import {
   personaSessionKeeperKey,
   resolveIsolatedSessionKey,
 } from '../src/server/broker-session-isolation.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP_ORIGIN = 'https://app.reauth-isolated-flight.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -85,7 +85,7 @@ test(
     let mintCalls = 0
     const wire: Array<{ arm: string; auth: string }> = []
 
-    const broker = new RequestBroker({
+    const broker = new SealedRunBroker({
       resolve: async () => [PUBLIC_ADDR],
       reauth: async () => {
         reauthCalls += 1

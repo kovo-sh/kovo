@@ -14,10 +14,10 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP_ORIGIN = 'https://app.liveness-redirect.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -54,7 +54,7 @@ function harness() {
     personas: new Map([['owner', owner]]),
   }
   const wire: string[] = []
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
     reauth: async () => ({ kind: 'skipped', reason: 'no_handler' }),

@@ -27,6 +27,11 @@ export interface RuntimeHttpRequest {
    * rides only later sends of the same key and persona, never another round. Absent => the persona's run jar.
    */
   readonly session?: string
+  /**
+   * Host-stamped session key of the round that sends this hop, whichever of the round's jars `session` names: the live
+   * egress judge latches one refusal per round, never one per jar. Absent => no round sent the hop.
+   */
+  readonly round?: string
   /** When true, suppresses automatic same-origin `Origin` header injection on cookie-authenticated non-GET calls. */
   readonly skipOrigin?: boolean
   /**

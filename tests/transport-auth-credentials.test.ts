@@ -15,7 +15,7 @@ import {
   extractCandidateEphemeralTokens,
   sha256Hex,
 } from '../src/server/boundary/transport/broker-ephemeral-tokens.ts'
-import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
@@ -23,6 +23,7 @@ import {
   isSyntheticInvalidBearerHeader,
   validateCallerHeaders,
 } from '../src/server/boundary/transport/request-admission-headers.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.authcred.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -135,7 +136,7 @@ test('Bearer-only admission primitives stay RFC 6750 Bearer-only', () => {
 
 test('broker: a `Token ghp_...` vault credential echoed bare is refused; a clean-twin minted Bearer JWT is admitted', async t => {
   const minted = signedJwt('self_reg_user')
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: async url => ({
       status: 200,

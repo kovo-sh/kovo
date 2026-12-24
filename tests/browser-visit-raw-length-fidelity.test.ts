@@ -26,7 +26,7 @@ import {
   type WireTapRoute,
   type WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerExchangeResult,
   Grant,
@@ -54,6 +54,7 @@ import type { LiveRoleDenialExchange } from '../src/server/engine/live-role-deni
 import { makeLabGrant } from './v4-tier-helpers.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -120,7 +121,7 @@ async function visitHarness(
   })
   const exchangeIds: string[] = []
   const site: WireTapSite = {
-    broker: new RequestBroker({ rejectUnauthorized: false }),
+    broker: new SealedRunBroker({ rejectUnauthorized: false }),
     grant: makeLabGrant(origin, { tier: 3 }) as unknown as Grant,
     tier: 3,
     allowLocalLab: true,
@@ -352,7 +353,7 @@ function rawWireBroker(sent: string[]): RequestBroker {
     const headers = { 'content-type': app ? 'text/html' : 'application/javascript' }
     return { status: 200, headers, body, bodyBytes: Buffer.byteLength(body) }
   }
-  return new RequestBroker({ resolve: async () => [publicAddr], transport })
+  return new SealedRunBroker({ resolve: async () => [publicAddr], transport })
 }
 
 async function isolatedVisit(subrequests: readonly CdpRequest[], cdp = true) {

@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { createPersona, runCommand } from '../src/domain.ts'
 import type { Finding } from '../src/domain.ts'
-import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { Execution } from '../src/server/execution.ts'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth.ts'
@@ -23,6 +23,7 @@ import type { MintedPersonaSession, ResolvedPersona } from '../src/server/bounda
 import { cloneWorkerPersona } from '../src/server/session-isolation.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 /** Log out one worker's tracked persona clones (siblings untouched), mirroring production per-worker clone custody. */
 function logoutWorkerClones(execution: Execution, assignmentId: string): number {
@@ -197,7 +198,7 @@ test('Prop 1: per-run latestScopeRevision isolation — revokeScope(runA, 3) den
   const runC = createLocalLabRun(store, project.id, { maxRpsPerOrigin: 80 })
 
   // Single shared RequestBroker bound to the shared Store
-  const broker = new RequestBroker({ storage: store })
+  const broker = new SealedRunBroker({ storage: store })
 
   // Seed per-run session jars at scopeRevision 1 for both runA and runB
   const seedA = await broker.executeHttp({
@@ -971,7 +972,7 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
   const runA = createLocalLabRun(store, project.id, { maxRpsPerOrigin: 80, goal: 'Run A to be deleted mid-flight' })
   const runB = createLocalLabRun(store, project.id, { maxRpsPerOrigin: 80, goal: 'Run B active writer' })
 
-  const broker = new RequestBroker({ storage: store })
+  const broker = new SealedRunBroker({ storage: store })
   const assetA = runA.candidates[0]!
   const assetB = runB.candidates[0]!
 

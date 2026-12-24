@@ -55,6 +55,7 @@ import type {
   WireCredentialSource,
 } from '../src/server/boundary/transport/broker.ts'
 import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 /** Compile-time pin: every type `broker.ts` exported before the split still resolves from it. */
 export type BrokerSplitTypeSurface = [
@@ -213,7 +214,7 @@ describe('request broker split parity', () => {
   })
 
   it('keeps RequestBroker as one concrete class over the layered bases with every public method', () => {
-    const instance = new RequestBroker({ resolve: async () => [publicAddr] })
+    const instance = new SealedRunBroker({ resolve: async () => [publicAddr] })
     for (const base of [
       BrokerRecordingBase,
       BrokerJarBase,
@@ -255,7 +256,7 @@ describe('request broker split parity', () => {
           : { 'content-type': 'application/json' }
       return { status: 200, headers, body: '{"ok":true}', bodyBytes: 11 }
     }
-    const instance = new RequestBroker({ resolve: async () => [publicAddr], transport })
+    const instance = new SealedRunBroker({ resolve: async () => [publicAddr], transport })
     const runId = 'run-split-parity'
     const grant = makeGrant()
     const signal = AbortSignal.timeout(10_000)

@@ -28,7 +28,7 @@ import {
   writePersonaSessionFile,
 } from '../src/server/boundary/custody/vault.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerExchangeResult,
   BrokerHttpRequest,
@@ -49,6 +49,7 @@ import { Store } from '../src/server/store.ts'
 import { createProveHostFactLog } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -254,7 +255,7 @@ function staticPersonas(t: TestContext): Grant['personas'] {
 
 /** Broker over a stub wire; `reissue` paths answer with that `Set-Cookie`. */
 function newBroker(t: TestContext, reissue: Record<string, string> = {}): RequestBroker {
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: async url => ({
       status: 200,
@@ -981,7 +982,7 @@ describe('shared CSRF carrier binder', () => {
     const twin = h1Twin
     twin.submits.length = 0
     return withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-      const broker = new RequestBroker({
+      const broker = new SealedRunBroker({
         resolve: async () => [{ address: '127.0.0.1', family: 4 }],
         transportConfig: { http2: false },
       })

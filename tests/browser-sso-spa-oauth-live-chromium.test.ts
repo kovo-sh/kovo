@@ -37,7 +37,7 @@ import {
 } from '../src/server/boundary/custody/principal.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { RuntimeWireRequestAttestation } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { toBrokerRequest } from '../src/server/engine/live-egress.ts'
 import type { Run } from '../src/server/store.ts'
@@ -45,6 +45,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const SESSION = 'spa-owner-session-0123456789abcdef'
 const OWNER = 'principal_a'
@@ -253,7 +254,7 @@ function hostFor(app: App, trace: TraceIdMode, anonWire: RuntimeWireRequestAttes
     },
     event: () => undefined,
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     storage,
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
   })

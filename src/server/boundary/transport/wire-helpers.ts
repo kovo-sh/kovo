@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { joinWsFrameTexts } from '../../protocol/operation-ir.ts'
 import type { BrokerExchangeResult, BrokerWebsocketResult } from './broker.ts'
 import { wsExchangeCredentialFields } from './broker-ws-plane1-custody.ts'
+import { BrokerDenied } from './broker-types.ts'
 import type { ExchangeCtx, WireRequest } from './spi.ts'
 
 /** Maximum `bodyPreview` length on every projected `BrokerExchangeResult`. */
@@ -31,12 +32,16 @@ export async function withAbort<T>(promise: Promise<T>, signal: AbortSignal): Pr
 
 /**
  * Shared wire preamble of every protocol transport, run immediately before bytes leave: re-assert the
- * tenant kill switch, honor the hop deadline, then audit the hop as `allowed`.
+ * tenant kill switch, honor the hop deadline, hold the dial to the address the live egress judge admitted, then audit the
+ * hop as `allowed`.
  */
 export function openWire(ctx: ExchangeCtx, wire: WireRequest): void {
   const { grant } = ctx.request
   ctx.deps.killSwitch.assertAllowed(grant.tenantId ?? null)
   wire.deadline.throwIfAborted()
+  const { dial } = wire.admitted.hop
+  if (dial.kind === 'pinned' && dial.address !== wire.address.address)
+    throw new BrokerDenied('The hop would dial an address its egress ticket does not name; it was not sent.')
   grant.audit('allowed', wire.auditOrigin)
 }
 

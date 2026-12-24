@@ -14,7 +14,7 @@ import { createServer, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -30,6 +30,7 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { settleXffRateLimitRound } from '../src/server/verify/coding-prove/prove-xff-ratelimit-route.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('prove-xff-ratelimit-live-egress', after)
 
@@ -110,7 +111,7 @@ async function liveRound(app: RequestListener): Promise<LiveRound> {
       host: {
         runtime: liveHostRuntime,
         signal: new AbortController().signal,
-        broker: new RequestBroker({
+        broker: new SealedRunBroker({
           rejectUnauthorized: false,
           storage: brokerStore,
         }),

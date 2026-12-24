@@ -18,11 +18,7 @@ import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { kernelOriginKindReferences } from '../scripts/lib/kernel-origin-kind-fence.ts'
-import {
-  RequestBroker,
-  type BrokerExchangeResult,
-  type Grant,
-} from '../src/server/boundary/transport/broker.ts'
+import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -44,6 +40,7 @@ import {
   factCredentialFingerprintOf,
 } from '../src/server/verify/fact-credential-custody.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('egress-origin-and-fingerprint', after)
 
@@ -110,7 +107,7 @@ function egressCtx(factLog: HostFactLog) {
     host: {
       runtime: liveHostRuntime,
       signal: new AbortController().signal,
-      broker: new RequestBroker({
+      broker: new SealedRunBroker({
         rejectUnauthorized: false,
         storage: brokerStore,
       }),

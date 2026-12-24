@@ -21,7 +21,6 @@ import { test } from 'node:test'
 import {
   BrokerDenied,
   RedactionCapacityError,
-  RequestBroker,
   resolveJarKey,
 } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
@@ -33,6 +32,7 @@ import { Store } from '../src/server/store.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { setupApprovedRun, stopExecution } from './v4-tier-helpers.ts'
 import { brokerRunStateCounts, brokerPersonaScopeMismatches } from './helpers/broker-run-state.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP_ORIGIN = 'https://app.example.test'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -133,7 +133,7 @@ test('13a.1: per-run redactedSecrets isolates runs, fails closed on cap overflow
     return { status: 200, headers, body, bodyBytes: Buffer.byteLength(body) }
   }
 
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport,
     storage: store,
@@ -242,7 +242,7 @@ test('13a.2: unified resolveJarKey keeps HTTP session jars and sessionCookiesFor
     body: JSON.stringify({ ok: true }),
     bodyBytes: 11,
   })
-  const broker = new RequestBroker({ resolve: async () => [PUBLIC_ADDR], transport })
+  const broker = new SealedRunBroker({ resolve: async () => [PUBLIC_ADDR], transport })
   const alicePersona = makePersona('alice', 'alice_vault_tok_42')
   const grantRun42 = makeGrant({ runId: 'run-policy-42', personas: [alicePersona] })
   const grantOther = makeGrant({ runId: 'run-policy-99', personas: [alicePersona] })
@@ -309,7 +309,7 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps to empty while 
     }
   }
 
-  const broker = new RequestBroker({ resolve: async () => [PUBLIC_ADDR], transport })
+  const broker = new SealedRunBroker({ resolve: async () => [PUBLIC_ADDR], transport })
   const engine = new Execution(storage, { backend: stubBackend(), broker })
   t.after(() => stopExecution(engine as never))
 

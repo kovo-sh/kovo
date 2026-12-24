@@ -26,7 +26,7 @@ import {
   type HarVisitMeta,
 } from '../src/server/boundary/browser/har-scratch-sink.ts'
 import type { WireTapCapturedFrame } from '../src/server/boundary/browser/wire-tap.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -34,6 +34,7 @@ import {
 import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('inspect-s2-join-worker-visit', after)
 
@@ -73,7 +74,7 @@ function egressCtx(rows: RecordedRow[]): V9EgressCtx {
     audit: () => {},
     personas: new Map(),
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     rejectUnauthorized: false,
     storage: brokerStore,
   })

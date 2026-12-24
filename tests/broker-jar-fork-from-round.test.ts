@@ -13,7 +13,6 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { liveJarScopeOf } from '../src/server/boundary/browser/scoped-browser-live-page-jar.ts'
 import type { WireTapBrokerScope } from '../src/server/boundary/browser/wire-tap.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerHttpRequest,
   Grant,
@@ -26,6 +25,7 @@ import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.fork-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -58,7 +58,7 @@ function harness() {
     isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: transport as never,
   })

@@ -16,7 +16,7 @@ import { describe, test } from 'node:test'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { buildPersonaHeader, createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { inferV8OracleFamilyFromInput } from '../src/server/composite-terminal.ts'
 import { sha256Hex, signHostRecord, verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
@@ -31,6 +31,7 @@ import { Store } from '../src/server/store.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 import { hydrateV8OracleInput } from '../src/server/v8-oracle-hydrate.ts'
 import type { HydratableTranscriptIndex } from '../src/server/v8-oracle-hydrate.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -224,7 +225,7 @@ describe('RequestBroker isolated control sessions', () => {
       return { status: 404, headers: { 'content-type': 'application/json' }, body: '{}' }
     }
 
-    const broker = new RequestBroker({
+    const broker = new SealedRunBroker({
       resolve: async () => [publicAddr],
       transport,
       mintIsolatedSession: ({ personaHandle, runId: reqRunId, origin }) =>
@@ -383,7 +384,7 @@ describe('RequestBroker isolated control sessions', () => {
 
     let mintCalls = 0
     const seenHeaders: Array<{ auth?: string; cookie?: string }> = []
-    const broker = new RequestBroker({
+    const broker = new SealedRunBroker({
       resolve: async () => [publicAddr],
       transport: async (_url, _addr, _sig, opts) => {
         seenHeaders.push({ auth: opts?.headers?.Authorization, cookie: opts?.headers?.Cookie })
@@ -465,7 +466,7 @@ describe('RequestBroker isolated control sessions', () => {
     let mintCalls = 0
     let reauthCalls = 0
     const seenAuth: string[] = []
-    const broker = new RequestBroker({
+    const broker = new SealedRunBroker({
       resolve: async () => [publicAddr],
       reauth: async () => {
         reauthCalls += 1

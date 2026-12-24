@@ -16,7 +16,7 @@ import {
   sqlBooleanDiffReplaySpecSchema,
   sqlTimeDiffReplaySpecSchema,
 } from '../src/replay-spec.ts'
-import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
@@ -32,6 +32,7 @@ import {
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const exec = promisify(execFile)
 const appOrigin = 'https://app.m2test.example'
@@ -238,7 +239,7 @@ test('M2.1 session jar isolation: regex BVA, LRU caps, origin/path/secure scopin
 
   const tmp = makeTempStore()
   t.after(() => tmp.close())
-  const broker = new RequestBroker({ rejectUnauthorized: false })
+  const broker = new SealedRunBroker({ rejectUnauthorized: false })
   const sig = AbortSignal.timeout(15_000)
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
@@ -434,7 +435,7 @@ test('M2.2 csrfBind: extracts XSRF cookie, meta, hidden input, JSON token; rotat
   })
   t.after(() => fx.close())
 
-  const broker = new RequestBroker({ rejectUnauthorized: false })
+  const broker = new SealedRunBroker({ rejectUnauthorized: false })
   const grant = makeLabGrant(fx.origin)
   const sig = AbortSignal.timeout(15_000)
 
@@ -538,7 +539,7 @@ test('M2.3 authMutation: all 7 primitives mutate JWT on wire, mint canary when u
   const tmp = makeTempStore()
   t.after(() => tmp.close())
   const origJwt = makeSignedJwt({ alg: 'RS256', typ: 'JWT', kid: 'k-rsa' }, { sub: 'u1', role: 'user', exp: Math.floor(Date.now() / 1000) + 3600 })
-  const broker = new RequestBroker({ rejectUnauthorized: false, canaryBroker: canary })
+  const broker = new SealedRunBroker({ rejectUnauthorized: false, canaryBroker: canary })
   const sig = AbortSignal.timeout(15_000)
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
@@ -623,7 +624,7 @@ test('M2.3 authMutation: all 7 primitives mutate JWT on wire, mint canary when u
 test('M2.4 Tier-2 sandboxWriteAllowlist: explicit [] blocks even in local-lab, wildcard /actions* works, traversal & DELETE/multipart/destructive blocked', async t => {
   const fx = await httpFixture((_req, _b, res) => { res.end('{"ok":true}') })
   t.after(() => fx.close())
-  const broker = new RequestBroker({ rejectUnauthorized: false })
+  const broker = new SealedRunBroker({ rejectUnauthorized: false })
   const sig = AbortSignal.timeout(10_000)
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
@@ -700,7 +701,7 @@ test('M2.5 ?_gcb= enforcement and cache_differential (#13) schema rejects a dupl
   })
   t.after(() => fx.close())
 
-  const broker = new RequestBroker({ rejectUnauthorized: false })
+  const broker = new SealedRunBroker({ rejectUnauthorized: false })
   const grant = makeLabGrant(fx.origin)
   const sig = AbortSignal.timeout(15_000)
 
@@ -785,7 +786,7 @@ async function assertBooleanCarrierRetired(
 // XML carrier boolean differential confirms via receipt kernel's XML request-param extractor.
 test('M2.7 & M2.8 universal encodings + expanded sqli_boolean + sql_time_diff (#14) non-overlap and public gate', async t => {
   const { fx } = await m27Fixture(t)
-  const broker = new RequestBroker({ rejectUnauthorized: false })
+  const broker = new SealedRunBroker({ rejectUnauthorized: false })
   const grant = makeLabGrant(fx.origin, { tier: 3 })
   const sig = AbortSignal.timeout(45_000)
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
@@ -940,7 +941,7 @@ test('M2.7 & M2.8 universal encodings + expanded sqli_boolean + sql_time_diff (#
 
 test('M2.7 & M2.8 form sqli_boolean + host-minted sql_time_diff (#14) non-overlap', async t => {
   const { fx } = await m27Fixture(t)
-  const broker = new RequestBroker({ rejectUnauthorized: false })
+  const broker = new SealedRunBroker({ rejectUnauthorized: false })
   const grant = makeLabGrant(fx.origin, { tier: 3 })
   const sig = AbortSignal.timeout(45_000)
 
@@ -1006,7 +1007,7 @@ test('M2.9 & M2.10 new probe classes and auth_protocol_proof OOB jku_x5u_canary'
   const tmp = makeTempStore()
   t.after(() => tmp.close())
   const origJwt = makeSignedJwt({ alg: 'RS256', typ: 'JWT' }, { sub: 'u1' })
-  const broker = new RequestBroker({ rejectUnauthorized: false, canaryBroker: canary })
+  const broker = new SealedRunBroker({ rejectUnauthorized: false, canaryBroker: canary })
   const sig = AbortSignal.timeout(20_000)
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
@@ -1063,7 +1064,7 @@ test('M2.11 & M2.12 broker/browser no longer scan gn2o_ markers & Zero-LLM telem
   })
   t.after(() => fx.close())
 
-  const broker = new RequestBroker({ rejectUnauthorized: false, storage: tmp.storage })
+  const broker = new SealedRunBroker({ rejectUnauthorized: false, storage: tmp.storage })
   const browser = new ScopedBrowser(broker, { storage: tmp.storage })
   t.after(() => browser.close()) // the warm pooled Chromium lives until close()
   const grant = makeLabGrant(fx.origin)

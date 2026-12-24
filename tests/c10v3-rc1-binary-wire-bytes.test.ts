@@ -17,7 +17,7 @@ import { after, before, test } from 'node:test'
 
 import { octetFaithfulResponseBody } from '../src/server/boundary/transport/broker-octet-text.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -29,6 +29,7 @@ import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapte
 import { sealFactCustodyView } from '../src/server/kernel/support/scoped-capability-lattice.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('c10v3-rc1-binary-wire-bytes', after)
 
@@ -89,7 +90,7 @@ function egressCtx(factLog: HostFactLog): V9EgressCtx {
     host: {
       runtime: liveHostRuntime,
       signal: new AbortController().signal,
-      broker: new RequestBroker({
+      broker: new SealedRunBroker({
         rejectUnauthorized: false,
         storage: brokerStore,
       }),

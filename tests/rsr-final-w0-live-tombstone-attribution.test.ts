@@ -20,7 +20,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -43,6 +43,7 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('rsr-final-w0-live-tombstone-attribution', after)
 
@@ -137,7 +138,7 @@ function liveProveCore() {
   const bump = (name: string, delta = 1) =>
     void counters.set(name, (counters.get(name) ?? 0) + delta)
   // The composition root's isolated-session mint: a real upstream login against the loopback app.
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     rejectUnauthorized: false,
     storage: brokerStore,
     mintIsolatedSession: async () => {

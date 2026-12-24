@@ -14,7 +14,6 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import type { PersonaReauth } from '../src/server/boundary/transport/persona-auth-custody.ts'
@@ -22,6 +21,7 @@ import {
   carrierRotationCandidates,
   personaCredentialCarrier,
 } from '../src/server/boundary/transport/persona-credential-carrier.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.escrow-principal.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -77,7 +77,7 @@ function harness(p: ResolvedPersona, reauth: PersonaReauth) {
   }
   let issued = ''
   const json = { 'content-type': 'application/json' }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
     transport: async (url, _address, _signal, options) => {

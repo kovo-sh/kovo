@@ -24,8 +24,9 @@ import type {
   PlaywrightContext,
 } from '../../src/server/boundary/browser/scoped-browser-types.ts'
 import { UNGUARDED_REQUESTS } from '../../src/server/boundary/browser/wire-tap-request-guard.ts'
-import { RequestBroker, type Grant } from '../../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../../src/server/boundary/transport/broker.ts'
 import { withEnv } from '../helpers/with-env.ts'
+import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
 
 const servers: Server[] = []
 after(async () => {
@@ -194,7 +195,7 @@ describe('ScopedBrowser visits reuse one pooled Chromium with a clean context ea
     }
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       const { counter, launch } = countingLauncher()
-      const browser = new ScopedBrowser(new RequestBroker({ rejectUnauthorized: false }), {
+      const browser = new ScopedBrowser(new SealedRunBroker({ rejectUnauthorized: false }), {
         launchBrowser: launch,
       })
       const visit = (pathAndQuery: string): Promise<BrowserVisitResult> =>

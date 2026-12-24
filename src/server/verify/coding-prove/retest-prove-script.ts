@@ -171,8 +171,8 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
     switch (ws.kind) {
       case 'bound': {
         const inner = ws.send
-        const tap: CodingProveWsSend = async (persona, req, quiesce, eventId) => {
-          const res = await inner(persona, req, quiesce, eventId)
+        const tap: CodingProveWsSend = async (persona, req, quiesce, eventId, round) => {
+          const res = await inner(persona, req, quiesce, eventId, round)
           const extent = wsStreamExtent(res)
           if (extent.kind === 'cut') open.push(extent)
           answered(persona, res.upgradeStatus, res.connected)

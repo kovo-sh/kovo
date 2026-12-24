@@ -17,11 +17,7 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
-import {
-  type Grant,
-  type RawHttpResponse,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
+import type { Grant, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import {
@@ -44,6 +40,7 @@ import {
 import { listenDisposable } from './helpers/disposable.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app-a.example.test'
 const HOUR_MS = 3_600_000
@@ -57,7 +54,7 @@ function brokerOver(
   answer: (dial: number) => Omit<RawHttpResponse, 'body'> & { body: string },
 ) {
   let dials = 0
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     runtime,
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async () => answer((dials += 1)),
@@ -263,7 +260,7 @@ test('composeRun binds the run to its broker runtime', async t => {
   const runtime = virtualHostRuntime()
   const graph = composeRun(
     {
-      ...{ storage, broker: new RequestBroker({ runtime, storage }), profiles: [] },
+      ...{ storage, broker: new SealedRunBroker({ runtime, storage }), profiles: [] },
       ...{ personaAuth: new PersonaAuthManager(), canaryBroker: new CanaryBroker({ storage }) },
       ...{ signal: NEVER, maxDurationMs: 60_000, permitted: () => true },
     },

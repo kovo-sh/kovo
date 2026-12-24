@@ -34,7 +34,7 @@ import {
   UNGUARDED_REQUESTS,
   type BrowserRequestGuard,
 } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
@@ -48,6 +48,7 @@ import {
   unexpectedRuntimeLivePage,
 } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_HYDRATION, QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP = 'http://127.0.0.1:9'
 
@@ -187,7 +188,7 @@ describe('an admitted guard at the WireTap', () => {
     resourceType: 'document' | 'fetch' = 'document',
   ) {
     const wire: string[] = []
-    const broker = new RequestBroker({
+    const broker = new SealedRunBroker({
       resolve: async () => [publicAddr],
       transport: async (at, _addr, _signal, options) => {
         wire.push(`${options?.method ?? 'GET'} ${at.pathname}`)

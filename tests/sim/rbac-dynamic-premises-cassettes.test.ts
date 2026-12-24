@@ -78,6 +78,7 @@ async function startLoopbackApp(
 function loopbackBroker(tokens: Readonly<Record<string, string>>) {
   return {
     runtime: liveHostRuntime,
+    bindRunEgressSeal: () => undefined, // the session seals its run before the first hop
     ...brokerQuiesceLeaseMethods(), // Plane-1 verify windows hold origins on the run quiesce seam
     executeHttp: async (req: BrokerHttpRequest) => {
       const headers: Record<string, string> = { ...(req.headers ?? {}) }

@@ -23,7 +23,6 @@ import {
   type BrokerHttpRequest,
   type Grant,
   LOOPBACK_ORIGIN_MAX_RPS_CAP,
-  RequestBroker,
 } from '../../../src/server/boundary/transport/broker.ts'
 import type {
   ProofScriptInput,
@@ -39,6 +38,7 @@ import { sendBrokerProveHop } from '../../../src/server/verify/replay/broker-pro
 import { attestedPersonas, proveHostTestPorts } from '../prove-host-test-ports.ts'
 import { isStructuralRejection } from '../quirk-kit/clean-stressors.ts'
 import { SCRIPT_FAILURE_CODES } from '../quirk-kit/matrix-runner.ts'
+import { SealedRunBroker } from '../sealed-run-broker.ts'
 
 // ---- scenario ADT ---------------------------------------------------------------------------------------------------
 
@@ -197,7 +197,7 @@ export async function runArchetypeArm(
   const server = await listenDisposable({ defer: () => undefined }, listener)
   const origin = server.origin
   const sessions = app.sessions
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     mintIsolatedSession: async input => {
       switch (sessions.kind) {

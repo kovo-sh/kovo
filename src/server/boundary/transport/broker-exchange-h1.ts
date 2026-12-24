@@ -412,7 +412,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
   ): ExchangeHooks['stages'] {
     return {
       'rate-limit-lease': async ctx => {
-        const chosenAddress = await this.leaseExchangeSlot(s, ctx, req, grant, {
+        const pinned = await this.leaseExchangeSlot(s, ctx, req, grant, {
           method: s.activeMethod,
           body: s.activeBody,
           signal: s.signal,
@@ -427,7 +427,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         ctx.hop.wire = {
           protocol: 'h1',
           url: wireUrl,
-          address: chosenAddress,
+          ...pinned,
           deadline: s.deadline,
           auditOrigin: s.url.origin,
           options: {

@@ -39,6 +39,7 @@ import type {
   Transport as HttpWireTransport,
   WebsocketTransport,
 } from './broker.ts'
+import type { AdmittedHop } from '../../core/ports/egress-judge.ts'
 import { websocketResultToExchange } from './wire-helpers.ts'
 import type { GraphqlWsSubscriptionPlan } from './ws-broker.ts'
 
@@ -95,6 +96,8 @@ export type WireRequest = WireRequestBase & (
 interface WireRequestBase {
   readonly url: URL
   readonly address: PublicAddress
+  /** The live egress judge's ticket for this hop (`openWire` holds the dial to it). */
+  readonly admitted: AdmittedHop
   readonly deadline: AbortSignal
   /** Origin recorded in the `allowed` audit entry (H1: hop origin; WS: admitted origin). */
   readonly auditOrigin: string

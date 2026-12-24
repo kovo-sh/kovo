@@ -31,7 +31,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -58,6 +58,7 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('anti-abuse-form-login-e2e-loopback', after)
 
@@ -165,7 +166,7 @@ function liveProveCore(origin: string) {
   const counters = new Map<string, number>()
   const bump = (name: string, delta = 1) =>
     void counters.set(name, (counters.get(name) ?? 0) + delta)
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     rejectUnauthorized: false,
     storage: brokerStore,
   })

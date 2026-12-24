@@ -46,7 +46,6 @@ import type { DeniedRequest } from '../src/server/boundary/browser/wire-tap-nav-
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import {
-  RequestBroker,
   type BrokerExchangeResult,
   type BrokerHttpRequest,
   type Grant,
@@ -80,6 +79,7 @@ import { createTestCodingSwarmSeam, seamFieldsFor } from './helpers/seam-test-fa
 import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -128,7 +128,7 @@ const OWNER: ResolvedPersona = {
 }
 
 /** The real run broker; it records each request the tap forwards (the jar key / broker-owned headers it carries). */
-class TappedRequestBroker extends RequestBroker {
+class TappedRequestBroker extends SealedRunBroker {
   readonly forwarded: BrokerHttpRequest[] = []
   override executeHttp(
     req: BrokerHttpRequest,
@@ -651,7 +651,7 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
   /** The run's real broker and Store under the seam (the custody's lease release reports through its storage). */
   const storeDir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-round-bridge-'))
   const storage = openPrimedStore(storeDir)
-  const roundBroker = new RequestBroker({})
+  const roundBroker = new SealedRunBroker({})
   after(async () => {
     await roundBroker.closeTransport()
     storage.close()

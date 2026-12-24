@@ -17,7 +17,6 @@ import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import {
@@ -27,6 +26,7 @@ import {
 import { bindPersonaAuthNotes } from '../src/server/engine/coding-swarm/persona-auth-notes.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -103,7 +103,7 @@ function setup(runId: string) {
     event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
       void events.push({ kind, detail: detail ?? {} }),
   } as unknown as SecondOrderStore
-  const broker = new RequestBroker({ transportConfig: { http2: false }, storage })
+  const broker = new SealedRunBroker({ transportConfig: { http2: false }, storage })
   const health: PersonaAuthHealthEvent[] = []
   const unsubscribe = personaAuthHealthFeed.subscribe(runId, e => void health.push(e))
   const send = (method: 'GET' | 'POST', pathAndQuery: string) =>

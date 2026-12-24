@@ -29,7 +29,6 @@ import type {
 import { HOP_LEASE_ONLY, type WireTapBrokerScope } from '../src/server/boundary/browser/wire-tap.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerHttpRequest,
   Grant,
@@ -41,6 +40,7 @@ import type { WitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.anon-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -73,7 +73,7 @@ function harness() {
     isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: transport as never,
   })

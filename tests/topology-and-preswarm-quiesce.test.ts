@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { setImmediate as tick } from 'node:timers/promises'
 import { after, test } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
@@ -32,6 +32,7 @@ import type { RunSession } from '../src/server/orchestration/run-session.ts'
 import type { Run } from '../src/server/store.ts'
 import type { ProveExchangeStamper } from '../src/server/verify/coding-prove/prove-exchange-custody.ts'
 import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.topology-quiesce.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -56,7 +57,7 @@ const grant: Grant = {
 
 /** A broker whose wire answers every hop with a session cookie, logging `METHOD path`. */
 function wireBroker(wire: string[]): RequestBroker {
-  return new RequestBroker({
+  return new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: async (url, _address, _signal, options) => {
       wire.push(`${options?.method} ${url.pathname}`)

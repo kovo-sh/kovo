@@ -612,7 +612,8 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       followRedirects: resourceType !== 'document',
       egress: {
         plane: 'page_http',
-        roundId: site.brokerScope.session ?? null,
+        // A page on its own fork of the round's jar is still a hop of that round.
+        roundId: site.brokerScope.forkFromRound ?? site.brokerScope.session ?? null,
         admitRepeatedWrite: async repeated => {
           if (await wireGuardRefuses(site.requestGuard, { ...repeated, setCookie: false }))
             throw new Error('request_guard_refused: the visit guard refused a repeated write')

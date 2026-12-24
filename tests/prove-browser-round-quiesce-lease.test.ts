@@ -22,7 +22,7 @@ import {
   interceptBrowserRequest,
   type WireTapRoute,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createSeamRoundCustody } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
@@ -37,6 +37,7 @@ import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const RUN = 'run-browser-round-lease'
 const ROUND_WORKER = 'prove-round-worker'
@@ -130,7 +131,7 @@ function pageWithMutatingDataFetch(broker: RequestBroker, grant: Grant, origin: 
 async function harness(t: { after: (fn: () => unknown) => void }) {
   const target = await loopbackTarget()
   const { origin } = target
-  const broker = new RequestBroker()
+  const broker = new SealedRunBroker()
   // Every lease a test holds is released at test end even when an assertion fails first (a parked visit would
   // otherwise keep the process alive until the barrier's wait cap).
   const held = new Set<string>()

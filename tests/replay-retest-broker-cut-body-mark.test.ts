@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { defaultMaxBodyBytes } from '../src/server/boundary/transport/broker-types.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import {
@@ -35,6 +35,7 @@ import type { VerifyReplaySpecParams } from '../src/server/verify/replay/replay-
 import { openPrimedStore } from './helpers/store-template.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const CUT_BYTES = defaultMaxBodyBytes + 1
 const WHOLE_BYTES = 4 * 1024
@@ -138,7 +139,7 @@ async function retestOver(t: test.TestContext, size: number) {
   storage.findingsRepo.recordProveArtifact(runId, findingId, proveArtifactStorageRow(artifact))
   const params: VerifyReplaySpecParams = {
     spec: { kind: 'http_chain', origin: target.origin, steps: [] },
-    broker: new RequestBroker({ rejectUnauthorized: false }),
+    broker: new SealedRunBroker({ rejectUnauthorized: false }),
     backend: NO_EXEC_BACKEND,
     grant,
     signal: AbortSignal.timeout(4_000),
@@ -170,7 +171,7 @@ async function recordReportHop(origin: string, grant: ReturnType<typeof grantFor
     hopCustody: 'host_choreography' as const,
     egress: { plane: 'script_http', roundId: null } as const,
   }
-  const broker = new RequestBroker({ rejectUnauthorized: false })
+  const broker = new SealedRunBroker({ rejectUnauthorized: false })
   const view = await sendBrokerProveHop({
     factLog,
     exchangeIdOf: () => 'retest-broker-cut:rt:x1',

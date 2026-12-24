@@ -27,7 +27,6 @@ import {
   DEFAULT_MAX_REDACTED_SECRETS_PER_RUN,
   HARD_MAX_REDACTED_SECRETS_PER_RUN,
   RedactionCapacityError,
-  RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
@@ -39,6 +38,7 @@ import {
 } from '../src/server/run-safety-budgets.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP_ORIGIN = 'https://app.r4-budgets.test'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -110,7 +110,7 @@ test('R4-H-19.1: 2,500 rotating-cookie + rotating-CSRF responses through one jar
   // Use RequestBroker's injectable clock (`now`) so all TOTAL_ROTATIONS exchanges execute through the real rate-limited
   // `executeHttp` pipeline without real wall-clock sleep.
   let fakeNow = Date.now()
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport,
     storage: store,
@@ -171,7 +171,7 @@ test('R4-H-19.1: 2,500 rotating-cookie + rotating-CSRF responses through one jar
   assert.ok(!lastBody.includes(`rot_csrf_${tag(TOTAL_ROTATIONS)}_token`))
 
   // Explicit cookie deletion (Max-Age=0) also releases the secret slot cleanly.
-  const delBroker = new RequestBroker({
+  const delBroker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: async (url) => ({
       status: 200,
@@ -219,7 +219,7 @@ test('R4-H-19.2: shared/cloned jar reference counting preserves setup jar secret
       bodyBytes: 60,
     }
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport,
     maxRedactedSecretsPerRun: 8,
@@ -307,7 +307,7 @@ test('R4-H-19.3: genuine cap overflow fails closed BEFORE sending on mutating re
   }
 
   // Case A: Registry already full (3/3 distinct active cookies) -> mutating POST MUST fail closed BEFORE sending!
-  const brokerFull = new RequestBroker({
+  const brokerFull = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport,
     storage: store,
@@ -355,7 +355,7 @@ test('R4-H-19.3: genuine cap overflow fails closed BEFORE sending on mutating re
 
   // Case B: Mutating POST sent with headroom (2/3) receives 2 new cookies -> evidence is preserved + scrubbed,
   //         overflowing cookie is NOT persisted, and the NEXT request fails closed BEFORE sending (0 wire sends)!
-  const brokerBurst = new RequestBroker({
+  const brokerBurst = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport,
     storage: store,
@@ -438,7 +438,7 @@ test('R4-H-19.4: resolveRunSafetyBudgets exposes workload-scaled finite caps & h
 
   // Capacity high-watermark warning telemetry fires at >=80% utilization
   const { store, events } = makeRecordingEventStore()
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: async (url) => ({
       status: 200,

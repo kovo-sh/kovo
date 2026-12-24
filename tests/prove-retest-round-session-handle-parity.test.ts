@@ -15,11 +15,7 @@ import {
   upstreamLoginSessionKey,
 } from '../src/server/broker-session-isolation.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import {
-  RequestBroker,
-  type Grant,
-  type PublicAddress,
-} from '../src/server/boundary/transport/broker.ts'
+import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -33,6 +29,7 @@ import {
   provePersonasOfGrant,
   retestPersistedProveArtifact,
 } from '../src/server/verify/replay/replay-prove-retest.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.retest-round-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -70,7 +67,7 @@ function harness() {
           body: '{"error":"unauthorized"}',
         }
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     mintIsolatedSession: async input => {
       mints.push(input.sessionKey)

@@ -17,7 +17,6 @@ import test from 'node:test'
 import type { ReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import {
   BrokerDenied,
@@ -26,6 +25,7 @@ import {
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import { PersonaSelfPrincipalLedger } from '../src/server/boundary/transport/persona-self-principal.ts'
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP_ORIGIN = 'https://app.self-credential.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -70,7 +70,7 @@ function harness(reauth?: () => Promise<ReauthOutcome>) {
     ]),
   }
   const wire: string[] = []
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
     mintIsolatedSession: async () => ({

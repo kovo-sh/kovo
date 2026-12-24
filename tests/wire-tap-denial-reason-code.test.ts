@@ -17,7 +17,7 @@ import type {
   WireTapRoute,
   WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
   Grant,
   PublicAddress,
@@ -25,6 +25,7 @@ import type {
 } from '../src/server/boundary/transport/broker.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import type { RequestAdmissionEngineOptions } from '../src/server/boundary/transport/request-admission.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP = 'https://app.lab'
 const deps: WireTapDeps = {
@@ -102,7 +103,7 @@ async function tapOnce(
 function hookedBroker(
   hooks: Pick<RequestAdmissionEngineOptions, 'budgetCheck' | 'rateLimitCheck'>,
 ): RequestBroker {
-  return new RequestBroker({ admissionEngine: new RequestAdmissionEngine({ env: {}, ...hooks }) })
+  return new SealedRunBroker({ admissionEngine: new RequestAdmissionEngine({ env: {}, ...hooks }) })
 }
 
 const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -128,7 +129,7 @@ function wireBroker(
       bodyBytes: Buffer.byteLength(body),
     }
   }
-  return new RequestBroker({
+  return new SealedRunBroker({
     resolve: async () => [publicAddr],
     transport,
     admissionEngine: new RequestAdmissionEngine({ env: {}, ...admission }),

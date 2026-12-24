@@ -460,7 +460,7 @@ async function sendAdmittedExchange(
           ...(p.disableAutoReauth ? { disableAutoReauth: true } : {}),
           ...forkDialWireOf(p.dial),
           ...retryAfterWireOf(state.retryAfter),
-          session: p.sessionKey,
+          ...{ session: p.sessionKey, round: state.session },
           caller: state.caller,
           ...(admission.kind === 'round_lease' ? { leaseToken: admission.leaseToken } : {}),
           // This round's host canary ledger so far: the egress attests these inside binary upload bytes.

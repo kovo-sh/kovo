@@ -7,7 +7,7 @@ import { classifyBrowserHttpRequest, resolvePersonaForBrowserRequest, ScopedBrow
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
 import { HOP_LEASE_ONLY, affordanceFingerprint, installWireTap, interceptBrowserRequest, routerTrailInitScript } from '../src/server/boundary/browser/wire-tap.ts'
 import type { WireTapContext, WireTapDeps, WireTapRecord, WireTapRoute, WireTapSite } from '../src/server/boundary/browser/wire-tap.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
@@ -17,6 +17,7 @@ import { mintOperationKey } from '../src/server/protocol/operation-key.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { deniesOrigin } from '../src/server/boundary/browser/wire-tap-nav-ledger.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP = 'https://app.lab'
 const API = 'https://api.lab'
@@ -66,7 +67,7 @@ function wireBroker(body = '{"items":[{"id":1}]}') {
     const ended = url.pathname === '/api/session/logout' ? { 'set-cookie': ['sid=; Path=/; Max-Age=0'] } : {}
     return { status: 200, headers: { 'content-type': 'application/json', ...ended }, body, bodyBytes: Buffer.byteLength(body) }
   }
-  return { broker: new RequestBroker({ resolve: async () => [publicAddr], transport }), calls }
+  return { broker: new SealedRunBroker({ resolve: async () => [publicAddr], transport }), calls }
 }
 
 function makeSite(opts: {

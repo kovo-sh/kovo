@@ -602,7 +602,7 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
           const { opcode, data } = outboundFrameOf(message)
           return { opcode, payload: data }
         })
-        const refusal = await admitBrokerWsHop(
+        const admission = await admitBrokerWsHop(
           this.authCustody,
           judge,
           {
@@ -611,7 +611,8 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
           },
           deadline,
         )
-        if (refusal !== null) deny(initialOrigin, refusal.message, refusal.code)
+        if (admission.kind !== 'admitted')
+          return deny(initialOrigin, admission.message, admission.code)
         // C47-MWPI: a WS session can mutate through frames, so it waits out a foreign exclusive prove/race hold
         // and counts as an in-flight origin mutation until its hop releases; a caller-held lease is re-entered.
         const hold = req.quiesceHold
@@ -702,6 +703,7 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
           protocol: 'ws',
           url,
           address: chosen,
+          admitted: admission.ticket,
           deadline,
           auditOrigin: initialOrigin,
           options: {

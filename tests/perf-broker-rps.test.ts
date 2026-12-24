@@ -7,7 +7,6 @@ import {
   EXTERNAL_ORIGIN_MAX_IN_FLIGHT,
   EXTERNAL_ORIGIN_MAX_RPS_CAP,
   LOOPBACK_ORIGIN_MAX_RPS_CAP,
-  RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, Transport } from '../src/server/boundary/transport/broker.ts'
 import {
@@ -18,6 +17,7 @@ import {
 } from '../src/server/target-load-policy.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 function makeExternalGrant(origins: readonly string[], opts: Partial<Grant> = {}): Grant {
   const allowed = new Set(origins)
@@ -53,7 +53,7 @@ test('default RPS and external concurrency constants are raised safely while kee
     active -= 1
     return { status: 200, headers: { 'content-type': 'text/plain' }, body: 'ok' }
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport,
   })
@@ -72,7 +72,7 @@ test('default RPS and external concurrency constants are raised safely while kee
   // the first single-route 429 cools only `/a`; >= 2 distinct throttled templates escalate (W0-S4 route-scoped 429).
   let rateLimitedCalls = 0
   const rlOrigin = 'https://ratelimit.example.test'
-  const rlBroker = new RequestBroker({
+  const rlBroker = new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async () => {
       rateLimitedCalls += 1
@@ -112,7 +112,7 @@ test('per-request AbortSignal.timeout trips origin circuit when run signal is ac
     throw new Error('unreachable')
   }
 
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: hangingTransport,
     circuit5xxThreshold: 3,
@@ -179,7 +179,7 @@ test('Cloudflare/origin-down 520-526 responses across distinct path templates op
   // 1. Repeated HTTP 525 (SSL Handshake Failed) across 5 distinct path templates opens origin-wide circuit.
   const origin525 = 'https://tls-broken.example.test'
   let calls525 = 0
-  const broker525 = new RequestBroker({
+  const broker525 = new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async () => {
       calls525 += 1
@@ -228,7 +228,7 @@ test('Cloudflare/origin-down 520-526 responses across distinct path templates op
   const originMixed = 'https://cf-down.example.test'
   const statuses = [521, 522, 524, 526]
   let idx = 0
-  const brokerMixed = new RequestBroker({
+  const brokerMixed = new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async () => ({
       status: statuses[Math.min(idx++, statuses.length - 1)],
@@ -259,7 +259,7 @@ test('Cloudflare/origin-down 520-526 responses across distinct path templates op
   assert.equal(brokerMixed.isCircuitOpen(originMixed), true)
 
   const origin500 = 'https://app-error.example.test'
-  const broker500 = new RequestBroker({
+  const broker500 = new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async () => ({ status: 500, headers: { 'content-type': 'text/plain' }, body: 'boom' }),
     circuit5xxThreshold: 4,
@@ -299,7 +299,7 @@ test('shared-apex rate limiter caps aggregate RPS across subdomains, bypasses lo
   const perOriginPart = (async () => {
     const originA = 'https://per-origin-a.example.test'
     const originB = 'https://per-origin-b.example.test'
-    const broker = new RequestBroker({
+    const broker = new SealedRunBroker({
       resolve: async () => [{ address: '93.184.216.34', family: 4 }],
       transport: async () => ({ status: 200, headers: { 'content-type': 'text/plain' }, body: 'ok' }),
       externalApexMaxRps: 45,
@@ -345,7 +345,7 @@ test('shared-apex rate limiter caps aggregate RPS across subdomains, bypasses lo
     // so 18 requests across the 3 subdomains require (18 - 6) / 6 = ~2.0s.
     await withEnv({ KOVO_EXTERNAL_APEX_MAX_RPS: '6' }, async () => {
       const origins = ['https://a.example.test', 'https://b.example.test', 'https://c.example.test']
-      const broker = new RequestBroker({
+      const broker = new SealedRunBroker({
         resolve: async () => [{ address: '93.184.216.34', family: 4 }],
         transport: async () => ({ status: 200, headers: { 'content-type': 'text/plain' }, body: 'ok' }),
       })
@@ -387,7 +387,7 @@ test('shared-apex rate limiter caps aggregate RPS across subdomains, bypasses lo
     // 3. Loopback origins bypass the external apex cap even when KOVO_EXTERNAL_APEX_MAX_RPS is very low.
     await withEnv({ KOVO_EXTERNAL_APEX_MAX_RPS: '2', KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
       const loopbackOrigins = ['http://127.0.0.1:19101', 'http://127.0.0.1:19102', 'http://localhost:19103']
-      const broker = new RequestBroker({
+      const broker = new SealedRunBroker({
         resolve: async () => [{ address: '127.0.0.1', family: 4 }],
         transport: async () => ({ status: 200, headers: { 'content-type': 'text/plain' }, body: 'ok' }),
       })

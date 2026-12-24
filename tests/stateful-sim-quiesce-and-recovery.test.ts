@@ -25,7 +25,7 @@ import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { BrokerCircuitOpen } from '../src/server/boundary/transport/broker-types.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import {
@@ -66,6 +66,7 @@ import {
   type StatefulModel,
   type StepContext,
 } from './sim/stateful-sim.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 type Coverage = Map<string, number>
 const bump = (c: Coverage, k: string) => c.set(k, (c.get(k) ?? 0) + 1)
@@ -545,7 +546,7 @@ const ORIGIN_MODES: readonly OriginMode[] = ['healthy', 'bad_gateway', 'reset', 
 const isPostWrite = (mode: OriginMode | undefined) => mode === 'reset' || mode === 'bad_gateway'
 
 /** Planted bug: the expired breaker never claims its single half-open probe (every sibling is admitted). */
-class NoSingleFlightBroker extends RequestBroker {
+class NoSingleFlightBroker extends SealedRunBroker {
   protected override claimHalfOpenProbe(): () => void {
     return () => {}
   }
@@ -793,7 +794,7 @@ function breakerModel(
     setup: () => {
       const runId = `run-ssim-breaker-${++breakerRuns}`
       let world: BreakerWorld | null = null
-      const Broker = plant === 'no_single_flight' ? NoSingleFlightBroker : RequestBroker
+      const Broker = plant === 'no_single_flight' ? NoSingleFlightBroker : SealedRunBroker
       const broker = new Broker({
         ...{
           admissionEngine: LAB_ADMISSION,

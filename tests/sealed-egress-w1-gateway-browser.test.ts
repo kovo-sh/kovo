@@ -31,7 +31,7 @@ import {
 } from '../src/server/boundary/egress/exact-origin-proxy.ts'
 import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import { isReplaySafeReadMethod } from '../src/server/core/http/method-semantics.ts'
 import { isProvenReadOnlyClientMessage } from '../src/server/protocol/ws-client-message-proof.ts'
@@ -50,6 +50,7 @@ import {
   startWorkerSocketApp,
   type LabScheme,
 } from './helpers/sealed-egress-lab.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const HTTP: LabScheme = { kind: 'http' }
 const SUBMIT = liveViewSubmit('Renamed')
@@ -519,7 +520,7 @@ async function realBrowser(t: TestContext, cert: string | null): Promise<ScopedB
     t.skip(`no Playwright Chromium on this node: ${String(err)}`)
     return null
   }
-  const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  const broker = new SealedRunBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   const launched = new Proxy(browser, {
     get(target, key) {
       const member: unknown = Reflect.get(target, key)

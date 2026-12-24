@@ -13,8 +13,6 @@ import {
 import {
   type BrokerExchangeResult,
   type BrokerHttpRequest,
-  type BrokerWebsocketRequest,
-  type BrokerWebsocketSend,
   type BrokerWebsocketResult,
   type Grant,
 } from '../boundary/transport/broker.ts'
@@ -36,8 +34,6 @@ import { octetFaithfulResponseBody } from '../boundary/transport/broker-octet-te
 import { personaRoutingHeaders } from '../boundary/custody/vault-secret-needles.ts'
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
 import { asRawCallerHeaders, asScrubbedOutboundHeaders } from '../core/http/header-planes.ts'
-import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.ts'
-import type { WsOutboundMessage } from '../boundary/transport/broker-ws.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../core/budgets/run-safety-budgets-transport.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import {
@@ -110,7 +106,6 @@ import type { ExchangeOriginKind } from '../evidence-provenance.ts'
 import type { ProveExchangeStamper } from '../verify/coding-prove/prove-exchange-custody.ts'
 import type { OriginDispatch } from '../verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { sendRecordedWsConversation, wsHostHooksOf } from '../verify/coding-prove/prove-ws-fact.ts'
-import type { WsHostHooks } from '../verify/coding-prove/prove-ws-fact.ts'
 import { bodyTruncatedMark } from '../verify/coding-prove/prove-web-response.ts'
 import { recordPhysicalEffectCandidate } from '../verify/coding-prove/wire-replay-matrix.ts'
 import type {
@@ -121,7 +116,23 @@ import type {
 } from '../core/ports/kovo-scan-runtime.ts'
 import { workerAssignmentIdOf } from './coding-swarm/seam-worker-identity.ts'
 
+import {
+  buildPathAndQuery,
+  executeV9BrokerWebSocket,
+  type V9QuiesceHold,
+  type V9WebSocketCapableBroker,
+  type V9WebSocketTransport,
+} from './live-egress-ws.ts'
+
 export { sessionExpiredOf } from './live-egress-witness-fields.ts'
+export {
+  executeV9BrokerWebSocket,
+  type V9QuiesceHold,
+  type V9WebSocketCapableBroker,
+  type V9WebSocketRequest,
+  type V9WebSocketTransport,
+  type V9WsQuiesce,
+} from './live-egress-ws.ts'
 
 export type V9CsrfMode = 'auto' | 'omit'
 export type V9EngineHttpRequest = EngineHttpRequest & {
@@ -138,6 +149,8 @@ export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly hostCustody?: ProveExchangeStamper
   /** The sending prove round's host canary ledger plaintexts (`attestBinaryUpload`); absent = no prove round's hop. */
   readonly roundMints?: readonly string[]
+  /** The sending round's session key, whichever of its jars (`session`) the hop rides (`RuntimeHttpRequest.round`). */
+  readonly round?: string
   /** C47-MWPI W1-S5: the prove round's held `EXCLUSIVE_PROVE` quiesce lease (its hops re-enter it on the broker). */
   readonly quiesce?: V9QuiesceHold
   /** C93 M1: a non-lease hop's host-stamped caller: its worker-scoped broker assignment (jar budget + quiesce). */
@@ -146,51 +159,6 @@ export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly originKind?: ExchangeOriginKind
   /** Host-stamped hop custody: a `shared_explore` hop's local-lab state change must be host-classified non-destructive. */
   readonly hopCustody: HopCustody
-}
-/** A held broker quiesce lease: the barrier worker that opened it + its explicit token (never ambient state). */
-export interface V9QuiesceHold {
-  readonly workerId: string
-  readonly leaseToken: string
-}
-export interface V9WebSocketRequest extends WsHostHooks {
-  readonly runId: string
-  readonly origin: string
-  readonly path: string
-  readonly query?: Readonly<Record<string, string>>
-  readonly headers?: Readonly<Record<string, string>>
-  readonly originHeader?: string
-  readonly principalId?: string
-  readonly subprotocols?: readonly string[]
-  readonly sendMessages?: readonly WsOutboundMessage[]
-  readonly graphqlSubscription?: GraphqlWsSubscriptionPlan
-  readonly maxFrames?: number
-  readonly maxBytes?: number
-  readonly timeoutMs?: number
-  /** The conversation's origin quiesce admission (a proof round's held lease, or a broker hop lease). */
-  readonly quiesce: V9WsQuiesce
-}
-/** A `kovo.ws` hop on the broker: re-enter the round's held lease (its worker + token) or take a per-hop lease. */
-export type V9WsQuiesce =
-  | { readonly kind: 'hop_lease' }
-  | { readonly kind: 'round_lease'; readonly hold: V9QuiesceHold }
-/**
- * The seam's brokered WebSocket port (sandbox `kovo.ws`): `CodingProveHostOptions.sendWebsocket` once the seam's round
- * custody binds a `round_lease` to the round broker's worker (`createSeamRoundCustody`).
- */
-export type V9WebSocketTransport = (
-  persona: string | null,
-  req: BrokerWebsocketRequest,
-  quiesce: V9WsQuiesce,
-  /** The prove host's host-minted round exchange id: the conversation's one run fact is recorded under it. */
-  exchangeId: string,
-) => Promise<BrokerWebsocketResult>
-/** The broker's one WebSocket exchange entry (`RequestBroker.probeWebsocket`, over the live `BrokerWsSession`). */
-export interface V9WebSocketCapableBroker {
-  probeWebsocket(
-    req: BrokerWebsocketSend,
-    grant: Grant,
-    signal: AbortSignal,
-  ): Promise<BrokerWebsocketResult>
 }
 export interface V9EgressCtx {
   readonly host: LiveRunGraph
@@ -213,16 +181,6 @@ export interface V9EgressCtx {
   readonly disposableObjects: RunDisposableObjectPort // P24-BS1b: run-created object custody
 }
 
-function buildPathAndQuery(path: string, query?: Readonly<Record<string, string>>): string {
-  const raw = typeof path === 'string' ? path.trim() : ''
-  const base = raw.length === 0 ? '/' : raw.startsWith('/') ? raw : `/${raw}`
-  if (base.startsWith('//'))
-    throw new TypeError(`Invalid protocol-relative path: ${base.slice(0, 80)}`)
-  if (!query || Object.keys(query).length === 0) return base
-  const u = new URL(base, 'http://kovo.local')
-  for (const [k, v] of Object.entries(query)) u.searchParams.set(k, String(v))
-  return `${u.pathname}${u.search}`
-}
 /**
  * GraphQL opId -> transport mount observed on this origin's captured wire exemplars (`POST /metadata#gql:query:x` was
  * served at `/metadata`). An opId seen on two mounts is ambiguous and never re-routes (the caller's base path wins).
@@ -339,6 +297,8 @@ export function toBrokerRequest(
     headers,
   )
   const pathAndQuery = buildPathAndQuery(wire.path, req.query)
+  // One egress judge per round, shared by its persona, ephemeral and login jars; a hop that names no round is its jar's own.
+  const round = req.round ?? req.session
   // Zero-FP: a persona naming another tenant's scan persona in a create/replace write is refused (0 egress).
   assertNoCrossTenantSelfGrant(selfGrantGuardIndexFor(e.grant.personas), {
     personaHandle: usePersona ? req.principalId : null,
@@ -380,7 +340,7 @@ export function toBrokerRequest(
       hopCustody: req.hopCustody,
       egress: {
         plane: 'script_http',
-        roundId: req.session !== undefined ? roundSessionBrokerHandle(req.session) : null,
+        roundId: round !== undefined ? roundSessionBrokerHandle(round) : null,
       },
       ...hostCookieCustodyBrokerFields(req.hostCookieCustody),
       ...(req.forkDial ? { forkDial: req.forkDial } : {}),
@@ -394,57 +354,6 @@ export function toBrokerRequest(
       onRawResponse: onRaw,
     },
   }
-}
-
-export async function executeV9BrokerWebSocket(
-  broker: V9WebSocketCapableBroker,
-  grant: Grant,
-  signal: AbortSignal,
-  secrets: readonly NamedSecret[],
-  req: V9WebSocketRequest,
-): Promise<BrokerWebsocketResult> {
-  const persona = req.principalId ? grant.personas?.get(req.principalId) : undefined
-  const usePersona = persona !== undefined
-  const vaultNames = personaVaultHeaderNames(persona, req.origin)
-  const headers = Object.fromEntries(
-    Object.entries(req.headers ?? {}).filter(
-      ([k]) => !usePersona || !isPersonaOwnedHeader(k.toLowerCase(), vaultNames),
-    ),
-  )
-  assertV9BrokerAdmissible(
-    grant.personas,
-    req.origin,
-    usePersona ? req.principalId : undefined,
-    headers,
-  )
-  const wsPath = stripSyntheticOperationFragment(req.path)
-  if (!wsPath.ok) throw new SyntheticWireTargetError(wsPath)
-  return broker.probeWebsocket(
-    {
-      origin: req.origin,
-      pathAndQuery: buildPathAndQuery(wsPath.path, req.query),
-      originHeader: req.originHeader ?? req.origin,
-      headers,
-      ...(usePersona && req.principalId ? { persona: req.principalId } : {}),
-      ...(req.subprotocols ? { subprotocols: [...req.subprotocols] } : {}),
-      ...(req.sendMessages ? { sendMessages: [...req.sendMessages] } : {}),
-      ...(req.graphqlSubscription ? { graphqlSubscription: req.graphqlSubscription } : {}),
-      ...(req.maxFrames !== undefined ? { maxFrames: req.maxFrames } : {}),
-      ...(req.maxBytes !== undefined ? { maxBytes: req.maxBytes } : {}),
-      ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
-      // A proof round's WS hop re-enters its held lease (never waits on its own exclusive hold).
-      ...(req.quiesce.kind === 'round_lease' ? { quiesceHold: req.quiesce.hold } : {}),
-      ...wsHostHooksOf(req),
-      custody: {
-        kind: 'run',
-        ...{ runId: req.runId, roundId: null, lane: null },
-        ...{ allowSessionDestructive: false, forkDial: null },
-      },
-      secrets,
-    },
-    grant,
-    signal,
-  )
 }
 
 /** Send-seam hooks; quarantine telemetry carries the attested worker identity (one worker = one assignment). */
@@ -484,7 +393,7 @@ class V9WebSocketRefused extends Error {
 export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTransport {
   const broker: V9WebSocketCapableBroker = e.host.broker
   const B = RUNTIME_PROVE_WS_BUDGETS
-  return async (persona, req, quiesce, exchangeId) => {
+  return async (persona, req, quiesce, exchangeId, round) => {
     assertRunLimit(e.host, e.run.id, e.metrics, e.deadlineMs)
     const actor = persona && persona !== 'anonymous' ? persona : null
     if (actor && !e.grant.personas?.has(actor)) {
@@ -502,7 +411,7 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
         sent =>
           viaHostBreaker(e, sent.origin, () =>
             executeV9BrokerWebSocket(broker, e.grant, signal, e.secrets, {
-              runId: e.run.id,
+              ...{ runId: e.run.id, round },
               origin: sent.origin,
               path: sent.pathAndQuery,
               originHeader: sent.originHeader ?? sent.origin,

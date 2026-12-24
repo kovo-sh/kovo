@@ -19,7 +19,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo, Socket } from 'node:net'
 import { test, type TestContext } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker, Grant } from '../src/server/boundary/transport/broker.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type {
   RuntimeHttpRequest,
@@ -42,6 +42,7 @@ import {
 import { PROVE_SCRIPT_IO_BUDGETS } from '../src/server/verify/coding-prove/prove-io-budgets.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const BEARER = 'tok-bearer-run-7f3a9c2e51'
 // Target-returned values the agent MUST be able to read (synthetic fixture strings).
@@ -679,7 +680,7 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
   const egress = {
     host: {
       runtime: liveHostRuntime,
-      broker: new RequestBroker({ rejectUnauthorized: false }),
+      broker: new SealedRunBroker({ rejectUnauthorized: false }),
       signal: run.signal,
       storage: {
         checkBudgetExceeded: () => false,
@@ -712,9 +713,9 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
       ]),
       sendWebsocket: {
         kind: 'bound',
-        send: (persona, req, quiesce, exchangeId) => {
+        send: (persona, req, quiesce, exchangeId, round) => {
           assert.equal(quiesce.kind, 'hop_lease', 'an explore kovo.ws hop holds no round lease')
-          return sendWebsocket(persona, req, { kind: 'hop_lease' }, exchangeId)
+          return sendWebsocket(persona, req, { kind: 'hop_lease' }, exchangeId, round)
         },
       },
     })
@@ -787,6 +788,7 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
         { origin: lb.origin, pathAndQuery: '/graphql' },
         { kind: 'hop_lease' },
         'run-seam-ws:aborted:ws1',
+        'explore:2',
       ),
     )
     assert.equal(lb.dials.length, 1)

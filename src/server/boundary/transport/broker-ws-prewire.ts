@@ -7,7 +7,11 @@
  * A conversation whose planned messages are all proven read-only (an upgrade that sends none included) is a `GET` to the
  * custody vetoes; any other one is a write to the path it opened on.
  */
-import type { EgressDialTarget, EgressForwardJudge } from '../../core/ports/egress-judge.ts'
+import type {
+  AdmittedHop,
+  EgressDialTarget,
+  EgressForwardJudge,
+} from '../../core/ports/egress-judge.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import {
   assuredSubprotocolOf,
@@ -64,24 +68,29 @@ interface BrokerWsHop {
   readonly now: number
 }
 
-/** A pre-dial refusal: the message and the broker's `reasonCode`. */
+/** The conversation's dial ticket (its upgrade's), or a pre-dial refusal: the message and the broker's `reasonCode`. */
+type WsHopAdmission =
+  | { readonly kind: 'admitted'; readonly ticket: AdmittedHop }
+  | ({ readonly kind: 'refused' } & WsHopRefusal)
+
 interface WsHopRefusal {
   readonly message: string
   readonly code: string
 }
 
-const refusalOf = (refusal: EgressRefusal): WsHopRefusal => ({
+const refusalOf = (refusal: EgressRefusal): WsHopAdmission => ({
+  kind: 'refused',
   message: refusal.message,
   code: egressRefusalReasonCode(refusal),
 })
 
-/** Why the conversation may not be dialed (`null`: it may). */
+/** Whether the conversation may be dialed. */
 export async function admitBrokerWsHop(
   custody: Pick<PersonaAuthCustody, 'preWireDenial'>,
   judge: EgressForwardJudge,
   hop: BrokerWsHop,
   signal: AbortSignal,
-): Promise<WsHopRefusal | null> {
+): Promise<WsHopAdmission> {
   const { url, dial } = hop
   // Nothing is negotiated yet: the plan is read by its own offer, each frame again by the answer.
   const negotiatedSubprotocol = assuredSubprotocolOf(hop.offeredSubprotocols)
@@ -104,6 +113,7 @@ export async function admitBrokerWsHop(
   )
   if (denied !== null)
     return {
+      kind: 'refused',
       message: denied.message,
       code:
         denied.reasonCode === PERSONA_DEGRADED_REASON
@@ -114,15 +124,15 @@ export async function admitBrokerWsHop(
     { kind: 'ws_upgrade', plane: 'script_ws', url, dial, frameInterception: 'broker_probe' },
     signal,
   )
-  if (upgrade.kind === 'refuse') return refusalOf(upgrade)
+  if (upgrade.kind !== 'admit') return refusalOf(upgrade)
   for (const { opcode, payload } of hop.planned) {
     const verdict = await judge.judge(
       { kind: 'ws_c2s_frame', plane: 'script_ws', ...socket, dial, opcode, payload },
       signal,
     )
-    if (verdict.kind === 'refuse') return refusalOf(verdict)
+    if (verdict.kind !== 'admit') return refusalOf(verdict)
   }
-  return null
+  return { kind: 'admitted', ticket: upgrade.ticket }
 }
 
 /** Rejects, with the frame unsent, when the live session may not send it. */
@@ -144,6 +154,6 @@ export async function admitWsFrame(
     },
     signal,
   )
-  if (verdict.kind === 'refuse')
+  if (verdict.kind !== 'admit')
     throw new BrokerDenied(verdict.message, egressRefusalReasonCode(verdict))
 }

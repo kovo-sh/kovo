@@ -38,7 +38,7 @@ import { sharedPrincipalAddressedAmong } from './persona-principal-vetoes.ts'
 import { runPersonaSessionSentinel } from './persona-session-sentinel.ts'
 import { PersonaSessionKeeper } from '../auth/session-liveness.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
-import type { ExchangeCtx } from './spi.ts'
+import type { ExchangeCtx, WireRequest } from './spi.ts'
 import { bodyPreviewLimit } from './wire-helpers.ts'
 import {
   brokerTrailerProjection,
@@ -109,7 +109,7 @@ const JAR_LINEAGE_UNATTESTED_EVENT = 'broker.jar_lineage.unattested'
 export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyBase {
   /**
    * Route-scope, target-class and run telemetry for the hop, then the admission-bounded slot lease
-   * (`ctx.hop.release`). The wire deadline restarts after admission. Returns the pinned address.
+   * (`ctx.hop.release`). The wire deadline restarts after admission. Returns the pinned address and its dial ticket.
    */
   protected async leaseExchangeSlot(
     s: ExchangeHopState,
@@ -127,7 +127,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       /** The hop's broker-injected CSRF header (excluded from the jar-lineage context digest). */
       injectedCsrfHeaderName: string | undefined
     },
-  ): Promise<PublicAddress> {
+  ): Promise<Pick<WireRequest, 'address' | 'admitted'>> {
     s.hopRouteTemplate = routeScopeForHop(lease.method, s.url.pathname, s.outboundHeaders)
     const chosenAddress = preferredPinnedAddress(s.addresses)
     const targetClassOverride = this.resolveTargetClassOverride(grant)
@@ -176,7 +176,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       const code = reasonCode === PERSONA_DEGRADED_REASON ? reasonCode : 'persona_custody_shield'
       this.denyExchangeHop(s, req, grant, lease.method, message, code)
     }
-    await this.judgeExchangeHop(s, req, grant, {
+    const admitted = await this.judgeExchangeHop(s, req, grant, {
       ...lease,
       runKey: scopeRunKey,
       address: chosenAddress,
@@ -213,7 +213,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     this.stampHopJarLineage(s, ctx, req, grant, lease.injectedCsrfHeaderName)
     s.signal ??= lease.signal
     s.deadline = s.wireDeadline.arm(lease.signal, s.timeoutMs) // wire clock starts after admission
-    return chosenAddress
+    return { address: chosenAddress, admitted }
   }
 
   /**

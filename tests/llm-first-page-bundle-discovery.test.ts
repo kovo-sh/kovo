@@ -22,7 +22,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker, Grant } from '../src/server/boundary/transport/broker.ts'
 import { defaultMaxBodyBytes } from '../src/server/boundary/transport/broker-types.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
@@ -39,6 +39,7 @@ import {
 } from '../src/server/engine/live-egress.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('llm-first-page-bundle-discovery', after)
 const { id: brokerProjectId } = brokerStore.createProject({
@@ -161,7 +162,7 @@ function seamRuntime(): RuntimeUnderTest {
     host: {
       runtime: liveHostRuntime,
       signal: new AbortController().signal,
-      broker: new RequestBroker({
+      broker: new SealedRunBroker({
         rejectUnauthorized: false,
         storage: brokerStore,
       }),

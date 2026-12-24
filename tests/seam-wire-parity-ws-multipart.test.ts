@@ -17,7 +17,7 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { decodeRecordedBody } from '../src/server/core/http/body-observation.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import {
@@ -26,6 +26,7 @@ import {
 } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import type { EngineHttpResponse } from '../src/server/engine/engine-contracts.ts'
 import { readRawCapture } from '../src/server/engine/engine-contracts.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -127,7 +128,7 @@ function harness() {
     host: {
       runtime: liveHostRuntime,
       signal: new AbortController().signal,
-      broker: new RequestBroker({ rejectUnauthorized: false, storage: store as never }),
+      broker: new SealedRunBroker({ rejectUnauthorized: false, storage: store as never }),
       storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
       exchangeRecorder: {
         record: (x: { exchange: { body: string; respHeaders: Record<string, string> } }) => {

@@ -39,7 +39,7 @@ import {
   createExactOriginLoopbackProxy,
 } from '../src/server/boundary/egress/exact-origin-proxy.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import { PersonaAuthCustody } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
@@ -74,6 +74,7 @@ import {
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const RUN = 'fork-transient-refusal'
 const ADMIN_ID = '6f0c1b52-3f0e-4c1a-9a55-0d2f3a7b1c01'
@@ -590,7 +591,7 @@ async function openTunnel(guard: BrowserRequestGuard, origin: string): Promise<b
 
 /** One page `fetch` write through the real WireTap and broker; the broker's transport dials the live target. */
 async function pageFetch(requestGuard: BrowserRequestGuard, origin: string, path: string) {
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     transport: async (at, _address, signal, options) => {
       const method = options?.method ?? 'GET'

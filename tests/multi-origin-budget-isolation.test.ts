@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { BrokerCircuitOpen, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerCircuitOpen, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerLoadEvent, Grant, Transport } from '../src/server/boundary/transport/broker.ts'
 import {
   computeCredentialFingerprint,
@@ -10,6 +10,7 @@ import {
 } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import type { OriginBudgetBreakerConfig } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 function grantFor(origins: readonly string[]): Grant {
   const allowed = new Set(origins)
@@ -17,7 +18,7 @@ function grantFor(origins: readonly string[]): Grant {
 }
 
 function brokerWith(transport: Transport, originBudgetBreaker: OriginBudgetBreakerConfig, events: BrokerLoadEvent[]): RequestBroker {
-  return new RequestBroker({
+  return new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport,
     targetClassOverride: 'loopback',

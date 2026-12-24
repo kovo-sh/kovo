@@ -23,7 +23,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker, Grant } from '../src/server/boundary/transport/broker.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import type { EngineHttpRequest } from '../src/server/engine/engine-contracts.ts'
@@ -39,6 +39,7 @@ import {
 } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('coding-prove-binary-session-wire', after)
 
@@ -175,7 +176,7 @@ function seamRuntime(): RuntimeUnderTest {
     host: {
       runtime: liveHostRuntime,
       signal: new AbortController().signal,
-      broker: new RequestBroker({
+      broker: new SealedRunBroker({
         rejectUnauthorized: false,
         storage: brokerStore,
       }),

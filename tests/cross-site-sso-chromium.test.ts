@@ -36,17 +36,14 @@ import {
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { REDEEMED_TOKEN_ADMITTED_EVENT } from '../src/server/boundary/transport/broker-redeemed-tokens.ts'
 import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
-import {
-  RequestBroker,
-  type BrokerHttpRequest,
-  type Grant,
-} from '../src/server/boundary/transport/broker.ts'
+import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { ProveRedeemedTokenPort } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const SESSION = 'principal-a-session-0123456789abcdef'
 const PRINCIPAL_A = 'principal_a'
@@ -495,7 +492,7 @@ function bearerBrokerFor(app: BearerApp) {
     },
     event: (_r: string | null, kind: string) => void events.push(kind),
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     storage,
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async (url, _addr, signal, req) => {

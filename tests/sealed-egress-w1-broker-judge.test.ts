@@ -15,12 +15,29 @@ import {
   type Grant,
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
-import type { BrokerWsCustody } from '../src/server/boundary/transport/broker-ws-prewire.ts'
+import {
+  admitWsFrame,
+  type BrokerWsCustody,
+} from '../src/server/boundary/transport/broker-ws-prewire.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import {
+  roundEphemeralJarSessionKey,
+  roundReadbackJarSessionKey,
+  roundSessionBrokerHandle,
+  upstreamLoginSessionKey,
+} from '../src/server/broker-session-isolation.ts'
+import type { EgressForwardJudge } from '../src/server/core/ports/egress-judge.ts'
+import { toBrokerRequest } from '../src/server/engine/live-egress.ts'
+import { Execution } from '../src/server/execution.ts'
+import type { ExecReconPlanner } from '../src/server/orchestration/planner/exec-recon-planner.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { refusedAtS0, forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { openLiveTestSession } from './helpers/live-run-graph.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { acceptWsUpgrade, onWsText, wsFrame } from './helpers/quirk-kit/quirks-wire.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 const RUN = 'run-sealed'
 const ADMIN = '6f0c1b52-3f0e-4c1a-9a55-0d2f3a7b1c01'
@@ -104,6 +121,15 @@ const grantOf = (origins: readonly string[]): Grant => ({
   personas: new Map(Object.keys(IDS).map(h => [h, personaOf(h, origins[0]!)])),
 })
 
+const wsCustodyOf = (runId: string): BrokerWsCustody => ({
+  kind: 'run',
+  runId,
+  roundId: 'r1',
+  lane: null,
+  allowSessionDestructive: false,
+  forkDial: null,
+})
+
 const signal = () => AbortSignal.timeout(5_000)
 
 /** A run whose three accounts already read `/api/me`; only admin and bob are shared with other rounds. */
@@ -154,13 +180,15 @@ async function openRun(t: TestContext, forkability: ForkabilityResolver) {
       assert.equal((await http(null, 'GET', '/api/me', { persona })).status, 200)
     live.seen.length = 0
   }
-  broker.bindRunEgressSeal(RUN, {
-    targetOrigin: live.origin,
-    sharedPersonas: () => new Set(['admin', 'bob']),
-    forkability,
-  })
+  const bind = (runId: string) =>
+    broker.bindRunEgressSeal(runId, {
+      targetOrigin: live.origin,
+      sharedPersonas: () => new Set(['admin', 'bob']),
+      forkability,
+    })
+  bind(RUN)
   const dial = { forkId: 'f1', loopbackOrigin: fork.origin, canonicalOrigin: live.origin }
-  return { live, fork, alias, broker, http, ws, attest, dial }
+  return { live, fork, alias, broker, bind, grant, http, ws, attest, dial }
 }
 
 const refusedAs = (reasonCode: string) => (err: unknown) => {
@@ -169,6 +197,7 @@ const refusedAs = (reasonCode: string) => (err: unknown) => {
   return true
 }
 const SEALED = refusedAs('fork_scope_unsupported')
+const SHUT = refusedAs('fork_unavailable')
 
 describe('live egress judge', () => {
   let env: Disposable
@@ -305,11 +334,175 @@ describe('live egress judge', () => {
   test('a disposed run stays closed to a late hop', async t => {
     const run = await openRun(t, refusedAtS0('no_lab_db'))
     run.broker.disposeRun(RUN)
-    await assert.rejects(
-      run.ws('r1', '/socket', { sendMessages: [PROMOTE] }),
-      refusedAs('fork_unavailable'),
-    )
+    const late = [
+      () => run.ws('r1', '/socket', { sendMessages: [PROMOTE] }),
+      () => run.ws('r1', '/socket'),
+      () => run.http('r1', 'GET', '/api/me'),
+      () => run.http(null, 'POST', '/api/notes'),
+    ]
+    for (const hop of late) await assert.rejects(hop(), SHUT)
+    // A run that was never sealed is not opened by its disposal either.
+    run.broker.disposeRun('run-unbound')
+    await assert.rejects(run.http(null, 'GET', '/', { runId: 'run-unbound' }), SHUT)
     assert.deepEqual(run.live.seen, [])
+  })
+
+  test('an unsealed run sends nothing, to the live target or a fork; a flow that names no run keeps its own admission', async t => {
+    // The target could never fork: only the missing seal refuses.
+    const run = await openRun(t, refusedAtS0('no_lab_db'))
+    const runId = 'run-unbound'
+    const custody = wsCustodyOf(runId)
+    const hops = [
+      () => run.http('r1', 'GET', '/api/me', { runId }),
+      () => run.http(null, 'PATCH', BOB_PATH, { runId }),
+      () => run.http('r1', 'PATCH', BOB_PATH, { runId, forkDial: run.dial }),
+      () => run.ws('r1', '/socket', { custody }),
+      () => run.ws('r1', '/socket', { custody, sendMessages: [PROMOTE] }),
+    ]
+    for (const hop of hops) await assert.rejects(hop(), SHUT)
+    assert.deepEqual([...run.live.seen, ...run.fork.seen], [], 'zero wire bytes')
+    const latched = run.broker.openRoundEgressJudge(runId, 'r1')
+    assert.equal(latched.fence, 'live_principal_seal')
+
+    // The refusal of a round that ran ahead of its seal outlives the binding, for a holder and for a new reader.
+    run.bind(runId)
+    assert.equal((await run.http('r1', 'GET', '/api/me', { runId })).status, 200)
+    assert.equal(latched.firstRefusal()?.voidsRound, true)
+    assert.equal(run.broker.openRoundEgressJudge(runId, 'r1'), latched)
+
+    run.live.seen.length = 0
+    assert.equal((await run.http(null, 'GET', '/login', { runId: undefined })).status, 200)
+    assert.deepEqual(run.live.seen, ['GET /login'])
+  })
+
+  test('a released round sends nothing more on a socket still open, and its latch stays readable', async t => {
+    const run = await openRun(t, refusedAtS0('no_lab_db'))
+    const held = run.broker.openRoundEgressJudge(RUN, 'r1')
+    // The upgrade is judged; the round ends before its first message is.
+    const res = await run.ws('r1', '/socket', {
+      sendMessages: [PROMOTE],
+      onQuiesceAdmitted: () => void run.broker.releaseRoundSessionJar(RUN, 'r1'),
+    })
+    assert.equal(res.upgradeStatus, 101)
+    assert.match(res.error ?? '', /round this hop belongs to already ended/)
+    assert.deepEqual(run.live.frames, [])
+    assert.equal(held.firstRefusal()?.plane, 'broker_ws_session')
+  })
+
+  test('a verdict that is not an admission never reaches the wire', async () => {
+    const judge = {
+      judge: async () => ({ kind: 'undecided', code: 'forkability_unsettled', message: 'n/a' }),
+    } as unknown as EgressForwardJudge
+    const dial = { kind: 'logical_unpinned', origin: 'http://app-a.test', port: 80 } as const
+    const socket = { url: new URL('http://app-a.test/ws'), dial, negotiatedSubprotocol: null }
+    const message = { opcode: 'text', payload: Buffer.from(PROMOTE) } as const
+    await assert.rejects(admitWsFrame(judge, socket, message, signal()), SHUT)
+  })
+
+  test('every jar of a round shares the round latch', async t => {
+    const run = await openRun(t, forkableAtS0)
+    await run.attest()
+    const round = 'r1:7'
+    const jars = [
+      round,
+      roundEphemeralJarSessionKey(round, 'control'),
+      roundReadbackJarSessionKey(round),
+      `${round}:auth-jar:jar-1`,
+      upstreamLoginSessionKey(`${round}:auth-handshake:bob#g1`),
+    ]
+    const ctx = {
+      ...{ run: { id: RUN, scopeRevision: 1 }, assignmentId: 'asg-1' },
+      ...{ grant: run.grant, secrets: [] },
+    } as unknown as Parameters<typeof toBrokerRequest>[0]
+    const wireOf = (session: string) =>
+      toBrokerRequest(
+        ctx,
+        {
+          ...{ origin: run.live.origin, method: 'PATCH', path: BOB_PATH, headers: {} },
+          ...{ body: PROMOTE, session, round, hopCustody: 'isolated_prove' },
+        },
+        () => {},
+      ).brokerReq
+    const latch = roundSessionBrokerHandle(round)
+    assert.deepEqual(
+      jars.map(jar => wireOf(jar).egress.roundId),
+      jars.map(() => latch),
+    )
+    assert.equal(new Set(jars.map(jar => wireOf(jar).session)).size, jars.length)
+    await assert.rejects(run.broker.executeHttp(wireOf(jars[1]!), run.grant, signal()), SEALED)
+    // Ending one jar mid-round (a finished login, a control jar) neither ends the round nor drops its latch.
+    run.broker.releaseRoundSessionJar(RUN, roundSessionBrokerHandle(jars[1]!))
+    const judge = run.broker.openRoundEgressJudge(RUN, latch)
+    assert.equal(judge.firstRefusal()?.code, 'live_principal_write')
+  })
+
+  test('the prove host stamps one round on every hop, whichever jar it rides', async () => {
+    const sent: { readonly session: string | undefined; readonly round: string | undefined }[] = []
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      ...{ runId: RUN, targetOrigin: 'http://app-a.test' },
+      send: async (_persona, req) => {
+        sent.push({ session: req.session, round: req.round })
+        return { status: 200, headers: {}, body: '{}' }
+      },
+      personas: attestedPersonas([
+        { id: 'bob', tenant: 't1', role: 'user', authenticated: true, routingHeaders: {} },
+      ]),
+    })
+    const out = await host.runExploreScript({
+      script: `
+        await kovo.http('bob', { method: 'GET', url: '/api/me' })
+        await kovo.jar().fetch('/login')
+      `,
+    })
+    assert.equal(sent.length, 2, JSON.stringify(out))
+    assert.equal(new Set(sent.map(s => s.session)).size, 2)
+    assert.deepEqual([...new Set(sent.map(s => s.round))], [sent[0]!.session])
+  })
+
+  test('production seals a run before its first hop: Phase 0 and the run session', async t => {
+    const app = await startApp(t)
+    const { storage } = makeStore(t)
+    const target = { seeds: [app.origin], environment: 'local-lab' as const }
+    const { run } = await setupApprovedRun(storage, { ...target, tier: 1 })
+    const execution = new Execution(storage)
+    const { reconPlanner: planner, broker } = execution as unknown as {
+      readonly reconPlanner: ExecReconPlanner
+      readonly broker: RequestBroker
+    }
+    t.after(() => broker.closeTransport())
+    const get = () =>
+      broker.executeHttp(
+        {
+          ...{ origin: app.origin, method: 'GET', pathAndQuery: '/api/me', runId: run.id },
+          ...{ hopCustody: 'isolated_prove', egress: { plane: 'script_http', roundId: null } },
+        },
+        grantOf([app.origin]),
+        signal(),
+      )
+    await assert.rejects(get(), SHUT)
+    assert.equal(app.seen.length, 0)
+    const { goalRevision, scopeRevision } = storage.run(run.id)
+    const task = { controller: new AbortController(), goalRevision, scopeRevision }
+    await planner.runPhase0IfNeeded(storage.run(run.id), task)
+    assert.ok(app.seen.includes('GET /'), 'the Phase-0 root probe reached the target')
+
+    broker.disposeRun(run.id)
+    await assert.rejects(get(), SHUT)
+    storage.updateRun(run.id, { status: 'running' })
+    const session = openLiveTestSession(
+      {
+        ...{ storage, broker, personaAuth: execution.personaAuth, profiles: [] },
+        ...{ canaryBroker: execution.canaryBroker, signal: new AbortController().signal },
+        ...{ maxDurationMs: 60_000, permitted: () => true },
+      },
+      storage.run(run.id),
+    )
+    try {
+      assert.equal((await get()).status, 200)
+    } finally {
+      await session.dispose()
+    }
   })
 
   test('G5: kovo.ws on a fork dials the fork under the logical Host and Origin, never the live target', async t => {

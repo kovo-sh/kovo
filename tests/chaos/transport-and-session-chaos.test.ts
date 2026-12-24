@@ -27,7 +27,6 @@ import { gzipSync } from 'node:zlib'
 import type { HttpMethod } from '../../src/domain.ts'
 import { sealedBodyCompleteText } from '../../src/server/core/http/sealed-stored-body.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, Grant } from '../../src/server/boundary/transport/broker.ts'
 import { maxRedirects } from '../../src/server/boundary/transport/broker-types.ts'
 import { recordBrokerExchange } from '../../src/server/orchestration/exec-exchange.ts'
@@ -47,6 +46,7 @@ import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { checkPerfBudget } from '../helpers/perf-budget.ts'
 import { createSeamScanRuntimeOnHost, createSeamScanSharedHost } from '../helpers/seam-scan-runtime.ts'
 import type { SeamScanRuntime, SeamScanSharedHost } from '../helpers/seam-scan-runtime.ts'
+import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -147,7 +147,7 @@ type ToolRes = BrokerExchangeResult & { exchangeId: string }
  * plus the persisted exchange id.
  */
 function buildRealTransport(storage: StoreType, run: Run, origins: readonly string[], ports: readonly number[]) {
-  const broker = new RequestBroker({ transportConfig: { http2: false } })
+  const broker = new SealedRunBroker({ transportConfig: { http2: false } })
   const grant = makeMultiOriginGrant(origins, ports)
   const asset = run.candidates[0]!
   const step = storage.addChainStep(run, {
@@ -717,7 +717,7 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
       ...makeMultiOriginGrant([target.origin], [target.port]),
       personas: new Map([['org_a', persona('org_a', 'org-a', secretA)], ['org_b', persona('org_b', 'org-b', secretB)]]),
     }
-    const broker = new RequestBroker({ transportConfig: { http2: false } })
+    const broker = new SealedRunBroker({ transportConfig: { http2: false } })
     const denials: string[] = []
     for (const pathAndQuery of ['/v1/loop/0', '/v1/metadata', '/v1/internal']) {
       await assert.rejects(

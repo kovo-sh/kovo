@@ -18,11 +18,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 
-import {
-  RequestBroker,
-  type BrokerExchangeResult,
-  type Grant,
-} from '../src/server/boundary/transport/broker.ts'
+import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -34,6 +30,7 @@ import {
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('live-egress-engine-response-wire-custody', after)
 
@@ -73,7 +70,7 @@ function egressCtx(seen: BrokerExchangeResult[]): V9EgressCtx {
     audit: () => {},
     personas: new Map(),
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     rejectUnauthorized: false,
     storage: brokerStore,
   })

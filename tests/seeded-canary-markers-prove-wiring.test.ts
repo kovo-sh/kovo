@@ -16,7 +16,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, describe, it, type TestContext } from 'node:test'
 import type { HttpMethod } from '../src/domain.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
@@ -31,6 +30,7 @@ import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-r
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { custodySeedRowsOf } from './helpers/planted-seed-custody.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -141,7 +141,7 @@ function provePersonasOf(grant: Grant) {
 }
 
 function brokeredProveHost(origin: string, grant: Grant) {
-  const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  const broker = new SealedRunBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   disposers.push(() => broker.closeTransport())
   const factLog = new HostFactLog()
   const recordedIds = new Set<string>()
@@ -346,7 +346,7 @@ describe('d) mode parity: Gate-6 / replay retests bind the grant seed markers li
     const retest = async (twin: 'vulnerable' | 'clean') => {
       const origin = await startSeededApp(t, twin)
       const grant = grantOf(origin)
-      const broker = new RequestBroker({
+      const broker = new SealedRunBroker({
         resolve: async () => [{ address: '127.0.0.1', family: 4 }],
       })
       disposers.push(() => broker.closeTransport())

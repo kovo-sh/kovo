@@ -15,7 +15,6 @@ import {
   BrokerCircuitOpen,
   BrokerThrottled,
   type Grant,
-  RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import { brokerThrottleOf } from '../src/server/boundary/transport/broker-types.ts'
 import { SeamBrokerRefusal } from '../src/server/engine/coding-swarm/broker-refusal.ts'
@@ -28,6 +27,7 @@ import { stepThrottlePacing } from '../src/server/target-load-policy.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://g2-throttle.example.test'
 
@@ -43,7 +43,7 @@ function grantFor(origin: string): Grant {
 
 /** Fake wire: `/ok*` answers 200; every other path answers 429 (no Retry-After) after the burst has fully dialed. */
 function throttlingBroker(threshold429: number) {
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async url => {
       if (url.pathname.startsWith('/ok'))

@@ -239,7 +239,7 @@ export function openRoundAuthHandshake(
     const lease = quiesce.kind === 'round_lease' ? { leaseToken: quiesce.leaseToken } : {}
     // The hop rides its round's custody: an explore round's handshake is shared recon (never silently `isolated_prove`).
     const hopCustody = hopCustodyOf(core, state.explore, { kind: 'canonical' })
-    const hop = { ...req, caller: state.caller, ...lease, hopCustody }
+    const hop = { ...req, round: state.session, caller: state.caller, ...lease, hopCustody }
     const sentOrder = handshakeHopTick(state)
     const res = await core.sendFn(sendAs, hop, state.signal)
     const secrets = new Set([...handshakeSecrets(), ...extraSecrets])

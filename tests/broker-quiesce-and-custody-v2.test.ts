@@ -14,7 +14,6 @@
 import assert from 'node:assert/strict'
 import { setImmediate as tick } from 'node:timers/promises'
 import test from 'node:test'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { OriginQuiesceError } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
@@ -24,6 +23,7 @@ import {
   signIn,
 } from './fixtures/micro-exercises/ex24-cookie-rotation-single-session-twin.ts'
 import { launchExercise } from './fixtures/micro-exercises/types.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.quiesce-custody.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -59,7 +59,7 @@ const patch = (worker: string, extra: Partial<BrokerHttpRequest> = {}): BrokerHt
 
 test('exclusive hold gates foreign mutations, lets reads and leaseToken re-entry through, honors abort', async t => {
   const wire: string[] = []
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: async (url, _address, _signal, options) => {
       wire.push(`${options?.method} ${url.pathname} ${options?.body ?? ''}`.trim())
@@ -149,7 +149,7 @@ test('stale-generation 401: retried once on the healed generation; an opted-out 
   const staleHeld = new Promise<void>(resolve => (releaseStale = resolve))
   let releaseFirst!: () => void
   const othersDeparted = new Promise<void>(resolve => (releaseFirst = resolve))
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     // A sibling worker's heal: the shared persona credential rotates while B and C are in flight.
     reauth: async () => {
@@ -221,7 +221,7 @@ test('an auth-mutated persona hop routes through custody but never re-auths or r
   }
   let reauths = 0
   let wire = 0
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     reauth: async () => ((reauths += 1), { kind: 'refreshed' } as const),
     transport: async () => ((wire += 1), UNAUTHORIZED),
@@ -267,7 +267,7 @@ test('ex24 single-session: first isolated mint detects eviction and adopts the c
   }
   const minted: string[] = []
   const events: string[] = []
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     rejectUnauthorized: false,
     storage: { event: (_run: string | null, kind: string) => void events.push(kind) } as never,
     // Every isolated login of the same user revokes the shared session (strict single-session app).

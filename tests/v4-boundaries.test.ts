@@ -29,7 +29,7 @@ import { promisify } from 'node:util'
 import { newProject } from '../src/domain.ts'
 import type { ApprovedEndpointPattern, LabConfig as DomainLabConfig } from '../src/domain.ts'
 import { declarativeReplaySpecSchema } from '../src/replay-spec.ts'
-import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { LabRunner, assertLocalLabAllowed } from '../src/server/lab-runner.ts'
@@ -39,6 +39,7 @@ import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts
 import { Store } from '../src/server/store.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const exec = promisify(execFile)
 
@@ -283,7 +284,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
     assert.ok(vaultResolved?.secretPath, 'Persona Vault cookie credential must have host secretPath')
     assert.equal(statSync(vaultResolved.secretPath).mode & 0o077, 0, 'Persona Vault cookie file must be 0600')
 
-    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
     const sig = AbortSignal.timeout(30_000)
     let allowOrigin1 = true
     const allowedOrigins = new Set([server1.origin, server2.origin])
@@ -623,7 +624,7 @@ test('V4-B2 authMutation redaction: all 7 kinds mutate on the wire, reject missi
       canaryMarkers: [],
     })
     const personas = resolveRunPersonas(storage, projectId, [personaId])
-    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
     const sig = AbortSignal.timeout(30_000)
     const grant = makeLabGrant(server.origin, { tier: 2, personas })
 
@@ -794,7 +795,7 @@ test('V4-B3 ?_gcb= enforcement: Broker/Zod reject missing/malformed/reused _gcb'
   t.after(() => cacheServer.close())
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
     const grant = makeLabGrant(cacheServer.origin, { tier: 2 })
     const sig = AbortSignal.timeout(30_000)
 
@@ -942,7 +943,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
 
   // 2. RequestBroker Tier-2 allowlist behavior
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
     const sig = AbortSignal.timeout(30_000)
 
     // Without allowlist on Tier-2 (even with allowLocalLab: false style public grant or explicit empty allowlist):
@@ -1153,7 +1154,7 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
 
   // 3. allowLocalLab: false staging check with sandboxWriteAllowlist
   const stagingOrigin = 'https://staging.example.invalid'
-  const stagingBroker = new RequestBroker({
+  const stagingBroker = new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async url => ({
       status: 200,
@@ -1492,7 +1493,7 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
     })
     t.after(() => traceServer.close())
 
-    const traceBroker = new RequestBroker({ rejectUnauthorized: false })
+    const traceBroker = new SealedRunBroker({ rejectUnauthorized: false })
     const traceProbeId = `trace-${randomUUID()}`
     await traceBroker.executeHttp(asBrokerRequest({
       hopCustody: 'host_choreography',
@@ -1505,7 +1506,7 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
     assert.equal(seenTraceHeaders.at(-1), traceProbeId, 'RequestBroker must inject X-Kovo-Trace-Id on local-lab requests')
 
     let publicSawTraceHeader: string | undefined
-    const publicTraceBroker = new RequestBroker({
+    const publicTraceBroker = new SealedRunBroker({
       resolve: async () => [{ address: '93.184.216.34', family: 4 }],
       transport: async (_url, _addr, _sig, opts) => {
         publicSawTraceHeader = opts?.headers?.['x-kovo-trace-id'] ?? opts?.headers?.['X-Kovo-Trace-Id']
@@ -1570,7 +1571,7 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
       join(telemetryDir, `${forgedExchangeId}.json`),
       JSON.stringify({ sqli_confirmed: true, confirmed: true, sinkEvents: [{ vulnerable: true }] }),
     )
-    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
     const replayRes = await verifyReplaySpec({
       spec: {
         version: 1,

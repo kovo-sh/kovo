@@ -15,7 +15,6 @@ import {
   BrokerDenied,
   type BrokerHttpRequest,
   type Grant,
-  RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
@@ -31,6 +30,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 type Hooks = { readonly after: (fn: () => unknown) => void }
 
@@ -195,7 +195,7 @@ function countersSink() {
 }
 
 test('seam port: a commit-registered credential is admitted on its own origin only; vault custody never', async t => {
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async () => ({
       status: 200,

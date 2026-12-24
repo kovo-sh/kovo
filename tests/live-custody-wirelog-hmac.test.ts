@@ -17,7 +17,6 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import {
   mintWireEventSigningKey,
@@ -32,6 +31,7 @@ import type {
   SealCustody,
 } from '../src/server/kernel/evidence-view/types.ts'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const GUARD = join(ROOT, 'scripts/check-live-custody.mts')
@@ -126,7 +126,7 @@ describe('broker E1: HTTP exchanges land on the run wire-event log', () => {
 
   test('each projected exchange is recorded once; the run settles with the HTTP counter', async t => {
     const events: Ev[] = []
-    const broker = new RequestBroker({
+    const broker = new SealedRunBroker({
       storage: eventStore(events),
       resolve: async () => [PUBLIC_ADDR],
       transport: async () => ({

@@ -13,13 +13,13 @@ import {
   BrokerDenied,
   type BrokerHttpRequest,
   type Grant,
-  RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { createSeamRoundCustody } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 type Handler = (req: IncomingMessage, body: string, res: ServerResponse) => void
 interface Hooks {
@@ -285,7 +285,7 @@ test('credential_redemption over 127.0.0.1: a redeemed bearer never crosses into
 
 test('production seam binding: the redeemed bearer is admitted on its round + origin only, until round end', async t => {
   const [ORIGIN, OTHER] = ['https://app-a.redeem.example', 'https://app-b.redeem.example']
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
     transport: async () => ({
       status: 200,

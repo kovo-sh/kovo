@@ -10,13 +10,14 @@ import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it } from 'node:test'
 import type { BrokerLoadEvent, Grant } from '../src/server/boundary/transport/broker.ts'
-import { BrokerCircuitOpen, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerCircuitOpen } from '../src/server/boundary/transport/broker.ts'
 import { brokerLoadEventFeed } from '../src/server/boundary/transport/run-keyed-feed.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import {
   type OriginLivenessLoss,
   OriginLivenessMonitor,
 } from '../src/server/engine/coding-swarm/origin-liveness.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const BACKOFF_MS = 40
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -53,7 +54,7 @@ async function loopbackOrigin() {
 async function harness(t: { after: (fn: () => unknown) => void }, runId: string) {
   const o = await loopbackOrigin()
   t.after(() => o.close())
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     admissionEngine: new RequestAdmissionEngine({ env: { KOVO_ALLOW_LOCAL_LAB: '1' } }),
     circuit5xxThreshold: 5,
     circuitBackoffBaseMs: BACKOFF_MS,

@@ -19,7 +19,6 @@ import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import {
   BrokerDenied,
@@ -40,6 +39,7 @@ import {
 import { degradedFenceDecision } from '../src/server/boundary/transport/persona-degraded-fence.ts'
 import type { WireSessionCookies } from '../src/server/boundary/transport/persona-death-attribution.ts'
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'https://app.lifecycle.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -91,7 +91,7 @@ function harness(
     isStateChangeApproved: () => ({ kind: 'approved' as const }),
     personas: new Map(handles.map(h => [h, persona(h)])),
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
     runtime: liveRuntimeAtWall(() => Date.now() + skew),

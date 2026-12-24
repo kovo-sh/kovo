@@ -12,7 +12,7 @@ import {
 import { type NamedSecret, redact } from '../../redact.ts'
 import { type TargetClass } from '../../target-load-policy.ts'
 import type { BrokerLocalDenialCode } from './broker-http.ts'
-import type { EgressForwardJudge, EgressPlane } from '../../core/ports/egress-judge.ts'
+import type { AdmittedHop, EgressForwardJudge, EgressPlane } from '../../core/ports/egress-judge.ts'
 import { brokerDialOf, egressRefusalReasonCode, type RunEgressSeal } from './live-egress-judge.ts'
 import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { DERIVED_JWT_HANDLE_ADMITTED_EVENT } from './wire-auth-atoms.ts'
@@ -247,7 +247,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
 
   /**
    * Seal run `runId`'s live target: from here on every HTTP and WebSocket hop of the run is judged before the wire
-   * (`live-egress-judge.ts`). A run nobody sealed keeps its scope admission alone.
+   * (`live-egress-judge.ts`). Until then every hop of the run is refused.
    */
   bindRunEgressSeal(runId: string, seal: RunEgressSeal): void {
     this.authCustody.liveEgress.bindRun(normalizeRunKey(runId), seal)
@@ -258,7 +258,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     return this.authCustody.liveEgress.judgeOf(normalizeRunKey(runId), roundId)
   }
 
-  /** Denies the hop, with nothing sent, when the run's live egress judge refuses it. */
+  /** The dialer's ticket for the hop; denies it, with nothing sent, unless the run's live egress judge admits it. */
   protected async judgeExchangeHop(
     s: ExchangeHopState,
     req: BrokerHttpRequest,
@@ -270,7 +270,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       readonly address: PublicAddress
       readonly signal: AbortSignal
     },
-  ): Promise<void> {
+  ): Promise<AdmittedHop> {
     const { plane, method, address } = hop
     const { url } = s
     const forkDial = req.forkDial ?? null
@@ -279,8 +279,9 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     const verdict = await this.authCustody.liveEgress
       .judgeOf(hop.runKey, req.egress.roundId)
       .judge({ kind: 'http_request', plane, method, url, dial }, hop.signal)
-    if (verdict.kind === 'refuse')
+    if (verdict.kind !== 'admit')
       this.denyExchangeHop(s, req, grant, method, verdict.message, egressRefusalReasonCode(verdict))
+    return verdict.ticket
   }
 
   /**

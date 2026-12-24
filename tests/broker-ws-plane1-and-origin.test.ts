@@ -19,7 +19,6 @@ import type { Socket } from 'node:net'
 import { test, type TestContext } from 'node:test'
 
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import {
   type BrokerWebsocketResult,
   type BrokerWsRawCapture,
@@ -40,6 +39,7 @@ import {
 import { sendRecordedWsConversation } from '../src/server/verify/coding-prove/prove-ws-fact.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { recordingWsLiveHooks } from './helpers/ws-live-hooks.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const LOOPBACK = { address: '127.0.0.1', family: 4 } as const
@@ -125,7 +125,7 @@ function brokerWith(
       error: null,
     }
   }
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     killSwitch: new GlobalKillSwitch(),
     wsTransport,
@@ -468,7 +468,7 @@ test(
         error: null,
       }
     }
-    const broker = new RequestBroker({
+    const broker = new SealedRunBroker({
       resolve: async () => [PUBLIC_ADDR],
       killSwitch: new GlobalKillSwitch(),
       wsTransport,

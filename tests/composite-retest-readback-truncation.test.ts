@@ -10,11 +10,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { RequestBroker, Grant } from '../src/server/boundary/transport/broker.ts'
 import type { CompositeProofReceipt } from '../src/server/composite-receipt.ts'
 import { retestCompositeChainPatch } from '../src/server/remediation/patch-workflow.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const ORIGIN = 'http://127.0.0.1:4481'
 const READBACK_PATH = '/api/v1/exports/exp-900/status'
@@ -252,7 +253,7 @@ function makeBroker(cutReadback: boolean): { broker: RequestBroker; readbackCall
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   })
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     rejectUnauthorized: false,
     transport: async url => {
       const path = new URL(url).pathname

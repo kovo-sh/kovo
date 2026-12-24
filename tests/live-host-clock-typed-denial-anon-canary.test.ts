@@ -13,7 +13,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
@@ -24,6 +24,7 @@ import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { isWireAuthzDenial } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { isWireTypedEnvelopeDenial } from '../src/server/verify/inline/live-wire-typed-denial.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('live-host-clock-typed-denial-anon-canary', after)
 
@@ -55,7 +56,7 @@ describe('live egress fact-log host clock stamp', () => {
       audit: () => {},
       personas: new Map(),
     }
-    const broker = new RequestBroker({
+    const broker = new SealedRunBroker({
       rejectUnauthorized: false,
       storage: brokerStore,
     })

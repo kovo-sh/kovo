@@ -11,13 +11,14 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
 import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { evidenceFactLog } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 async function heldWriteTarget(t: test.TestContext) {
   let releaseWrite: () => void = () => undefined
@@ -76,7 +77,7 @@ test('concurrent Gate-6 retest sends carry dispatch marks, never completion orde
   const counters: string[] = []
   const deps = gate6ProveRetestDeps({
     runId: 'c60-run',
-    broker: new RequestBroker({ rejectUnauthorized: false }),
+    broker: new SealedRunBroker({ rejectUnauthorized: false }),
     grant,
     artifact: buildPersistedProveArtifact({
       proof: {

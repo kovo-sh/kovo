@@ -54,6 +54,7 @@ import {
 } from '../engine/live-role-denial-ledger.ts'
 import { loadRuntimeServerActionsFromStorage } from '../engine/probing-helpers.ts'
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
+import { runPrimaryOriginOf, sealRunEgress } from './run-egress-seal.ts'
 import { openRunDisposableObjects } from './run-disposable-objects-seed.ts'
 import { closeRunSession, startLivePostLoopReview } from './run-session-close.ts'
 import { bindRunLabSensors, type RunLabSensors } from './run-lab-sensors.ts'
@@ -325,7 +326,7 @@ export function openRunSession(
   const { personas, secrets, disposeClones } = bootstrapSessionPersonas(graph, run, assignment.id)
   const { principals, scopePolicy } = projectV9Principals(personas)
   trace.count('seam.session.personas', principals.length)
-  const primaryOrigin = approvedOrigins[0] ?? primaryAsset?.origin ?? 'http://127.0.0.1'
+  const primaryOrigin = runPrimaryOriginOf(run)
   // `kovo.fork`: the run's booted / adopted lab, else (`--local-lab --origin`) the attached stack itself.
   const forkScope = labRunAttachScope(
     labRunner?.oobPeerTopologyFor(run.id) !== undefined,
@@ -333,6 +334,9 @@ export function openRunSession(
   )
   const forkSource = runForkSourceOf(graph.config.forkSource, labRunner ?? null)
   const forkUniverse = runForkUniverseBinding(forkSource, run.id, forkScope)
+  sealRunEgress(graph.broker, run.id, {
+    ...{ targetOrigin: primaryOrigin, personas, forkUniverse: () => forkUniverse },
+  })
   // W0-C: the run's signing key + lab physical sensors (lab / attach + a bound ext host only; else typed absence).
   const labSensors = bindRunLabSensors(graph, labRunner, {
     runId: run.id,

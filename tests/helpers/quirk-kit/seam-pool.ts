@@ -50,11 +50,11 @@ import { listenDisposable } from '../../../src/server/runtime/disposable-handles
 import { getAppRuntime } from '../../../src/server/app-runtime.ts'
 import type { InProcessServices } from '../../../src/server/app/in-process-execution-seam.ts'
 import { PersonaAuthManager } from '../../../src/server/boundary/auth/persona-auth.ts'
-import { RequestBroker } from '../../../src/server/boundary/transport/broker.ts'
 import { Store } from '../../../src/server/store.ts'
 import { holdEnv } from '../env-hold.ts'
 import { seedEnabledModelProfile } from '../seed-model-profile.ts'
 import { STORE_SCRATCH_ROOT } from '../store-scratch-root.ts'
+import { SealedRunBroker } from '../sealed-run-broker.ts'
 
 /** One fixture app: an HTTP handler plus an optional RFC 6455 upgrade handler. */
 export interface PoolApp {
@@ -389,7 +389,7 @@ export async function createSeamPool(opts: { readonly size?: number } = {}): Pro
     },
     inProcessExchanges: () => inProcess,
     cellServices: wire => ({
-      broker: new RequestBroker({
+      broker: new SealedRunBroker({
         storage,
         canaryBroker: runtime.canaryBroker,
         resolve: async () => [{ address: '127.0.0.1', family: 4 }],

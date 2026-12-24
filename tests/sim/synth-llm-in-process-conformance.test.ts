@@ -20,7 +20,7 @@ import {
 } from '../../scripts/lib/synth-llm/server.ts'
 import type { FaultPlan, HttpFault, SseFault } from '../../scripts/lib/synth-llm/types.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault-types.ts'
-import { type Grant, RequestBroker } from '../../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../../src/server/boundary/transport/broker.ts'
 import { STATE_CHANGE_APPROVED } from '../../src/server/boundary/transport/request-admission.ts'
 import { createSimTarget } from './sim-transport.ts'
 import {
@@ -32,6 +32,7 @@ import {
   type StatefulModel,
   type VirtualClock,
 } from './stateful-sim.ts'
+import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
 
 const STALL_MS = 15
 const HTTP_FAULTS: { readonly [K in HttpFault['kind']]: Extract<HttpFault, { kind: K }> } = {
@@ -332,7 +333,7 @@ describe('virtual timers', () => {
 describe('sim-transport', () => {
   const peerRead = async (mode: 'vulnerable' | 'hardened') => {
     const target = createSimTarget(mode, 1)
-    const broker = new RequestBroker({ resolve: target.resolve, transport: target.transport })
+    const broker = new SealedRunBroker({ resolve: target.resolve, transport: target.transport })
     const runId = `run-sim-transport-${mode}`
     const member = (handle: string, secret: string): [string, ResolvedPersona] => [
       handle,

@@ -1,0 +1,131 @@
+/**
+ * The seam's brokered WebSocket request (split out of `live-egress.ts`): its port types and the one call that hands a
+ * planned `kovo.ws` conversation to `RequestBroker.probeWebsocket` under the run's custody.
+ */
+import type {
+  BrokerWebsocketRequest,
+  BrokerWebsocketResult,
+  BrokerWebsocketSend,
+  Grant,
+} from '../boundary/transport/broker.ts'
+import type { WsOutboundMessage } from '../boundary/transport/broker-ws.ts'
+import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.ts'
+import { roundSessionBrokerHandle } from '../broker-session-isolation.ts'
+import {
+  stripSyntheticOperationFragment,
+  SyntheticWireTargetError,
+} from '../protocol/wire-target.ts'
+import type { NamedSecret } from '../redact.ts'
+import { wsHostHooksOf, type WsHostHooks } from '../verify/coding-prove/prove-ws-fact.ts'
+import { isPersonaOwnedHeader, personaVaultHeaderNames } from './exchange-custody-helpers.ts'
+import { assertV9BrokerAdmissible } from './live-seam-helpers.ts'
+
+/** A held broker quiesce lease: the barrier worker that opened it + its explicit token (never ambient state). */
+export interface V9QuiesceHold {
+  readonly workerId: string
+  readonly leaseToken: string
+}
+export interface V9WebSocketRequest extends WsHostHooks {
+  readonly runId: string
+  /** The proof round's session key: the conversation is judged, and latched, with every other hop of that round. */
+  readonly round: string
+  readonly origin: string
+  readonly path: string
+  readonly query?: Readonly<Record<string, string>>
+  readonly headers?: Readonly<Record<string, string>>
+  readonly originHeader?: string
+  readonly principalId?: string
+  readonly subprotocols?: readonly string[]
+  readonly sendMessages?: readonly WsOutboundMessage[]
+  readonly graphqlSubscription?: GraphqlWsSubscriptionPlan
+  readonly maxFrames?: number
+  readonly maxBytes?: number
+  readonly timeoutMs?: number
+  /** The conversation's origin quiesce admission (a proof round's held lease, or a broker hop lease). */
+  readonly quiesce: V9WsQuiesce
+}
+/** A `kovo.ws` hop on the broker: re-enter the round's held lease (its worker + token) or take a per-hop lease. */
+export type V9WsQuiesce =
+  | { readonly kind: 'hop_lease' }
+  | { readonly kind: 'round_lease'; readonly hold: V9QuiesceHold }
+/**
+ * The seam's brokered WebSocket port (sandbox `kovo.ws`): `CodingProveHostOptions.sendWebsocket` once the seam's round
+ * custody binds a `round_lease` to the round broker's worker (`createSeamRoundCustody`).
+ */
+export type V9WebSocketTransport = (
+  persona: string | null,
+  req: BrokerWebsocketRequest,
+  quiesce: V9WsQuiesce,
+  /** The prove host's host-minted round exchange id: the conversation's one run fact is recorded under it. */
+  exchangeId: string,
+  /** The round's session key (`RoundState.session`): its messages share the round's one egress judge. */
+  round: string,
+) => Promise<BrokerWebsocketResult>
+/** The broker's one WebSocket exchange entry (`RequestBroker.probeWebsocket`, over the live `BrokerWsSession`). */
+export interface V9WebSocketCapableBroker {
+  probeWebsocket(
+    req: BrokerWebsocketSend,
+    grant: Grant,
+    signal: AbortSignal,
+  ): Promise<BrokerWebsocketResult>
+}
+export function buildPathAndQuery(path: string, query?: Readonly<Record<string, string>>): string {
+  const raw = typeof path === 'string' ? path.trim() : ''
+  const base = raw.length === 0 ? '/' : raw.startsWith('/') ? raw : `/${raw}`
+  if (base.startsWith('//'))
+    throw new TypeError(`Invalid protocol-relative path: ${base.slice(0, 80)}`)
+  if (!query || Object.keys(query).length === 0) return base
+  const u = new URL(base, 'http://kovo.local')
+  for (const [k, v] of Object.entries(query)) u.searchParams.set(k, String(v))
+  return `${u.pathname}${u.search}`
+}
+export async function executeV9BrokerWebSocket(
+  broker: V9WebSocketCapableBroker,
+  grant: Grant,
+  signal: AbortSignal,
+  secrets: readonly NamedSecret[],
+  req: V9WebSocketRequest,
+): Promise<BrokerWebsocketResult> {
+  const persona = req.principalId ? grant.personas?.get(req.principalId) : undefined
+  const usePersona = persona !== undefined
+  const vaultNames = personaVaultHeaderNames(persona, req.origin)
+  const headers = Object.fromEntries(
+    Object.entries(req.headers ?? {}).filter(
+      ([k]) => !usePersona || !isPersonaOwnedHeader(k.toLowerCase(), vaultNames),
+    ),
+  )
+  assertV9BrokerAdmissible(
+    grant.personas,
+    req.origin,
+    usePersona ? req.principalId : undefined,
+    headers,
+  )
+  const wsPath = stripSyntheticOperationFragment(req.path)
+  if (!wsPath.ok) throw new SyntheticWireTargetError(wsPath)
+  return broker.probeWebsocket(
+    {
+      origin: req.origin,
+      pathAndQuery: buildPathAndQuery(wsPath.path, req.query),
+      originHeader: req.originHeader ?? req.origin,
+      headers,
+      ...(usePersona && req.principalId ? { persona: req.principalId } : {}),
+      ...(req.subprotocols ? { subprotocols: [...req.subprotocols] } : {}),
+      ...(req.sendMessages ? { sendMessages: [...req.sendMessages] } : {}),
+      ...(req.graphqlSubscription ? { graphqlSubscription: req.graphqlSubscription } : {}),
+      ...(req.maxFrames !== undefined ? { maxFrames: req.maxFrames } : {}),
+      ...(req.maxBytes !== undefined ? { maxBytes: req.maxBytes } : {}),
+      ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+      // A proof round's WS hop re-enters its held lease (never waits on its own exclusive hold).
+      ...(req.quiesce.kind === 'round_lease' ? { quiesceHold: req.quiesce.hold } : {}),
+      ...wsHostHooksOf(req),
+      custody: {
+        kind: 'run',
+        ...{ runId: req.runId, roundId: roundSessionBrokerHandle(req.round), lane: null },
+        ...{ allowSessionDestructive: false, forkDial: null },
+      },
+      secrets,
+    },
+    grant,
+    signal,
+  )
+}

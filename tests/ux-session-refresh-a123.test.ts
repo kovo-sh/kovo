@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createPersona, runCommand } from '../src/domain.ts'
-import { BrokerApprovalRequired, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerApprovalRequired, BrokerDenied, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { Execution } from '../src/server/execution.ts'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth.ts'
@@ -21,6 +21,7 @@ import {
 import type { MintedPersonaSession, ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { cloneWorkerPersona } from '../src/server/session-isolation.ts'
 import { Store } from '../src/server/store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 /** Log out one worker's tracked persona clones (siblings untouched), mirroring production per-worker clone custody. */
 function logoutWorkerClones(execution: Execution, assignmentId: string): number {
@@ -49,7 +50,7 @@ function makeStorage(t: { after(fn: () => void): void }): Store {
 }
 
 function makeStubBroker(calls: Array<{ method: string; url: string; headers: Record<string, string> }>): RequestBroker {
-  return new RequestBroker({
+  return new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDRESS],
     transport: async (url: URL, _address: unknown, _signal: AbortSignal, options?: { method?: string; headers?: Record<string, string> }) => {
       calls.push({ method: options?.method ?? 'GET', url: url.href, headers: { ...(options?.headers ?? {}) } })
@@ -385,7 +386,7 @@ test('A1b: Execution.createBroker() wires reauth so a persona-bound 401 refreshe
 test('A2: bumping Run A scopeRevision to 3 does NOT cause BrokerDenied on Run B at scopeRevision 1', async () => {
   let setCookieForNext = ''
   const observedCookies: Array<{ path: string; cookie: string | undefined }> = []
-  const broker = new RequestBroker({
+  const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDRESS],
     transport: async (url: URL, _address: unknown, _signal: AbortSignal, options?: { headers?: Record<string, string> }) => {
       observedCookies.push({ path: url.pathname, cookie: options?.headers?.Cookie })

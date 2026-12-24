@@ -25,7 +25,7 @@ import {
   personaRoutingHeaders,
 } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   attestedAnonReplayHeaders,
   factRequestHeadersWithDeclaredRouting,
@@ -40,6 +40,7 @@ import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../src/server/proof-kernel/reflection.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('anon-control-routing-headers', after)
 
@@ -193,7 +194,7 @@ describe('loopback: persona probe fact feeds the anonymous control', () => {
       host: {
         runtime: liveHostRuntime,
         signal: new AbortController().signal,
-        broker: new RequestBroker({
+        broker: new SealedRunBroker({
           rejectUnauthorized: false,
           storage: brokerStore,
         }),
