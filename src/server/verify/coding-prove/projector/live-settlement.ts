@@ -3,7 +3,8 @@
  * custody builder (`projector/builders/<name>.ts`) seals the finished round's host records into the projector's custody,
  * the family's `GENERATED_ORACLE_PROJECTORS` module hands it to the untouched kernel, and the builder relays the
  * kernel's own verdict. `settleThroughProjector` (one kernel input) and `projectLive` (a builder that judges several) cover
- * the graph projectors without witness pointers, whose whole kernel input is custody; `evaluateIdSlotRequest` covers the causal families, whose id-slot projector places the round's ledger.
+ * the graph projectors without witness pointers, whose whole kernel input is custody (`projectLive` is their one KIS tap);
+ * `evaluateIdSlotRequest` covers the causal families, whose id-slot projector places the round's ledger.
  */
 import type { RawFactExchangeInput } from '../../../kernel/fact-graph/types.ts'
 import type { CausalProofFacadeResult, CausalProofRequest } from '../../../kernel/index.ts'
@@ -13,12 +14,13 @@ import {
   type OracleFamily,
 } from '../oracles/generated-oracle-projectors.ts'
 import { evaluateCausalProofWithKis, type CausalKisCore } from '../prove-causal-authz-settlement.ts'
-import type { ProveHostCore } from '../prove-host-core.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import type { IdSlotProjectorModule } from './exchange-id-projector.ts'
 import { liveInputOf } from './live-slot-facts.ts'
+import type { JudgePort } from './sealed-settlement.ts'
 import type {
   ExchangeRef,
+  ProjectedSettlement,
   ProjectionOutcome,
   ProveFact,
   UniversalProjectionInput,
@@ -52,9 +54,23 @@ export type LiveCustody<C, V> =
     }
   | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
 
+/**
+ * The one KIS tap of every projector-settled round, confirmed AND rejected: the snapshot the family's own codec captured
+ * goes to the run's KIS port. A family whose projector settles `direct` declares it has no codec: nothing to capture.
+ * Never reads or alters the verdict.
+ */
+function tapProjectorKis(port: JudgePort, settled: ProjectedSettlement): void {
+  if (settled.kind === 'direct') return
+  const snapshots = port.kernelSnapshots
+  if (snapshots.kind === 'bound') {
+    snapshots.onProjectorSettled(settled.snapshot)
+    port.onCounter?.(`kis.projector.${settled.family}_captured`)
+  } else port.onCounter?.(`coding_prove.kis_unavailable.${snapshots.reason}`)
+}
+
 /** The kernel verdict `family`'s projector relays on sealed live custody (a refusal is a builder bug: it throws). */
 export function projectLive<F extends LiveFamily>(
-  core: Pick<ProveHostCore, 'kernel'>,
+  core: JudgePort,
   family: F,
   custody: LiveParts[F]['custody'],
 ): LiveParts[F]['verdict'] {
@@ -69,6 +85,7 @@ export function projectLive<F extends LiveFamily>(
   // A refusal means the builder sealed a required field empty: fail closed, no verdict.
   if (out.kind === 'refused')
     throw new Error(`${family} projector refused a live round: ${JSON.stringify(out.refusal)}`)
+  tapProjectorKis(core, out.result)
   return out.result.verdict
 }
 

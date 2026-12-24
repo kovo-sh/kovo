@@ -5,10 +5,10 @@
  */
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import type { AntiAbuseExchange, AntiAbuseParityInput } from '../../../kernel/index.ts'
-import type { ProveHostCore } from '../prove-host-core.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
 import { projectLive } from './live-settlement.ts'
+import type { JudgePort } from './sealed-settlement.ts'
 
 /** Canonical `--prove` name of the route (route row `anti_abuse_parity.route.ts`; a `missing_authentication` variant). */
 export const ANTI_ABUSE_PARITY_ORACLE = 'anti_abuse_parity'
@@ -27,7 +27,7 @@ export type PreparedAntiAbuse =
 
 /** The settled kernel verdict on its control's resolved path (confirmed evidence cites every judged arm). */
 export function settlePreparedAntiAbuse(
-  core: Pick<ProveHostCore, 'kernel'>,
+  core: JudgePort,
   prepared: PreparedAntiAbuse,
 ): RoundExecutionResult {
   if (prepared.kind === 'settled') return prepared.result

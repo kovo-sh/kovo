@@ -294,7 +294,7 @@ describe('PGT-E3 oob_custody causal host producer -> kernel.evaluateCausalProof'
       kernelSnapshots: {
         kind: 'bound',
         ...{ onRbacKernel: noop, onTenancyCanaryEvaluated: noop },
-        ...{ onHeaderContractEvaluated: noop, onScenarioOracleEvaluated: noop },
+        ...{ onProjectorSettled: noop, onScenarioOracleEvaluated: noop },
         onCausalProofEvaluated: (request, result) =>
           tapped.push({ family: request.family, ok: result.ok }),
       },

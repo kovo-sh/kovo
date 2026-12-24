@@ -20,7 +20,6 @@ import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-m
 import {
   openRedirectScriptPageRound,
   submitNavCueOf,
-  tapHeaderContract,
 } from '../../prove-header-contract-settlement.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { nonAuthzMintLedgerOf } from '../../prove-host-mints.ts'
@@ -175,15 +174,11 @@ export const settle: ProjectorSettle = ctx => {
   )
 }
 
-/** The kernel's verdict on `input`, both tapped into the run's KIS port. */
-function judge(
+/** The kernel's verdict on `input` through the `header_contract` projector (its KIS tap is `projectLive`'s). */
+const judge = (
   core: ProveHostCore,
   input: HeaderContractInput,
-): ReturnType<typeof evaluateHeaderContract> {
-  const verdict = projectLive(core, 'header_contract', input)
-  tapHeaderContract(core, input, verdict)
-  return verdict
-}
+): ReturnType<typeof evaluateHeaderContract> => projectLive(core, 'header_contract', input)
 
 /** A round without two distinct `kovo.http` arms: its script pages when they are the arms, else the typed gap. */
 function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionResult {
