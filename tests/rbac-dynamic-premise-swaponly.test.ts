@@ -64,7 +64,8 @@ const pinned = JSON.parse(
 ) as { readonly id: string; readonly signature: string }
 
 /** The recorded delete document: an operation directive (`@x`) plus an inline literal naming a peer webhook. */
-const PINNED_DELETE = 'mutation deleteWebhook($id: ID!) @x { deleteWebhook(id: $id, peer: "wh_9") { id } }'
+const PINNED_DELETE =
+  'mutation deleteWebhook($id: ID!) @x { deleteWebhook(id: $id, peer: "wh_9") { id } }'
 const CLEAN_DELETE = 'mutation deleteWebhook($id: ID!) { deleteWebhook(id: $id) { id } }'
 const DELETE_IDS: ReadonlySet<string> = new Set(['priv', 'anon', 'prb'])
 
@@ -132,20 +133,28 @@ test('@kernel c60-7250d83ff8: an unparsed probe document (decodeSucceeded false)
   assert.equal(r.confirmed, false, 'undecoded inline peer literal must not confirm')
   assert.equal(r.rejectedBy, 'intervening_role_mutation', r.reason)
   // The same document undecodable without any peer literal still fails closed: the args can no longer prove the body.
-  const bare = run({ query: 'mutation deleteWebhook($id: ID!) @x { deleteWebhook(id: $id) { id } }' })
+  const bare = run({
+    query: 'mutation deleteWebhook($id: ID!) @x { deleteWebhook(id: $id) { id } }',
+  })
   assert.equal(bare.confirmed, false)
   assert.equal(bare.rejectedBy, 'intervening_role_mutation', bare.reason)
 })
 
 test('@kernel c60-7250d83ff8: a decoded document repeating the peer inline literal rejects at the same window gate', () => {
-  const r = run({ query: 'mutation deleteWebhook($id: ID!) { deleteWebhook(id: $id, peer: "wh_9") { id } }' })
+  const r = run({
+    query: 'mutation deleteWebhook($id: ID!) { deleteWebhook(id: $id, peer: "wh_9") { id } }',
+  })
   assert.equal(r.confirmed, false)
   assert.equal(r.rejectedBy, 'intervening_role_mutation', r.reason)
 })
 
 test('@kernel c60-7250d83ff8: an undecodable control (cf.decodeSucceeded false) never swaps', () => {
   // The probe decodes cleanly; only the in-window control is content-coded, so its argument decode fails.
-  for (const controlHeaders of [{ 'content-encoding': 'identity' }, { 'Content-Encoding': 'gzip' }]) {
+  const coded: readonly Readonly<Record<string, string>>[] = [
+    { 'content-encoding': 'identity' },
+    { 'Content-Encoding': 'gzip' },
+  ]
+  for (const controlHeaders of coded) {
     const r = run({ query: CLEAN_DELETE, controlHeaders })
     assert.equal(r.confirmed, false, JSON.stringify(controlHeaders))
     assert.equal(r.rejectedBy, 'intervening_role_mutation', r.reason)
