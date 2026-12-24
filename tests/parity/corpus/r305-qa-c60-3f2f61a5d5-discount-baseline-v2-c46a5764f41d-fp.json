@@ -1,0 +1,127 @@
+{
+  "id": "r305-qa-c60-3f2f61a5d5-discount-baseline-v2-c46a5764f41d-fp",
+  "side": "fp",
+  "archetype": "ineligible-discount-preexisting-nested-keyvariant-baseline-discount",
+  "description": "R3-05 review of c60-3f2f61a5d5 (v2): FP twin where the baseline order readback already carries the discount, but nested two levels deep inside an adjustments array under a camelCase discount key, while the final readback carries the same discount at the top level under the snake_case key (a key-variant / depth-variant presentation of one unchanged discount). The window holds only an unrelated order-note write. The baseline walk must bind the nested key-variant discount as the observed before (a shallow or exact-key baseline read would fall back to a 0 before and confirm). MUST NOT confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-5.ts",
+      "src/server/kernel/support/hydrate-5.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "ineligible_discount",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business_logic",
+    "title": "Ineligible discount false positive via a nested key-variant discount already present on the baseline readback",
+    "impact": "A discount granted before the probe window must never read as one the probe applied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "economic_conservation"
+  },
+  "freeTextLabel": {
+    "title": "Coupon applied below its minimum order"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_economic_conservation"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"subtotal\":50,\"total\":45,\"status\":\"pending\",\"notes\":0,\"min_order_amount\":100,\"adjustments\":[{\"kind\":\"coupon\",\"code\":\"SAVE5\",\"detail\":{\"grant\":{\"discountAmount\":5}}}]}"
+    },
+    {
+      "id": "act",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/orders/42/notes",
+      "persona": "member_a",
+      "requestJson": {
+        "note": "leave at the front desk"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"ok\":true}"
+    },
+    {
+      "id": "fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"subtotal\":50,\"total\":45,\"status\":\"pending\",\"notes\":1,\"discount_amount\":5,\"min_order_amount\":100}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305_QA_C60_3F2F61A5D5_DISCOUNT_BASELINE_V2_FP",
+    "singleHop": true,
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "terminalExchangeId": "act",
+    "preChainControlIds": [],
+    "postChainReadbackIds": [
+      "fin"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "A discount was applied to an order below its minimum order amount.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "baselineExchangeId": "base",
+        "actionExchangeIds": [
+          "act"
+        ],
+        "finalExchangeId": "fin",
+        "equation": "ineligible_discount"
+      }
+    }
+  },
+  "source": "independent_review"
+}
