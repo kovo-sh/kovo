@@ -50,6 +50,11 @@ import {
   type SeamScanPersonaWire,
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
+import {
+  loopbackProveHost,
+  startJsonFixture,
+  type LoopbackPersona,
+} from './helpers/universal-prove-loopback.ts'
 
 type Json = Record<string, unknown>
 type Reply = readonly [status: number, body: unknown, headers?: Record<string, string>]
@@ -444,39 +449,28 @@ const noisy = () => {
 `
 
     describe('owner readback of a cross-tenant write', { concurrency: true }, () => {
-      const PERSONAS = {
-        owner: {
-          headers: { 'private-token': 'tok-owner-5b1c7e' },
-          tenant: 'tenant-a',
-          role: 'admin',
-        },
-        peer: {
-          headers: { 'private-token': 'tok-peer-8e04a2' },
-          tenant: 'tenant-b',
-          role: 'admin',
-        },
-      } as const
+      const PERSONAS: readonly LoopbackPersona[] = [
+        { handle: 'owner', tenant: 'tenant-a', role: 'member', token: 'owner-session-5b1c7e93d2' },
+        { handle: 'peer', tenant: 'tenant-b', role: 'member', token: 'peer-session-8e04a2f61c' },
+      ]
       async function proveWrite(t: TestContext, twin: 'vulnerable' | 'clean') {
         const docs = new Map<string, { id: string; title: string; by: string }>()
         const stamp = stamper()
-        const app: App = ({ method, url, headers, json }) => {
-          const who = (['owner', 'peer'] as const).find(
-            w => PERSONAS[w].headers['private-token'] === headers['private-token'],
-          )
-          if (who === undefined) return stamp(UNAUTHENTICATED)
+        const origin = await startJsonFixture(t, PERSONAS, ({ actor, method, url, json }) => {
+          if (actor === null) return stamp(UNAUTHENTICATED)
           if (method === 'POST') {
-            const doc = { id: randomUUID(), title: String(json['title']), by: who }
+            const doc = { id: randomUUID(), title: String(json['title']), by: actor }
             docs.set(doc.id, doc)
             return stamp([201, { id: doc.id, title: doc.title }])
           }
           const doc = docs.get(url.pathname.split('/')[3] ?? '')
-          const open = doc?.by === who || (method === 'PUT' && twin === 'vulnerable')
+          const open = doc?.by === actor || (method === 'PUT' && twin === 'vulnerable')
           if (doc === undefined || !open) return stamp(NOT_FOUND)
           if (method === 'PUT') doc.title = String(json['title'])
           return stamp([200, { id: doc.id, title: doc.title }])
-        }
-        const rt = await runtimeFor(t, app, PERSONAS)
-        return await rt.kernel.runProofScript({
+        })
+        const { host } = loopbackProveHost(t, origin, PERSONAS)
+        return await host.runProofScript({
           oracle: 'tenancy_canary',
           mode: 'write',
           script: `${PRELUDE}
