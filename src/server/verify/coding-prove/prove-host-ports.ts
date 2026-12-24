@@ -9,6 +9,7 @@ import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
 import type { LabFsSentinelMount } from '../../runtime/lab/lab-runner-types.ts'
 import type { DbSnapshotPort } from '../../runtime/lab/db-row-snapshot.ts'
+import type { WarmPodResetPort } from '../../runtime/lab/lab-fork-warm-pod.ts'
 import type { LabExtPlaneCapturePort } from '../../runtime/lab/lab-run-ext-services.ts'
 import { processHostOrderClock } from '../../runtime/lab/physical-sensor-envelope.ts'
 import type {
@@ -393,6 +394,8 @@ export interface ProveForkUniverse {
    * round's DB brackets read it (`roundDbUniverseOf`); `unavailable` when the fork's DBs cannot be read.
    */
   readonly dbSnapshots: ProveDbSnapshotPort
+  /** Puts THIS fork's own databases back under its running app; `unbound` when nothing can (it then goes cold). */
+  readonly warmReset: WarmPodResetPort
   /** Tears the fork down (idempotent; rejects with every teardown failure). */
   dispose(): Promise<void>
 }

@@ -67,6 +67,7 @@ import type {
 } from './lab-attach-fork-launch.ts'
 import { pgClonedServerLaunch, s0ForkDbPairs, selectForkDbConnections } from './lab-fork-db-env.ts'
 import type { LabForkDbEnvLaunch } from './lab-fork-db-env.ts'
+import { openForkWarmReset } from './lab-fork-warm-reset.ts'
 import type { LabForkPort, LabForkUniverse } from './lab-fork-router.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import {
@@ -737,6 +738,7 @@ export class LabAttachForkRouter {
       const set = [containerName, published, ...isolation.clones.map(c => c.container)]
       this.#rss.sample(runId, () => measureForkSetRss(this.#docker, set, signal))
       const unwatch = await this.#deps.watchForkSensors(runId, containerName, signal) // last step: nothing throws after
+      const warm = openForkWarmReset(this.#deps.exec, { servers, isolation, connections })
       const fork: LabForkUniverse = {
         forkId,
         backend: db.kind === 'pool' ? db.handle.backend : 'cloned_server',
@@ -744,9 +746,10 @@ export class LabAttachForkRouter {
         containerName,
         connections,
         fsSentinel: forkFsSentinelOf(sentinelDir),
+        warmReset: warm.port,
         dispose: () => {
           void unwatch() // `watch_remove` goes out first, never awaited (`lab-runner-sensors.ts`)
-          return dispose()
+          return warm.stop().then(dispose)
         },
       }
       return { kind: 'forked', fork, readmit: db.readmit }

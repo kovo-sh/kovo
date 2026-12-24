@@ -6,12 +6,19 @@
 import { runForkUniverseBinding } from '../../src/server/orchestration/run-fork-prewarm.ts'
 import type { ForkDbSnapshotBinder } from '../../src/server/orchestration/run-fork-prewarm.ts'
 import type { LabForkPort } from '../../src/server/runtime/lab/lab-fork-router.ts'
+import type { WarmPodResetPort } from '../../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import type { ProveDbSnapshotPort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 
 /** A fake fork's snapshot port: it holds no database the host can read (its DB brackets fail closed). */
 export const NO_FORK_DB: ProveDbSnapshotPort = Object.freeze({
   kind: 'unavailable',
   reason: 'test_fork_db_unbound',
+})
+
+/** A fake fork's reset port: nothing puts its state back, so a round that drifts it goes cold. */
+export const NO_WARM_RESET: WarmPodResetPort = Object.freeze({
+  kind: 'unbound',
+  reason: 'test_fork_reset_unbound',
 })
 
 const noForkDb: ForkDbSnapshotBinder = () => NO_FORK_DB

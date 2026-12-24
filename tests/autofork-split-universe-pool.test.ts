@@ -27,7 +27,7 @@ import {
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
-import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
+import { NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const SIGNAL = (): AbortSignal => AbortSignal.timeout(4_000)
@@ -63,6 +63,7 @@ function exploreLab(forkable: boolean) {
             forkId: 'fork-1',
             origin: 'http://127.0.0.1:41001',
             fsSentinel: { kind: 'not_mounted' },
+            warmReset: NO_WARM_RESET,
             dbSnapshots: NO_FORK_DB,
             dispose: async () => {},
           },
@@ -250,7 +251,12 @@ describe('lab fork run state: a claimed standby launch that fails is retried col
           kind: 'forked',
           fork: {
             ...{ forkId: handle.forkId, backend: handle.backend, connections: handle.connections },
-            ...{ origin: ORIGIN, containerName: `c-${at}`, fsSentinel: { kind: 'not_mounted' } },
+            ...{
+              origin: ORIGIN,
+              containerName: `c-${at}`,
+              fsSentinel: { kind: 'not_mounted' },
+              warmReset: NO_WARM_RESET,
+            },
             dispose: () => handle.dispose(),
           },
           readmit: async () => ({ kind: 'admitted' }),

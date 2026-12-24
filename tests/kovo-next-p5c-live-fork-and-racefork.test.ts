@@ -56,7 +56,7 @@ import {
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { boundForkUniverse } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 import { activeDialOf } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 type Twin = 'vulnerable' | 'clean'
@@ -78,6 +78,7 @@ function forkUniverseOf(
     origin,
     containerName: connection.container,
     fsSentinel: { kind: 'not_mounted' },
+    warmReset: NO_WARM_RESET,
     connections: [connection],
     dispose,
   }

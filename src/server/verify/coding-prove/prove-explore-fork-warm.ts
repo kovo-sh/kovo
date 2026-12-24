@@ -10,7 +10,9 @@
  *     challenge can leave a side effect behind) and the fork's OWN database reads back byte-identical: the host reads
  *     the fork's whole DB scope through the fork's snapshot port when the round leases it and again when it drains
  *     ({@link dbStateDigestOf}: a host-only digest of EVERY verified DB of the fork, never sealed, so no row ceiling),
- *     so a `GET` that writes is caught, never trusted by its verb. A DB the host cannot read whole (no fork port, an
+ *     so a `GET` that writes is caught, never trusted by its verb. A round that only drifted the DB (a session touch) is
+ *     put back through the fork's own reset port and the DB is read AGAIN: the fork is kept only when that digest is
+ *     exactly the pre-round one, else it is discarded as `db_rows_changed`. A DB the host cannot read whole (no fork port, an
  *     unverified candidate, a failed read) attests nothing, under its typed reason, and the fork goes cold. No sensor attests the
  *     app's persistent mounts yet, so a round that sent any other method than `GET` / `HEAD` still leaves them
  *     `mutated` (cold). Anything else disposes the fork when the round drains, so no write reaches a later round.
@@ -18,7 +20,7 @@
  *     Callers without a session of their own (run session, host probe, adjudicator) never keep a fork.
  *   - Pod policy (`lab-fork-warm-pod.ts`): each kept fork counts the rounds its app heap served (`heapEpoch`); only an
  *     explore round ever checks a warm one out, and a spent round's fork is reused, reset to `S_0`, or torn down as
- *     the pod decides (a fork with no bound reset port, or a round not proven read-only, always goes cold).
+ *     the pod decides (a drifted fork with no bound reset port, or a round spent for any other reason, goes cold).
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { RuntimeRoundCaller } from '../../core/ports/kovo-scan-runtime-http.ts'
@@ -71,8 +73,6 @@ interface ExploreForkUse {
   readonly dbBefore: DbStateDigest
 }
 
-/** A lab fork universe exposes no reset port yet: a spent explore fork always goes cold. */
-const RESET_UNBOUND: WarmPodResetPort = { kind: 'unbound', reason: 'fork_reset_port_unbound' }
 const EXPLORE = { kind: 'explore' } as const
 
 type SpentReason =
@@ -150,7 +150,10 @@ export class WarmExploreForks {
   readonly #onCounter: Counter
   /** The `db_unattested` reasons already logged this run (one bounded entry per {@link DbUnattestedReason}). */
   readonly #warned = new Set<DbUnattestedReason>()
-  #closed = false
+  /** Whether this run already logged a refused reset (the counter counts every one). */
+  #resetWarned = false
+  /** Aborts at run close: ends every read and reset a draining round still runs. */
+  readonly #closing = new AbortController()
 
   constructor(onCounter: Counter) {
     this.#onCounter = onCounter
@@ -164,7 +167,7 @@ export class WarmExploreForks {
     if (idle === undefined) return null
     const pod = {
       heapEpoch: idle.heapEpoch,
-      reset: RESET_UNBOUND,
+      reset: idle.fork.warmReset,
       persistentMounts: 'unmutated',
     } as const
     if (checkoutWarmPod(EXPLORE, pod).kind !== 'warm') return null // stays idle: a fresh checkout serves the round
@@ -208,7 +211,7 @@ export class WarmExploreForks {
       await fork.dispose()
     }
     let settled: Promise<void> | null = null
-    return { ...fork, dispose: () => (settled ??= settle()) }
+    return { ...fork, dispose: () => (settled ??= this.#tracked(settle())) }
   }
 
   /** Record one hop prepared on a leased explore fork, before it can reach the wire. */
@@ -227,11 +230,18 @@ export class WarmExploreForks {
     if (use !== undefined) use.settledClean = true
   }
 
-  /** Run close: dispose every idle fork and await the teardowns already started; a later round keeps none. */
+  /** Run close: dispose every idle fork and await every teardown and settle under way; a later round keeps none. */
   async close(): Promise<void> {
-    this.#closed = true
+    this.#closing.abort(new Error('run closed'))
     for (const workerId of [...this.#idle.keys()]) this.#end(workerId)
-    await Promise.all(this.#ending)
+    while (this.#ending.size > 0) await Promise.all(this.#ending)
+  }
+
+  /** `settling`, awaited by {@link close} too; its failure stays its round's to report. */
+  #tracked(settling: Promise<void>): Promise<void> {
+    const ending = settling.catch(() => undefined).finally(() => this.#ending.delete(ending))
+    this.#ending.add(ending)
+    return settling
   }
 
   /** Whether the drained round's fork went back to its worker's slot (reused, or reset to `S_0`). */
@@ -241,21 +251,21 @@ export class WarmExploreForks {
     use: ExploreForkUse,
     state: Pick<RoundState, 'fork' | 'mints'>,
   ): Promise<boolean> {
-    const ended = AbortSignal.any([...owner.ends])
+    const ended = AbortSignal.any([...owner.ends, this.#closing.signal])
     const pre = preReadSpentOf(use, state)
     // The fork's DB is read back only for a round that could still be read-only (a spent one goes cold anyway).
     const dbAfter = pre === null ? await dbStateDigestOf(fork, ended) : null
     const spent = dbAfter === null ? pre : dbSpentOf(use.dbBefore, dbAfter)
     if (spent === null) this.#onCounter?.('coding_prove.fork.explore_db_attested_unchanged')
-    else this.#noteSpent(spent)
-    // Until a sensor attests the app's mounts, only a round proven read-only on its DB with no other method than
-    // `GET` / `HEAD` counts as leaving them untouched.
-    const mountsKept = spent === null && !use.mountUnattested
+    // Until a sensor attests the app's mounts, only a settled round whose DB was read whole twice and that sent no
+    // other method than `GET` / `HEAD` counts as leaving them untouched: only its DB drift can be reset.
+    const dbReadWhole = spent === null || spent === 'db_rows_changed'
+    const mountsKept = dbReadWhole && !use.mountUnattested
     if (spent === null && use.mountUnattested)
       this.#onCounter?.('coding_prove.fork.explore_spent.mount_unattested')
     const pod = {
       heapEpoch: use.heapEpoch,
-      reset: RESET_UNBOUND,
+      reset: fork.warmReset,
       persistentMounts: mountsKept ? 'unmutated' : 'mutated',
     } as const
     const effect =
@@ -263,20 +273,50 @@ export class WarmExploreForks {
         ? ({ kind: 'read_only' } as const)
         : ({ kind: 'dirty', reason: spentCounterOf(spent) } as const)
     const settled = resetOrReuseWarmPod(pod, EXPLORE, effect)
+    if (spent !== null && settled.kind !== 'reset') this.#noteSpent(spent)
     switch (settled.kind) {
       case 'reuse':
         return dbAfter !== null && this.#keep(owner, fork, settled.heapEpoch, dbAfter)
       case 'reset': {
-        const outcome = await resetWarmPod(settled.port, ended)
-        if (outcome.kind === 'cold_fork') return false
-        this.#onCounter?.('coding_prove.fork.explore_pod_reset')
-        return this.#keep(owner, fork, settled.heapEpoch, await dbStateDigestOf(fork, ended))
+        const restored = await this.#restoredDb(fork, settled.port, use.dbBefore, ended)
+        if (restored !== null) return this.#keep(owner, fork, settled.heapEpoch, restored)
+        this.#noteSpent('db_rows_changed')
+        return false
       }
       case 'cold_fork':
         return false
       default:
         return assertNever(settled, 'WarmPodSettle')
     }
+  }
+
+  /**
+   * Put a drifted fork's DB back through `port`, then read it again: that read when it is exactly `before` (counted
+   * `explore_pod_reset`), else `null`. A reset is never taken at its word (`explore_reset_refused`: it failed;
+   * `explore_reset_unverified`: the DB read after it is not the pre-round one).
+   */
+  async #restoredDb(
+    fork: ProveForkUniverse,
+    port: Extract<WarmPodResetPort, { kind: 'bound' }>,
+    before: DbStateDigest,
+    ended: AbortSignal,
+  ): Promise<DbStateDigest | null> {
+    const outcome = await resetWarmPod(port, ended)
+    if (outcome.kind === 'cold_fork') {
+      this.#onCounter?.('coding_prove.fork.explore_reset_refused')
+      if (!this.#resetWarned && !ended.aborted) {
+        this.#resetWarned = true
+        console.warn(`[coding-prove] warm explore fork reset refused: ${outcome.reason}`)
+      }
+      return null
+    }
+    const after = await dbStateDigestOf(fork, ended)
+    if (dbSpentOf(before, after) !== null) {
+      this.#onCounter?.('coding_prove.fork.explore_reset_unverified')
+      return null
+    }
+    this.#onCounter?.('coding_prove.fork.explore_pod_reset')
+    return after
   }
 
   /**
@@ -302,7 +342,8 @@ export class WarmExploreForks {
     heapEpoch: number,
     db: DbStateDigest,
   ): boolean {
-    if (this.#closed || this.#idle.has(workerId) || ends.some(s => s.aborted)) return false
+    if (this.#closing.signal.aborted || this.#idle.has(workerId) || ends.some(s => s.aborted))
+      return false
     const onEnd = (): void => this.#end(workerId)
     for (const s of ends) s.addEventListener('abort', onEnd, { once: true })
     const unwatch = (): void => {

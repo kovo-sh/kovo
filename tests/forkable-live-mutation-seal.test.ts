@@ -29,7 +29,7 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { liveHopRefusalMessage } from '../src/server/protocol/live-hop-concern.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
-import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
+import { NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 
 const RUN = 'p0-live-seal'
 const ID = {
@@ -94,6 +94,7 @@ async function labOf(t: TestContext, lab: Lab) {
             forkId,
             origin: fork.origin,
             fsSentinel: { kind: 'not_mounted' },
+            warmReset: NO_WARM_RESET,
             dbSnapshots: NO_FORK_DB,
             dispose,
           },

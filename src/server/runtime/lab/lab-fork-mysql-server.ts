@@ -56,6 +56,7 @@ import type {
   MysqlLiveConnection,
   Run,
 } from './lab-fork-mysql-auth.ts'
+import { mysqlDumpArgs, mysqlJournalOf, saveMysqlCheckpoint } from './lab-fork-mysql-warm-reset.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 export type { MysqlLiveConnection } from './lab-fork-mysql-auth.ts'
@@ -476,11 +477,8 @@ async function stageMysqlS0(
   const databases = await userDatabases(io.exec, [spec.live, ...identities], signal)
   const { login } = spec
   const dumpArgv = [
-    ...['exec', ...authEnv(login.auth, 'MYSQL_PWD'), login.container, spec.dumpBin],
-    ...[`--user=${login.user}`, '--single-transaction', '--routines', '--triggers', '--events'],
-    ...['--hex-blob', '--no-tablespaces'],
-    ...(spec.flavor === 'mysql' ? ['--set-gtid-purged=OFF'] : []),
-    ...['--databases', ...databases],
+    ...['exec', ...authEnv(login.auth, 'MYSQL_PWD'), login.container],
+    ...mysqlDumpArgs(spec, databases),
   ]
   const dump = databases.length === 0 ? '' : await run(dumpArgv)
   const sql = await mysqlAccountsSql(run, spec, spec.accounts, identities)
@@ -559,6 +557,15 @@ function mysqlFamilyAdapter(
       ...['exec', container, spec.adminBin, 'ping', '--protocol=TCP'],
       ...['-h127.0.0.1', `-P${spec.port}`],
     ],
+    warmReset: {
+      kind: 'checkpoint',
+      save: async ({ exec, spec, container, members, signal }) => {
+        const own = members.map(conn => ({ ...conn, engine }))
+        const databases = await userDatabases(exec, own, signal)
+        return saveMysqlCheckpoint({ exec, facts: spec, container, databases, signal })
+      },
+      journalOf: mysqlJournalOf,
+    },
   }
 }
 

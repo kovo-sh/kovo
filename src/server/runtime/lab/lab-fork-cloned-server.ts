@@ -41,6 +41,7 @@ import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import { forgetAttachForkArtifact, writeAheadAttachFork } from './lab-attach-fork-launch.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
+import type { ClonedServerWarmReset } from './lab-fork-warm-reset.ts'
 import type { LoopbackBind } from './lab-fork-origin.ts'
 import { shortId } from './lab-db-anchor.ts'
 import {
@@ -179,6 +180,8 @@ export interface ClonedServerAdapter<
   }
   /** The `docker exec` readiness probe argv of a started clone. */
   readinessProbe(container: string, spec: ClonedServerSpec<L, X>): string[]
+  /** How a running clone goes back to a checkpoint of itself (`lab-fork-warm-reset.ts`). */
+  readonly warmReset: ClonedServerWarmReset<L, X>
 }
 
 /** A live server's frozen `S_0` data volume and the adapter that froze (and clones) it. */

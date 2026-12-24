@@ -16,6 +16,7 @@ import { assertNever } from '../../src/shared/run-status.ts'
 import { forkableAtS0 } from '../helpers/forkable-at-s0.ts'
 import type { LoopbackSimTarget } from './sim-transport.ts'
 import type { RecordsApp } from './synth-records-twin.ts'
+import { NO_WARM_RESET } from '../helpers/fork-db-ports.ts'
 
 /** What the simulated engine does with a fork. */
 export type SimForkBehavior =
@@ -116,6 +117,7 @@ export function createSimForkPort(opts: SimForkPortOptions): SimForkPortHandle {
       containerName,
       connections: [{ engine: 'sqlite', container: 'sim-target', file: ':memory:' }],
       fsSentinel: { kind: 'not_mounted' },
+      warmReset: NO_WARM_RESET,
       dispose: async () => {
         if (behavior.kind !== 'dispose_fails') return close(run, forkId, 'disposed')
         log('dispose_failed', forkId)
