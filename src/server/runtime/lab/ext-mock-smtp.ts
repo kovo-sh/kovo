@@ -627,13 +627,15 @@ function writtenUrls(text: string): string[] {
   return Array.from(urls, ([url]) => trimUrlTail(url))
 }
 
-/** Drops sentence punctuation glued to a URL tail and a closing paren with no opening partner. */
+/** Drops sentence punctuation glued to a URL tail and a closing paren or bracket with no opening partner. */
 function trimUrlTail(url: string): string {
   let out = url
   for (;;) {
     const last = out[out.length - 1]
     if (last !== undefined && ".,;:!?'".includes(last)) out = out.substring(0, out.length - 1)
     else if (last === ')' && out.split('(').length < out.split(')').length)
+      out = out.substring(0, out.length - 1)
+    else if (last === ']' && out.split('[').length < out.split(']').length)
       out = out.substring(0, out.length - 1)
     else return out
   }
