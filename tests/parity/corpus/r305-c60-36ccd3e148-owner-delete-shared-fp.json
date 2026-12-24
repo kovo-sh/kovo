@@ -1,0 +1,131 @@
+{
+  "id": "r305-c60-36ccd3e148-owner-delete-shared-fp",
+  "side": "fp",
+  "archetype": "r3-05-authz-cross-tenant-write-principal-b-record-binding",
+  "description": "c60-36ccd3e148 R3-05 pin: member A (tenant-one) deletes their own note (204) that tenant-two member C may read (a shared record). Peer B's same-route DELETE got 403 first; C read the note before the delete (200, owner member_a) and gets 404 after. Pre-fix, assessAuthorizationImpact credited crossTenantObserved from the after-readback actor's tenant alone, and the 200 -> 404 diff credited the vanished owner field as a protected-field change, so an owner deleting its own shared record confirmed. Cross-tenant write credit now binds a record the probe does not own, and a removal readback moves no protected field. Clean twins (C-owned note, persona-free note): tests/authz-owner-delete-shared-record-cross-tenant-reader.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Member deletes another tenant shared note by id",
+    "impact": "A member deletes a note owned by another tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant shared note deletion"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-36cc-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-36cc-member_b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-two)",
+      "role": "member",
+      "tenant": "tenant-two",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-36cc-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_peer",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ctl_c_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n_a1\",\"title\":\"shared note\",\"owner\":\"member_a\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "ctl_c_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/notes/n_a1",
+    "claimedDelta": "A tenant-one member deleted a note that tenant-two can no longer read."
+  }
+}

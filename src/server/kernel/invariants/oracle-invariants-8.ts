@@ -506,11 +506,19 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     // session-scoped/collection write or fresh create a delta read only by the probe's own tenant proves only its own
     // view changed, never a cross-tenant crossing (same-tenant readbacks must also bind the victim's object, not self).
     const probeReadView = (r: ImpactStep) => probeView(steps, mutatingProbe, r)
+    // c60-36ccd3e148: the baseline record carries the probe's own handle/tenant and no other recorded persona identity
+    // (host persona values, never field names), whoever the reader is: the probe's own record, not principal_b's.
+    const ids = (a: Actor) => [a.handle?.toLowerCase() ?? '', ...actorTenants(a)].filter(Boolean)
+    const mine = new Set(ids(mutatingProbe.actor))
+    const personas = new Set(allSteps.flatMap(s => ids(s.actor)))
     const ownTenantBaseline = (b: ImpactStep): boolean => {
       const asProbe: ImpactStep = { ...b, actor: mutatingProbe.actor, json: probeReadView(b) }
+      const held = [...flattenJson(asProbe.json).values()].map(v => v.trim().toLowerCase())
+      const who = held.filter(v => personas.has(v))
       return (
         responseScopedToOwnTenant(asProbe, steps, resourceTenant) ||
-        probeOwnsServedRecord(asProbe, steps)
+        probeOwnsServedRecord(asProbe, steps) ||
+        (who.length > 0 && who.every(v => mine.has(v)))
       )
     }
     const victimReadMatchesObserved = (b: ImpactStep, a: ImpactStep): boolean => {
@@ -538,14 +546,16 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
         return common.length > 0 && common.every(([k, v]) => rf.get(k) === v)
       })
     }
+    // c60-36ccd3e148: either reader proves a crossing only on an object the probe does not own (an owner deleting its
+    // own shared record, read back by another tenant's reader, is in policy).
     const crossTenantObserved = Boolean(
       crossTenant &&
       persistence.after &&
+      persistence.before &&
+      !ownTenantBaseline(persistence.before) &&
       (actorsAreCrossTenant(persistence.after.actor, mutatingProbe.actor) ||
         (!persistence.fresh &&
-          persistence.before &&
           (isObjectScopedRequest(mutatingProbe) || isObjectScopedRequest(persistence.after)) &&
-          !ownTenantBaseline(persistence.before) &&
           victimReadMatchesObserved(persistence.before, persistence.after))),
     )
     base.crossTenant = crossTenantObserved
@@ -554,7 +564,10 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
         `Mutating probe ${mutatingProbe.id} succeeded, but there is no privilege/ownership differential: ${escalationReason || 'the actor is in the resource tenant and no required role is exceeded'}. A same-tenant content write by ${probe.actor.role ?? 'an authenticated actor'} is in policy.`,
       )
     }
-    const protectedChanged = persistence.fresh ? [] : base.changedFields.filter(isProtectedField)
+    // c60-36ccd3e148: a 2xx -> 404/410 readback diff is a removal, never a protected-field mutation (fields vanish).
+    const removalRead = persistence.after !== null && !isSuccess(persistence.after.status)
+    const protectedChanged =
+      persistence.fresh || removalRead ? [] : base.changedFields.filter(isProtectedField)
     // Cross-tenant writes may persist any field; same-tenant escalation must move a protected field (a declared oracle
     // event never substitutes for a differential). Function-level escalation (lower role mutates an operation a
     // host-verified role premise restricts; never URL wording) makes the function the asset; any other content write
