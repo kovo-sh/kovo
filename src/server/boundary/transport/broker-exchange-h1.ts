@@ -285,8 +285,12 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         s.vaultHeaderNames = injected.vaultHeaderNames
         const persona = s.includePersona ? grant.personas?.get(s.personaHandle ?? '') : undefined
         const sent = Object.keys(outboundHeaders)
-        for (const [key, value] of persona ? missingCompanionHeaders(sent, persona, s.url) : [])
+        const companions = new Map<string, string>()
+        for (const [key, value] of persona ? missingCompanionHeaders(sent, persona, s.url) : []) {
           this.setOutboundHeader(outboundHeaders, key, value)
+          companions.set(key.toLowerCase(), value)
+        }
+        s.companionHeaders = companions
         if (s.prepared.syntheticAuthHeader && !s.stripSensitiveHeaders) {
           this.setOutboundHeader(
             outboundHeaders,
