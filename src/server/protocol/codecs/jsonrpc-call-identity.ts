@@ -12,7 +12,7 @@
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { rpcIdKey } from './jsonrpc-reply-ids.ts'
 import { isRecord } from './rest.ts'
-import { numericRpcDenial } from './trpc.ts'
+import { classifyTypedDenialEnvelope } from '../typed-denial-envelope.ts'
 
 export type JsonRpcCallReading =
   /** One non-batch call. */
@@ -82,7 +82,7 @@ function replyIs(r: unknown, shape: 'served' | 'refused'): string | null {
   const ok =
     shape === 'served'
       ? hasOwn.call(r, 'result') && r.result !== null && r.result !== undefined
-      : isRecord(r.error) && numericRpcDenial(r.error.code) !== null
+      : classifyTypedDenialEnvelope('jsonrpc', r).kind === 'clean_denial'
   return ok ? rpcIdKey(r) : null
 }
 
@@ -117,8 +117,9 @@ export function jsonRpcBatchAllServed(
 }
 
 /**
- * Whether a `2xx` reply refuses EVERY call of `reading` on a typed JSON-RPC authorization code (`-32001` / `-32003`):
- * a single call's reply exactly `{ jsonrpc: "2.0", id?, error }`, or one such refusal per batch call (ids one to one).
+ * Whether a `2xx` reply refuses EVERY call of `reading` with a clean typed denial (`classifyTypedDenialEnvelope`: every
+ * error a structured denial code, never a bare implementation-defined server code): a single call's reply exactly
+ * `{ jsonrpc: "2.0", id?, error }`, or one such refusal per batch call (ids one to one).
  */
 export function jsonRpcAllAuthRefused(reading: JsonRpcCallReading, rawResponse: string): boolean {
   switch (reading.kind) {

@@ -6,10 +6,11 @@
  *   - GraphQL: top-level members are only `data` / `errors` / `extensions`, `errors` is a non-empty array, and `data`
  *     is `null` or absent (never `{}` or `{ field: null }`: partial surviving data reads `partial_data`);
  *   - tRPC: the single-procedure body is exactly `{ error }` (any `result` beside it reads `partial_data`);
- *   - JSON-RPC 2.0: the single-call reply is exactly `{ jsonrpc: "2.0", id?, error }` whose `error` is a record with an
- *     integer authorization code (`-32003` forbidden, `-32001` unauthenticated); a `result` beside it reads
- *     `partial_data`; `error: false` / `null`, validation or parse codes (`-32600` / `-32602` / `-32700`) and any other
- *     code or member stay `untyped`;
+ *   - JSON-RPC 2.0: the single-call reply is exactly `{ jsonrpc: "2.0", id?, error }` whose `error` record carries a
+ *     structured denial code (the codec's own reading: an HTTP-status `code` such as `403`, or a `data.code` such as
+ *     `FORBIDDEN`); a `result` beside it reads `partial_data`. A bare implementation-defined server code (`-32003`
+ *     alone: "transaction rejected" on some servers), `error: false` / `null`, a validation or parse code and any other
+ *     member stay `untyped`;
  *   - EVERY error object carries a structured code / status slot ({@link classifyErrorObject} basis `code`) that folds
  *     `denied`; one message-phrased, unknown, not-found or invalid error leaves the envelope `untyped`.
  * Batches, other transports and any other member fail closed as `untyped`. Pure, synchronous, zero I/O.
@@ -17,7 +18,6 @@
 import type { AuthDenialKind } from '../core/http/next-flight.ts'
 import type { ProtocolTransport } from './operation-types.ts'
 import { classifyErrorObject, denialKindOfReason, isRecord } from './codecs/rest.ts'
-import { numericRpcDenial } from './codecs/trpc.ts'
 
 export type TypedDenialEnvelope =
   | { readonly kind: 'clean_denial'; readonly denial: AuthDenialKind }
@@ -64,8 +64,7 @@ export function classifyTypedDenialEnvelope(
   if (transport === 'jsonrpc') {
     if (keys.includes('result')) return PARTIAL
     if (json.jsonrpc !== '2.0' || !keys.every(k => JSONRPC_MEMBERS.has(k))) return UNTYPED
-    const denial = isRecord(json.error) ? numericRpcDenial(json.error.code) : null
-    return denial === null ? UNTYPED : Object.freeze({ kind: 'clean_denial', denial })
+    return isRecord(json.error) ? typedDenialOf([json.error]) : UNTYPED
   }
   return UNTYPED
 }

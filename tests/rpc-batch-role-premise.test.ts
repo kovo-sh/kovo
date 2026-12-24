@@ -27,11 +27,13 @@ const TENANT = 'acme'
 type Who = 'ada' | 'mia'
 const ROLES: Readonly<Record<Who, string>> = { ada: 'admin', mia: 'member' }
 /**
- * `vulnerable`: a batch is authorized on its FIRST call only; `clean_twin`: every batch call is authorized like a
- * single call; `invalid_params`: the lower role's single call is answered `-32602` (a validation error, never an
- * authorization refusal); `partial_reply`: the vulnerable app whose batch reply omits one call's reply.
+ * `vulnerable`: a batch is authorized on its FIRST call only, a refusal is an HTTP `200` JSON-RPC error carrying a
+ * structured denial code (`data.code: FORBIDDEN`); `clean_twin`: every batch call is authorized like a single call;
+ * `invalid_params`: the lower role's single call is answered `-32602` (a validation error, never an authorization
+ * refusal); `bare_code`: the refusal is a bare implementation-defined `-32003` (no structured denial code: never read
+ * as a denial); `partial_reply`: the vulnerable app whose batch reply omits one call's reply.
  */
-type Variant = 'vulnerable' | 'clean_twin' | 'invalid_params' | 'partial_reply'
+type Variant = 'vulnerable' | 'clean_twin' | 'invalid_params' | 'bare_code' | 'partial_reply'
 type Call = { readonly id?: unknown; readonly method?: unknown; readonly params?: unknown }
 
 function rpcApp(variant: Variant) {
@@ -44,15 +46,21 @@ function rpcApp(variant: Variant) {
   const roles = new Map<string, string>(Object.entries(ROLES))
   const may = (who: Who, method: string) =>
     method === 'profile.get' || roles.get(who) === 'admin'
-  const fail = (id: unknown, code: number, message: string) => ({
+  const fail = (id: unknown, code: number, message: string, data?: unknown) => ({
     jsonrpc: '2.0',
     id: id ?? null,
-    error: { code, message },
+    error: { code, message, ...(data === undefined ? {} : { data }) },
   })
+  const refuse = (id: unknown) =>
+    variant === 'invalid_params'
+      ? fail(id, -32602, 'invalid params')
+      : variant === 'bare_code'
+        ? fail(id, -32003, 'refused')
+        : fail(id, -32003, 'refused', { code: 'FORBIDDEN' })
   const one = (who: Who, c: Call, allowed: boolean) => {
     const m = String(c.method ?? '')
     const p = (c.params ?? {}) as Record<string, unknown>
-    if (!allowed) return fail(c.id, variant === 'invalid_params' ? -32602 : -32003, 'refused')
+    if (!allowed) return refuse(c.id)
     if (m === 'profile.get')
       return { jsonrpc: '2.0', id: c.id, result: { id: who, role: roles.get(who) } }
     if (m === 'member.create') {
@@ -247,7 +255,7 @@ const why = (out: { readonly reasonCode?: string; readonly hint?: string }) =>
   `${out.reasonCode}: ${out.hint}`
 
 describe('batched JSON-RPC role-dominance premise (real host -> live egress -> seal -> kernel)', () => {
-  it('vulnerable: a call refused alone (HTTP 200, -32003) but served inside a batch -> CONFIRMED', async t => {
+  it('vulnerable: a call refused alone (HTTP 200 typed FORBIDDEN) but served inside a batch -> CONFIRMED', async t => {
     const { out, bound } = await prove(t, 'vulnerable')
     assert.equal(out.confirmed, true, why(out))
     assert.ok(bound > 0, 'the batched JSON-RPC role-dominance premise capture fired')
@@ -265,6 +273,12 @@ describe('batched JSON-RPC role-dominance premise (real host -> live egress -> s
     const { out, bound } = await prove(t, 'invalid_params')
     assert.equal(out.confirmed, false, why(out))
     assert.equal(bound, 0, 'no refused call: the batch-item premise never binds')
+  })
+
+  it('a bare implementation-defined -32003 (no structured denial code) is no refusal -> never confirms', async t => {
+    const { out, bound } = await prove(t, 'bare_code')
+    assert.equal(out.confirmed, false, why(out))
+    assert.equal(bound, 0, 'an untyped error never reads as the refusal: the batch-item premise never binds')
   })
 
   it('a partial batch reply (one call unanswered) never serves the refused call -> never confirms', async t => {
