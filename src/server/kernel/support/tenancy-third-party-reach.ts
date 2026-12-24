@@ -751,9 +751,9 @@ function victimRecordEcho(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<str
 
 /**
  * P41-S5: the hops that can carry a value `g` displayed to the prober: the probe, the prober's own principal, its tenant,
- * anonymous / tenantless / public hops and any third tenant the full run relates to the prober. `g` itself, `g`'s own
- * issuer persona, the owner tenant's victim hops (foreign prober) and unrelated third tenants act for no one the proof
- * reads. An anonymous / tenantless prober keeps every hop (fail closed).
+ * anonymous / tenantless / public hops and every hop of a third tenant the full run relates to the prober (`g`'s own
+ * issuer persona included). `g` itself, `g`'s issuer persona outside a named third tenant, the owner tenant's victim
+ * hops (foreign prober) and unrelated third tenants act for no one the proof reads. An anonymous / tenantless prober keeps every hop (fail closed).
  */
 function handoverCarriers(g: OracleExchangeLike, ctx: ScopeCtx): OracleExchangeLike[] {
   const all = [...new Set([ctx.probe, ...ctx.proof, ...ctx.proberLike])].filter(y => y !== g)
@@ -770,9 +770,8 @@ function handoverCarriers(g: OracleExchangeLike, ctx: ScopeCtx): OracleExchangeL
   return all.filter(y => {
     const t = normStr(y.actorTenant)
     if (y === ctx.probe || own(y) || t === ctx.proberTenant || isAnonExchange(y)) return true
-    if (issuer(y)) return false
     const third = thirdTenantOf(y, ctx)
-    if (third === null) return owner.length === 0 || t !== owner
+    if (third === null) return !issuer(y) && (owner.length === 0 || t !== owner)
     unrelated ??= unrelatedThirdTenants(
       g,
       ctx,

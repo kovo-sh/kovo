@@ -180,6 +180,15 @@ export function fuzzScopedSeeds(
       evaluate: evaluateFuzzSubject,
     },
     {
+      // Confirming tenancy_canary TP inputs: Family AO (a run-related third-tenant issuer carrying its read's value).
+      lane: 'tenancy-related-issuer',
+      fixtures: corpus.dbCreate,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_ao_related_issuer_carrier',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
       lane: 'field-mask',
       fixtures: corpus.fieldMask,
       mutators: CLEAN_TWIN_MUTATORS.filter(m =>
