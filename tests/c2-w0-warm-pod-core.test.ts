@@ -274,13 +274,23 @@ test('csvlog: only the server statement logger locations yield statements; user-
   const after = parsePgCsvlog(`${rows.join('\n')}\n`, 2, PG_SUPERUSERS)
   assert.deepEqual(after.kind === 'complete' ? after.statements.map(s => s.record) : after, [2])
 
-  const bare = parsePgCsvlog(`${pgRow({ message: 'statement: SELECT 1', location: '' })}\n`, 0, PG_SUPERUSERS)
+  const bare = parsePgCsvlog(
+    `${pgRow({ message: 'statement: SELECT 1', location: '' })}\n`,
+    0,
+    PG_SUPERUSERS,
+  )
   assert.deepEqual(bare, { kind: 'unattested', reason: 'csvlog_location_absent' })
   const torn = parsePgCsvlog(`${rows[1]}\n${rows[2]?.slice(0, 40)}`, 0, PG_SUPERUSERS)
   assert.equal(torn.kind, 'truncated')
   assert.equal(torn.kind === 'truncated' ? torn.cursor : -1, 1)
-  assert.deepEqual(parsePgCsvlog('"a","b"\n', 0, PG_SUPERUSERS), { kind: 'unattested', reason: 'csvlog_columns' })
-  assert.deepEqual(parsePgCsvlog('', 3, PG_SUPERUSERS), { kind: 'unattested', reason: 'csvlog_rotated' })
+  assert.deepEqual(parsePgCsvlog('"a","b"\n', 0, PG_SUPERUSERS), {
+    kind: 'unattested',
+    reason: 'csvlog_columns',
+  })
+  assert.deepEqual(parsePgCsvlog('', 3, PG_SUPERUSERS), {
+    kind: 'unattested',
+    reason: 'csvlog_rotated',
+  })
 })
 
 test('general_log TABLE: hex arguments decode byte-exact; session events are skipped', async () => {

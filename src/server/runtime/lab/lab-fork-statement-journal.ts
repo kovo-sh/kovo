@@ -85,6 +85,7 @@ const PG_STATEMENT_LOCATIONS: readonly (readonly [string, ForkStatementKind, str
 ]
 
 /** Severities whose row carries the failing client statement in `query` (`log_min_error_statement=error`). */
+// @syntactic-regex: wire-grammar PostgreSQL csvlog `error_severity` column values — never a semantic classification
 const PG_ERROR_SEVERITIES = new Set(['ERROR', 'FATAL', 'PANIC'])
 
 /** RFC 4180 records of a `csvlog` file; `rest` is an unterminated last record (`''` when the file ends cleanly). */

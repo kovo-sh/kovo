@@ -119,7 +119,10 @@ test('csvlog: simple, prepared (message SQL, detail values) and rejected (ERROR 
   ])
   // Clean twin: a bound value (its quote included) never joins the statement text the containment law lexes.
   const statements = read.kind === 'complete' ? read.statements : []
-  assert.ok(statements.every(s => !s.sql.includes('quoted')), 'detail never reaches sql')
+  assert.ok(
+    statements.every(s => !s.sql.includes('quoted')),
+    'detail never reaches sql',
+  )
   assert.equal(read.kind === 'complete' ? read.cursor : -1, 5)
   const unverbose = pgRow({ message: 'x', severity: 'ERROR', query: 'SELEC 1', location: '' })
   assert.deepEqual(parsePgCsvlog(csv([unverbose]), 0, SUPERUSERS), {
@@ -161,9 +164,19 @@ test('readForkStatements reads the Postgres clone journal under its superuser ro
     container: 'kovo-pgfork-a',
     csvlogFile: '/var/lib/postgresql/data/kovo-journal/kovo-statements.csv',
   } as const
-  const asUser = await readForkStatements(run, { ...source, superuserRoles: ['postgres'] }, 0, NO_SIGNAL)
+  const asUser = await readForkStatements(
+    run,
+    { ...source, superuserRoles: ['postgres'] },
+    0,
+    NO_SIGNAL,
+  )
   assert.equal(asUser.kind, 'complete')
-  const asAdmin = await readForkStatements(run, { ...source, superuserRoles: ['root'] }, 0, NO_SIGNAL)
+  const asAdmin = await readForkStatements(
+    run,
+    { ...source, superuserRoles: ['root'] },
+    0,
+    NO_SIGNAL,
+  )
   assert.deepEqual(asAdmin, { kind: 'unattested', reason: 'csvlog_superuser_session' })
   assert.deepEqual(calls[0], ['exec', 'kovo-pgfork-a', 'cat', source.csvlogFile])
 })
@@ -206,7 +219,10 @@ test('MySQL / MariaDB keep kovo-db-tap: a failed binary prepare leaves no genera
     ...decoder.push('server', packet(0, Buffer.from([10, ...Buffer.from('8.0.46\0')]))),
     ...decoder.push('client', packet(1, handshakeResponse())),
     ...decoder.push('server', packet(2, Buffer.from([0, 0, 0, 2, 0, 0, 0]))),
-    ...decoder.push('client', packet(0, Buffer.concat([Buffer.from([0x16]), Buffer.from(failing)]))),
+    ...decoder.push(
+      'client',
+      packet(0, Buffer.concat([Buffer.from([0x16]), Buffer.from(failing)])),
+    ),
     ...decoder.push('server', packet(1, err)),
     ...decoder.end(true),
   ]
