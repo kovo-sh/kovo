@@ -108,4 +108,27 @@ describe('H3 clears a read of another object or principal', () => {
       assert.equal(codeOf(t), GUARD)
     }
   })
+
+  test('R3-05 pmr-25b35bc49c23: a repeated-slash spelling of the baseline path still vetoes', () => {
+    // Origin-form `//api/...` is a path, never an authority; an absolute-form target keeps its own path.
+    const spellings = [
+      (q: string) => q.replace('/notes/', '//notes/'),
+      (q: string) => `/${q}`,
+      (q: string) => `http://app-a.invalid${q}`,
+    ]
+    for (const spell of spellings) {
+      const t = respelled(spell)
+      assert.equal(h3(t), GUARD, spell(exchange('x6').pathAndQuery ?? ''))
+      assert.equal(codeOf(t), GUARD)
+    }
+  })
+
+  test('R3-05 pmr-25b35bc49c23: a repeated-slash read of another object still clears', () => {
+    const t = withReRead(ex => ({
+      ...ex,
+      pathAndQuery: `/${OTHER.replace('/notes/', '//notes/')}`,
+    }))
+    assert.equal(h3(t), null)
+    assert.equal(codeOf(t), 'confirmed')
+  })
 })

@@ -191,11 +191,22 @@ const OBJECT_PREMISES = [
 ] as const satisfies readonly EvidenceBindingDimension[]
 type DimensionFact = 'bound' | 'contradicted' | 'unobserved'
 /**
- * The request path a server may resolve to one object: query excluded, trailing slashes trimmed, case-folded (`''`:
- * none recorded). Each step only merges spellings, so two distinct keys are two distinct paths under any of them.
+ * The request path a server may resolve to one object: query excluded, repeated and trailing slashes merged,
+ * case-folded (`''`: none recorded). Each step only merges spellings, so two distinct keys are two distinct paths under
+ * any of them. An origin-form path merges its slashes before URL parsing, so `//a/b` never reads as an authority.
  */
-const objectPathKey = (pathAndQuery: string): string =>
-  (normalizedReadTarget({ pathAndQuery }).split('?', 1)[0] ?? '').toLowerCase()
+function objectPathKey(pathAndQuery: string): string {
+  const mergeSlashes = (path: string): string =>
+    path
+      .split('/')
+      .filter((seg, i) => i === 0 || seg !== '')
+      .join('/') || '/'
+  const path = pathAndQuery.split('?', 1)[0] ?? ''
+  const key = normalizedReadTarget({
+    pathAndQuery: path.startsWith('/') ? mergeSlashes(path) : path,
+  })
+  return key === '' ? '' : mergeSlashes(key.split('?', 1)[0] ?? '').toLowerCase()
+}
 /** pmr-25b35bc49c23: the wire shows two concrete paths (a query-only or spelling-only difference never does). */
 function distinctObjectPaths(a: CustodyArm, b: CustodyArm): boolean {
   const [ka, kb] = [objectPathKey(a.fact.pathAndQuery), objectPathKey(b.fact.pathAndQuery)]
