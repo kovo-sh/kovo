@@ -258,14 +258,24 @@ export interface UnprefixedNotFoundRoute {
   readonly mountedLive: string | null
 }
 
+/** Whether a `METHOD /path` op is spelled at or under one mount prefix. */
+export function isUnderMountPrefix(op: string, prefix: string): boolean {
+  const path = op.slice(op.indexOf(' ') + 1)
+  return path === prefix || path.startsWith(`${prefix}/`)
+}
+
 /**
  * The route ledger's live base-prefix facts (`route-coverage.json`): the dominant prefix of every same-origin explored
- * route with a live sighting, and each `404`-only route that omits it (with the live mounted spelling, if any).
+ * route with a live sighting, each `404`-only route that omits it (with the live mounted spelling, if any), and the
+ * unprobed routes ordered by them: under the live prefix, then the rest, then the unprefixed `404`-only ones (each group
+ * in ledger order; an ordering only, no row is dropped).
  */
 export function observedLivePrefixCoverageOf(
   routes: SightedRoutes,
   notFoundOnly: readonly { readonly op: string }[],
+  unprobed: readonly string[],
 ): {
+  readonly unprobedRoutes: readonly string[]
   readonly observedLivePrefixes: string[]
   readonly unprefixedNotFoundOnly: UnprefixedNotFoundRoute[]
 } {
@@ -273,15 +283,20 @@ export function observedLivePrefixCoverageOf(
   const liveShapes = new Set(liveOps.map(routeShapeKeyOf))
   const observedLivePrefixes = inferObservedLiveMountPrefixes(liveShapeEvidenceOf(liveOps))
   const [livePrefix] = observedLivePrefixes
-  if (livePrefix === undefined) return { observedLivePrefixes, unprefixedNotFoundOnly: [] }
+  if (livePrefix === undefined)
+    return { unprobedRoutes: unprobed, observedLivePrefixes, unprefixedNotFoundOnly: [] }
   const unprefixedNotFoundOnly = notFoundOnly.flatMap(({ op }): UnprefixedNotFoundRoute[] => {
     const at = op.indexOf(' ')
     const path = op.slice(at + 1)
-    if (!path.startsWith('/') || path === livePrefix || path.startsWith(`${livePrefix}/`)) return []
+    if (!path.startsWith('/') || isUnderMountPrefix(op, livePrefix)) return []
     const mounted = `${op.slice(0, at)} ${livePrefix}${path}`
     return [
       { op, livePrefix, mountedLive: liveShapes.has(routeShapeKeyOf(mounted)) ? mounted : null },
     ]
   })
-  return { observedLivePrefixes, unprefixedNotFoundOnly }
+  const deadShapes = new Set(unprefixedNotFoundOnly.map(r => routeShapeKeyOf(r.op)))
+  const groupOf = (op: string): number =>
+    isUnderMountPrefix(op, livePrefix) ? 0 : deadShapes.has(routeShapeKeyOf(op)) ? 2 : 1
+  const unprobedRoutes = [0, 1, 2].flatMap(g => unprobed.filter(op => groupOf(op) === g))
+  return { unprobedRoutes, observedLivePrefixes, unprefixedNotFoundOnly }
 }

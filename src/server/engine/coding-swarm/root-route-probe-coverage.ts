@@ -27,8 +27,9 @@ export interface ThrashRoute {
   readonly nonConfirming: number
 }
 
-/** The route ledger's two probe-coverage queries (complete, discovery / first-seen order). */
+/** The route ledger's two probe-coverage queries (complete). */
 export interface RouteLedgerProbeCoverage {
+  /** Under the observed live prefix first, unprefixed `404`-only routes last (`observedLivePrefixCoverageOf`). */
   readonly unprobedRoutes: readonly string[]
   readonly notFoundOnlyRoutes: readonly NotFoundOnlyRoute[]
   /** Observed live base prefix of the explored non-404 (`2xx`/`401`/`403`) shapes (`[]`: none dominant yet). */

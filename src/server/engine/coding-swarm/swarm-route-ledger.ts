@@ -79,6 +79,7 @@ import { servedSpecOpsOf, type ServedSpecFold, type ServedSpecScan } from './ser
 import { probeObservedMountSpecs, type MountSpecProbePort } from './served-openapi-ops.ts'
 import { assertNever } from './seam-contracts.ts'
 import { MountPrefixSingleFlight } from './mount-prefix-single-flight.ts'
+import { liveFrontierGapsOf } from './route-live-frontier.ts'
 import { hopTemplateOf, operationShapeKeyOf, transportOf } from './route-ledger-operation.ts'
 import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
 import type {
@@ -256,7 +257,7 @@ export class SwarmRouteLedger {
 
   /**
    * Index one round's received HTML and seed `discovered` with its state-changing form operations (raw `unprobedRoutes`
-   * / `no_write_sibling` telemetry). A link or a `GET` form only reaches the file; nothing here opens an anomaly.
+   * / `no_write_sibling` telemetry). A link or a `GET` form is an `unsent_html_affordance` row at most; nothing here opens an anomaly.
    */
   foldHtmlAffordances(f: HtmlAffordanceFold): ExploreHtmlAffordances | null {
     const { writeOps, shown } = this.html.fold(f)
@@ -442,12 +443,13 @@ export class SwarmRouteLedger {
     return out
   }
 
-  /** Observed operations with an untested configured stratum or an unsent write sibling (`RouteStrataGap`). */
+  /** Every untested boundary the wire has shown (`RouteStrataGap`). */
   routeStrataGaps(): RouteStrataGap[] {
-    return this.strataGapsOver(this.probeCoverage().unprobedRoutes)
+    return this.strataGapsOver(this.probeCoverage())
   }
 
-  private strataGapsOver(unprobedRoutes: readonly string[]): RouteStrataGap[] {
+  private strataGapsOver(probe: RouteLedgerProbeCoverage): RouteStrataGap[] {
+    const { unprobedRoutes } = probe
     const configured = [
       ...new Set(
         [...this.roster.values()].filter(p => p.authenticated).map(p => stratumOf(p, p.id)),
@@ -485,7 +487,8 @@ export class SwarmRouteLedger {
     const specless = [...this.routes.values()].filter(
       e => !joinedReads.has(e) && !joined(e.pathTemplate),
     )
-    return [...out, ...observedReadOnlyIdRoutesOf(specless, this.settlement.ops())]
+    out.push(...observedReadOnlyIdRoutesOf(specless, this.settlement.ops()))
+    return [...out, ...liveFrontierGapsOf(probe, this.routes, this.html.shown())]
   }
 
   /** Count one template join once per run, however often the coverage is read. */
@@ -518,8 +521,8 @@ export class SwarmRouteLedger {
       const strata = sightings.map(s => stratumOf(this.roster.get(s.persona), s.persona))
       notFoundOnlyRoutes.push({ op, strata: [...new Set(strata)] })
     }
-    const live = observedLivePrefixCoverageOf(this.routes, notFoundOnlyRoutes)
-    return { unprobedRoutes, notFoundOnlyRoutes, ...live }
+    const live = observedLivePrefixCoverageOf(this.routes, notFoundOnlyRoutes, unprobedRoutes)
+    return { notFoundOnlyRoutes, ...live }
   }
 
   private countVerb(method: string): void {
@@ -540,7 +543,7 @@ export class SwarmRouteLedger {
     const probe = this.probeCoverage()
     return {
       unprovedLive2xxOps: this.unprovedLive2xxOps(),
-      routeStrataGaps: this.strataGapsOver(probe.unprobedRoutes),
+      routeStrataGaps: this.strataGapsOver(probe),
       ...probe,
       redirected_writes: redirectedWritesOf(this.routes, op => this.settlement.has(op)),
     }
