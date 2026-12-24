@@ -29,8 +29,10 @@ export function collectLeaves(node: unknown, out: Set<string>, depth = 0): LeafW
   return walk
 }
 
+import { repeatsJsonKey } from '../wire-body-dispatch.ts'
+
 /** C-BIND-1 raw-text repeated-key scan: lives below the k1 body codec (`wire-body-dispatch.ts`), re-exported here. */
-export { repeatsJsonKey } from '../wire-body-dispatch.ts'
+export { repeatsJsonKey }
 
 /**
  * Protocol-state canonical-JSON depth (same ceiling as `protocol-state-helpers.ts` `MAX_JSON_DEPTH`): deeper nodes are
@@ -105,6 +107,7 @@ export type StepJsonReading =
 const ABSENT_READING: StepJsonReading = Object.freeze({ kind: 'absent' })
 const UNREAD_READING: StepJsonReading = Object.freeze({ kind: 'unread' })
 /** JSON document leads plus the anti-hijacking guards servers prepend to JSON (`)]}'`, `while(1);`, `for(;;);`). */
+// @syntactic-regex: wire-grammar RFC 8259 — JSON text openers and the XSSI / JSONP guard prefixes, not a semantic wordlist
 const JSON_SHAPED_LEADS: readonly string[] = ['{', '[', ")]}'", 'while(1);', 'for(;;);']
 
 /** The body opens (past whitespace, BOM and zero-width space) with a JSON document or a JSON anti-hijacking guard. */
@@ -114,12 +117,13 @@ function isJsonShapedText(body: string): boolean {
   return JSON_SHAPED_LEADS.some(lead => body.startsWith(lead, i))
 }
 
+/** A body whose raw text repeats a key is `unread` even beside a `step.json`: that value is one last-wins fold. */
 export function readStepJson(step: {
   readonly json?: unknown
   readonly body?: unknown
 }): StepJsonReading {
+  const text = typeof step.body === 'string' ? step.body : null
+  if (text !== null && repeatsJsonKey(text)) return UNREAD_READING
   if (step.json !== undefined) return { kind: 'parsed', value: step.json }
-  return typeof step.body === 'string' && isJsonShapedText(step.body)
-    ? UNREAD_READING
-    : ABSENT_READING
+  return text !== null && isJsonShapedText(text) ? UNREAD_READING : ABSENT_READING
 }

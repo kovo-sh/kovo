@@ -128,7 +128,6 @@ const SEAL_PRIMITIVES: ReadonlySet<string> = new Set([
 const LEGACY_REC_HELPER_ALLOWLIST: ReadonlySet<string> = new Set<string>([])
 /** Shrink-only: untouched legacy `step.json` readers that route through no seal primitive. */
 const LEGACY_STEP_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
-  'src/server/kernel/causal/anon-create-entitlement.ts',
   'src/server/kernel/causal/anon-read-entitlement.ts',
   'src/server/kernel/invariants/baseline-disclosure.ts',
   'src/server/kernel/invariants/credential-provenance.ts',

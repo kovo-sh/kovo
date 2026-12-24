@@ -689,7 +689,11 @@ export function verifyConservedBalanceReceipt(
   const declaredUnitDebit: number | undefined = undefined
   // c60-10e74620fa: an unread serial 2xx response (repeated key) never falls back to a declared / unit serial debit.
   if (serial2xx.some(entry => readStepJson(entry.step).kind === 'unread'))
-    return reject(receipt, rule, 'Serial control response JSON has no single host reading; serial debit unproven.')
+    return reject(
+      receipt,
+      rule,
+      'Serial control response JSON has no single host reading; serial debit unproven.',
+    )
   if (serialConflictAfter2xx.length > 0 && !serialPostEntry) {
     serialControlKind = 'serial_rejection'
   } else {

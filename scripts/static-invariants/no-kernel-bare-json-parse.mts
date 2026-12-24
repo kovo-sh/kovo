@@ -226,7 +226,8 @@ function bareParses(sf: ts.SourceFile): BareParses {
   const visit = (n: ts.Node): void => {
     // Every `JSON.parse` reference counts once (a call, an alias, `.call` / `.apply`, a destructuring).
     if (
-      ((ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) && isJsonParseRef(n)) ||
+      ((ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) &&
+        isJsonParseRef(n)) ||
       destructuresParse(n)
     )
       lines.push(lineOf(n))

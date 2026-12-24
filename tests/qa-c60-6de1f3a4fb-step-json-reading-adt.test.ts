@@ -41,7 +41,13 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const T0 = 1_700_000_000_000
 const ORIGIN = 'http://127.0.0.1:4410'
-const MEMBER = { handle: 'member_a', role: 'member', tenant: 'tenant-a', auth: 'bearer', sameSite: null } as const
+const MEMBER = {
+  handle: 'member_a',
+  role: 'member',
+  tenant: 'tenant-a',
+  auth: 'bearer',
+  sameSite: null,
+} as const
 const ANON = { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null } as const
 
 /** A JSON-shaped body the sealed decoder refuses: `step.json` stays unset (no host reading). */
@@ -52,10 +58,18 @@ const unread = <S extends { json?: unknown; body?: string }>(step: S, body: stri
 
 describe('readStepJson: parsed | absent | unread, never undefined', () => {
   test('a host reading is parsed, whatever its value or body', () => {
-    assert.deepEqual(readStepJson({ json: { a: 1 }, body: '{"a":1}' }), { kind: 'parsed', value: { a: 1 } })
+    assert.deepEqual(readStepJson({ json: { a: 1 }, body: '{"a":1}' }), {
+      kind: 'parsed',
+      value: { a: 1 },
+    })
     assert.deepEqual(readStepJson({ json: null, body: 'null' }), { kind: 'parsed', value: null })
     assert.deepEqual(readStepJson({ json: 0 }), { kind: 'parsed', value: 0 })
-    assert.deepEqual(readStepJson({ json: [], body: '{"a":1,"a":2}' }), { kind: 'parsed', value: [] })
+    assert.deepEqual(readStepJson({ json: [], body: '[]' }), { kind: 'parsed', value: [] })
+  })
+
+  test('a repeated key in the raw body is unread even beside a host json (that value is one last-wins fold)', () => {
+    assert.deepEqual(readStepJson({ json: { a: 2 }, body: '{"a":1,"a":2}' }), { kind: 'unread' })
+    assert.deepEqual(readStepJson({ json: { ok: true }, body: '{"ok":true,"ok":true}' }), { kind: 'unread' })
   })
 
   test('a JSON-shaped body without a host reading is unread (documents, BOM / zero-width leads, XSSI / JSONP guards)', () => {
@@ -66,7 +80,7 @@ describe('readStepJson: parsed | absent | unread, never undefined', () => {
       '\ufeff{"a":1}',
       '\u200b[1]',
       '\u200b \ufeff {"a":1}',
-      ")]}'\n{\"user\":null}",
+      ')]}\'\n{"user":null}',
       'while(1);{"a":1}',
       'for(;;);[1]',
       ' \u200bfor(;;);{"a":1}',
@@ -139,12 +153,15 @@ describe('proof-receipt-2 webhookReadbackBound: an unread pre-probe baseline vet
     assert.ok(b2.body.includes('evt\\/2024\\/abcdef'), 'fixture carries the escaped id')
     assert.equal(bound(stepOf(b2, b2.body, false)), false)
     // Its readable twin (a single key) shows the record pre-existed: vetoed too.
-    assert.equal(bound(stepOf(b2, '{"data":[{"id":"evt\\/2024\\/abcdef","reference":"x"}]}')), false)
+    assert.equal(
+      bound(stepOf(b2, '{"data":[{"id":"evt\\/2024\\/abcdef","reference":"x"}]}')),
+      false,
+    )
   })
 
   test('any unread baseline vetoes, even one that holds no id at all', () => {
     assert.equal(bound(stepOf(b2, '{"data":[],"data":[]}', false)), false)
-    assert.equal(bound(stepOf(b2, ")]}'\n{\"data\":[]}", false)), false)
+    assert.equal(bound(stepOf(b2, ')]}\'\n{"data":[]}', false)), false)
   })
 })
 
@@ -197,7 +214,8 @@ describe('proof-receipt-5 conserved_balance: an unread serial 2xx response never
       vulnClass: 'race_double_spend',
       target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/account/debit' },
       exchangeIds: entries.map(e => e.exchangeId),
-      claimedDelta: 'Three acknowledged concurrent debits of 5 moved the conserved wallet balance by only 5.',
+      claimedDelta:
+        'Three acknowledged concurrent debits of 5 moved the conserved wallet balance by only 5.',
     })
     return verifyReceipt(receipt, { entries: entries.map(withHostCarrier) })
   }
@@ -233,7 +251,14 @@ describe('proof-receipt-5 conserved_balance: an unread serial 2xx response never
 describe('proof-receipt-3 auth_bypass: an XSSI / JSONP-guarded body is unread, never text_body', () => {
   const ROUTE = '/api/admin/settings'
   const verdict = (probeBody: string, probeJson?: unknown) => {
-    const mk = (id: string, arm: 'control' | 'probe', status: number, body: string, json: unknown, idx: number) => ({
+    const mk = (
+      id: string,
+      arm: 'control' | 'probe',
+      status: number,
+      body: string,
+      json: unknown,
+      idx: number,
+    ) => ({
       exchangeId: id,
       seq: idx + 1,
       origin: ORIGIN,
@@ -248,7 +273,7 @@ describe('proof-receipt-3 auth_bypass: an XSSI / JSONP-guarded body is unread, n
         actor: ANON,
         ...(json !== undefined ? { json } : {}),
         body,
-        requestHeaders: arm === 'probe' ? { 'x-forwarded-user': 'synthetic-admin' } : {},
+        requestHeaders: (arm === 'probe' ? { 'x-forwarded-user': 'synthetic-admin' } : {}) as Record<string, string>,
         responseHeaders: { 'content-type': 'application/json' },
       },
     })
@@ -262,7 +287,8 @@ describe('proof-receipt-3 auth_bypass: an XSSI / JSONP-guarded body is unread, n
       exchangeIds: ['ctl', 'prb'],
       browserTraceIds: [],
       oobEventIds: [],
-      claimedDelta: 'A forged proxy identity header bypassed the denied control and returned admin settings.',
+      claimedDelta:
+        'A forged proxy identity header bypassed the denied control and returned admin settings.',
     }
     return verifyReceipt(receipt, { entries })
   }
@@ -277,7 +303,7 @@ describe('proof-receipt-3 auth_bypass: an XSSI / JSONP-guarded body is unread, n
 
   test('a 200 XSSI-guarded denial envelope with no host reading rejects as unread', () => {
     for (const body of [
-      ")]}'\n{\"user\":null,\"error\":\"invalid_token\"}",
+      ')]}\'\n{"user":null,"error":"invalid_token"}',
       'while(1);{"user":null,"error":"invalid_token"}',
       'for(;;);{"user":null,"error":"invalid_token"}',
     ]) {
@@ -292,7 +318,14 @@ describe('proof-receipt-3 auth_bypass: an XSSI / JSONP-guarded body is unread, n
 describe('proof-receipt-7 isUnverifiedTargetProbeStub: an unread target, readback or baseline fails closed', () => {
   const PATH = '/api/v1/exports'
   let clock = 1_000
-  const entry = (id: string, arm: ImpactStep['arm'], method: string, status: number, path: string, json: unknown) => {
+  const entry = (
+    id: string,
+    arm: ImpactStep['arm'],
+    method: string,
+    status: number,
+    path: string,
+    json: unknown,
+  ) => {
     clock += 100
     return {
       exchangeId: id,
@@ -327,7 +360,10 @@ describe('proof-receipt-7 isUnverifiedTargetProbeStub: an unread target, readbac
   const transcript = () => {
     clock = 1_000
     const ctl = entry('ctl', 'control', 'POST', 401, PATH, { error: 'unauthorized' })
-    const pre = entry('pre', 'control', 'GET', 200, `${PATH}/job_1`, { id: 'job_1', title: 'Quarterly plan' })
+    const pre = entry('pre', 'control', 'GET', 200, `${PATH}/job_1`, {
+      id: 'job_1',
+      title: 'Quarterly plan',
+    })
     const probe = entry('probe', 'probe', 'POST', 202, PATH, { jobId: 'job_1', status: 'queued' })
     const rb = entry('rb', 'control', 'GET', 200, `${PATH}/job_1`, {
       id: 'job_1',
@@ -335,7 +371,8 @@ describe('proof-receipt-7 isUnverifiedTargetProbeStub: an unread target, readbac
     })
     return { ctl, pre, probe, rb }
   }
-  const stub = (cited: ReceiptTranscriptEntry[]): boolean => isUnverifiedTargetProbeStub(receipt, cited)
+  const stub = (cited: ReceiptTranscriptEntry[]): boolean =>
+    isUnverifiedTargetProbeStub(receipt, cited)
   const withStep = (e: ReceiptTranscriptEntry, body: string): ReceiptTranscriptEntry => ({
     ...e,
     step: unread(e.step, body),
@@ -349,7 +386,10 @@ describe('proof-receipt-7 isUnverifiedTargetProbeStub: an unread target, readbac
 
   test('an unread readback never verifies the stub', () => {
     const t = transcript()
-    assert.equal(stub([t.ctl, t.probe, withStep(t.rb, '{"id":"job_1","id":"job_1","rows":[]}')]), true)
+    assert.equal(
+      stub([t.ctl, t.probe, withStep(t.rb, '{"id":"job_1","id":"job_1","rows":[]}')]),
+      true,
+    )
   })
 
   test('a readback against an unread pre-probe baseline never verifies the stub', () => {
@@ -361,7 +401,10 @@ describe('proof-receipt-7 isUnverifiedTargetProbeStub: an unread target, readbac
     const t = transcript()
     const doc = entry('probe', 'probe', 'POST', 201, PATH, { id: 'doc_1', title: 'Quarterly plan' })
     assert.equal(stub([t.ctl, doc]), false, 'readable non-stub target')
-    for (const body of ['{"id":"doc_1","id":"doc_1","title":"x"}', ")]}'\n{\"id\":\"doc_1\",\"title\":\"x\"}"])
+    for (const body of [
+      '{"id":"doc_1","id":"doc_1","title":"x"}',
+      ')]}\'\n{"id":"doc_1","title":"x"}',
+    ])
       assert.equal(stub([t.ctl, withStep(doc, body)]), true, body)
   })
 })
@@ -370,8 +413,19 @@ describe('anon-create-entitlement: an unread probe body is soft-denied (c60-e869
   const UPLOAD = '/api/files/upload-pdf'
   const SIBLING = '/api/files/presigned-post-url'
   const TOKEN = 'Bearer tok-alice-0123456789'
-  const actor = (handle: string | null, auth: string) => ({ handle, role: handle ? 'owner' : null, tenant: null, auth })
-  const step = (id: string, arm: string, status: number, body: string, extra: Record<string, unknown> = {}) => ({
+  const actor = (handle: string | null, auth: string) => ({
+    handle,
+    role: handle ? 'owner' : null,
+    tenant: null,
+    auth,
+  })
+  const step = (
+    id: string,
+    arm: string,
+    status: number,
+    body: string,
+    extra: Record<string, unknown> = {},
+  ) => ({
     exchangeId: id,
     origin: ORIGIN,
     step: {
@@ -427,15 +481,24 @@ describe('anon-create-entitlement: an unread probe body is soft-denied (c60-e869
     })
 
   test('noisy TP twin: a probe with a host reading (errors: []) still confirms', () => {
-    const r = run({ json: { data: { id: 'd-91' }, errors: [] } })
+    const r = run({ json: { data: { id: 'd-91' }, errors: [] }, body: '{"data":{"id":"d-91"},"errors":[]}' })
     assert.equal(r.confirmed, true, r.reason)
+  })
+
+  test('a host json beside the repeated-key body is still soft-denied (one last-wins fold)', () => {
+    const r = run({ json: { data: { id: 'd-91' }, errors: [] } })
+    assert.equal(r.confirmed, false)
+    assert.equal(r.rejectedBy, 'probe_denied')
   })
 
   test('the repeated `errors` key (first reading "auth required") never clears the soft-denial veto', () => {
     const r = run({})
     assert.equal(r.confirmed, false)
     assert.equal(r.rejectedBy, 'probe_denied')
-    assert.equal((r.evidence as { probeDeniedBy?: string } | undefined)?.probeDeniedBy, 'soft_denied_legacy')
+    assert.equal(
+      (r.evidence as { probeDeniedBy?: string } | undefined)?.probeDeniedBy,
+      'soft_denied_legacy',
+    )
   })
 })
 
@@ -445,7 +508,9 @@ describe('credential-provenance: an unread probe or control vetoes the credentia
   const entry = (id: 'ctl' | 'prb', over: Over, sentinel: boolean): HostTranscriptEntry => {
     const probe = id === 'prb'
     const json = probe ? RECORDS : { error: 'unauthorized' }
-    const auth = sentinel ? { authorization: `Bearer ${KERNEL_SYNTHETIC_INVALID_BEARER_SENTINEL}` } : { 'x-forwarded-for': '127.0.0.1' }
+    const auth = sentinel
+      ? { authorization: `Bearer ${KERNEL_SYNTHETIC_INVALID_BEARER_SENTINEL}` }
+      : { 'x-forwarded-for': '127.0.0.1' }
     return {
       exchangeId: id,
       origin: 'https://portal.acme.test',
@@ -491,15 +556,22 @@ describe('credential-provenance: an unread probe or control vetoes the credentia
   }
   const drop = (body: string): Over => ({ json: undefined, body })
   const CTL_REPEATED = '{"error":"forbidden","error":"ok"}'
-  const PRB_REPEATED = '{"records":[{"id":"rec-1"}],"records":[{"id":"rec-1","email":"ops@acme.test"}]}'
+  const PRB_REPEATED =
+    '{"records":[{"id":"rec-1"}],"records":[{"id":"rec-1","email":"ops@acme.test"}]}'
   const SENTINEL_REPEATED = '{"status":403,"data":{"email":"a@b.c"},"status":200}'
 
   test('noisy TP twins: readable sentinel and header-differential roots stay allowed', () => {
     assert.equal(allows({}, {}), true)
-    assert.equal(allows({ json: { error: 'ok' }, body: CTL_REPEATED }, {}), true)
-    assert.equal(allows({}, { json: { status: 200, data: { email: 'a@b.c' } }, body: SENTINEL_REPEATED }), true)
+    assert.equal(allows({ json: { error: 'ok' }, body: '{"error":"ok"}' }, {}), true)
+    const sentinel = { status: 200, data: { email: 'a@b.c' } }
+    assert.equal(allows({}, { json: sentinel, body: JSON.stringify(sentinel) }), true)
     assert.equal(allows({}, {}, false), true)
-    assert.equal(allows({}, { json: RECORDS, body: PRB_REPEATED }, false), true)
+  })
+
+  test('a host json beside a repeated-key body is unread too (the last-wins fold never clears a veto)', () => {
+    assert.equal(allows({ json: { error: 'ok' }, body: CTL_REPEATED }, {}), false)
+    assert.equal(allows({}, { json: { status: 200, data: { email: 'a@b.c' } }, body: SENTINEL_REPEATED }), false)
+    assert.equal(allows({}, { json: RECORDS, body: PRB_REPEATED }, false), false)
   })
 
   test('an unread control triggers the echo veto', () => {
@@ -545,7 +617,10 @@ describe('composite-terminal bodyTriviality: unread is neither substantive data 
       ...(x.json !== undefined ? { json: x.json } : {}),
       body: x.body ?? (x.json !== undefined ? JSON.stringify(x.json) : ''),
       ...(x.requestJson === undefined ? {} : { requestJson: x.requestJson }),
-      requestHeaders: { authorization: `Bearer ct-${persona.handle}-token`, 'content-type': 'application/json' },
+      requestHeaders: {
+        authorization: `Bearer ct-${persona.handle}-token`,
+        'content-type': 'application/json',
+      },
       responseHeaders: { 'content-type': 'application/json' },
     }
     return {
@@ -561,7 +636,10 @@ describe('composite-terminal bodyTriviality: unread is neither substantive data 
   const guard = (
     term: HostTranscriptEntry,
     entries: HostTranscriptEntry[],
-    o: Pick<RoleMutationProtectedEffectContext, 'postRbIds' | 'preChainControlIds' | 'chainExchangeIds' | 'hasEntryBody'>,
+    o: Pick<
+      RoleMutationProtectedEffectContext,
+      'postRbIds' | 'preChainControlIds' | 'chainExchangeIds' | 'hasEntryBody'
+    >,
   ): string | null =>
     evaluateRoleMutationProtectedEffectGuard({
       termEx: term,
@@ -576,29 +654,88 @@ describe('composite-terminal bodyTriviality: unread is neither substantive data 
   test('isSubstRoleRb: an unread protected-effect readback is not substantive', () => {
     const USER = '/v1/scim/users/usr_m7k2q9'
     const VAULT = '/v1/audit/vault'
-    const elevated = { id: 'usr_m7k2q9', tenantId: 'org_a', email: 'member.a@org-a.example', role: 'admin' }
-    const vaultBody = { tenantId: 'org_a', entries: [{ id: 'aud_40917', actor: 'usr_owner_1', action: 'billing.export' }] }
-    const ctl = entry({ id: 'ctl', arm: 'control', method: 'PATCH', path: USER, status: 403, json: { error: 'forbidden' }, requestJson: { role: 'admin' }, ts: 20 })
-    const prb = entry({ id: 'prb', method: 'PATCH', path: USER, json: elevated, requestJson: { role: 'admin' }, ts: 30 })
-    const vaultCtl = entry({ id: 'vault_ctl', arm: 'control', path: VAULT, status: 403, json: { error: 'forbidden' }, ts: 10 })
+    const elevated = {
+      id: 'usr_m7k2q9',
+      tenantId: 'org_a',
+      email: 'member.a@org-a.example',
+      role: 'admin',
+    }
+    const vaultBody = {
+      tenantId: 'org_a',
+      entries: [{ id: 'aud_40917', actor: 'usr_owner_1', action: 'billing.export' }],
+    }
+    const ctl = entry({
+      id: 'ctl',
+      arm: 'control',
+      method: 'PATCH',
+      path: USER,
+      status: 403,
+      json: { error: 'forbidden' },
+      requestJson: { role: 'admin' },
+      ts: 20,
+    })
+    const prb = entry({
+      id: 'prb',
+      method: 'PATCH',
+      path: USER,
+      json: elevated,
+      requestJson: { role: 'admin' },
+      ts: 30,
+    })
+    const vaultCtl = entry({
+      id: 'vault_ctl',
+      arm: 'control',
+      path: VAULT,
+      status: 403,
+      json: { error: 'forbidden' },
+      ts: 10,
+    })
     const run = (rb: HostTranscriptEntry) =>
       guard(prb, [vaultCtl, ctl, rb], {
         postRbIds: ['rb'],
         preChainControlIds: ['vault_ctl'],
         chainExchangeIds: ['prb'],
-        hasEntryBody: e => e.step.json !== undefined || (typeof e.step.body === 'string' && e.step.body.trim().length > 0),
+        hasEntryBody: e =>
+          e.step.json !== undefined ||
+          (typeof e.step.body === 'string' && e.step.body.trim().length > 0),
       })
-    const REPEATED = '{"tenantId":"org_a","tenantId":"org_a","entries":[{"id":"aud_40917","action":"billing.export"}]}'
-    assert.equal(run(entry({ id: 'rb', path: VAULT, json: vaultBody, ts: 40 })), null, 'readable readback')
-    assert.equal(run(entry({ id: 'rb', path: VAULT, json: vaultBody, body: REPEATED, ts: 40 })), null, 'parsed twin')
-    assert.equal(run(entry({ id: 'rb', path: VAULT, body: REPEATED, ts: 40 })), ROLE_MUTATION_PROTECTED_EFFECT_HINT)
+    const REPEATED =
+      '{"tenantId":"org_a","tenantId":"org_a","entries":[{"id":"aud_40917","action":"billing.export"}]}'
+    assert.equal(
+      run(entry({ id: 'rb', path: VAULT, json: vaultBody, ts: 40 })),
+      null,
+      'readable readback',
+    )
+    assert.equal(
+      run(entry({ id: 'rb', path: VAULT, json: vaultBody, body: REPEATED, ts: 40 })),
+      ROLE_MUTATION_PROTECTED_EFFECT_HINT,
+      'a host json beside a repeated-key body is unread',
+    )
+    assert.equal(
+      run(entry({ id: 'rb', path: VAULT, body: REPEATED, ts: 40 })),
+      ROLE_MUTATION_PROTECTED_EFFECT_HINT,
+    )
   })
 
   test('isBareDenial: an unread intervening denial never excuses the written-field delta', () => {
     const USER = '/v1/users/42'
-    const term = entry({ id: 'prb', method: 'PATCH', path: USER, json: { id: '42', role: 'admin' }, requestJson: { role: 'admin' }, ts: 30 })
+    const term = entry({
+      id: 'prb',
+      method: 'PATCH',
+      path: USER,
+      json: { id: '42', role: 'admin' },
+      requestJson: { role: 'admin' },
+      ts: 30,
+    })
     const read = (id: string, role: string, ts: number) =>
-      entry({ id, arm: 'control', path: USER, json: { id: '42', role, bio: 'a' }, persona: VICTIM, ts })
+      entry({
+        id,
+        arm: 'control',
+        path: USER,
+        json: { id: '42', role, bio: 'a' },
+        persona: VICTIM,
+        ts,
+      })
     const run = (ctl: HostTranscriptEntry) => {
       const all = [read('bl', 'member', 10), ctl, read('rb', 'admin', 50)]
       return guard(term, all, {
@@ -609,19 +746,41 @@ describe('composite-terminal bodyTriviality: unread is neither substantive data 
       })
     }
     const denial = (status: number, over: { json?: unknown; body?: string }) =>
-      entry({ id: 'ctl', arm: 'control', method: 'PATCH', path: USER, status, requestJson: { role: 'admin' }, ts: 20, ...over })
+      entry({
+        id: 'ctl',
+        arm: 'control',
+        method: 'PATCH',
+        path: USER,
+        status,
+        requestJson: { role: 'admin' },
+        ts: 20,
+        ...over,
+      })
     for (const status of [403, 404]) {
-      assert.equal(run(denial(status, { json: { error: 'forbidden' } })), null, `${status} readable denial`)
+      assert.equal(
+        run(denial(status, { json: { error: 'forbidden' } })),
+        null,
+        `${status} readable denial`,
+      )
       assert.equal(run(denial(status, { json: {}, body: '{}' })), null, `${status} trivial denial`)
       assert.equal(run(denial(status, { body: '' })), null, `${status} empty denial`)
-      assert.equal(run(denial(status, { body: '{"error":"x","error":"y"}' })), ROLE_MUTATION_PROTECTED_EFFECT_HINT)
+      assert.equal(
+        run(denial(status, { body: '{"error":"x","error":"y"}' })),
+        ROLE_MUTATION_PROTECTED_EFFECT_HINT,
+      )
     }
   })
 })
 
 describe('crypto-forgery batchRecordSliceFp: only the sealed reading fingerprints a readback', () => {
   const FOREIGN = '/api/v1/secrets/sec_foreign_2'
-  const mk = (id: string, method: string, path: string, ts: number, extra: Partial<ImpactStep>): HostTranscriptEntry => ({
+  const mk = (
+    id: string,
+    method: string,
+    path: string,
+    ts: number,
+    extra: Partial<ImpactStep>,
+  ): HostTranscriptEntry => ({
     exchangeId: id,
     seq: ts,
     timestampMs: ts,
@@ -644,13 +803,22 @@ describe('crypto-forgery batchRecordSliceFp: only the sealed reading fingerprint
   const fp = batchRecordSliceFp('sec_foreign_2', 'sec_other_9', batch)
   const rec = { id: 'sec_foreign_2', label: 'x' }
 
-  test('noisy TP twin: a parsed readback record fingerprints (even beside a repeated-key body)', () => {
+  test('noisy TP twin: a parsed readback record fingerprints', () => {
     assert.notEqual(fp(mk('rb', 'GET', FOREIGN, 3_000, { json: rec, body: JSON.stringify(rec) })), null)
-    assert.notEqual(fp(mk('rb', 'GET', FOREIGN, 3_000, { json: rec, body: '{"id":"sec_foreign_2","id":"x"}' })), null)
+    assert.notEqual(fp(mk('rb', 'GET', FOREIGN, 3_000, { json: rec })), null)
+  })
+
+  test('a host json beside a repeated-key body never fingerprints', () => {
+    const body = '{"id":"sec_foreign_2","label":"y","label":"x"}'
+    assert.equal(fp(mk('rb', 'GET', FOREIGN, 3_000, { json: rec, body })), null)
   })
 
   test('an unread or absent readback body never fingerprints (no last-wins re-parse)', () => {
-    for (const body of ['{"id":"sec_foreign_2","label":"x","label":"y"}', JSON.stringify(rec), 'id=sec_foreign_2'])
+    for (const body of [
+      '{"id":"sec_foreign_2","label":"x","label":"y"}',
+      JSON.stringify(rec),
+      'id=sec_foreign_2',
+    ])
       assert.equal(fp(mk('rb', 'GET', FOREIGN, 3_000, { body })), null, body)
   })
 })
@@ -694,13 +862,16 @@ describe('no-kernel-bare-json-parse: every JSON.parse spelling and body-field re
       assert.equal(v.length, 1, src)
       assert.match(v[0]!, /bare JSON\.parse \(1 > debt 0\)/, src)
     }
-    assert.deepEqual(check({ [ORACLE]: "export const label = 'JSON.parse(x)'\n// JSON.parse(y)" }), [])
+    assert.deepEqual(
+      check({ [ORACLE]: "export const label = 'JSON.parse(x)'\n// JSON.parse(y)" }),
+      [],
+    )
   })
 
   test('each body-field spelling trips the body ban inside general debt', () => {
     for (const src of [
       'export const f = (s) => JSON.parse(s.body)',
-      "export const f = (s) => JSON.parse(String(s.step.body))",
+      'export const f = (s) => JSON.parse(String(s.step.body))',
       "export const f = (s) => JSON.parse(s.body ?? '')",
       "export const f = (s) => JSON.parse(s.body || '{}')",
       'export const f = (s) => JSON.parse(s.responseBody.trim())',
