@@ -170,6 +170,30 @@ function t08Multipart(c: CorpusCase): void {
 
 const OVERRIDDEN = new Set(['PATCH', 'PUT', 'DELETE'])
 function t17MethodOverride(c: CorpusCase): void {
+  // A target names a recorded request, so its verb follows that request (the probe first): a request that keeps its verb
+  // (a JSON body is no form submission) keeps its target too. Bound before any verb is rewritten.
+  const byProbe = [...c.exchanges].sort(
+    (a, b) => Number(b.arm === 'probe') - Number(a.arm === 'probe'),
+  )
+  const follow = (
+    method: string | undefined,
+    pq: string | undefined,
+    set: (m: string) => void,
+  ): (() => void) => {
+    const named = byProbe.find(
+      ex => ex.method === method && (pq === undefined || ex.pathAndQuery === pq),
+    )
+    return () => {
+      if (named !== undefined) set(named.method)
+    }
+  }
+  const pr = c.proofReceipt
+  const targets = [
+    ...(pr ? [follow(pr.targetMethod, pr.targetPathAndQuery, m => (pr.targetMethod = m))] : []),
+    ...[c.composite?.hop1TargetOverride, c.composite?.hop2TargetOverride].flatMap(o =>
+      o ? [follow(o.method, o.pathAndQuery, m => (o.method = m))] : [],
+    ),
+  ]
   for (const ex of c.exchanges) {
     if (!OVERRIDDEN.has(ex.method)) continue
     const verb = ex.method
@@ -180,10 +204,7 @@ function t17MethodOverride(c: CorpusCase): void {
     ex.requestJson = `_method=${verb}${rest === '' ? '' : `&${rest}`}`
     setRequestHeader(ex, 'Content-Type', FORM_MEDIA)
   }
-  const pr = c.proofReceipt
-  if (pr?.targetMethod !== undefined && OVERRIDDEN.has(pr.targetMethod)) pr.targetMethod = 'POST'
-  for (const o of [c.composite?.hop1TargetOverride, c.composite?.hop2TargetOverride])
-    if (o?.method !== undefined && OVERRIDDEN.has(o.method)) o.method = 'POST'
+  for (const retarget of targets) retarget()
 }
 
 function t18Brackets(c: CorpusCase): void {

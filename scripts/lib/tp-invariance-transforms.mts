@@ -312,9 +312,9 @@ const SESSION: readonly WireTransform[] = [
       const own = headerKey(ex.requestHeaders, 'cookie')
       const wire = own !== undefined ? ex.requestHeaders![own]! : p.headerValue
       // Benign siblings ride on the principal's own recorded cookie line. A scrubbed custody plane (identity only in
-      // the host fingerprint) has no line to extend: stamping a bare sibling line onto every principal would invent an
-      // identical caller-supplied credential plane, which the kernel rightly reads as one principal.
-      if (wire.trim() === '') continue
+      // the host fingerprint or the exchange's broker custody) has no line to extend: stamping a line there would invent
+      // a caller-supplied credential plane, which the kernel rightly reads as one principal.
+      if (wire.trim() === '' || (own === undefined && ex.wireAuthCustody)) continue
       const rest = { ...ex.requestHeaders }
       if (own !== undefined) delete rest[own]
       ex.requestHeaders = { ...rest, [own ?? p.headerName]: `csrftoken=c5rf; ${wire}; theme=dark` }
