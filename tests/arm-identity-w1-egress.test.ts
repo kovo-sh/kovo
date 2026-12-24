@@ -30,6 +30,11 @@ import {
   freezeHostArmIdentity,
   type HostArmIdentity,
 } from '../src/server/core/ports/arm-identity-port.ts'
+import { signHostRecord, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
+import {
+  assessHostFactCredit,
+  sealHostFactEvidence,
+} from '../src/server/host-fact-evidence-view.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { armIdentitiesAdmit } from '../src/server/kernel/support/arm-identity-relation.ts'
 import { toOracleExchange } from '../src/server/verify/replay/kernel-input-snapshot-hydrator.ts'
@@ -744,4 +749,79 @@ test('KIS: explicit null is unattested, extended-capsule facts carry identities,
     'a pre-W1 capsule reads absent as legacy',
   )
   assert.deepEqual(read({ armIdentitySchemaVersion: 2 }), { ok: false, reason: 'invalid_capsule' })
+})
+
+test('systemic-26b15aeae5: an omitted header plane seals unrecorded; only a recorded {} is an observed empty plane', () => {
+  const KEY = 'seal-key-header-plane-26b1'
+  const entry = (id: string, seq: number, headers: Record<string, unknown>): HostTranscriptEntry => {
+    const unsigned: Omit<HostTranscriptEntry, 'hostSignature'> = {
+      exchangeId: id,
+      seq,
+      timestampMs: 1000 + seq,
+      step: {
+        id,
+        arm: 'probe',
+        method: 'GET',
+        route: '/api/items/1',
+        pathAndQuery: '/api/items/1',
+        status: 200,
+        actor: { handle: 'alice', role: 'member', tenant: 'tenant-a', auth: 'bearer', sameSite: null },
+        body: '{"id":1}',
+        ...headers,
+      },
+    }
+    return { ...unsigned, hostSignature: signHostRecord(unsigned, KEY) }
+  }
+  const log = HostFactLog.fromTranscript({
+    entries: [
+      entry('hdr-omitted', 1, {}),
+      entry('hdr-null', 2, { requestHeaders: null, responseHeaders: null }),
+      entry('hdr-empty', 3, { requestHeaders: {}, responseHeaders: {} }),
+    ],
+  })
+  const sealed = sealHostFactEvidence(log, KEY)
+  assert.equal(sealed.claimed.size, 0, 'every entry verifies under the key')
+  const accept = (id: string) => {
+    const ref = sealed.view.ref(id)
+    assert.ok(!('suffix' in ref), `${id} is sealed`)
+    return sealed.view.wireHeaders(ref, 'request', 'accept')
+  }
+  const UNRECORDED = { kind: 'unobserved', suffix: 'headers_unrecorded' }
+  // Two arms with no recorded request headers never bind on "no Accept": the plane is unobserved, never `[]`.
+  assert.deepEqual(accept('hdr-omitted'), UNRECORDED)
+  assert.deepEqual(accept('hdr-null'), UNRECORDED)
+  assert.deepEqual(accept('hdr-empty'), [])
+  // An unrecorded response header plane is an unreadable capture: it never credits; an observed `{}` plane does.
+  assert.equal(assessHostFactCredit(sealed, 'hdr-omitted'), false)
+  assert.equal(assessHostFactCredit(sealed, 'hdr-null'), false)
+  assert.equal(assessHostFactCredit(sealed, 'hdr-empty'), true)
+})
+
+test('systemic-26b15aeae5: an in-process empty header plane survives the signed transcript round trip as observed', () => {
+  const KEY = 'seal-key-header-roundtrip-26b1'
+  const live = new HostFactLog({ signingKey: KEY, runId: 'run-hdr-26b1' })
+  live.recordExchange({
+    exchangeId: 'run-hdr-26b1:x1',
+    seq: 1,
+    method: 'GET',
+    origin: 'http://127.0.0.1:1',
+    pathAndQuery: '/api/items/1',
+    status: 200,
+    requestHeaders: {},
+    rawRequestBody: null,
+    responseHeaders: {},
+    rawResponseBody: '{"id":1}',
+    startedAt: 1_000_100,
+    endedAt: 1_000_107,
+    durationMs: 7,
+    timestampMs: 1_000_100,
+  })
+  const [signed] = live.toHostSignedTranscript().entries
+  assert.deepEqual(signed?.step.requestHeaders, {}, 'the observed empty request plane is projected, not omitted')
+  assert.deepEqual(signed?.step.responseHeaders, {}, 'the observed empty response plane is projected, not omitted')
+  const rebuilt = sealHostFactEvidence(HostFactLog.fromTranscript(live.toHostSignedTranscript()), KEY)
+  const ref = rebuilt.view.ref('run-hdr-26b1:x1')
+  assert.ok(!('suffix' in ref))
+  assert.deepEqual(rebuilt.view.wireHeaders(ref, 'request', 'accept'), [])
+  assert.equal(assessHostFactCredit(rebuilt, 'run-hdr-26b1:x1'), true)
 })

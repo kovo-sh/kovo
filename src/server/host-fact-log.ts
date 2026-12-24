@@ -982,12 +982,10 @@ function sealedResponseJson(fact: HostExchangeFact): SealedResponseReading {
 function projectedResponseHeaders(
   fact: HostExchangeFact,
   reading: SealedResponseReading,
-): Record<string, string> | undefined {
-  const headers =
-    reading.kind === 'cut' && !carriesBrokerCutMark(fact.responseHeaders)
+): Record<string, string> {
+  return reading.kind === 'cut' && !carriesBrokerCutMark(fact.responseHeaders)
       ? { ...fact.responseHeaders, [BROKER_CUT_MARK_HEADER]: '1' }
       : { ...fact.responseHeaders }
-  return Object.keys(headers).length > 0 ? headers : undefined
 }
 
 function safeJsonParse(raw: string | null | undefined): unknown {
@@ -1727,8 +1725,8 @@ export class HostFactLog {
         fact.rawRequestBody !== null && requestJsonReading(fact.rawRequestBody).kind === 'ambiguous'
           ? fact.rawRequestBody
           : undefined,
-      requestHeaders:
-        Object.keys(fact.requestHeaders).length > 0 ? { ...fact.requestHeaders } : undefined,
+      // systemic-26b15aeae5: an observed empty header plane stays `{}`; omitting it would rebuild as unrecorded.
+      requestHeaders: { ...fact.requestHeaders },
       responseHeaders: projectedResponseHeaders(fact, reading),
       secretMatches:
         fact.secretMatches && fact.secretMatches.length > 0 ? [...fact.secretMatches] : undefined,
