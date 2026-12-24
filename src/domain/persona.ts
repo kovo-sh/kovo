@@ -80,6 +80,9 @@ const personaVerifyPathSchema = z
   )
   .optional()
 
+/** The name a login persona types into the sign-in field. */
+const personaSignInNames = ['email', 'username'] as const
+
 const personaLoginConfigFields = z.object({
   adapter: z.preprocess(
     raw => canonicalPersonaLoginAdapter(raw) ?? raw,
@@ -91,6 +94,8 @@ const personaLoginConfigFields = z.object({
     .max(320)
     .transform(v => v || undefined)
     .optional(),
+  // What `email` holds: some apps sign in by username (absent on a persona stored before: see `personaSignsInWith`).
+  signInWith: z.enum(personaSignInNames).optional(),
   loginUrl: personaLoginUrl.optional(),
   emailField: z.string().trim().min(1).max(64).optional(),
   passwordField: z.string().trim().min(1).max(64).optional(),
@@ -130,6 +135,17 @@ export const personaLoginConfigSchema = personaLoginConfigFields.superRefine((va
   }
 })
 export type PersonaLoginConfig = z.output<typeof personaLoginConfigSchema>
+
+/**
+ * Whether `email` holds an email address or a username. A persona stored without the kind (added with a username in
+ * `--email`, or in the dashboard) signs in by email only when the name has the `@` every email address has. The CLI
+ * reads stored personas the same way (`packages/cli/src/persona-scan.mjs`).
+ */
+export function personaSignsInWith(
+  config: Pick<PersonaLoginConfig, 'email' | 'signInWith'>,
+): (typeof personaSignInNames)[number] {
+  return config.signInWith ?? (config.email?.includes('@') ? 'email' : 'username')
+}
 
 /**
  * Persona edit payload: an omitted key keeps the stored value, an explicit `null` (or an empty email) clears it.

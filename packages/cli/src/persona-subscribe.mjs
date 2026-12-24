@@ -405,9 +405,9 @@ function verdict(webhooks, checkout, { handle, again, test }) {
   }
 }
 
-/** The account's sign-in email, or `--email` for an account that has none (cookie, token). */
+/** The account's sign-in email, or `--email` for an account that has none (a username, cookie or token). */
 function accountEmail(detail, persona, flags) {
-  const stored = detail.personas.find(p => p?.id === persona.id)?.loginConfig?.email
+  const stored = persona.signInWith === 'email' ? detail.personas.find(p => p?.id === persona.id)?.loginConfig?.email : null
   const known = typeof stored === 'string' && stored !== '' ? stored : null
   if (known !== null && flags.email !== undefined && flags.email !== known)
     throw usage(`Persona ${persona.handle} signs in with another email: drop --email.`, EXAMPLE)
