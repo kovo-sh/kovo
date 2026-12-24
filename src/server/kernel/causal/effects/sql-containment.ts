@@ -170,32 +170,32 @@ function hexDigit(ch: string): number {
   const lower = c | 32
   return lower >= 97 && lower <= 102 ? lower - 87 : -1
 }
-/** One lenient percent-decoding layer: every `%HH` becomes its byte, any other `%` stays (a server's lenient decode). */
-function percentDecodeLayer(text: string): string {
-  let out = ''
+/**
+ * The fixpoint of lenient percent-decoding (every `%HH` becomes its byte, any other `%` stays), in one linear pass:
+ * two `%HH` redexes never overlap (`%` is no hex digit), so every decoding order reaches this one normal form, and a
+ * byte decoded now completes a new redex only as its last character (the stack never holds one).
+ */
+function percentDecodeFixpoint(text: string): string {
+  const out: string[] = []
   for (let k = 0; k < text.length; k++) {
-    const hi = text.charAt(k) === '%' ? hexDigit(text.charAt(k + 1)) : -1
-    const lo = hi >= 0 ? hexDigit(text.charAt(k + 2)) : -1
-    if (lo < 0) {
-      out += text.charAt(k)
-      continue
+    out.push(text.charAt(k))
+    for (let n = out.length; n >= 3 && out[n - 3] === '%'; n = out.length) {
+      const hi = hexDigit(out[n - 2]!)
+      const lo = hi >= 0 ? hexDigit(out[n - 1]!) : -1
+      if (lo < 0) break
+      out.length = n - 3
+      out.push(String.fromCharCode(hi * 16 + lo))
     }
-    out += String.fromCharCode(hi * 16 + lo)
-    k += 2
   }
-  return out
+  return out.join('')
 }
 /**
- * Whether client bytes `text` carry `quote` raw or under any percent-decoding layer (each changed layer is strictly
- * shorter, so the walk ends): the server reads a request byte at whichever layer its router or framework decodes.
+ * Whether client bytes `text` carry `quote` raw or under any percent-decoding layer: the server reads a request byte at
+ * whichever layer its router or framework decodes. A quote is never part of a `%HH` redex, so it survives every later
+ * layer: some layer carries it iff the decoding fixpoint does.
  */
 function carriesQuote(text: string, quote: string): boolean {
-  for (let layer = text; ;) {
-    if (layer.includes(quote)) return true
-    const next = percentDecodeLayer(layer)
-    if (next === layer) return false
-    layer = next
-  }
+  return text.includes(quote) || percentDecodeFixpoint(text).includes(quote)
 }
 /** The route's client texts (`[recorded origin, URL origin + path]`, the adapter's sealed route), else `null`. */
 function routeTexts(route: string): readonly string[] | null {
