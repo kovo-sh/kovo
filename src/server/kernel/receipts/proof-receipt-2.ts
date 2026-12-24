@@ -475,6 +475,8 @@ export function webhookReadbackBound(
    * non-JSON, empty or scalar 2xx holds no record plane) WITHOUT `id` in its raw text or its canonical JSON re-serialization.
    * c60-def5d72353: absence is universal over EVERY such pre-probe baseline: one that already served `id` (in any body
    * plane) vetoes the bind, so a stale baseline lacking the id never outvotes a later one that held it.
+   * P0 338977a7a1: a JSON-shaped baseline with no single host reading (repeated key, malformed or cut) may serve `id`
+   * in any reading, so it vetoes too (fail closed): an unread baseline is never evidence of absence.
    */
   const absentBefore = (readback: ImpactStep, sent: string, id: string): boolean => {
     const needles = [id, JSON.stringify(id).slice(1, -1)]
@@ -489,6 +491,7 @@ export function webhookReadbackBound(
           stepSpanBefore(b, probe),
       )
     const served = ({ b, parsed }: (typeof baselines)[number]): boolean =>
+      stepJsonUnread(b) ||
       [b.body, parsed === undefined ? undefined : JSON.stringify(parsed)].some(
         t => typeof t === 'string' && needles.some(n => t.includes(n)),
       )
