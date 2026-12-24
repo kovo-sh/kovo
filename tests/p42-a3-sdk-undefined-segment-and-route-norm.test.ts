@@ -65,10 +65,7 @@ async function runRound(body: string): Promise<{ out: string; wire: string[] }> 
   `
   const { script } = compileProveScript(source, 'p42-a3.js', false)
   try {
-    const out = await settleFromRealm(
-      vmContext,
-      script.runInContext(vmContext) as Promise<string>,
-    )
+    const out = await settleFromRealm(vmContext, script.runInContext(vmContext) as Promise<string>)
     return { out, wire }
   } finally {
     state.clock.end()
