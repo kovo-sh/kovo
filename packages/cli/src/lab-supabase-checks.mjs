@@ -2,26 +2,32 @@
 // normally runs on secrets anyone can read in the Supabase CLI's source; against such a stack every cross-account finding
 // would be fabricated. So once the app answers, Kovo asks the stack from inside its own server, through the gateway:
 //
-//   controls   the lab's own anon key, service_role key and a seeded account work (else refusals prove nothing)
+//   controls   the lab's own anon key, service_role key, S3 access key and a seeded account work (else refusals prove
+//              nothing)
 //   forged     tokens signed with the CLI's public secret or a made-up one, the CLI's published keys, an unsigned token,
-//              keys used beyond their role, a wrong password, the CLI's default database password
+//              keys used beyond their role, a wrong password, a changed signed URL, made-up S3 access keys, the CLI's
+//              default database password
 //
 // Any forged credential that gets a 2xx fails the boot, and so does an answer that is neither a success nor the refusal
 // that check expects (`unproven`). Tokens are built here and travel on stdin, never on a command line; only each answer's
 // status, error code and user id come back.
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { s3SignedHeaders } from './lab-emulate.mjs'
 import { lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, serviceContainer } from './lab-network.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {import('./lab-emulate.mjs').CredentialCheck} CredentialCheck
- * @typedef {{ jwtSecret: string, anonKey: string, serviceRoleKey: string }} SupabaseKeys the lab's own minted values
+ * @typedef {{ jwtSecret: string, anonKey: string, serviceRoleKey: string, s3AccessKeyId: string,
+ *   s3SecretAccessKey: string }} SupabaseKeys the lab's own minted values
  * @typedef {{ kind: 'on', email: string, password: string } | { kind: 'off', email: string }} PasswordSignIn whether the
  *   app's Supabase config lets accounts sign in by email and password, and a seeded account
  * @typedef {{ method: 'GET' | 'POST', path: string, headers: Record<string, string>, body: string | null }} GatewayRequest
  * @typedef {{ status: number, code: string | null, userId: string | null }} GatewayAnswer `status` 0: no answer
  * @typedef {{ service: string, tried: string, request: GatewayRequest, passes: (answer: GatewayAnswer) => boolean }}
  *   GatewayCheck `passes`: the answer is the one this check needs (a control's success, a forged credential's refusal)
+ * @typedef {{ kind: 'refused' } | { kind: 'allowed' } | { kind: 'unread', reason: string }} AnonBuckets whether the app's
+ *   own policies on `storage.buckets` let `anon` create a bucket
  * @typedef {{ kind: 'proven', checks: CredentialCheck[] }
  *   | { kind: 'failed', checks: CredentialCheck[], fixBy: 'kovo' | 'compose_file', hint: string }} SupabaseProof
  */
@@ -36,6 +42,8 @@ export const PUBLIC_CLI_DEFAULTS = Object.freeze({
   publishableKey: ['sb', 'publishable', 'ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH'].join('_'),
   secretKey: ['sb', 'secret', 'N7UND0UgjKTVK-Uodkm0Hg_xSvEMPvz'].join('_'),
   dbPassword: 'postgres',
+  s3AccessKeyId: '625729a08b95bf1b7ff351a663f3a23c',
+  s3SecretAccessKey: '850181e4652dd023b7a98c58ae0d2d34bd487ee0cc3254aed6eda37307425907',
 })
 /** The fixed claims of the CLI's published demo keys, in its order. */
 const DEMO_CLAIMS = Object.freeze({ iss: 'supabase-demo', exp: 1983812996 })
@@ -46,9 +54,15 @@ const DB_ROLES = Object.freeze(['postgres', 'supabase_admin', 'authenticator'])
 
 const REST = 'Supabase PostgREST'
 const AUTH = 'Supabase Auth'
+const STORAGE = 'Supabase Storage'
 const DB = 'Supabase Postgres'
 const REST_ROOT = '/rest/v1/'
 const ADMIN_USERS = '/auth/v1/admin/users'
+const BUCKETS = '/storage/v1/bucket'
+/** S3's own API at the gateway; its root lists the buckets. */
+const S3_ROOT = '/storage/v1/s3/'
+/** An object no lab has: a forged credential that got past Storage's checks would be told so, which is no refusal. */
+const NO_OBJECT = 'kovo-check/no-such-object'
 /** PostgREST refuses a token issued over 30 seconds in the future, and a sandbox VM's clock can lag the host's. */
 const CLOCK_SKEW_S = 3600
 
@@ -91,12 +105,13 @@ export const demoJwt = role =>
 
 const bearer = token => ({ apikey: token, authorization: `Bearer ${token}` })
 const get = (path, headers) => ({ method: /** @type {const} */ ('GET'), path, headers, body: null })
-const signIn = (anonKey, email, password) => ({
-  method: /** @type {const} */ ('POST'),
-  path: '/auth/v1/token?grant_type=password',
-  headers: { ...bearer(anonKey), 'content-type': 'application/json' },
-  body: JSON.stringify({ email, password }),
+const post = (path, headers, body) => ({
+  method: /** @type {const} */ ('POST'), path, headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body),
 })
+/** Every bucket, asked with an S3 access key. @param {string} url @param {number} now epoch ms */
+const listS3 = (url, now, keyId, secret) =>
+  get(S3_ROOT, s3SignedHeaders({ method: 'GET', url: new URL(S3_ROOT, url), region: 'local', keyId, secret, now }))
+const signIn = (anonKey, email, password) => post('/auth/v1/token?grant_type=password', bearer(anonKey), { email, password })
 
 const succeeded = a => a.status >= 200 && a.status < 300
 /** PostgREST could not verify the token (its error group 3). */
@@ -105,12 +120,18 @@ const jwtRefused = a => a.status === 401 && /^PGRST30\d$/.test(a.code ?? '')
 const roleRefused = a => (a.status === 401 || a.status === 403) && a.code === '42501'
 const authRefused = a => a.status === 401 || a.status === 403
 const forbidden = a => a.status === 403
+/** Storage answers HTTP 400 to most refusals; its own error code tells them apart from a missing bucket or object. */
+const storageRefused = a => a.status === 400 && a.code === 'AccessDenied'
+const signedUrlRefused = a => a.status === 400 && a.code === 'InvalidJWT'
+const s3KeyRefused = a => a.status === 403 && a.code === 'AccessDenied'
+const s3SignatureRefused = a => a.status === 403 && a.code === 'SignatureDoesNotMatch'
 
 /**
- * What must work, so that a refusal below is not just a dead stack. @param {SupabaseKeys} keys @param {PasswordSignIn} account
- * @returns {GatewayCheck[]}
+ * What must work, so that a refusal below is not just a dead stack. @param {string} url the gateway's origin
+ * @param {SupabaseKeys} keys @param {PasswordSignIn} account @param {number} now epoch ms @returns {GatewayCheck[]}
  */
-function controls(keys, account) {
+function controls(url, keys, account, now) {
+  const { s3AccessKeyId, s3SecretAccessKey } = keys
   const password = account.kind === 'off'
     ? []
     : [{
@@ -122,15 +143,23 @@ function controls(keys, account) {
   return [
     { service: REST, tried: "the lab's own anon key", request: get(REST_ROOT, bearer(keys.anonKey)), passes: succeeded },
     { service: AUTH, tried: "the lab's own service_role key", request: get(ADMIN_USERS, bearer(keys.serviceRoleKey)), passes: succeeded },
+    { service: STORAGE, tried: "the lab's own service_role key", request: get(BUCKETS, bearer(keys.serviceRoleKey)), passes: succeeded },
+    {
+      service: STORAGE,
+      tried: "the lab's own S3 access key",
+      request: listS3(url, now, s3AccessKeyId, s3SecretAccessKey),
+      passes: succeeded,
+    },
     ...password,
   ]
 }
 
 /**
- * Every forged credential the gateway must refuse. @param {SupabaseKeys} keys @param {PasswordSignIn} account
- * @param {string} userId a seeded account's id @param {number} now epoch ms @returns {GatewayCheck[]}
+ * Every forged credential the gateway must refuse. @param {string} url the gateway's origin @param {SupabaseKeys} keys
+ * @param {PasswordSignIn} account @param {{ userId: string, anonBuckets: AnonBuckets['kind'] }} lab `userId`: a seeded
+ *   account's @param {number} now epoch ms @returns {GatewayCheck[]}
  */
-function forgeries(keys, account, userId, now) {
+function forgeries(url, keys, account, { userId, anonBuckets }, now) {
   const fresh = issuedClaims(now, 3600)
   const serviceRole = { iss: 'supabase', role: 'service_role', ...fresh }
   const unsigned = `${part({ alg: 'none', typ: 'JWT' })}.${part(serviceRole)}.`
@@ -143,6 +172,15 @@ function forgeries(keys, account, userId, now) {
   const wrongPassword = account.kind === 'on'
     ? a => a.status === 400 && a.code === 'invalid_credentials'
     : a => a.status === 422 && a.code === 'email_provider_disabled'
+  const storage = (tried, request, passes) => ({ service: STORAGE, tried, request, passes })
+  const object = { url: NO_OBJECT, scope: 'download', ...fresh }
+  const signedUrl = token => get(`/storage/v1/object/sign/${NO_OBJECT}?token=${token}`, {})
+  const [head, , signature] = signJwt(keys.jwtSecret, { ...object, url: 'kovo-check/another-object' }).split('.')
+  const madeUpBucket = `kovo-check-${randomBytes(8).toString('hex')}`
+  // An app whose own policy lets anyone create a bucket is a finding about the app, not a fault of the stack.
+  const anonBucket = anonBuckets === 'allowed'
+    ? []
+    : [storage("the lab's anon key creating a bucket", post(BUCKETS, bearer(keys.anonKey), { name: madeUpBucket }), storageRefused)]
   return [
     rest("a service_role token signed with the Supabase CLI's public secret", bearer(publicServiceRole)),
     rest("the Supabase CLI's published anon key", bearer(demoJwt('anon'))),
@@ -169,12 +207,36 @@ function forgeries(keys, account, userId, now) {
       request: signIn(keys.anonKey, account.email, `kovo-bogus-${randomBytes(12).toString('hex')}`),
       passes: wrongPassword,
     },
+    storage(
+      "an upload with a service_role token signed with the Supabase CLI's public secret",
+      post(`/storage/v1/object/${NO_OBJECT}`, bearer(publicServiceRole), {}),
+      storageRefused,
+    ),
+    ...anonBucket,
+    storage('a signed URL changed to name another object', signedUrl(`${head}.${part(object)}.${signature}`), signedUrlRefused),
+    storage(
+      "a signed URL made with the Supabase CLI's public secret",
+      signedUrl(signJwt(PUBLIC_CLI_DEFAULTS.jwtSecret, object)),
+      signedUrlRefused,
+    ),
+    storage('a made-up S3 access key', listS3(url, now, randomBytes(16).toString('hex'), randomBytes(32).toString('hex')), s3KeyRefused),
+    storage(
+      "the lab's S3 access key id with a wrong secret",
+      listS3(url, now, keys.s3AccessKeyId, randomBytes(32).toString('hex')),
+      s3SignatureRefused,
+    ),
+    storage(
+      "the Supabase CLI's published S3 access key",
+      listS3(url, now, PUBLIC_CLI_DEFAULTS.s3AccessKeyId, PUBLIC_CLI_DEFAULTS.s3SecretAccessKey),
+      s3KeyRefused,
+    ),
   ]
 }
 
 /**
  * `node -e` probe run inside the Kovo server container: reads `{ base, timeoutMs, requests }` on stdin and prints one
- * `{ status, code, userId }` per request (0 for no answer). Redirects are not followed.
+ * `{ status, code, userId }` per request (0 for no answer). `code` is the answer's own error code, from JSON or from S3's
+ * XML. Redirects are not followed.
  */
 export const GATEWAY_PROBE_SCRIPT = [
   "let raw='';process.stdin.on('data',d=>raw+=d).on('end',async()=>{",
@@ -183,7 +245,7 @@ export const GATEWAY_PROBE_SCRIPT = [
   'for(const q of requests){try{',
   "const r=await fetch(base+q.path,{method:q.method,headers:q.headers,body:q.body??undefined,redirect:'manual',",
   'signal:AbortSignal.timeout(timeoutMs)});',
-  'let b=null;try{b=await r.json()}catch{}',
+  'const t=await r.text();let b=null;try{b=JSON.parse(t)}catch{b={code:/<Code>([^<]*)<\\/Code>/.exec(t)?.[1]}}',
   'answers.push({status:r.status,code:text(b?.error_code)??text(b?.code),userId:text(b?.user?.id)})',
   '}catch{answers.push({status:0,code:null,userId:null})}}',
   'process.stdout.write(JSON.stringify(answers),()=>process.exit(0))})',
@@ -236,6 +298,25 @@ const DB_LOGIN_SCRIPT =
   `read -r PGPASSWORD; export PGPASSWORD; exec psql -X -At -w -h ${SUPABASE_DB} -U "$1" -d postgres -c 'select 1'`
 
 /**
+ * Asked over 127.0.0.1, which the image trusts: a policy that lets `anon` insert, for `anon` itself, for everyone or for a
+ * role `anon` is in.
+ */
+const ANON_BUCKET_POLICIES_SQL = `select count(*) from pg_policies p, unnest(p.roles) r
+  where p.schemaname = 'storage' and p.tablename = 'buckets' and p.permissive = 'PERMISSIVE' and p.cmd in ('INSERT', 'ALL')
+    and case when r = 'public' then true else pg_has_role('anon', r, 'member') end`
+
+/** @param {LabEngine} engine @param {string} project @returns {Promise<AnonBuckets>} */
+async function askAnonBuckets(engine, project) {
+  const db = await serviceContainer(engine, project, SUPABASE_DB)
+  if (db.kind === 'failed') return { kind: 'unread', reason: db.reason }
+  const psql = ['psql', '-X', '-At', '-w', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'postgres', '-c', ANON_BUCKET_POLICIES_SQL]
+  const res = await engine.docker(['exec', db.id, ...psql])
+  const count = res.stdout.trim()
+  if (res.code !== 0 || !/^\d+$/.test(count)) return { kind: 'unread', reason: lastLine(res) }
+  return { kind: count === '0' ? 'refused' : 'allowed' }
+}
+
+/**
  * The CLI's default database password, tried for each role it is the default of.
  * @param {LabEngine} engine @param {string} project
  * @returns {Promise<{ check: CredentialCheck, detail: string }[]>}
@@ -274,14 +355,14 @@ export async function probeLabSupabase(ctx, engine, { kovoId, project, url, keys
   const failed = (fixBy, hint) => ({ kind: 'failed', checks: rows, fixBy, hint })
   const unread = reason => failed('kovo', `Kovo could not check that the lab's Supabase refuses forged credentials: ${reason}`)
 
-  const must = controls(keys, account)
+  const must = controls(url, keys, account, ctx.now())
   const worked = await askGateway(ctx, engine, at, must)
   if (worked.kind === 'unread') return unread(worked.reason)
   for (const [i, check] of must.entries()) {
     const answer = worked.answers[i]
     if (check.passes(answer)) continue
     rows.push({ service: check.service, tried: triedText(check), result: 'unproven' })
-    const viaHook = check.request.method === 'POST' && hooks.length > 0
+    const viaHook = check.service === AUTH && check.request.method === 'POST' && hooks.length > 0
     const why = viaHook
       ? ` The app's own Auth hook (${hooks.join(', ')}) runs at every sign-in: check its SQL function and grants in the migrations.`
       : ''
@@ -292,7 +373,9 @@ export async function probeLabSupabase(ctx, engine, { kovoId, project, url, keys
   }
 
   const userId = worked.answers.map(a => a.userId).find(id => id !== null) ?? randomUUID()
-  const forged = forgeries(keys, account, userId, ctx.now())
+  const anonBuckets = await askAnonBuckets(engine, project)
+  if (anonBuckets.kind === 'unread') return unread(`it could not read the policies on storage.buckets (${anonBuckets.reason})`)
+  const forged = forgeries(url, keys, account, { userId, anonBuckets: anonBuckets.kind }, ctx.now())
   const asked = await askGateway(ctx, engine, at, forged)
   if (asked.kind === 'unread') return unread(asked.reason)
   /** @type {{ check: CredentialCheck, detail: string }[]} */

@@ -5,7 +5,7 @@ Read this before you write the lab file when the app uses Supabase (`@supabase/s
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md (step 4); the lab file rules are in
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/lab-file.md.
 
-Kovo runs Supabase's own Postgres, Auth and PostgREST in the lab, behind one gateway, with secrets this lab alone has. You
+Kovo runs Supabase's own Postgres, Auth, Storage and PostgREST in the lab, behind one gateway, with secrets this lab alone has. You
 only turn it on: never write Supabase services in the lab file, never run `supabase start` for it, and never point the lab
 at the user's hosted Supabase project.
 
@@ -52,13 +52,18 @@ result lists each setting with `from` (`app` or `cli-default`) in the `supabase`
 | `auth.mfa.max_enrolled_factors`, `auth.mfa.totp.enroll_enabled`, `verify_enabled`                                                                   | `auth.mfa.maxEnrolledFactors`, `totpEnroll`, `totpVerify`                                                                      |
 | `auth.rate_limit.anonymous_users`, `token_refresh`, `sign_in_sign_ups`, `token_verifications`                                                       | `auth.rateLimit.anonymousUsers`, `tokenRefresh`, `signInSignUps`, `tokenVerifications`                                         |
 | `auth.hook.<name>.uri` that starts with `pg-functions://`                                                                                           | `auth.hooks`: `customAccessToken`, `beforeUserCreated`, `passwordVerificationAttempt` or `mfaVerificationAttempt`              |
-| `auth.external.google`, `auth.external.azure`                                                                                                       | `auth.external`: `["google", "azure"]`, see below                                                                              |
+| `auth.external.google`, `auth.external.azure`, `auth.external.github`                                                                               | `auth.external`: `["google", "azure", "github"]`, see below                                                                    |
+| `storage.file_size_limit`                                                                                                                           | `storage.fileSizeLimit`, such as `"50MiB"` (the default)                                                                       |
+| `storage.buckets.<name>.public`, `file_size_limit`, `allowed_mime_types`                                                                            | `storage.buckets.<name>`: `public`, `fileSizeLimit`, `allowedMimeTypes`                                                        |
 
 If the folder is not `supabase` at the repo root (a monorepo), set `dir`, such as `"dir": "packages/db/supabase"`.
 
+A bucket is `"storage": { "buckets": { "avatars": { "public": true, "fileSizeLimit": "5MiB", "allowedMimeTypes": ["image/png"] } } }`.
+Kovo creates or updates each one after the seed, on every boot. A bucket the app's own SQL inserts needs no entry.
+
 List every other setting the app turns on in `unmapped`, by its `config.toml` name (`["auth.sms.twilio"]`). The lab runs
-without it and Kovo reports it as untested: tell the user. **Not in the lab yet:** Storage, Realtime, Edge Functions, HTTP
-Auth hooks and GitHub sign-in through Supabase.
+without it and Kovo reports it as untested: tell the user. **Not in the lab yet:** Realtime, Edge Functions, Storage image
+transformations, bucket files (`objects_path`) and HTTP Auth hooks.
 
 ## Point the app at it
 
@@ -89,6 +94,9 @@ services:
 - `KOVO_SUPABASE_PUBLISHABLE_KEY` and `KOVO_SUPABASE_SECRET_KEY` are the new-style `sb_publishable_` and `sb_secret_` keys.
 - `KOVO_SUPABASE_DB_URL` is the Postgres address, for an app that also connects directly, and `KOVO_SUPABASE_JWT_SECRET`
   is for one that verifies tokens itself.
+- An app that reaches Supabase Storage over S3 uses the endpoint `<data.supabase.url>/storage/v1/s3`, region `local`, path-style
+  addresses, and the keys `KOVO_SUPABASE_S3_ACCESS_KEY_ID` and `KOVO_SUPABASE_S3_SECRET_ACCESS_KEY`. The `aws` fake is for
+  Amazon S3 itself and has no part in this.
 - Set every Supabase variable the app reads: a committed `.env` may name the hosted project, which the lab blocks.
 - Pass only the public values as `build.args`. The stack does not run while images build, so a page that queries Supabase
   at build time must be rendered at run time.
@@ -103,7 +111,7 @@ lab's data). An app that creates its tables another way (Drizzle, Prisma) runs i
 `DATABASE_URL: ${KOVO_SUPABASE_DB_URL}`, and seeds there too.
 
 When a migration fails, `message` names it and `data.logs` has the SQL error. Do not edit the app's SQL. If it needs a part
-the lab does not run (such as `storage.buckets`), add its version to `supabase.skipMigrations` (`["005"]`). Kovo lists each
+the lab does not run (such as a `realtime` table), add its version to `supabase.skipMigrations` (`["005"]`). Kovo lists each
 skipped migration as untested: tell the user.
 
 ## Sign-in and email
@@ -123,12 +131,23 @@ also signs in with that provider by itself:
 }
 ```
 
-Supabase's name for Microsoft is `azure`; its `signIn` name is `microsoft`. Add the test accounts to Kovo as the
+Supabase's name for Microsoft is `azure`; its `signIn` name is `microsoft`.
+
+For GitHub sign-in through Supabase, set `"external": ["github"]` and use Kovo's GitHub fake, not `signIn`: add
+`"vendors": { "github": { "uses": ["oauth", "users"] } }`, the `emulate` service, and in `.kovo/emulate.config.json` one
+`github.oauth_apps` entry whose `redirect_uris` has `<data.supabase.url>/auth/v1/callback`
+(https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md has the layout). Kovo gives that entry's
+made-up client id and secret to Supabase Auth. The fake's sign-in page has one button per user in `github.users`, and no
+password.
+
+Add the test accounts to Kovo as the
 test-accounts page says: https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md.
 
 ## What Kovo checks at every boot
 
 Before the lab counts as ready, Kovo sends the stack forged credentials (tokens signed with the Supabase CLI's public
-secret, made-up and published keys, an unsigned token, the anon key where `service_role` is needed, a wrong password, the
-default database password). Any that is accepted fails the boot. `data.credentialChecks` lists them. The gateway is part of
+secret, made-up and published keys, an unsigned token, the anon key where `service_role` is needed, a wrong password, a
+changed signed URL, made-up and published S3 keys, the default database password). Any that is accepted fails the boot.
+`data.credentialChecks` lists them. Kovo sends them again when it restarts a stopped lab. After a change to `supabase` in
+`.kovo/lab.json`, boot the lab again: a restart refuses it. The gateway is part of
 the scan, like the app: a table anyone can read with the anon key is a real finding, because that key is in every browser.

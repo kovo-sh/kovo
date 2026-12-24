@@ -17,7 +17,9 @@ import {
   output,
   probeOrigin,
 } from './lab-network.mjs'
+import { redactText } from './fix-prompt.mjs'
 import {
+  labAlias,
   LAB_BOOT_WAIT_MS,
   LAB_UP_ARGS,
   labProjectName,
@@ -34,6 +36,9 @@ import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import { readLabManifest, readLabSecrets, scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { readLabSignIn, signInReports } from './lab-idp.mjs'
+import { mintLabSupabase, recordsSupabase, supabaseProbe, supabaseReports, SUPABASE_NAME } from './lab-supabase.mjs'
+import { probeLabSupabase } from './lab-supabase-checks.mjs'
+import { readLabSupabase } from './lab-supabase-config.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
 
 /**
@@ -49,7 +54,7 @@ import { settleLabVendors } from './lab-vendors.mjs'
  *   LabRestoreInput
  */
 
-/** What a restart reports about images: it builds none (`--no-build`), so nothing was blocked, pulled, checked or learned. */
+/** What a restart reports about images: it builds none (`--no-build`), so nothing was blocked, pulled or learned. */
 const NOTHING_BUILT = Object.freeze({
   fixes: [], blockedHosts: [], baseImageRegistries: [], credentialChecks: [], buildHosts: { kind: 'not_built' },
 })
@@ -107,8 +112,9 @@ export function loopbackPortOpen(port) {
 }
 
 /**
- * Restart the recorded lab project and wait until its origin answers inside Kovo again. Like a boot, the result lists
- * the repo's `.kovo/lab.json` external services and carries no `.kovo/.env` value.
+ * Restart the recorded lab project and wait until its origin answers inside Kovo again. Like a boot, it proves that the
+ * lab's Supabase refuses forged credentials, and the result lists the repo's `.kovo/lab.json` external services and
+ * carries no `.kovo/.env` value.
  * @param {Clock} ctx @param {LabRestoreInput} input @returns {Promise<LabBootResult>}
  */
 export async function labRestore(ctx, input) {
@@ -117,6 +123,11 @@ export async function labRestore(ctx, input) {
   const manifest = readLabManifest(input.repo)
   if (manifest.kind === 'invalid')
     return refused(manifest.reason)
+  const signIn = readLabSignIn(input.repo)
+  const supabase = readLabSupabase(input.repo, signIn, labAlias(labProjectName(input.repo), SUPABASE_NAME))
+  if (supabase.kind === 'invalid') return refused(supabase.reason)
+  // Before `compose up` reads `.kovo/.env`: a public default put there since the boot is replaced, never run.
+  mintLabSupabase(input.repo, supabase, ctx.now())
   const vendors = await settleLabVendors(input.repo)
   if (vendors.kind === 'invalid')
     return refused(vendors.reason)
@@ -124,18 +135,19 @@ export async function labRestore(ctx, input) {
   // `compose up` re-reads the lab file: the Clerk keys the boot used again (never a new app).
   const clerk = storedLabClerk({ home: input.home, project: labProjectName(input.repo), repo: input.repo, vendors: vendors.vendors })
   if (clerk.kind === 'failed') return refused(clerk.reason)
-  const reports = [...vendors.vendors, LAB_MAIL_REPORT, ...signInReports(readLabSignIn(input.repo))]
+  const reports = [...vendors.vendors, LAB_MAIL_REPORT, ...signInReports(signIn), ...supabaseReports(supabase)]
   const clerked = labClerkWiring(clerk, reports, manifest.externalServices)
-  const result = await restoreLab(ctx, input, clerked)
+  const result = await restoreLab(ctx, input, clerked, supabase)
   return scrubLabSecrets(scrubLabSecrets(result, readLabSecrets(input.repo), LAB_ENV_FILE), clerked.secrets, clerked.from)
 }
 
 /**
  * @param {Clock} ctx @param {LabRestoreInput} input
  * @param {ReturnType<typeof labClerkWiring>} clerked the lab's external services and vendors, with the compose env
+ * @param {Exclude<import('./lab-supabase-config.mjs').LabSupabase, { kind: 'invalid' }>} supabase
  * @returns {Promise<LabBootResult>}
  */
-async function restoreLab(ctx, input, { externalServices, vendors, env }) {
+async function restoreLab(ctx, input, { externalServices, vendors, env }, supabase) {
   const { engine } = input
   const project = labProjectName(input.repo)
   const record = readLabRecord(input.home, project)
@@ -143,8 +155,10 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }) {
   if (record === null || record.restore === null)
     return fail('start', 'kovo', [], `Kovo has no record of how this lab was started. ${REBOOT}.`)
   const spec = record.restore
+  if (!recordsSupabase(spec.override, supabase, record.origin))
+    return fail('validate', 'compose_file', [], `\`supabase\` in .kovo/lab.json changed since this lab was booted. ${REBOOT}.`)
   const lab = (args, options) => engine.compose([...spec.args, ...args], { ...options, env })
-  const total = 3
+  const total = supabase.kind === 'on' ? 4 : 3
   input.onProgress({ label: 'restarting the lab', step: 1, total })
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   // `compose up` re-reads the lab file, which may have changed since the boot: refuse what a boot refuses, on the same
@@ -184,13 +198,14 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }) {
       `The lab did not start again: ${lastLine(up)}. ${REBOOT} and read the log tail.`,
     )
   }
-  const sealed = await checkLabNetworksSealed(engine, model)
-  if (sealed.kind === 'open') {
-    // Never leave a restarted lab running with a route out around the gate.
+  /** Stop a restarted lab nobody may scan (its data stays). @returns {Promise<string>} what to add to the reason */
+  const stop = async () => {
     const down = await lab(['-f', '-', 'down', '--remove-orphans'], stdin)
-    const left = down.code === 0 ? '' : ` Kovo could not stop it (${lastLine(down)}); run \`kovo lab down --json\` first.`
-    return fail('start', 'kovo', [], sealed.reason + left)
+    return down.code === 0 ? '' : ` Kovo could not stop it (${lastLine(down)}); run \`kovo lab down --json\` first.`
   }
+  const sealed = await checkLabNetworksSealed(engine, model)
+  // Never leave a restarted lab running with a route out around the gate.
+  if (sealed.kind === 'open') return fail('start', 'kovo', [], sealed.reason + (await stop()))
   input.onProgress({ label: 'reconnecting Kovo to the lab', step: 2, total })
   const kovo = await kovoContainer(engine)
   if (kovo.kind === 'failed') return fail('register', 'kovo', [], kovo.reason)
@@ -213,6 +228,16 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }) {
     const logTail = boundedLogTail(output(logs))
     return fail('health', fixBy, [{ name: spec.service, healthy: false, logTail }], hint)
   }
+  /** @type {import('./lab-emulate.mjs').CredentialCheck[]} */
+  let credentialChecks = []
+  if (supabase.kind === 'on') {
+    input.onProgress({ label: "checking that the lab's Supabase refuses forged credentials", step: 4, total })
+    const proof = await probeLabSupabase(ctx, engine, { kovoId: kovo.id, project, deadline, ...supabaseProbe(input.repo, supabase) })
+    credentialChecks = proof.checks
+    // The lab is registered and its app answers, so left running it would pass for a live one.
+    if (proof.kind === 'failed')
+      return { ...fail('health', proof.fixBy, [], `${redactText(proof.hint)} ${REBOOT}.${await stop()}`), credentialChecks }
+  }
   const ready = readyServices(await serviceStates(lab))
   // Committed vendor-key warnings belong to `kovo lab boot`, which reads the repo; a restart reuses the booted lab. The
   // restored lab runs the egress gate the boot recorded in its override.
@@ -221,5 +246,6 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }) {
   const { origin, projectId } = record
   return {
     kind: 'ready', origin, projectId, services: ready, externalServices, warnings, vendors, ...NOTHING_BUILT, blockedHosts,
+    credentialChecks,
   }
 }

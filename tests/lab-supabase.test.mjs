@@ -4,27 +4,18 @@
  * The refusal checks are in `lab-supabase-checks.test.mjs`; the real images run in `lab-supabase-docker.test.ts`.
  */
 import assert from 'node:assert/strict'
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { egressOverride, egressViolations, GATE_IMAGE } from '../packages/cli/src/lab-egress.mjs'
+import { egressViolations, GATE_IMAGE } from '../packages/cli/src/lab-egress.mjs'
 import { mintSignInClients, planLabIdp, readLabSignIn } from '../packages/cli/src/lab-idp.mjs'
-import { readLabSecrets } from '../packages/cli/src/lab-repo-config.mjs'
+import { prepareLabRepo } from '../packages/cli/src/lab-repo-config.mjs'
 import {
   PUBLIC_CLI_DEFAULTS,
   signJwt,
   verifiedClaims,
 } from '../packages/cli/src/lab-supabase-checks.mjs'
-import { readLabSupabase } from '../packages/cli/src/lab-supabase-config.mjs'
 import {
   BOOTSTRAP_SCRIPT,
   diagnoseSupabaseStart,
@@ -33,22 +24,21 @@ import {
   pullSupabaseImages,
   SUPABASE_IMAGES,
   supabaseReports,
-  withLabSupabase,
   withSupabaseCallback,
 } from '../packages/cli/src/lab-supabase.mjs'
 import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
+import {
+  ADA,
+  ALIAS,
+  block,
+  lab,
+  NET,
+  NOW,
+  ORIGIN,
+  override,
+  URL_,
+} from './helpers/lab-supabase-repo.mjs'
 
-const NOW = Date.UTC(2026, 0, 2)
-const ALIAS = 'app-a-0123abcd-supabase'
-const URL_ = `http://${ALIAS}:8000`
-const ORIGIN = 'http://app-a-0123abcd-web:3000'
-const ADA = { email: 'ada@app-a.test', password: 'lab-ada$1' }
-const NET = {
-  subnet: '10.9.8.0/24',
-  ipRange: '10.9.8.0/25',
-  gateway: '10.9.8.1',
-  gate: '10.9.8.254',
-}
 const ENV = {
   secret: 'KOVO_SUPABASE_JWT_SECRET',
   anon: 'KOVO_SUPABASE_ANON_KEY',
@@ -57,50 +47,14 @@ const ENV = {
   secretKey: 'KOVO_SUPABASE_SECRET_KEY',
   password: 'KOVO_SUPABASE_DB_PASSWORD',
   url: 'KOVO_SUPABASE_DB_URL',
+  s3Id: 'KOVO_SUPABASE_S3_ACCESS_KEY_ID',
+  s3Secret: 'KOVO_SUPABASE_S3_SECRET_ACCESS_KEY',
 }
 
-/** A repo with `files` and a `.kovo/lab.json`; `read()` reads its Supabase block as a boot does. */
-function lab(t, manifest, files = {}) {
-  const repo = mkdtempSync(join(tmpdir(), 'kovo-supabase-'))
-  t.after(() => rmSync(repo, { recursive: true, force: true }))
-  for (const [path, text] of Object.entries({
-    '.kovo/lab.json': JSON.stringify(manifest),
-    ...files,
-  })) {
-    mkdirSync(join(repo, path, '..'), { recursive: true })
-    writeFileSync(join(repo, path), text)
-  }
-  const signIn = readLabSignIn(repo)
-  assert.notEqual(signIn.kind, 'invalid', signIn.reason)
-  const secrets = () => Object.fromEntries(readLabSecrets(repo).map(s => [s.name, s.value]))
-  return { repo, signIn, secrets, read: () => readLabSupabase(repo, signIn, ALIAS) }
-}
-const block = (more = {}) => ({ supabase: { accounts: [ADA], ...more } })
 const MIGRATIONS = {
   'supabase/migrations/002_b.sql': 'select 2;',
   'supabase/migrations/001_a.sql': 'select 1;',
   'supabase/seed.sql': 'select 3;',
-}
-
-/** The override a boot of `world` starts, as parsed YAML, with its text. */
-function override(world) {
-  const supabase = world.read()
-  assert.equal(supabase.kind, 'on', supabase.reason)
-  mintLabSupabase(world.repo, supabase, NOW)
-  const model = {
-    services: {
-      web: { image: 'app-a', networks: { default: null } },
-      worker: { image: 'app-a', networks: { default: null } },
-    },
-    networks: { default: { name: 'kovo-lab-app-a_default' } },
-  }
-  const full = withLabSupabase('{"services":{}}', model, supabase, {
-    origin: ORIGIN,
-    mount: '/repo/supabase',
-  })
-  const text = egressOverride(full.aliases, full.model, [], { default: NET }, { kind: 'off' })
-  const doc = JSON.parse(text.replaceAll(/!override (\[[^\]]*\])/g, '$1'))
-  return { text, doc, supabase }
 }
 
 describe('minted secrets', () => {
@@ -157,6 +111,8 @@ describe('minted secrets', () => {
       [ENV.secretKey]: secretKey,
       [ENV.password]: dbPassword,
       [ENV.url]: `postgres://postgres:${dbPassword}@supabase-db:5432/postgres`,
+      [ENV.s3Id]: PUBLIC_CLI_DEFAULTS.s3AccessKeyId,
+      [ENV.s3Secret]: PUBLIC_CLI_DEFAULTS.s3SecretAccessKey,
     }
     const env = Object.entries(pasted)
       .map(([k, v]) => `${k}=${v}\n`)
@@ -175,12 +131,12 @@ describe('the compose override', () => {
     for (const [name, value] of Object.entries(world.secrets()))
       assert.ok(!text.includes(value), name)
     // Every dollar sign is one of those variables or doubled, so compose fills in nothing else.
-    const rest = text.replaceAll('$$', '').replaceAll(/\$\{KOVO_SUPABASE_[A-Z_]+\}/g, '')
+    const rest = text.replaceAll('$$', '').replaceAll(/\$\{KOVO_SUPABASE_[A-Z0-9_]+\}/g, '')
     assert.ok(!rest.includes('$'), rest.slice(rest.indexOf('$') - 40, rest.indexOf('$') + 40))
   })
 
   test('runs pinned images, hardened, with no published port', t => {
-    const pinned = /^[a-z/]+:[\w.-]+@sha256:[0-9a-f]{64}$/
+    const pinned = /^[a-z/-]+:[\w.-]+@sha256:[0-9a-f]{64}$/
     for (const image of Object.values(SUPABASE_IMAGES)) assert.match(image, pinned)
     assert.deepEqual(
       Object.values(SUPABASE_IMAGES).map(i => i.split('@')[0]),
@@ -188,6 +144,7 @@ describe('the compose override', () => {
         'supabase/postgres:17.12.0.006',
         'supabase/postgres:15.20.0.006',
         'supabase/gotrue:v2.199.0',
+        'supabase/storage-api:v1.104.6',
         'postgrest/postgrest:v16.7',
         'kong:2.8.1',
       ],
@@ -202,9 +159,11 @@ describe('the compose override', () => {
         'supabase-db': db,
         'supabase-roles': db,
         'supabase-auth': SUPABASE_IMAGES.auth,
+        'supabase-storage': SUPABASE_IMAGES.storage,
         'supabase-migrate': db,
         'supabase-bootstrap': GATE_IMAGE,
         'supabase-seed': db,
+        'supabase-buckets': GATE_IMAGE,
         'supabase-rest': SUPABASE_IMAGES.rest,
         'supabase-kong': SUPABASE_IMAGES.kong,
       })
@@ -231,7 +190,7 @@ describe('the compose override', () => {
     }
   })
 
-  test('starts in order, then the lab: db, roles, auth, migrate, accounts, seed, rest, gateway', t => {
+  test('starts in order, then the lab: db, roles, auth and storage, migrate, accounts, seed, buckets, rest, gateway', t => {
     const { doc } = override(lab(t, block(), MIGRATIONS))
     const own = name =>
       Object.entries(doc.services[name].depends_on)
@@ -247,13 +206,15 @@ describe('the compose override', () => {
         'supabase-db': [],
         'supabase-roles': ['supabase-db healthy'],
         'supabase-auth': ['supabase-roles completed_successfully'],
-        'supabase-migrate': ['supabase-auth healthy'],
+        'supabase-storage': ['supabase-roles completed_successfully'],
+        'supabase-migrate': ['supabase-auth healthy', 'supabase-storage healthy'],
         'supabase-bootstrap': ['supabase-migrate completed_successfully'],
         'supabase-seed': ['supabase-bootstrap completed_successfully'],
+        'supabase-buckets': ['supabase-seed completed_successfully'],
         'supabase-rest': ['supabase-seed completed_successfully'],
-        'supabase-kong': ['supabase-rest healthy'],
-        web: ['supabase-kong healthy', 'supabase-seed completed_successfully'],
-        worker: ['supabase-kong healthy', 'supabase-seed completed_successfully'],
+        'supabase-kong': ['supabase-rest healthy', 'supabase-storage healthy'],
+        web: ['supabase-kong healthy', 'supabase-buckets completed_successfully'],
+        worker: ['supabase-kong healthy', 'supabase-buckets completed_successfully'],
       },
     )
     assert.deepEqual(doc.services['supabase-migrate'].entrypoint.slice(-2), [
@@ -265,10 +226,11 @@ describe('the compose override', () => {
     assert.deepEqual(Object.keys(doc.volumes).sort(), [
       'kovo-supabase-db',
       'kovo-supabase-db-config',
+      'kovo-supabase-storage',
     ])
   })
 
-  test('the gateway serves Auth, PostgREST and GraphQL, and no admin route', t => {
+  test('the gateway serves Auth, Storage, PostgREST and GraphQL, and no admin route', t => {
     const { services } = kongConfig()
     const routes = services.flatMap(s => s.routes.flatMap(r => r.paths.map(p => [p, s.url])))
     assert.deepEqual(Object.fromEntries(routes), {
@@ -278,6 +240,8 @@ describe('the compose override', () => {
       '/auth/v1/': 'http://supabase-auth:9999/',
       '/rest/v1/': 'http://supabase-rest:3000/',
       '/graphql/v1': 'http://supabase-rest:3000/rpc/graphql',
+      '/storage/v1/s3/': 'http://supabase-storage:5000/s3',
+      '/storage/v1/': 'http://supabase-storage:5000/',
     })
     const { environment } = override(lab(t, block())).doc.services['supabase-kong']
     assert.deepEqual(JSON.parse(environment.KONG_DECLARATIVE_CONFIG_STRING), kongConfig())
@@ -306,6 +270,67 @@ describe('the compose override', () => {
         k => k === 'GOTRUE_JWT_KEYS' || k.startsWith('GOTRUE_EXTERNAL_GOOGLE'),
       ),
     )
+  })
+})
+
+describe("GitHub through Supabase Auth, on Kovo's GitHub fake", () => {
+  const callback = `${URL_}/auth/v1/callback`
+  const app = { client_id: 'Iv1.lab$client', client_secret: 'lab_fake$secret', name: 'Lab' }
+  const github = { uses: ['oauth', 'users'] }
+  const seeded = oauth => ({
+    '.kovo/emulate.config.json': JSON.stringify({ github: { oauth_apps: [oauth] } }),
+  })
+  const world = (t, vendors, files) =>
+    lab(t, { vendors, ...block({ auth: { external: ['github'] } }) }, files)
+
+  test("uses the OAuth app the fake's seed registers, on GitHub's own hosts", async t => {
+    const files = seeded({ ...app, redirect_uris: ['http://app/own', callback] })
+    const made = world(t, { github }, files)
+    const { doc, text, supabase } = override(made)
+    const env = Object.entries(doc.services['supabase-auth'].environment).filter(([k]) =>
+      k.includes('GITHUB'),
+    )
+    // No `_URL`: Auth then calls github.com and api.github.com, which lead to the fake while the lab runs.
+    assert.deepEqual(Object.fromEntries(env), {
+      GOTRUE_EXTERNAL_GITHUB_ENABLED: 'true',
+      GOTRUE_EXTERNAL_GITHUB_CLIENT_ID: 'Iv1.lab$$client',
+      GOTRUE_EXTERNAL_GITHUB_SECRET: 'lab_fake$$secret',
+      GOTRUE_EXTERNAL_GITHUB_REDIRECT_URI: callback,
+    })
+    // The seed is committed, so its made-up secret must stay out of `.kovo/.env`: a boot refuses a value in both.
+    assert.ok(!Object.values(made.secrets()).includes(app.client_secret))
+    const noGit = async () => assert.fail('a plain folder needs no git')
+    const prepared = await prepareLabRepo(made.repo, noGit)
+    assert.equal(prepared.kind, 'prepared', prepared.hint)
+    assert.equal(
+      withSupabaseCallback(made.signIn, supabase),
+      made.signIn,
+      'the sign-in fake has no part in it',
+    )
+  })
+
+  test('is refused without the fake, or without an OAuth app that returns to the gateway', t => {
+    const good = seeded({ ...app, redirect_uris: [callback] })
+    for (const [vendors, files, why] of [
+      [undefined, good, /"github" without Kovo's GitHub fake\. Add `"vendors": \{ "github"/],
+      [{ github: { uses: ['repos'] } }, good, /"uses": \["oauth", "users"\]/],
+      [{ github: { ...github, use: 'off', decidedBy: 'user' } }, good, /not turned off/],
+      [{ github }, {}, /emulate\.config\.json does not exist/],
+      [
+        { github },
+        seeded({ ...app, redirect_uris: ['http://app/own'] }),
+        new RegExp(`redirect_uris\` \\["${callback}"\\]`),
+      ],
+      [
+        { github },
+        seeded({ ...app, client_secret: '', redirect_uris: [callback] }),
+        /a made-up `client_secret`/,
+      ],
+    ]) {
+      const read = world(t, vendors, files).read()
+      assert.equal(read.kind, 'invalid', JSON.stringify([vendors, files]))
+      assert.match(read.reason, why)
+    }
   })
 })
 
@@ -353,7 +378,7 @@ describe('the lab file', () => {
     assert.deepEqual(from['auth.email.confirm'], ['cli-default', false])
     assert.deepEqual(from['postgres'], ['cli-default', 17])
     assert.equal(report.url, URL_)
-    for (const left of ['storage', 'realtime', 'auth.sms.twilio']) {
+    for (const left of ['storage-image-transformation', 'realtime', 'auth.sms.twilio']) {
       assert.ok(report.untested.includes(left), left)
       assert.ok(report.note.includes(left), left)
     }
@@ -376,7 +401,7 @@ describe('the lab file', () => {
       ],
       [auth({ jwtExpiry: '1h' }), /auth\.jwtExpiry must be a whole number/],
       [auth({ redirectPaths: ['http://localhost:3000/x'] }), /must list paths of the app/],
-      [auth({ external: ['github'] }), /"github", which the lab cannot serve yet/],
+      [auth({ external: ['gitlab'] }), /"gitlab", which the lab cannot serve yet/],
       [auth({ external: ['google'] }), /without `signIn\.google`/],
       [auth({ hooks: { customAccessToken: 'http://host/fn' } }), /cannot run in the lab/],
       [auth({ hooks: { sendEmail: 'pg-functions://postgres/public/f' } }), /cannot run in the lab/],
@@ -453,10 +478,10 @@ test('images are pulled before the lab starts, only when missing', async () => {
     }
   }
   const ok = { code: 0, stdout: '', stderr: '' }
-  const { postgres17, auth, rest, kong } = SUPABASE_IMAGES
+  const { postgres17, auth, storage, rest, kong } = SUPABASE_IMAGES
   assert.deepEqual(await run(() => false, ok), {
     result: { kind: 'pulled' },
-    pulled: [postgres17, auth, rest, kong],
+    pulled: [postgres17, auth, storage, rest, kong],
   })
   assert.deepEqual((await run(i => i !== rest, ok)).pulled, [rest])
   const refused = await run(() => false, { code: 1, stdout: '', stderr: 'manifest unknown\n' })
@@ -472,7 +497,12 @@ test('images are pulled before the lab starts, only when missing', async () => {
 test('a stack that does not start is explained by its first broken service', async () => {
   const done = (service, exitCode = 0) => ({ service, state: 'exited', health: '', exitCode })
   const healthy = service => ({ service, state: 'running', health: 'healthy', exitCode: null })
-  const begun = [healthy('supabase-db'), done('supabase-roles'), healthy('supabase-auth')]
+  const begun = [
+    healthy('supabase-db'),
+    done('supabase-roles'),
+    healthy('supabase-auth'),
+    healthy('supabase-storage'),
+  ]
   const diagnose = (states, tail = []) => diagnoseSupabaseStart(states, async () => tail)
   const migration = await diagnose(
     [...begun, done('supabase-migrate', 1)],
@@ -486,6 +516,12 @@ test('a stack that does not start is explained by its first broken service', asy
   )
   assert.deepEqual([stale.fixBy, stale.fixes[0].command], ['kovo', 'kovo lab down --json'])
   const seeded = ['migrate', 'bootstrap', 'seed'].map(s => done(`supabase-${s}`))
+  const bucket = await diagnose(
+    [...begun, ...seeded, done('supabase-buckets', 1)],
+    ['kovo error: PUT /bucket/a of Supabase Storage answered 400 {}'],
+  )
+  assert.deepEqual([bucket.service, bucket.fixBy], ['supabase-buckets', 'compose_file'])
+  assert.match(bucket.hint, /`supabase\.storage\.buckets`: PUT \/bucket\/a/)
   const rest = { ...healthy('supabase-rest'), health: 'unhealthy' }
   const schema = await diagnose([...begun, ...seeded, rest])
   assert.equal(schema.fixBy, 'compose_file')

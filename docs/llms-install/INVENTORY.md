@@ -205,7 +205,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - SB-02 [ref:supabase] Kovo runs the stack; never write its services, run the Supabase CLI or use the hosted project. «never write Supabase services in the lab file» «never point the lab at the user's hosted Supabase project»
 - SB-03 [ref:supabase] Turn it on with at least one account; fixed ids for seeded rows. «`accounts` needs at least one entry» «Give an account a fixed `id` when `seed.sql` has rows that belong to it»
 - SB-04 [ref:supabase] Copy the app's `config.toml` settings; the rest are CLI defaults, and the ready result says which. «Read `supabase/config.toml` and copy what it sets.» «`from` (`app` or `cli-default`)»
-- SB-05 [ref:supabase] List what the lab cannot run in `unmapped`; what is not in the lab yet. «in `unmapped`, by its `config.toml` name» «**Not in the lab yet:** Storage, Realtime, Edge Functions»
+- SB-05 [ref:supabase] List what the lab cannot run in `unmapped`; what is not in the lab yet. «in `unmapped`, by its `config.toml` name» «**Not in the lab yet:** Realtime, Edge Functions»
 - SB-06 [ref:supabase] One Supabase URL from `--plan`; keys from `.kovo/.env`. «`data.supabase.url` is the one Supabase URL, for the browser and the server alike» «NEXT_PUBLIC_SUPABASE_ANON_KEY: ${KOVO_SUPABASE_ANON_KEY}»
 - SB-07 [ref:supabase] Never the CLI's local keys; no `depends_on`. «Never paste the Supabase CLI's local keys» «Do not add `depends_on` for Supabase.»
 - SB-08 [ref:supabase] Migrations once each, seed once; an app with its own migrations. «A later boot applies only new migrations.» «`DATABASE_URL: ${KOVO_SUPABASE_DB_URL}`»
@@ -215,9 +215,13 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - SB-12 [ref:supabase] The forged-credential checks at every boot. «Any that is accepted fails the boot.»
 - SB-13 [ref:lab-file] The stack's names are reserved. «a service, alias or volume named `supabase` or `supabase-…`»
 - SB-14 [ref:test-accounts] Accounts of a Supabase app come from `supabase.accounts`. «gets its accounts from `supabase.accounts` in `.kovo/lab.json`»
+- SB-15 [ref:supabase] GitHub through Supabase uses the GitHub fake and an OAuth app in its seed. «set `"external": ["github"]` and use Kovo's GitHub fake, not `signIn`» «`<data.supabase.url>/auth/v1/callback`»
+- SB-16 [ref:supabase] Storage buckets, and the S3 endpoint and keys. «Kovo creates or updates each one after the seed, on every boot.» «`KOVO_SUPABASE_S3_ACCESS_KEY_ID`»
+- SB-17 [ref:external-services] The vendor page leads to the Supabase page. «Supabase is not an Emulate service»
+- SB-18 [ref:external-services] `github.com` is faked at run time only. «a build that downloads from it may list it in `buildHosts`»
 
 Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
-2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `postgrest/postgrest` v16.7,
+2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
 `kong` 2.8.1.
 
 ## Lab boot

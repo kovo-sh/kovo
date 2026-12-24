@@ -50,11 +50,12 @@ import { CliError } from './util.mjs'
  *   recommends test mode when the app uses such a feature the fake lacks)
  * @typedef {{ env: string, prefixes: string[] }} VendorTestKey the `.kovo/.env` variable and the documented test-key
  *   prefixes
- * @typedef {{ label: string, hosts: string[], seedHosts: (seed: Record<string, any>) => string[], assetHosts: string[],
- *   testKey: VendorTestKey | null, accountless: boolean,
+ * @typedef {{ label: string, hosts: string[], runtimeOnlyHosts: string[], seedHosts: (seed: Record<string, any>) => string[],
+ *   assetHosts: string[], testKey: VendorTestKey | null, accountless: boolean,
  *   webhookSecret: { prefix: string } | null, fakeKeys: { env: string, prefix: string }[], features: VendorFeature[],
  *   testGaps: VendorTestGap[] }} VendorSpec a layer
  *   service file's `vendor` export; `hosts`: the vendor's API host names (faked: routed to the fake; test: allowed out);
+ *   `runtimeOnlyHosts`: the `hosts` faked only while the lab runs, because image builds download from them too;
  *   `seedHosts`: more of them that depend on the vendor's seed entry (an S3 bucket's own host);
  *   `assetHosts`: hosts the vendor's sign-in widget loads subresources from in test mode (the sign-in browser loads
  *   them, never a credential); `testGaps`: used features test mode cannot exercise in the lab; `testKey` is null for a
@@ -108,6 +109,7 @@ export async function vendorCatalog() {
     const hosts = spec?.hosts
     const lowercase = list => Array.isArray(list) && list.every(h => typeof h === 'string' && h === h.toLowerCase())
     const hostsOk = lowercase(hosts) && hosts.length > 0 && lowercase(spec.assetHosts)
+      && lowercase(spec.runtimeOnlyHosts) && spec.runtimeOnlyHosts.every(h => hosts.includes(h))
     const testGapsOk = Array.isArray(spec?.testGaps)
       && spec.testGaps.every(g => typeof g?.id === 'string' && typeof g.gap === 'string')
     const keysOk = Array.isArray(spec?.fakeKeys)
@@ -118,8 +120,9 @@ export async function vendorCatalog() {
     if (typeof mod.service !== 'string' || typeof spec?.label !== 'string' || !featuresOk || !hostsOk || !webhookOk || !accountlessOk
       || !testGapsOk || !keysOk || typeof spec.seedHosts !== 'function')
       throw new Error(
-        `the Kovo compatibility layer's services/${file} does not export service and vendor (label, hosts, seedHosts, assetHosts, ` +
-          'accountless, webhookSecret, fakeKeys, features: { id, fake: works } or { id, fake: lacks, gap, signIn }, testGaps: { id, gap })',
+        `the Kovo compatibility layer's services/${file} does not export service and vendor (label, hosts, ` +
+          'runtimeOnlyHosts (some of hosts), seedHosts, assetHosts, accountless, webhookSecret, fakeKeys, ' +
+          'features: { id, fake: works } or { id, fake: lacks, gap, signIn }, testGaps: { id, gap })',
       )
     out.set(mod.service, spec)
   }
@@ -462,16 +465,19 @@ function fakedButListed(manifest, faked) {
     const { label } = v.spec
     const shown = hosts.join(', ')
     const test = v.spec.testKey === null ? '' : `; to call the real ${label} test mode instead, the user runs \`kovo lab vendor ${v.name} --use test\``
+    const builds = hosts.filter(h => v.spec.runtimeOnlyHosts.includes(h))
+    const build = builds.length === 0 ? '' : ` (when an image build downloads from ${builds.join(', ')}, list it in buildHosts instead)`
     const reason =
       `.kovo/lab.json lists ${shown} under externalServices, but the lab fakes ${label} (vendors.${v.name} use "fake"), ` +
-      `and Kovo never forwards a faked host to the real vendor. Remove ${shown} from externalServices${test}. Then retry.`
+      `and Kovo never forwards a faked host to the real vendor. Remove ${shown} from externalServices${build}${test}. Then retry.`
     return { kind: 'contradiction', reason }
   }
   return { kind: 'consistent' }
 }
 
 /**
- * Every host of every faked vendor (the build gate blocks them all, and a blocked one names its vendor).
+ * Every host of every faked vendor that an image build may not reach (the build gate blocks them all, and a blocked one
+ * names its vendor). A runtime-only host is left out: a build that needs it lists it in `buildHosts`, like any download host.
  * @param {string} repo host path @param {VendorReport[]} reports
  * @returns {Promise<{ host: string, vendor: string, label: string }[]>}
  */
@@ -482,7 +488,9 @@ export async function fakedVendorHosts(repo, reports) {
     .flatMap(r => {
       const spec = catalog.get(r.vendor)
       if (spec === undefined) throw new Error(`no vendor spec for the faked vendor ${r.vendor}`)
-      return spec.hosts.map(host => ({ host, vendor: r.vendor, label: spec.label }))
+      return spec.hosts
+        .filter(host => !spec.runtimeOnlyHosts.includes(host))
+        .map(host => ({ host, vendor: r.vendor, label: spec.label }))
     })
 }
 
