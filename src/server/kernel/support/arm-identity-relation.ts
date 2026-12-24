@@ -102,7 +102,8 @@ function relatePersonas(probe: AttestedIdentity, arm: AttestedIdentity): ArmRela
   if (pp.kind !== 'persona' || ap.kind !== 'persona') return unproven('principal_differs')
   if (pp.tenant === null || ap.tenant === null) return unproven('tenant_unattested')
   if (pp.tenant !== ap.tenant) return unproven('principal_differs')
-  if (!vaultsDisjoint(pp, ap)) return unproven(hasVault(pp) && hasVault(ap) ? 'principal_differs' : 'unattested')
+  if (!vaultsDisjoint(pp, ap))
+    return unproven(hasVault(pp) && hasVault(ap) ? 'principal_differs' : 'unattested')
   const context = (x: AttestedIdentity): string[] =>
     x.atoms.filter(a => a.source.kind !== 'persona_vault').map(wireKey)
   return sameMultiset(context(probe), context(arm))
@@ -153,7 +154,8 @@ type ReadArmIdentity =
 
 function readArmIdentity(x: RecordedArmIdentity): ReadArmIdentity {
   if (x === undefined) return { kind: 'legacy' }
-  if (x === null) return { kind: 'recorded', identity: { kind: 'unattested', reason: 'malformed_record' } }
+  if (x === null)
+    return { kind: 'recorded', identity: { kind: 'unattested', reason: 'malformed_record' } }
   return x.kind === 'unattested' && x.reason === 'legacy_snapshot'
     ? { kind: 'legacy' }
     : { kind: 'recorded', identity: x }
@@ -182,11 +184,16 @@ export function armCredentialCustody(x: RecordedArmIdentity): ArmCredentialCusto
  * caller-supplied credential, a credential-free principal still riding jar cookies, an empty vault, two HMAC domains or
  * an unattested arm never binds.
  */
-function anyPrincipalAdmits(probe: AttestedIdentity, arm: AttestedIdentity, relation: ArmRelation): boolean {
+function anyPrincipalAdmits(
+  probe: AttestedIdentity,
+  arm: AttestedIdentity,
+  relation: ArmRelation,
+): boolean {
   if (relation.kind !== 'scope_unproven') return true
   if (relation.why !== 'principal_differs' && relation.why !== 'tenant_unattested') return false
   const [pp, ap] = [probe.principal, arm.principal]
-  if (pp.kind === 'persona' && ap.kind === 'persona') return pp.handle !== ap.handle && vaultsDisjoint(pp, ap)
+  if (pp.kind === 'persona' && ap.kind === 'persona')
+    return pp.handle !== ap.handle && vaultsDisjoint(pp, ap)
   // The probe side is the credential-free one (the arm-side case is `credential_free` above).
   return !carriesCredential(pp) && probe.atoms.length === 0 && carriesCredential(ap)
 }
@@ -204,7 +211,8 @@ export function armIdentitiesAdmit(
   pairing: ArmIdentityPairing,
 ): boolean {
   const [rp, ra] = [readArmIdentity(probe), readArmIdentity(arm)]
-  if (rp.kind === 'legacy' || ra.kind === 'legacy') return rp.kind === 'legacy' && ra.kind === 'legacy'
+  if (rp.kind === 'legacy' || ra.kind === 'legacy')
+    return rp.kind === 'legacy' && ra.kind === 'legacy'
   const [p, a] = [rp.identity, ra.identity]
   if (p.kind !== 'attested' || a.kind !== 'attested') return false
   const relation = relateArms(p, a)

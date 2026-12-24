@@ -487,14 +487,27 @@ test('systemic-26480daf7e sibling_canary_absence: one negotiation + arm-relation
       domain: hex('d'),
       principal: { kind: 'persona', handle, tenant: 'tenant-a', vaultAtomHmacs: [token] },
       atoms: [
-        { carrier: 'header', name: 'authorization', valueHmac: token, source: { kind: 'persona_vault', persona: handle } },
-        { carrier: 'cookie', name: 'current_org', valueHmac: org, source: { kind: 'jar_entry', guest: false } },
+        {
+          carrier: 'header',
+          name: 'authorization',
+          valueHmac: token,
+          source: { kind: 'persona_vault', persona: handle },
+        },
+        {
+          carrier: 'cookie',
+          name: 'current_org',
+          valueHmac: org,
+          source: { kind: 'jar_entry', guest: false },
+        },
       ],
       negotiation: [],
     })
   const ownerArm = persona('teacher_a', hex('1'))
   assert.equal(siblingWrite({ ownerArm, peerArm: persona('teacher_b', hex('2')) }), 'confirmed')
-  assert.equal(siblingWrite({ ownerArm, peerArm: persona('teacher_a', hex('1'), hex('b')) }), MISSING)
+  assert.equal(
+    siblingWrite({ ownerArm, peerArm: persona('teacher_a', hex('1'), hex('b')) }),
+    MISSING,
+  )
   const unattested = freezeHostArmIdentity({ kind: 'unattested', reason: 'duplicate_carrier' })
   assert.equal(siblingWrite({ ownerArm, peerArm: unattested }), MISSING)
   assert.equal(siblingWrite({ ownerArm, peerArm: null }), MISSING)

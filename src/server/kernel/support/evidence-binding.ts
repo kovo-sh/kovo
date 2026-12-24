@@ -559,7 +559,10 @@ function restDeniedBodyBinds(
   const [ja, jb] = [parseWireJsonText(a), parseWireJsonText(b)]
   if (ja.kind === 'duplicate_key' || jb.kind === 'duplicate_key') return false
   // Values bind only on a control whose sealed egress identity attests a credential (a pre-W1 record keeps them free).
-  const v = values === 'equal' && armCredentialCustody(control.armIdentity) === 'credentialed' ? 'equal' : 'free'
+  const v =
+    values === 'equal' && armCredentialCustody(control.armIdentity) === 'credentialed'
+      ? 'equal'
+      : 'free'
   if (ja.kind === 'unique' && jb.kind === 'unique')
     return jsonShapeCovers(jb.value, ja.value, v, jb.exactNumerals, ja.exactNumerals)
   const bothUnparsed = ja.kind === 'invalid_or_truncated' && jb.kind === 'invalid_or_truncated'
@@ -599,7 +602,8 @@ export function sameTargetExceptValue(
     return false
   if (!bodyFree && planes.some(p => p.body === null)) return false
   // systemic-26480daf7e: the ONE arm-relation check of every pairing (sealed egress identities, `armPairingOf`).
-  if (!armIdentitiesAdmit(probe.armIdentity, control.armIdentity, armPairingOf(varied))) return false
+  if (!armIdentitiesAdmit(probe.armIdentity, control.armIdentity, armPairingOf(varied)))
+    return false
   const [po, co] = [normalizeHttpOrigin(probe.origin), normalizeHttpOrigin(control.origin)]
   if (po === null || po !== co) return false
   const sameMethod = probe.method!.trim().toUpperCase() === control.method!.trim().toUpperCase()
@@ -618,7 +622,11 @@ export function sameTargetExceptValue(
         ) &&
         // systemic-26480daf7e: a cross-principal control re-carries the probe's cookie plane, none, or a disjoint jar
         // (`other_principal`); it never swaps a selector cookie beside the probe's session.
-        credentialPlaneMatch(ph, ch, varied.principal === 'other' ? 'other_principal' : 'control_subset')
+        credentialPlaneMatch(
+          ph,
+          ch,
+          varied.principal === 'other' ? 'other_principal' : 'control_subset',
+        )
       : k === 'csrf_valid_control'
         ? deniedSelectorsBind(
             ph,

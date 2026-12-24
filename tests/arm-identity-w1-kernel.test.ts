@@ -219,13 +219,33 @@ describe('systemic-727fe0d472 / 26480daf7e: empty vaults and the any_principal p
       armIdentitiesAdmit(ownerA, arm as ReturnType<typeof freezeHostArmIdentity>, 'any_principal')
     assert.equal(admit(ownerA), true)
     assert.equal(admit(credentialFree()), true)
-    assert.equal(admit(persona('member_a', 'org-a', MEMBER_A_TOKEN, [jarCookie(ORG_A_COOKIE)])), true)
-    assert.equal(admit(persona('member_b', 'org-b', MEMBER_A_TOKEN, [jarCookie(ORG_B_COOKIE)])), true)
-    assert.equal(admit(persona('owner_a', 'org-a', OWNER_A_TOKEN, [jarCookie(ORG_B_COOKIE)])), false)
-    assert.equal(admit(persona('member_x', 'org-b', OWNER_A_TOKEN)), false, 'a shared vault credential')
+    assert.equal(
+      admit(persona('member_a', 'org-a', MEMBER_A_TOKEN, [jarCookie(ORG_A_COOKIE)])),
+      true,
+    )
+    assert.equal(
+      admit(persona('member_b', 'org-b', MEMBER_A_TOKEN, [jarCookie(ORG_B_COOKIE)])),
+      true,
+    )
+    assert.equal(
+      admit(persona('owner_a', 'org-a', OWNER_A_TOKEN, [jarCookie(ORG_B_COOKIE)])),
+      false,
+    )
+    assert.equal(
+      admit(persona('member_x', 'org-b', OWNER_A_TOKEN)),
+      false,
+      'a shared vault credential',
+    )
     assert.equal(admit(callerBearer(ORG_B_BEARER)), false)
-    assert.equal(admit(credentialFree([jarCookie(ORG_B_COOKIE)])), false, 'jar cookies beside no principal')
-    assert.equal(admit(freezeHostArmIdentity({ kind: 'unattested', reason: 'duplicate_carrier' })), false)
+    assert.equal(
+      admit(credentialFree([jarCookie(ORG_B_COOKIE)])),
+      false,
+      'jar cookies beside no principal',
+    )
+    assert.equal(
+      admit(freezeHostArmIdentity({ kind: 'unattested', reason: 'duplicate_carrier' })),
+      false,
+    )
   })
 })
 
@@ -373,7 +393,11 @@ describe('systemic-26480daf7e: ONE required arm-relation check on every sameTarg
       assert.equal(sameTargetExceptValue(at(ownerA), at(ownerA), v), true, `${tag} same wire`)
       assert.equal(sameTargetExceptValue(at(undefined), at(undefined), v), true, `${tag} legacy`)
       for (const arm of [callerBearer(ORG_B_BEARER), switched, null, undefined])
-        assert.equal(sameTargetExceptValue(at(ownerA), at(arm), v), false, `${tag} ${JSON.stringify(arm)}`)
+        assert.equal(
+          sameTargetExceptValue(at(ownerA), at(arm), v),
+          false,
+          `${tag} ${JSON.stringify(arm)}`,
+        )
     }
   })
 
@@ -384,33 +408,74 @@ describe('systemic-26480daf7e: ONE required arm-relation check on every sameTarg
     assert.equal(sameTargetExceptValue(at(ownerA), at(callerBearer(ORG_B_BEARER)), other), false)
     // The header plane binds too: a swapped `current_org` cookie beside the probe's session never binds.
     const cookie = (c: string) => planes('PATCH', '/api/items/7', { cookie: c }, '{"org":"org-a"}')
-    assert.equal(sameTargetExceptValue(cookie('sid=s1; current_org=org-a'), cookie('sid=s1; current_org=org-b'), other), false)
-    assert.equal(sameTargetExceptValue(cookie('sid=s1; current_org=org-a'), cookie('sid=s1; current_org=org-a'), other), true)
+    assert.equal(
+      sameTargetExceptValue(
+        cookie('sid=s1; current_org=org-a'),
+        cookie('sid=s1; current_org=org-b'),
+        other,
+      ),
+      false,
+    )
+    assert.equal(
+      sameTargetExceptValue(
+        cookie('sid=s1; current_org=org-a'),
+        cookie('sid=s1; current_org=org-a'),
+        other,
+      ),
+      true,
+    )
   })
 
   it('REST denied control: a credentialed control carries every probe body field; an unauth one is free', () => {
     const denied: ControlVariation = { kind: 'denied_control', principal: 'same' }
     const auth = { authorization: 'Bearer owner-a' }
-    const req = (h: Record<string, string>, body: string, id: SealedRequestPlanes['armIdentity'] = undefined) =>
-      planes('PATCH', '/api/items/7', h, body, id)
+    const req = (
+      h: Record<string, string>,
+      body: string,
+      id: SealedRequestPlanes['armIdentity'] = undefined,
+    ) => planes('PATCH', '/api/items/7', h, body, id)
     const probe = req(auth, '{"org":"org-b","title":"x"}')
     // (A repeated-key body never decodes one REST operation: the caller's `armOperation` binding rejects it.)
-    for (const body of ['', '{}', '{"title":"x"}', '{"org":"org-b"}', '{"org":{"id":"org-b"},"title":"x"}'])
+    for (const body of [
+      '',
+      '{}',
+      '{"title":"x"}',
+      '{"org":"org-b"}',
+      '{"org":{"id":"org-b"},"title":"x"}',
+    ])
       assert.equal(sameTargetExceptValue(probe, req(auth, body), denied), false, body)
     // A control whose sealed identity attests the probe's credential binds every probe value too.
     const attested = req(auth, '{"org":"org-b","title":"x"}', ownerA)
-    assert.equal(sameTargetExceptValue(attested, req(auth, '{"org":"org-a","title":"x"}', ownerA), denied), false)
-    assert.equal(sameTargetExceptValue(attested, req(auth, '{"title":"x","org":"org-b"}', ownerA), denied), true)
+    assert.equal(
+      sameTargetExceptValue(attested, req(auth, '{"org":"org-a","title":"x"}', ownerA), denied),
+      false,
+    )
+    assert.equal(
+      sameTargetExceptValue(attested, req(auth, '{"title":"x","org":"org-b"}', ownerA), denied),
+      true,
+    )
     // Clean twins: the probe's own fields (plus a wrong factor it adds), and a credential-free control sending none.
-    assert.equal(sameTargetExceptValue(probe, req(auth, '{"title":"x","org":"org-b"}'), denied), true)
-    assert.equal(sameTargetExceptValue(probe, req(auth, '{"org":"org-b","title":"x","otp":"000000"}'), denied), true)
+    assert.equal(
+      sameTargetExceptValue(probe, req(auth, '{"title":"x","org":"org-b"}'), denied),
+      true,
+    )
+    assert.equal(
+      sameTargetExceptValue(probe, req(auth, '{"org":"org-b","title":"x","otp":"000000"}'), denied),
+      true,
+    )
     assert.equal(sameTargetExceptValue(probe, req({}, ''), denied), true)
     assert.equal(sameTargetExceptValue(probe, req({}, '{}'), denied), true)
     assert.equal(sameTargetExceptValue(attested, req({}, '', credentialFree()), denied), true)
     // The accepted same-origin CSRF control writes its own value under the probe's keys (values free, keys bound).
     const csrf: ControlVariation = { kind: 'csrf_valid_control' }
-    assert.equal(sameTargetExceptValue(attested, req(auth, '{"org":"org-b","title":"ctrl"}', ownerA), csrf), true)
-    assert.equal(sameTargetExceptValue(attested, req(auth, '{"title":"ctrl"}', ownerA), csrf), false)
+    assert.equal(
+      sameTargetExceptValue(attested, req(auth, '{"org":"org-b","title":"ctrl"}', ownerA), csrf),
+      true,
+    )
+    assert.equal(
+      sameTargetExceptValue(attested, req(auth, '{"title":"ctrl"}', ownerA), csrf),
+      false,
+    )
   })
 
   it('systemic-26b15aeae5: two unrecorded request header planes never bind as observed empty ones', () => {
@@ -462,8 +527,12 @@ describe('readbackPlanesBind: a same-principal readback binds only the target id
 // every recorded pairing-primitive case replays verbatim; each file pins >= 1 rejecting case beside >= 1 clean twin.
 // ---------------------------------------------------------------------------------------------------------------
 type RecordedIdentity = Parameters<typeof freezeHostArmIdentity>[0] | null
-type PinPlanes = Omit<SealedRequestPlanes, 'armIdentity'> & { readonly armIdentity?: RecordedIdentity }
-type PinEntry = Parameters<typeof readbackPlanesBind>[0] & { readonly armIdentity?: RecordedIdentity }
+type PinPlanes = Omit<SealedRequestPlanes, 'armIdentity'> & {
+  readonly armIdentity?: RecordedIdentity
+}
+type PinEntry = Parameters<typeof readbackPlanesBind>[0] & {
+  readonly armIdentity?: RecordedIdentity
+}
 type ArmRelationPin = { readonly id: string; readonly side: 'fp' | 'tp' } & (
   | {
       readonly primitive: 'armIdentitiesAdmit'
@@ -497,7 +566,10 @@ type ArmRelationPin = { readonly id: string; readonly side: 'fp' | 'tp' } & (
 /** A recorded identity re-sealed by the port codec; an omitted key stays a pre-W1 record and `null` stays `null`. */
 const sealId = (raw: RecordedIdentity | undefined) =>
   raw === undefined || raw === null ? raw : freezeHostArmIdentity(raw)
-const sealPlanes = (p: PinPlanes): SealedRequestPlanes => ({ ...p, armIdentity: sealId(p.armIdentity) })
+const sealPlanes = (p: PinPlanes): SealedRequestPlanes => ({
+  ...p,
+  armIdentity: sealId(p.armIdentity),
+})
 const sealEntry = (e: PinEntry): PinEntry =>
   'armIdentity' in e ? { ...e, armIdentity: sealId(e.armIdentity) } : e
 
@@ -540,7 +612,8 @@ describe('R3-05 W1 R2 Step 2 corpus pins: one arm-relation + negotiation check o
       assert.ok(sides.has('fp') && sides.has('tp'), `${id}: needs both fp and tp cases`)
       for (const p of pin.armRelationPins) {
         assert.deepEqual(replayPin(p), p.expected, `${id}/${p.id}`)
-        if (p.side === 'fp') assert.notDeepEqual(p.expected, true, `${id}/${p.id}: an fp case rejects`)
+        if (p.side === 'fp')
+          assert.notDeepEqual(p.expected, true, `${id}/${p.id}: an fp case rejects`)
       }
     })
   }

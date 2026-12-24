@@ -114,7 +114,10 @@ describe('systemic-26b15aeae5: an unrecorded request header plane never binds as
   })
 
   it('tenancy sameRequestPlane: both reads with no recorded header plane never bind; observed empty planes do', () => {
-    const read = (requestHeaders: TenancyCanaryExchange['requestHeaders'], id: string): TenancyCanaryExchange => ({
+    const read = (
+      requestHeaders: TenancyCanaryExchange['requestHeaders'],
+      id: string,
+    ): TenancyCanaryExchange => ({
       exchangeId: id,
       seq: 1,
       origin: 'https://app-a.test',
@@ -130,7 +133,10 @@ describe('systemic-26b15aeae5: an unrecorded request header plane never binds as
     })
     const pair = (h: TenancyCanaryExchange['requestHeaders']) => {
       const [a, b] = [read(h, 'r1'), read(h, 'r2')]
-      const [fa, fb] = [buildOracleFactGraph([a]).exchanges[0]!, buildOracleFactGraph([b]).exchanges[0]!]
+      const [fa, fb] = [
+        buildOracleFactGraph([a]).exchanges[0]!,
+        buildOracleFactGraph([b]).exchanges[0]!,
+      ]
       return sameRequestPlane(a, fa, b, fb)
     }
     assert.equal(pair(undefined), false)

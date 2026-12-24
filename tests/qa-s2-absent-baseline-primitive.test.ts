@@ -162,6 +162,7 @@ const refundEx = (id: string, seq: number, method: string, body: string): HostTr
       pathAndQuery: path,
       status: 200,
       actor: refundActor,
+      requestHeaders: {},
       ...(json === undefined ? {} : { json }),
       body,
       ...(method === 'GET' ? {} : { requestJson: {}, requestBody: '{}' }),
