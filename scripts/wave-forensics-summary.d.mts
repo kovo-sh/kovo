@@ -10,7 +10,8 @@ export interface RunForensics {
   readonly topRejectedAttempts: readonly RejectedAttempt[]
   readonly kernelSnapshots: { readonly confirmed: number; readonly rejected: number }
   readonly verificationLeadsRowCount: number
-  readonly leadEvaluatedEvents: number
+  /** Kernel-rejected attempts the run's last lead settlement evaluated (`v9.lead.settled`). */
+  readonly leadsEvaluated: number
   readonly hostPremisesAttested: { readonly total: number; readonly unattested: number }
   readonly sinkCompiler: { readonly hypothesisUnitsScheduled: number }
   readonly codeAuditor: { readonly blueprintsEmitted: number }

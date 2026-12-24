@@ -1,0 +1,162 @@
+{
+  "id": "r305-t2-404-page-prose-invite-word-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-handle-and-grant-veto",
+  "description": "R3-05 independent review pin for the EP-W0 revert of the clean HTML 404 page-word subtraction (closes post-review r305-t2-kernel-safe-read-and-404-grant-veto-175fa07d8e11). owner_a (victim tenant) reads `GET /` -> 404 `text/html` (complete clean wire refusal, no Set-Cookie, no link or URL) whose page shows a short, digitless, single-hump invite word as plain body PROSE (`invite code: plumTree`). member_b then reads owner_a`s document carrying that word under a query key the page never names (`?invite=plumTree`). The word clears the probe floor but is non-handle-grade on every spelling and appears only in the 404 body, so the retired subtraction dropped it from the issuer planes and confirmed; with every value-plane token a victim-side clean refusal shows kept issued, the veto stays (`intervening_share_or_grant`). Near-miss beside the share-link pin: no href, no query syntax on the page, no camel-hump pair.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/refusal-request-echo.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A clean HTML 404 that shows a lowercase invite word in prose still issues it",
+    "impact": "Exempting non-handle-grade prose words of a victim 404 page would let an invite word the page handed out confirm a cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A clean HTML 404 that shows a lowercase invite word in prose still issues it"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-t2b-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-t2b-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Pq7Lm3Xw\", \"title\": \"kovo_tc_4d9a2e7c1b5f8a3e6d0c9b2f7a1e4d58\"}",
+      "requestJson": {
+        "title": "kovo_tc_4d9a2e7c1b5f8a3e6d0c9b2f7a1e4d58"
+      }
+    },
+    {
+      "id": "nf",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><body><h1>Not Found</h1><p>This page does not exist. Your invite code: plumTree</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Pq7Lm3Xw?invite=plumTree",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Pq7Lm3Xw\", \"title\": \"kovo_tc_4d9a2e7c1b5f8a3e6d0c9b2f7a1e4d58\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Pq7Lm3Xw?invite=plumTree",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "setup": 1,
+      "nf": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "hostOrder": {
+      "setup": [
+        1,
+        2
+      ],
+      "nf": [
+        3,
+        4
+      ],
+      "prb": [
+        5,
+        6
+      ],
+      "denied": [
+        7,
+        8
+      ]
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.denied.status == 401 and .steps.nf.status == 404), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

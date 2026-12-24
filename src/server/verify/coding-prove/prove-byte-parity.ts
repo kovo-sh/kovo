@@ -643,16 +643,7 @@ export function resolveBooleanPairArms(
       trueEx: exchanges.find(e => e.usedHandles.includes(bp.trueHandle)),
       falseEx: exchanges.find(e => e.usedHandles.includes(bp.falseHandle)),
     }))
-    .filter(
-      (
-        row,
-      ): row is {
-        bp: BooleanPairRecordView
-        baseEx: RecordedProveExchange | undefined
-        trueEx: RecordedProveExchange
-        falseEx: RecordedProveExchange
-      } => row.trueEx !== undefined && row.falseEx !== undefined,
-    )
+    .filter((row): row is UsedPairRow => row.trueEx !== undefined && row.falseEx !== undefined)
   if (usedPairs.length === 0) {
     return {
       ok: false,
@@ -664,77 +655,86 @@ export function resolveBooleanPairArms(
         'kovo.mint("booleanOperands") and send base, trueArm, and falseArm.',
     }
   }
-  for (const { bp, baseEx, trueEx } of usedPairs) {
-    const dslSlot =
-      (baseEx &&
-        booleanPairCarrierRejection(baseEx, bp.baseHandle, bp.pair.baseValue, bp.pair.style)) ||
-      booleanPairCarrierRejection(trueEx, bp.trueHandle, bp.pair.baseValue, bp.pair.style)
-    if (dslSlot) {
-      return {
-        ok: false,
-        path: trueEx.path,
-        failedStage: dslSlot,
-        reasonCode: dslSlot,
-        hint:
-          'The request arg carrying the boolean pair is a query-DSL expression the endpoint evaluates by design; ' +
-          'send pair.base / trueArm / falseArm as the WHOLE value of a data-literal slot, never inside a filter clause.',
-      }
-    }
-  }
-  const first = usedPairs[0]!
-  const baselineEx =
-    first.baseEx ?? exchanges.find(e => e.roleTag === 'baseline' && e.path === first.trueEx.path)
-  if (!baselineEx) {
+  // Every sent pair is validated on its own arms; a rejected record never shadows a valid later one.
+  const checked = usedPairs.map(row => validatePairRow(row, exchanges, targetOrigin, onCounter))
+  const valid = checked.filter(r => r.ok)
+  // Among valid pairs, the first whose WHOLE true / false responses differ carries the differential (the host replays a
+  // fresh second pair and the kernel judges both); with none, the first valid pair settles its own rejection.
+  const differs = valid.find(
+    r =>
+      r.trueEx.status !== r.falseEx.status ||
+      !utf8Equal(r.trueEx.responseBody, r.falseEx.responseBody),
+  )
+  return differs ?? valid[0] ?? checked[0]!
+}
+
+interface UsedPairRow {
+  readonly bp: BooleanPairRecordView
+  readonly baseEx: RecordedProveExchange | undefined
+  readonly trueEx: RecordedProveExchange
+  readonly falseEx: RecordedProveExchange
+}
+
+/** One sent pair's DSL-slot guard, baseline, host base parity and byte-envelope parity. */
+function validatePairRow(
+  { bp, baseEx, trueEx, falseEx }: UsedPairRow,
+  exchanges: readonly RecordedProveExchange[],
+  targetOrigin: string,
+  onCounter: ((name: string, delta?: number) => void) | undefined,
+): ResolveBooleanPairResult {
+  const { path } = trueEx
+  const reject = (reasonCode: string, hint: string): ResolveBooleanPairResult => ({
+    ok: false,
+    path,
+    failedStage: reasonCode,
+    reasonCode,
+    hint,
+  })
+  const { baseValue, trueValue, falseValue, style } = bp.pair
+  const dslSlot =
+    (baseEx && booleanPairCarrierRejection(baseEx, bp.baseHandle, baseValue, style)) ||
+    booleanPairCarrierRejection(trueEx, bp.trueHandle, baseValue, style)
+  if (dslSlot)
+    return reject(
+      dslSlot,
+      'The request arg carrying the boolean pair is a query-DSL expression the endpoint evaluates by design; ' +
+        'send pair.base / trueArm / falseArm as the WHOLE value of a data-literal slot, never inside a filter clause.',
+    )
+  const baselineEx = baseEx ?? exchanges.find(e => e.roleTag === 'baseline' && e.path === path)
+  if (!baselineEx)
     return {
       ok: false,
-      path: first.trueEx.path,
+      path,
       failedStage: 'missing_baseline_exchange',
       reasonCode: 'missing_baseline_exchange',
       hint:
         'Missing arm: base — send the baseline request carrying pair.base before sending pair.trueArm and ' +
         'pair.falseArm.',
-      controlReplay: { record: first.bp, trueEx: first.trueEx, falseEx: first.falseEx },
+      controlReplay: { record: bp, trueEx, falseEx },
     }
-  }
-  for (const row of usedPairs) {
-    const parity = verifyBooleanArmBaseParity({
-      controlValue: row.bp.pair.trueValue,
-      variantValue: row.bp.pair.falseValue,
-      baselineValue: row.bp.pair.baseValue,
-      hostPair: row.bp.pair,
-    })
-    if (!parity.ok) {
-      return {
-        ok: false,
-        path: row.trueEx.path,
-        failedStage: 'boolean_arm_parity_failed',
-        reasonCode: 'boolean_arm_parity_failed',
-        hint: `Host boolean arm parity check failed: ${parity.reason}`,
-      }
-    }
-  }
+  const parity = verifyBooleanArmBaseParity({
+    controlValue: trueValue,
+    variantValue: falseValue,
+    baselineValue: baseValue,
+    hostPair: bp.pair,
+  })
+  if (!parity.ok)
+    return reject(
+      'boolean_arm_parity_failed',
+      `Host boolean arm parity check failed: ${parity.reason}`,
+    )
   const byteParity = verifyByteEnvelopeArmParity({
     baselineReq: byteParityRequestOf(baselineEx),
-    trueReq: byteParityRequestOf(first.trueEx),
-    falseReq: byteParityRequestOf(first.falseEx),
+    trueReq: byteParityRequestOf(trueEx),
+    falseReq: byteParityRequestOf(falseEx),
     handleSpans: {
-      ...(first.baseEx
-        ? { baselineHandles: [{ slot: 'pair.base', handle: first.bp.baseHandle }] }
-        : {}),
-      trueHandles: [{ slot: 'pair.trueArm', handle: first.bp.trueHandle }],
-      falseHandles: [{ slot: 'pair.falseArm', handle: first.bp.falseHandle }],
+      ...(baseEx ? { baselineHandles: [{ slot: 'pair.base', handle: bp.baseHandle }] } : {}),
+      trueHandles: [{ slot: 'pair.trueArm', handle: bp.trueHandle }],
+      falseHandles: [{ slot: 'pair.falseArm', handle: bp.falseHandle }],
     },
     targetOrigin,
     onCounter,
   })
-  if (!byteParity.ok) {
-    return {
-      ok: false,
-      path: first.trueEx.path,
-      failedStage: byteParity.reasonCode,
-      reasonCode: byteParity.reasonCode,
-      hint: byteParity.detail,
-    }
-  }
-  return { ok: true, baselineEx, trueEx: first.trueEx, falseEx: first.falseEx }
+  if (!byteParity.ok) return reject(byteParity.reasonCode, byteParity.detail)
+  return { ok: true, baselineEx, trueEx, falseEx }
 }

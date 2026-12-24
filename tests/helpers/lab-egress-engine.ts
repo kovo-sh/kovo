@@ -2,8 +2,9 @@
  * Fake-engine wrapper for `kovo lab boot` tests: answers the egress gate's own engine calls (`lab-dns.mjs`: the network
  * list and the engine host's routes; `lab-build.mjs` / `lab-egress.mjs`: the sealed build network, the build gate's
  * `docker run` / `logs` / `inspect` / `rm`, the buildx builder, the lab network seal check, the runtime gate's
- * `compose logs`; `lab-base-images.mjs`: `docker pull` and `docker save -o`, which writes an OCI layout tar) and hands
- * every other call to the wrapped fake. No Docker, no network.
+ * `compose logs`; `lab-base-images.mjs`: `docker pull` and `docker save -o`, which writes an OCI layout tar), and the
+ * ones that place the lab's own fakes in Kovo's data volume (`lab-ext-state.mjs`), and hands every other call to the
+ * wrapped fake. No Docker, no network.
  */
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -13,6 +14,9 @@ type Run = (args: string[], options?: { input?: Buffer }) => Promise<Res>
 type Engine = { kovoProject: string; docker: Run; compose: Run }
 
 const ok = (stdout = ''): Res => ({ code: 0, stdout, stderr: '' })
+/** The running Kovo server's image and data volume, as `docker inspect` tells `lab-ext-state.mjs`. */
+export const KOVO_IMAGE = `sha256:${'b'.repeat(64)}`
+export const KOVO_DATA_VOLUME = 'kovo_kovo_data'
 export const BUILD_GATE_ID = 'egressbuild0001'
 /** `/proc/net/route` with only a default route and the engine's own bridge. */
 export const ENGINE_ROUTES =
@@ -107,6 +111,16 @@ export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {})
         calls.push(args)
         return res
       }
+      if (args[0] === 'inspect' && args[2]?.includes('.Mounts'))
+        return mine(
+          ok(
+            JSON.stringify({
+              image: KOVO_IMAGE,
+              mounts: [{ Type: 'volume', Name: KOVO_DATA_VOLUME, Destination: '/data' }],
+            }),
+          ),
+        )
+      if (args[0] === 'exec' && args.at(-1)?.startsWith('/data/lab-ext/')) return mine(ok())
       const networks = options.networks ?? []
       if (cmd === 'network ls --quiet')
         return mine(ok(networks.map((_, i) => `net${i}\n`).join('')))

@@ -142,7 +142,6 @@ function setupWorld(plants: ReadonlySet<PilotPlant>, stats: PilotStats): PilotWo
     orderedExchanges: () => [],
   } as unknown as HostFactLog
   const binding = createRuntimeCoverageBinding({
-    origin: COVERAGE_ORIGIN,
     personas: [{ id: ACTOR, authenticated: true }],
     whiteBox: true,
     factLog,

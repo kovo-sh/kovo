@@ -1,5 +1,5 @@
 /**
- * What `kovo lab boot` tells the lab's `kovo-idp` service to serve (`packages/cli/src/lab-idp.mjs` writes it from the
+ * What `kovo lab boot` tells the lab's `kovo-ext` service to serve (`packages/cli/src/lab-idp.mjs` writes it from the
  * lab file's `signIn`): the app's OAuth client per provider, the test accounts, and the role and group claim names.
  */
 import { z } from 'zod'
@@ -29,6 +29,8 @@ const providerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('oidc'), client }),
 ])
 export type LabIdpProviderConfig = z.infer<typeof providerSchema>
+/** A provider answering on a vendor's real hosts; the plain `oidc` one answers on the lab's own issuer. */
+export type LabIdpVendorConfig = Exclude<LabIdpProviderConfig, { kind: 'oidc' }>
 
 export const labIdpConfigSchema = z.strictObject({
   providers: z.array(providerSchema).min(1),

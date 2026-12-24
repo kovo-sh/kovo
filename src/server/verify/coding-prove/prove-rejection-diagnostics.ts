@@ -50,7 +50,7 @@ import {
   wireRouteOf,
 } from './prove-wire-diff.ts'
 import { rejectionFactsOf } from './prove-rejection-facts.ts'
-import { pathSegmentsOf, protocolOpOf } from './prove-request-targets.ts'
+import { dispatchIdentityOf, pathSegmentsOf, protocolOpOf } from './prove-request-targets.ts'
 import type { ProveEvidenceBinding } from './prove-host-ports.ts'
 import {
   prefixKeyOf,
@@ -146,8 +146,10 @@ export const probeExchangeOf = (exchanges: readonly RecordedProveExchange[]) =>
 function decisiveProbeOf(exchanges: readonly RecordedProveExchange[]): ProofDecisiveProbe | null {
   const probe = probeExchangeOf(exchanges)
   if (probe === undefined) return null
+  const { method, dispatch } = dispatchIdentityOf(probe)
   return {
-    probeMethod: probe.method,
+    probeMethod: method,
+    dispatch,
     wireRoute: wireRouteOf(probe),
     probeAnchor: roundProbeAnchorOf(exchanges).kind,
     persona: probe.actorPersona,

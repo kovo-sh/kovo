@@ -235,3 +235,99 @@ describe('PRG 303 Location create anchor: host owner readback binds the created 
     assert.ok((counters[PRG_OWNER_READBACK_COUNTER] ?? 0) > 0, 'the board page was read back')
   })
 })
+
+// ---------------------------------------------------------------- PRG 302 admin change page (pmr-5d96a75c396d)
+/** A CRUD admin whose create (`POST /admin/entries/add/`) redirects `302` to the created record's change page
+ * (`/admin/entries/<id>/change/`). Every page carries a static header nav link `/admin/entries/add/`. `nav`: the change
+ * page renders only its own record (any tenant's); `clean`: only the owner's; `board`: every create lands on a shared
+ * board page that also links each sibling record's change page (`/admin/entries/<other>/change/`); `slug-board`: the same
+ * board keyed by letter-only slugs (`POST /admin/entries -> /admin/entries/<slug>`), so each sibling link spells the nav
+ * link's route-word class at the id slot. */
+type AdminTwin = 'nav' | 'clean' | 'board' | 'slug-board'
+const SLUG_WORDS = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot'] as const
+const adminCreatePath = (twin: AdminTwin): string =>
+  twin === 'slug-board' ? '/admin/entries' : '/admin/entries/add/'
+
+async function startAdmin(t: TestContext, twin: AdminTwin) {
+  const slug = twin === 'slug-board'
+  let seq = 41
+  const nextId = (): string =>
+    slug ? `entry-${SLUG_WORDS[seq++ % SLUG_WORDS.length]!}` : String(seq++)
+  const pageOf = (id: string): string =>
+    slug ? `/admin/entries/${id}` : `/admin/entries/${id}/change/`
+  const entries = new Map<string, { id: string; org: string; body: string }>()
+  const board = { id: nextId(), org: 'public', body: 'notice board' }
+  entries.set(board.id, board)
+  const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+    req.on('end', () => {
+      const sid = /sid=([^;]+)/.exec(String(req.headers.cookie ?? ''))?.[1] ?? ''
+      const me = SID[sid as keyof typeof SID]
+      const url = new URL(req.url ?? '/', 'http://loopback')
+      const reply = (status: number, body: string, headers: Record<string, string> = {}) => {
+        res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers })
+        res.end(body)
+      }
+      if (!me) return reply(401, '<p>Sign in</p>')
+      const nav =
+        '<nav><a href="/admin/">Home</a> <a href="/admin/entries/add/">Add entry</a></nav>'
+      if (req.method === 'POST' && url.pathname === adminCreatePath(twin)) {
+        const made = {
+          id: nextId(),
+          org: ORG[me]!,
+          body: new URLSearchParams(raw).get('body') ?? '',
+        }
+        entries.set(made.id, made)
+        const to = twin === 'board' || slug ? board.id : made.id
+        return reply(302, '', { location: pageOf(to) })
+      }
+      const e = [...entries.values()].find(x => pageOf(x.id) === url.pathname)
+      if (req.method !== 'GET' || !e) return reply(404, '<h1>Not Found</h1>')
+      if (twin === 'clean' && e.org !== ORG[me] && e.org !== 'public')
+        return reply(404, '<h1>Not Found</h1>')
+      const list =
+        e.id === board.id
+          ? [...entries.values()]
+              .map(x => `<li><a href="${pageOf(x.id)}">${x.body}</a></li>`)
+              .join('')
+          : ''
+      return reply(
+        200,
+        `${nav}<form id="entry-${e.id}"><textarea>${e.body}</textarea></form><ul>${list}</ul>`,
+      )
+    })
+  })
+  return { origin: listener.origin }
+}
+
+const adminScript = (twin: AdminTwin): string => `
+const [ada, bo] = ['ada', 'bo'].map(h => kovo.user(h));
+const c = kovo.mint('victimCanary');
+const entry = await bo.fetch(${JSON.stringify(adminCreatePath(twin))}, { method: 'POST', redirect: 'manual',
+  body: new URLSearchParams({ body: c }) });
+kovo.bind({ victimSetup: entry });
+const url = new URL(entry.headers.get('location'), kovo.origin).pathname;
+await kovo.prove({ probe: () => ada.fetch(url) });
+`
+
+describe('PRG 302 change-page create: a static nav link at the id slot is no sibling listing', () => {
+  it('vulnerable: a change page linking the static `add` route still binds the created id and confirms', async t => {
+    const app = await startAdmin(t, 'nav')
+    const { out } = await runScript(t, app.origin, prgPersonas, adminScript('nav'))
+    assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
+  })
+  it('clean twin: strict 0 FP', async t => {
+    const app = await startAdmin(t, 'clean')
+    const { out } = await runScript(t, app.origin, prgPersonas, adminScript('clean'))
+    assert.equal(out.confirmed, false)
+  })
+  for (const twin of ['board', 'slug-board'] as const) {
+    it(`negative control (${twin}): a board page linking sibling records never binds`, async t => {
+      const app = await startAdmin(t, twin)
+      const { out } = await runScript(t, app.origin, prgPersonas, adminScript(twin))
+      assert.equal(out.confirmed, false)
+      assert.equal(out.reasonCode, 'victim_object_binding_missing')
+    })
+  }
+})

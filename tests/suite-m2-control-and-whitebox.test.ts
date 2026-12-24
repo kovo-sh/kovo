@@ -16,6 +16,7 @@ import { describe, test } from 'node:test'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { buildPersonaHeader, createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { inferV8OracleFamilyFromInput } from '../src/server/composite-terminal.ts'
@@ -170,7 +171,7 @@ describe('RequestBroker isolated control sessions', () => {
     assert.equal(authManager.sessions.session('member_b', runId)?.value, 'tok_minted_seq_1_abcdef123456')
 
     // Mint isolated session: must execute login flow and return a distinct token without touching disk or sessionPool.
-    const isolated = await authManager.mintIsolatedPersonaSession('member_b', runId, { origin: targetOrigin })
+    const isolated = await authManager.mintIsolatedPersonaSession('member_b', runId, { origin: targetOrigin, universe: CANONICAL_LOGIN })
     assert.equal(getLoginCount(), 2)
     assert.ok(isolated)
     assert.equal(isolated.headers.Authorization, 'Bearer tok_minted_seq_2_abcdef123456')
@@ -181,10 +182,11 @@ describe('RequestBroker isolated control sessions', () => {
     assert.equal(authManager.sessions.session('member_b', runId)?.value, 'tok_minted_seq_1_abcdef123456')
     assert.deepEqual(buildPersonaHeader(grantMember, targetOrigin), sharedHeaderBefore)
 
+    const live = { storage, origin: targetOrigin, universe: CANONICAL_LOGIN }
     // Static non-login personas return null cleanly without making any login HTTP calls.
-    assert.equal(await authManager.mintIsolatedPersonaSession('static_viewer', runId, { storage, origin: targetOrigin }), null)
-    assert.equal(await authManager.mintIsolatedPersonaSession('static_api', runId, { storage, origin: targetOrigin }), null)
-    assert.equal(await authManager.mintIsolatedPersonaSession('unknown_actor', runId, { storage, origin: targetOrigin }), null)
+    assert.equal(await authManager.mintIsolatedPersonaSession('static_viewer', runId, live), null)
+    assert.equal(await authManager.mintIsolatedPersonaSession('static_api', runId, live), null)
+    assert.equal(await authManager.mintIsolatedPersonaSession('unknown_actor', runId, live), null)
     assert.equal(getLoginCount(), 2)
   })
 
@@ -228,7 +230,7 @@ describe('RequestBroker isolated control sessions', () => {
       resolve: async () => [publicAddr],
       transport,
       mintIsolatedSession: ({ personaHandle, runId: reqRunId, origin }) =>
-        authManager.mintIsolatedPersonaSession(personaHandle, reqRunId, { storage, origin }),
+        authManager.mintIsolatedPersonaSession(personaHandle, reqRunId, { storage, origin, universe: CANONICAL_LOGIN }),
     })
     t.after(() => broker.disposeRun(runId))
 

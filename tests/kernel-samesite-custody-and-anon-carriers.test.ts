@@ -41,7 +41,7 @@ import {
 import {
   attestVaultCookieSameSite,
   VaultCookieReissueLedger,
-} from '../src/server/broker-session-isolation.ts'
+} from '../src/server/boundary/transport/broker-vault-cookie-samesite.ts'
 import type { WireCredentialProvenance } from '../src/server/core/ports/kernel-host-ports.ts'
 import { extractSameSiteFromHeaders, HostFactLog } from '../src/server/host-fact-log.ts'
 import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'

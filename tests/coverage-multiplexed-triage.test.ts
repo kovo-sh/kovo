@@ -49,7 +49,6 @@ function seededBinding() {
   dirs.push(dir)
   const counters: Record<string, number> = {}
   const binding = createRuntimeCoverageBinding({
-    origin: ORIGIN,
     personas: [
       { id: 'alice', authenticated: true },
       { id: 'anonymous', authenticated: false },
@@ -62,7 +61,12 @@ function seededBinding() {
   binding.seedFromProjection(
     { dir, sourceModules: null },
     {
-      templates: TEMPLATES.map(t => ({ ...t, sources: ['captured' as const], personas2xx: [] })),
+      templates: TEMPLATES.map(t => ({
+        ...t,
+        origin: ORIGIN,
+        sources: ['captured' as const],
+        personas2xx: [],
+      })),
     },
   )
   return { binding, counters, dir }

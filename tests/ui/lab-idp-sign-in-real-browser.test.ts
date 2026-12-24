@@ -1,6 +1,6 @@
 /**
  * UI tier (real Chromium): the production sign-in browser signs personas in to a loopback app whose only sign-in is
- * Google or Microsoft. The app sends the browser to the real host name, the lab gate and the vendor relay bring it to
+ * Google, Microsoft or the lab's own OpenID Connect issuer (plain HTTP). The app sends the browser to the provider's name, the lab gate and the vendor relay bring it to
  * Kovo's fake provider, the browser proves the persona there without sending its password, and the app's own server
  * exchanges the code through the same gate and links the account by email.
  */
@@ -15,6 +15,7 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
 import { registerLabVendorRoutesSchema } from '../../src/domain.ts'
+import { LAB_OIDC_ISSUER } from '../../src/domain/lab-vendor-routes.ts'
 import {
   launchDefaultChromium,
   PersonaAuthManager,
@@ -52,6 +53,12 @@ const PROVIDERS = {
     profile: 'https://graph.microsoft.com/v1.0/me',
     email: 'mail',
   },
+  oidc: {
+    authorize: `${LAB_OIDC_ISSUER}/authorize`,
+    token: `${LAB_OIDC_ISSUER}/token`,
+    profile: `${LAB_OIDC_ISSUER}/userinfo`,
+    email: 'email',
+  },
 } as const
 type Provider = keyof typeof PROVIDERS
 
@@ -71,7 +78,8 @@ async function startApp(t: TestContext) {
       const user = /sid=user-([^;]+)-0123456789abcdef/.exec(String(req.headers.cookie ?? ''))?.[1]
       return html(user === undefined ? 401 : 200, `<p>${user ?? 'signed out'}</p>`)
     }
-    if (name !== 'google' && name !== 'microsoft') return html(404, '<p>not found</p>')
+    if (name !== 'google' && name !== 'microsoft' && name !== 'oidc')
+      return html(404, '<p>not found</p>')
     const provider = PROVIDERS[name]
     const redirectUri = `${origin}/callback/${name}`
     const client = clientOf(name)
@@ -124,7 +132,7 @@ async function startApp(t: TestContext) {
   return { origin, signedIn, serve: (started: IdpLab) => (lab = started) }
 }
 
-test('personas sign in to the app through Google and Microsoft on the lab fake', async t => {
+test('personas sign in to the app through Google, Microsoft and the lab issuer on the lab fake', async t => {
   if (chromiumGap !== null) return t.skip(chromiumGap)
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
@@ -140,6 +148,7 @@ test('personas sign in to the app through Google and Microsoft on the lab fake',
     {
       google: { redirectUris: ['/callback/google'] },
       microsoft: { redirectUris: ['/callback/microsoft'] },
+      oidc: { redirectUris: ['/callback/oidc'] },
       accounts: [ADA, MALLORY],
     },
     [app.origin],
@@ -182,11 +191,20 @@ test('personas sign in to the app through Google and Microsoft on the lab fake',
   // A sign-in URL that redirects straight to the provider, and a page with one "continue" button.
   await signIn('ada', '/start/google', ADA)
   await signIn('mallory', '/login/microsoft', MALLORY)
-  assert.deepEqual(app.signedIn, [`google ${ADA.email}`, `microsoft ${MALLORY.email}`])
+  await signIn('ada-oidc', '/login/oidc', ADA)
+  assert.deepEqual(app.signedIn, [
+    `google ${ADA.email}`,
+    `microsoft ${MALLORY.email}`,
+    `oidc ${ADA.email}`,
+  ])
 
   await assert.rejects(
     signIn('impostor', '/start/google', { email: ADA.email, password: MALLORY.password }),
     /no account ada@app-a\.test with this password/,
   )
-  assert.equal(app.signedIn.length, 2, 'nobody else was signed in')
+  await assert.rejects(
+    signIn('impostor-oidc', '/start/oidc', { email: ADA.email, password: MALLORY.password }),
+    /no account ada@app-a\.test with this password/,
+  )
+  assert.equal(app.signedIn.length, 3, 'nobody else was signed in')
 })

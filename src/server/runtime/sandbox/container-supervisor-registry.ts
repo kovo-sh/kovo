@@ -28,8 +28,6 @@ import {
   removeLabRunRecord,
   writeLabRunRecord,
 } from './container-supervisor-records.ts'
-import { parseLabExternalSidecarRecord } from '../lab/lab-external-sidecar.ts'
-import type { LabExternalSidecarRecord } from '../lab/lab-external-sidecar.ts'
 
 const SUPERVISOR_SESSION_ID = randomUUID()
 
@@ -61,8 +59,6 @@ export abstract class ContainerSupervisorRegistry {
   readonly ownerStartTime: string | null
   protected readonly active = new Map<string, SupervisedTargetState>()
   protected readonly inFlightBootIds = new Set<string>()
-  /** Per-run `kovo-ext` sidecars; entries are dropped by `stopRun` / `reapSyncAll` with the run. */
-  protected readonly externalSidecars = new Map<string, LabExternalSidecarRecord>()
 
   constructor(init: ContainerSupervisorRegistryInit) {
     this.docker = init.docker
@@ -163,7 +159,6 @@ export abstract class ContainerSupervisorRegistry {
       images: [...new Set([...(base.images ?? []), ...images])],
       ...(base.sanitizedRepoDir ? { sanitizedRepoDir: base.sanitizedRepoDir } : {}),
       ...(base.proxyDir ? { proxyDir: base.proxyDir } : {}),
-      ...(base.externalSidecar ? { externalSidecar: base.externalSidecar } : {}),
       startedAt: base.startedAt,
     }
     try {
@@ -219,7 +214,6 @@ export abstract class ContainerSupervisorRegistry {
   }
 
   private recordFor(runId: string, state: SupervisedTargetState): LabRunRecord {
-    const externalSidecar = this.externalSidecars.get(runId)
     return {
       version: 1,
       runId,
@@ -231,7 +225,6 @@ export abstract class ContainerSupervisorRegistry {
       images: [...state.builtImages],
       sanitizedRepoDir: state.handle.sanitizedRepoDir,
       proxyDir: state.proxyDir,
-      ...(externalSidecar ? { externalSidecar } : {}),
       startedAt: state.handle.startedAt,
       updatedAt: Date.now(),
       pid: this.ownerPid,
@@ -329,10 +322,7 @@ export abstract class ContainerSupervisorRegistry {
   settleRunRecord(
     runId: string,
     residual: LabRunResidual,
-    base: Pick<
-      LabRunRecord,
-      'sanitizedRepoDir' | 'proxyDir' | 'externalSidecar' | 'startedAt'
-    > | null,
+    base: Pick<LabRunRecord, 'sanitizedRepoDir' | 'proxyDir' | 'startedAt'> | null,
   ): LabResidualCounts | undefined {
     const containers = [...new Set(residual.containerNames)]
     const volumes = [...new Set(residual.volumes)]
@@ -346,7 +336,6 @@ export abstract class ContainerSupervisorRegistry {
       images,
       ...(base?.sanitizedRepoDir ? { sanitizedRepoDir: base.sanitizedRepoDir } : {}),
       ...(base?.proxyDir ? { proxyDir: base.proxyDir } : {}),
-      ...(base?.externalSidecar ? { externalSidecar: base.externalSidecar } : {}),
       startedAt: base?.startedAt ?? Date.now(),
     }
     const complete =
@@ -416,8 +405,7 @@ function resourcesEmpty(record: LabRunRecord): boolean {
     record.volumes.length === 0 &&
     (record.images ?? []).length === 0 &&
     !record.sanitizedRepoDir &&
-    !record.proxyDir &&
-    !record.externalSidecar
+    !record.proxyDir
   )
 }
 
@@ -438,7 +426,6 @@ export function readLabRunRecord(stateDir: string, runId: string): LabRunRecord 
   if (!Array.isArray(parsed.containerNames) || !Array.isArray(parsed.containerIds)) return null
   const strings = (raw: unknown): string[] =>
     Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : []
-  const externalSidecar = parseLabExternalSidecarRecord(parsed.externalSidecar)
   const images = strings(parsed.images)
   return {
     version: 1,
@@ -455,7 +442,6 @@ export function readLabRunRecord(stateDir: string, runId: string): LabRunRecord 
       ? { sanitizedRepoDir: parsed.sanitizedRepoDir }
       : {}),
     ...(typeof parsed.proxyDir === 'string' ? { proxyDir: parsed.proxyDir } : {}),
-    ...(externalSidecar ? { externalSidecar } : {}),
     startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now(),
     updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
     pid: typeof parsed.pid === 'number' ? parsed.pid : 0,

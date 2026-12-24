@@ -3,6 +3,7 @@
  *   (a) a declared operation keeps every request-body key, however many it declares;
  *   (b) captured REST operations seed the host ledger on the empty parameter shape; a parameterless attempt settles that
  *       exact key, a parameterized one retires the unattempted seed, and only for its own operation, actor and family;
+ *       Each operation is owed under the approved origin that served it, the origin its attempts key on;
  *   (c) the ledger, its summary and its snapshot carry no trace of the removed sink / family-rank / witness helpers.
  * Attempts are recorded in a real `HostFactLog` and settled through the production coverage binding.
  */
@@ -19,6 +20,7 @@ import { createRuntimeCoverageBinding } from '../src/server/engine/runtime-cover
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 
 const ORIGIN = 'http://app.test'
+const SECONDARY = 'http://api.app.test'
 const JSON_TYPE = { 'content-type': 'application/json' }
 const WRITE_REFUTED: ProofScriptOutcome = {
   confirmed: false,
@@ -33,7 +35,6 @@ function harness(actors: readonly string[] = ['alice'], resume?: unknown) {
   const counters: Record<string, number> = {}
   const factLog = new HostFactLog()
   const binding = createRuntimeCoverageBinding({
-    origin: ORIGIN,
     personas: actors.map(id => ({ id, authenticated: true })),
     whiteBox: true,
     factLog,
@@ -41,10 +42,10 @@ function harness(actors: readonly string[] = ['alice'], resume?: unknown) {
     ...(resume === undefined ? {} : { resume }),
   })
   after(() => binding.dispose())
-  const seed = (...templates: RuntimeWireTemplate[]) =>
+  const seed = (...templates: (RuntimeWireTemplate & { readonly origin?: string })[]) =>
     binding.seedFromProjection(
       { dir: '/unused', sourceModules: null },
-      { templates: templates.map(t => ({ ...t, sources: ['captured' as const] })) },
+      { templates: templates.map(t => ({ origin: ORIGIN, ...t, sources: ['captured' as const] })) },
     )
   let n = 0
   const attempt = (
@@ -53,14 +54,15 @@ function harness(actors: readonly string[] = ['alice'], resume?: unknown) {
     body: string | null,
     outcome: ProofScriptOutcome,
     actor = 'alice',
+    origin = ORIGIN,
   ) => {
     const exchangeId = `ex-${++n}`
     factLog.recordExchange({
       exchangeId,
       actor,
-      url: `${ORIGIN}${pathAndQuery}`,
+      url: `${origin}${pathAndQuery}`,
       pathAndQuery,
-      origin: ORIGIN,
+      origin,
       method,
       status: 403,
       requestHeaders: body === null ? {} : JSON_TYPE,
@@ -178,6 +180,24 @@ describe('captured REST operations settle against observed attempts', () => {
     const query = 'mutation { deleteItem(id: 1) { id } }'
     h.attempt('POST', '/graphql', JSON.stringify({ query }), WRITE_REFUTED)
     assert.deepEqual(h.owed(), ['alice POST /graphql#gql:mutation:renameItem'])
+  })
+
+  test('a secondary-origin operation is owed and retired on its own origin, never the primary one', () => {
+    const h = harness()
+    h.seed(
+      { origin: SECONDARY, method: 'POST', pathTemplate: '/v1/items' },
+      { method: 'POST', pathTemplate: '/api/items' },
+    )
+    const origins = () =>
+      h.binding.port
+        .frontier()
+        .pending.map(o => `${o.origin} ${o.method} ${o.pathTemplate}`)
+        .sort()
+    assert.deepEqual(origins(), [`${SECONDARY} POST /v1/items`, `${ORIGIN} POST /api/items`])
+    h.attempt('POST', '/v1/items', '{"name":"x"}', WRITE_REFUTED, 'alice', SECONDARY)
+    assert.deepEqual(origins(), [`${ORIGIN} POST /api/items`])
+    h.attempt('POST', '/api/items', '{"name":"x"}', WRITE_REFUTED)
+    assert.deepEqual(h.owed(), [])
   })
 
   test('re-seeding never re-owes an attempted operation, live or resumed; static assets are skipped', () => {

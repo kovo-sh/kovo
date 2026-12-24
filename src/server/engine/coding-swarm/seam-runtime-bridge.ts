@@ -60,6 +60,7 @@ import type { TranscriptDurability } from '../live-transcript-writer.ts'
 import {
   createRuntimeCoverageBinding,
   type CoverageProjectionSeed,
+  type CoverageWireSeed,
   type HostedRuntimeCoveragePort,
   type RuntimeCoverageBinding,
 } from '../runtime-coverage-binding.ts'
@@ -168,6 +169,34 @@ export interface SeamRuntimeBridge {
 const positive = (v: number | undefined): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined
 
+/**
+ * Broker-observed wire operations with their serving origin (catalog first, then `routes`), de-duplicated per origin by
+ * `wireTemplateIdentity`: the coverage seed keys each one on the origin its attempts are recorded under.
+ */
+function seamWireOperations(
+  catalog: V9Option7ExecutionSeam['wireCatalog'],
+  allowedOrigins: readonly string[],
+  routes: NonNullable<V9Option7ExecutionSeam['routes']>,
+): CoverageWireSeed[] {
+  const seen = new Set<string>()
+  const out: CoverageWireSeed[] = []
+  const add = (t: CoverageWireSeed): void => {
+    const key = `${t.origin} ${wireTemplateIdentity(t)}`
+    if (!seen.has(key)) out.push(t)
+    seen.add(key)
+  }
+  for (const t of catalog ? catalog.topTemplates(catalog.size, allowedOrigins) : []) {
+    add({
+      origin: t.origin,
+      method: t.method,
+      pathTemplate: t.pathTemplate,
+      ...(t.operationKey ? { opId: t.operationKey } : {}),
+    })
+  }
+  for (const r of routes) add({ origin: r.origin, method: r.method, pathTemplate: r.pathTemplate })
+  return out
+}
+
 /** Broker-observed wire templates (catalog first, then `routes`), de-duplicated by `wireTemplateIdentity`. */
 function seamTemplates(
   catalog: V9Option7ExecutionSeam['wireCatalog'],
@@ -176,19 +205,16 @@ function seamTemplates(
 ): RuntimeWireTemplate[] {
   const seen = new Set<string>()
   const out: RuntimeWireTemplate[] = []
-  const add = (t: RuntimeWireTemplate): void => {
+  for (const op of seamWireOperations(catalog, allowedOrigins, routes)) {
+    const t: RuntimeWireTemplate = {
+      method: op.method,
+      pathTemplate: op.pathTemplate,
+      ...(op.opId !== undefined ? { opId: op.opId } : {}),
+    }
     const key = wireTemplateIdentity(t)
     if (!seen.has(key)) out.push(t)
     seen.add(key)
   }
-  for (const t of catalog ? catalog.topTemplates(catalog.size, allowedOrigins) : []) {
-    add({
-      method: t.method,
-      pathTemplate: t.pathTemplate,
-      ...(t.operationKey ? { opId: t.operationKey } : {}),
-    })
-  }
-  for (const r of routes) add({ method: r.method, pathTemplate: r.pathTemplate })
   return out
 }
 
@@ -199,9 +225,9 @@ function seamTemplates(
 export function owedTemplates(
   seam: Pick<V9Option7ExecutionSeam, 'wireCatalog' | 'routes'>,
   allowedOrigins: readonly string[],
-): RuntimeWireTemplate[] {
+): CoverageWireSeed[] {
   const routes = (seam.routes ?? []).filter(r => r.provenance === 'captured')
-  return seamTemplates(seam.wireCatalog, allowedOrigins, routes)
+  return seamWireOperations(seam.wireCatalog, allowedOrigins, routes)
 }
 
 function createSeamVaultPort(
@@ -356,7 +382,6 @@ function bindSeamCoverage(
 ): RuntimeCoverageBinding {
   const { seam } = st
   const coverage = createRuntimeCoverageBinding({
-    origin: contract.targetMode.liveBaseUrl,
     personas,
     whiteBox: targetModeRepoRoot(contract.targetMode) !== null,
     factLog: seam.swarmRuntime!.factLog!,

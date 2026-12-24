@@ -30,12 +30,9 @@ import { join, relative, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import { idpIssuanceLedgerPlane } from '../../src/server/runtime/lab/ext-oidc-issuance-ledger.ts'
+import { labExtServicesBinding } from '../../src/server/runtime/lab/lab-ext-binding.ts'
 import { LabExternalServicesHost } from '../../src/server/runtime/lab/lab-external-host.ts'
-import {
-  KOVO_SENSOR_BPF_SOCKET_PATH,
-  type LabEbpfSensorStatus,
-} from '../../src/server/runtime/lab/lab-ebpf-sensor-collector.ts'
+import type { LabEbpfSensorStatus } from '../../src/server/runtime/lab/lab-ebpf-sensor-collector.ts'
 import { createLabSocketDir } from '../../src/server/runtime/lab/lab-socket-dir.ts'
 import { labBootTimeoutMs } from '../../src/server/lab-runner.ts'
 import type { LabRunner } from '../../src/server/lab-runner.ts'
@@ -387,26 +384,7 @@ export async function rehydrateSeedExtHost(input: {
     return {
       oidc: { issuer: host.oidc.issuer, jwksUri: jwksUri.href, jwksKeys },
       // The run's split-horizon binding: the persisted issuer alias -> the rehydrated IdP's loopback listener.
-      binding: {
-        endpoints,
-        canonical: [{ service: 'oidc', origin: host.oidc.issuer }],
-        planeCaptures: {
-          smtp: opened.smtp,
-          http: opened.http,
-          sensors: opened.sensors,
-          oidc: idpIssuanceLedgerPlane(opened.oidc),
-        },
-        attachSensors: ({ containers, docker, attachDbWireJournal }) => {
-          attachDbWireJournal(opened.sensors)
-          return opened.attachEbpfSensors({
-            containers,
-            docker,
-            socketPath: KOVO_SENSOR_BPF_SOCKET_PATH,
-            signal: input.signal,
-          })
-        },
-        close,
-      },
+      binding: labExtServicesBinding({ host: opened, endpoints, signal: input.signal, close }),
       ebpfSensors: () => opened.ebpfSensorStatus(),
       close,
     }

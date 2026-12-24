@@ -156,8 +156,9 @@ export const bracketPeerOf = (
  * A pre-existing row of the judged table some third-tenant peer live-owns, for a bracket whose claimed rows
  * (`scope.targets`) give no peer one (`null`: a claimed row already does, no persona can be the peer, or none is
  * found). Reads before the bracket opens, per admissible peer in peer preference order: the table's rows its live
- * anchors reach through declared FKs (`locateOwnedRows`, whatever the table's size), then those candidates claimed for
- * it on the bracket's own database (`captureOn`: the live plane proves or refuses the claim). It only widens what the bracket reads: the peer is still picked from the signed `s0`.
+ * anchors reach through declared FKs (`locateOwnedRows`, whatever the table's size or key shape), then those candidates
+ * claimed for it on the bracket's own database (`captureOn`: the live plane proves or refuses the claim), in doubling
+ * batches until one is proved, since the bracket needs one peer row and most peers own their first. It only widens what the bracket reads: the peer is still picked from the signed `s0`.
  */
 export async function discoverPeerRow(
   core: ProveHostCore,
@@ -194,13 +195,18 @@ export async function discoverPeerRow(
     const claims = located.pks
       .map((pk): DbRowTarget => ({ table, pk, owner }))
       .filter(r => swapsInto(at, r) && !claimed.has(r.pk))
-    if (claims.length === 0) continue
-    const { capture } = await captureOn(port, scope.plant, claims, scope.ownership, signal)
-    if (capture.kind !== 'complete') count(`custody_${capture.kind}`)
-    const row = peerRowOf(core, at, liveOwnedRowsOf([capture]), id)
-    if (row === null) continue
-    count('found')
-    return row
+    for (let from = 0, size = 1; from < claims.length; from += size, size *= 2) {
+      const batch = claims.slice(from, from + size)
+      const { capture } = await captureOn(port, scope.plant, batch, scope.ownership, signal)
+      if (capture.kind !== 'complete') {
+        count(`custody_${capture.kind}`)
+        break
+      }
+      const row = peerRowOf(core, at, liveOwnedRowsOf([capture]), id)
+      if (row === null) continue
+      count('found')
+      return row
+    }
   }
   count('no_live_owned_row')
   return null
