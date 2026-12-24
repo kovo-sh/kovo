@@ -205,15 +205,14 @@ function sealedStep(v: EvidenceView, r: HRec): BindingStep | null {
     t = ref ? v.rawBodyText(ref, 'request') : null
   if (t === null || ('kind' in t && t.suffix !== 'envelope_absent')) return null
   const { method = '', route, pathAndQuery, status = null, requestHeaders = null } = r
-  const requestBody = 'kind' in t ? '' : v.read(t)
   return {
     method,
-    route,
-    pathAndQuery,
+    ...(route === undefined ? {} : { route }),
+    ...(pathAndQuery === undefined ? {} : { pathAndQuery }),
     status,
     actor: { handle: null },
     requestHeaders,
-    requestBody,
+    requestBody: 'kind' in t ? '' : v.read(t),
   }
 }
 /**
