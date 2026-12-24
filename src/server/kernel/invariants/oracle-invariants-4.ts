@@ -1,5 +1,6 @@
 import { stepBodyFields, stepBodyText } from './impact-step-custody.ts'
-import { flattenJson } from '../../proof-kernel/reflection.ts'
+import { flattenJson, flattenJsonPathExact } from '../../proof-kernel/reflection.ts'
+import { foldStatus, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import { evaluateOriginParity } from '../../v8-oracle-families.ts'
 import {
   baseConfounderFloor,
@@ -21,6 +22,7 @@ import {
   pathAddressesResource,
   readsCreatedObject,
   requestMayNameId,
+  sameImpactPrincipal,
   sameImpactTarget,
   stepMayNameId,
   sameReadTarget,
@@ -156,6 +158,71 @@ function readsTranscriptFreshObject(
   )
 }
 
+const REVERT =
+  'a later same-target owner readback no longer reflects the mutation (served again, a removed value reappears, or unread)'
+
+/**
+ * R3-05 (`qa-oracle-inv4-lateral-delheld-fp`): a credited readback proves the mutation only while it HOLDS. Every
+ * transcript read not surely before the credited `read` (later, concurrent or unordered) of its exact target by its
+ * own reader (`sameImpactPrincipal`), with no probe-object write strictly between the two in host order, must still read
+ * the credited state: a `404` / `410` removal stays a wire `404` / `410`; a `2xx` delta stays a whole path-exact `2xx`
+ * JSON read that neither restores a changed path's `before` value nor carries (body text or response header plane) a
+ * removed `before` value the credited read itself never carried. Veto polarity only: it never credits a read.
+ */
+function laterReadbackReverts(
+  input: ImpactInput,
+  probe: ImpactStep,
+  before: ImpactStep,
+  read: ImpactStep,
+  delta: ReturnType<typeof probeDelta> | null,
+  hostOrder: (a: ImpactStep, b: ImpactStep) => string,
+): boolean {
+  const same = (x: ImpactStep, y: ImpactStep) => x === y || (x.id !== '' && x.id === y.id),
+    tx = input.allTranscriptSteps ?? [],
+    log = [...tx, ...input.steps.filter(s => !tx.some(t => same(t, s)))],
+    written = (later: ImpactStep) =>
+      log.some(
+        w =>
+          !same(w, probe) &&
+          isMutatingMethod(w.method) &&
+          hostOrder(read, w) === 'before' &&
+          hostOrder(w, later) === 'before' &&
+          touchesProbeObject(w, probe, read, []),
+      ),
+    laters = log.filter(
+      s =>
+        ![read, probe, before].some(x => same(s, x)) &&
+        isReadMethod(s.method) &&
+        hostOrder(s, read) !== 'before' &&
+        hostOrder(s, probe) !== 'before' &&
+        sameImpactTarget(s, read) &&
+        sameImpactPrincipal(s, read) &&
+        !written(s),
+    )
+  if (laters.length === 0) return false
+  if (!isSuccess(read.status)) return laters.some(s => !outcomeIsNotFound(foldStatus(s.status)))
+  const view = (r: ImpactStep) => flattenJson(probeView(input.steps, probe, r)),
+    plane = (r: ImpactStep) =>
+      r.responseHeaders == null
+        ? null
+        : [r.body ?? '', ...Object.entries(r.responseHeaders).map(([k, v]) => `${k}:${v}`)],
+    [was, now, readPlane] = [view(before), view(read), plane(read)],
+    paths = delta ? [...delta.changed, ...delta.added, ...delta.removed] : [],
+    removed = paths.flatMap(p => {
+      const v = was.get(p)
+      return v && !readPlane?.some(t => t.includes(v)) ? [v] : []
+    })
+  return laters.some(s => {
+    if (!isSuccess(s.status) || s.json == null || foldedReadback(s)) return true
+    if (flattenJsonPathExact(s.json).kind !== 'path_exact') return true
+    const got = view(s),
+      text = plane(s)
+    if (paths.some(p => got.get(p) !== now.get(p) && got.get(p) === was.get(p))) return true
+    if (removed.length === 0) return false
+    return text === null || removed.some(v => text.some(t => t.includes(v)))
+  })
+}
+
 export function findPersistence(input: ImpactInput, probe: ImpactStep): PersistenceProof {
   // QA-799F24772 n9 / C78-W3E: one host order (sealed rank + host spans; 'concurrent' vetoes) for the transcript-wide
   // checks, read through citation agreement (`chainOrder`) wherever the chain's own pre / post split is meant.
@@ -248,7 +315,11 @@ export function findPersistence(input: ImpactInput, probe: ImpactStep): Persiste
       isControlWrite,
     ),
     ok = (reason: string, read = after) =>
-      floor ? out(false, conf, read) : out(true, reason, read)
+      floor
+        ? out(false, conf, read)
+        : read && laterReadbackReverts(input, probe, before, read, delta, hostOrder)
+          ? out(false, REVERT, read)
+          : out(true, reason, read)
   // A removal is vetoed by a control write touching the probe object after the earlier of the baseline and the last
   // pre-probe bound read still showing it (2xx, row present; none: any such write counts). C78-W3E: a write counts unless
   // the chain order places it strictly before both window openers.
