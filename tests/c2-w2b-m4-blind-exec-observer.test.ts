@@ -296,7 +296,10 @@ describe('C2 W2B M4: mountless blind_exec over the lab host_exec_observer (real 
 
 describe('C2 W2B M4: the mountless shell-safe challenge mint', () => {
   /** The mint's host custody (`runId` + the run's capture planes): a bound journal, or no lab sensors. */
-  const custody = (planeCaptures: ProvePlaneCapturePort) => ({ runId: 'run-c2w2b-mint', planeCaptures })
+  const custody = (planeCaptures: ProvePlaneCapturePort) => ({
+    runId: 'run-c2w2b-mint',
+    planeCaptures,
+  })
   const boundPlanes = (journal: LabPhysicalSensorJournal): ProvePlaneCapturePort => ({
     kind: 'bound',
     port: {
