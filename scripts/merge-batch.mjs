@@ -78,7 +78,7 @@ import { entryPriority } from './lib/merge-train-priority.mts'
 import { mainLandingPathsIn } from './lib/main-landing-bus.mts'
 import { buildReusable, createBuildCache, lockUnavailableSummary, withBatchMergeLock } from './lib/merge-batch-build-cache.mts'
 import { plannedShardedGate } from './lib/merge-tip-plan.mts'
-import { MAIN_RED_UNKNOWN, createMainRedClassifier, openFlakyTests, rerunTestsOnBase, writeMainRedLock, rerunChecksOnBase }
+import { MAIN_RED_UNKNOWN, createMainRedClassifier, openFlakyTests, rerunTestsOnBase, lockRedBase, rerunChecksOnBase }
   from './lib/merge-batch-main-red.mts'
 import { makeRemoteRerunOnBase } from './lib/merge-batch-remote-rerun.mts'
 import { probeBaseFiles, spawnGit } from './lib/merge-batch-base-rerun-io.mts'
@@ -697,14 +697,11 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   try { await flaky.finish({ branches: landedNames, sha: revParse(repo, opts.base) }) } catch (err) {
     say(`FLAKY_LEDGER_ERROR merge-batch: flaky ledger / fix dispatch failed: ${err?.message ?? err}`) // landings stand
   }
-  // One clear signal: tests red on the CURRENT base (no green landing since) lock main until a PASS landing clears it.
-  // redOn re-checks the FLAKY ledger after flaky.finish(): a test ledgered FLAKY this run never locks main.
+  // One clear signal: tests / gate checks red on the CURRENT base (no green landing since) lock main until a PASS landing
+  // clears it. redOn re-checks the FLAKY ledger after flaky.finish(): a test ledgered FLAKY this run never locks main.
   const redBase = revParse(repo, opts.base)
-  const redTests = mainRed.redOn(redBase)
-  if (redTests.length) {
-    process.stderr.write(`MAIN_RED base=${redBase} tests=${redTests.join(',')}\n`)
-    if (!opts.dryRun) writeMainRedLock(lockFile, { base: opts.base, baseSha: redBase, tests: redTests, at: new Date(now()).toISOString() })
-  }
+  lockRedBase(mainRed.redOn(redBase),
+    { lockFile, base: opts.base, baseSha: redBase, at: new Date(now()).toISOString(), dryRun: opts.dryRun })
   try { // a drained host is probed detached: its last host-specific file re-run on it at the current base
     const drained = health.flush()
     const logPath = join(opts.stateDir, 'merge-logs', 'gate-worker-health-probe.log')

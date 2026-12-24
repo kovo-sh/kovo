@@ -679,6 +679,7 @@ async function sweepOnce(
           base,
           baseSha: sha,
           tests: red.tests,
+          checks: [],
           at: new Date().toISOString(),
         })
         appendConclusiveSweepRow(repo, stateDir, sha, {
