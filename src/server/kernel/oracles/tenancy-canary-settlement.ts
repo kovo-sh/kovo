@@ -5,6 +5,7 @@ import { gqlPartialSurvivingData, mutationMayHaveCommitted } from '../fact-graph
 import { isHttp2xx, servedRecord } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import { transcriptDeleteHeld } from '../support/delete-held.ts'
 import {
   dataPayloadMayContainCanary,
   emptyEvidence,
@@ -301,6 +302,7 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
       })
     : null
   if (peerCode) return fail(peerCode, 'peer control', evPub)
+  let deletedReadback: FactExchange | null = null // `delete`: the cited owner readback `deleteHeld` judges last
   if (mode === 'write' || mode === 'delete') {
     const after = input.afterReadExchange
     const noAfter = 'missing_or_invalid_after_readback'
@@ -342,7 +344,7 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
       }
     } else if (!victimCanaryDeleted(after, anchorFact, afterFact, input.victimCanary)) {
       return fail('victim_canary_not_deleted', 'deletion unproven', evPub)
-    }
+    } else deletedReadback = afterFact
   }
   const endWindow = mode === 'read' ? probe : input.afterReadExchange!
   const inWin = hostWindowOf(graph, anchor, endWindow, probe)
@@ -394,6 +396,10 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
   }
   if (!unauth && wit.query?.code)
     return fail(wit.query.code, witnessMsg(wit.query), witnessSlots(evPub, wit.query))
+  // R3-05 (`c60-df78002554`): a gone first post-probe owner read credits nothing a later one contradicts (`deleteHeld`;
+  // judged last, veto-only, so every earlier settled reject keeps its code).
+  if (deletedReadback !== null && !transcriptDeleteHeld(graph.exchanges, deletedReadback))
+    return fail('victim_canary_not_deleted', 'deletion did not hold over later owner reads', evPub)
   return {
     confirmed: true,
     oracleId: 'tenancy_canary',

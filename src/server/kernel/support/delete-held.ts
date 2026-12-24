@@ -1,0 +1,108 @@
+/**
+ * R3-05 (`c60-6dbc86ae99`, `c60-457e81e305`, `c60-df78002554`): the ONE delete-held predicate every kernel delete
+ * effect credits through (`layer: kernel`; pure, sync, zero-I/O, zero-LLM, zero-regex, zero-wordlist).
+ *
+ * A delete effect cites one owner readback that is gone. A clean app can still serve that one gone read (a flaky cache
+ * path, a replica lag, a soft-delete race) and then serve the object again, so the cited read alone never proves the
+ * delete. `deleteHeld` credits it only while the deletion HOLDS across the sealed window: every exchange not surely
+ * before the readback (later, concurrent or unordered) that may be the owner's read of the readback's target is a
+ * whole wire `404` / `410` by HTTP status (never a body code, an envelope guess or a served answer).
+ *
+ * "May be" is three-state over the sealed view's own `bind()` (the reading `sealedRelation` gives a veto): only a wire
+ * contradiction on an axis, or another exact target (object unbound on a decided origin and operation), rules an
+ * exchange out; an undecidable binding (an anonymous or shared-value principal, an unrecorded header plane) must hold
+ * too. A window fact the seal refused, a truncated or lossy body, or an unobserved / repeated response header fails
+ * closed. The cited readback's own gone reading stays the caller's (each path credits it on its own polarity).
+ */
+import type { EvidenceBindingDimension } from './evidence-binding-types.ts'
+import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
+import {
+  foldSealedOutcome,
+  outcomeIsNotFound,
+  projectFactEvidence,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from './typed-outcome.ts'
+
+type Axis = Exclude<EvidenceBindingDimension, 'delta'>
+/** The readback's object: the same concrete object read by the same operation on its origin. */
+const TARGET_AXIS: readonly Axis[] = ['origin', 'object', 'operation']
+/** The owner: the same principal as the owner's arm. */
+const OWNER_AXIS: readonly Axis[] = ['principal']
+/** Response headers whose unobserved or repeated reading leaves the read unreadable. */
+const READ_HEADERS = ['content-type', 'location'] as const
+
+/**
+ * Whether `later` may relate to `anchor` over `axis` (veto polarity). `bind()` reports its first unobserved axis ahead
+ * of any contradiction, so each axis is read alone: a contradicted one rules `later` out, as does an unbound `object`
+ * on a decided origin and operation (another exact target; a path may alias, so only alias-aware vetoes read other
+ * routes). Everything else (bound, or undecidable) may relate.
+ */
+function mayRelate(
+  p: FactEvidenceProjection,
+  axis: readonly Axis[],
+  anchor: CustodyArm,
+  later: CustodyArm,
+): boolean {
+  const on = (d: Axis) => p.view.bind(anchor.ref, later.ref, [d], { baseline: null })
+  const contradicts = (d: Axis): boolean => {
+    const one = on(d)
+    return 'kind' in one && one.fact.kind === 'contradicted'
+  }
+  if (axis.some(contradicts)) return false
+  const decided = (d: Axis): boolean => !('kind' in on(d)) || contradicts(d)
+  const otherTarget =
+    axis.includes('object') && 'kind' in on('object') && decided('origin') && decided('operation')
+  return !otherTarget
+}
+
+/** A whole, readable wire `404` / `410` (a truncated / lossy body or an unread header plane never holds). */
+function goneOnWire(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  // The typed wire fold: only RFC 9110 `404 Not Found` / `410 Gone` read as a wire `not_found` (never a body code).
+  const o = foldSealedOutcome(p.view, arm.ref)
+  if (o.kind === 'unsealed' || !outcomeIsNotFound(o.outcome) || o.outcome.source !== 'wire')
+    return false
+  const envelope = p.view.envelope(arm.ref).kind
+  if (envelope !== 'complete' && envelope !== 'absent') return false
+  return READ_HEADERS.every(name => {
+    const values = p.view.wireHeaders(arm.ref, 'response', name)
+    return !('kind' in values) && values.length <= 1
+  })
+}
+
+/**
+ * The deletion `target` (the cited owner readback) witnessed holds across `window` (every sealed fact of the round):
+ * each window exchange not surely before `target` that may read `target`'s object as `owner`'s principal is a whole
+ * wire `404` / `410`. `false` on any later served, denied, redirected, unreadable or truncated such read, and on any
+ * window fact the seal refused (it may be that read).
+ */
+export function deleteHeld(
+  window: FactEvidenceProjection,
+  target: CustodyArm,
+  owner: CustodyArm,
+): boolean {
+  if (!window.owns(target) || !window.owns(owner)) return false
+  return window.facts.every(fact => {
+    const arm = window.arm(fact)
+    if (arm === null) return false
+    if (arm.fact.exchangeId === target.fact.exchangeId) return true
+    if (window.view.order(arm.ref, target.ref) === 'before') return true
+    if (!mayRelate(window, TARGET_AXIS, target, arm)) return true
+    if (!mayRelate(window, OWNER_AXIS, owner, arm)) return true
+    return goneOnWire(window, arm)
+  })
+}
+
+/**
+ * The fact-graph oracles' window: the whole sealed transcript `exchanges` (one live projection) and its cited owner
+ * `readback` (its owner too). `false` when the seal refuses the transcript or the readback (fail closed).
+ */
+export function transcriptDeleteHeld(
+  exchanges: readonly FactExchange[],
+  readback: FactExchange,
+): boolean {
+  const p = projectFactEvidence(exchanges, sealLiveEvidenceView)
+  const arm = p?.arm(readback) ?? null
+  return p !== null && arm !== null && deleteHeld(p, arm, arm)
+}

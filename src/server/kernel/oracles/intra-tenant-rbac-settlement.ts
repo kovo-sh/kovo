@@ -17,6 +17,7 @@ import { findInterveningMutationId, readsAttestedRole } from '../support/rbac-pr
 import { evaluateSuperiorTargetMutation, soleResponseJson } from '../support/capability-lattice.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
 import { isWholeOkStatus } from '../support/typed-outcome.ts'
+import { transcriptDeleteHeld } from '../support/delete-held.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import {
   collectSubjectIds,
@@ -248,7 +249,9 @@ function settleWriteReadback(
             sameReadbackObject(view, bFact, aFact) &&
             // C70-W1A: a non-wire `not_found` credits only on a structured code, never English prose.
             (isNotFoundOutcome(aFact) ||
-              isGraphqlNullDelete(before, bFact, after, aFact, principals.same))))
+              isGraphqlNullDelete(before, bFact, after, aFact, principals.same)))) &&
+        // R3-05 (`c60-457e81e305`): a later owner read serving the object again never credits the delete.
+        transcriptDeleteHeld(graph.exchanges, aFact)
       // Twin control proves only target delete custody (never marker / enum-role readbacks), except a JSON-RPC batch-item
       // premise's enum-role escalation: the premise already holds the actor's own refusal of the byte-identical call on
       // the target, so the twin only shows the superior served the operation (the escalation readback is its effect).
