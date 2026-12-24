@@ -247,7 +247,9 @@ describe('broker wire Accept parity (c60-54db0bb06b)', () => {
       seen.push(req.headers.accept)
       res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
     })
-    const broker = new SealedRunBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+    const broker = new SealedRunBroker({
+      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    })
     t.after(() => broker.closeTransport())
     const grant: Grant = {
       origin: server.origin,
