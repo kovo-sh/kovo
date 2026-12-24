@@ -56,14 +56,11 @@ export type LiveCustody<C, V> =
 
 /**
  * The one KIS tap of every projector-settled round, confirmed AND rejected: the snapshot the family's own codec captured
- * goes to the run's KIS port. A family whose projector settles `direct` has no codec, so its round is counted as
- * uncaptured rather than dropped silently. Never reads or alters the verdict.
+ * goes to the run's KIS port. A family whose projector settles `direct` declares it has no codec: nothing to capture.
+ * Never reads or alters the verdict.
  */
 function tapProjectorKis(port: JudgePort, settled: ProjectedSettlement): void {
-  if (settled.kind === 'direct') {
-    port.onCounter?.(`kis.projector.${settled.family}_uncaptured`)
-    return
-  }
+  if (settled.kind === 'direct') return
   const snapshots = port.kernelSnapshots
   if (snapshots.kind === 'bound') {
     snapshots.onProjectorSettled(settled.snapshot)
