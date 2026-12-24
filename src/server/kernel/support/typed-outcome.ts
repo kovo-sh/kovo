@@ -985,34 +985,47 @@ export function isBodyless204(p: FactEvidenceProjection, arm: CustodyArm): boole
 }
 
 /**
- * S1-RK5: a sealed non-empty, whole-`2xx` response to the probe's own origin, operation and object (a reference for the
- * media type a bodyless `204` never states).
+ * S1-RK5: a sealed non-empty, whole-`2xx` media-type reference for a bodyless `204` probe: a response to the probe's own
+ * origin, operation and object, or (CF-10 follow-up) a REST response on the probe's origin to the probe's byte-exact
+ * wire target under any method (a `DELETE` answered `204` states its resource's media type only on its `GET` / `POST`).
+ * A non-REST target names an endpoint, never an object, so only the sealed same-operation binding admits it.
  */
-function sameOperation2xx(p: FactEvidenceProjection, r: CustodyArm, probe: CustodyArm): boolean {
+function sameObject2xx(p: FactEvidenceProjection, r: CustodyArm, probe: CustodyArm): boolean {
   if (!p.owns(r) || r.ref === probe.ref || foldSealedOutcome(p.view, r.ref).kind !== 'ok')
     return false
   const body = p.view.rawBodyText(r.ref, 'response')
   if ('kind' in body || p.view.read(body) === '') return false
   const dims = ['origin', 'object', 'operation'] as const
-  return !('kind' in p.view.bind(r.ref, probe.ref, dims, { baseline: null }))
+  if (!('kind' in p.view.bind(r.ref, probe.ref, dims, { baseline: null }))) return true
+  const rest = (a: CustodyArm): boolean => {
+    const op = p.view.decodedOperation(a.ref)
+    return op.ok && op.value.transport === 'rest'
+  }
+  return (
+    r.fact.pathAndQuery === probe.fact.pathAndQuery &&
+    rest(r) &&
+    rest(probe) &&
+    !('kind' in p.view.bind(r.ref, probe.ref, ['origin'] as const, { baseline: null }))
+  )
 }
 
 /**
- * S1-RK5: the one media type of the sealed same-operation `2xx` references the projection holds for a bodyless `204`
- * (`''`: none, so a typed denial never matches it; references that disagree or state none: `null`, fail closed).
+ * S1-RK5: the one media type the sealed same-object `2xx` references a projection holds state for a bodyless `204`.
+ * A reference with no `Content-Type` states none and is skipped; no stating reference: `''` (a typed denial never
+ * matches it); references that disagree, or a repeated / unobserved header: `null` (fail closed).
  */
 function bodyless204MediaType(p: FactEvidenceProjection, probe: CustodyArm): string | null {
-  const refs = p.facts.flatMap(f => p.arm(f) ?? []).filter(r => sameOperation2xx(p, r, probe))
-  const ms = new Set(refs.map(r => responseMediaType(p, r)))
+  const refs = p.facts.flatMap(f => p.arm(f) ?? []).filter(r => sameObject2xx(p, r, probe))
+  const ms = new Set(refs.map(r => responseMediaType(p, r)).filter(m => m !== ''))
   if (ms.size === 0) return ''
   const [m] = ms
-  return ms.size === 1 && m !== '' ? (m ?? null) : null
+  return ms.size === 1 ? (m ?? null) : null
 }
 
 /**
  * The media type a control's denial must match: the probe's own; under a PRG acceptance a probe with NO `Content-Type`
  * (`''`) reads its follow-up `GET`'s (a repeated / unobserved header, `null`, still fails closed). S1-RK5: a served
- * bodyless `204` with no `Content-Type` reads its sealed same-operation `2xx` references' (`bodyless204MediaType`).
+ * bodyless `204` with no `Content-Type` reads its sealed same-object `2xx` references' (`bodyless204MediaType`).
  */
 export function probeMediaType(
   p: FactEvidenceProjection,

@@ -93,7 +93,8 @@ function anonControlOnTarget(v: View, aFact: FactExchange, probeFact: FactExchan
 }
 /**
  * C84-W1 (E3): `[anon, probe]` sealed in one projection (`null`: the seal refused or did not admit an arm). S1-RK5: a
- * `204` probe's same-operation `2xx` facts are sealed beside them as its media-type references (`probeMediaType`).
+ * `204` probe's same-operation or same-target `2xx` facts are sealed beside them as its media-type references
+ * (`probeMediaType`).
  */
 function sealedAnonPair(
   aFact: FactExchange,
@@ -118,7 +119,8 @@ function sealedAnonDenied(
 ): boolean {
   // c60-4dbb02aa5b: the canonical anon refusal (credential-free arm, no 2xx soft denial on a write).
   if (!isAnonReplayRefused(anonArmOf(anon, aFact, graph), DENIED_OR_NOT_FOUND, false)) return false
-  // S1-RK5: a bodyless `204` probe is re-sealed beside its same-operation `2xx` facts (its media-type references).
+  // S1-RK5: a bodyless `204` probe is re-sealed beside its same-operation or same-target `2xx` facts (its media-type
+  // references; `bodyless204MediaType` re-binds each one on the sealed view).
   const pair = sealedAnonPair(aFact, probeFact)
   const refs = (): FactExchange[] =>
     graph.exchanges.filter(
@@ -126,7 +128,8 @@ function sealedAnonDenied(
         f.exchangeId !== probeFact.exchangeId &&
         f.exchangeId !== aFact.exchangeId &&
         isOk2xx(f) &&
-        bindEvidence([operationRequirement(f, probeFact)]).bound,
+        (f.pathAndQuery === probeFact.pathAndQuery ||
+          bindEvidence([operationRequirement(f, probeFact)]).bound),
     )
   const s = pair && isBodyless204(pair.p, pair.q) ? sealedAnonPair(aFact, probeFact, refs()) : pair
   if (!s) return false
@@ -145,7 +148,7 @@ function sealedAnonDenied(
   const am = responseMediaType(s.p, s.a),
     pm = probeMediaType(s.p, s.q, SERVED_2XX_ONLY)
   // S1-RK5: a bodyless `204` states no media type, so ANY typed anon denial (a `401` too) must match its sealed
-  // same-operation `2xx` reference's: an HTML edge challenge mismatches, and no reference fails closed.
+  // same-object `2xx` references': an HTML edge challenge mismatches, and no reference fails closed.
   const typed204 = isBodyless204(s.p, s.q) && am !== ''
   if ((wireForbiddenOrNotFound || typed204) && (am === null || pm === null || am !== pm))
     return false
