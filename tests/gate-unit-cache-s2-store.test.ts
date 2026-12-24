@@ -57,10 +57,15 @@ import {
 } from '../scripts/lib/gate-unit-cache-tree.mts'
 import { syncConsultLatch } from '../scripts/lib/merge-queue-full-sweep-overdue.mts'
 import { openRemoteGateUnit } from '../scripts/lib/remote-gate-memo.mts'
-import { commitCheckout, pulledBody } from './helpers/gate-unit-store-fixture.ts'
+import { commitCheckout, plantLatchedHome, pulledBody } from './helpers/gate-unit-store-fixture.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'gate-unit-s2-store-'))
-after(() => rmSync(scratch, { recursive: true, force: true }))
+// Every case below runs under a HOME whose default custody dir is latched: one that inherits it fails on any host.
+const latchedHome = plantLatchedHome(scratch)
+after(() => {
+  latchedHome.restore()
+  rmSync(scratch, { recursive: true, force: true })
+})
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
 
 const repo = join(scratch, 'repo')
@@ -87,6 +92,16 @@ function coordinator() {
 const merge = { kind: 'dispatched', runId: 'run-1', role: 'merge' }
 const body = (over: Record<string, unknown> = {}) => pulledBody(repo, sha, merge, over)
 const blob = (path: string, digest: string) => ({ kind: 'blob', path, digest })
+
+test('isolation: a latch in HOME/.config/kovo is live for a default env and never read by an isolated one', () => {
+  // Negative control: an env naming no custody dir reads the planted latch.
+  assert.deepEqual(readConsultLatch({}), {
+    kind: 'latched',
+    reason: 'full_sweep_regression',
+    where: latchedHome.latch,
+  })
+  assert.deepEqual(readConsultLatch(coordinator().env), { kind: 'open' })
+})
 
 test('admit: a forged blob digest vs <targetSha>^{tree} is rejected; the true digest installs', () => {
   const c = coordinator()
@@ -146,7 +161,11 @@ test('lookup-time Bedrock: an entry reading a path the checkout manifest names N
   const root = join(scratch, 'lookup')
   mkdirSync(join(root, 'scripts'), { recursive: true })
   writeFileSync(join(root, 'src.ts'), 'export {}\n')
-  const env = { KOVO_GATE_UNIT_CACHE: 'shadow', KOVO_CACHE_DIR: join(scratch, 'lookup-cache') }
+  const env = {
+    KOVO_GATE_UNIT_CACHE: 'shadow',
+    KOVO_CACHE_DIR: join(scratch, 'lookup-cache'),
+    KOVO_DATA_DIR: join(scratch, 'lookup-data'),
+  }
   const toolchain = gateToolchain(root)
   const harness = harnessKey(worktreeReader(root), 'l', env)
   const inputs = sha256('')
