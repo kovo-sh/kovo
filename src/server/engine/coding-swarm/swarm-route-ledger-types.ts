@@ -55,12 +55,14 @@ export type RouteStrataGap =
   | ({ readonly kind: 'no_write_sibling'; readonly op: string } & WriteFootholdJoin)
   | ObservedReadOnlyIdRouteGap
 
-/** Raw operation counts of the run's route ledger (the footer's `route_ledger=<discovered>d/<wire_sent>s`). */
+/** Raw counts of the run's route ledger (the footer's `route_ledger=<discovered>d/<wire_sent>s` and `verbs_sent`). */
 export interface RouteLedgerTally {
   /** Distinct operations a declared spec, served spec, browser wire index or received HTML form named. */
   readonly discovered: number
   /** Distinct operations a brokered hop or folded explore round sent. */
   readonly wireSent: number
+  /** Answered sends per effective HTTP method (every send counted, not distinct operations; unsent methods absent). */
+  readonly verbsSent: Readonly<Record<string, number>>
 }
 
 /** The ledger's raw route-coverage queries (complete, unclipped; never a gate). */

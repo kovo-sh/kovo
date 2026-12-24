@@ -226,6 +226,8 @@ function renderRootBriefFor(i: RootBriefInput): string {
   })
   counter('opening.orientation_card_bytes', card.bytes)
   if (card.repoTopologyBytes > 0) counter('opening.repo_topology_bytes', card.repoTopologyBytes)
+  if (card.sourceDirectoryRows > 0)
+    counter('opening.source_directory_rows', card.sourceDirectoryRows)
   if (card.omittedLines > 0) counter('opening.orientation_card_omitted_lines', card.omittedLines)
   return renderRootBrief({
     target: cfg.target,

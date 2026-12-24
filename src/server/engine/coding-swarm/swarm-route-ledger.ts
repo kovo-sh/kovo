@@ -136,6 +136,8 @@ interface RouteEntry {
 /** Run-scoped `(method, pathTemplate)` ledger shared by every worker of one run (disposed with the run). */
 export class SwarmRouteLedger {
   private readonly routes = new Map<string, RouteEntry>()
+  /** Answered sends per effective method: each tapped hop once, plus each folded exchange no tap saw. */
+  private readonly verbsSent = new Map<string, number>()
   /** Last rendered fact per `route kind`: a fact resurfaces only when its sightings change. */
   private readonly surfaced = new Map<string, string>()
   /** What settled proves closed: operations, route families and the handed-off anomalies in their scope. */
@@ -525,9 +527,17 @@ export class SwarmRouteLedger {
     return { unprobedRoutes, notFoundOnlyRoutes, ...live }
   }
 
-  /** Raw discovered / wire-sent operation counts: `0` / `0` is an empty ledger, never a covered one. */
+  private countVerb(method: string): void {
+    this.verbsSent.set(method, (this.verbsSent.get(method) ?? 0) + 1)
+  }
+
+  /** Raw discovered / wire-sent operation and per-method send counts: `0` / `0` is an empty ledger, never a covered one. */
   tally(): RouteLedgerTally {
-    return { discovered: this.discovered.size, wireSent: this.routes.size }
+    return {
+      discovered: this.discovered.size,
+      wireSent: this.routes.size,
+      verbsSent: Object.fromEntries(this.verbsSent),
+    }
   }
 
   /** Every raw route-coverage query in one read (the `route-coverage.json` spill and the footer counts). */
@@ -565,6 +575,7 @@ export class SwarmRouteLedger {
       const where = url.origin === targetOrigin ? '' : url.origin
       // The tapped hop's effective method (an override carrier applied); the JSONL line keeps the raw wire one.
       const method = hop?.method ?? canonicalMethod(ex.method)
+      if (hop === undefined) this.countVerb(method) // a tapped hop was counted when it landed (`recordHop`)
       const route = `${where}${normalizePathTemplate(url.pathname)}`
       const pathTemplate = hopTemplateOf(route, hop)
       const { workerId, roundId } = fold
@@ -631,6 +642,7 @@ export class SwarmRouteLedger {
    */
   recordHop(hop: RouteHop): void {
     const { lane, method, persona, status, exchangeId } = hop
+    this.countVerb(method)
     if (lane.kind === 'explore_round') return this.priors.hold(hop)
     const { workerId, roundId } = lane
     this.priors.add(hop, workerId, roundId)
