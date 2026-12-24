@@ -3,7 +3,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { labelledOneShots, oneShotOutcome, oneShotServices } from '../packages/cli/src/lab-oneshot.mjs'
+import {
+  labelledOneShots,
+  oneShotOutcome,
+  oneShotServices,
+} from '../packages/cli/src/lab-oneshot.mjs'
 import { withLabSupabase } from '../packages/cli/src/lab-supabase.mjs'
 import { block, lab, ORIGIN } from './helpers/lab-supabase-repo.mjs'
 
@@ -16,12 +20,20 @@ function boot(t, bucketsExit) {
   const world = lab(t, block())
   const supabase = world.read()
   assert.equal(supabase.kind, 'on', supabase.reason)
-  const full = withLabSupabase('{"services":{}}', model(), supabase, { origin: ORIGIN, mount: '/repo/supabase' })
+  const full = withLabSupabase('{"services":{}}', model(), supabase, {
+    origin: ORIGIN,
+    mount: '/repo/supabase',
+  })
   const oneShots = oneShotServices(full.model)
   const services = Object.keys(full.model.services)
   const states = services.map(service =>
     oneShots.has(service)
-      ? { service, state: 'exited', exitCode: service === 'supabase-buckets' ? bucketsExit : 0, health: '' }
+      ? {
+          service,
+          state: 'exited',
+          exitCode: service === 'supabase-buckets' ? bucketsExit : 0,
+          health: '',
+        }
       : { service, state: 'running', exitCode: 0, health: 'healthy' },
   )
   return { oneShots, full, outcome: oneShotOutcome(states, oneShots, labelledOneShots(model())) }
@@ -30,7 +42,10 @@ function boot(t, bucketsExit) {
 test('the returned model waits on the buckets and Kong, and classes the buckets as a one-shot', t => {
   const { oneShots, full } = boot(t, 0)
   assert.ok(oneShots.has('supabase-buckets'))
-  assert.equal(full.model.services.web.depends_on['supabase-buckets'].condition, 'service_completed_successfully')
+  assert.equal(
+    full.model.services.web.depends_on['supabase-buckets'].condition,
+    'service_completed_successfully',
+  )
   assert.equal(full.model.services.web.image, 'app-a')
 })
 
