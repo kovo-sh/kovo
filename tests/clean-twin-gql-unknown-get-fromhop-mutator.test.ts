@@ -4,7 +4,8 @@
  * fromHop into a `GET /graphql` read whose URL slot the codec cannot type (unknown persisted id, non-digest hash,
  * ambiguous multi-operation document). Each mutant replays through the real composite receipt kernel (`replayCase`)
  * and must reject at `edge_binding`. Seeds: every confirming `state_transition_binding` corpus TP plus the P0 pin's
- * noisy-TP twin, whose fromHop is a decoded URL mutation (`GET /graphql?query=mutation{...}`) and still confirms.
+ * noisy-TP twin, whose fromHop is a body-carried GraphQL mutation (`POST /graphql`) and still confirms. c60-dcb4c49ebf:
+ * a read verb's URL mutation is an `unknown` state effect (never a write), so that GET twin rejects at `edge_binding`.
  */
 import assert from 'node:assert/strict'
 import { dirname, resolve } from 'node:path'
@@ -41,18 +42,25 @@ const edgesOf = (c: CorpusCase): Edge[] =>
 
 const corpus = loadCorpus(ROOT)
 const pin = corpus.find(c => c.id === PIN_ID)!
-const MUTATION = `/graphql?query=${encodeURIComponent('mutation { acceptInvite(id: "inv_42") { id } }')}`
-const pinTwin = {
-  ...pin,
-  id: `${PIN_ID}-decoded-mutation-twin`,
-  side: 'tp',
-  expected: { confirmed: true },
-  exchanges: exchangesOf(pin).map(e =>
-    e.id === 'hop1_ex'
-      ? { ...e, pathAndQuery: MUTATION, body: '{"data":{"acceptInvite":{"id":"inv_42"}}}' }
-      : e,
-  ),
-} as unknown as CorpusCase
+const MUTATION_DOC = 'mutation { acceptInvite(id: "inv_42") { id } }'
+const twinOf = (suffix: string, hop1: Partial<Ex> & { method?: string; requestBody?: string }) =>
+  ({
+    ...pin,
+    id: `${PIN_ID}-${suffix}`,
+    side: 'tp',
+    expected: { confirmed: true },
+    exchanges: exchangesOf(pin).map(e =>
+      e.id === 'hop1_ex' ? { ...e, ...hop1, body: '{"data":{"acceptInvite":{"id":"inv_42"}}}' } : e,
+    ),
+  }) as unknown as CorpusCase
+const pinTwin = twinOf('body-mutation-twin', {
+  method: 'POST',
+  pathAndQuery: '/graphql',
+  requestBody: JSON.stringify({ query: MUTATION_DOC }),
+})
+const getMutationTwin = twinOf('get-url-mutation-twin', {
+  pathAndQuery: `/graphql?query=${encodeURIComponent(MUTATION_DOC)}`,
+})
 const seeds = [
   pinTwin,
   ...corpus.filter(
@@ -65,14 +73,15 @@ const seeds = [
 ]
 
 describe('clean-twin Family AD: state_transition_binding fromHop as an untyped GraphQL GET read', () => {
-  it('pins the P0 corpus case and its decoded-mutation twin', () => {
+  it('pins the P0 corpus case and its body-mutation twin; a GET URL mutation fromHop is unknown', () => {
     assert.deepEqual(points.map(p => p.variant).sort(), [
       'ambiguous_multi_op',
       'apq_id_only',
       'apq_short_hash',
     ])
     assert.deepEqual(replayCase(pin), { confirmed: false, reason: 'edge_binding/-' })
-    assert.equal(replayCase(pinTwin).confirmed, true, 'decoded GET mutation fromHop confirms')
+    assert.equal(replayCase(pinTwin).confirmed, true, 'decoded POST body mutation fromHop confirms')
+    assert.deepEqual(replayCase(getMutationTwin), { confirmed: false, reason: 'edge_binding/-' })
     assert.ok(seeds.length >= 2, 'a corpus state_transition_binding TP seeds the family')
   })
 
