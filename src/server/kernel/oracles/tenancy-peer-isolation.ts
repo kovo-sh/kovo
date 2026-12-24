@@ -80,8 +80,8 @@ const concreteParent = (x: FactExchange): string => objPath(x).replace(/\/[^/]+$
  * BH49 request-plane binding of two same-principal reads (afterRead vs before-read, peer baseline vs probe): same origin,
  * Host and negotiated representation (R3-05: a vendor-versioned Accept re-routes the read; an Accept-Language locale with
  * no translation 404s; COUNCIL-ARM-IDENTITY: `negotiationPlanesBind`, so an unrecorded header plane, a repeated name or
- * a one-sided `Accept` never binds), one host arm identity (`samePrincipalPlanesBind`: two attested arms bind as
- * `same_wire`, or as the anchor's own server-rotated jar), no duplicate / conflicting query key, and
+ * a one-sided `Accept` never binds), one host arm identity (`armIdentitiesAdmit` / `same_principal`: two attested arms
+ * bind only as `same_wire`), no duplicate / conflicting query key, and
  * BH39 `requestPlaneParityGap` over the RAW wire headers (the fact graph keeps one value per lower-cased name, so a
  * case-variant duplicate could hide a swapped tenant selector).
  */
@@ -92,7 +92,7 @@ export function sameRequestPlane(a: Ex, af: FactExchange, b: Ex, bf: FactExchang
   return (
     normStr(af.origin) === normStr(bf.origin) &&
     rawHdr(a, 'host') === rawHdr(b, 'host') &&
-    samePrincipalPlanesBind(a, af, b, bf) &&
+    armedPlanesBind(a, b, 'same_principal') &&
     !hasQueryConflict(a) &&
     !hasQueryConflict(b) &&
     sameQueryReading(af.pathAndQuery, bf.pathAndQuery) &&
@@ -106,71 +106,10 @@ export function sameRequestPlane(a: Ex, af: FactExchange, b: Ex, bf: FactExchang
  * `armIdentitiesAdmit` under `pairing`.
  */
 const armedPlanesBind = (a: Ex, b: Ex, pairing: ArmIdentityPairing): boolean =>
-  negotiationBinds(a, b) && armIdentitiesAdmit(recordedIdentity(a), recordedIdentity(b), pairing)
-const negotiationBinds = (a: Ex, b: Ex): boolean =>
   negotiationPlanesBind(
     negotiationLinesOf(a.requestHeaders && Object.entries(a.requestHeaders)),
     negotiationLinesOf(b.requestHeaders && Object.entries(b.requestHeaders)),
-  ).ok
-/**
- * recall-2a607a6b51: a same-principal pairing of an earlier read `a` and a later read `b`: one negotiation plane and
- * `same_wire` identities, or `a`'s own server-rotated jar ({@link anchorRotatedJar}).
- */
-const samePrincipalPlanesBind = (a: Ex, af: FactExchange, b: Ex, bf: FactExchange): boolean =>
-  negotiationBinds(a, b) &&
-  (armIdentitiesAdmit(recordedIdentity(a), recordedIdentity(b), 'same_principal') ||
-    anchorRotatedJar(a, af, b, bf))
-type AttestedArm = Extract<HostArmIdentity, { readonly kind: 'attested' }>
-type ArmAtom = AttestedArm['atoms'][number]
-const jarGuest = (t: ArmAtom): boolean | null =>
-  t.source.kind === 'jar_entry' ? t.source.guest : null
-/** `x`'s one jar cookie named `n` (`absent`: none rides; `null`: a repeated or non-jar cookie of that name). */
-function jarCookie(x: AttestedArm, n: string): ArmAtom | 'absent' | null {
-  const own = x.atoms.filter(t => t.carrier === 'cookie' && t.name === n)
-  const [t] = own
-  if (t === undefined) return 'absent'
-  return own.length === 1 && jarGuest(t) !== null ? t : null
-}
-/**
- * recall-2a607a6b51 jar-rotation provenance: `b` rides `a`'s exact host identity except the cookies the target rotated
- * on `a`'s OWN response (a per-response CSRF / rolling cookie). Rotated names are those `a`'s sealed broker custody
- * minted exactly once (one `minted` and no `cleared` `Set-Cookie` of that name). Then: both arms attested in one HMAC
- * domain under one persona with every other atom custody-equal (`same_principal` over the rest); each rotated name is
- * one jar cookie on both arms or on neither, and `b`'s is `a`'s own atom or the non-guest jar value `a`'s response
- * minted; sealed host order places `a` before `b`. A selector cookie the jar switched without that anchor mint (an
- * org switch elsewhere, a host jar swap), a vault or caller-supplied cookie, an unprojected custody, a value `b` holds
- * that the anchor never minted, or an unordered pair never binds.
- */
-function anchorRotatedJar(a: Ex, af: FactExchange, b: Ex, bf: FactExchange): boolean {
-  const [ia, ib] = [recordedIdentity(a), recordedIdentity(b)]
-  if (ia?.kind !== 'attested' || ib?.kind !== 'attested' || ia.principal.kind !== 'persona')
-    return false
-  const transitions = af.wireAuthCustody?.setCookieTransitions ?? []
-  const minted = new Map<string, string>()
-  for (const name of new Set(transitions.map(t => t.name))) {
-    const own = transitions.filter(t => t.name === name)
-    const [t] = own
-    if (own.length === 1 && t?.kind === 'minted') minted.set(name, t.valueHmac)
-  }
-  if (minted.size === 0) return false
-  for (const [n, hmac] of minted) {
-    const [was, now] = [jarCookie(ia, n), jarCookie(ib, n)]
-    if (was === null || now === null) return false
-    if (now === 'absent' ? was !== 'absent' : !rotatedTo(was, now, hmac)) return false
-  }
-  const rest = (x: AttestedArm): AttestedArm => ({
-    ...x,
-    atoms: x.atoms.filter(t => t.carrier !== 'cookie' || !minted.has(t.name)),
-  })
-  if (!armIdentitiesAdmit(rest(ia), rest(ib), 'same_principal')) return false
-  const v = sealFacts([af, bf]),
-    [ra, rb] = [refIn(v, af), refIn(v, bf)]
-  return !!v && !!ra && !!rb && v.order(ra, rb) === 'before'
-}
-/** `now` is `was` unchanged, or the non-guest jar entry holding the anchor-minted `hmac`. */
-const rotatedTo = (was: ArmAtom | 'absent', now: ArmAtom, hmac: string): boolean =>
-  (now.valueHmac === hmac && jarGuest(now) === false) ||
-  (was !== 'absent' && was.valueHmac === now.valueHmac && jarGuest(was) === jarGuest(now))
+  ).ok && armIdentitiesAdmit(recordedIdentity(a), recordedIdentity(b), pairing)
 /**
  * C60: `x` provably sent after `open` completed and completed before `close` was sent, in sealed host custody order
  * (`placeIn` = `inside`; never raw completion `seq`). A straddling, mixed-stamp, self-cited or unsealed arm never credits.
@@ -438,9 +377,7 @@ export function assessSiblingCanaryAbsence(
       b.f.isReadOperation &&
       normStr(a.f.origin) === normStr(b.f.origin) &&
       rawHdr(a.ex, 'host') === rawHdr(b.ex, 'host') &&
-      (pairing === 'same_principal'
-        ? samePrincipalPlanesBind(a.ex, a.f, b.ex, b.f)
-        : armedPlanesBind(a.ex, b.ex, pairing)) &&
+      armedPlanesBind(a.ex, b.ex, pairing) &&
       !hasQueryConflict(a.ex) &&
       !hasQueryConflict(b.ex) &&
       sameQueryReading(a.f.pathAndQuery, b.f.pathAndQuery) &&
