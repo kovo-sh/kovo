@@ -100,6 +100,8 @@ const W0C_LAB_SENSOR_SEAM_COUNTERS = [
 const C32_RBAC_SEAM_COUNTERS = [
   'rbac.live_denial_ledger.pairs_recorded',
   'rbac.live_denial_ledger.truncated',
+  // C2-W0 M1 (E1): a fork-dialed exchange kept out of the canonical live role-denial ledger.
+  'rbac.live_denial_ledger.fork_excluded',
   'kernel.intra_tenant_rbac.dynamic_premise_evaluated',
   'rbac.cam_guard_anchor.host_verified',
 ] as const

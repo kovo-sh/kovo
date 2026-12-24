@@ -3,7 +3,7 @@
  * verbatim `hostExchangeId` + `arm` recording, and `HostFactLog` mirroring (split from `live-adapters.ts`).
  */
 import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
-import { feedDisposableObjects } from './live-egress-disposable.ts'
+import { egressUniverseOf, feedDisposableObjects } from './live-egress-disposable.ts'
 import {
   assertNoCrossTenantSelfGrant,
   CROSS_TENANT_SELF_GRANT_BLOCKED_EVENT,
@@ -671,7 +671,7 @@ function recordV9Exchange(
       recordPhysicalEffectCandidate({ factLog: e.factLog, source: 'explore_egress', fact })
   }
   if (fact && e.liveRoleDenial)
-    recordLiveRoleDenialWitness(e.liveRoleDenial, {
+    recordLiveRoleDenialWitness(e.liveRoleDenial, egressUniverseOf(req.forkDial), host.trace, {
       factLogSeq: fact.seq,
       exchangeId: saved.id,
       res,

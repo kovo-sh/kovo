@@ -19,8 +19,8 @@ import type {
   RuntimeHttpRequest,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import {
-  type DisposableEgressUniverse,
-  disposableEgressUniverseOf,
+  type EgressUniverse,
+  egressUniverseOf,
 } from '../live-egress-disposable.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import { dispatchQueryOf, effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
@@ -37,7 +37,7 @@ export interface RouteHop {
   readonly lane: RouteHopLane
   readonly origin: string
   /** The universe the socket reached: the live target, or a host-checked-out lab fork of it. */
-  readonly fork: DisposableEgressUniverse
+  readonly fork: EgressUniverse
   /** The effective method: the verb a `POST`'s override carrier names (`effectiveMethodOf`). */
   readonly method: string
   /** The scrubbed sent pathname (the route ledger's own normalizer keys it like every explored path). */
@@ -194,7 +194,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
   return {
     lane,
     origin: url.origin,
-    fork: disposableEgressUniverseOf(req.forkDial),
+    fork: egressUniverseOf(req.forkDial),
     method,
     wireRoute,
     routeTemplate,
@@ -212,7 +212,7 @@ export const hopFactsOf = (hop: RouteHop | undefined) => ({
   opId: hop?.opId ?? null,
 })
 
-export type RouteUniverse = DisposableEgressUniverse['kind']
+export type RouteUniverse = EgressUniverse['kind']
 
 /** What one explore round's claimed hops say: each exchange's hop, and what the run drew on those operations before. */
 export interface RoundHops {
