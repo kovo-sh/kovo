@@ -128,7 +128,10 @@ function operationKeyFrom(op: string, oracle: string): string | null {
   const { path: transport, opId } = splitOperationSuffix(path)
   const template = normalizePathTemplate(foldHostMarkers(transport))
   const query = transport.includes('?')
-    ? dispatchQueryOf(method, new URL(transport.slice(transport.indexOf('?')), `http://host${template}`))
+    ? dispatchQueryOf(
+        method,
+        new URL(transport.slice(transport.indexOf('?')), `http://host${template}`),
+      )
     : ''
   const route = `${template}${foldHostMarkers(query) === query ? query : ''}`
   return `${method} ${withOperationSuffix(route, foldHostMarkers(opId) === opId ? opId : '')} ${oracle}`

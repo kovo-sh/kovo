@@ -4,11 +4,15 @@
  */
 import { detectMethodOverride } from '../../core/scope/policy-method-override.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
-import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import { redact } from '../../redact.ts'
 
-/** A dispatch token: letters with `_ - . /` separators, so no counter, object id or opaque token ever keys a route. */
-const DISPATCH_TOKEN_RE = /^[a-z_][a-z_./-]*$/i
+/** Whether a query pair names a fixed action: URL-literal text the route normalizer folds no id or opaque token out of. */
+function isDispatchPair(name: string, value: string): boolean {
+  const literal = [name, ...value.split('/')].every(s => s !== '' && encodeURIComponent(s) === s)
+  const pair = `${name}=${value}`
+  return literal && normalizeRouteTemplate(`/${value}`) === `/${value}` && redact(pair) === pair
+}
 
 /** Whether a path names one script entry (`/`, `/index.php`) rather than a REST resource. */
 function isScriptEntry(pathname: string): boolean {
@@ -23,15 +27,9 @@ function isScriptEntry(pathname: string): boolean {
  */
 export function dispatchQueryOf(method: string, url: URL): string {
   if (canonicalMethod(method) !== 'POST' || !isScriptEntry(url.pathname)) return ''
-  const pairs = [...url.searchParams].flatMap(([name, value]) => {
-    const pair = `${name}=${value}`
-    const keyed =
-      DISPATCH_TOKEN_RE.test(name) &&
-      DISPATCH_TOKEN_RE.test(value) &&
-      normalizePathTemplate(`/${value}`) === `/${value}` &&
-      redact(pair) === pair
-    return keyed ? [pair] : []
-  })
+  const pairs = [...url.searchParams].flatMap(([name, value]) =>
+    isDispatchPair(name, value) ? [`${name}=${value}`] : [],
+  )
   return pairs.length === 0 ? '' : `?${[...new Set(pairs)].sort().join('&')}`
 }
 

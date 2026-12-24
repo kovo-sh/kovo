@@ -19,10 +19,7 @@ function dispatchIn(op: string): string {
 export const hopTemplateOf = (template: string, hop: RouteHop | undefined): string =>
   hop === undefined
     ? template
-    : withOperationSuffix(
-        `${template}${dispatchIn(hop.opId)}`,
-        splitOperationSuffix(hop.opId).opId,
-      )
+    : withOperationSuffix(`${template}${dispatchIn(hop.opId)}`, splitOperationSuffix(hop.opId).opId)
 
 /** The `METHOD /template` transport of one `METHOD /template[?dispatch][#protocol-op]` operation. */
 export const transportOf = (op: string): string => splitOperationSuffix(op).path.split('?', 1)[0]!

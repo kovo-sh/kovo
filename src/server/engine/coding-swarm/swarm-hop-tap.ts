@@ -158,7 +158,9 @@ export function routeHopOf(h: AnsweredHop, bump: (name: string) => void): RouteH
 /** The body text an override carrier may ride in: a multipart `_method` part as its form pair, else the raw body. */
 function overrideBodyOf(req: RuntimeHttpRequest): string | null {
   const part = req.multipartParts?.find(p => p.name.toLowerCase() === '_method')
-  return part?.value === undefined ? (req.body ?? null) : `_method=${encodeURIComponent(part.value)}`
+  return part?.value === undefined
+    ? (req.body ?? null)
+    : `_method=${encodeURIComponent(part.value)}`
 }
 
 function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | null {

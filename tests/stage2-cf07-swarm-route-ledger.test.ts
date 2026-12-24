@@ -276,11 +276,12 @@ describe('(e) a method override is recorded under its effective verb', () => {
   ]
 
   test('header, form and multipart carriers cover the DELETE, never the POST', () => {
-    for (const req of [
+    const carriers: NonNullable<HopSpec['req']>[] = [
       { headers: { 'X-HTTP-Method-Override': 'DELETE' } },
       { headers: { 'content-type': FORM }, body: '_method=delete' },
       { multipartParts: [{ name: '_method', value: 'DELETE' }] },
-    ]) {
+    ]
+    for (const req of carriers) {
       const { ledger, send, unprobed } = harness()
       ledger.seedDeclaredRoutes(seed)
       send('POST', '/api/items/7', { req })
