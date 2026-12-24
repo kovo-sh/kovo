@@ -20,6 +20,7 @@ import {
   resolveLabForkStandbyDepth,
 } from '../src/server/run-safety-budgets.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
+import { NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 
 const RUN = 'run-depth-a'
 const FAST_MS = LAB_FORK_STANDBY_BUDGET.slowBootMs
@@ -80,6 +81,7 @@ function harness(t: TestContext, forkMemoryBytes = GIB) {
           ...{ forkId, backend: 'cloned_server', connections: [] as never, dispose },
           ...{ origin: 'http://127.0.0.1:4100', containerName: forkId },
           fsSentinel: { kind: 'not_mounted' },
+          warmReset: NO_WARM_RESET,
         },
         readmit: async () => ({ kind: 'admitted' }),
       }

@@ -23,7 +23,7 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { roundUniverseUseOf } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
-import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
+import { NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 
 const PERSONAS = attestedPersonas([
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
@@ -76,6 +76,7 @@ async function harness(t: TestContext, gate: Gate) {
           fork: {
             ...{ forkId, origin: fork.origin, dispose: async () => {} },
             fsSentinel: { kind: 'not_mounted' },
+            warmReset: NO_WARM_RESET,
             dbSnapshots: NO_FORK_DB,
           },
         }

@@ -22,7 +22,7 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { boundForkUniverse } from './helpers/fork-db-ports.ts'
+import { boundForkUniverse, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 
 const LAB = { NODE_ENV: undefined, KOVO_LAB_ASSERT: '1' }
 const TEST = { NODE_ENV: 'test', KOVO_LAB_ASSERT: undefined }
@@ -128,6 +128,7 @@ describe('host seams', () => {
             connections: [{ engine: 'sqlite', container: 'c', file: '/d' }],
             containerName: 'c',
             fsSentinel: { kind: 'not_mounted' },
+            warmReset: NO_WARM_RESET,
             dispose: async () => void (seen.disposed += 1),
           },
         }),

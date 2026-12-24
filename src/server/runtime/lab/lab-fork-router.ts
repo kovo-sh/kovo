@@ -35,10 +35,9 @@
  *     live network) into the run's proxy dir and binds a loopback forwarder that prefixes every
  *     connection with `FORK <forkId>\n`; the proxy's `fork.sock` resolves the id only from that file. N forks run
  *     concurrently; no engine port is ever published.
- *   - Teardown (a fork's `dispose`, `disposeRun`, `disposeAll`, and every failed launch) closes the forwarder, removes
- *     the target file, reaps the container, then its isolation (relay, cloned servers, bridge), removes its
- *     cloned volume and sentinel dir and drops the pool fork tuple, rejecting with every failure; `disposeRun` then removes the run's
- *     server `S_0`s.
+ *   - Teardown (a fork's `dispose`, `disposeRun`, `disposeAll`, every failed launch) closes the forwarder, removes the
+ *     target file, reaps the container, its isolation (relay, cloned servers, bridge), cloned volume and sentinel dir and
+ *     drops the pool fork tuple, rejecting with every failure; `disposeRun` then removes the run's server `S_0`s.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import type { Server as TcpServer } from 'node:net'
@@ -73,6 +72,8 @@ import { startForkPgIsolation, stopForkPgIsolation } from './lab-fork-pg-server.
 import type { ForkPgLedger, LabForkRelayImage } from './lab-fork-pg-server.ts'
 import { relayImageOf, startForkIngressRelay } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
+import { openForkWarmReset } from './lab-fork-warm-reset.ts'
+import type { WarmPodResetPort } from './lab-fork-warm-pod.ts'
 import { LabForkRssLedger, measureForkSetRss } from './lab-fork-memory.ts'
 import { LabForkRunState, TEARDOWN_SIGNAL, throwAll } from './lab-fork-run-state.ts'
 import type { LabForkCheckoutRefusal, LabForkLaunchOutcome } from './lab-fork-run-state.ts'
@@ -190,6 +191,8 @@ export interface LabForkUniverse {
   readonly connections: LabUniverseMembers
   /** Where the host plants and lists this fork's FS sentinels (its own dir, never the live services'). */
   readonly fsSentinel: ForkFsSentinel
+  /** Puts the fork's own DB back under its running app (`lab-fork-warm-reset.ts`). */
+  readonly warmReset: WarmPodResetPort
   /** Tears the fork down (idempotent; rejects with every teardown failure). */
   dispose(): Promise<void>
 }
@@ -769,6 +772,7 @@ export class LabForkRouter {
       const set = [containerName, targetHost, ...isolation.clones.map(c => c.container)]
       this.#rss.sample(runId, () => measureForkSetRss(docker, set, signal))
       const unwatch = await this.#deps.watchForkSensors(runId, containerName, signal) // last step: nothing throws after
+      const warm = openForkWarmReset(this.#deps.exec, { servers, isolation, connections })
       const fork: LabForkUniverse = {
         forkId,
         backend: db.kind === 'pool' ? db.handle.backend : 'cloned_server',
@@ -776,9 +780,10 @@ export class LabForkRouter {
         containerName,
         connections,
         fsSentinel: forkFsSentinelOf(sentinelDir),
+        warmReset: warm.port,
         dispose: () => {
           void unwatch() // `watch_remove` goes out first, never awaited (`lab-runner-sensors.ts`)
-          return dispose()
+          return warm.stop().then(dispose)
         },
       }
       return { kind: 'forked', fork, readmit: db.readmit }

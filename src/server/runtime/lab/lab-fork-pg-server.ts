@@ -290,6 +290,8 @@ export const PG_ADAPTER: ClonedServerAdapter<PgLiveConnection, PgEngineFacts> = 
   readinessProbe: (container, spec) => [
     ...['exec', container, 'pg_isready', '--host=127.0.0.1', `--port=${spec.port}`, '--quiet'],
   ],
+  // A replay needs a superuser session, and any superuser record leaves the clone's `csvlog` journal unattested.
+  warmReset: { kind: 'unsupported', reason: 'csvlog_superuser_session' },
 }
 
 /** Start a fork's isolation over frozen servers (`startForkIsolation`). */

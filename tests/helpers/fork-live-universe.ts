@@ -30,7 +30,7 @@ import {
   type MetaRound,
   type MetaScenario,
 } from './wire-codec-fuzz-cases.ts'
-import { boundForkUniverse } from './fork-db-ports.ts'
+import { boundForkUniverse, NO_WARM_RESET } from './fork-db-ports.ts'
 
 /** Field values every encoding must carry verbatim: form / JSON / RFC 2046 delimiters and multi-byte text. */
 const NOTE_VALUES = ['a&b=c', '100%25 +1', '"q"\\n', '--boundary--', 'é–漢🔒', '{"k":[1]}', '']
@@ -122,6 +122,7 @@ export async function universeProve(
           origin: await serveTarget(t, protocol, opposite(liveTwin)),
           connections: [{ engine: 'sqlite', container, file: `/data/${forkId}.db` }],
           fsSentinel: { kind: 'not_mounted' },
+          warmReset: NO_WARM_RESET,
           dispose: async () => void (forks.disposed += 1),
         },
       }

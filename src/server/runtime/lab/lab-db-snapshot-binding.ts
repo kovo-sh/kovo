@@ -129,7 +129,8 @@ function onlyPlant(resolved: Resolved): { readonly one: CreatePlant } | string {
 
 /** The bound snapshot port over the run's lab databases (module doc). */
 export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapshotPort {
-  const resolve = sharedWork(async (signal): Promise<Resolved> => {
+  const discover = async (signal: AbortSignal): Promise<Resolved> => {
+    signal.throwIfAborted()
     // Every DB server's sibling databases too (an app schema outside the image's default database); a server whose
     // databases cannot all be read is a failed discovery, so a table there can never hide an ambiguous match.
     const expanded = await expandServerSiblingDatabases(
@@ -156,7 +157,8 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       plants: outcomes.flatMap(o => (o.kind === 'verified' ? [o] : [])),
       skipped: outcomes.flatMap(o => (o.kind === 'skipped' ? [o.why] : [])),
     }
-  })
+  }
+  const resolve = sharedWork(discover)
   const prewarm = args.prewarmSignal
   // A failed prewarm is not cached (`sharedWork`): the first read retries discovery and names its failure.
   if (prewarm !== undefined && !prewarm.aborted) resolve(prewarm).then(undefined, () => undefined)
@@ -165,9 +167,10 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
   /** The run's lab databases, resolved under the read's own signal (a failed discovery is a named refusal). */
   const resolvedUnder = async (
     signal: AbortSignal,
+    from: (signal: AbortSignal) => Promise<Resolved> = resolve,
   ): Promise<{ readonly kind: 'resolved'; readonly resolved: Resolved } | Failed> => {
     try {
-      return { kind: 'resolved', resolved: await resolve(signal) }
+      return { kind: 'resolved', resolved: await from(signal) }
     } catch (err) {
       if (signal.aborted) return { kind: 'aborted' }
       return { kind: 'refused', reason: `lab_db_discovery_failed: ${errText(err)}` }
@@ -223,9 +226,10 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       return captureDbScopeSnapshot(only.one.plant, only.one.graph, signal, 'sealed')
     },
     // P40: host-only, never sealed, so EVERY tabled verified database is digested (no row ceiling, no ONE-DB rule); a
-    // skipped candidate (it may be the one the app writes) still attests nothing.
+    // skipped candidate (it may be the one the app writes) still attests nothing. The catalog is read afresh every time:
+    // a table or database a round created is a change too, never one hidden behind the first read's catalog.
     digestScope: async (signal): Promise<DbScopeDigest> => {
-      const r = await resolvedUnder(signal)
+      const r = await resolvedUnder(signal, discover)
       if (r.kind === 'aborted') return unattestedDigest('read_aborted', 'lab_db_discovery')
       if (r.kind === 'refused') return unattestedDigest('lab_db_discovery_failed', r.reason)
       const { skipped } = r.resolved

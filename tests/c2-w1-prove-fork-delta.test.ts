@@ -53,7 +53,7 @@ import type {
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
+import { NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import {
   loopbackProveHost,
@@ -158,6 +158,7 @@ async function proveInFork(t: TestContext, forkDb: boolean, body: string) {
           forkId,
           origin,
           fsSentinel: { kind: 'not_mounted' },
+          warmReset: NO_WARM_RESET,
           dbSnapshots,
           dispose: async () => undefined,
         }
@@ -339,6 +340,7 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
     forkId: 'kovo_fork_1',
     origin: 'http://127.0.0.1:4202',
     fsSentinel: { kind: 'not_mounted' },
+    warmReset: NO_WARM_RESET,
     dbSnapshots: NO_FORK_DB,
     dispose: async () => undefined,
   }
