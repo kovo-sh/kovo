@@ -336,7 +336,10 @@ describe('shard floor counts load that does not yield to kovo-gates.slice', () =
     const skip = lines.filter(l => l.startsWith(`SHARD_FLOOR_FOREIGN_SKIP node=${W(0)} `))
     assert.equal(skip.length, 1, lines.join('\n'))
     assert.match(skip[0]!, /nonyielding_cores=28\.8 with_shard_per_core=1\.15 fit_held=1$/)
-    assert.ok(lines.some(l => l.includes('floor pick: none (foreign_load)')), lines.join('\n'))
+    assert.ok(
+      lines.some(l => l.includes('floor pick: none (foreign_load)')),
+      lines.join('\n'),
+    )
     assert.deepEqual(
       lines.filter(l => l.startsWith('SHARD_FLOOR_FOREIGN_FAIL_OPEN')),
       [],
