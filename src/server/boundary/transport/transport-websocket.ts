@@ -588,9 +588,12 @@ function upgradeAnswerOf(
     case 'none':
       return { kind: 'accepted', subprotocol: null }
     case 'unoffered':
-      // Its length alone: a client may offer a credential as a subprotocol.
+      // Its length alone: a client may offer a credential as a subprotocol. A browser fails this 101 too, so the
+      // app's own client offers the subprotocol: the refusal names the one knob that reopens the conversation.
       return refusedUpgrade(
-        `The target answered a WebSocket subprotocol nobody offered (${settled.raw.length} characters).`,
+        `The target answered a WebSocket subprotocol nobody offered (${settled.raw.length} characters); ` +
+          'RFC 6455 §4.1 fails this upgrade, as a browser would. Read which subprotocol the app client offers ' +
+          "(new WebSocket(url, protocols)) and retry with kovo.ws `protocol` set, e.g. { protocol: 'graphql-transport-ws' }.",
       )
     default:
       return assertNever(settled, 'SelectedSubprotocol')
