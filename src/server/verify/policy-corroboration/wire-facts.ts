@@ -311,7 +311,11 @@ export function probedObjectOf(snapshot: KernelInputSnapshotV1, f: KisFact): Pro
  * requests must carry the same ones. An argument the host cannot prove irrelevant, or a multiplexed request it cannot
  * decode in full, is a different object (fail closed).
  */
-export function namesProbedObject(snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean {
+export function namesProbedObject(
+  snapshot: KernelInputSnapshotV1,
+  f: KisFact,
+  probe: KisFact,
+): boolean {
   if (f.path !== probe.path) return false
   const [mine, theirs] = [decodedRequestOf(f), decodedRequestOf(probe)]
   const [args, probeArgs] = [objectArgsOf(f, mine), objectArgsOf(probe, theirs)]
