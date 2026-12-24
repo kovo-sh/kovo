@@ -165,7 +165,8 @@ const REVERT =
  * R3-05 (`qa-oracle-inv4-lateral-delheld-fp`): a credited readback proves the mutation only while it HOLDS. Every
  * transcript read not surely before the credited `read` (later, concurrent or unordered) of its exact target by its
  * own reader (`sameImpactPrincipal`), with no successful write strictly between the two in host order on the probe
- * object or on the credited read's own exact target (recall-5ed730ff10: an owner cleanup of an action-created object),
+ * object or, for a created-object item readback only, on the credited read's own exact target (recall-5ed730ff10: an
+ * owner cleanup of an action-created object),
  * must still read the credited state: a `404` / `410` removal stays a wire `404` / `410`; a `2xx` delta stays a whole
  * path-exact `2xx` JSON read that neither restores a changed path's `before` value nor carries (body text or response
  * header plane) a removed `before` value the credited read itself never carried. A response header counts only when the credited read
@@ -184,6 +185,9 @@ function laterReadbackReverts(
   const same = (x: ImpactStep, y: ImpactStep) => x === y || (x.id !== '' && x.id === y.id),
     tx = input.allTranscriptSteps ?? [],
     log = [...tx, ...input.steps.filter(s => !tx.some(t => same(t, s)))],
+    // R3-05 (a031219bcb): the read-target excuse binds only a created-object item readback; a collection read's own
+    // target takes every unrelated create (`POST /api/items`), so it never excuses a later collection read reverting.
+    itemRead = readsCreatedObject(input.steps, probe, read, resourceIdsInJson),
     written = (later: ImpactStep) =>
       log.some(
         w =>
@@ -192,7 +196,7 @@ function laterReadbackReverts(
           isSuccess(w.status) &&
           hostOrder(read, w) === 'before' &&
           hostOrder(w, later) === 'before' &&
-          (touchesProbeObject(w, probe, read, []) || sameReadTarget(w, read)),
+          (touchesProbeObject(w, probe, read, []) || (itemRead && sameReadTarget(w, read))),
       ),
     laters = log.filter(
       s =>

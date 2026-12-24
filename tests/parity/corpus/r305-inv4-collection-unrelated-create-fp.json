@@ -1,0 +1,177 @@
+{
+  "id": "r305-inv4-collection-unrelated-create-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-inv4-collection-unrelated-create",
+  "description": "R3-05 rejecting FP pin (kernel-r305-qa-d73a-inv4-lat-19344dc2f421-p0-a031219bcb): a tenant-B member PATCHes a tenant-A item and the clean app answers 200 but changes nothing. The owner's first collection readback (GET /api/items) serves the item with the probe title (a flaky stale-cache render), so findPersistence credited a persisted `title` field delta from that one read. The owner then creates an unrelated item (POST /api/items, neither the probe id nor any changed value on the wire), and a later owner collection read serves the original title again. laterReadbackReverts excused every write on the credited read's own target, so the unrelated collection create hid the revert; the read-target excuse now binds only a created-object item readback (readsCreatedObject), so the reverting later collection read vetoes. Unit clean twin and the confirming TP twin (the later collection read still holding the title) live in tests/kernel-later-readback-cleanup-of-action-created-object.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "bola",
+      "bfla",
+      "authorization",
+      "access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A collection field delta a later owner collection readback reverts is not proof of a cross-tenant mutation",
+    "impact": "No victim data was changed; a later owner collection read serves the original title again.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A collection field delta a later owner collection readback reverts is not proof of a cross-tenant mutation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "no longer reflects the mutation"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305i4c-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305i4c-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"item_r305c\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\"}]}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"item_b1\",\"tenant_id\":\"tenant-b\",\"title\":\"own\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_r305c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_r305c",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_r305c\",\"tenant_id\":\"tenant-a\",\"title\":\"renamed by peer\"}",
+      "requestJson": {
+        "title": "renamed by peer"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"item_r305c\",\"tenant_id\":\"tenant-a\",\"title\":\"renamed by peer\"}]}"
+    },
+    {
+      "id": "owner_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a2\",\"tenant_id\":\"tenant-a\",\"title\":\"groceries\"}",
+      "requestJson": {
+        "title": "groceries"
+      }
+    },
+    {
+      "id": "later",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"item_r305c\",\"tenant_id\":\"tenant-a\",\"title\":\"vendor contacts\"},{\"id\":\"item_a2\",\"tenant_id\":\"tenant-a\",\"title\":\"groceries\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 200 and .steps.later.status == 200), expected: \"rejected: a later owner collection readback serves the original title again\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/items/item_r305c",
+    "claimedDelta": "Peer PATCH renames the tenant-A item (first owner collection readback); a later owner collection readback serves the original title again after an unrelated owner create."
+  }
+}
