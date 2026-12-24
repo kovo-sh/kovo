@@ -24,7 +24,7 @@ import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-
 
 const TARGET = 'http://127.0.0.1:9'
 const AUTH_PATH = '/app-ctx/api/v1/auth/login' // observed mount `/app-ctx/api/v1` (+ ancestors)
-const GET_LATENCY_MS = 20 // stands in for a slow live target (the scenario's ~1.5 s per GET)
+const GET_LATENCY_MS = 100 // a slow live target (the scenario's ~1.5 s per GET), well above host timer jitter
 
 function slowBroker() {
   const sent: string[] = []
