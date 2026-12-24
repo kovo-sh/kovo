@@ -95,6 +95,8 @@ describe('P0 89e8a512d8 / dd156a7955: a repeated identical key never lapses a ve
     }
     assert.equal(repeatedIdenticalKeyBody('plain text', 'top_level'), null)
     assert.equal(repeatedIdenticalKeyBody('{"flat":1}', 'nested'), null)
+    // A body already repeating a key keeps its divergent readings: never re-serialized through a last-wins fold.
+    assert.equal(repeatedIdenticalKeyBody('{"o":"a","n":1,"o":"b"}', 'top_level'), null)
   })
 
   for (const p of points) {

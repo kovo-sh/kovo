@@ -16,6 +16,7 @@
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by `replayCase`
  * (`tp-invariance-replay.mts`) in `tests/family-3-repeated-identical-key-veto-mutator.test.ts`.
  */
+import { parseWireJsonText } from '../../src/server/core/json/wire-json.ts'
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   done,
@@ -56,16 +57,15 @@ function withNestedRepeated(o: Rec): string | null {
   return `{${members.join(',')}}`
 }
 
-/** The response body `body` with one identical key repeated in `shape` (`null`: not a JSON object body). */
+/**
+ * The response body `body` with one identical key repeated in `shape` (`null`: not one unique JSON object document).
+ * A body that already repeats a key (or is cut) is left alone: re-serializing its last-wins fold would drop a divergent
+ * first-wins reading, a different case rather than an identical repeat.
+ */
 export function repeatedIdenticalKeyBody(body: string, shape: V): string | null {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(body)
-  } catch {
-    return null // not one JSON document: nothing to repeat
-  }
-  if (!isRec(parsed)) return null
-  return shape === 'top_level' ? withFirstRepeated(parsed) : withNestedRepeated(parsed)
+  const wj = parseWireJsonText(body.trim())
+  if (wj.kind !== 'unique' || !isRec(wj.value)) return null
+  return shape === 'top_level' ? withFirstRepeated(wj.value) : withNestedRepeated(wj.value)
 }
 
 /** `c` with every upstream / baseline 2xx JSON-object response repeating one identical key; or why not applicable. */
