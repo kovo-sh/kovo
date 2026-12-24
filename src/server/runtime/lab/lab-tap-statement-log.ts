@@ -17,7 +17,11 @@
  */
 import type { DbWireEvent } from './lab-db-wire-codecs.ts'
 import type { DbWireObservation } from './lab-db-wire-ast.ts'
-import type { ForkStatement, ForkStatementKind, ForkStatementRead } from './lab-fork-statement-journal.ts'
+import type {
+  ForkStatement,
+  ForkStatementKind,
+  ForkStatementRead,
+} from './lab-fork-statement-journal.ts'
 
 /** The SQL dialects a tap decodes statements of (MariaDB speaks the MySQL protocol). */
 export type TapStatementEngine = 'postgres' | 'mysql'
@@ -34,11 +38,14 @@ function statementOf(event: DbWireEvent): TapStatementOf {
   if (event.protocol === 'mongo' || event.protocol === 'redis') return NONE
   if ('kind' in event) return { kind: 'unreadable', cause: `db_tap_${event.kind}` }
   if (event.protocol === 'postgres') {
-    if (event.message === 'query') return { kind: 'statement', statementKind: 'simple', sql: event.sql }
-    if (event.message === 'parse') return { kind: 'statement', statementKind: 'prepare', sql: event.sql }
+    if (event.message === 'query')
+      return { kind: 'statement', statementKind: 'simple', sql: event.sql }
+    if (event.message === 'parse')
+      return { kind: 'statement', statementKind: 'prepare', sql: event.sql }
     return NONE
   }
-  if (event.command === 'query') return { kind: 'statement', statementKind: 'simple', sql: event.sql }
+  if (event.command === 'query')
+    return { kind: 'statement', statementKind: 'simple', sql: event.sql }
   if (event.command === 'stmt_prepare')
     return { kind: 'statement', statementKind: 'prepare', sql: event.sql }
   if (event.command === 'query_with_attributes')

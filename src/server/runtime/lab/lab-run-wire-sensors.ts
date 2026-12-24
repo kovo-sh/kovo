@@ -66,7 +66,9 @@ export interface LabServiceWirePlan {
 }
 
 /** The SQL dialect a tap protocol's statements lex in (`null`: MongoDB / Redis carry no SQL statement). */
-function sqlEngineOf(protocol: Extract<LabDbTapPlan, { kind: 'tapped' }>['protocol']): TapStatementEngine | null {
+function sqlEngineOf(
+  protocol: Extract<LabDbTapPlan, { kind: 'tapped' }>['protocol'],
+): TapStatementEngine | null {
   switch (protocol) {
     case 'postgres':
     case 'mysql':
@@ -169,7 +171,8 @@ export class LabRunWireSensors {
     if (armed === undefined)
       throw new Error(`lab run ${input.runId}: a tapped launch outlived its wire sensors`)
     const engine = sqlEngineOf(input.plan.protocol)
-    const log = engine === null ? null : (armed.statementLogs.get(engine) ?? new LabTapStatementLog(engine))
+    const log =
+      engine === null ? null : (armed.statementLogs.get(engine) ?? new LabTapStatementLog(engine))
     if (engine !== null && log !== null) armed.statementLogs.set(engine, log)
     const tap = await startLabDbTap(docker, {
       ...input,
