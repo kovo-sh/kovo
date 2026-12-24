@@ -54,7 +54,7 @@ Landing modes, cutover gates and 4-lens audit: [`landing-and-cutover.md`](../roo
 
 ### 5. Kernel Councils: Clean-Twin Counterexample Checklist
 
-Any council touching `src/server/kernel/**` MUST include this counterexample table in its blueprint (each clean twin stays `confirmed: false` + named rejecting guard):
+Any council touching a kernel file (listed in `scripts/kernel-manifest.json`, [`r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md) rule 1) MUST include this counterexample table in its blueprint (each clean twin stays `confirmed: false` + named rejecting guard):
 
 | Counterexample                    | Must Hold                                                                                                   |
 | :-------------------------------- | :---------------------------------------------------------------------------------------------------------- |
@@ -64,8 +64,6 @@ Any council touching `src/server/kernel/**` MUST include this counterexample tab
 | Intervening grants                | A grant issued between the control and variant requests refutes the finding                                 |
 | Create-into-restricted-collection | A create landing in a collection the actor may legitimately write is not a contract violation               |
 | Missing-header CSRF `403`         | A `403` caused by a missing CSRF header is neither a contract violation nor an authorization-denial premise |
-
-Kernel streams pre-include the lease files listed in [`r3-05-kernel-review.md` rule 1](../../rules/r3-05-kernel-review.md).
 
 ## Bitter-Lesson Falsification Protocol
 
@@ -81,7 +79,7 @@ Include **3–6 verbatim 5–15 line code snippets** copied directly from `main`
 
 - **Verbatim only:** never paraphrase, invent pseudo-code, or approximate line ranges; verify exact lines at `HEAD`.
 - **Filter-hygiene compliant:** zero secrets, zero raw probe strings or debug dumps; preserve anonymized fixture labels in every seat's brief.
-- **End-to-end thread:** Brief (Step 1) → Blueprint **"Smoking-Gun Code Evidence"** section (Step 4, all snippets keyed to move IDs); the Step 5 chat shows no code by default ([Step 5](#step-5--deliver-the-council-report)).
+- **End-to-end thread:** Brief (Step 1) → Blueprint **"Smoking-Gun Code Evidence"** section (Step 4, all snippets keyed to move IDs).
 
 ### 3. Seat-Level Bitter-Lesson Sniff Test (opening of every 6-section contract)
 
@@ -153,7 +151,7 @@ node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.
 ```
 
 - **`c<N>-astra` placement:** Codex runs on its `codexAttested` node (`local` by default, `CODEX_LOCAL_ONLY_REASON`), so `kovo-dispatch.mjs` splits it off while Opus + Fable stay on `--pool remote` (standalone: `--stream c<N>-astra --model astra --mode research --prompt-file … --out …`).
-- **Seat models:** the Opus seat runs `opus-cyber-56` (research only, no exit-42 hop). Fable runs regular `fable` and reruns as `fable-cyber` only after an `exit=42` stop (when `~/.config/kovo/anthropic-cyber.env` is provisioned); never request other cyber tiers up front, because cyber capacity is small.
+- **Seat models:** the Opus seat runs `opus-cyber-56` (research only, no exit-42 hop). Fable runs regular `fable` and reruns as `fable-cyber` only after an `exit=42` stop (when `~/.config/kovo/anthropic-cyber.env` is provisioned); never request other cyber tiers up front.
 - **Model pinning & failures:** `kovo-dispatch` pins `claude-opus-5-6` / `claude-fable-5-2` / `gpt-6.3-astra` (any downgrade, `safety_stops > 0`, or fallback credit exits `42` with no `out` file). Transient `503` retries once automatically; if still failed, re-dispatch only that seat. If the cyber rerun (above) also stops, proceed with the remaining seats and note it in provenance. `--mode research` never merges.
 
 ### Step 2b — Gemini Parallel Spawns (ALWAYS seated, regardless of quota)
@@ -189,7 +187,7 @@ Run an independent ~2-minute read-only Bitter-Lesson counterexample falsificatio
 
 - **Strict input isolation:** pass **ONLY** the Draft Blueprint (`<artifactDir>/<slug>-architecture.md`) + the verbatim smoking-gun code snippets from `main` (omit the 5 raw seat drafts and coordinator commentary so the falsification reviewer cannot anchor on group consensus).
 - **Dispatch (~2m, read-only):** run `opus --effort high` AND/OR `gemini-4-neon-xhigh`:
-  - **Opus (`--model opus --effort high`; cyber fallback per [Step 2a](#step-2a--claude--mandatory-astra-batch-manifest-scratchcouncil-slugjobsjson)):**
+  - **Opus (`--model opus --effort high`; on `exit=42` re-run by hand with `--model opus-cyber` ([`routing-ladder.md`](../room-manager/rules/routing-ladder.md))):**
     ```bash
     node scripts/kovo-dispatch.mjs --stream c<N>-bl-audit --model opus --effort high \
       --mode research --pool remote \
@@ -203,7 +201,7 @@ Run an independent ~2-minute read-only Bitter-Lesson counterexample falsificatio
   2. **Schema or key-name guessing** (hardcoded JSON field names, cookie/header/route wordlists, regex sniffers),
   3. **Invented thresholds or micro-caps** (magic numbers outside [`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md)),
   4. **Model cages** (host-side restrictions or crutches narrowing universal primitives/LLM reasoning instead of surfacing raw host facts or custody).
-- **Mandatory resolution & verdict:** key every falsification hit to its move ID: `M3: <objection> → <resolution: replaced / Residual Heuristic (Debt) / rejected because …>` so Step 5 attaches hits as `**Caveat.**` paragraphs. For every falsification hit, edit `<artifactDir>/<slug>-architecture.md` BEFORE Step 5 to either **(a)** replace the move with a cleaner **host custody or runtime invariant** that deletes the heuristic/cage, OR **(b)** explicitly label it **`Residual Heuristic (Debt)`** with its deletion condition. Apply the sign-off citation rule ([SKILL.md](SKILL.md#hard-invariants-always-inline-in-brief--blueprint)), then run `node scripts/check-council-signoff-citations.mts --blueprint <artifactDir>/<slug>-architecture.md` (fails closed on any uncited sign-off item or a missing `## 1. Motivating Examples` opening). Record the final one-line verdict in the blueprint:
+- **Mandatory resolution & verdict:** key every falsification hit to its move ID: `M3: <objection> → <resolution: replaced / Residual Heuristic (Debt) / rejected because …>` so Step 5 attaches hits as `**Caveat.**` paragraphs. For every falsification hit, edit `<artifactDir>/<slug>-architecture.md` BEFORE Step 5 to either **(a)** replace the move with a cleaner **host custody or runtime invariant** that deletes the heuristic/cage, OR **(b)** explicitly label it **`Residual Heuristic (Debt)`** with its deletion condition. Apply the sign-off citation rule ([SKILL.md](SKILL.md#hard-invariants-always-inline-in-brief--blueprint)), then run `node scripts/check-council-signoff-citations.mts --blueprint <artifactDir>/<slug>-architecture.md`. Record the final one-line verdict in the blueprint:
   ```text
   Bitter-Lesson Re-Audit Verdict: <PASS | REVISED> (<reviewer model(s)>; <N> moves tightened to custody/runtime invariants, <M> Residual Heuristic (Debt) flagged)
   ```
