@@ -45,8 +45,7 @@ export function settleBuildHosts(repo, reach, { allow, reached, completed }) {
   if (reached.kind === 'unread')
     return { kind: 'unrecorded', message: 'Kovo could not read which hosts the image build used, so it recorded none.' }
   const learned = reached.hosts.filter(h => !allow.includes(h) && isHostName(h))
-  const hosts = [...new Set([...reach.hosts, ...learned])].sort()
-  const written = recordBuildHosts(repo, hosts)
+  const written = recordBuildHosts(repo, learned)
   if (written.kind === 'failed') {
     const used = learned.length === 0 ? '' : ` (${learned.join(', ')})`
     return { kind: 'unrecorded', message: `Kovo could not record the hosts the image build used${used}: ${written.reason}` }
@@ -59,7 +58,7 @@ export function settleBuildHosts(repo, reach, { allow, reached, completed }) {
     ? ''
     : ` The build failed first, so the list may be incomplete: once its error is fixed, run \`${LEARN_COMMAND}\` to learn the rest.`
   const message = `${found}. It wrote \`buildHosts\` in .kovo/lab.json, and later builds are locked to that list.${short}`
-  return { kind: 'learned', learned, hosts, message }
+  return { kind: 'learned', learned, hosts: written.hosts, message }
 }
 
 /** The line about build hosts a boot's message ends with ('' when nothing was learned). @param {BuildHostsReport} report */

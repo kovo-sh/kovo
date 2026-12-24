@@ -179,13 +179,16 @@ export function readLabManifest(repo) {
 }
 
 /**
- * Write the hosts a learning build used as `.kovo/lab.json` `buildHosts`, keeping every other key as the file has it now
- * (a build takes minutes, so it is read again).
- * @param {string} repo @param {string[]} hosts @returns {{ kind: 'written' } | { kind: 'failed', reason: string }}
+ * Add the hosts a learning build used to `.kovo/lab.json` `buildHosts`, keeping that list and every other key as the file
+ * has them now (a build takes minutes, so it is read again: a host the user added or removed meanwhile stays so).
+ * @param {string} repo @param {string[]} learned
+ * @returns {{ kind: 'written', hosts: string[] } | { kind: 'failed', reason: string }} `hosts`: the whole list written
  */
-export function recordBuildHosts(repo, hosts) {
+export function recordBuildHosts(repo, learned) {
   const manifest = readLabManifest(repo)
   if (manifest.kind === 'invalid') return { kind: 'failed', reason: manifest.reason }
+  const recorded = manifest.buildHosts.kind === 'recorded' ? manifest.buildHosts.hosts : []
+  const hosts = [...new Set([...recorded, ...learned])].sort()
   const file = hostPath(repo, LAB_MANIFEST)
   try {
     const current = isFile(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
@@ -193,7 +196,7 @@ export function recordBuildHosts(repo, hosts) {
   } catch (error) {
     return { kind: 'failed', reason: `could not write ${LAB_MANIFEST} (${String(error?.message ?? error)}).` }
   }
-  return { kind: 'written' }
+  return { kind: 'written', hosts }
 }
 
 /** A host name with no scheme, path, port or credentials: what `new URL` keeps as the whole host. */
