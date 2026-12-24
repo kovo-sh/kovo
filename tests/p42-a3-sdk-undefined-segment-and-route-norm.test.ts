@@ -173,14 +173,17 @@ describe('source route parameter normalization', () => {
 
   it('shares the one placeholderName grammar: [id] / {id} / {id:uuid} / <int:id> are one row', t => {
     const { register } = boundSink(t)
-    assert.deepEqual(register(['/x/[id]', '/x/{id}', '/x/{id:uuid}', '/x/<int:id>', '/x/:id']), ['/x/:id'])
+    assert.deepEqual(register(['/x/[id]', '/x/{id}', '/x/{id:uuid}', '/x/<int:id>', '/x/:id']), [
+      '/x/:id',
+    ])
     for (const [raw, name] of [
       ['[...slug]', 'slug'],
       ['{code:[0-9]{4}}', 'code'],
       ['{orgId:string}', 'orgId'],
     ] as const)
       assert.equal(placeholderName(raw), name, raw)
-    for (const raw of ['{a:x}-{b:y}', '{name}.json', '<a.b:id>']) assert.equal(placeholderName(raw), undefined, raw)
+    for (const raw of ['{a:x}-{b:y}', '{name}.json', '<a.b:id>'])
+      assert.equal(placeholderName(raw), undefined, raw)
   })
 
   it('one route in two spellings is one row, and a wire hop covers it', t => {
