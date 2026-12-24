@@ -599,7 +599,7 @@ describe('UI-H: a redirect that would repeat the sign-in’s write', () => {
         assert.ok(result instanceof Error)
         assert.match(
           result.message,
-          new RegExp(`/login: a ${status} would have repeated the write at .*/api/mutate`),
+          new RegExp(`/login \\(a ${status} would have repeated the write at .*/api/mutate`),
         )
         assert.deepEqual(writes, ['POST /login'])
       })
