@@ -456,14 +456,22 @@ test('predicate 4: any sealed anonymous 2xx on the operation (any capsule) never
   )
 })
 
-test('predicate 5: one lead per (leadOrigin, canonicalLeadOperationKey); distinct opIds stay distinct', () => {
-  const twins = [
+test('predicate 5: one lead per (operation, oracle); a same-oracle object rides as an alternate, a replay drops', () => {
+  const other = PATH.replace('42', '77')
+  const res = select([
     admissible('a'),
-    admissible('b', PATH.replace('42', '77'), { oracle: 'tenancy_canary' }),
-  ]
-  const res = select(twins)
-  assert.equal(res.leads.length, 1)
-  assert.equal(res.leads[0]!.kisSnapshotId, 'a', 'the first admissible attempt wins')
+    admissible('b', other, { oracle: 'tenancy_canary' }),
+    admissible('c', other),
+    admissible('d'),
+  ])
+  assert.deepEqual(
+    res.leads.map(l => [l.oracle, l.kisSnapshotId, l.alternateKisSnapshotIds]),
+    [
+      ['intra_tenant_rbac', 'a', ['c']],
+      ['tenancy_canary', 'b', []],
+    ],
+    'another oracle on the operation is its own claim, never a duplicate',
+  )
   assert.equal(res.drops.get('duplicate_operation'), 1)
 })
 

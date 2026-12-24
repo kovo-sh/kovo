@@ -17,6 +17,7 @@
  * `tenancySettledResult` also relays the kernel's typed `subReason` and the probe's observability, so an absence the
  * kernel never observed settles as a registered inconclusive host gap, never as the refuted code it rides on.
  */
+import { tenancySetupGapOf, type TenancySetupGap } from '../leads/reject-codes/tenancy.ts'
 import type { KernelCitations } from '../../kernel/primitives/index.ts'
 import type { TenancyCanaryVerdict } from '../../kernel/index.ts'
 import { isIdSegment } from '../../kernel/oracles/tenancy-created-id-html-read.ts'
@@ -433,7 +434,10 @@ export function tenancyRejectFactsOf(
 }
 
 /** The registered inconclusive host gap of a kernel tenancy reject whose refuting absence was never observed. */
-export type TenancyUnobservedGap = 'small_int_fk_unproven' | 'canary_absence_unobservable'
+export type TenancyUnobservedGap = Extract<
+  TenancySetupGap,
+  'small_int_fk_unproven' | 'canary_absence_unobservable'
+>
 
 /**
  * The unobserved-absence gap of a rejected tenancy verdict, else null:
@@ -447,10 +451,14 @@ export function tenancyUnobservedGapOf(
   probe: Pick<RecordedProveExchange, 'binaryCustody'>,
 ): TenancyUnobservedGap | null {
   if (verdict.confirmed) return null
-  if (verdict.subReason === 'small_int_fk_unproven') return 'small_int_fk_unproven'
-  if (verdict.rejectedBy === 'canary_absent_from_probe_data' && probe.binaryCustody !== undefined)
-    return 'canary_absence_unobservable'
-  return null
+  const gap = tenancySetupGapOf({
+    rejectedBy: verdict.rejectedBy,
+    subReason: verdict.subReason ?? null,
+    mutationCanarySupplied: true,
+    afterReadSupplied: true,
+    probeBodyBinary: probe.binaryCustody !== undefined,
+  })
+  return gap === 'small_int_fk_unproven' || gap === 'canary_absence_unobservable' ? gap : null
 }
 
 /**

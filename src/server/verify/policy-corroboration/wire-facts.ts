@@ -25,10 +25,12 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import type { CausalProofFamily } from '../../kernel/index.ts'
 import { HOST_CSRF_PLACEHOLDER_OPEN } from '../../kernel/support/host-csrf-placeholder.ts'
+import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
 import { responseLeaves, type ResponseLeaves } from '../../kernel/support/response-leaves.ts'
+import { decodeRequestArgsMeta } from '../../protocol/operation-args.ts'
 import { decodeProtocolRequest, decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
-import type { DecodedRequest } from '../../protocol/operation-types.ts'
+import type { DecodedRequest, ProtocolRequestInput } from '../../protocol/operation-types.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 
@@ -44,16 +46,18 @@ export function isAnonymousKisFact(snapshot: KernelInputSnapshotV1, f: KisFact):
   )
 }
 
+const protocolInputOf = (f: KisFact): ProtocolRequestInput => ({
+  origin: f.origin,
+  method: f.method,
+  path: f.path,
+  ...(f.query ? { query: f.query } : {}),
+  ...(f.requestHeaders ? { headers: f.requestHeaders } : {}),
+  ...(f.requestBody !== undefined ? { body: f.requestBody } : {}),
+})
+
 /** The fact's recorded request as its decoded protocol operation. */
 export const decodedRequestOf = (f: KisFact): DecodedRequest =>
-  decodeProtocolRequest({
-    origin: f.origin,
-    method: f.method,
-    path: f.path,
-    ...(f.query ? { query: f.query } : {}),
-    ...(f.requestHeaders ? { headers: f.requestHeaders } : {}),
-    ...(f.requestBody !== undefined ? { body: f.requestBody } : {}),
-  })
+  decodeProtocolRequest(protocolInputOf(f))
 
 /** The fact's canonical operation key (the capsule's own opId stands in when the request decodes none). */
 export const operationKeyOf = (f: KisFact, snapshotOpId: string | null): string =>
@@ -217,22 +221,56 @@ function maskMinted(value: unknown, minted: readonly string[]): unknown {
 }
 
 /**
+ * The decoded arguments that name a request's object. On a multiplexed transport they include GraphQL inline literals
+ * (`invoice(id: 1)`), and `null` marks a request the protocol cannot decode in full; a REST request is never `null`.
+ */
+function objectArgsOf(
+  f: KisFact,
+  decoded: DecodedRequest,
+): Readonly<Record<string, unknown>> | null {
+  if (decoded.transport === 'rest') return decoded.args
+  const meta = decodeRequestArgsMeta(protocolInputOf(f), decoded)
+  return meta.decodeSucceeded ? meta.args : null
+}
+
+/** `path`: the concrete path is the whole object identity; `args`: one RPC / GraphQL object of a multiplexed path. */
+export type ProbedObject =
+  | { readonly kind: 'path' }
+  | { readonly kind: 'args'; readonly key: string }
+
+/**
+ * The object a sealed request names beyond its path. A multiplexed endpoint (`/graphql`, `/rpc`) names it in the decoded
+ * arguments: key-sorted, host mints masked, so a replay differing only by its canary is the same object. A request that
+ * cannot be decoded in full names the whole path.
+ */
+export function probedObjectOf(snapshot: KernelInputSnapshotV1, f: KisFact): ProbedObject {
+  const decoded = decodedRequestOf(f)
+  const args = objectArgsOf(f, decoded)
+  if (decoded.transport === 'rest' || args === null) return { kind: 'path' }
+  const key = stableCanonicalJson(maskMinted(args, mintedValuesOf(snapshot)))
+  return key === null ? { kind: 'path' } : { kind: 'args', key }
+}
+
+/**
  * `f` names the probe's concrete object: the same request path, and every decoded argument `f` carries equal to the
  * probe's (host mints masked). When the path itself names no id, the object can only be in the arguments, so both
- * requests must carry the same ones. An argument the host cannot prove irrelevant is a different object (fail closed).
+ * requests must carry the same ones. An argument the host cannot prove irrelevant, or a multiplexed request it cannot
+ * decode in full, is a different object (fail closed).
  */
 function namesProbedObject(snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean {
   if (f.path !== probe.path) return false
   const [mine, theirs] = [decodedRequestOf(f), decodedRequestOf(probe)]
+  const [args, probeArgs] = [objectArgsOf(f, mine), objectArgsOf(probe, theirs)]
+  if (args === null || probeArgs === null) return false
   const minted = mintedValuesOf(snapshot)
   const equalArg = (key: string): boolean =>
-    Object.hasOwn(theirs.args, key) &&
-    isDeepStrictEqual(maskMinted(mine.args[key], minted), maskMinted(theirs.args[key], minted))
-  const keys = Object.keys(mine.args)
+    Object.hasOwn(probeArgs, key) &&
+    isDeepStrictEqual(maskMinted(args[key], minted), maskMinted(probeArgs[key], minted))
+  const keys = Object.keys(args)
   if (!keys.every(equalArg)) return false
   return (
     mine.argSlots.some(slot => slot.location === 'path') ||
-    keys.length === Object.keys(theirs.args).length
+    keys.length === Object.keys(probeArgs).length
   )
 }
 
