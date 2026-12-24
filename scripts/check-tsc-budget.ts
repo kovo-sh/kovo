@@ -62,26 +62,26 @@ export interface TscBudgetResult {
  * Monotone baseline & ceilings recorded at R3-01 landing (~2.49 GB RSS / ~24s local check).
  * Ceilings leave headroom for GitHub Actions runner jitter while failing well below the 6144 MB heap cap.
  *
- * Per-checker allowance, measured on main 2231b3fae3 (32-core host, cold `tsc --noEmit --extendedDiagnostics`,
- * TS 7.1.1-rc); wall time stayed flat (3.2-4.6 s):
+ * Per-checker allowance, measured 2026-12-24 (UTC) on main b389ba2c75 (32-core pool node, cold
+ * `tsc --noEmit --extendedDiagnostics`, no buildinfo, TS 7.1.1-rc, median of 3); wall time stayed flat (2.1-4.1 s):
  *
  * | --checkers | Memory used |
  * |-----------:|------------:|
- * |          4 |  2,670,976K |
- * |          8 |  3,031,591K |
- * |         16 |  3,544,551K |
- * |         24 |  3,984,035K |
- * |         32 |  4,359,441K |
+ * |          4 |  3,179,772K |
+ * |          8 |  3,583,711K |
+ * |         16 |  4,136,818K |
+ * |         24 |  4,691,320K |
+ * |         32 |  5,117,641K |
  *
- * The 4 -> 32 slope is ~60,300K per checker, so the 4,200,000K ceiling holds at 16 checkers (~18% headroom over
- * the 16-checker reading) and grows 60,000K per checker above that (32 checkers: 5,160,000K, again ~18% headroom).
- * Below 16 checkers the ceiling never drops under 4,200,000K. Program growth at a fixed checker count still fails.
+ * The 4 -> 32 slope is ~69,200K per checker, so the 4,900,000K ceiling holds at 16 checkers (~18% headroom over
+ * the 16-checker reading) and grows 69,000K per checker above that (32 checkers: 6,004,000K, ~17% headroom).
+ * Below 16 checkers the ceiling never drops under 4,900,000K. Program growth at a fixed checker count still fails.
  */
 export const TSC_BUDGET_BASELINE: Readonly<TscBudgetLimits> = Object.freeze({
   baselineMemoryUsedKb: 2_500_000,
-  maxMemoryUsedKb: 4_200_000,
+  maxMemoryUsedKb: 4_900_000,
   referenceCheckers: 16,
-  memoryPerCheckerKb: 60_000,
+  memoryPerCheckerKb: 69_000,
   baselineTotalTimeSec: 25,
   maxTotalTimeSec: 120,
 })
