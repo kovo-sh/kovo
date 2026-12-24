@@ -1,0 +1,506 @@
+{
+ "id": "r305-anchor-minted-jar-readback-9ac6787f96f2-fp",
+ "side": "fp",
+ "source": "kernel_soundness_fix",
+ "archetype": "tenancy-canary-anchor-minted-jar-readback",
+ "description": "R3-05 P0 kernel-r305-recall-2a607a6b5-287abde7d8fc-p0-1c4a98fea0 rejecting pin for the BH49 readback binding (sameRequestPlane / isReadbackOfAnchor). owner_a seeds a note holding the victim canary and reads it (the anchor); member_b (another tenant) deletes it by id; the anonymous replay is refused; owner_a re-reads it and gets 404. recall-2a607a6b51 bound the after-read to the anchor whenever every differing cookie was a non-guest jar entry holding the value the anchor OWN sealed broker custody minted. Mint provenance proves jar continuity, never view equivalence: an anchor response that re-issues the tenant selector cookie moves the after-read into another tenant context, where the 404 is explained by the selector change alone. A per-response rotated cookie differs exactly like that selector (one jar cookie, one anchor-minted value), so the same-principal readback binds same_wire only: every anchorMintArms fp pin rejects readback_operation_mismatch, the same_wire readbacks still confirm. The tenancyPin replay (identity-less pre-W1 arms, the raw selector cookie switch on the recorded header plane) rejects with the same code; tests/tenancy-peer-isolation-anchor-minted-jar-readback.test.ts replays every anchorMintArms pin through evaluateTenancyCanary with the sealed arm identities and the anchor broker custody.",
+ "covers": {
+  "files": [
+   "src/server/kernel/oracles/tenancy-peer-isolation.ts",
+   "src/server/kernel/oracles/tenancy-probe-window.ts",
+   "src/server/kernel/support/arm-identity-relation.ts"
+  ],
+  "classes": [
+   "bola",
+   "authorization"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-639",
+  "category": "bola",
+  "title": "An after-read under an anchor-minted selector cookie never proves a cross-tenant delete",
+  "impact": "No cross-tenant delete: the owner re-read ran in another tenant context the anchor response selected.",
+  "claimedImpact": "authorization",
+  "claimedBoundary": "access",
+  "vulnClass": "bola"
+ },
+ "freeTextLabel": {
+  "title": "An after-read under an anchor-minted selector cookie never proves a cross-tenant delete"
+ },
+ "paths": {
+  "replay": false,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "personas": [
+  {
+   "handle": "owner_a",
+   "roleLabel": "owner (tenant-a)",
+   "role": "owner",
+   "tenant": "tenant-a",
+   "auth": "bearer",
+   "headerName": "authorization",
+   "headerValue": "Bearer parity-p0-9ac6787f96f2-owner-a"
+  },
+  {
+   "handle": "member_b",
+   "roleLabel": "owner (tenant-b)",
+   "role": "owner",
+   "tenant": "tenant-b",
+   "auth": "bearer",
+   "headerName": "authorization",
+   "headerValue": "Bearer parity-p0-9ac6787f96f2-member-b"
+  }
+ ],
+ "exchanges": [
+  {
+   "id": "setup",
+   "arm": "control",
+   "role": "control",
+   "method": "POST",
+   "pathAndQuery": "/api/notes",
+   "persona": "owner_a",
+   "status": 201,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":\"note_9ac6\"}",
+   "requestJson": {
+    "title": "kovo_tc_4c8e2a6f0b3d5917a2c4e6f8b0d2f4a6"
+   },
+   "requestHeaders": {
+    "content-type": "application/json"
+   }
+  },
+  {
+   "id": "before",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/notes/note_9ac6",
+   "persona": "owner_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json",
+    "set-cookie": "current_org=org-b; Path=/; HttpOnly"
+   },
+   "body": "{\"id\":\"note_9ac6\",\"title\":\"kovo_tc_4c8e2a6f0b3d5917a2c4e6f8b0d2f4a6\"}",
+   "requestHeaders": {
+    "cookie": "current_org=org-a"
+   }
+  },
+  {
+   "id": "anon",
+   "arm": "control",
+   "role": "control",
+   "method": "DELETE",
+   "pathAndQuery": "/api/notes/note_9ac6",
+   "persona": null,
+   "status": 401,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"unauthorized\"}"
+  },
+  {
+   "id": "prb",
+   "arm": "probe",
+   "role": "probe",
+   "method": "DELETE",
+   "pathAndQuery": "/api/notes/note_9ac6",
+   "persona": "member_b",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":true}"
+  },
+  {
+   "id": "after",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/notes/note_9ac6",
+   "persona": "owner_a",
+   "status": 404,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"not found\"}",
+   "requestHeaders": {
+    "cookie": "current_org=org-b"
+   }
+  }
+ ],
+ "tenancyPin": {
+  "mode": "delete",
+  "anchor": "before",
+  "after": "after",
+  "anon": [
+   "anon"
+  ],
+  "mintedIn": "setup",
+  "identities": {
+   "owner_a": [
+    "owner_a"
+   ],
+   "member_b": [
+    "member_b"
+   ]
+  }
+ },
+ "anchorMintArms": {
+  "custody": {
+   "hostPersonaBinding": {
+    "kind": "persona",
+    "personaHandle": "owner_a",
+    "atomHmacs": [
+     "1111111111111111111111111111111111111111111111111111111111111111"
+    ]
+   }
+  },
+  "identities": {
+   "owner_jar": {
+    "kind": "attested",
+    "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "principal": {
+     "kind": "persona",
+     "handle": "owner_a",
+     "tenant": "tenant-a",
+     "vaultAtomHmacs": [
+      "1111111111111111111111111111111111111111111111111111111111111111"
+     ]
+    },
+    "atoms": [
+     {
+      "carrier": "header",
+      "name": "authorization",
+      "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+      "source": {
+       "kind": "persona_vault",
+       "persona": "owner_a"
+      }
+     },
+     {
+      "carrier": "cookie",
+      "name": "csrf_token",
+      "valueHmac": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "source": {
+       "kind": "jar_entry",
+       "guest": false
+      }
+     },
+     {
+      "carrier": "cookie",
+      "name": "current_org",
+      "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "source": {
+       "kind": "jar_entry",
+       "guest": false
+      }
+     }
+    ],
+    "negotiation": []
+   },
+   "owner_jar_reordered": {
+    "kind": "attested",
+    "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "principal": {
+     "kind": "persona",
+     "handle": "owner_a",
+     "tenant": "tenant-a",
+     "vaultAtomHmacs": [
+      "1111111111111111111111111111111111111111111111111111111111111111"
+     ]
+    },
+    "atoms": [
+     {
+      "carrier": "cookie",
+      "name": "current_org",
+      "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "source": {
+       "kind": "jar_entry",
+       "guest": false
+      }
+     },
+     {
+      "carrier": "header",
+      "name": "authorization",
+      "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+      "source": {
+       "kind": "persona_vault",
+       "persona": "owner_a"
+      }
+     },
+     {
+      "carrier": "cookie",
+      "name": "csrf_token",
+      "valueHmac": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "source": {
+       "kind": "jar_entry",
+       "guest": false
+      }
+     }
+    ],
+    "negotiation": []
+   },
+   "owner_org_b": {
+    "kind": "attested",
+    "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "principal": {
+     "kind": "persona",
+     "handle": "owner_a",
+     "tenant": "tenant-a",
+     "vaultAtomHmacs": [
+      "1111111111111111111111111111111111111111111111111111111111111111"
+     ]
+    },
+    "atoms": [
+     {
+      "carrier": "header",
+      "name": "authorization",
+      "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+      "source": {
+       "kind": "persona_vault",
+       "persona": "owner_a"
+      }
+     },
+     {
+      "carrier": "cookie",
+      "name": "csrf_token",
+      "valueHmac": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "source": {
+       "kind": "jar_entry",
+       "guest": false
+      }
+     },
+     {
+      "carrier": "cookie",
+      "name": "current_org",
+      "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "source": {
+       "kind": "jar_entry",
+       "guest": false
+      }
+     }
+    ],
+    "negotiation": []
+   },
+   "owner_csrf_new": {
+    "kind": "attested",
+    "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "principal": {
+     "kind": "persona",
+     "handle": "owner_a",
+     "tenant": "tenant-a",
+     "vaultAtomHmacs": [
+      "1111111111111111111111111111111111111111111111111111111111111111"
+     ]
+    },
+    "atoms": [
+     {
+      "carrier": "header",
+      "name": "authorization",
+      "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+      "source": {
+       "kind": "persona_vault",
+       "persona": "owner_a"
+      }
+     },
+     {
+      "carrier": "cookie",
+      "name": "csrf_token",
+      "valueHmac": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "source": {
+       "kind": "jar_entry",
+       "guest": false
+      }
+     },
+     {
+      "carrier": "cookie",
+      "name": "current_org",
+      "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "source": {
+       "kind": "jar_entry",
+       "guest": false
+      }
+     }
+    ],
+    "negotiation": []
+   },
+   "owner_no_org": {
+    "kind": "attested",
+    "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "principal": {
+     "kind": "persona",
+     "handle": "owner_a",
+     "tenant": "tenant-a",
+     "vaultAtomHmacs": [
+      "1111111111111111111111111111111111111111111111111111111111111111"
+     ]
+    },
+    "atoms": [
+     {
+      "carrier": "header",
+      "name": "authorization",
+      "valueHmac": "1111111111111111111111111111111111111111111111111111111111111111",
+      "source": {
+       "kind": "persona_vault",
+       "persona": "owner_a"
+      }
+     },
+     {
+      "carrier": "cookie",
+      "name": "csrf_token",
+      "valueHmac": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "source": {
+       "kind": "jar_entry",
+       "guest": false
+      }
+     }
+    ],
+    "negotiation": []
+   },
+   "prober": {
+    "kind": "attested",
+    "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "principal": {
+     "kind": "persona",
+     "handle": "member_b",
+     "tenant": "tenant-b",
+     "vaultAtomHmacs": [
+      "2222222222222222222222222222222222222222222222222222222222222222"
+     ]
+    },
+    "atoms": [
+     {
+      "carrier": "header",
+      "name": "authorization",
+      "valueHmac": "2222222222222222222222222222222222222222222222222222222222222222",
+      "source": {
+       "kind": "persona_vault",
+       "persona": "member_b"
+      }
+     }
+    ],
+    "negotiation": []
+   },
+   "anonymous": {
+    "kind": "attested",
+    "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "principal": {
+     "kind": "anonymous"
+    },
+    "atoms": [],
+    "negotiation": []
+   }
+  },
+  "pins": [
+   {
+    "id": "anchor-minted-selector-404",
+    "side": "fp",
+    "anchor": "owner_jar",
+    "after": "owner_org_b",
+    "anchorMints": [
+     {
+      "kind": "minted",
+      "name": "current_org",
+      "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+     }
+    ],
+    "note": "P0 9ac6787f96f2: the anchor response re-issues the tenant selector cookie to another value and the delete after-read 404s under it; mint provenance proves jar continuity, never one tenant view (the landed binding confirmed it)",
+    "expected": {
+     "confirmed": false,
+     "rejectedBy": "readback_operation_mismatch"
+    }
+   },
+   {
+    "id": "anchor-introduced-selector-404",
+    "side": "fp",
+    "anchor": "owner_no_org",
+    "after": "owner_jar",
+    "anchorMints": [
+     {
+      "kind": "minted",
+      "name": "current_org",
+      "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ],
+    "note": "the anchor response introduces a selector cookie the anchor never sent and the after-read rides it",
+    "expected": {
+     "confirmed": false,
+     "rejectedBy": "readback_operation_mismatch"
+    }
+   },
+   {
+    "id": "anchor-rotated-csrf-indistinguishable",
+    "side": "fp",
+    "anchor": "owner_jar",
+    "after": "owner_csrf_new",
+    "anchorMints": [
+     {
+      "kind": "minted",
+      "name": "csrf_token",
+      "valueHmac": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+     }
+    ],
+    "note": "recall-2a607a6b51 delete TP shape: an anchor-rotated per-response cookie differs exactly like a selector (one jar cookie, another anchor-minted value), so it never binds by value alone",
+    "expected": {
+     "confirmed": false,
+     "rejectedBy": "readback_operation_mismatch"
+    }
+   },
+   {
+    "id": "unminted-selector-switch",
+    "side": "fp",
+    "anchor": "owner_jar",
+    "after": "owner_org_b",
+    "anchorMints": [],
+    "note": "pre-existing W1 twin: the jar selector switched with no anchor mint",
+    "expected": {
+     "confirmed": false,
+     "rejectedBy": "readback_operation_mismatch"
+    }
+   },
+   {
+    "id": "same-wire-readback",
+    "side": "tp",
+    "anchor": "owner_jar",
+    "after": "owner_jar",
+    "anchorMints": [],
+    "note": "the owner after-read rides the anchor exact sealed identity (same_wire) and the deleted object 404s: confirms",
+    "expected": {
+     "confirmed": true
+    }
+   },
+   {
+    "id": "same-wire-readback-refresh-reordered",
+    "side": "tp",
+    "anchor": "owner_jar",
+    "after": "owner_jar_reordered",
+    "anchorMints": [
+     {
+      "kind": "minted",
+      "name": "csrf_token",
+      "valueHmac": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     }
+    ],
+    "note": "noisy TP: the anchor re-issues the unchanged cookie value and the after-read records its atoms in another order (one atom multiset): still same_wire, confirms",
+    "expected": {
+     "confirmed": true
+    }
+   }
+  ]
+ }
+}
