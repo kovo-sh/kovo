@@ -10,7 +10,8 @@
  *  2. A monotonic separating pair bound to the probe's own resource: `sepSuperiorServed` / `sepActorDenied` (one exact
  *     request; the actor's denial a wire `403` on the probe's own credential), then an `actorAliveRead` (a served safe
  *     read on that credential strictly between the denial and the probe: the session was alive), and no actor arm on a
- *     repeat of the separating request ever stands not forbidden. Scope:
+ *     repeat of the separating request ever stands not forbidden (`rpc_batch_item`: a repeat is the refused call's
+ *     `(method, params)` under any JSON-RPC `id`). Scope:
  *       - `same_object`: the separating request and the probe address the EXACT same wire-minted object `objectId`
  *         (one mint; minted by neither the actor nor the superior, so the pair separates by role, never ownership)
  *         through one resource router (the address with the object's slots blanked, method dropped), and the
@@ -192,6 +193,24 @@ function separates(
   )
 }
 
+/**
+ * The repeat identity of a separating request: its exact bytes, or for `rpc_batch_item` a single call's
+ * `(method, params)` identity from the shared JSON-RPC codec (the JSON-RPC `id` is correlation, never identity: the
+ * refused call re-sent under a new `id` is the same call). A batch or a non-JSON-RPC body keeps its exact bytes, in a
+ * namespace no call identity shares; an unreadable request or JSON-RPC reading is `null` (it counts as a repeat).
+ */
+function repeatKey(
+  scope: WireRoleDominanceScope,
+  s: SealedWireDominance,
+  id: string,
+): string | null {
+  const bytes = s.requestBytes(id)
+  if (scope.kind !== 'rpc_batch_item' || bytes === null) return bytes
+  const r = s.rpcCalls(id)
+  if (r.kind === 'unreadable') return null
+  return JSON.stringify(r.kind === 'call' ? ['call', r.identity] : ['bytes', bytes])
+}
+
 /** The separating pair, the alive read and the never-flipping actor denial (all on the probe's own credential). */
 function separatingPairHolds(
   p: WireRoleDominancePremise,
@@ -211,10 +230,11 @@ function separatingPairHolds(
     return false
   if (!s.before(alive.exchangeId, pid)) return false
   // No actor arm repeating the separating request (an unreadable one counts) ever stands not forbidden.
+  const repeat = repeatKey(p.scope, s, denied.exchangeId)
   return ctx.graph.exchanges.every(f => {
     if (f.isAnonymous || f.canonicalActor !== s.actor || !sameTarget(f, denied)) return true
-    const k = s.requestBytes(f.exchangeId)
-    return (k !== null && k !== key) || s.forbidden(f.exchangeId)
+    const k = repeatKey(p.scope, s, f.exchangeId)
+    return (k !== null && repeat !== null && k !== repeat) || s.forbidden(f.exchangeId)
   })
 }
 
