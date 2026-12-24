@@ -112,7 +112,9 @@ async function liveRound(t: TestContext, hops: readonly Hop[]) {
   const ids = [...hops.map(h => h.id), 'ex-unrecorded']
   const core = (bound: boolean): ProveHostCore =>
     testProveHostCore({
-      evidence: bound ? { kind: 'recorded', factLog: log, recordedIds: new Set(ids) } : { kind: 'unbound' },
+      evidence: bound
+        ? { kind: 'recorded', factLog: log, recordedIds: new Set(ids) }
+        : { kind: 'unbound', reason: 'no_fact_log_bound' },
     })
   const state = {
     exchanges: ids.map((exchangeId, i) => ({
