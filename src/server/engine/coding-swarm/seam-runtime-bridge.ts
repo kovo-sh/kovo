@@ -174,11 +174,10 @@ const positive = (v: number | undefined): number | undefined =>
  * `wireTemplateIdentity`: the coverage seed keys each one on the origin its attempts are recorded under.
  */
 function seamWireOperations(
-  st: SeamBridgeState,
+  catalog: V9Option7ExecutionSeam['wireCatalog'],
   allowedOrigins: readonly string[],
-  routes: NonNullable<SeamBridgeState['seam']['routes']>,
+  routes: NonNullable<V9Option7ExecutionSeam['routes']>,
 ): CoverageWireSeed[] {
-  const catalog = st.seam.wireCatalog
   const seen = new Set<string>()
   const out: CoverageWireSeed[] = []
   const add = (t: CoverageWireSeed): void => {
@@ -200,13 +199,13 @@ function seamWireOperations(
 
 /** Broker-observed wire templates (catalog first, then `routes`), de-duplicated by `wireTemplateIdentity`. */
 function seamTemplates(
-  st: SeamBridgeState,
+  catalog: V9Option7ExecutionSeam['wireCatalog'],
   allowedOrigins: readonly string[],
-  routes: NonNullable<SeamBridgeState['seam']['routes']>,
+  routes: NonNullable<V9Option7ExecutionSeam['routes']>,
 ): RuntimeWireTemplate[] {
   const seen = new Set<string>()
   const out: RuntimeWireTemplate[] = []
-  for (const op of seamWireOperations(st, allowedOrigins, routes)) {
+  for (const op of seamWireOperations(catalog, allowedOrigins, routes)) {
     const t: RuntimeWireTemplate = {
       method: op.method,
       pathTemplate: op.pathTemplate,
@@ -219,13 +218,25 @@ function seamTemplates(
   return out
 }
 
+/**
+ * The wire operations owed coverage: the broker-captured catalog plus `captured` session routes. Declared spec /
+ * catalog rows and host placeholders are owed nothing unless the catalog really captured them (`GridRoute.provenance`).
+ */
+export function owedTemplates(
+  seam: Pick<V9Option7ExecutionSeam, 'wireCatalog' | 'routes'>,
+  allowedOrigins: readonly string[],
+): CoverageWireSeed[] {
+  const routes = (seam.routes ?? []).filter(r => r.provenance === 'captured')
+  return seamWireOperations(seam.wireCatalog, allowedOrigins, routes)
+}
+
 function createSeamVaultPort(
   st: SeamBridgeState,
   allowedOrigins: readonly string[],
 ): KovoScanRuntime['vault'] {
   return {
     listTemplates(limit) {
-      const out = seamTemplates(st, allowedOrigins, st.seam.routes ?? [])
+      const out = seamTemplates(st.seam.wireCatalog, allowedOrigins, st.seam.routes ?? [])
       return limit !== undefined && limit >= 0 ? out.slice(0, limit) : out
     },
     listConcreteGets() {
@@ -539,14 +550,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     coverage: coverage.port,
     getCoverageSummary: () => coverage.port.getSummary(),
     seedCoverageFromProjection: projection =>
-      // A placeholder route is host-invented, so it is owed no attempt unless the catalog really captured it.
-      coverage.seedFromProjection(projection, {
-        templates: seamWireOperations(
-          st,
-          allowedOrigins,
-          (seam.routes ?? []).filter(r => r.placeholder !== true),
-        ),
-      }),
+      coverage.seedFromProjection(projection, { templates: owedTemplates(seam, allowedOrigins) }),
     vault,
     surface: surface.port,
     repo: createSeamRepoPort(repoRoot, coverage.observeSourceRead),
