@@ -43,11 +43,8 @@ import {
 import { settleExploreAutoMatrix } from '../src/server/verify/coding-prove/prove-explore-auto-matrix.ts'
 import { ExploreReplayLedger } from '../src/server/verify/coding-prove/wire-replay-matrix.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
-import {
-  selectUnprovedExploreLeads,
-  selectWireLeads,
-  type SealedKisRow,
-} from '../src/server/verify/leads/lead-admission.ts'
+import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
+import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
 import {
   captureCausalProofSnapshot,
   captureHeaderContractSnapshot,

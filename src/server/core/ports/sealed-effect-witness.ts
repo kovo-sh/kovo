@@ -1,0 +1,137 @@
+/**
+ * What a probe's recorded evidence shows it did, and the disjoint port a DB / OS sensor binds to strengthen it
+ * (`layer: core` leaf: pure, zero I/O, zero imports).
+ *
+ * The wire alone cannot tell a silent zero-row write from a persisted one: both answer `204` or `200 {"ok":true}`
+ * (`served_only`). A sensor that bracketed the probe attests the difference as a `SealedDbEffectFact`, and only a
+ * cleanly bracketed, complete fact decides anything (`settleDbEffect`). Every other fact is reported, never acted on.
+ */
+
+/** Where an effect was observed. */
+export type EffectPlane = 'http_readback' | 'db_row' | 'os_runtime'
+
+interface SealedDbEffectCustody {
+  readonly probeExchangeId: string
+  readonly plane: Exclude<EffectPlane, 'http_readback'>
+  /** `window_intruded`: another writer ran inside the before/after bracket, so the change has no single author. */
+  readonly custody: 'bracketed_clean' | 'window_intruded'
+  readonly captureIntegrity: 'complete' | 'truncated'
+  readonly attestationSha256: string
+}
+
+/** One sensor-attested effect (or attested absence of any) of one probe. */
+export type SealedDbEffectFact =
+  | (SealedDbEffectCustody & {
+      readonly kind: 'db_row_mutation'
+      readonly table: string
+      readonly rowKeyDigest: string
+      readonly changedColumns: readonly [string, ...string[]]
+    })
+  | (SealedDbEffectCustody & { readonly kind: 'db_row_noop' })
+
+export type SealedEffectWitness =
+  | {
+      readonly kind: 'disclosure'
+      readonly probeExchangeId: string
+      readonly mint: 'counterparty' | 'own' | 'none'
+      readonly leafCount: number
+    }
+  | {
+      readonly kind: 'state_delta'
+      readonly probeExchangeId: string
+      readonly plane: EffectPlane
+      readonly changed: readonly [string, ...string[]]
+    }
+  /** A success status with neither disclosed data nor an observed state change. */
+  | { readonly kind: 'served_only'; readonly probeExchangeId: string; readonly status: number }
+
+export type SealedDbEffectPort =
+  /** No DB / OS sensor on this run: the wire witness stands alone. */
+  | { readonly kind: 'wire_only' }
+  | {
+      readonly kind: 'bound'
+      readonly effectForProbe: (runId: string, probeExchangeId: string) => SealedDbEffectFact | null
+    }
+
+/** How the sensor plane bore on a witness that stands. */
+export type DbEffectBearing =
+  | 'wire_only'
+  | 'no_fact'
+  /** The fact is intruded, truncated or of another probe: it neither upgrades nor vetoes. */
+  | 'fact_unattested'
+  /** A clean fact that does not change this witness (a mutation beside a read, or beside a proven delta). */
+  | 'fact_not_decisive'
+  | 'upgraded'
+
+export type DbEffectSettlement =
+  | {
+      readonly kind: 'stands'
+      readonly witness: SealedEffectWitness
+      readonly bearing: DbEffectBearing
+    }
+  | {
+      readonly kind: 'veto'
+      readonly reason: 'db_sensor_confirmed_noop'
+      readonly probeExchangeId: string
+      readonly attestationSha256: string
+    }
+
+const isDecisive = (fact: SealedDbEffectFact): boolean =>
+  fact.custody === 'bracketed_clean' && fact.captureIntegrity === 'complete'
+
+/**
+ * The one fact that speaks for a probe several sensors reported on. A decisive mutation outranks a no-op (another
+ * plane or table simply saw nothing); an indecisive fact outranks a no-op too, so a no-op stands only unopposed.
+ */
+export function standingDbEffect(facts: readonly SealedDbEffectFact[]): SealedDbEffectFact | null {
+  return (
+    facts.find(f => f.kind === 'db_row_mutation' && isDecisive(f)) ??
+    facts.find(f => !isDecisive(f)) ??
+    facts[0] ??
+    null
+  )
+}
+
+/**
+ * Settle a wire witness against the sensor plane, fail closed. A decisive no-op vetoes a write claim; a decisive
+ * mutation upgrades `served_only` to `state_delta`. A `disclosure` claims a read, which mutates no row by nature, so a
+ * no-op never refutes it.
+ */
+export function settleDbEffect(
+  port: SealedDbEffectPort,
+  runId: string,
+  witness: SealedEffectWitness,
+): DbEffectSettlement {
+  const stands = (bearing: DbEffectBearing): DbEffectSettlement => ({
+    kind: 'stands',
+    witness,
+    bearing,
+  })
+  if (port.kind === 'wire_only') return stands('wire_only')
+  const fact = port.effectForProbe(runId, witness.probeExchangeId)
+  if (fact === null) return stands('no_fact')
+  if (fact.probeExchangeId !== witness.probeExchangeId || !isDecisive(fact))
+    return stands('fact_unattested')
+  switch (fact.kind) {
+    case 'db_row_noop':
+      if (witness.kind === 'disclosure') return stands('fact_not_decisive')
+      return {
+        kind: 'veto',
+        reason: 'db_sensor_confirmed_noop',
+        probeExchangeId: fact.probeExchangeId,
+        attestationSha256: fact.attestationSha256,
+      }
+    case 'db_row_mutation':
+      if (witness.kind !== 'served_only') return stands('fact_not_decisive')
+      return {
+        kind: 'stands',
+        witness: {
+          kind: 'state_delta',
+          probeExchangeId: witness.probeExchangeId,
+          plane: fact.plane,
+          changed: fact.changedColumns,
+        },
+        bearing: 'upgraded',
+      }
+  }
+}

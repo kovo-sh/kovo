@@ -16,10 +16,12 @@ import {
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
 import {
-  createWireLeadAccumulator,
   selectUnprovedExploreLeads,
-  selectWireLeads,
   type ExploreExchangeRow,
+} from '../src/server/verify/leads/explore-lead-admission.ts'
+import {
+  createWireLeadAccumulator,
+  selectWireLeads,
   type SealedKisRow,
 } from '../src/server/verify/leads/lead-admission.ts'
 import type {
