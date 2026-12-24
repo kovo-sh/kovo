@@ -36,6 +36,7 @@ import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import type { DecodedRequest, ProtocolRequestInput } from '../../protocol/operation-types.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import type { KernelInputSnapshotV1, KisCanary, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { anonBatchWithholdsProbedCalls } from './jsonrpc-batch-anon-withheld.ts'
 import type { ReviewedOperation } from './verdict-facts-shared.ts'
 import { isKisScenarioFamily, type KisScenarioFamily } from '../replay/kis-extended-capsules.ts'
 
@@ -203,9 +204,24 @@ export function probedObjectServedAnonymously(
   return (
     anonVetoScopeOf(snapshot) !== 'non_authz' &&
     sameOperationFactsOf(snapshot, probe).some(
-      f => f.path === probe.path && isAnonymousKisFact(snapshot, f) && servesAnonymously(f),
+      f =>
+        f.path === probe.path &&
+        isAnonymousKisFact(snapshot, f) &&
+        servesProbeAnonymously(snapshot, f, probe),
     )
   )
+}
+
+/**
+ * {@link servesAnonymously} scoped to `probe`'s own calls: an anonymous JSON-RPC batch refused (typed) a call the
+ * probe was served, disclosing nothing that names it, never served the probe's object (`anonBatchWithholdsProbedCalls`).
+ */
+export function servesProbeAnonymously(
+  snapshot: KernelInputSnapshotV1,
+  f: KisFact,
+  probe: KisFact,
+): boolean {
+  return servesAnonymously(f) && !anonBatchWithholdsProbedCalls(f, probe, mintedValuesOf(snapshot))
 }
 
 /** 1-based position in the typed privilege ladder; `null`: no provisioned role, or one outside the ladder. */

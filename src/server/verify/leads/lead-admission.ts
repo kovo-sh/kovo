@@ -58,6 +58,7 @@ import {
   isAnonymousKisFact,
   probedObjectOf,
   servesAnonymously,
+  servesProbeAnonymously,
   type AnonVetoScope,
   type ProbedObject,
 } from '../policy-corroboration/wire-facts.ts'
@@ -188,8 +189,10 @@ interface BoundRowSummary {
   readonly probeLivePrg: boolean
   /** The probe's exact request target (`exactTargetKey`). */
   readonly probeTarget: string
-  /** Exact targets a sealed anonymous fact of the capsule was served substantive data on (`servesAnonymously`). */
-  readonly anonServedTargets: readonly string[]
+  /** `[exact target, exchange id]` of every sealed anonymous fact of the capsule served substantive data (`servesAnonymously`). */
+  readonly anonServedTargets: readonly (readonly [target: string, exchangeId: string])[]
+  /** Anonymous exchanges whose serve never reached this probe's own calls (`servesProbeAnonymously` scoped them out). */
+  readonly anonScopedOut: readonly string[]
   /** Whether an anonymous 2xx on the probe's exact target vetoes this capsule's claim (`anonVetoScopeOf`). */
   readonly anonVeto: AnonVetoScope
 }
@@ -398,8 +401,14 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     anonServedTargets: s.facts.flatMap(f => {
       if (!isAnonymousKisFact(s, f) || !servesAnonymously(f)) return []
       const fop = f === probe || sameOp.includes(f) ? op : operationOf(f, s)
-      return fop === null ? [] : [exactTargetKey(fop, f.path)]
+      return fop === null ? [] : [[exactTargetKey(fop, f.path), f.exchangeId] as const]
     }),
+    anonScopedOut: [probe, ...sameOp]
+      .filter(
+        f =>
+          isAnonymousKisFact(s, f) && servesAnonymously(f) && !servesProbeAnonymously(s, f, probe),
+      )
+      .map(f => f.exchangeId),
     anonVeto: anonVetoScopeOf(s),
   }
 }
@@ -522,7 +531,12 @@ function selectFromSummaries(
   const live = rows.flatMap(r => (r.bound ? [{ r, b: r.bound }] : []))
   const refuting = live.filter(({ b }) => b.refutes !== 'none')
   const refuted = new Set(refuting.flatMap(({ r, b }) => refutationKeysOf(r, b)))
-  const anonPublic = new Set(live.flatMap(({ b }) => b.anonServedTargets))
+  const anonPublic = new Map<string, Set<string>>()
+  for (const [target, exchangeId] of live.flatMap(({ b }) => b.anonServedTargets))
+    anonPublic.set(target, (anonPublic.get(target) ?? new Set()).add(exchangeId))
+  // An anonymous serve of the probe's exact target vetoes it unless it never reached the probe's own calls.
+  const servedAnonTo = (b: BoundRowSummary): boolean =>
+    [...(anonPublic.get(b.probeTarget) ?? [])].some(id => !b.anonScopedOut.includes(id))
   const covering: readonly ConfirmedLeadOperation[] = [
     ...confirmed,
     ...live
@@ -559,7 +573,7 @@ function selectFromSummaries(
     else if (isHardDropRejectClass(cls)) count('reject_class_not_admissible')
     else if (covering.some(c => coveredBy(c, b, r.oracle))) count('operation_already_confirmed')
     else if (isRefuted(refuted, r.oracle, b)) count('operation_kernel_refuted')
-    else if (b.anonVeto === 'access_control_or_tenancy' && anonPublic.has(b.probeTarget))
+    else if (b.anonVeto === 'access_control_or_tenancy' && servedAnonTo(b))
       count('operation_anon_2xx')
     else if (pick !== undefined && objects.has(object)) count('duplicate_operation')
     else if (pick !== undefined) {
