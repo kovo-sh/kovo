@@ -54,7 +54,10 @@ describe('a context whose wss: dials the relay grants', () => {
   test('the page cannot put a Worker back', async () => {
     for (const dial of custodies) {
       const { realm, spawned, Worker } = await windowUnder(dial)
-      runInNewContext(`try { delete window.Worker } catch {}; try { window.Worker = function () {} } catch {}`, realm)
+      runInNewContext(
+        `try { delete window.Worker } catch {}; try { window.Worker = function () {} } catch {}`,
+        realm,
+      )
       assert.equal(realm.Worker, undefined, dial.kind)
       const spawn = `(() => { try { new Worker('/w.js'); return 'spawned' } catch (e) { return e.name } })()`
       assert.equal(runInNewContext(spawn, realm), 'TypeError', dial.kind)
@@ -65,7 +68,10 @@ describe('a context whose wss: dials the relay grants', () => {
 })
 
 test('an open dial leaves the page its Worker', async () => {
-  const { pageRuns, spawned } = await windowUnder({ kind: 'open', reason: 'test: proxy judges tunnels' })
+  const { pageRuns, spawned } = await windowUnder({
+    kind: 'open',
+    reason: 'test: proxy judges tunnels',
+  })
   assert.equal(pageRuns(), 'worker')
   assert.deepEqual(spawned, ['/w.js'])
 })
