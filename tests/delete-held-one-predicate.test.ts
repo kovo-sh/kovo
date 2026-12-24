@@ -187,12 +187,22 @@ describe('c60-6dbc86ae99: an anonymous twin delete credits only a holding owner 
       read('outsider', 403, { error: 'denied' }),
       TWIN_VIEW,
       read('owner', 200, SERVED),
-      { method: 'DELETE', pathAndQuery: NOTE, requestHeaders: plane(null), ...wire(202, { s: 'queued' }) },
+      {
+        method: 'DELETE',
+        pathAndQuery: NOTE,
+        requestHeaders: plane(null),
+        ...wire(202, { s: 'queued' }),
+      },
       read('owner', 404, NOT_FOUND),
       TWIN_VIEW,
       ...later,
     ]
-    const ledger = raws.map((r, i) => ({ origin: ORIGIN, ...r, exchangeId: `ex-${i + 1}`, seq: i + 1 }))
+    const ledger = raws.map((r, i) => ({
+      origin: ORIGIN,
+      ...r,
+      exchangeId: `ex-${i + 1}`,
+      seq: i + 1,
+    }))
     return {
       family: 'missing_authentication',
       ledger,
@@ -264,7 +274,14 @@ describe('c60-df78002554: the tenancy canary delete settlement credits only a ho
     responseJson: doc,
   })
   const ownerRead = (exchangeId: string, seq: number, status: number, body: unknown) =>
-    tex({ exchangeId, seq, method: 'GET', path: `/api/docs/${DOC}`, ...ownerA, ...wire(status, body) })
+    tex({
+      exchangeId,
+      seq,
+      method: 'GET',
+      path: `/api/docs/${DOC}`,
+      ...ownerA,
+      ...wire(status, body),
+    })
   const input = (later: readonly TenancyCanaryExchange[]): TenancyCanaryInput => ({
     priorRunGrants: [],
     mode: 'delete',
@@ -355,9 +372,24 @@ describe('c60-457e81e305: the RBAC delete effect credits only a holding after-re
   })
   const project = { id: 'proj_7', name: 'Roadmap', role: 'member' }
   const del = (exchangeId: string, seq: number, who: object, status = 200) =>
-    ex({ exchangeId, seq, method: 'DELETE', path: PATH, ...who, status, responseJson: { removed: true } })
+    ex({
+      exchangeId,
+      seq,
+      method: 'DELETE',
+      path: PATH,
+      ...who,
+      status,
+      responseJson: { removed: true },
+    })
   const read = (seq: number, status: number, body: unknown) =>
-    ex({ exchangeId: `rb_${seq}`, seq, method: 'GET', path: PATH, ...ownerA, ...wire(status, body) })
+    ex({
+      exchangeId: `rb_${seq}`,
+      seq,
+      method: 'GET',
+      path: PATH,
+      ...ownerA,
+      ...wire(status, body),
+    })
   const priv = del('priv', 1, ownerA)
   const run = (later: readonly IntraTenantRbacExchange[]) => {
     const input: IntraTenantRbacInput = {
@@ -366,7 +398,14 @@ describe('c60-457e81e305: the RBAC delete effect credits only a holding after-re
       beforeReadExchange: read(2, 200, project),
       afterReadExchange: read(5, 404, NOT_FOUND),
       anonExchanges: [
-        ex({ exchangeId: 'anon', seq: 3, method: 'DELETE', path: PATH, status: 401, responseJson: {} }),
+        ex({
+          exchangeId: 'anon',
+          seq: 3,
+          method: 'DELETE',
+          path: PATH,
+          status: 401,
+          responseJson: {},
+        }),
       ],
       transcript: [priv, ...later],
       targetTenant: 'org-a',

@@ -8,14 +8,13 @@
  * before the readback (later, concurrent or unordered) that may be the owner's read of the readback's target is a
  * whole wire `404` / `410` by HTTP status (never a body code, an envelope guess or a served answer).
  *
- * "May be": the target (origin, object, operation) and owner (principal) relations are three-state
- * (`sealedRelation`), so only a wire contradiction rules an exchange out; an undecidable binding must hold too. A
- * window fact the seal refused, a truncated or lossy body, or an unobserved / repeated response header fails closed.
- * The cited readback's own gone reading stays the caller's (each path credits it on its own polarity).
+ * "May be" is three-state over the sealed view's own `bind()` (the reading `sealedRelation` gives a veto): only a wire
+ * contradiction on an axis, or another exact target (object unbound on a decided origin and operation), rules an
+ * exchange out; an undecidable binding (an anonymous or shared-value principal, an unrecorded header plane) must hold
+ * too. A window fact the seal refused, a truncated or lossy body, or an unobserved / repeated response header fails
+ * closed. The cited readback's own gone reading stays the caller's (each path credits it on its own polarity).
  */
-import { evaluateObligationTree, need } from '../primitives/obligation-core.ts'
-import type { SameAxis } from '../primitives/obligation-types.ts'
-import { mayRelate, sealedRelation } from '../causal/rehome-collection-value.ts'
+import type { EvidenceBindingDimension } from './evidence-binding-types.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import {
@@ -24,28 +23,38 @@ import {
   type FactEvidenceProjection,
 } from './typed-outcome.ts'
 
+type Axis = Exclude<EvidenceBindingDimension, 'delta'>
 /** The readback's object: the same concrete object read by the same operation on its origin. */
-const TARGET_AXIS: readonly SameAxis[] = ['origin', 'object', 'operation']
+const TARGET_AXIS: readonly Axis[] = ['origin', 'object', 'operation']
 /** The owner: the same principal as the owner's arm. */
-const OWNER_AXIS: readonly SameAxis[] = ['principal']
-const TARGET = need({ kind: 'same', a: 'anchor', b: 'later', axis: TARGET_AXIS }, 'unbound')
-const OWNER = need({ kind: 'same', a: 'anchor', b: 'later', axis: OWNER_AXIS }, 'unbound')
+const OWNER_AXIS: readonly Axis[] = ['principal']
 /** RFC 9110 `404 Not Found` / `410 Gone`: the only statuses that keep a deletion holding. */
 const GONE_STATUSES: ReadonlySet<number> = new Set([404, 410])
 /** Response headers whose unobserved or repeated reading leaves the read unreadable. */
 const READ_HEADERS = ['content-type', 'location'] as const
 
-/** Whether `later` may relate to `anchor` over `spec` (veto polarity: only a wire contradiction rules it out). */
-function mayBe(
+/**
+ * Whether `later` may relate to `anchor` over `axis` (veto polarity). `bind()` reports its first unobserved axis ahead
+ * of any contradiction, so each axis is read alone: a contradicted one rules `later` out, as does an unbound `object`
+ * on a decided origin and operation (another exact target; a path may alias, so only alias-aware vetoes read other
+ * routes). Everything else (bound, or undecidable) may relate.
+ */
+function mayRelate(
   p: FactEvidenceProjection,
-  spec: typeof TARGET,
-  axis: readonly SameAxis[],
+  axis: readonly Axis[],
   anchor: CustodyArm,
   later: CustodyArm,
 ): boolean {
-  const arms = { anchor: anchor.fact.exchangeId, later: later.fact.exchangeId }
-  const r = evaluateObligationTree(spec, p.view, { arms, groups: {} })
-  return mayRelate(sealedRelation(p, r, { a: anchor, b: later, axis }))
+  const on = (d: Axis) => p.view.bind(anchor.ref, later.ref, [d], { baseline: null })
+  const contradicts = (d: Axis): boolean => {
+    const one = on(d)
+    return 'kind' in one && one.fact.kind === 'contradicted'
+  }
+  if (axis.some(contradicts)) return false
+  const decided = (d: Axis): boolean => !('kind' in on(d)) || contradicts(d)
+  const otherTarget =
+    axis.includes('object') && 'kind' in on('object') && decided('origin') && decided('operation')
+  return !otherTarget
 }
 
 /** A whole, readable wire `404` / `410` (a truncated / lossy body or an unread header plane never holds). */
@@ -76,8 +85,8 @@ export function deleteHeld(
     if (arm === null) return false
     if (arm.fact.exchangeId === target.fact.exchangeId) return true
     if (window.view.order(arm.ref, target.ref) === 'before') return true
-    if (!mayBe(window, TARGET, TARGET_AXIS, target, arm)) return true
-    if (!mayBe(window, OWNER, OWNER_AXIS, owner, arm)) return true
+    if (!mayRelate(window, TARGET_AXIS, target, arm)) return true
+    if (!mayRelate(window, OWNER_AXIS, owner, arm)) return true
     return goneOnWire(window, arm)
   })
 }

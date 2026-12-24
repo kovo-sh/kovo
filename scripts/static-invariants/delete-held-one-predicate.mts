@@ -72,7 +72,11 @@ function predicateMisses(ctx: RepoInvariantContext): string[] {
   if (entry === undefined) return []
   let delegates = false
   const visit = (n: ts.Node): void => {
-    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'deleteHeld')
+    if (
+      ts.isCallExpression(n) &&
+      ts.isIdentifier(n.expression) &&
+      n.expression.text === 'deleteHeld'
+    )
       delegates = true
     ts.forEachChild(n, visit)
   }
