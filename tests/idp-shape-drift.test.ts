@@ -77,9 +77,13 @@ async function drift(t: TestContext, documents: Partial<Documents>) {
     res.end(JSON.stringify(doc ?? {}))
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-  t.after(() => new Promise(r => server.close(r)))
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
   const mirror = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const child = spawn(process.execPath, [SCRIPT, '--mirror', mirror])
+  t.after(() => child.kill())
   let [stdout, stderr] = ['', '']
   child.stdout.on('data', chunk => (stdout += String(chunk)))
   child.stderr.on('data', chunk => (stderr += String(chunk)))

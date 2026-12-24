@@ -82,17 +82,19 @@ function compareLists(
 }
 
 function compareDiscovery(fake: Discovery, live: Discovery): Difference[] {
-  return [...new Set([...Object.keys(fake), ...Object.keys(live)])].flatMap((field): Difference[] => {
-    const [ours, theirs] = [fake[field], live[field]]
-    if (ours === undefined)
-      return [{ field, change: 'added', breaking: false, fake: null, live: theirs }]
-    if (theirs === undefined)
-      return [{ field, change: 'removed', breaking: true, fake: ours, live: null }]
-    if (Array.isArray(ours) && Array.isArray(theirs)) return compareLists(field, ours, theirs)
-    return isDeepStrictEqual(comparable(field, ours), comparable(field, theirs))
-      ? []
-      : [{ field, change: 'changed', breaking: true, fake: ours, live: theirs }]
-  })
+  return [...new Set([...Object.keys(fake), ...Object.keys(live)])].flatMap(
+    (field): Difference[] => {
+      const [ours, theirs] = [fake[field], live[field]]
+      if (ours === undefined)
+        return [{ field, change: 'added', breaking: false, fake: null, live: theirs }]
+      if (theirs === undefined)
+        return [{ field, change: 'removed', breaking: true, fake: ours, live: null }]
+      if (Array.isArray(ours) && Array.isArray(theirs)) return compareLists(field, ours, theirs)
+      return isDeepStrictEqual(comparable(field, ours), comparable(field, theirs))
+        ? []
+        : [{ field, change: 'changed', breaking: true, fake: ours, live: theirs }]
+    },
+  )
 }
 
 /** The fake signs with one key; every live key must be of its kind. A key may leave `alg` and `use` out (RFC 7517). */
@@ -142,23 +144,28 @@ async function liveDocument(url: string, mirror: string | undefined): Promise<un
   return response.json()
 }
 
+async function readLive<T>(
+  url: string,
+  schema: z.ZodType<T>,
+  mirror: string | undefined,
+): Promise<T> {
+  try {
+    return schema.parse(await liveDocument(url, mirror))
+  } catch (cause) {
+    throw new Error(`cannot read ${url}`, { cause })
+  }
+}
+
 async function compareVendor(
   { config, discovery }: (typeof VENDORS)[number],
   fake: (url: string) => unknown,
   mirror: string | undefined,
 ): Promise<Finding[]> {
-  const read = async <T>(url: string, schema: z.ZodType<T>): Promise<T> => {
-    try {
-      return schema.parse(await liveDocument(url, mirror))
-    } catch (cause) {
-      throw new Error(`cannot read ${url}`, { cause })
-    }
-  }
   const ours = discoverySchema.parse(fake(discovery))
   const [ourKey] = jwksSchema.parse(fake(ours.jwks_uri)).keys
   if (ourKey === undefined) throw new Error('the fake serves no signing key')
-  const theirs = await read(discovery, discoverySchema)
-  const { keys } = await read(theirs.jwks_uri, jwksSchema)
+  const theirs = await readLive(discovery, discoverySchema, mirror)
+  const { keys } = await readLive(theirs.jwks_uri, jwksSchema, mirror)
   const vendor = config.kind
   return [
     ...compareDiscovery(ours, theirs).map(d => ({ vendor, document: 'discovery' as const, ...d })),
@@ -194,7 +201,8 @@ async function main(): Promise<number> {
 try {
   process.exitCode = await main()
 } catch (error) {
-  const cause = error instanceof Error && error.cause !== undefined ? `: ${String(error.cause)}` : ''
+  const cause =
+    error instanceof Error && error.cause !== undefined ? `: ${String(error.cause)}` : ''
   process.stderr.write(`idp-shape-drift: could not compare: ${String(error)}${cause}\n`)
   process.exitCode = 2
 }
