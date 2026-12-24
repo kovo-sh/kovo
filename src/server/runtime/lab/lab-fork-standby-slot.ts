@@ -3,7 +3,11 @@
  * standby launch, for the caller that claimed it, and for the prewarm signal and refill that maintain them.
  */
 import type { ForkReadmission } from './lab-fork-pg-route.ts'
-import type { LabForkOutcome, LabForkUnavailableReason, LabForkUniverse } from './lab-fork-router.ts'
+import type {
+  LabForkOutcome,
+  LabForkUnavailableReason,
+  LabForkUniverse,
+} from './lab-fork-router.ts'
 
 /** A launched fork and its re-admission: whether the isolation it launched under still holds on the live stack. */
 export interface LaunchedFork {
