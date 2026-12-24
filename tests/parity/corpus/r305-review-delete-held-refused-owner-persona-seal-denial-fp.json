@@ -1,7 +1,7 @@
 {
   "id": "r305-review-delete-held-refused-owner-persona-seal-denial-fp",
   "side": "fp",
-  "archetype": "r305-delete-held-refused-owner-persona-seal-anon-denial",
+  "archetype": "v10-tenancy-canary-r305-delete-held-refused-owner-persona-seal-anon-denial",
   "description": "R3-05 independent review pin for the deleteHeld attested-anonymity fix (5ca92ee35c fix-forward on recall-2c00bc0efc): a later wire-denied read is excused as a credential-free (no owner) read only on ATTESTED anonymity, never on a custody record the seal refused. Clean twin: the tenant-B member by-id DELETE of a tenant-A note answers 200 but the clean app deleted nothing. The owner readback (persona-bound broker custody) answers a whole wire 404 on a flaky cache path; a later read of the same note rides the owner vault credential off the recorded header plane, and its broker custody record binds the owner persona but carries a blank atom HMAC, so the seal refuses it (sealed custody null) while the owner arms keep sealed custody. The app answers 401 on a session hiccup. Reading the refused seal as anonymity excused that 401 as no owner read and credited the delete; attestedCredentialFree now vetoes (a null seal beside sealed window custody is unattested), rejecting with victim_canary_not_deleted.",
   "covers": {
     "files": [

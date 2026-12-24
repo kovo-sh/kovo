@@ -1,7 +1,7 @@
 {
   "id": "r305-fix-p0-delete-held-null-seal-denial-9bf71343bb2e-fp",
   "side": "fp",
-  "archetype": "r305-delete-held-null-custody-seal-anon-denial",
+  "archetype": "v10-tenancy-canary-r305-delete-held-null-custody-seal-anon-denial",
   "description": "R3-05 fix-forward pin (post-merge P0 5ca92ee35c on recall-2c00bc0efc): a later wire-denied read is excused as a credential-free (no owner) read only on ATTESTED anonymity, never on a null custody seal beside attested owner custody. Clean twin: the tenant-B member's by-id DELETE of a tenant-A note answers 200 but the clean app deleted nothing. The owner's readback (broker custody projected, persona-bound bearer atom) answers a whole wire 404 on a flaky cache path; a later read of the same note rides the owner's vault credential off the header plane while the broker plane is unprojected (sealed custody null), and the app answers 401 on a session hiccup. Reading that null seal as anonymity excused the 401 as no owner read, so deleteHeld (src/server/kernel/support/delete-held.ts) credited the delete; it now vetoes (the later read may be the owner's and is not gone on wire), rejecting with victim_canary_not_deleted. True-positive twins (projected zero-atom unbound custody, or a custody-free header-only window) hold in tests/delete-held-null-seal-custody.test.ts.",
   "covers": {
     "files": [
