@@ -844,7 +844,11 @@ export function hasPublicAccessVeto(
     const vEx = graph.exchangesById.get(veto.exchangeId)
     if (query.afterAnchorOnly && anchor && vEx && precedes(vEx, anchor)) continue // QA-55351BC6B
     // recall-f31f77a32d (B): a correlated JSON-RPC batch whose served members never name the target refused it.
-    if (vEx && !veto.linksTruncated && jsonRpcBatchVetoScopedOut(vEx, probe, wantObj, graph.mintedCanaries))
+    if (
+      vEx &&
+      !veto.linksTruncated &&
+      jsonRpcBatchVetoScopedOut(vEx, probe, wantObj, graph.mintedCanaries)
+    )
       continue
     if (wantObj && (veto.objectIds.includes(wantObj) || veto.linksTruncated))
       return fail('public_access_veto', 'public_access_veto')

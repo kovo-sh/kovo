@@ -237,6 +237,8 @@ export function jsonRpcAllAuthRefused(reading: JsonRpcCallReading, rawResponse: 
 /** One call of an exactly correlated JSON-RPC batch: its identity and its one paired reply. */
 export interface CorrelatedJsonRpcCall {
   readonly identity: string
+  /** The call's `[method, params?]` exactly as its identity serializes it (lossless request reading). */
+  readonly call: readonly unknown[]
   readonly reply:
     | { readonly kind: 'served'; readonly result: unknown }
     | { readonly kind: 'errored'; readonly error: Readonly<Record<string, unknown>> }
@@ -270,7 +272,8 @@ export function correlateJsonRpcBatch(
   rawResponse: string,
 ): CorrelatedJsonRpcBatch | null {
   const batch = readJsonRpcCalls(rawRequest)
-  if (batch.kind !== 'batch') return null
+  const request = exactJson(rawRequest)
+  if (batch.kind !== 'batch' || request === null || !Array.isArray(request.value)) return null
   const doc = exactJson(rawResponse)
   if (doc === null || !Array.isArray(doc.value) || doc.value.length !== batch.ids.length)
     return null
@@ -284,7 +287,9 @@ export function correlateJsonRpcBatch(
   for (const [i, id] of batch.ids.entries()) {
     const reply = replies.get(id)
     if (reply === undefined) return null
-    calls.push(Object.freeze({ identity: batch.identities[i]!, reply }))
+    const c = request.value[i] as Record<string, unknown>
+    const call = Object.freeze([c.method, ...(hasOwn.call(c, 'params') ? [c.params] : [])])
+    calls.push(Object.freeze({ identity: batch.identities[i]!, call, reply }))
   }
   return Object.freeze({ calls: Object.freeze(calls), reply: doc.value })
 }

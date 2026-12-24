@@ -137,7 +137,10 @@ describe('recall-f31f77a32d (B): call-scoped public veto of a correlated JSON-RP
       [READ_BATCH, [err(1, FORBIDDEN), ok(2, NOTICE), ok(3, NOTICE)]],
       [READ_BATCH, [err(1, FORBIDDEN), ok(3, NOTICE)]],
       [READ_BATCH, [err(1, FORBIDDEN), ok(null, NOTICE)]],
-      [[call(1, 'record.get', { id: TARGET }), { jsonrpc: '2.0', method: 'notice.list' }], [err(1, FORBIDDEN), ok(2, NOTICE)]],
+      [
+        [call(1, 'record.get', { id: TARGET }), { jsonrpc: '2.0', method: 'notice.list' }],
+        [err(1, FORBIDDEN), ok(2, NOTICE)],
+      ],
     ] as const)
       keepsVeto(graphOf(req, reply), JSON.stringify([req, reply]))
   })

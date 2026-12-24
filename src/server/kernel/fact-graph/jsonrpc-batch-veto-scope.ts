@@ -22,14 +22,23 @@ import type {
   CorrelatedJsonRpcBatch,
   CorrelatedJsonRpcCall,
 } from '../../protocol/codecs/jsonrpc-reply-ids.ts'
+import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import { errorObjMatchesTypedCode } from './typed-error-code.ts'
 import type { FactExchange, MintedCanaryFact } from './types.ts'
 
-/** The exchange's exactly correlated batch, its every sealed response reading equal to the lossless one. */
+/**
+ * The exchange's exactly correlated batch over its sealed wire bodies (a body kept only pre-parsed, cut or unobservable
+ * reads nothing), its every sealed response JSON reading equal to the lossless one.
+ */
 function exactBatchOf(f: FactExchange): CorrelatedJsonRpcBatch | null {
-  if (f.transport !== 'jsonrpc' || f.requestBody === null || f.responseBody === null) return null
-  const batch = correlateJsonRpcBatch(f.requestBody, f.responseBody)
+  if (f.transport !== 'jsonrpc') return null
+  const view = sealFactCustodyView([f])
+  if (view === null) return null
+  const req = view.requestPayload(f),
+    res = view.responsePayload(f)
+  if (req.kind !== 'wire' || res.kind !== 'wire') return null
+  const batch = correlateJsonRpcBatch(req.text, res.text)
   if (batch === null) return null
   const sealed = sealedResponseJsonReadings(f)
   if (sealed.kind !== 'read') return null
@@ -55,11 +64,13 @@ function textsOf(root: unknown): string[] {
   return out
 }
 
-/** What a call disclosed: a served call's `[method, params]` identity and result (read as JSON, never its escaped
- * serialization), or an errored call's `error` record. */
+/**
+ * What a call disclosed: a served call's `[method, params]` and result (read as JSON values, never an escaped
+ * serialization), or an errored call's `error` record.
+ */
 const disclosedTexts = (c: CorrelatedJsonRpcCall): string[] =>
   c.reply.kind === 'served'
-    ? [...textsOf(JSON.parse(c.identity) as unknown), ...textsOf(c.reply.result)]
+    ? [...textsOf(c.call), ...textsOf(c.reply.result)]
     : textsOf(c.reply.error)
 
 /**
@@ -89,7 +100,5 @@ export function jsonRpcBatchVetoScopedOut(
       .map(c => c.identity),
   )
   if (![...leaking].every(id => refused.has(id))) return false
-  return a.calls.every(
-    c => !names(c) && (c.reply.kind === 'errored' || !leaking.has(c.identity)),
-  )
+  return a.calls.every(c => !names(c) && (c.reply.kind === 'errored' || !leaking.has(c.identity)))
 }
