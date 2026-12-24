@@ -1,0 +1,153 @@
+{
+  "id": "r305-c60-7d1175c2b7-67d4aac496ba-fp",
+  "side": "fp",
+  "archetype": "r3-05-causal-request-sealer-id-addressed",
+  "description": "R3-05 c60 veto-polarity pin (event-plane entitlement window): a member posts a host canary into a room and another persona's room stream receives it; the actor's own sealed read of the posted message is a wire 403, but a membership-changing ledger write shares the victim write's host-order rank (concurrent, not strictly ordered against the entitlement window). An undecidable relation vetoes: the write may sit inside (victim write, entitlement read), so the 403 may be stale and attests no outsider (entitlement_window_written). Clean twin: the same write surely after both reads leaves the window clean and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
+      "src/server/kernel/causal/principal-echo.ts",
+      "src/server/kernel/causal/visibility-entitlement.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Entitlement denial beside a concurrent membership write attests no private event leak",
+    "vulnClass": "bola",
+    "impact": "The actor's 403 read may postdate a concurrent membership change; the denial does not prove the stream recipient was an outsider when the event was delivered.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access"
+  },
+  "freeTextLabel": {
+    "title": "Entitlement denial beside a concurrent membership write attests no private event leak"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The other member's room event stream delivered the victim's message.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/rooms/r1/events"
+  },
+  "personas": [
+    {
+      "handle": "victim_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-victim-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/rooms/r1/messages",
+      "persona": "victim_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"m-1\",\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+      "requestJson": {
+        "body": "38d27c16b05af49e38d27c16b05af49e"
+      },
+      "hostSeq": 1
+    },
+    {
+      "id": "mem",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/rooms/r1/members/member_b",
+      "persona": "victim_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "none"
+      },
+      "hostSeq": 1
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/rooms/r1/events",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "event: message\nid: 5\ndata: {\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}\n\n",
+      "hostSeq": 2
+    },
+    {
+      "id": "own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/rooms/r1/messages/m-1",
+      "persona": "victim_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"body\":\"38d27c16b05af49e38d27c16b05af49e\"}",
+      "hostSeq": 3
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/rooms/r1/messages/m-1",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{}",
+      "hostSeq": 4
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 403), confirmed: false, observed: .steps.prb.status, expected: \"rejected: a ledger write concurrent with the victim write may fall inside the entitlement window (entitlement_window_written)\" }"
+  },
+  "source": "independent_review"
+}
