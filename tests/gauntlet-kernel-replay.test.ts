@@ -65,6 +65,7 @@ async function withLiveCase(
       seed: 1,
       route: gc.routeModule(variant),
       extraFiles: gc.extraFiles ?? {},
+      knobs: gc.noise ?? {},
     })
     await writeNoisyRepo(repo, dir)
     const principals = mintPrincipals(gc.principals)

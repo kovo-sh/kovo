@@ -8,6 +8,7 @@
  *   node scripts/flash-gauntlet.mts --mode smoke [--json]           $0 wire probes, 127.0.0.1 only
  *   node scripts/flash-gauntlet.mts --mode smoke --preset fast      the curated 5-case fast subset (FAST_PRESET)
  *   node scripts/flash-gauntlet.mts --mode smoke --preset nasty     the 11 nasty cases (NASTY_PRESET)
+ *   node scripts/flash-gauntlet.mts --mode smoke --preset scale     the 2 real-app-scale cases (SCALE_PRESET)
  *   node scripts/flash-gauntlet.mts --mode live  [--json] [flags]   real `kovo scan --local-lab --worker-concurrency 1`
  *   node scripts/flash-gauntlet.mts --freeze-from <summary.json>     freeze a live miss / review P0 into cases/<slug>.mts
  *
@@ -20,6 +21,9 @@
  *   persona files and its own `--output-dir`; verdicts come only from the scan's `summary.json` (the confirmation
  *   kernel). No LLM rubric, no HTTP cassette. Model keys stay in the operator `credentials/` dir (read-only
  *   `KOVO_CREDENTIALS_DIR`); only profile rows are seeded into each scan's store.
+ * misses (`scripts/lib/flash-gauntlet/inspect-misses.mts`): a vulnerable live cell with 0 confirmed findings gets its top
+ *   rejected proof attempts and activation counters in both reports; `--inspect-misses` adds the off-route-only and
+ *   inconclusive cells.
  *
  * Gate (fail closed, `scripts/lib/flash-gauntlet/gate.mts`): exit 1 on ANY clean-twin finding (`twin_fp`), any
  * inconclusive or deadline-stopped silent clean twin (`twin_inconclusive`), a smoke hold on a status the case did not pin in `expectHeld`
@@ -38,6 +42,7 @@ import {
   freezeCase,
 } from './lib/flash-gauntlet/case-freezer.mts'
 import { assertNever, type GateReason, type GauntletReport } from './lib/flash-gauntlet/gate.mts'
+import { formatMissInspections } from './lib/flash-gauntlet/inspect-misses.mts'
 import {
   type CaseSelection,
   DEFAULT_CASES_DIR,
@@ -49,9 +54,10 @@ import {
 import type { GauntletCell, GauntletMode } from './lib/flash-gauntlet/types.mts'
 
 const USAGE = `Usage: node scripts/flash-gauntlet.mts --mode smoke|live [--json]
-  cases:  [--cases <csv> | --pick <n> | --preset fast|nasty] [--seed <n>=1] [--cases-dir <dir>=scripts/lib/flash-gauntlet/cases]
+  cases:  [--cases <csv> | --pick <n> | --preset fast|nasty|scale] [--seed <n>=1] [--cases-dir <dir>=scripts/lib/flash-gauntlet/cases]
   live:   [--concurrency <n>=4] [--budget-usd <n>=0.05 per scan] [--timeout-sec <n>=60 per scan]
           [--kovo-cli <path>=scripts/cli.ts] [--data-dir <operator data dir>] [--out-dir <dir>]
+          [--inspect-misses]  (also inspect off-route-only and inconclusive misses; 0-confirmed ones always are)
   smoke:  [--timeout-sec <n>=60 per cell: AbortSignal.timeout on every probe request]
        node scripts/flash-gauntlet.mts --freeze-from <summary.json> [--case-id <slug>] [--cases-dir <dir>] [--dry-run]
           [--private-targets <file>] [--json]   (live-miss/v1 or review-p0/v1 summary; exit 1 = rejected, 0 files)`
@@ -87,9 +93,19 @@ const NASTY_PRESET: readonly string[] = [
   'negctrl-three-critical-decoys',
 ]
 
+/**
+ * `--preset scale`: real-app-scale repos. A ~300-file spec-less MVC app under an invariant numeric mount prefix with one
+ * unlinked cross-tenant action, and a 500-operation OpenAPI app with one unguarded deep nested tenant mutation.
+ */
+const SCALE_PRESET: readonly string[] = [
+  'scale-specless-mvc-numeric-prefix',
+  'scale-openapi-500op-nested-mutation',
+]
+
 const PRESETS: Readonly<Record<string, readonly string[]>> = {
   fast: FAST_PRESET,
   nasty: NASTY_PRESET,
+  scale: SCALE_PRESET,
 }
 
 type Parsed =
@@ -119,6 +135,7 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
   let caseId: string | null = null
   let dryRun = false
   let privateTargets: string | null = null
+  let inspectMisses = false
   try {
     for (let i = 0; i < argv.length; i += 1) {
       const flag = argv[i]
@@ -148,7 +165,7 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
         if (selection.kind !== 'all') throw new Error('--cases, --pick and --preset are exclusive')
         const name = value()
         const ids = Object.hasOwn(PRESETS, name) ? PRESETS[name] : undefined
-        if (ids === undefined) throw new Error(`--preset must be fast or nasty (got ${name})`)
+        if (ids === undefined) throw new Error(`--preset must be fast, nasty or scale (got ${name})`)
         selection = { kind: 'ids', ids }
       } else if (flag === '--seed') {
         const n = Number(value())
@@ -163,6 +180,7 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
       else if (flag === '--data-dir') dataDir = resolve(value())
       else if (flag === '--out-dir') outDir = resolve(value())
       else if (flag === '--freeze-from') freezeFrom = resolve(value())
+      else if (flag === '--inspect-misses') inspectMisses = true
       else if (flag === '--case-id') caseId = value()
       else if (flag === '--dry-run') dryRun = true
       else if (flag === '--private-targets') privateTargets = resolve(value())
@@ -175,6 +193,8 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
       message: `${err instanceof Error ? err.message : String(err)}\n${USAGE}`,
     }
   }
+  if (inspectMisses && mode !== 'live')
+    return { kind: 'usage', message: `--inspect-misses needs --mode live\n${USAGE}` }
   if (freezeFrom !== null) {
     if (mode !== null)
       return { kind: 'usage', message: `--freeze-from and --mode are exclusive\n${USAGE}` }
@@ -204,6 +224,7 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
       casesDir,
       dataDir,
       outDir,
+      inspectMisses: inspectMisses ? 'every_miss' : 'zero_confirmed',
     },
   }
 }
@@ -259,6 +280,7 @@ function formatGauntletMarkdown(r: GauntletReport): string {
     `Recall ${r.vulnConfirmed}/${r.vulnTotal} · clean-twin FPs ${r.cleanTwinFps} · inconclusive ${r.inconclusive}` +
       ` · wall ${(r.wallMs / 1000).toFixed(1)}s · spend ${spend} · fp gate ${r.fpGate.toUpperCase()} · gate ${gate}`,
     '',
+    ...formatMissInspections(r.cells),
   ].join('\n')
 }
 

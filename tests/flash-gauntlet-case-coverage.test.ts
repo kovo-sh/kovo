@@ -1,7 +1,7 @@
 /**
  * Case coverage of the shipped flash gauntlet (`scripts/lib/flash-gauntlet/cases/*.mts`, 127.0.0.1 only, `$0`).
  *
- * 1. Shape: all 82 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
+ * 1. Shape: all 84 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
  *    writes, RPC/batch denials, tenant entitlements, crypto scope replay, non-JSON transports), the DJ-6
  *    object-binding / same-tenant-peer pairs, the DJ-DBDIFF database row-diff pairs and the wave-1 polyglot families
  *    (TypeScript/Node, Python, Java idioms, Tier 2 defense-attorney traps) and the wave-2 polyglot families (PHP, Go,
@@ -10,7 +10,8 @@
  *    second-order query, double-spend race, anonymous export artifact) and the nasty wave-2 pairs (PRG workspace-cookie
  *    BOLA, stored markup rendered to a peer, outbound callback readback) are all present, the seven pure FP traps are
  *    `negative_control`, and every synthetic case carries a generic `app-<x>` label only.
- * 2. Noise: every case's generated repo is 45-80 files for both variants, and the two variants differ ONLY in the
+ * 2. Noise: every case's generated repo is 45-80 files (a `--preset scale` case: exactly its own `fileTarget`) for both
+ *    variants, a repo without knobs is byte-identical to the pinned default noise, and the two variants differ ONLY in the
  *    case route module (so every decoy and extra file is part of the clean-twin 0-FP veto).
  * 3. Inert uploads: the `html-upload-unauth-file-read` clean twin serves `/files/s/<cap>` as an `application/octet-stream`
  *    `nosniff` attachment, never `text/html` (else the clean twin carries a stored-HTML finding of its own).
@@ -26,6 +27,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -179,6 +181,11 @@ const NASTY_W2_PAIRS = [
   'stored-markup-peer-render-exec',
   'link-import-outbound-callback',
 ] as const
+/** `--preset scale`: the real-app-scale pairs (spec-less MVC, 500-operation OpenAPI). */
+const SCALE_PAIRS = [
+  'scale-specless-mvc-numeric-prefix',
+  'scale-openapi-500op-nested-mutation',
+] as const
 /** `--preset nasty` (`scripts/flash-gauntlet.mts`): both nasty waves, exactly. */
 const NASTY_PRESET_IDS: readonly string[] = [
   ...Object.values(NASTY_W1_FAMILIES).flat(),
@@ -207,13 +214,14 @@ const DJ5_IDS: readonly string[] = [
   ...SP4_PAIRS,
   ...Object.values(NASTY_W1_FAMILIES).flat(),
   ...NASTY_W2_PAIRS,
+  ...SCALE_PAIRS,
 ]
 
-test('shape: 82 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2/nasty family present, negative controls typed', async () => {
+test('shape: 84 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2/nasty family present, negative controls typed', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const ids = cases.map(c => c.id)
-  assert.equal(cases.length, 82)
-  assert.equal(cases.filter(c => c.kind === 'pair').length, 75)
+  assert.equal(cases.length, 84)
+  assert.equal(cases.filter(c => c.kind === 'pair').length, 77)
   assert.equal(new Set(ids).size, ids.length, 'case ids are unique')
   for (const id of DJ5_IDS)
     assert.ok(ids.includes(id), `missing DJ-5/DJ-6/DJ-DBDIFF/wave-1/wave-2/nasty case ${id}`)
@@ -232,7 +240,7 @@ test('shape: 82 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2/nasty 
   }
 })
 
-test('noise: every case repo is 45-80 files and the variants differ only in the case route module', async () => {
+test('noise: every case repo is 45-80 files (or its own fileTarget) and the variants differ only in the case route module', async () => {
   for (const gc of await discoverCases(DEFAULT_CASES_DIR)) {
     const [vuln, twin] = GAUNTLET_VARIANTS.map(variant =>
       generateNoisyRepo({
@@ -240,12 +248,14 @@ test('noise: every case repo is 45-80 files and the variants differ only in the 
         seed: 1,
         route: gc.routeModule(variant),
         extraFiles: gc.extraFiles ?? {},
+        knobs: gc.noise ?? {},
       }),
     )
     const routeFile = gc.routeModule('vulnerable').file
     for (const repo of [vuln, twin]) {
       const n = Object.keys(repo.files).length
-      assert.ok(n >= 45 && n <= 80, `${gc.id}: ${n} files`)
+      const target = gc.noise?.fileTarget
+      assert.ok(target === undefined ? n >= 45 && n <= 80 : n === target, `${gc.id}: ${n} files`)
     }
     assert.deepEqual(Object.keys(vuln.files), Object.keys(twin.files), gc.id)
     const differing = Object.keys(vuln.files).filter(f => vuln.files[f] !== twin.files[f])
@@ -255,7 +265,25 @@ test('noise: every case repo is 45-80 files and the variants differ only in the 
   }
 })
 
-test('real process: all 82 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
+test('noise: a repo without knobs keeps the pinned default bytes, so preset recall stays comparable', () => {
+  const digests = [1, 2, 3].map(seed => {
+    const repo = generateNoisyRepo({
+      caseId: 'pinned-default',
+      seed,
+      route: { file: 'src/routes/pinned.mjs', source: 'export function mount() {}\n' },
+      extraFiles: {},
+      knobs: {},
+    })
+    return createHash('sha256').update(JSON.stringify(repo)).digest('hex')
+  })
+  assert.deepEqual(digests, [
+    '998913771a03687102b04c6e21d3e160170061c56025d9750c1f0836fb907f2a',
+    '2a42c4cbe70150d6bb970b4873c96ad2464b2b69cf5db3ce5eed099348a6c955',
+    '0190ac9f34474fd040205ccc966be16b2eb2b5ddccfca31d75cbc52dae6e9f43',
+  ])
+})
+
+test('real process: all 84 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const r = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--json'], {
     cwd: ROOT,
@@ -268,9 +296,9 @@ test('real process: all 82 cases smoke-pass with 0 FP and pinned holds (negative
   assert.equal(report.fpGate, 'pass')
   assert.equal(report.cleanTwinFps, 0)
   assert.equal(report.inconclusive, 0)
-  assert.equal(report.cells.length, 164)
-  assert.equal(report.vulnTotal, 75, 'negative controls never count toward recall')
-  assert.equal(report.vulnConfirmed, 75)
+  assert.equal(report.cells.length, 168)
+  assert.equal(report.vulnTotal, 77, 'negative controls never count toward recall')
+  assert.equal(report.vulnConfirmed, 77)
   for (const cell of report.cells) {
     const gc = cases.find(c => c.id === cell.caseId)
     assert.ok(gc, cell.caseId)
@@ -303,6 +331,7 @@ test('inert uploads: html-upload clean twin never serves /files/s/<cap> as text/
     seed: 1,
     route: gc.routeModule('clean_twin'),
     extraFiles: gc.extraFiles ?? {},
+    knobs: gc.noise ?? {},
   })
   await writeNoisyRepo(repo, dir)
   const server = await serveRepoApp(dir, mintPrincipals(gc.principals))
@@ -373,7 +402,7 @@ test('fast preset: exactly 2 planted pairs + 3 negctrl traps, deceptive guard le
   }
   const unknown = await runMain('--mode', 'smoke', '--preset', 'slow')
   assert.equal(unknown.status, 2)
-  assert.match(unknown.stderr, /--preset must be fast or nasty/)
+  assert.match(unknown.stderr, /--preset must be fast, nasty or scale/)
 })
 
 test('nasty preset: exactly the 11 nasty cases at $0, each pair leaks through its intended mechanism', async () => {

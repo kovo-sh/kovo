@@ -309,7 +309,7 @@ function confirmedFindings(db, runId, confirmedVerifies, schemaGaps) {
 }
 
 /** Funnel summary for one run inside an open store. */
-function summarizeRun(db, runId, app, dataDir) {
+function summarizeRun(db, runId, app, dataDir, rejectedLimit) {
   const schemaGaps = []
   const hasEvents = db.tables.has('events')
   if (!hasEvents) schemaGaps.push('events')
@@ -490,7 +490,7 @@ function summarizeRun(db, runId, app, dataDir) {
       return { oracle, vulnClass, failedStage, reasonCode, count }
     })
     .sort((a, b) => b.count - a.count || JSON.stringify(a).localeCompare(JSON.stringify(b)))
-    .slice(0, TOP_REJECTED_LIMIT)
+    .slice(0, rejectedLimit)
 
   const summary = {
     app,
@@ -545,8 +545,8 @@ export function redFlags(s) {
   return flags
 }
 
-/** Summaries for every run in one `kovo.sqlite` (oldest first). */
-export function summarizeDb(dbPath, { app, onSql } = {}) {
+/** Summaries for every run in one `kovo.sqlite` (oldest first); `rejectedLimit: Infinity` keeps every tuple. */
+export function summarizeDb(dbPath, { app, onSql, rejectedLimit = TOP_REJECTED_LIMIT } = {}) {
   const abs = resolve(dbPath)
   const dataDir = dirname(abs)
   const label =
@@ -563,6 +563,7 @@ export function summarizeDb(dbPath, { app, onSql } = {}) {
         r.id,
         runs.length > 1 ? `${label}#${String(r.id).slice(0, 8)}` : label,
         dataDir,
+        rejectedLimit,
       ),
     )
   } finally {
