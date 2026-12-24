@@ -10,7 +10,7 @@
 //            still answers lab names and asks the gate for the rest, the gate resolves an allowed outside name to
 //            itself and forwards the connection by TLS SNI (443) or Host header (80), and answers NXDOMAIN, recorded,
 //            for every other name. So any client can use a listed host, and its blocked lookups are reported. App
-//            services get no proxy variables (empty ones, so none configured on the engine's client leaks in): clients
+//            services get no proxy variables (null ones, which compose removes, so none of the engine client leaks in): clients
 //            such as BusyBox `wget` ignore NO_PROXY and would send a healthcheck of 127.0.0.1 to the gate. The gate's
 //            proxy entrance serves Kovo's own browsers and the image builds. Ports the lab publishes move to the gate,
 //            which relays them to the service, because Docker maps no port for a container that is only on internal
@@ -187,7 +187,10 @@ const BUILD_REGISTRY_HOSTS = Object.freeze([
 const GATE_ENTRANCES = Object.freeze(['proxy', 'dns', 'tls', 'http'])
 const PROXY_VARS = Object.freeze(['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'])
 const NO_PROXY_VARS = Object.freeze(['NO_PROXY', 'no_proxy'])
-/** Emptied in every running service: compose copies proxy settings of the engine client's config into containers. */
+/**
+ * Null in every running service's override, which compose removes from the container: merely left out, compose
+ * would copy the proxy settings of the engine client's config in.
+ */
 const RUNTIME_PROXY_VARS = Object.freeze([...PROXY_VARS, 'ALL_PROXY', 'all_proxy'])
 /** Placeholders for compose's `!reset` and `!override` tags, which JSON cannot spell. */
 const RESET = '\u0000kovo-reset'
@@ -361,7 +364,7 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
     const own = (out[name] ??= {})
     // A proxy the lab file itself sets is the app's own business.
     const unset = RUNTIME_PROXY_VARS.filter(v => !Object.hasOwn(svc.environment ?? {}, v))
-    own.environment = { ...Object.fromEntries(unset.map(v => [v, ''])), ...(transparent.kind === 'on' ? CA_ENV : {}) }
+    own.environment = { ...Object.fromEntries(unset.map(v => [v, null])), ...(transparent.kind === 'on' ? CA_ENV : {}) }
     own.depends_on = { ...own.depends_on, [EGRESS_SERVICE]: { condition: 'service_healthy' } }
     if (transparent.kind === 'on') mountTrust(own, name, leaves)
     // A service sharing another's network namespace (`network_mode: service:x`) takes that service's name server.

@@ -539,21 +539,27 @@ const TOKEN_ACCOUNTS = '"Token accounts for an API that ignores cookies" in '
   + 'https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md'
 
 /**
- * Whether Kovo's browser signed in and only the checked page answered 401: the server opens that page (and so reports its
- * status) only after the sign-in step succeeded, and a sign-in that failed on a step carries what the browser saw there.
- * @param {SignInCheck} check @param {PersonaView} persona
+ * What the checked page refused after Kovo signed in: the `session` (401: it may not read the browser's), or this
+ * `account` (403: it knows who asks and says no). `none`: the sign-in itself failed, or nothing proves it worked. The
+ * server opens that page (and so reports its status) only after the sign-in step succeeded, and a sign-in that failed on a
+ * step carries what the browser saw there. A stored credential (cookie, header, imported session) never signed in here.
+ * @param {SignInCheck} check @param {PersonaView} persona @returns {'none' | 'session' | 'account'}
  */
-function signedInButPageRefused(check, persona) {
-  if (persona.authKind !== 'login' || persona.adapter !== 'browser_session' || persona.accountKey === null) return false
-  if (check.httpStatus !== 401 || (check.outcome !== 'expired' && check.outcome !== 'rejected')) return false
+function refusedAfterSignIn(check, persona) {
+  if (persona.authKind !== 'login' || persona.accountKey === null) return 'none'
   const seen = check.signIn
-  return seen === null || (seen.step === 'completion' && seen.errorResponses.length === 0
+  const signedIn = seen === null || (seen.step === 'completion' && seen.errorResponses.length === 0
     && seen.httpStatus !== null && seen.httpStatus >= 200 && seen.httpStatus < 300)
+  if (!signedIn) return 'none'
+  if (check.httpStatus === 403 && check.outcome === 'rejected')
+    return persona.adapter === 'browser_session' || persona.adapter === 'json' ? 'account' : 'none'
+  const unread = check.httpStatus === 401 && (check.outcome === 'expired' || check.outcome === 'rejected')
+  return unread && persona.adapter === 'browser_session' ? 'session' : 'none'
 }
 
 /**
  * The next step for a failed sign-in, from the server's outcome alone: only an explicit refusal of the credentials
- * (`rejected`: HTTP 401/403 or a signed-out status) points at the secret; the rest name what else to check first.
+ * (`rejected`, unless {@link refusedAfterSignIn}) points at the secret; the rest name what else to check first.
  * @param {string} outcome @param {PersonaView} persona
  */
 function signInNextStep(outcome, persona) {
@@ -603,7 +609,7 @@ function signInRemediation(outcome, persona, handles, projectId, retry) {
  * @typedef {{ outcome: string, origin: string | null, path: string | null, httpStatus: number | null,
  *   retryAfterSec: number | null, signIn: import('./persona-sign-in-observed.mjs').SignInObservation | null }} SignInCheck
  *   `path` and `httpStatus`: the check page and its own status, null when it was never opened (a sign-in that failed first
- *   has its page and status in `signIn`); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none
+ *   has its page and status in `signIn`); `outcome` is the server's, or `page_refused` ({@link refusedAfterSignIn} `account`); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none
  * @typedef {import('./persona-test-output.mjs').Said & { facts: string | null }} SignInWords
  *   `facts`: what a repeated account's message says before its duplicate advice, when the message's own advice is about the
  *   secret, else null; never the words of an error the server threw, whose advice contradicts the duplicate's
@@ -720,7 +726,19 @@ async function checkSignIn(ctx, conn, flags, project, persona, words) {
       fixes: signInObservationFix(signIn, handles, project.projectId) ?? [], facts: null,
     }) }
   }
-  if (signedInButPageRefused(check, persona)) {
+  const refused = refusedAfterSignIn(check, persona)
+  if (refused === 'account') {
+    // The server's hint for a 403 blames the credentials, which the finished sign-in proved right.
+    return { status: 'error', check: { ...check, outcome: 'page_refused' }, say: handles => ({
+      message: `${subject(handles)} signed in; ${where} refused ${handles.length === 1 ? 'this persona' : 'these personas'} `
+        + '(likely the role), so the sign-in page and the secret are not the problem.',
+      fixes: [{
+        text: `Test a page this role may open: ${testAgain(handles)} --verify-path /<path>`, command: null,
+      }],
+      facts: null,
+    }) }
+  }
+  if (refused === 'session') {
     return { status: 'error', check, say: handles => ({
       message: `${subject(handles)} signed in, but ${where} refused the session (${check.outcome}).${observed}${saw} `
         + 'The API may not read the browser session and take only a token in a header, so the sign-in page and the secret are '
