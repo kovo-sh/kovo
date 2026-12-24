@@ -1,7 +1,7 @@
 /**
  * Prove literal path segments: interpolated `undefined` / `null` / `NaN` whole path segments fail fast as
  * `sandbox_api_misuse` before the wire (query values, partial segments, other casings and percent-encoded probes
- * stay allowed; an earlier non-2xx hop defers to the settlement's upstream attribution).
+ * stay allowed; an earlier non-2xx hop is named in the refusal, never a pass).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -59,19 +59,21 @@ describe('prove literal path segments', () => {
     }
   })
 
-  it('defers to the settlement when an earlier hop of the round answered non-2xx', () => {
-    // A 503 victim setup leaves `created.id` unset: the setup failure (glue) owns the diagnosis, not script misuse.
-    for (const status of [503, 404, 302, 101]) {
-      const prior = [{ status: 200 }, { status }]
-      assert.doesNotThrow(
+  it('still throws after an earlier non-2xx hop, naming its status as the likely cause', () => {
+    for (const status of [503, 404, 403, 302, 101]) {
+      const prior = [{ status: 200 }, { status }, { status: 201 }]
+      assert.throws(
         () => assertNoStringifiedPathSegment('/api/notes/undefined', prior),
+        (err: unknown) =>
+          err instanceof ProveSandboxApiMisuseError &&
+          err.reasonCode === 'sandbox_api_misuse' &&
+          err.message.includes(`answered ${status}`),
         String(status),
       )
     }
     assert.throws(
-      () =>
-        assertNoStringifiedPathSegment('/api/notes/undefined', [{ status: 204 }, { status: 299 }]),
-      ProveSandboxApiMisuseError,
+      () => assertNoStringifiedPathSegment('/api/notes/undefined', OK),
+      (err: unknown) => err instanceof Error && !err.message.includes('answered'),
     )
   })
 })

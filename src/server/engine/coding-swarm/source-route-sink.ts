@@ -113,11 +113,29 @@ function anchorPacketOf(load: SourceLoader, raw: string): AnchorRead {
   return { kind: 'verified', packet: { path: read.path, line: read.line } }
 }
 
+/**
+ * A whole path segment that is one named parameter: `<name>` / `<converter:name>` or `{name}` / `{name:constraint}`
+ * (a constraint may hold one level of braces, e.g. a `{4}` quantifier).
+ */
+// @syntactic-regex: rfc RFC 6570 §2.2 brace expression + its angle-bracket spelling — route parameter delimiters only.
+const ROUTE_PARAM_SEGMENT_RE =
+  /^(?:<(?:[^<>]*:)?([\w-]+)>|\{([\w-]+)(?::[^{}]*(?:\{[^{}]*\}[^{}]*)*)?\})$/
+
+/** `path` with every whole-segment parameter spelled `:name`; literal and partly templated segments stay verbatim. */
+const canonicalParamsOf = (path: string): string =>
+  path
+    .split('/')
+    .map(segment => {
+      const param = ROUTE_PARAM_SEGMENT_RE.exec(segment)
+      return param === null ? segment : `:${param[1] ?? param[2]}`
+    })
+    .join('/')
+
 /** One `METHOD /path file:line [guard note]` row, tab- or blank-separated (`string`: why it is refused). */
 function routeRowOf(load: SourceLoader, raw: string): SourceRouteRow | string {
   const cells = raw.includes('\t') ? raw.split('\t') : raw.split(' ')
   const [method = '', path = '', at = '', ...note] = cells.map(c => c.trim()).filter(Boolean)
-  const route = leadRouteOf(`${method} ${path}`)
+  const route = leadRouteOf(`${method} ${canonicalParamsOf(path)}`)
   if (route === null || at === '') return 'not METHOD /path file:line [guard]'
   const space = route.indexOf(' ')
   const verb = route.slice(0, space)
