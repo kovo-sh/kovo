@@ -19,6 +19,7 @@ import { cpSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { chromium } from 'playwright-core'
 import { Store } from '../../src/server/store.ts'
 import {
   ensureFreshBuild,
@@ -206,7 +207,7 @@ test(
   'inspect serve renders the dev session inspector + overlay badges; kovo serve renders zero dev chrome',
   { timeout: 240_000 },
   async t => {
-    const browser = await launchChromium()
+    const browser = await launchChromium(chromium)
     if (typeof browser === 'string') return t.skip(browser)
     t.after(() => browser.close())
     ensureFreshBuild()
@@ -399,7 +400,7 @@ test(
   'run picker, Autopsy button and overlay targets navigate in one click over the full run DB',
   { timeout: 240_000 },
   async t => {
-    const browser = await launchChromium()
+    const browser = await launchChromium(chromium)
     if (typeof browser === 'string') return t.skip(browser)
     t.after(() => browser.close())
     ensureFreshBuild()
@@ -502,7 +503,7 @@ test(
   'workflow graph overlay: per-worker badges and target bar only under inspect serve --overlay',
   { timeout: 240_000 },
   async t => {
-    const browser = await launchChromium()
+    const browser = await launchChromium(chromium)
     if (typeof browser === 'string') return t.skip(browser)
     t.after(() => browser.close())
     ensureFreshBuild()

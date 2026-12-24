@@ -12,6 +12,7 @@ import { cpSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { chromium } from 'playwright-core'
 import { Store } from '../../src/server/store.ts'
 import {
   ensureFreshBuild,
@@ -138,7 +139,7 @@ test(
   'expected vulnerabilities render on the graph bar, worker cards and Autopsy only under --overlay',
   { timeout: 240_000 },
   async t => {
-    const browser = await launchChromium()
+    const browser = await launchChromium(chromium)
     if (typeof browser === 'string') return t.skip(browser)
     t.after(() => browser.close())
     ensureFreshBuild()

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import type { Browser, Page } from 'playwright-core'
+import type { Browser, BrowserType, Page } from 'playwright-core'
 import { spawnDisposable } from './disposable.ts'
 
 const ROOT = join(import.meta.dirname, '..', '..')
@@ -15,9 +15,11 @@ const HARDENED = [
 ]
 const SYSTEM_CHROMIUM = ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome']
 
-/** Chromium for Playwright, or why it is unavailable (the test then skips, like every UI suite). */
-export async function launchChromium(): Promise<Browser | string> {
-  const { chromium } = await import('playwright-core')
+/**
+ * The suite's own `playwright-core` Chromium (each `tests/ui` suite loads Playwright itself), or why it is unavailable
+ * (the test then skips, like every UI suite).
+ */
+export async function launchChromium(chromium: BrowserType): Promise<Browser | string> {
   let bundled = ''
   try {
     bundled = chromium.executablePath()
