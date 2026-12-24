@@ -77,10 +77,10 @@ function fixture(t: TestContext) {
   assert.equal(stampRedLock(lockFile, body, 'create').outcome, 'created')
   const token = readRedLock(lockFile)!.token
   const file = queuePath()
-  enqueueBranch(
-    { branch: 'agents/fix-a', sha, priority: 'critical', nonKernel: true },
-    { file, now: () => '2026-01-01T00:00:00.000Z' } as { file: string },
-  )
+  enqueueBranch({ branch: 'agents/fix-a', sha, priority: 'critical', nonKernel: true }, {
+    file,
+    now: () => '2026-01-01T00:00:00.000Z',
+  } as { file: string })
   const ticket = () =>
     readQueue(file).entries.find(e => e.branch === 'agents/fix-a')! as ReturnType<
       typeof readQueue
@@ -143,11 +143,19 @@ test('a fault whose release also throws ledgers the claim; the next attempt rele
   // The queue is writable again: the next attempt releases the ledgered claim first, then gates the fix.
   f.unblockWrites()
   const again = await attemptRedFixForward(f.d)
-  assert.ok(f.lines.some(l => l.startsWith('RED_FIX_FORWARD_STRANDED_RELEASED ') && l.includes('owned=true')))
+  assert.ok(
+    f.lines.some(
+      l => l.startsWith('RED_FIX_FORWARD_STRANDED_RELEASED ') && l.includes('owned=true'),
+    ),
+  )
   assert.equal(again.kind === 'attempted' && again.record.outcome, 'failed')
   assert.deepEqual(f.gates, ['agents/fix-a'], 'the released fix was re-claimed and gated')
   assert.equal(readRedFixForwardRecord(f.state)?.stranded, null)
-  assert.equal(readRedLock(join(f.state, 'main-red.lock'))?.token, f.token, 'a failed fix keeps the lock')
+  assert.equal(
+    readRedLock(join(f.state, 'main-red.lock'))?.token,
+    f.token,
+    'a failed fix keeps the lock',
+  )
 })
 
 test('a release that throws again keeps the ledger; a ledgered claim re-claimed since is never released', async t => {
@@ -165,7 +173,11 @@ test('a release that throws again keeps the ledger; a ledgered claim re-claimed 
   e.claimedAt = '2026-12-24T01:00:00.000Z'
   writeFileSync(f.file, `${JSON.stringify(q, null, 2)}\n`)
   const r = await attemptRedFixForward(f.d)
-  assert.ok(f.lines.some(l => l.startsWith('RED_FIX_FORWARD_STRANDED_RELEASED ') && l.includes('owned=false')))
+  assert.ok(
+    f.lines.some(
+      l => l.startsWith('RED_FIX_FORWARD_STRANDED_RELEASED ') && l.includes('owned=false'),
+    ),
+  )
   assert.deepEqual(r, { kind: 'none', reason: 'no_emergency_ticket' })
   assert.deepEqual([f.ticket().state, f.gates], ['in_flight', []])
   assert.equal(readRedFixForwardRecord(f.state)?.stranded, null)

@@ -38,7 +38,10 @@ async function post(base: string, body: Record<string, unknown>) {
 
 test('a recorded text-only reply to a tool-bearing last turn counts as unmatched, so replay is not exact', async () => {
   const path = join(dir, 'cell.jsonl')
-  const recorder = createCassetteRecorder(path, { knownOrigins: [ORIGIN], manifest: { app: 'app-a' } })
+  const recorder = createCassetteRecorder(path, {
+    knownOrigins: [ORIGIN],
+    manifest: { app: 'app-a' },
+  })
   const kickoff = { role: 'user', content: `scan ${ORIGIN}/` }
   const k1 = keyOf(turn([kickoff]))
   recorder.recordWireTurn(
@@ -60,7 +63,13 @@ test('a recorded text-only reply to a tool-bearing last turn counts as unmatched
   // The model answered the tool-bearing turn with text only: the recording carries no tool call for it.
   recorder.recordWireTurn(
     { messages: [] },
-    { assetKey: k2.hash, turnIndex: k2.turnIndex, text: 'all done', toolCalls: [], stopReason: 'stop' },
+    {
+      assetKey: k2.hash,
+      turnIndex: k2.turnIndex,
+      text: 'all done',
+      toolCalls: [],
+      stopReason: 'stop',
+    },
   )
 
   const synth = await createSynthLlmServer()

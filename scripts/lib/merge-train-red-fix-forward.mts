@@ -416,7 +416,11 @@ const writeRecord = (d: RedFixForwardDeps, rec: RedFixForwardRecord) =>
  * (state, sha, claimant pid and claim time: a re-claim or settlement since is never touched). False: the release threw
  * again, so the ledger stays for the next attempt.
  */
-function releaseStranded(d: RedFixForwardDeps, rec: RedFixForwardRecord, s: StrandedClaim): boolean {
+function releaseStranded(
+  d: RedFixForwardDeps,
+  rec: RedFixForwardRecord,
+  s: StrandedClaim,
+): boolean {
   const e = readQueue(d.queueFile).entries.find(x => x.branch === s.branch)
   const owned =
     e?.state === 'in_flight' &&
