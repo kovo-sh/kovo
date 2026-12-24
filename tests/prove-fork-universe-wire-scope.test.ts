@@ -32,7 +32,10 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { boundForkUniverse } from './helpers/fork-db-ports.ts'
-import { activeDialOf, roundUniverseUseOf } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import {
+  activeDialOf,
+  roundUniverseUseOf,
+} from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 const ORIGIN = 'http://127.0.0.1:4329'
 const SECOND = 'http://127.0.0.1:4330'

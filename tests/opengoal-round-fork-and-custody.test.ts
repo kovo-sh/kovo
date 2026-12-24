@@ -105,7 +105,13 @@ async function forkedRead(t: TestContext, enforced: boolean) {
         const dispose = async () => void disposed.push(forkId)
         return {
           kind: 'forked',
-          fork: { forkId, origin: fork.origin, fsSentinel: { kind: 'not_mounted' }, dbSnapshots: NO_FORK_DB, dispose },
+          fork: {
+            forkId,
+            origin: fork.origin,
+            fsSentinel: { kind: 'not_mounted' },
+            dbSnapshots: NO_FORK_DB,
+            dispose,
+          },
         }
       },
     },

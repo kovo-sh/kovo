@@ -49,7 +49,9 @@ let universes = 0
  * One forked copy of the target over its own SQLite file: `POST` (and a `GET /notes/touch`) appends a note row; `/search`
  * answers a `POST` without writing; `/hang` never answers, `/drop` cuts the connection.
  */
-async function serveUniverse(t: TestContext): Promise<{ readonly origin: string; readonly file: string }> {
+async function serveUniverse(
+  t: TestContext,
+): Promise<{ readonly origin: string; readonly file: string }> {
   const file = join(dir, `universe-${++universes}.sqlite`)
   const seed = new DatabaseSync(file)
   seed.exec('CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)')
@@ -181,9 +183,15 @@ describe('P34: one warm explore fork per worker across read-only rounds', () => 
     const l = lab(t)
     const w = worker()
     await l.explore(w.caller, READ)
-    const touch = await l.explore(w.caller, `return (await kovo.http('alice', '/notes/touch')).status`)
+    const touch = await l.explore(
+      w.caller,
+      `return (await kovo.http('alice', '/notes/touch')).status`,
+    )
     assert.equal(touch.ok, true, JSON.stringify(touch.error))
-    assert.ok(l.counters.includes('coding_prove.fork.explore_spent.db_rows_changed'), String(l.counters))
+    assert.ok(
+      l.counters.includes('coding_prove.fork.explore_spent.db_rows_changed'),
+      String(l.counters),
+    )
     assert.deepEqual(l.forks.disposed, l.forks.checkedOut, 'disposed when the round drained')
     assert.equal((await l.explore(w.caller, READ)).returnValue, 0, 'no write crosses rounds')
     assert.equal(l.forks.checkedOut.length, 2)
@@ -192,9 +200,15 @@ describe('P34: one warm explore fork per worker across read-only rounds', () => 
   it('a POST that leaves its fork DB unchanged still spends the fork: no sensor attests the mounts', async t => {
     const l = lab(t)
     const w = worker()
-    const search = await l.explore(w.caller, `return (await kovo.http('alice', { method: 'POST', url: '/search' })).status`)
+    const search = await l.explore(
+      w.caller,
+      `return (await kovo.http('alice', { method: 'POST', url: '/search' })).status`,
+    )
     assert.equal(search.ok, true, JSON.stringify(search.error))
-    assert.ok(l.counters.includes('coding_prove.fork.explore_spent.mount_unattested'), String(l.counters))
+    assert.ok(
+      l.counters.includes('coding_prove.fork.explore_spent.mount_unattested'),
+      String(l.counters),
+    )
     assert.deepEqual(l.forks.disposed, l.forks.checkedOut)
   })
 

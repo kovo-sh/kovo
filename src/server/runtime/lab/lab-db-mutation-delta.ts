@@ -17,18 +17,19 @@
  * reader holds, and `witnessOf` hands out only a witness that still verifies. No I/O: `node:crypto` only.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import {
-  isSha256Hex,
-  type DbMutatedCell,
-  type DbMutatedRow,
-  type DbMutationCapture,
-  type DbMutationUniverse,
-  type DbOmittedTable,
-  type DbRowObservation,
-  type HostDbMutationWitness,
-  type HostDbRowSnapshotFact,
-  type ProveDbMutationWitnessPort,
+import type {
+  DbMutatedCell,
+  DbMutatedRow,
+  DbMutationCapture,
+  DbMutationUniverse,
+  DbOmittedTable,
+  DbRowObservation,
+  HostDbMutationWitness,
+  HostDbRowSnapshotFact,
+  ProveDbMutationWitnessPort,
 } from '../../host-db-snapshot-log.ts'
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/
 
 /** Everything the host knows about one bracketed probe beyond its two snapshot reads. */
 export interface DbMutationDeltaInput {
@@ -130,7 +131,10 @@ export function changedTablesOf(
 }
 
 /** Tables either read could not cover, once each (sorted). */
-function omittedTablesOf(pre: HostDbRowSnapshotFact, post: HostDbRowSnapshotFact): DbOmittedTable[] {
+function omittedTablesOf(
+  pre: HostDbRowSnapshotFact,
+  post: HostDbRowSnapshotFact,
+): DbOmittedTable[] {
   const all = [pre, post].flatMap(f =>
     f.capture.kind === 'complete' ? (f.capture.omittedTables ?? []) : [],
   )
@@ -139,7 +143,10 @@ function omittedTablesOf(pre: HostDbRowSnapshotFact, post: HostDbRowSnapshotFact
 }
 
 /** The delta capture of two reads: whole only when both are whole, under one catalog and one ownership plane. */
-function deltaCaptureOf(pre: HostDbRowSnapshotFact, post: HostDbRowSnapshotFact): DbMutationCapture {
+function deltaCaptureOf(
+  pre: HostDbRowSnapshotFact,
+  post: HostDbRowSnapshotFact,
+): DbMutationCapture {
   for (const { capture } of [pre, post]) {
     if (capture.kind === 'refused') return { kind: 'refused', reason: capture.reason }
     if (capture.kind === 'truncated')
@@ -205,7 +212,7 @@ export function verifyHostDbMutationWitness(
   signingKey: string,
 ): boolean {
   const sig = witness.hostSignature
-  if (typeof sig !== 'string' || !isSha256Hex(sig)) return false
+  if (typeof sig !== 'string' || !SHA256_HEX_RE.test(sig)) return false
   const expected = Buffer.from(hmacOf(unsignedOf(witness), signingKey), 'hex')
   return timingSafeEqual(expected, Buffer.from(sig, 'hex'))
 }

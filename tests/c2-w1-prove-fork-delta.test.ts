@@ -18,10 +18,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type {
-  DbRowObservation,
-  HostDbRowSnapshotFact,
-} from '../src/server/host-db-snapshot-log.ts'
+import type { DbRowObservation, HostDbRowSnapshotFact } from '../src/server/host-db-snapshot-log.ts'
 import {
   captureDbMutationDelta,
   changedTablesOf,
@@ -29,7 +26,10 @@ import {
   verifyHostDbMutationWitness,
 } from '../src/server/runtime/lab/lab-db-mutation-delta.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
-import { checkoutWarmPod, resetOrReuseWarmPod } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
+import {
+  checkoutWarmPod,
+  resetOrReuseWarmPod,
+} from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
@@ -172,7 +172,10 @@ async function proveInFork(t: TestContext, forkDb: boolean, body: string) {
     dbSnapshots,
   })
   const proof: Omit<ProofScriptInput, 'script'> = { oracle: 'tenancy_canary', mode: 'write' }
-  const out = await host.runProofScript({ ...proof, script: `await kovo.fork(async () => {${body}})` })
+  const out = await host.runProofScript({
+    ...proof,
+    script: `await kovo.fork(async () => {${body}})`,
+  })
   const count = (name: string): number => counters.get(`coding_prove.${name}`) ?? 0
   const dump = JSON.stringify([out, [...counters], live.hops, forkHops, queries])
   return { count, queries, live, forkHops, dump }

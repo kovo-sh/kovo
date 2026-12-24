@@ -24,7 +24,10 @@ const boundOf = (port: ProveHostCore['dbSnapshots']) => (port.kind === 'bound' ?
  * run's live lab DB for a canonical round, the probe fork's OWN databases for a `kovo.fork` proof round (CF-01: a fork
  * round never reads the live DB), none for any other fork. Every bracket read resolves its port here.
  */
-export function boundSnapshotPort(core: Pick<ProveHostCore, 'dbSnapshots'>, state: Pick<RoundState, 'fork'>) {
+export function boundSnapshotPort(
+  core: Pick<ProveHostCore, 'dbSnapshots'>,
+  state: Pick<RoundState, 'fork'>,
+) {
   const db = roundDbUniverseOf(state.fork)
   switch (db.kind) {
     case 'canonical':
@@ -49,13 +52,18 @@ function forkUnbracketed(core: BracketPortCore): null {
  * round reads the live DB; a probe-fork hop reads that fork's own port (only while it is the round's probe fork);
  * every other fork hop (explore, twins, ablation siblings) opens none. Every bracket opening reads its port here.
  */
-export function snapshotPortOn(core: BracketPortCore, state: Pick<RoundState, 'fork'>, dial: HopDial) {
+export function snapshotPortOn(
+  core: BracketPortCore,
+  state: Pick<RoundState, 'fork'>,
+  dial: HopDial,
+) {
   const db = roundDbUniverseOf(state.fork)
   switch (dial.kind) {
     case 'canonical':
       return db.kind === 'canonical' ? boundOf(core.dbSnapshots) : null
     case 'fork': {
-      const own = db.kind === 'probe_fork' && dial.role === 'probe' && db.forkId === dial.fork.forkId
+      const own =
+        db.kind === 'probe_fork' && dial.role === 'probe' && db.forkId === dial.fork.forkId
       return (own ? boundOf(db.port) : null) ?? forkUnbracketed(core)
     }
     default:

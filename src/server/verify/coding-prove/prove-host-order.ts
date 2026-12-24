@@ -98,7 +98,8 @@ export function roundHostNsSpan(state: RoundState, exchangeId: string): RoundHos
   if (o === undefined || stamps === undefined) return null
   const at = (tick: number | null) => (tick === null ? undefined : o.nsAt[tick - 1])
   const [sent, done] = [at(stamps.sentOrder), at(stamps.doneOrder)]
-  if (sent === undefined || done === undefined || sent.orderEpochId !== done.orderEpochId) return null
+  if (sent === undefined || done === undefined || sent.orderEpochId !== done.orderEpochId)
+    return null
   const { orderEpochId } = sent
   return { exchangeId, orderEpochId, sentNs: sent.monotonicNs, doneNs: done.monotonicNs }
 }

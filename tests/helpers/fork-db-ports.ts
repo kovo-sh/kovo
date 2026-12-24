@@ -18,7 +18,12 @@ const noForkDb: ForkDbSnapshotBinder = () => NO_FORK_DB
 
 /** `port` bound the way a live run session binds it: each checked-out fork gains its `forkDb` snapshot port. */
 export function boundForkUniverse(port: LabForkPort, forkDb: ForkDbSnapshotBinder = noForkDb) {
-  const bound = runForkUniverseBinding({ forkPortFor: () => port }, 'test-run', { kind: 'lab' }, forkDb)
+  const bound = runForkUniverseBinding(
+    { forkPortFor: () => port },
+    'test-run',
+    { kind: 'lab' },
+    forkDb,
+  )
   if (bound.kind !== 'bound') throw new Error(`fork universe not bound: ${bound.kind}`)
   return bound
 }

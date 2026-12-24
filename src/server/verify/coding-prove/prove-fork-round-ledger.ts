@@ -154,7 +154,9 @@ export function activeDialOf({ universe }: Pick<RoundForkLedger, 'universe'>): H
 /** Which universe the round committed its wire to: none yet, the live target, or a fork. */
 export type RoundUniverseUse = 'none' | 'live' | 'fork'
 
-export function roundUniverseUseOf({ universe }: Pick<RoundForkLedger, 'universe'>): RoundUniverseUse {
+export function roundUniverseUseOf({
+  universe,
+}: Pick<RoundForkLedger, 'universe'>): RoundUniverseUse {
   switch (universe.kind) {
     case 'uncommitted':
       return 'none'
@@ -190,7 +192,9 @@ export type RoundDbUniverse =
 
 const NO_DB_UNIVERSE: RoundDbUniverse = Object.freeze({ kind: 'none' })
 
-export function roundDbUniverseOf({ universe }: Pick<RoundForkLedger, 'universe'>): RoundDbUniverse {
+export function roundDbUniverseOf({
+  universe,
+}: Pick<RoundForkLedger, 'universe'>): RoundDbUniverse {
   switch (universe.kind) {
     case 'uncommitted':
     case 'live':

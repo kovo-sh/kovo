@@ -127,7 +127,14 @@ function peerRowFor(file: string) {
     ...{ targets: [target], ownership: { personas: PLANE } },
     plant: { kind: 'by_tables' } as const,
   }
-  const found = discoverPeerRow(core, LIVE_ROUND, { target, slot: 'target' }, scope, 'alice', signal())
+  const found = discoverPeerRow(
+    core,
+    LIVE_ROUND,
+    { target, slot: 'target' },
+    scope,
+    'alice',
+    signal(),
+  )
   return found.then(row => ({ row, counters }))
 }
 

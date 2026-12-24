@@ -42,6 +42,7 @@ import { resolveLiveRowOwnership } from '../src/server/runtime/lab/lab-db-row-ow
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { locatedTargetsOf } from '../src/server/verify/coding-prove/prove-db-bracket-scope.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'w2-s3-db-bracket-'))
@@ -336,6 +337,7 @@ describe('W2-3 (c): canary locate gating', () => {
         : [],
       canaries: withFresh ? [{ kind: 'victimCanary', plaintext: freshC }] : [],
       notes: [],
+      fork: newSharedRoundForkLedger(),
     } as unknown as RoundState
     return { core, state, located, counters }
   }

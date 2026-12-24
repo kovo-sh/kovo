@@ -13,7 +13,11 @@ import type { RunForkSource } from '../engine/live-bootstrap.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import type { LabRunAttachScope } from '../runtime/lab/lab-attach-fork.ts'
 import type { DbConnection } from '../runtime/lab/db-plant.ts'
-import type { LabForkOutcome, LabForkPort, LabForkUniverse } from '../runtime/lab/lab-fork-router.ts'
+import type {
+  LabForkOutcome,
+  LabForkPort,
+  LabForkUniverse,
+} from '../runtime/lab/lab-fork-router.ts'
 import { noLabForkPort } from '../runtime/lab/lab-no-lab-fork-port.ts'
 import type {
   ProveDbSnapshotPort,

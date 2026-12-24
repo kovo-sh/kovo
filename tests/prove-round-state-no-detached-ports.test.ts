@@ -74,7 +74,12 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
     },
     fork: async () => ({ kind: 'unavailable', reason: 'no_lab_db' }),
   }
-  const bound = runForkUniverseBinding({ forkPortFor: () => port }, 'run-1', { kind: 'lab' }, noForkDb)
+  const bound = runForkUniverseBinding(
+    { forkPortFor: () => port },
+    'run-1',
+    { kind: 'lab' },
+    noForkDb,
+  )
   assert.equal(bound.kind, 'bound')
   assert.equal(prewarmed.length, 0, 'binding alone never prewarms (post-seed only)')
   const run = new AbortController()

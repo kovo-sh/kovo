@@ -80,10 +80,7 @@ import {
   discoverKovoLabDbConnections,
   type KovoLabDbScope,
 } from '../runtime/lab/lab-db-scope-kovo.ts'
-import {
-  bindForkDbSnapshotPort,
-  bindLabDbSnapshotPort,
-} from '../runtime/lab/lab-db-snapshot-binding.ts'
+import { bindLabDbSnapshotPort } from '../runtime/lab/lab-db-snapshot-binding.ts'
 import { isAttachableOrigin } from '../runtime/lab/target-log-reader.ts'
 import { OOB_DIRECT_TARGET, type OobTargetScope } from '../verify/coding-prove/oob-round-drain.ts'
 import { backfillRoleDenialLedgerFromPhase0 } from '../verify/coding-prove/live-role-denial-backfill.ts'
@@ -336,8 +333,13 @@ export function openRunSession(
     primaryOrigin,
   )
   const forkSource = runForkSourceOf(graph.config.forkSource, labRunner ?? null)
+  // CF-01: each checked-out fork's snapshot port reads that fork's OWN clones (index-aligned with the live DBs they
+  // redirect), never the live lab's; its read sessions end with the fork's lifetime.
   const forkUniverse = runForkUniverseBinding(forkSource, run.id, forkScope, (conns, lifetime) =>
-    bindForkDbSnapshotPort(runtimeConfigEnv(), conns, lifetime),
+    bindLabDbSnapshotPort({
+      exec: createLabDbExecutor(runtimeConfigEnv(), lifetime),
+      connections: async () => conns,
+    }),
   )
   // W0-C: the run's signing key + lab physical sensors (lab / attach + a bound ext host only; else typed absence).
   const labSensors = bindRunLabSensors(graph, labRunner, {

@@ -134,7 +134,12 @@ async function prove(t: TestContext, on: 'live' | 'fork', proof: Proof, body: st
         const { origin, hops } = await serveUniverse(t)
         forkHops.push(hops)
         const forkId = `kovo_fork_${String(forkHops.length).padStart(16, '0')}`
-        const fork = { forkId, origin, fsSentinel: { kind: 'not_mounted' }, dbSnapshots: NO_FORK_DB } as const
+        const fork = {
+          forkId,
+          origin,
+          fsSentinel: { kind: 'not_mounted' },
+          dbSnapshots: NO_FORK_DB,
+        } as const
         return { kind: 'forked', fork: { ...fork, dispose: async () => undefined } }
       },
     },
