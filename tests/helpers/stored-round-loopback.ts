@@ -28,7 +28,7 @@ import {
 } from '../../src/server/kernel/causal/effects/observational-quotient-effect.ts'
 import { listenDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { mintBooleanOperands } from '../../src/server/verify/coding-prove/prove-byte-parity.ts'
-import { drawStoredSchedule } from '../../src/server/verify/coding-prove/prove-query-diff-settlement.ts'
+import { drawStoredSchedule } from '../../src/server/verify/coding-prove/preparations/query-differential.ts'
 
 export const BASE = '7'
 const ITEM = Object.freeze({ id: 7, title: 'Quarterly plan' })

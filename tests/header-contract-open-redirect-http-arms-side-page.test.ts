@@ -10,8 +10,8 @@ import type { LiveNavCustody } from '../src/server/boundary/browser/scoped-brows
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { mintCanaryOrigin } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { roundLiveEntry } from '../src/server/verify/coding-prove/prove-live-nav-arms.ts'
-import { settleHeaderContract } from '../src/server/verify/coding-prove/oracles/header-contract.settle.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 
 const ORIGIN = 'https://qa-host.invalid'
 const FORM = { 'content-type': 'text/plain', origin: 'null' }
@@ -71,7 +71,7 @@ async function settle(sidePages: number) {
     kernelSnapshots: { kind: 'unbound', reason: 'test' },
     onCounter: () => undefined,
   } as unknown as ProveHostCore
-  return settleHeaderContract(core, state, {
+  return settlePrepared(core, state, {
     oracle: 'header_contract',
     mode: 'open_redirect',
     script: '',

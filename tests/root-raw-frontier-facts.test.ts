@@ -349,7 +349,7 @@ const obligation = (o: { tier: 0 | 1; kind: string; attempts: number; i: number 
   method: 'GET',
   pathTemplate: `/api/o${o.i}`,
   oracleFamily: 'idor',
-  handlerRef: o.kind === 'sink_hypothesis' ? `src/h${o.i}.ts` : null,
+  handlerRef: null,
   parentKey: null,
 })
 
@@ -387,8 +387,8 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
       ...Array.from({ length: 11 }, (_, i) =>
         obligation({ tier: 0, kind: 'blackbox_frontier', attempts: 0, i }),
       ),
-      obligation({ tier: 1, kind: 'sink_hypothesis', attempts: 2, i: 20 }),
-      obligation({ tier: 1, kind: 'sink_hypothesis', attempts: 0, i: 21 }),
+      obligation({ tier: 1, kind: 'attempt', attempts: 2, i: 20 }),
+      obligation({ tier: 1, kind: 'attempt', attempts: 0, i: 21 }),
     ]
     const summary = () =>
       ({
@@ -416,7 +416,6 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     const footer = appended(seen, 2)
     assert.match(footer, / proves_run=2 \(authz=1 non_authz=1\)/)
     assert.doesNotMatch(footer, /active_children=|tier0_open=/)
-    assert.equal(footer.includes('unprobed_sink_leads'), false)
     assert.doesNotMatch(footer, EXIT_NUDGE)
     for (const gone of [
       'root.finish.reflection.no_confirmed',

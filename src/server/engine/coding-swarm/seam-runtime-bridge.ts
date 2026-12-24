@@ -168,30 +168,38 @@ export interface SeamRuntimeBridge {
 const positive = (v: number | undefined): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined
 
-/** Broker-observed wire templates (catalog first, then stored routes), de-duplicated by `wireTemplateIdentity`. */
+/** Broker-observed wire templates (catalog first, then `routes`), de-duplicated by `wireTemplateIdentity`. */
+function seamTemplates(
+  st: SeamBridgeState,
+  allowedOrigins: readonly string[],
+  routes: NonNullable<SeamBridgeState['seam']['routes']>,
+): RuntimeWireTemplate[] {
+  const catalog = st.seam.wireCatalog
+  const seen = new Set<string>()
+  const out: RuntimeWireTemplate[] = []
+  const add = (t: RuntimeWireTemplate): void => {
+    const key = wireTemplateIdentity(t)
+    if (!seen.has(key)) out.push(t)
+    seen.add(key)
+  }
+  for (const t of catalog ? catalog.topTemplates(catalog.size, allowedOrigins) : []) {
+    add({
+      method: t.method,
+      pathTemplate: t.pathTemplate,
+      ...(t.operationKey ? { opId: t.operationKey } : {}),
+    })
+  }
+  for (const r of routes) add({ method: r.method, pathTemplate: r.pathTemplate })
+  return out
+}
+
 function createSeamVaultPort(
   st: SeamBridgeState,
   allowedOrigins: readonly string[],
 ): KovoScanRuntime['vault'] {
   return {
     listTemplates(limit) {
-      const catalog = st.seam.wireCatalog
-      const fromCatalog = catalog ? catalog.topTemplates(catalog.size, allowedOrigins) : []
-      const seen = new Set<string>()
-      const out: RuntimeWireTemplate[] = []
-      const add = (t: RuntimeWireTemplate): void => {
-        const key = wireTemplateIdentity(t)
-        if (!seen.has(key)) out.push(t)
-        seen.add(key)
-      }
-      for (const t of fromCatalog) {
-        add({
-          method: t.method,
-          pathTemplate: t.pathTemplate,
-          ...(t.operationKey ? { opId: t.operationKey } : {}),
-        })
-      }
-      for (const r of st.seam.routes ?? []) add({ method: r.method, pathTemplate: r.pathTemplate })
+      const out = seamTemplates(st, allowedOrigins, st.seam.routes ?? [])
       return limit !== undefined && limit >= 0 ? out.slice(0, limit) : out
     },
     listConcreteGets() {
@@ -506,7 +514,14 @@ export function buildCodingSwarmRuntimeFromSeam(
     coverage: coverage.port,
     getCoverageSummary: () => coverage.port.getSummary(),
     seedCoverageFromProjection: projection =>
-      coverage.seedFromProjection(projection, surface.port.read()),
+      // A placeholder route is host-invented, so it is owed no attempt unless the catalog really captured it.
+      coverage.seedFromProjection(projection, {
+        templates: seamTemplates(
+          st,
+          allowedOrigins,
+          (seam.routes ?? []).filter(r => r.placeholder !== true),
+        ),
+      }),
     vault,
     surface: surface.port,
     repo: createSeamRepoPort(repoRoot, coverage.observeSourceRead),

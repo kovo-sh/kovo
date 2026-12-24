@@ -4,10 +4,10 @@
  *
  * Owns the run's `HostCoverageLedger` (which owns the single replay-proof `BlackBoxSaturationEstimator`) and feeds it
  * passively from the host ports — no engine ceremony:
- *   - seeds   projected `source-modules.json` (white-box) and every multiplexed (`#<protocol>:<opId>`) projected
- *             wire template after every `projectSurface`, or a prior `exportSnapshot()` for `--resume-run`. The
- *             advisory declared-spec `openapi-routes.jsonl` is never seeded: a spec row has no live parameter shape, so
- *             its obligation could never settle against a probe and would hold `coverage_converged` open forever;
+ *   - seeds   projected `source-modules.json` (white-box) and every projected wire template, REST and multiplexed
+ *             (`#<protocol>:<opId>`), after every `projectSurface`, or a prior `exportSnapshot()` for `--resume-run`. The
+ *             advisory declared-spec `openapi-routes.jsonl` is never seeded: no exchange shows the target serves a spec
+ *             row, so an undeployed one would hold `coverage_converged` open forever;
  *   - C39-E3  every broker hop and attached-page navigation is mined by `extractResponseDiscoveryEdges`;
  *   - C39-E4  every `kernel.prove` / proof-script verdict is classified (`classifyProveOutcome`) and settled on the
  *             exact attempt signature of its decisive host-recorded exchange;
@@ -15,11 +15,9 @@
  * Oracle families seeded per surface come from structural facts only (RFC 9110 method safety, guard-chain presence),
  * canonicalised through the prove oracle route table.
  */
-import { isStateChangingMethod } from '../core/http/method-semantics.ts'
 import { readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import type { CoverageLedgerSnapshot, CoverageSummary } from '../core/coverage/coverage-summary.ts'
-import { impactTier, type CoverageSurface } from '../core/coverage/coverage-summary.ts'
 import {
   HostCoverageLedger,
   paramShapeHash,
@@ -39,7 +37,6 @@ import type {
   RuntimeSandboxExecRequest,
   RuntimeSandboxExecResult,
   RuntimeSandboxPort,
-  RuntimeSurfaceSnapshot,
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
 import { normalizeRouteTemplate } from '../core/url/route-template.ts'
@@ -82,12 +79,12 @@ export interface SandboxPortOf<R extends RuntimeSandboxExecResult> extends Runti
 export interface RuntimeCoverageBinding {
   readonly port: HostedRuntimeCoveragePort
   /**
-   * Seed the ledger from the projected `/surface/` static layers plus the read-back snapshot's multiplexed wire
+   * Seed the ledger from the projected `/surface/` static layers plus the read-back snapshot's wire
    * templates (`null` = the projection is unreadable: fail closed); returns the projection unchanged.
    */
   seedFromProjection<R extends CoverageProjectionSeed>(
     result: R,
-    snapshot: Pick<RuntimeSurfaceSnapshot, 'templates'> | null,
+    snapshot: { readonly templates: readonly RuntimeWireTemplate[] } | null,
   ): R
   /**
    * Seed white-box source modules (`indexSourceModules` ranks) as uninspected obligations; idempotent per repo-relative
@@ -288,51 +285,12 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
     bump('coverage.prove_outcomes_classified')
     bump(`coverage.prove_outcome.${settled.outcome}`)
   }
-  /**
-   * One obligation per (multiplexed wire operation, structural oracle family, actor) through the ledger's idempotent
-   * `register`, tiered by the same `impactTier` facts as every other seed (no handler / guard chain is known).
-   */
-  const seedWireTemplates = (templates: readonly RuntimeWireTemplate[]): number => {
-    let seeded = 0
-    for (const t of templates) {
-      if (!operationProtocolOpId(t.pathTemplate, t.opId)) continue // REST rows: response edges
-      const pathTemplate = ledgerTemplatePath(t)
-      const method = t.method.trim().toUpperCase()
-      const surface: CoverageSurface = {
-        origin: deps.origin,
-        method,
-        pathTemplate,
-        paramOrBodyShapeHash: paramShapeHash([]),
-        handlerRef: null,
-        guarded: false,
-        callerControlledInput: false,
-      }
-      const stateChanging = isStateChangingMethod(method)
-      for (const oracleFamily of ports.oracleFamiliesFor(surface)) {
-        for (const actor of ports.actors) {
-          const facts = {
-            stateChanging,
-            sinkBound: false,
-            guarded: false,
-            callerControlledInput: false,
-          }
-          ledger.register(
-            {
-              origin: deps.origin,
-              method,
-              pathTemplate,
-              actorRole: actor.role,
-              oracleFamily,
-              paramOrBodyShapeHash: surface.paramOrBodyShapeHash,
-            },
-            impactTier({ ...facts, actorAuthenticated: actor.authenticated }),
-          )
-        }
-      }
-      seeded += 1
-    }
-    return seeded
-  }
+  /** Seed every captured wire operation (REST and multiplexed); returns the operations that added owed work. */
+  const seedWireTemplates = (templates: readonly RuntimeWireTemplate[]): number =>
+    templates.filter(t => {
+      const op = { origin: deps.origin, method: t.method, pathTemplate: ledgerTemplatePath(t) }
+      return ledger.seedWireOperation(op) > 0
+    }).length
   const seedSourceModules = (modules: readonly SourceModuleRank[]): void => {
     bump('coverage.seeded.source_modules', ledger.seedSourceModules(modules))
   }

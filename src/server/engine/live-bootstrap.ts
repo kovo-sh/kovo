@@ -547,6 +547,7 @@ export function bootstrapV9Routes(storage: Store, run: Run): GridRoute[] {
         isMutation: false,
         isAuthInfra: false,
         authoritative: true,
+        placeholder: true,
       })
   }
   return routes

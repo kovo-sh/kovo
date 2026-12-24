@@ -3,12 +3,21 @@
  * (`observeDiscoveryEdges`, `blackbox_frontier` rows) and host-registered exact signatures (`register`, the path
  * multiplexed wire templates take), tiered by the shared structural `impactTier` lattice.
  */
-import { impactTier, paramShapeHash } from '../../src/server/core/coverage/coverage-summary.ts'
+import {
+  impactTier,
+  isTerminalOutcome,
+  paramShapeHash,
+} from '../../src/server/core/coverage/coverage-summary.ts'
 import type {
   CoverageActor,
   DiscoveryEdgeSeed,
   HostCoverageLedger,
 } from '../../src/server/core/coverage/host-coverage-ledger.ts'
+import { coverageObligationKey } from '../../src/server/core/coverage/prove-outcome-classifier.ts'
+import type {
+  CoverageObligation,
+  CoverageObligationSignature,
+} from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { isStateChangingMethod } from '../../src/server/core/http/method-semantics.ts'
 
 export const discoveryEdge = (
@@ -46,7 +55,6 @@ export function registerRoutes(
       for (const actor of scope.actors) {
         const tier = impactTier({
           stateChanging: isStateChangingMethod(r.method),
-          sinkBound: false,
           guarded: r.guarded,
           callerControlledInput: r.paramSlots.length > 0,
           actorAuthenticated: actor.authenticated,
@@ -63,4 +71,14 @@ export function registerRoutes(
         registered += 1
       }
   return registered
+}
+
+/** The terminal obligation of exactly this signature in the exported ledger, else `null`. */
+export function settledRow(
+  ledger: HostCoverageLedger,
+  signature: CoverageObligationSignature,
+): CoverageObligation | null {
+  const key = coverageObligationKey(signature)
+  const row = ledger.exportSnapshot().obligations.find(o => o.key === key)
+  return row && isTerminalOutcome(row.outcome) ? row : null
 }

@@ -5,7 +5,7 @@
  * stable baseline: only ever easier to confirm, so an FP fixture that still rejects rejects on its own defect).
  *
  * QA-C60-D6BF58B14D fixture factory: the host-minted round canaries a live prove round hands `query_differential`
- * (`prove-query-diff-settlement.ts` `roundCanaryOf`). A fixture's true / false arms model a host mint, so each round's
+ * (`projector/builders/query-differential.ts` `roundCanaryOf`). A fixture's true / false arms model a host mint, so each round's
  * canary is the words whose position differs between the two arms' request planes (`t1 f1` / `f1 t1` -> `t1 f1`),
  * exactly the host's `mintedCanary` over the minted operand pair. Use only on arms that model host-minted operands
  * (TP twins); an FP fixture keeps its own (missing / model-supplied) canaries.

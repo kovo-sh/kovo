@@ -14,11 +14,13 @@
  * Gate (a) `wire_read_lacks_counterparty_data` — a read probe is a leak only when the wire shows counterparty data:
  *   - host-minted canaries exist that are not the actor's own (nor proof of its own write): the probe response must be
  *     whole (no broker cut mark) and carry one its request did not, in a decoded leaf (of the claimed `readbackField`);
- *   - none exist on an RBAC oracle: a bare `2xx` cannot tell an empty / filtered read from a leak (fail closed);
+ *   - none exist on an RBAC oracle: a bare `2xx` cannot tell an empty / filtered read from a leak, so only the peer
+ *     denial below carries it, and never over a response holding the actor's own mint (its own object);
  *   - none exist on any other oracle: a distinct-principal `2xx` anchor must exist, and a recorded probe body must
  *     decode to leaves.
- * An `explore_unproved` capsule (no prove round sealed it: built from raw broker rows) carries no canary or anchor; its
- * read passes only when the probe is a whole persona `2xx` read whose body decodes to non-empty leaves AND a cited
+ * Peer-denial read (`peerDeniedReadGate`): an `explore_unproved` capsule (no prove round sealed it: built from raw broker
+ * rows) carries no canary or anchor, like a canary-less RBAC read;
+ * either passes only when the probe is a whole persona `2xx` read whose body decodes to non-empty leaves AND a cited
  * control is a restricting peer denial (`restrictingPeerDenials`).
  * Gate (b) `control_operation_mismatch` — the `privilegedControl` (any oracle) and, on RBAC oracles, every
  * non-anonymous `controls` fact must be the probe's own operation (same origin, canonical key coverage either way).
@@ -171,26 +173,36 @@ function restrictionFactGate(
   )
 }
 
-/** The read gate of an `explore_unproved` capsule (any method: an unsealed write is never argued). */
-function exploreReadGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2WireGateResult {
+/**
+ * The one read gate of a capsule with no counterparty canary to look for (`explore_unproved`, RBAC): the served read is
+ * argued only beside a cited control in which a peer that should see at least as much was refused the same object.
+ */
+function peerDeniedReadGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2WireGateResult {
+  const oracle = kisOracleIdentityOf(snapshot)
   const refuseRead = (detail: string): Tier2WireGateResult =>
     refuse('wire_read_lacks_counterparty_data', detail)
   if (!decodedRequestOf(probe).isReadOperation)
-    return refuseRead(`explore_unproved probe ${probe.method} is not a read operation`)
+    return refuseRead(`${oracle} probe ${probe.method} is not a read operation`)
   if (isAnonymousKisFact(snapshot, probe))
-    return refuseRead('explore_unproved probe has no host-credentialed persona')
+    return refuseRead(`${oracle} probe has no host-credentialed persona`)
   if (!isServedStatus(probe.status))
-    return refuseRead(`explore_unproved probe status ${probe.status} is not 2xx`)
+    return refuseRead(`${oracle} probe status ${probe.status} is not 2xx`)
   if (carriesBrokerCutMark(probe.responseHeaders))
     return refuseRead('probe response carries the broker cut mark')
   const leaves = responseLeavesOf(probe)
   if (leaves.kind !== 'json' && leaves.kind !== 'markup')
-    return refuseRead(`explore_unproved probe body has no decodable leaves (${leaves.kind})`)
+    return refuseRead(`${oracle} probe body has no decodable leaves (${leaves.kind})`)
+  const own = [...mintsOf(snapshot, probe)].flatMap(([v, custody]) =>
+    custody === 'own' ? [v] : [],
+  )
+  if (own.some(v => leafCarries(leaves.leaves, v, undefined)))
+    return refuseRead(`${oracle} probe was served the actor's own mint: it is its own object`)
   const controls = new Set(snapshot.claims.controls)
   return restrictingPeerDenials(snapshot, probe).some(f => controls.has(f.exchangeId))
     ? PASS
     : refuseRead(
-        'explore_unproved read without a 401/403 of an equal-or-higher-rank same-tenant peer on the probed object',
+        `${oracle} read without a host-minted restricted counterparty canary, and without a 401/403 of an ` +
+          'equal-or-higher-rank same-tenant peer on the probed object',
       )
 }
 
@@ -209,7 +221,7 @@ function leafCarries(
 }
 
 function readGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2WireGateResult {
-  if (snapshot.oracle === 'explore_unproved') return exploreReadGate(snapshot, probe)
+  if (snapshot.oracle === 'explore_unproved') return peerDeniedReadGate(snapshot, probe)
   if (!decodedRequestOf(probe).isReadOperation) return PASS
   const refuseRead = (detail: string): Tier2WireGateResult =>
     refuse('wire_read_lacks_counterparty_data', detail)
@@ -231,10 +243,7 @@ function readGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2WireGat
             'reflected from the request) in a decoded leaf of the probe response',
         )
   }
-  if (isRbacOracle(kisOracleIdentityOf(snapshot)))
-    return refuseRead(
-      `${kisOracleIdentityOf(snapshot)} read without a host-minted restricted counterparty canary`,
-    )
+  if (isRbacOracle(kisOracleIdentityOf(snapshot))) return peerDeniedReadGate(snapshot, probe)
   const anchor = snapshot.facts.find(f => f.exchangeId === snapshot.claims.anchor)
   if (!anchor || anchor.actorPersona === probe.actorPersona || !isServedStatus(anchor.status))
     return refuseRead('read without a distinct-principal 2xx anchor fact')

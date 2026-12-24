@@ -1,0 +1,291 @@
+/**
+ * `header_contract` custody builder (`layer: verify`, synchronous, zero sends): `cors_credentialed_read` |
+ * `open_redirect` rounds -> the `header_contract` projector -> the untouched `evaluateHeaderContract`, judged with the
+ * browser witness the host already minted (`preparations/header-contract.ts`: the recorded cross-origin read, or the live
+ * two-lease navigation of an open-redirect variant). Never decides a verdict itself; relays only the kernel's own verdict
+ * and host-witnessed evidence, and taps the exact kernel input it judged (KIS capture).
+ */
+import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
+import type {
+  BrowserCrossOriginReadWitness,
+  BrowserNavCarrier,
+  evaluateHeaderContract,
+} from '../../../../kernel/index.ts'
+import type {
+  HeaderContractInput,
+  OpenRedirectInput,
+} from '../../../../kernel/oracles/header-contract.ts'
+import { assertNever } from '../../../../run-status.ts'
+import type { ProjectorSettle, ProjectorSettlementContext } from '../../oracle-module-contract.ts'
+import {
+  openRedirectScriptPageRound,
+  submitNavCueOf,
+  tapHeaderContract,
+} from '../../prove-header-contract-settlement.ts'
+import type { ProveHostCore } from '../../prove-host-core.ts'
+import { nonAuthzMintLedgerOf } from '../../prove-host-mints.ts'
+import { roundScriptPagesNavigated } from '../../prove-live-nav-arms.ts'
+import { firstRoleArm, oracleModeContractsOf } from '../../prove-oracle-routing.ts'
+import { withRejectFacts } from '../../prove-reject-facts-types.ts'
+import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
+import { roundRoleSlotGap } from '../../prove-role-arity.ts'
+import { inferPathTemplate, type RoundExecutionResult } from '../../prove-round-state.ts'
+import {
+  confirmedSettlement,
+  machineCode,
+  rejectedSettlement,
+  withObligationUnsat,
+} from '../../prove-terminal-evidence.ts'
+import { sealRoundExchange } from '../../support/seal-round-exchange.ts'
+import { projectLive } from '../live-settlement.ts'
+
+const STAGE = 'header_contract'
+type HeaderContractMode = HeaderContractInput['mode']
+type CorsReadInput = Extract<HeaderContractInput, { readonly mode: 'cors_credentialed_read' }>
+export type LiveNavWitness = Extract<BrowserNavCarrier, { readonly kind: 'live_nav' }>
+
+/** The browser witness the host minted for the round, or none with its diagnostic (`''`: the kernel never asked). */
+export type HeaderContractWitness =
+  | { readonly kind: 'none'; readonly gap: string }
+  | { readonly kind: 'live_nav'; readonly witness: LiveNavWitness }
+  | { readonly kind: 'cors_read'; readonly witness: BrowserCrossOriginReadWitness }
+
+/** The round's mode, host-minted canary origin and recorded arms (pure: the preparation reads the same). */
+interface HeaderContractArms {
+  readonly mode: HeaderContractMode
+  readonly canary: string | undefined
+  readonly variant: RecordedProveExchange | undefined
+  readonly control: RecordedProveExchange | undefined
+  /** Root script pages navigated in an `open_redirect` round: it is judged on them alone. */
+  readonly scripted: boolean
+}
+
+export function headerContractArmsOf({
+  state,
+  input,
+}: Pick<ProjectorSettlementContext, 'state' | 'input'>): HeaderContractArms {
+  const ledger = nonAuthzMintLedgerOf(state)
+  const contracts = oracleModeContractsOf(input.oracle, input.mode)
+  const roleArmOf = (role: string) => firstRoleArm(state.exchanges, contracts, role)
+  const variant = roleArmOf('variant')
+  const mode = modeOf(input, ledger)
+  if (mode === 'open_redirect')
+    return {
+      mode,
+      canary: ledger.redirectCanaries.at(-1),
+      // The latest exchange under the variant's tag: a resend after an edge turn-away (503 + Retry-After) is the arm,
+      // and the kernel admits the earlier copies only as byte-identical turned-away retries.
+      variant: variant && state.exchanges.findLast(e => e.roleTag === variant.roleTag),
+      control: roleArmOf('control'),
+      // Script pages first: the host never sends its planned HTTP twin into a round whose root script pages navigated
+      // (that traffic would sit outside the script-page arms).
+      scripted: roundScriptPagesNavigated(state) > 0,
+    }
+  return {
+    mode,
+    canary: ledger.corsCanaryOrigins.at(-1),
+    variant,
+    // A scripted control under any registry synonym of `control` is the arm; the kernel still proves it anonymous.
+    control: roleArmOf('control') ?? roleArmOf('anon'),
+    scripted: false,
+  }
+}
+
+function modeOf(
+  input: ProjectorSettlementContext['input'],
+  ledger: ReturnType<typeof nonAuthzMintLedgerOf>,
+): HeaderContractMode {
+  if (input.mode === 'open_redirect' || input.mode === 'cors_credentialed_read') return input.mode
+  if (input.oracle.trim().toLowerCase() === 'open_redirect') return 'open_redirect'
+  return ledger.redirectCanaries.length > 0 && ledger.corsCanaryOrigins.length === 0
+    ? 'open_redirect'
+    : 'cors_credentialed_read'
+}
+
+/** Both `kovo.http` arms of the round, sealed for the kernel but for its browser witness. */
+export type JudgeableArms = {
+  readonly variant: RecordedProveExchange
+  readonly control: RecordedProveExchange
+} & (
+  | {
+      readonly mode: 'open_redirect'
+      readonly sealed: Omit<OpenRedirectInput, 'browserNavWitness' | 'mode'>
+    }
+  | {
+      readonly mode: 'cors_credentialed_read'
+      readonly sealed: Omit<CorsReadInput, 'browserExecWitness' | 'mode'>
+    }
+)
+
+/** The round's distinct variant and control arms (`null`: a gap, or a round judged on its script pages). */
+export function judgeableArmsOf(ctx: ProjectorSettlementContext): JudgeableArms | null {
+  const { core, state } = ctx
+  const { mode, canary, variant, control, scripted } = headerContractArmsOf(ctx)
+  if (canary === undefined || scripted || !variant || !control) return null
+  if (variant.exchangeId === control.exchangeId) return null
+  const seal = (e: RecordedProveExchange) => sealRoundExchange(core, state, e)
+  switch (mode) {
+    case 'open_redirect': {
+      const sealed = {
+        canaryOrigin: canary,
+        variantProbe: seal(variant),
+        benignControl: seal(control),
+        transcript: state.exchanges.map(seal),
+      }
+      return { mode, variant, control, sealed }
+    }
+    case 'cors_credentialed_read': {
+      const sealed = { canaryOrigin: canary, victimRead: seal(variant), anonControl: seal(control) }
+      return { mode, variant, control, sealed }
+    }
+    default:
+      return assertNever(mode, 'header_contract mode')
+  }
+}
+
+export const settle: ProjectorSettle = ctx => {
+  const { core, prepared } = ctx
+  const arms = judgeableArmsOf(ctx)
+  if (arms === null) return settleUnpairedRound(ctx)
+  if (prepared.kind !== 'header_contract')
+    throw new Error(`header_contract settled without its browser witness step (${prepared.kind})`)
+  const { witness } = prepared
+  const witnessGap = witness.kind === 'none' ? witness.gap : ''
+  const { variant, control } = arms
+  if (arms.mode === 'cors_credentialed_read') {
+    const browserExecWitness = witness.kind === 'cors_read' ? witness.witness : null
+    const verdict = judge(core, { ...arms.sealed, mode: arms.mode, browserExecWitness })
+    const ids = [variant.exchangeId, control.exchangeId]
+    return relayHeaderContract(verdict, variant.path, arms.mode, ids, witnessGap)
+  }
+  const browserNavWitness = witness.kind === 'live_nav' ? witness.witness : null
+  const verdict = judge(core, { ...arms.sealed, mode: arms.mode, browserNavWitness })
+  const cue = submitNavCueOf({
+    rejectedBy: verdict.rejectedBy,
+    variant,
+    canaryOrigin: arms.sealed.canaryOrigin,
+  })
+  const diagnostics = [witnessGap, cue === null ? '' : `submit_nav_cue: ${cue}`]
+  return relayHeaderContract(
+    verdict,
+    variant.path,
+    arms.mode,
+    [control.exchangeId, variant.exchangeId],
+    diagnostics.filter(Boolean).join('; '),
+  )
+}
+
+/** The kernel's verdict on `input`, both tapped into the run's KIS port. */
+function judge(
+  core: ProveHostCore,
+  input: HeaderContractInput,
+): ReturnType<typeof evaluateHeaderContract> {
+  const verdict = projectLive(core, 'header_contract', input)
+  tapHeaderContract(core, input, verdict)
+  return verdict
+}
+
+/** A round without two distinct `kovo.http` arms: its script pages when they are the arms, else the typed gap. */
+function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionResult {
+  const { core, state, input } = ctx
+  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const { mode, canary, variant, control, scripted } = headerContractArmsOf(ctx)
+  const missingArms = (
+    hint: string,
+    slots: Readonly<Record<string, RecordedProveExchange | undefined>>,
+  ): RoundExecutionResult =>
+    withRejectFacts(
+      rejectedSettlement(pathTemplate, 'missing_header_contract_arms', hint, STAGE),
+      roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', slots),
+    )
+  if (mode === 'cors_credentialed_read') {
+    if (canary === undefined)
+      return rejectedSettlement(
+        pathTemplate,
+        'missing_cors_canary_origin',
+        'Mint an external origin via kovo.mint("corsCanaryOrigin") and send an authenticated kovo.bind({ variant: res }) ' +
+          'with Origin set to the canary; the host sends the anonymous control of the same surface itself.',
+        STAGE,
+      )
+    if (!variant)
+      return missingArms(
+        'cors_credentialed_read needs an authenticated kovo.bind({ variant: res }); the host sends the anonymous control itself.',
+        { variant },
+      )
+    // The host's own anon arm was armed and still left no distinct anonymous control: the anon leg is missing.
+    return withRejectFacts(
+      rejectedSettlement(
+        normalizePathTemplate(variant.path),
+        'missing_header_contract_arms',
+        'cors_credentialed_read needs an anonymous control slot distinct from the credentialed variant slot.',
+        STAGE,
+      ),
+      { kind: 'control_or_budget_gap', gap: { gap: 'missing_leg', leg: 'anon' } },
+    )
+  }
+  if (canary === undefined)
+    return rejectedSettlement(
+      pathTemplate,
+      'missing_redirect_canary',
+      'Mint an external redirect canary via kovo.mint("redirectCanary") and send a kovo.bind({ variant: res }) carrying it in a ' +
+        'query or form parameter; the host sends the benign "/" twin as the control.',
+      STAGE,
+    )
+  // Plain Playwright script pages as the arms (Gap 2B Track 5A): judged with their `live_submit_nav` witness.
+  const pages = openRedirectScriptPageRound(core, state, canary, e =>
+    sealRoundExchange(core, state, e),
+  )
+  if (pages.kind === 'sealed')
+    return relayHeaderContract(
+      judge(core, pages.input),
+      pages.variantPath,
+      mode,
+      pages.exchangeIds,
+      '',
+    )
+  if (pages.kind === 'gap') return rejectedSettlement(pathTemplate, pages.code, pages.detail, STAGE)
+  // The kernel's round transcript holds only the round's `kovo.http` exchanges, never a script page's traffic: a page
+  // that rewrote the state the arms read (e.g. a stored landing preference) between them would go unseen.
+  if (scripted && variant)
+    return rejectedSettlement(
+      normalizePathTemplate(variant.path),
+      'redirect_http_arms_side_page',
+      `${roundScriptPagesNavigated(state)} root script page(s) navigated in this open_redirect round besides its ` +
+        'kovo.http arms; resend the arms in a fresh round without script pages.',
+      STAGE,
+    )
+  return missingArms(
+    'open_redirect needs a kovo.bind({ variant: res }) carrying the redirect canary in a query or form parameter (the host ' +
+      'sends its benign "/" twin as the control), or a canary-entry script page then a benign same-path ' +
+      'script page.',
+    { variant, control },
+  )
+}
+
+function relayHeaderContract(
+  v: ReturnType<typeof evaluateHeaderContract>,
+  /** The variant's request path (the settlement's path template source). */
+  variantPath: string,
+  vulnClass: HeaderContractMode,
+  exchangeIds: readonly string[],
+  /** Host diagnostics (a missing browser witness, a submit-nav cue; `''` when none), appended to the rejection hint. */
+  witnessGap: string,
+): RoundExecutionResult {
+  const pathTemplate = normalizePathTemplate(variantPath)
+  if (!v.confirmed) {
+    const rejected = rejectedSettlement(
+      pathTemplate,
+      machineCode('header_contract_rejected', v.rejectedBy),
+      witnessGap ? `${v.reason} [${witnessGap}]` : v.reason,
+      STAGE,
+    )
+    return withObligationUnsat(rejected, v.obligation)
+  }
+  return confirmedSettlement(v, pathTemplate, 'confirmed', {
+    oracle: v.oracleId,
+    mode: v.subRule,
+    vulnClass,
+    evidence: v.evidence,
+    exchangeIds: [...exchangeIds],
+  })
+}

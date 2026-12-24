@@ -49,7 +49,6 @@ const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const ZERO_TERMINAL = {
   provesAuthz: 0,
   provesNonAuthz: 0,
-  unprobedSinkLeads: 0,
   tier0Open: 0,
   personaAuthDegradedActive: 0,
   wireIndexFrames: 0,
@@ -259,7 +258,6 @@ describe('coordinator host summary survives every exit', () => {
     for (const name of [
       'proves.authz',
       'proves.non_authz',
-      'frontier.unprobed_sink_leads',
       'frontier.tier0_open',
       'persona_auth.degraded_active',
       'wire_index_frames',

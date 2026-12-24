@@ -3,8 +3,8 @@
  * `RoundExecutionResult.obligationUnsat` verbatim (the same object the kernel froze, never re-derived from prose):
  *   - `withObligationUnsat` (`prove-terminal-evidence.ts`): the shared relay keeps every rejection field and adds the
  *     diff plus its own arm citations; a verdict without a diff keeps the rejection object unchanged;
- *   - `relayFileBoundary` / `settleHeaderContract` (`oracles/file-boundary/relay.obligation.ts`,
- *     `oracles/header-contract.settle.ts`): a reject resting on an
+ *   - `relayFileBoundary` / the `header_contract` builder (`oracles/file-boundary/relay.obligation.ts`,
+ *     `projector/builders/header-contract.ts`): a reject resting on an
  *     unmet `Before` leg carries the diff with its typed `not_before` cause and cited arms;
  *     confirmations and rejects no obligation decided carry no `obligationUnsat` key, with unchanged codes.
  */
@@ -24,13 +24,13 @@ import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { mintCanaryOrigin } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { relayFileBoundary } from '../src/server/verify/coding-prove/oracles/file-boundary/relay.obligation.ts'
-import { settleHeaderContract } from '../src/server/verify/coding-prove/oracles/header-contract.settle.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   rejectedSettlement,
   withObligationUnsat,
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
+import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -172,14 +172,14 @@ async function settleRedirect(arms: readonly RedirectArm[]) {
     kernelSnapshots: { kind: 'unbound', reason: 'test' },
     onCounter: () => {},
   } as unknown as ProveHostCore
-  return settleHeaderContract(core, state, {
+  return settlePrepared(core, state, {
     oracle: 'header_contract',
     mode: 'open_redirect',
     script: '',
   })
 }
 
-describe('settleHeaderContract relays the round Before ObligationUnsat onto the round result', () => {
+describe('header_contract relays the round Before ObligationUnsat onto the round result', () => {
   const variant: RedirectArm = {
     id: 'redir-variant',
     role: 'variant',

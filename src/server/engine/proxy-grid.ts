@@ -13,6 +13,8 @@ export interface GridRoute {
   authoritative: boolean
   /** V10-P1 canonical Operation IR key (`formatOperationKey`); absent on legacy REST-only routes. */
   operationKey?: string
+  /** The host invented this row for an origin with no discovered endpoint: a navigation start, never a known operation. */
+  placeholder?: true
 }
 
 export interface GridPrincipal {

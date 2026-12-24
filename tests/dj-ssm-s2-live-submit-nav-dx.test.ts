@@ -1,7 +1,7 @@
 /**
  * DJ-SSM S2: post-submit `open_redirect` rounds settle on their script pages first.
  *
- *  - Routing: a round whose root script pages navigated is judged on its script pages (`settleOpenRedirectScriptPages`)
+ *  - Routing: a round whose root script pages navigated is judged on its script pages (`openRedirectScriptPageRound`)
  *    before the host would arm its planned HTTP twin, and a script-page pairing gap rejects under its own typed code.
  *  - Loopback Chromium over the real prove seam (zero outbound non-loopback packets): a 2-page post-submit
  *    `location = next` confirms; same-origin, external non-canary and failed (401) submit clean twins reject.
@@ -17,7 +17,6 @@ import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
-import { settleHeaderContract } from '../src/server/verify/coding-prove/oracles/header-contract.settle.ts'
 import { submitNavCueOf } from '../src/server/verify/coding-prove/prove-header-contract-settlement.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { mintCanaryOrigin } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
@@ -25,6 +24,7 @@ import { roundLiveEntry } from '../src/server/verify/coding-prove/prove-live-nav
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { createSeamScanRuntime, type SeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 
 const ORIGIN = 'https://qa-host.invalid'
 const FORM = { 'content-type': 'text/plain', origin: 'null' }
@@ -104,7 +104,7 @@ async function settleHttpRound(opts: {
     kernelSnapshots: { kind: 'unbound', reason: 'test' },
     onCounter: () => undefined,
   } as unknown as ProveHostCore
-  const out = await settleHeaderContract(core, state, {
+  const out = await settlePrepared(core, state, {
     oracle: 'header_contract',
     mode: 'open_redirect',
     script: '',
