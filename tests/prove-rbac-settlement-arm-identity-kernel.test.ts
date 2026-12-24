@@ -36,7 +36,9 @@ const RUN = 'run-rbac-arm-identity-kernel'
 const PATH = '/api/settings/1'
 
 /** Records one live broker hop per persona into a real fact log; returns the RBAC `armIdentityOf` dep's readings. */
-async function sealedArms(t: TestContext): Promise<{ origin: string; arm: (w: Who) => Readonly<HostArmIdentity> }> {
+async function sealedArms(
+  t: TestContext,
+): Promise<{ origin: string; arm: (w: Who) => Readonly<HostArmIdentity> }> {
   const listener = await listenDisposable(t, (_req: IncomingMessage, res: ServerResponse) => {
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end('{"ok":true}')
@@ -144,10 +146,16 @@ test('fail closed: the RBAC kernel never dedups one hop recorded under two arm i
   assert.notDeepEqual(a, b)
   const probe = rbacArm(origin, 1, a)
   // Clean twin: an exact repeat of the probe (one identity) dedups and clears transcript custody.
-  const same = evaluateIntraTenantRbac({ probeExchange: probe, transcript: [rbacArm(origin, 1, a)] })
+  const same = evaluateIntraTenantRbac({
+    probeExchange: probe,
+    transcript: [rbacArm(origin, 1, a)],
+  })
   assert.notEqual(same.rejectedBy, 'transcript_integrity_failed', same.reason)
   // A repeat of `exchangeId#seq` sealed under another persona's arm is a conflicting repeat: integrity fails closed.
-  const conflict = evaluateIntraTenantRbac({ probeExchange: probe, transcript: [rbacArm(origin, 1, b)] })
+  const conflict = evaluateIntraTenantRbac({
+    probeExchange: probe,
+    transcript: [rbacArm(origin, 1, b)],
+  })
   assert.equal(conflict.confirmed, false)
   assert.equal(conflict.rejectedBy, 'transcript_integrity_failed', conflict.reason)
 })
