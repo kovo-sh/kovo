@@ -120,6 +120,7 @@ async function signIn(next: SignInAnswer) {
     signal: undefined,
     tenantId: null,
     persist: false,
+    peerCredentials: () => new Set(),
   })
   assert.ok(result.session)
   return result.session

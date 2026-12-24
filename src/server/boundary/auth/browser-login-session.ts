@@ -67,7 +67,7 @@ export function browserLoginSession(input: {
   const { session } = buildImportedBundle({
     ...{ cookies, headersByOrigin, storageByOrigin, allowlist, fallbackOrigin },
   })
-  const scrubTokens = new Set([...(session.scrubTokens ?? []), ...settled.provenValues, ...secrets])
+  const scrubTokens = new Set([...(session.scrubTokens ?? []), ...secrets])
   return {
     ...session,
     adapterUsed: 'browser_session',

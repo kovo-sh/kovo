@@ -30,7 +30,7 @@ import {
   readVerifiedSecretFile,
   readVerifiedSessionFile,
 } from './vault-credential-files.ts'
-import { companionValues, rollHeaderCustody } from './vault-header-custody.ts'
+import { rollHeaderCustody } from './vault-header-custody.ts'
 import { CUSTODY_MANIFEST } from './custody-manifest-schema.ts'
 import {
   bundleSecrets,
@@ -500,10 +500,8 @@ export function writePersonaSessionFile(
   // the new bundle on the same origin becomes a needle (generation variance). An unreadable or corrupt prior session
   // file fails closed: overwriting it would silently drop its needles.
   const builder = createSecretNeedleBuilder()
-  // A value this sign-in shows to be a required selector is no secret, whatever an earlier one took it for.
-  const selectors = new Set(companionValues(session))
   const addToken = (tok: string | undefined, treatAsCookieHeader = false) => {
-    if (!tok || selectors.has(tok)) return
+    if (!tok) return
     if (treatAsCookieHeader || looksLikeCookieHeaderString(tok)) {
       builder.addCookieHeader('[session]', tok, 'heuristic_derived')
       return
@@ -517,16 +515,20 @@ export function writePersonaSessionFile(
     for (const tok of existing.session.scrubTokens ?? []) addToken(tok)
     builder.addBundle('[session]', existing.session.bundle, 'heuristic_derived')
   }
-  // What an older file recorded, also when it holds no session this version trusts.
-  for (const value of readLegacyIssuedHeaderNeedles(sessionPath)) addToken(value)
 
   addToken(session.value, session.headerType === 'cookie')
   for (const tok of session.scrubTokens ?? []) addToken(tok)
   const bundle = normalizePersonaBundle(session.bundle)
   builder.addBundle('[session]', bundle, 'heuristic_derived')
   const mergedScrub = builder.values()
-  // Qualified headers keep their tier across rotations: the shape gate above would drop a short retired token.
-  const headerCustody = rollHeaderCustody(existing?.session ?? null, {
+  // Issued headers keep their tier across rotations: the shape gate above would drop a short retired token. A file this
+  // version drains is no session, but all it recorded is retired the same way.
+  const drained = existing ? [] : readLegacyIssuedHeaderNeedles(sessionPath)
+  const prior =
+    drained.length > 0
+      ? { headerCustody: { minted: {}, companions: {}, retired: drained } }
+      : (existing?.session ?? null)
+  const headerCustody = rollHeaderCustody(prior, {
     ...(bundle ? { bundle } : {}),
     ...(session.headerCustody ? { headerCustody: session.headerCustody } : {}),
   })

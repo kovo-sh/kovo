@@ -1,9 +1,9 @@
 /**
  * Redaction needles of the headers a browser sign-in was issued (real loopback app, real vault files):
  *   - a qualified session header is a primary needle whatever its length or padding, also beside a junk cookie, and stays
- *     one after every later sign-in replaced its value; the tenant selector beside it is never one;
- *   - a value only an older session file recorded is a needle by its shape alone, never at the primary tier; an older
- *     header session is no session any more, an older cookie or bearer one still is.
+ *     one after every later sign-in replaced its value; so is every other value the sign-in issued;
+ *   - a session file of the version that compared accounts (`issuedHeaders`) is no session any more, whatever its
+ *     `headerType`; every value it recorded stays a primary needle, also after the next sign-in replaced the file.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -51,10 +51,11 @@ test('short and base64 session tokens beside a junk cookie stay needles across s
     assert.deepEqual(lab.header(), { Cookie: 'locale=en', 'x-app-sid': tokens[current]! })
     const { session } = readVerifiedSessionFile(path)!
     assert.deepEqual(session.headerCustody?.minted, { [lab.origin]: ['x-app-sid'] })
-    assert.deepEqual([...session.headerCustody!.retired].sort(), tokens.slice(0, current).sort())
+    const retired = [ORG, ...tokens.slice(0, current)]
+    assert.deepEqual([...session.headerCustody!.retired].sort(), retired.sort())
     const needles = lab.needles()
     for (const seen of tokens.slice(0, current + 1)) assert.ok(needles.includes(seen), seen)
-    assert.ok(!needles.includes(ORG), 'the selector beside a qualified token is no secret')
+    assert.ok(needles.includes(ORG), 'left out of the session, but issued')
   }
   const file = readFileSync(path, 'utf8')
   const isolated = await lab.signIn('ada', { persist: false })
@@ -65,91 +66,89 @@ test('short and base64 session tokens beside a junk cookie stay needles across s
   for (const token of tokens.slice(0, 3)) assert.ok(lab.needles().includes(token), token)
 })
 
-test('G4-C3 an older header session is no session any more, and its values stay heuristic needles', async t => {
-  const lab = await app(t, ['Sx7Lm2Rz9Wb4YcQv', 'Tk1qVx7Lm2Rz9Wb4'])
-  const path = lab.persona().sessionPath!
-  const old = { 'x-app-sid': 'Q2xhZGFiblY4cQ==', 'x-org-id': 'acme' }
-  writeRaw(path, {
-    ...{
-      headerType: 'header',
-      headerName: 'x-org-id',
-      value: 'acme',
-      adapterUsed: 'browser_session',
-    },
-    issuedHeaders: { [lab.origin]: old },
-  })
-  assert.equal(readVerifiedSessionFile(path), null)
-  assert.deepEqual(readLegacyIssuedHeaderNeedles(path).sort(), Object.values(old).sort())
-  assert.ok(lab.needles().includes('Q2xhZGFiblY4cQ=='))
-  assert.ok(!lab.needles().includes('acme'), 'never the primary tier, which takes four characters')
-
-  await lab.signIn()
-  assert.equal(lab.signIns(), 2, 'the old session is nothing to compare with')
-  const { session } = readVerifiedSessionFile(path)!
-  assert.deepEqual(session.headerCustody?.retired, ['Sx7Lm2Rz9Wb4YcQv'])
-  assert.ok(!readFileSync(path, 'utf8').includes('issuedHeaders'))
-  assert.ok(lab.needles().includes('Q2xhZGFiblY4cQ=='))
-  assert.ok(!lab.needles().includes('acme'))
-})
-
-test('an older cookie or bearer session keeps working, with its issued values as heuristic needles', async t => {
-  const token = 'Q2xhZGFiblY4cQ=='
-  const bearer = 'Zk4vQ9sLw2Xn7Rb1'
+test('G4-C3 every session file with `issuedHeaders` is drained, and its values stay primary needles', async t => {
+  const [first, second] = ['Sx7Lm2Rz9Wb4YcQv', 'Tk1qVx7Lm2Rz9Wb4']
+  const retired = 's_18'
   for (const held of [
-    cookieSession(),
-    { ...cookieSession(), headerType: 'bearer' as const, value: bearer },
+    { headerType: 'header', headerName: 'x-org-id', value: 'acme' },
+    { headerType: 'cookie', value: 'locale=en' },
+    { headerType: 'cookie', value: 'imported-session-state' },
+    { headerType: 'bearer', value: 'Zk4vQ9sLw2Xn7Rb1' },
+    {},
   ]) {
-    const lab = await app(t, [])
+    const lab = await app(t, [first, second])
     const path = lab.persona().sessionPath!
+    const old = { 'x-app-sid': '7f3a91', 'x-pin': 's_17', 'x-org-id': 'acme' }
     writeRaw(path, {
-      ...held,
-      issuedHeaders: { [lab.origin]: { 'x-a': token, 'x-org-id': 'acme' } },
+      ...{ ...held, adapterUsed: 'browser_session', scrubTokens: ['Q2xhZGFiblY4cQ=='] },
+      issuedHeaders: { [lab.origin]: old },
+      // The older version had qualified one of them: the others are needles all the same.
+      headerCustody: {
+        ...{ minted: { [lab.origin]: ['x-app-sid'] }, companions: {}, retired: [retired] },
+      },
     })
+    const kept = [...Object.values(old), retired, 'Q2xhZGFiblY4cQ==']
+    if (held.headerType === 'bearer') kept.push(held.value)
+    const label = JSON.stringify(held)
+    assert.equal(readVerifiedSessionFile(path), null, label)
+    assert.equal(lab.persona().session, null, label)
+    assert.deepEqual(readLegacyIssuedHeaderNeedles(path).sort(), [...kept].sort(), label)
+    for (const value of kept) assert.ok(lab.needles().includes(value), `${label}: ${value}`)
+    assert.ok(!lab.needles().includes('imported-session-state'), 'no secret')
+
+    await lab.signIn()
+    assert.equal(lab.signIns(), 2, 'the old session is nothing to compare with')
+    assert.deepEqual(lab.header(), { Cookie: 'locale=en', 'x-app-sid': second })
     const { session } = readVerifiedSessionFile(path)!
-    assert.equal(session.value, held.value)
-    assert.ok(!('issuedHeaders' in session))
-    assert.equal(session.headerCustody, undefined, 'never retired as a credential')
-    assert.deepEqual(
-      lab.header(),
-      held.headerType === 'bearer'
-        ? { Authorization: `Bearer ${bearer}` }
-        : { Cookie: 'locale=en' },
-    )
-    assert.ok(lab.needles().includes(token))
-    assert.ok(!lab.needles().includes('acme'))
+    for (const value of [...kept, first])
+      assert.ok(session.headerCustody!.retired.includes(value), `${label}: ${value}`)
+    assert.ok(!readFileSync(path, 'utf8').includes('issuedHeaders'))
+    // A later session that qualifies nothing keeps them as well.
     writePersonaSessionFile(path, cookieSession())
-    assert.ok(lab.needles().includes(token), 'also after the next session')
+    for (const value of [...kept, first, second])
+      assert.ok(lab.needles().includes(value), `${label}: ${value}`)
   }
 })
 
-test('recorded values without a session are heuristic needles', async t => {
-  const lab = await app(t, [])
-  const path = lab.persona().sessionPath!
-  const issued = { 'x-session': 'Q2xhZGFiblY4cQ==', 'x-org-id': 'acme' }
-  writeRaw(path, { issuedHeaders: { [lab.origin]: issued } })
-  assert.equal(readVerifiedSessionFile(path), null)
-  assert.deepEqual(readLegacyIssuedHeaderNeedles(path), Object.values(issued))
-  assert.ok(lab.needles().includes('Q2xhZGFiblY4cQ=='))
-  assert.ok(!lab.needles().includes('acme'))
+test('a cookie or bearer session without `issuedHeaders` keeps working', async t => {
+  const bearer = 'Zk4vQ9sLw2Xn7Rb1'
+  for (const [held, header] of [
+    [cookieSession(), { Cookie: 'locale=en' }],
+    [
+      { ...cookieSession(), headerType: 'bearer' as const, value: bearer },
+      { Authorization: `Bearer ${bearer}` },
+    ],
+  ] as const) {
+    const lab = await app(t, [])
+    const path = lab.persona().sessionPath!
+    writeRaw(path, held)
+    assert.equal(readVerifiedSessionFile(path)?.session.value, held.value)
+    assert.deepEqual(readLegacyIssuedHeaderNeedles(path), [])
+    assert.deepEqual(lab.header(), header)
+  }
 })
 
-test('a companion of a held session is no secret', async t => {
+test('a companion is never taken out of the needles, and a replaced one stays among them', async t => {
   const lab = await app(t, [])
+  const path = lab.persona().sessionPath!
   const project = 'proj-9f8e7d6c5b4a3210'
-  writePersonaSessionFile(
-    lab.persona().sessionPath!,
+  const session = (companion: string) =>
     cookieSession({
       scrubTokens: [project],
       bundle: { v: 2, attachments: [{ origin: lab.origin, headers: { 'x-app-sid': 's_19' } }] },
       headerCustody: {
         minted: { [lab.origin]: ['X-App-Sid'] },
-        companions: { [lab.origin]: { 'x-project-id': project } },
+        companions: { [lab.origin]: { 'x-project-id': companion } },
         retired: [],
       },
-    }),
-  )
-  assert.ok(lab.needles().includes('s_19'))
-  assert.ok(!lab.needles().includes(project))
+    })
+  const written = writePersonaSessionFile(path, session(project))
+  assert.ok(written.scrubTokens?.includes(project))
+  assert.deepEqual(written.headerCustody?.retired, [])
+  for (const value of ['s_19', project]) assert.ok(lab.needles().includes(value), value)
+  writePersonaSessionFile(path, session('p_20'))
+  writePersonaSessionFile(path, session('p_21'))
+  for (const value of ['p_20', 'p_21']) assert.ok(lab.needles().includes(value), value)
 })
 
 test('a session file with malformed header custody fails closed', async t => {

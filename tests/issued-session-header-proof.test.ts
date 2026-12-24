@@ -1,7 +1,7 @@
 /**
  * Which sign-in-issued headers become a persona's session (real loopback app, real manager and broker). A credential
  * changes between two sign-ins of one account and is refused when it is missing or made up; a tenant selector repeats
- * and is only reported as a companion. No answer body is read, so its shape never matters. Gate names (`G1-FP1`, ...)
+ * and is only reported as a companion, redacted like every other issued value. No answer body is read, so its shape never matters. Gate names (`G1-FP1`, ...)
  * are the rows of the blueprint's test matrix.
  */
 import assert from 'node:assert/strict'
@@ -76,7 +76,7 @@ test('G1-FP1/FP2 a selector is a companion of the session token on every shape o
     assert.deepEqual(lab.header(), { 'x-session': token(2) }, name)
     assert.deepEqual(lab.companions(), { 'x-org-id': ORG }, name)
     assert.deepEqual(personaVaultHeaderNames(lab.persona(), lab.origin), ['x-session'])
-    assert.ok(!lab.needles().includes(ORG))
+    assert.ok(lab.needles().includes(ORG), 'a static key would look the same: it is redacted')
     assert.equal(lab.sessionFile('bea'), peerFile, 'another persona is never written')
     const peerToken = new RegExp(nameOf(BEA))
     const own = lab.requests.slice(lab.requests.findIndex(r => r.headers['x-session'] === token(1)))
@@ -103,10 +103,9 @@ test('G1-FP3 a selector that opens a page on its own is no session; a real cooki
   })
   await beside.signIn()
   assert.deepEqual(beside.header(), { Cookie: cookie })
-  assert.deepEqual(beside.companions(), { 'x-org-id': ORG })
+  assert.deepEqual(beside.companions(), {}, 'only a proven header session records companions')
+  assert.ok(beside.needles().includes(ORG))
   assert.equal(beside.signIns(), 2)
-  await beside.signIn()
-  assert.equal(beside.signIns(), 3, 'the recorded selector needs no comparing again')
 
   const bearer = `Bearer ${token(1)}`
   const withBearer = await issuedHeaderLab(t, {
@@ -143,7 +142,7 @@ test('G1-FP5 an org picked anew on every sign-in is not bound to the token besid
     })
     await assert.rejects(lab.signIn(), unproven('independent_parts'))
   }
-  // A static `Authorization` is the credential by itself: the org is only required beside it.
+  // Nor to a static `Authorization`: a key that opens every org picked is not one account's session.
   const authorization = 'Token Zk4vQ9sLw2Xn7Rb1'
   const lab = await issuedHeaderLab(t, {
     issue: n => ({ authorization, 'x-org-id': `org-000${n}` }),
@@ -152,11 +151,8 @@ test('G1-FP5 an org picked anew on every sign-in is not bound to the token besid
         ? { status: 200 }
         : SIGNED_OUT,
   })
-  await lab.signIn()
-  assert.deepEqual(lab.header(), { Authorization: authorization })
-  assert.deepEqual(lab.companions(), { 'x-org-id': 'org-0002' })
-  await lab.signIn()
-  assert.deepEqual([lab.signIns(), lab.companions()], [3, { 'x-org-id': 'org-0003' }])
+  await assert.rejects(lab.signIn(), unproven('independent_parts'))
+  assert.equal(lab.persona().session, null)
 })
 
 test('G1-FP6 a fresh value the app never checks is no credential, also when it checks the format', async t => {
@@ -179,6 +175,8 @@ test('G1-FP7 a fresh header whose absence is a 403 is no session token', async t
   })
   await lab.signIn()
   assert.deepEqual(lab.header(), { 'x-session': token(2) })
+  assert.deepEqual(lab.companions(), {}, 'a value minted on every sign-in is no selector')
+  for (const issued of ['pk-0001', 'pk-0002']) assert.ok(lab.needles().includes(issued), issued)
   assert.equal(isAuthRefusal(403, {}, lab.origin), false)
 })
 
@@ -291,14 +289,125 @@ test('G2-R4 a session in several headers is kept whole, with or without the acco
     }
 })
 
-test('G2-R5 a static Authorization value is proven in one sign-in', async t => {
+test('G2-R5 a static Authorization value is compared once, then proven in one sign-in', async t => {
   const authorization = 'Token Zk4vQ9sLw2Xn7Rb1'
   const lab = await issuedHeaderLab(t, {
     issue: () => ({ authorization, 'x-org-id': ORG }),
     answer: headers => (headers.authorization === authorization ? { status: 200 } : SIGNED_OUT),
   })
   await lab.signIn()
-  assert.deepEqual([lab.header(), lab.signIns()], [{ Authorization: authorization }, 1])
+  assert.deepEqual([lab.header(), lab.signIns()], [{ Authorization: authorization }, 2])
+  await lab.signIn()
+  assert.deepEqual([lab.header(), lab.signIns()], [{ Authorization: authorization }, 3])
+})
+
+test('an org-wide Authorization key beside a minted token is left out, or refused where it cannot be', async t => {
+  const authorization = 'ApiKey Zk4vQ9sLw2Xn7Rb1'
+  const both = (n: number, email: string) => ({ authorization, 'x-session-token': token(n, email) })
+  const signedIn = (headers: IncomingHttpHeaders) =>
+    callerOf(headers, 'x-session-token') !== undefined
+  // The key opens the page too, or the app never looks at it: the token alone is the session.
+  for (const keyOpens of [true, false]) {
+    const lab = await issuedHeaderLab(t, {
+      issue: both,
+      answer: headers =>
+        signedIn(headers) || (keyOpens && headers.authorization === authorization)
+          ? { status: 200 }
+          : SIGNED_OUT,
+    })
+    await lab.signIn()
+    assert.deepEqual(lab.header(), { 'x-session-token': token(2) })
+    assert.deepEqual(lab.companions(), {})
+    for (const issued of [authorization, 'Zk4vQ9sLw2Xn7Rb1', token(1)])
+      assert.ok(lab.needles().includes(issued), issued)
+  }
+  // Both are insisted on and an earlier token works beside the key: they are not one session.
+  const insists = await issuedHeaderLab(t, {
+    issue: both,
+    answer: headers =>
+      signedIn(headers) && headers.authorization === authorization ? { status: 200 } : SIGNED_OUT,
+  })
+  await assert.rejects(insists.signIn(), unproven('independent_parts'))
+  assert.equal(insists.persona().session, null)
+})
+
+test('one Authorization value never becomes the credential of two personas; their own values do', async t => {
+  const key = (email: string) => `ApiKey Zk4vQ9sLw2Xn7Rb1-${nameOf(email)}`
+  const app = (authorization: (email: string) => string): IssuedHeaderApp => ({
+    issue: (_n, email) => ({ authorization: authorization(email) }),
+    answer: headers =>
+      [ADA, BEA].map(authorization).includes(String(headers.authorization))
+        ? { status: 200 }
+        : SIGNED_OUT,
+  })
+  const shared = await issuedHeaderLab(
+    t,
+    app(() => key('org@app-a.test')),
+  )
+  shared.idOf('bea')
+  // Together, so neither finds the other's session before it signs in.
+  const settled = await Promise.allSettled([shared.signIn('ada'), shared.signIn('bea')])
+  const refused = settled.flatMap(one => (one.status === 'rejected' ? [one.reason] : []))
+  assert.equal(refused.length, 1)
+  assert.ok(unproven('shared_across_personas')(refused[0]), String(refused[0]))
+  assert.ok(!String(refused[0]).includes('Zk4vQ9sLw2Xn7Rb1'))
+  const sessions = ['ada', 'bea'].filter(handle => shared.persona(handle).session !== null)
+  assert.equal(sessions.length, 1)
+  await shared.signIn(sessions[0])
+  assert.equal(shared.persona(sessions[0]).session?.adapterUsed, 'browser_session', 'not its peer')
+
+  const own = await issuedHeaderLab(t, app(key))
+  await own.signIn('ada')
+  await own.signIn('bea')
+  assert.deepEqual(own.header('ada'), { Authorization: key(ADA) })
+  assert.deepEqual(own.header('bea'), { Authorization: key(BEA) })
+})
+
+test('headers that proved no session are no companions, and stay needles beside the cookie that is one', async t => {
+  const cookie = 'sid=Sx7Lm2Rz9Wb4YcQv'
+  const apiKey = 'k_7f3a'
+  /** What `/api/data` answers; `/api/me` reads the cookie alone. */
+  const apps: Record<
+    string,
+    Pick<IssuedHeaderApp, 'issue'> & { data: (h: IncomingHttpHeaders) => boolean }
+  > = {
+    repeated_value: { issue: () => ({ 'x-api-key': apiKey }), data: h => h['x-api-key'] === apiKey },
+    not_verified: { issue: n => ({ 'x-nonce': `n_0${n}` }), data: h => Boolean(h['x-nonce']) },
+    independent_parts: {
+      issue: n => ({ 'x-a': `a_0${n}`, 'x-b': `b_0${n}` }),
+      data: h => /^a_0\d$/.test(String(h['x-a'])) && /^b_0\d$/.test(String(h['x-b'])),
+    },
+    no_private_witness: { issue: n => ({ 'x-user-token': `u_0${n}` }), data: () => true },
+  }
+  for (const [reason, { issue, data }] of Object.entries(apps)) {
+    const lab = await issuedHeaderLab(t, {
+      issue,
+      answer: (headers, path) =>
+        (path === '/api/me' ? headers.cookie === cookie : data(headers))
+          ? { status: 200 }
+          : SIGNED_OUT,
+      pages: ['/api/data', '/api/me'],
+      cookies: [{ name: 'sid', value: 'Sx7Lm2Rz9Wb4YcQv' }],
+    })
+    await lab.signIn()
+    assert.deepEqual(lab.header(), { Cookie: cookie }, reason)
+    assert.deepEqual(lab.persona().session?.headerCustody?.companions, {}, reason)
+    for (let n = 1; n <= lab.signIns(); n += 1)
+      for (const value of Object.values(issue(n, ADA)))
+        assert.ok(lab.needles().includes(value), `${reason}: ${value}`)
+  }
+})
+
+test('a short refresh token the app does not need stays redacted for the life of the session', async t => {
+  const lab = await issuedHeaderLab(t, {
+    issue: n => ({ 'x-session': token(n), 'x-refresh-token': `r_0${n}` }),
+    answer: headers => (callerOf(headers) ? { status: 200 } : SIGNED_OUT),
+  })
+  await lab.signIn()
+  await lab.signIn()
+  assert.deepEqual(lab.header(), { 'x-session': token(3) })
+  for (const issued of ['r_01', 'r_02', 'r_03', token(1), token(2), token(3)])
+    assert.ok(lab.needles().includes(issued), issued)
 })
 
 test('G2-R6 a harmless cookie never stands in for a session, and a real one needs no second sign-in', async t => {
@@ -341,7 +450,7 @@ test('G2-R6 a harmless cookie never stands in for a session, and a real one need
       }
       await real.signIn()
       assert.deepEqual([real.header(), real.signIns()], [{ Cookie: `sid=${sid}` }, 1])
-      assert.ok(!real.needles().includes(project))
+      assert.ok(real.needles().includes(project))
     }
 })
 

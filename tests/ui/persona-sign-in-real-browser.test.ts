@@ -183,6 +183,7 @@ async function signIn(page: string) {
     signal: undefined,
     tenantId: null,
     persist: false,
+    peerCredentials: () => new Set(),
   })
 }
 
