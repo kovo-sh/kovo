@@ -25,8 +25,9 @@ const LOGIN_ADAPTERS = Object.freeze(['browser_session', 'json'])
 /**
  * `sso`: through the lab's sign-in provider; `form`: the app's own form, even for an account the provider also has;
  * `mail-link`, `mail-code`: the app mails the account a link or a code, and there is no password.
+ * `kovo persona --help` prints this list.
  */
-const SIGN_IN_VIA = Object.freeze(['sso', 'form', ...MAIL_SIGN_INS])
+export const SIGN_IN_VIA = Object.freeze(['sso', 'form', ...MAIL_SIGN_INS])
 const PRIVILEGES = Object.freeze(['viewer', 'member', 'editor', 'admin', 'owner'])
 /** The server caps a persona secret at 4096 characters; the prompt buffer holds that many 4-byte characters. */
 const SECRET_PROMPT_BYTES = 4 * 4096 + 1
