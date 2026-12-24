@@ -54,7 +54,8 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
       },
       lead: {
         type: 'integer',
-        description: 'Optional board seq of a kovo-board lead (#N) the worker follows up.',
+        minimum: 1,
+        description: 'Omit for a plain area spawn; pass ONLY an existing kovo-board lead #N',
       },
       attempt: {
         type: 'object',

@@ -54,6 +54,7 @@ import {
   runDeferredCleanups,
   runRoundScriptWithTimeout,
 } from './prove-round-lifecycle.ts'
+import { roundTimeoutHintOf } from './prove-transport-error.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 import {
   mkdirShared,
@@ -228,7 +229,9 @@ type SettledRead = { readonly text: string | undefined } | { readonly error: Pro
 const UNREAD: SettledRead = {
   error: {
     name: 'Error',
-    message: 'the returned / thrown value did not format (getter, toJSON, proxy trap) in timeoutMs',
+    message: roundTimeoutHintOf(
+      'the returned / thrown value did not format (getter, toJSON, proxy trap) in timeoutMs',
+    ),
     errorClass: 'sandbox_timeout',
     reasonCode: 'sandbox_timeout',
   },
@@ -588,9 +591,13 @@ export async function runExploreRound(
   opened = round
   const filename = 'kovo-explore.js'
   let returned: unknown
-  const failed = (err: unknown, cls: ProofScriptErrorClass, code?: string): SettledRead => ({
+  const failed = (err: unknown, cls: ProofScriptErrorClass, code?: string) => ({
     error: describeProveScriptError(err, filename, cls, code),
   })
+  const timedOut = (err: unknown): SettledRead => {
+    const { error } = failed(err, 'sandbox_timeout', 'sandbox_timeout')
+    return { error: { ...error, message: roundTimeoutHintOf(error.message) } }
+  }
   // Reads the script's settled outcome (its value or failure reason, both script-controlled) — never on the host stack.
   let read: () => SettledRead
   try {
@@ -617,7 +624,7 @@ export async function runExploreRound(
   } catch (err) {
     read = () =>
       isProveTimeoutError(err)
-        ? failed(err, 'sandbox_timeout', 'sandbox_timeout')
+        ? timedOut(err)
         : failed(err, deps.errorClassOf(err), deps.reasonCodeOf(err))
   } finally {
     round.roundAbort.abort(new Error('explore script phase ended'))
