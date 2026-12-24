@@ -94,6 +94,18 @@ const authorizeQuery = (req: ExtHttpRequest, url: URL): URLSearchParams =>
 const locationOf = (answer: ExtHttpReply): string | null =>
   answer.headers.find(([name]) => name === 'location')?.[1] ?? null
 
+/**
+ * Google's userinfo also takes the access token as `?access_token=`. It becomes the bearer header the provider checks,
+ * so both ways pass the same check; null for a request that sends more than one token (RFC 6750 section 2).
+ */
+function withQueryToken(req: ExtHttpRequest, url: URL): ExtHttpRequest | null {
+  const [token, ...more] = url.searchParams.getAll('access_token')
+  if (token === undefined) return req
+  const hasHeader = req.headers.some(([name]) => name.toLowerCase() === 'authorization')
+  if (hasHeader || more.length > 0) return null
+  return { ...req, headers: [...req.headers, ['authorization', `Bearer ${token}`]] }
+}
+
 function sameText(a: string, b: string): boolean {
   const [x, y] = [Buffer.from(a), Buffer.from(b)]
   return x.length === y.length && timingSafeEqual(x, y)
@@ -213,7 +225,13 @@ export class LabIdp {
       case 'token':
         return provider.handle({ ...req, path: `${base}/token` })
       case 'userinfo': {
-        const answer = provider.handle({ ...req, path: `${base}/userinfo` })
+        const asked = served.kind === 'google' ? withQueryToken(req, url) : req
+        if (asked === null)
+          return json(400, {
+            error: 'invalid_request',
+            error_description: 'send the access token once: as a bearer header or as access_token',
+          })
+        const answer = provider.handle({ ...asked, path: `${base}/userinfo` })
         if (answer.status !== 200) return answer
         const claims = z.record(z.string(), z.unknown()).parse(JSON.parse(answer.body))
         return json(200, labIdpProfile(endpoint.profile, claims))

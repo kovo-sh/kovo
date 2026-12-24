@@ -15,7 +15,7 @@ interface LabMailMessage {
   readonly subject: string
   /** ISO 8601. */
   readonly receivedAt: string
-  /** Every http(s) link in the body, in document order. */
+  /** Every http(s) link a reader could open, in document order (`MockSmtpInbox.extractLinks`). */
   readonly links: readonly string[]
 }
 
