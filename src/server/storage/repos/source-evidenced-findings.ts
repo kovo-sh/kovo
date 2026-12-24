@@ -2,7 +2,7 @@
  * Tier 3 **Source-Evidenced** store (`source_evidenced_findings`): one advisory row per
  * `(runId, origin, operationKey, vulnClass)` for a defect the blind Defense-Attorney argued over source spans the host
  * re-read at the run's pinned intake commit. Rows are written ONLY from a branded `SourceEvidencedVerdict` (minted by
- * `verify/source-evidence/verdict.ts#settleSourceEvidencedVerdict`, so a structural literal, a Tier 2
+ * `verify/policy-corroboration/tier3-verdict-mint.ts#settleSourceEvidencedVerdict`, so a structural literal, a Tier 2
  * `PolicyCorroboratedVerdict` or a Tier 1 `KernelConfirmedVerdict` is a `tsc` error), never touch `findings`,
  * `verification_leads` or `policy_corroborated_assessments`, are never wire-proven, never count as confirmed, and never
  * change a CI exit code. Exposed on the `Store` facade.
@@ -40,7 +40,7 @@ export interface StoredSourceEvidenceWireWitness {
   readonly rejectCode: string
 }
 
-/** The persisted facts of a settled verdict (a structural subset of `verify/source-evidence/verdict.ts`). */
+/** The persisted facts of a settled verdict (a structural subset of `verify/policy-corroboration/tier3-verdict-mint.ts`). */
 interface SourceEvidencedFindingFacts {
   readonly label: 'SOURCE_EVIDENCED_DEFECT'
   readonly vulnClass: string

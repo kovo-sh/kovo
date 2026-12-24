@@ -3,23 +3,22 @@
  * trajectory replay drive the SAME function; only the `AttorneyPort` differs).
  *
  * Per lead, the host:
- *   1. projects the blinded case file from the lead's sealed Kernel-Input Snapshot plus the host-recorded
- *      same-origin observed denials (`observedDenialsOf`, raw broker wire facts) (`case-file.ts`);
- *   2. draws the per-call `submit_verdict` label permutation (`host-draw.ts`);
- *   3. hands the brief to ONE attorney conversation per lead. A lead carrying distinct-object alternate witnesses
- *      (`alternateWitnessIdsOf`) is argued on exactly ONE witness, picked `$0` by host wire facts (a witness whose
- *      probed object the probe actor was observed refused on a sibling route first, `probeObjectSiblingDenied`,
- *      attempt order otherwise): an endpoint whose witness settled `abstain.label_intentionally_open` is never
- *      re-argued on another draw (no multi-draw conviction fishing). Every lead runs concurrently; the pass is
- *      bounded only by the registered `TIER2_JUDGED_BUDGET` (`maxCalls` leads) and the run's `maxDurationMs` wall (through the caller's
- *      `signal`): no per-lead step, turn or call cap exists here. Each lead settles on its own: a lead still arguing
- *      when the wall aborts is `unsettled.wall_exhausted`, a lead whose settlement throws is `faulted.lead_fault`, and
- *      neither erases a sibling's already persisted verdict (the pass itself resolves at the abort);
+ *   1. decides at `$0` what review the lead earns (`unified-intake.ts`): a sealed LIVE effect is argued here, a probe that
+ *      was only `served` is left to the source review (`source_only`), and a vetoed one is refused;
+ *   2. projects the blinded case file from the ONE witness picked by host wire facts (an endpoint whose witness settled
+ *      `abstain.label_intentionally_open` is never re-argued on another draw: no multi-draw conviction fishing) and
+ *      draws the per-call `submit_verdict` label permutation (`host-draw.ts`);
+ *   3. hands the brief to ONE attorney conversation. At most `lanes` conversations (one sandbox each) are open at once:
+ *      the dedicated-mount path of the sandbox pool has no bound of its own. No per-lead step, turn or call cap exists;
+ *      the pass ends at the caller's `signal` (its registered wall). Each lead settles on its own: a lead still arguing
+ *      or still waiting when the wall aborts is `unsettled.wall_exhausted`, a lead whose settlement throws is
+ *      `faulted.lead_fault`, and neither erases a sibling's already persisted verdict;
  *   4. decodes the `submit_verdict` arguments fail closed, resolves every citation at the pinned intake commit
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness), and settles `judged` / `abstain`;
  *   5. before a `judged` settles, runs the port's fresh-context span-claim check (`span-claim-check.ts`) over ONLY the
  *      attorney's factual assertions, the masked lines of its cited spans, the probe JSON and its post-run requests:
- *      anything but a `consistent` report abstains `label_insufficient_evidence` (an `unwired` check, offline replay, skips it).
+ *      a contradiction abstains `span_claim_mismatch`, no usable report `span_claim_check_failed` (an `unwired` check,
+ *      offline replay, skips it).
  * Only `judged` is recorded (`policy_corroborated_assessments`, `ciExitPolicy: 0`); every `abstain` is returned with
  * its full detail on the summary (`abstentions`, advisory telemetry for the caller); nothing here writes `findings`,
  * reaches the kernel, or changes a confirmed count or CI exit code.
@@ -28,14 +27,13 @@ import { createHash } from 'node:crypto'
 import type { NamedSecret } from '../../redact.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { runBoundedParallel } from '../../core/budgets/run-safety-budgets-parallel.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import {
-  defenseCaseDocOf,
   defenseAttorneySystemPromptOf,
   type AttorneyNetwork,
   projectDefenseCaseFile,
   type ObservedDenialFact,
-  probeObjectSiblingDenied,
 } from './case-file.ts'
 import { hostDrawOf, shuffled, type HostDraw, type HostRandomSource } from './host-draw.ts'
 import type { PostRunExchange } from './post-run-exchanges.ts'
@@ -53,27 +51,34 @@ import {
   submitVerdictRejectionText,
   submitVerdictTool,
   type SubmitVerdictToolSchema,
+  type VerdictOffer,
 } from './submit-verdict.ts'
 import {
   DEFENSE_ATTORNEY_LABELS,
   settleTier2Assessment,
+  thinWireGapOf,
   type AbstainAssessment,
   type AttorneyOutcome,
   type DefenseAttorneyReply,
   type JudgedAssessment,
   type LabelPermutation,
 } from './verdict.ts'
-import { statePollutionOf } from './state-pollution.ts'
-import { checkTier2WireGate, type Tier2WireGateResult } from './wire-gate.ts'
+import type { SealedEffectSource, ThinWireSettlement } from './thin-wire-effect.ts'
+import {
+  selectUnifiedReviewCandidates,
+  type ReviewIntake,
+  type SealedEffectCase,
+} from './unified-intake.ts'
 
-/** The attorney's ENTIRE input: the shared system prompt, the case file, and this call's verdict tool. */
-export interface AttorneyBrief {
+/**
+ * The attorney's ENTIRE input: the shared system prompt, the case file, and this call's verdict tool. The
+ * `VerdictOffer` half (label order, fact scope, decoded operation) is what the decoder checks the call against.
+ */
+export interface AttorneyBrief extends VerdictOffer {
   readonly leadId: string
   readonly system: string
   readonly caseFile: string
   readonly verdictTool: SubmitVerdictToolSchema
-  /** The label permutation `verdictTool` offers (the decoder's allowlist). */
-  readonly labels: LabelPermutation
 }
 
 /**
@@ -127,12 +132,12 @@ export function checkSubmitVerdictCall(
       invocation: { kind: 'failed', detail },
     }
   }
-  const parse = decodeSubmitVerdict(args, brief.labels)
+  const parse = decodeSubmitVerdict(args, brief)
   return parse.kind === 'parsed'
     ? { kind: 'accepted', invocation: { kind: 'submitted', args } }
     : {
         kind: 'rejected',
-        toolResult: submitVerdictRejectionText(parse, brief.labels),
+        toolResult: submitVerdictRejectionText(parse, brief),
         invocation: { kind: 'submitted', args },
       }
 }
@@ -159,6 +164,8 @@ export interface Tier2JudgedPass {
    * refused 401/403 an object another persona was served 2xx on the same route template. `[]` when none.
    */
   readonly observedDenialsOf: (lead: StoredVerificationLead) => readonly ObservedDenialFact[]
+  /** The run's DB / OS sensor facts (`wire_only`: none bound). */
+  readonly effects: SealedEffectSource
   /** The host-sanitized operator `roleLabel` of a persona handle (`personaLabelOf`); `null` = none / withheld. */
   readonly personaLabelOf: (handle: string) => string | null
   /** What the attorney's `bash` reaches beyond its sandbox: it picks the system prompt's network sentence. */
@@ -168,6 +175,8 @@ export interface Tier2JudgedPass {
   readonly liveness: SourceLiveness
   readonly random: HostRandomSource
   readonly secrets: readonly NamedSecret[]
+  /** Attorney sandboxes open at once (the run's worker lanes); further leads wait, none is dropped. */
+  readonly lanes: number
   /** Aborts at the run's registered `maxDurationMs` wall (or the run's own abort). */
   readonly signal: AbortSignal
 }
@@ -182,6 +191,8 @@ export interface LeadAbstention {
 export type LeadJudgedOutcome =
   | { readonly kind: 'judged' }
   | { readonly kind: 'abstain'; readonly abstention: LeadAbstention }
+  /** No live effect was sealed: left to the source review, which settles only through the Tier 3 mint. */
+  | { readonly kind: 'source_only'; readonly leadId: string }
   | { readonly kind: 'suspected'; readonly reason: 'snapshot_unresolved' }
   | { readonly kind: 'unsettled'; readonly reason: 'wall_exhausted' }
   | { readonly kind: 'faulted'; readonly reason: 'lead_fault' }
@@ -196,6 +207,17 @@ export interface Tier2JudgedSummary {
   readonly outcomes: Readonly<Record<string, number>>
   /** Every lead that settled `abstain` before the wall, with its full detail (advisory telemetry, never a finding). */
   readonly abstentions: readonly LeadAbstention[]
+  /** Leads the wire shows no live effect for (`effect_served_only`): the source review's intake. */
+  readonly sourceOnly: readonly string[]
+  /** Conversations opened, and the most open at once (never above `lanes`). */
+  readonly argued: number
+  readonly peakSandboxes: number
+  /** Argued leads per sealed effect kind; `db_row`: those a DB sensor attested. */
+  readonly effects: {
+    readonly state_delta: number
+    readonly disclosure: number
+    readonly db_row: number
+  }
 }
 
 const labelsOf = (draw: HostDraw): LabelPermutation => {
@@ -212,73 +234,126 @@ export function alternateWitnessIdsOf(lead: StoredVerificationLead): readonly st
   return Array.isArray(raw) && raw.every((id): id is string => typeof id === 'string') ? raw : []
 }
 
-/** One witness's attorney brief plus the probe JSON its span-claim check reads (never part of the brief itself). */
-interface WitnessBrief {
-  readonly brief: AttorneyBrief
-  readonly probe: SpanClaimProbe | null
-  /** The `$0` host wire gate over this witness snapshot: a refusal abstains before any attorney call. */
-  readonly wireGate: Tier2WireGateResult
+/** The brief of one sealed case: a function of the case and the draw alone, so nothing withheld can reach it. */
+export function briefOfCase(
+  { doc, premise }: SealedEffectCase,
+  call: {
+    readonly leadId: string
+    readonly network: AttorneyNetwork
+    readonly labels: LabelPermutation
+  },
+): AttorneyBrief {
+  const offer: VerdictOffer = { labels: call.labels, ...premise }
+  return {
+    leadId: call.leadId,
+    system: defenseAttorneySystemPromptOf(call.network),
+    caseFile: projectDefenseCaseFile(doc),
+    verdictTool: submitVerdictTool(offer),
+    ...offer,
+  }
 }
 
+/** One lead ready to settle: argued, or already decided at `$0`. */
 type PreparedLead =
   | {
       readonly kind: 'briefed'
       readonly lead: StoredVerificationLead
-      /** The ONE witness argued for this lead (the top-ranked one). */
-      readonly witness: WitnessBrief
+      readonly brief: AttorneyBrief
+      /** The probe JSON the span-claim check reads (never part of the brief itself). */
+      readonly probe: SpanClaimProbe | null
+      readonly effect: SealedEffectCase['effect']
+      readonly bearing: SealedEffectCase['bearing']
     }
-  | { readonly kind: 'suspected'; readonly lead: StoredVerificationLead }
+  | {
+      readonly kind: 'decided'
+      readonly lead: StoredVerificationLead
+      readonly outcome: LeadJudgedOutcome
+    }
+
+/** The `$0` abstain of a vetoed lead (no brief exists, so the packet hash covers the refusal itself). */
+function refusedOutcome(
+  lead: StoredVerificationLead,
+  refusal: Extract<ThinWireSettlement, { readonly kind: 'refused' }>,
+): LeadJudgedOutcome {
+  const { reason, detail } = thinWireGapOf(refusal)
+  const assessment: AbstainAssessment = {
+    tier: 'abstain',
+    ciExitPolicy: 0,
+    operation: operationOf(lead),
+    reason,
+    detail,
+    packetSha256: sha256Of([lead.id, reason, detail]),
+  }
+  return { kind: 'abstain', abstention: { lead, assessment, reply: null } }
+}
+
+const operationOf = (lead: StoredVerificationLead): string =>
+  `${lead.method.toUpperCase()} ${lead.pathTemplate}`
+const sha256Of = (value: unknown): string =>
+  createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 /** Build every brief BEFORE any call (one draw sequence in lead order: a seeded replay is exact). */
 function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedLead[] {
-  return pass.leads.map(lead => {
-    const snapshot = pass.snapshotOf(lead)
-    if (snapshot === null) return { kind: 'suspected', lead }
-    const observedDenials = pass.observedDenialsOf(lead)
-    const alternates = alternateWitnessIdsOf(lead).flatMap(kisSnapshotId => {
-      const alt = pass.snapshotOf({ ...lead, kisSnapshotId })
-      return alt === null ? [] : [alt]
-    })
-    // Stable: the first sibling-denied witness, else the lead's own witness (attempt order).
-    const witnesses = [snapshot, ...alternates]
-    const deniedWitness = witnesses.find(s => probeObjectSiblingDenied(observedDenials, s, lead))
-    // One polluted witness taints the lead: a cleaner attempt on the same operation never argues around it.
-    const polluted = witnesses.find(s => statePollutionOf(s) !== null)
-    const witness = polluted ?? deniedWitness ?? snapshot
-    const doc = defenseCaseDocOf({
-      lead,
-      snapshot: witness,
-      secrets: pass.secrets,
-      draw,
-      observedDenials,
-      personaLabelOf: pass.personaLabelOf,
-    })
-    const labels = labelsOf(draw)
-    return {
-      kind: 'briefed',
-      lead,
-      witness: {
-        brief: {
-          leadId: lead.id,
-          system: defenseAttorneySystemPromptOf(pass.network),
-          caseFile: projectDefenseCaseFile(doc),
-          verdictTool: submitVerdictTool(labels),
-          labels,
-        },
-        probe: spanClaimProbeOf(doc),
-        wireGate: checkTier2WireGate(
-          witness,
-          deniedWitness === undefined ? 'not_observed' : 'probed_object_refused',
-        ),
+  const intake = selectUnifiedReviewCandidates(
+    {
+      leads: pass.leads,
+      witnessesOf: lead => {
+        const own = pass.snapshotOf(lead)
+        if (own === null) return []
+        const alternates = alternateWitnessIdsOf(lead).flatMap(kisSnapshotId => {
+          const alt = pass.snapshotOf({ ...lead, kisSnapshotId })
+          return alt === null ? [] : [alt]
+        })
+        return [own, ...alternates]
       },
+      observedDenialsOf: pass.observedDenialsOf,
+      effects: pass.effects,
+      secrets: pass.secrets,
+      personaLabelOf: pass.personaLabelOf,
+    },
+    draw,
+  )
+  return intake.map((entry: ReviewIntake): PreparedLead => {
+    const { lead } = entry
+    const decided = (outcome: LeadJudgedOutcome): PreparedLead => ({
+      kind: 'decided',
+      lead,
+      outcome,
+    })
+    switch (entry.kind) {
+      case 'snapshot_unresolved':
+        return decided({ kind: 'suspected', reason: 'snapshot_unresolved' })
+      case 'refused':
+        return decided(refusedOutcome(lead, entry.refusal))
+      case 'review':
+        break
+      default:
+        return assertNever(entry, 'ReviewIntake')
+    }
+    const { case: reviewCase } = entry
+    switch (reviewCase.kind) {
+      case 'source_only':
+        return decided({ kind: 'source_only', leadId: lead.id })
+      case 'sealed_effect':
+        return {
+          kind: 'briefed',
+          lead,
+          brief: briefOfCase(reviewCase, {
+            leadId: lead.id,
+            network: pass.network,
+            labels: labelsOf(draw),
+          }),
+          probe: spanClaimProbeOf(reviewCase.doc),
+          effect: reviewCase.effect,
+          bearing: reviewCase.bearing,
+        }
+      default:
+        return assertNever(reviewCase, 'ReviewCase')
     }
   })
 }
 
-/**
- * The fresh-context span-claim gate on a would-be `judged` verdict: only a `consistent` report keeps it; a
- * contradiction, an undecodable report or a check fault abstains `label_insufficient_evidence` (fail closed).
- */
+/** The fresh-context span-claim gate on a would-be `judged` verdict: only a `consistent` report keeps it (fail closed). */
 async function spanClaimGated(
   pass: Tier2JudgedPass,
   verdict: JudgedAssessment,
@@ -305,10 +380,13 @@ async function spanClaimGated(
         executedBranchData: reply.executedBranchData,
         executedBranchPolicy: reply.executedBranchPolicy,
         restrictionBasis: reply.restrictionBasis,
-        citedSpans: verdict.citedSpans.map(span => ({
+        requirementBasis: reply.requirementBasis,
+        // Index-aligned: a judged verdict verified every citation of the reply, in order.
+        citedSpans: verdict.citedSpans.map((span, i) => ({
           path: span.path,
           startLine: span.startLine,
           endLine: span.endLine,
+          role: reply.citations[i]!.role,
           text: maskedSpanText(pass.liveness, pass.repo, span),
         })),
         probe,
@@ -324,33 +402,18 @@ async function spanClaimGated(
     tier: 'abstain',
     ciExitPolicy: 0,
     operation: verdict.operation,
-    reason: 'label_insufficient_evidence',
-    detail: `INSUFFICIENT_EVIDENCE: span_claim_${finding.kind}: ${finding.detail}`,
+    reason: finding.kind === 'contradicted' ? 'span_claim_mismatch' : 'span_claim_check_failed',
+    detail: finding.detail,
     packetSha256: verdict.packetSha256,
   }
 }
 
 async function judge(
   pass: Tier2JudgedPass,
-  lead: StoredVerificationLead,
-  witness: WitnessBrief,
+  { lead, brief, probe, effect, bearing }: Extract<PreparedLead, { readonly kind: 'briefed' }>,
 ): Promise<LeadJudgedOutcome> {
-  const { brief } = witness
-  const packetSha256 = createHash('sha256').update(JSON.stringify(brief)).digest('hex')
-  const operation = `${lead.method.toUpperCase()} ${lead.pathTemplate}`
-  const { wireGate } = witness
-  if (!wireGate.ok) {
-    // `$0`: the recorded wire cannot carry the restriction claim, so no attorney conversation is opened.
-    const assessment: AbstainAssessment = {
-      tier: 'abstain',
-      ciExitPolicy: 0,
-      operation,
-      reason: wireGate.reason,
-      detail: wireGate.detail,
-      packetSha256,
-    }
-    return { kind: 'abstain', abstention: { lead, assessment, reply: null } }
-  }
+  const packetSha256 = sha256Of(brief)
+  const operation = operationOf(lead)
   let invocation: AttorneyInvocation
   try {
     invocation = await pass.attorney.argue(brief, pass.signal)
@@ -360,7 +423,7 @@ async function judge(
   let outcome: AttorneyOutcome
   if (invocation.kind === 'failed') outcome = { kind: 'failed', detail: invocation.detail }
   else {
-    const parse = decodeSubmitVerdict(invocation.args, brief.labels)
+    const parse = decodeSubmitVerdict(invocation.args, brief)
     switch (parse.kind) {
       case 'malformed':
         outcome = { kind: 'malformed', parse }
@@ -381,14 +444,19 @@ async function judge(
         return assertNever(parse, 'SubmitVerdictDecode')
     }
   }
-  const settled = settleTier2Assessment({ operation, packetSha256, outcome, wireGate })
+  const settled = settleTier2Assessment({
+    operation,
+    packetSha256,
+    outcome,
+    thinWire: { kind: 'live_effect', effect, bearing },
+  })
   const verdict =
     settled.tier === 'judged' && outcome.kind === 'replied'
       ? await spanClaimGated(
           pass,
           settled,
           outcome.reply,
-          witness.probe,
+          probe,
           invocation.kind === 'submitted_after_live' ? invocation.postRun : [],
         )
       : settled
@@ -420,6 +488,8 @@ const outcomeKey = (o: LeadJudgedOutcome): string => {
       return 'judged'
     case 'abstain':
       return `abstain.${o.abstention.assessment.reason}`
+    case 'source_only':
+      return 'source_only'
     case 'suspected':
     case 'unsettled':
     case 'faulted':
@@ -429,32 +499,46 @@ const outcomeKey = (o: LeadJudgedOutcome): string => {
   }
 }
 
-/** Corroborate every lead concurrently (one fresh attorney conversation per lead, each settling on its own). */
+/** Argue every live-effect lead, at most `lanes` at once (one fresh conversation per lead, each settling on its own). */
 export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2JudgedSummary> {
   const prepared = prepare(pass, hostDrawOf(pass.random))
+  const briefed = prepared.flatMap(p => (p.kind === 'briefed' ? [p] : []))
   let onAbort = (): void => undefined
   const aborted = new Promise<LeadJudgedOutcome>(resolve => {
     onAbort = () => resolve(WALL_EXHAUSTED)
     if (pass.signal.aborted) onAbort()
     else pass.signal.addEventListener('abort', onAbort, { once: true })
   })
-  let results: PromiseSettledResult<LeadJudgedOutcome>[]
+  let argued = 0
+  let open = 0
+  let peakSandboxes = 0
+  const argueOne = async (p: (typeof briefed)[number]): Promise<LeadJudgedOutcome> => {
+    argued += 1
+    open += 1
+    peakSandboxes = Math.max(peakSandboxes, open)
+    try {
+      return await Promise.race([judge(pass, p), aborted])
+    } catch {
+      return { kind: 'faulted', reason: 'lead_fault' }
+    } finally {
+      open -= 1
+    }
+  }
+  const outcomeOf = new Map<PreparedLead, LeadJudgedOutcome>()
   try {
-    results = await Promise.allSettled(
-      prepared.map(p =>
-        p.kind === 'suspected'
-          ? Promise.resolve<LeadJudgedOutcome>({ kind: 'suspected', reason: 'snapshot_unresolved' })
-          : Promise.race([judge(pass, p.lead, p.witness), aborted]),
-      ),
-    )
+    const results = await runBoundedParallel(briefed, pass.lanes, argueOne, {
+      signal: pass.signal,
+    })
+    // `argueOne` never rejects, so a failed record is a lead the abort kept from starting.
+    results.forEach((r, i) => outcomeOf.set(briefed[i]!, r.ok ? r.value : WALL_EXHAUSTED))
   } finally {
     pass.signal.removeEventListener('abort', onAbort)
   }
-  const settled = results.map((r): LeadJudgedOutcome =>
-    r.status === 'fulfilled' ? r.value : { kind: 'faulted', reason: 'lead_fault' },
-  )
+  const settled = prepared.map(p => (p.kind === 'decided' ? p.outcome : outcomeOf.get(p)!))
   const outcomes: Record<string, number> = {}
   for (const o of settled) outcomes[outcomeKey(o)] = (outcomes[outcomeKey(o)] ?? 0) + 1
+  const effectCount = (hit: (e: SealedEffectCase['effect']) => boolean): number =>
+    briefed.filter(p => hit(p.effect)).length
   return {
     leads: prepared.length,
     judged: settled.filter(o => o.kind === 'judged').length,
@@ -462,5 +546,13 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     faulted: settled.filter(o => o.kind === 'faulted').length,
     outcomes,
     abstentions: settled.flatMap(o => (o.kind === 'abstain' ? [o.abstention] : [])),
+    sourceOnly: settled.flatMap(o => (o.kind === 'source_only' ? [o.leadId] : [])),
+    argued,
+    peakSandboxes,
+    effects: {
+      state_delta: effectCount(e => e.kind === 'state_delta'),
+      disclosure: effectCount(e => e.kind === 'disclosure'),
+      db_row: effectCount(e => e.kind === 'state_delta' && e.plane === 'db_row'),
+    },
   }
 }

@@ -14,6 +14,10 @@ import {
   probeObjectSiblingDenied,
   type ObservedDenialFact,
 } from '../../../src/server/verify/policy-corroboration/case-file.ts'
+import type {
+  SealedDbEffectFact,
+  SealedDbEffectPort,
+} from '../../../src/server/core/ports/sealed-effect-witness.ts'
 import {
   pinRepoIntake,
   type PinnedRepo,
@@ -326,6 +330,48 @@ export function g4SnapshotOf(
   const read = readKernelInputSnapshot(JSON.stringify(snapshot), KIS_INLINE_ONLY)
   if (!read.ok) throw new G4FixtureError(`${c.id}: synthesized capsule unreadable (${read.reason})`)
   return read.snapshot
+}
+
+/**
+ * SYNTHETIC DB sensor facts of the corpus: every write item changed one row, except a zero-row no-op, whose clean bracket
+ * saw none. The wire tables record no owner readback for most writes, so without a sensor the production thin wire
+ * leaves them to the source review (`served_only`); with these facts the same items reach the Tier 2 reviewer.
+ */
+export function g4SensorFactsOf(cases: readonly G4Case[]): SealedDbEffectPort {
+  const factOf = new Map(
+    cases
+      .filter(c => c.method !== 'GET' && c.method !== 'HEAD')
+      .map((c): [string, SealedDbEffectFact] => {
+        const probeExchangeId = `${c.id}.${c.wireTruthTable.findIndex(r => r.slot === 'probe') + 1}`
+        const custody = {
+          probeExchangeId,
+          plane: 'db_row',
+          custody: 'bracketed_clean',
+          captureIntegrity: 'complete',
+          attestationSha256: `synthetic:${c.id}`,
+        } as const
+        return [
+          probeExchangeId,
+          c.archetype === 'zero_row_noop_write'
+            ? { ...custody, kind: 'db_row_noop' }
+            : {
+                ...custody,
+                kind: 'db_row_mutation',
+                table: 'synthetic',
+                rowKeyDigest: c.id,
+                changedColumns: ['synthetic'],
+              },
+        ]
+      }),
+  )
+  return {
+    kind: 'bound',
+    // The P2 overlay renames every exchange id to `<note>#<id>`; the sensor keyed its fact on the id itself.
+    effectForProbe: (_runId, id) => {
+      const fact = factOf.get(id.slice(id.lastIndexOf('#') + 1))
+      return fact === undefined ? null : { ...fact, probeExchangeId: id }
+    },
+  }
 }
 
 /** The item's observed denials, through the production run index over its recorded sibling exchanges. */

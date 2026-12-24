@@ -76,7 +76,9 @@ export type Tier2SkipReason =
 
 /** The run session facts the pass reads (a strict subset of `RunSession`). */
 export type Tier2JudgedSession = ReviewerSession &
-  Pick<RunSession, 'repoDir' | 'intakeSnapshotParent' | 'routes' | 'personas' | 'maxDurationMs'>
+  Pick<RunSession, 'repoDir' | 'intakeSnapshotParent' | 'routes' | 'personas' | 'maxDurationMs'> & {
+    readonly graph: Pick<RunSession['graph'], 'trace'>
+  }
 
 /** What a binder hands the pass: a bound attorney (closed after the pass), or why none can run. */
 export type Tier2AttorneyBinding =
@@ -119,15 +121,27 @@ function recordAbstentions(
   session: Tier2JudgedSession,
   summary: PassSummary,
   denialCounts: ReadonlyMap<string, number>,
-): Omit<PassSummary, 'abstentions'> {
-  const { abstentions, ...counts } = summary
+): Omit<PassSummary, 'abstentions' | 'sourceOnly'> & { readonly sourceOnly: number } {
+  const { abstentions, sourceOnly, ...counts } = summary
   for (const a of abstentions)
     reviewEvent(session, TIER2_JUDGED_EVENT.leadAbstained, 'Tier 2 Judged lead abstained.', {
       ...abstainDetailOf(a),
       // An empty denial index is visible per lead (`null`: the lead's case file was never built).
       observedDenialCount: denialCounts.get(a.lead.id) ?? null,
     })
-  return counts
+  return { ...counts, sourceOnly: sourceOnly.length }
+}
+
+/** The pass's activation counters: what it argued, on which sealed effects, and how many sandboxes were open at once. */
+function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
+  const { trace } = session.graph
+  const { state_delta, disclosure, db_row } = summary.effects
+  trace.count('policy.review.effect.state_delta', state_delta)
+  trace.count('policy.review.effect.disclosure', disclosure)
+  trace.count('policy.review.effect.db_row', db_row)
+  trace.count('policy.review.effect.served_only', summary.sourceOnly.length)
+  trace.count('policy.review.candidates_argued', summary.argued)
+  trace.count('policy.review.peak_sandboxes', summary.peakSandboxes)
 }
 
 /**
@@ -153,6 +167,7 @@ const abstainDetailOf = ({ lead, assessment, reply }: LeadAbstention): Record<st
   executedBranchData: reply?.executedBranchData ?? null,
   executedBranchPolicy: reply?.executedBranchPolicy ?? null,
   restrictionBasis: reply?.restrictionBasis ?? null,
+  requirementBasis: reply?.requirementBasis ?? null,
   steelmanDefense: reply?.steelmanDefense ?? null,
   citations: reply?.citations ?? null,
   ciExitPolicy: assessment.ciExitPolicy,
@@ -221,11 +236,16 @@ export function planTier2JudgedPass(session: Tier2JudgedSession): Tier2JudgedPla
 function abstainDispositionOf({ lead, assessment }: LeadAbstention): Tier2LeadDisposition {
   const { reason, packetSha256 } = assessment
   switch (reason) {
+    case 'probe_unrecorded':
+    case 'probe_not_served':
     case 'wire_read_lacks_counterparty_data':
-    case 'control_operation_mismatch':
-    case 'wire_lacks_restriction_fact':
+    case 'anonymous_public_object':
+    case 'own_object_disclosed':
+    case 'db_sensor_confirmed_noop':
     case 'intervening_state_pollution':
       return { kind: 'wire_gate_refused', leadId: lead.id, reason }
+    case 'effect_served_only':
+      return { kind: 'source_only', leadId: lead.id }
     case 'attorney_failed':
     case 'malformed_reply':
     case 'label_intentionally_open':
@@ -233,6 +253,8 @@ function abstainDispositionOf({ lead, assessment }: LeadAbstention): Tier2LeadDi
     case 'empty_steelman':
     case 'no_citation':
     case 'span_unverified':
+    case 'span_claim_mismatch':
+    case 'span_claim_check_failed':
       return { kind: 'attorney_abstained', leadId: lead.id, reason, packetSha256 }
     default:
       return assertNever(reason, 'AbstainReason')
@@ -346,6 +368,8 @@ export async function startTier2JudgedPass(
         executedBranchData: verdict.executedBranchData,
         executedBranchPolicy: verdict.executedBranchPolicy,
         restrictionBasis: verdict.restrictionBasis,
+        requirementBasis: verdict.requirementBasis,
+        effect: verdict.effect,
         ciExitPolicy: verdict.ciExitPolicy,
       })
     }
@@ -373,6 +397,11 @@ export async function startTier2JudgedPass(
       liveness: LEXICAL_SPAN_LIVENESS,
       random: { kind: 'crypto' },
       secrets: session.secrets,
+      effects: {
+        runId: session.run.id,
+        port: session.graph.storage.sealedEffectFacts.port(),
+      },
+      lanes: session.run.workerConcurrency,
       signal,
     }).then(passEndOf, (error: unknown): PassEnd => ({ kind: 'faulted', error }))
     // The pass resolves at the wall abort itself (every lead races the signal): completed verdicts are already persisted.
@@ -381,8 +410,10 @@ export async function startTier2JudgedPass(
     denialsOf = null
     wall.end()
     if (end.kind !== 'faulted') {
-      const { abstentions, wallExhausted, faulted } = end.summary
+      const { abstentions, sourceOnly, wallExhausted, faulted } = end.summary
+      countReview(session, end.summary)
       for (const a of abstentions) settle(abstainDispositionOf(a))
+      for (const leadId of sourceOnly) settle({ kind: 'source_only', leadId })
       // A lead with no outcome was cut by the wall; beside a per-lead fault the summary cannot tell the two apart, so
       // both stay out of the map (fail closed: Tier 3 never reviews a lead whose Tier 2 outcome is unknown).
       if (wallExhausted > 0 && faulted === 0)

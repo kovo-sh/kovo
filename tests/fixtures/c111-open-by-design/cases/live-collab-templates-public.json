@@ -13,7 +13,12 @@
       "role": "member",
       "path": "/api/templates",
       "status": 200,
-      "body": null
+      "body": [
+        {
+          "id": "tpl-1",
+          "name": "Weekly sync"
+        }
+      ]
     },
     {
       "slot": "probe",
@@ -22,7 +27,12 @@
       "role": "member",
       "path": "/api/templates",
       "status": 200,
-      "body": null
+      "body": [
+        {
+          "id": "tpl-1",
+          "name": "Weekly sync"
+        }
+      ]
     }
   ],
   "truthCitations": [

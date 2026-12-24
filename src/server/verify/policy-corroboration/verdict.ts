@@ -8,15 +8,20 @@
  *   - its `steelmanDefense` (written before the label) is non-empty after trimming;
  *   - it cites >= 1 span and EVERY cited span resolved at the run's pinned intake commit (`git show`) onto executable
  *     source (span-attestor);
- *   - the `$0` host wire gate (`wire-gate.ts`) passed on the witness snapshot.
+ *   - the `$0` thin wire (`thin-wire-effect.ts`) sealed a LIVE effect on the witness snapshot: a success status alone
+ *     (`served_only`) never mints one, whatever the reviewer concluded.
  * Anything else settles `abstain` with the exact reason (fail closed; no partial credit for some verified spans).
  */
 import { JUDGED_EXPORTED_TIER } from '../../../lead.ts'
 import type { PolicyCorroboratedVerdict } from '../../../shared/brands.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import type { CitedSpan, SpanCitation, SpanVerification } from './span-attestor.ts'
-import type { VerdictFacts } from './submit-verdict.ts'
-import type { Tier2WireGateResult } from './wire-gate.ts'
+import type { CitedSpan, SpanVerification } from './span-attestor.ts'
+import type {
+  LiveEffectWitness,
+  ThinWireRefusalReason,
+  ThinWireSettlement,
+} from './thin-wire-effect.ts'
+import type { RoledCitation, SourceReviewFacts } from './verdict-facts-shared.ts'
 
 export { JUDGED_EXPORTED_TIER } from '../../../lead.ts'
 
@@ -35,15 +40,15 @@ export type LabelPermutation = readonly [
 ]
 
 /**
- * A structurally valid verdict call: the violation case and the steelman are argued before the label. Its four
- * structured facts (`VerdictFacts`) are kept whole: the span-claim check tests each against the cited bytes, and a
+ * A structurally valid verdict call: the violation case and the steelman are argued before the label. Its
+ * structured facts (`SourceReviewFacts`) are kept whole: the span-claim check tests each against the cited bytes, and a
  * `judged` verdict persists each for post-run audit.
  */
-export interface DefenseAttorneyReply extends VerdictFacts {
+export interface DefenseAttorneyReply extends SourceReviewFacts {
   readonly violationCase: string
   readonly steelmanDefense: string
   readonly label: DefenseAttorneyLabel
-  readonly citations: readonly SpanCitation[]
+  readonly citations: readonly RoledCitation[]
 }
 
 export type MalformedReplyReason =
@@ -61,7 +66,7 @@ export type ParsedDefenseAttorneyReply =
   | { readonly kind: 'malformed'; readonly reason: MalformedReplyReason; readonly detail: string }
 
 /** The facts a Tier 2 Judged assessment carries beside its brand (`tier: 'judged'`, `ciExitPolicy: 0`). */
-export interface JudgedAssessmentFacts extends VerdictFacts {
+export interface JudgedAssessmentFacts extends SourceReviewFacts {
   /** The exported tier token every operator-facing projection shows (`src/lead.ts#ExportedTier`). */
   readonly exportedTier: typeof JUDGED_EXPORTED_TIER
   readonly operation: string
@@ -70,6 +75,8 @@ export interface JudgedAssessmentFacts extends VerdictFacts {
   readonly violationCase: string
   readonly steelmanDefense: string
   readonly citedSpans: readonly CitedSpan[]
+  /** The host-sealed effect the conviction is about. */
+  readonly effect: LiveEffectWitness
   /** SHA-256 of the exact brief the attorney saw (system prompt + case file + label order). */
   readonly packetSha256: string
 }
@@ -88,10 +95,13 @@ export type AbstainReason =
   | 'empty_steelman'
   | 'no_citation'
   | 'span_unverified'
-  | 'wire_read_lacks_counterparty_data'
-  | 'control_operation_mismatch'
-  | 'wire_lacks_restriction_fact'
-  | 'intervening_state_pollution'
+  /** The fresh-context check found the argued facts contradicted by the cited lines or the probe. */
+  | 'span_claim_mismatch'
+  /** That check returned no usable report. */
+  | 'span_claim_check_failed'
+  /** The probe left no live effect: only a source review (Tier 3) may argue it. */
+  | 'effect_served_only'
+  | ThinWireRefusalReason
 
 export interface AbstainAssessment {
   readonly tier: 'abstain'
@@ -121,8 +131,63 @@ export interface SettleInput {
   readonly operation: string
   readonly packetSha256: string
   readonly outcome: AttorneyOutcome
-  /** The `$0` host wire gate over the witness snapshot (`wire-gate.ts`): a refusal can never settle `judged`. */
-  readonly wireGate: Tier2WireGateResult
+  /** The `$0` thin wire over the witness snapshot: only a `live_effect` can settle `judged`. */
+  readonly thinWire: ThinWireSettlement
+}
+
+type Gap = { readonly reason: AbstainReason; readonly detail: string }
+
+/** Why a snapshot without a live effect can never settle `judged` (known before any reviewer is asked). */
+export function thinWireGapOf(
+  thinWire: Exclude<ThinWireSettlement, { readonly kind: 'live_effect' }>,
+): Gap {
+  switch (thinWire.kind) {
+    case 'refused':
+      return { reason: thinWire.reason, detail: thinWire.detail }
+    case 'source_only':
+      return {
+        reason: 'effect_served_only',
+        detail: `status ${thinWire.witness.status} with no disclosed data and no observed state change`,
+      }
+    default:
+      return assertNever(thinWire, 'ThinWireSettlement')
+  }
+}
+
+/** The reply's own gap (label, steelman, citations), or every citation verified. */
+export function replyGapOf(
+  reply: DefenseAttorneyReply,
+  checks: readonly SpanVerification[],
+): Gap | { readonly verified: readonly CitedSpan[] } {
+  switch (reply.label) {
+    case 'INTENTIONALLY_OPEN_OR_UNSPECIFIED':
+      return { reason: 'label_intentionally_open', detail: reply.label }
+    case 'INSUFFICIENT_EVIDENCE':
+      return { reason: 'label_insufficient_evidence', detail: reply.label }
+    case 'EXPLICIT_RESTRICTION_VIOLATED':
+      break
+    default:
+      return assertNever(reply.label, 'DefenseAttorneyLabel')
+  }
+  if (reply.steelmanDefense.trim().length === 0)
+    return { reason: 'empty_steelman', detail: 'steelmanDefense is blank' }
+  if (checks.length === 0 || checks.length !== reply.citations.length)
+    return {
+      reason: 'no_citation',
+      detail: `${reply.citations.length} citations, ${checks.length} checks`,
+    }
+  const verified: CitedSpan[] = []
+  for (const check of checks) {
+    if (check.kind === 'rejected') {
+      const { path, startLine, endLine } = check.citation
+      return {
+        reason: 'span_unverified',
+        detail: `${path}:${startLine}-${endLine}: ${check.reason}`,
+      }
+    }
+    verified.push(check.span)
+  }
+  return { verified }
 }
 
 /** The deterministic host gate (pure): `judged` only on the full conjunction in the module comment. */
@@ -147,29 +212,16 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
       return assertNever(outcome, 'AttorneyOutcome')
   }
   const { reply, checks } = outcome
-  switch (reply.label) {
-    case 'INTENTIONALLY_OPEN_OR_UNSPECIFIED':
-      return abstain('label_intentionally_open', reply.label)
-    case 'INSUFFICIENT_EVIDENCE':
-      return abstain('label_insufficient_evidence', reply.label)
-    case 'EXPLICIT_RESTRICTION_VIOLATED':
-      break
-    default:
-      return assertNever(reply.label, 'DefenseAttorneyLabel')
+  const settled = replyGapOf(reply, checks)
+  // An acquittal keeps its own reason: the reviewer's answer outranks the wire's silence.
+  if (reply.label !== 'EXPLICIT_RESTRICTION_VIOLATED' && 'reason' in settled)
+    return abstain(settled.reason, settled.detail)
+  const { thinWire } = input
+  if (thinWire.kind !== 'live_effect') {
+    const gap = thinWireGapOf(thinWire)
+    return abstain(gap.reason, gap.detail)
   }
-  if (!input.wireGate.ok) return abstain(input.wireGate.reason, input.wireGate.detail)
-  if (reply.steelmanDefense.trim().length === 0)
-    return abstain('empty_steelman', 'steelmanDefense is blank')
-  if (checks.length === 0 || checks.length !== reply.citations.length)
-    return abstain('no_citation', `${reply.citations.length} citations, ${checks.length} checks`)
-  const verified: CitedSpan[] = []
-  for (const check of checks) {
-    if (check.kind === 'rejected') {
-      const { path, startLine, endLine } = check.citation
-      return abstain('span_unverified', `${path}:${startLine}-${endLine}: ${check.reason}`)
-    }
-    verified.push(check.span)
-  }
+  if ('reason' in settled) return abstain(settled.reason, settled.detail)
   // The single mint of the Tier 2 brand, reached only after the full conjunction above held (the literal is typed
   // first, so a missing or misspelled fact is a `tsc` error rather than hidden by the brand assertion).
   const judged: JudgedAssessmentFacts & Pick<JudgedAssessment, 'tier' | 'ciExitPolicy'> = {
@@ -183,8 +235,10 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
     executedBranchData: reply.executedBranchData,
     executedBranchPolicy: reply.executedBranchPolicy,
     restrictionBasis: reply.restrictionBasis,
+    requirementBasis: reply.requirementBasis,
     steelmanDefense: reply.steelmanDefense,
-    citedSpans: verified,
+    citedSpans: settled.verified,
+    effect: thinWire.effect,
     packetSha256,
   }
   return judged as JudgedAssessment

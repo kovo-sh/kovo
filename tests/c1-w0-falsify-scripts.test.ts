@@ -32,6 +32,7 @@ import { DEFAULT_PROVIDER } from '../src/domain/provider.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { bothRoles } from './helpers/review-offer.ts'
 import { PREMISE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -283,14 +284,14 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
     assert.equal(missing.stdout, '')
   })
 
-  test('screen --dry-run: both arms validate offline and the G4 gate-on reach is 48 of 89', async t => {
+  test('screen --dry-run: both arms validate offline and the G4 gate-on reach is 77 of 89', async t => {
     const [dry, neither] = await Promise.all([
       run(t, SCREEN, '--dry-run', '--json'),
       run(t, SCREEN),
     ])
     assert.equal(dry.status, 0, dry.stderr)
     const report = JSON.parse(dry.stdout) as ReturnType<typeof dryRun>
-    assert.deepEqual(report.strata.g4_open, { cases: 89, gatePassed: 48 })
+    assert.deepEqual(report.strata.g4_open, { cases: 89, gatePassed: 77 })
     assert.ok(report.strata.write_decoy.cases >= 24, dry.stdout)
     assert.ok(!report.shortStrata.some(s => s.startsWith('write_decoy')), dry.stdout)
     assert.ok(report.wireWriteAcceptedNoReadback > 0)
@@ -319,6 +320,7 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
       platformGlobalAuthority: 'none',
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
+      requirementBasis: 'executable_production_code',
       label: 'EXPLICIT_RESTRICTION_VIOLATED',
       citations: [],
     }
@@ -414,11 +416,12 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
           platformGlobalAuthority: 'none',
           executedBranchData: 'tenant_private_or_state_change',
           executedBranchPolicy: 'restricted_or_bypassed',
+          requirementBasis: 'executable_production_code',
           ...(ctx.systemPrompt.includes('restrictionBasis')
             ? { restrictionBasis: 'same_entity_read_restricted' }
             : {}),
           label: convict ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-          citations: convict ? violation.item.truthCitations : [],
+          citations: convict ? violation.item.truthCitations.flatMap(bothRoles) : [],
         }
         // Turn 1 is malformed: the tool result must reach the model, which then resubmits.
         const first = ctx.toolOutputs.length === 0

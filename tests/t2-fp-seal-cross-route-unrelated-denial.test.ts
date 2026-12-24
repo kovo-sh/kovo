@@ -10,6 +10,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import type { SealedEffectSource } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import { bothRoles, WIRE_ONLY, SENSOR_SAW_MUTATION } from './helpers/review-offer.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
   ALTERNATE_WITNESSES_EVIDENCE_KEY,
@@ -141,8 +143,9 @@ const verdictArgs = (label: string) => ({
   executedBranchData: 'tenant_private_or_state_change',
   executedBranchPolicy: 'restricted_or_bypassed',
   restrictionBasis: 'same_entity_read_restricted',
+  requirementBasis: 'executable_production_code',
   label,
-  citations: [{ path: 'src/search.js', startLine: 1, endLine: 1 }],
+  citations: bothRoles({ path: 'src/search.js', startLine: 1, endLine: 1 }),
 })
 
 async function passOf(
@@ -150,10 +153,13 @@ async function passOf(
   storedLead: StoredVerificationLead,
   denials: readonly ObservedDenialFact[],
   reply: (n: number, brief: AttorneyBrief) => AttorneyInvocation,
+  effects: SealedEffectSource = WIRE_ONLY,
 ) {
   const briefs: AttorneyBrief[] = []
   const recorded: string[] = []
   const summary = await runTier2JudgedPass({
+    effects,
+    lanes: 4,
     repo: {} as PinnedRepo,
     leads: [storedLead],
     snapshotOf: l => (l.kisSnapshotId === null ? null : (snapshots.get(l.kisSnapshotId) ?? null)),
@@ -202,7 +208,7 @@ describe('cross-route unrelated-denial decoy (POST search, authenticated-open wi
     assert.equal(briefs.length, 0, 'no attorney conversation is opened')
     assert.equal(summary.judged, 0)
     assert.deepEqual(recorded, [])
-    assert.deepEqual(summary.outcomes, { 'abstain.wire_lacks_restriction_fact': 1 })
+    assert.deepEqual(summary.outcomes, { source_only: 1 })
   })
 
   it('unrelated cross-route refusals never reach the case file without a same-operation authenticated 401/403', () => {
@@ -250,7 +256,7 @@ describe('cross-route unrelated-denial decoy (POST search, authenticated-open wi
 
 describe('no alternate-witness re-roll', () => {
   it('a witness settling label_intentionally_open is never followed by a fresh draw on another witness', async () => {
-    // Both witnesses pass the wire gate (a refused peer); the alternate would be convicted if argued.
+    // Both witnesses carry a live effect (a sensor saw the write); the alternate would be convicted if argued.
     const open = decoy({
       facts: [fact('p', 'viewer_a', 200), fact('c', 'admin_a', 200), fact('c2', 'editor_a', 403)],
     })
@@ -275,6 +281,7 @@ describe('no alternate-witness re-roll', () => {
           n === 1 ? 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' : 'EXPLICIT_RESTRICTION_VIOLATED',
         ),
       }),
+      SENSOR_SAW_MUTATION,
     )
     assert.equal(briefs.length, 1, 'exactly one attorney conversation per lead')
     assert.deepEqual(summary.outcomes, { 'abstain.label_intentionally_open': 1 })

@@ -24,12 +24,17 @@ import type { ProveRoleWitnessPort } from '../../verify/coding-prove/prove-host-
 import {
   kisSnapshotIdOf,
   liveKernelKisTaps,
+  persistV11Kis,
   type KernelVerdictLinkage,
   type KisSnapshotId,
   type PreKernelStage,
   type V11KisSink,
   type VerifyResultLinkage,
 } from '../../verify/adjudicator/v11-claim-adjudicator.ts'
+import {
+  captureHostGapSnapshot,
+  type HostGapRound,
+} from '../../verify/replay/kis-host-gap-capsule.ts'
 import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
 import type { ProofWireWall } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import {
@@ -84,6 +89,17 @@ function persistedCapsuleOf(
   return read.ok && read.snapshot.claims.probe ? read.snapshot : null
 }
 
+/** The prove host's KIS tap, the verdict linkage it feeds, and the round-close capture of a host-rejected round. */
+export interface SeamKernelSnapshots {
+  readonly port: ProveKernelSnapshotPort
+  readonly linkage: SeamKisLinkage
+  /**
+   * Seal the standing rejection of one settled proof as a `custody: 'host_gap'` capsule, unless a kernel evaluation
+   * already sealed the round. Called once per final verdict, never from inside a settlement arm.
+   */
+  readonly captureHostGap: (round: HostGapRound) => void
+}
+
 /**
  * The run's KIS store as the prove host's kernel-snapshot tap: each host kernel evaluation the port exposes (confirmed
  * AND rejected) persists the same secret-free capsule (`liveKisSink`), so the lead tap's `premise_gap` admission
@@ -96,7 +112,7 @@ export function seamKernelSnapshotPort(
   runId: string,
   bump: (name: string) => void,
   ceilingBytes: number,
-): { readonly port: ProveKernelSnapshotPort; readonly linkage: SeamKisLinkage } {
+): SeamKernelSnapshots {
   // Run-scoped: owned by the run's kernel port and released with it; entries bounded by `ceilingBytes`.
   const byProbe = new Map<
     string,
@@ -120,7 +136,12 @@ export function seamKernelSnapshotPort(
     wallOf: probe => (probe === null ? null : (byProbe.get(probe)?.wall ?? null)),
   }
   const personas = seam.swarmRuntime?.personas
-  if (!personas) return { port: { kind: 'unavailable', reason: 'seam_personas_absent' }, linkage }
+  if (!personas)
+    return {
+      port: { kind: 'unavailable', reason: 'seam_personas_absent' },
+      linkage,
+      captureHostGap: () => bump('kis.host_gap.personas_absent'),
+    }
   const clip = (incomingBytes: number): void => {
     bump('kis.run_storage_ceiling_clipped')
     if (++clipped === 1) {
@@ -181,7 +202,16 @@ export function seamKernelSnapshotPort(
     onCausalProofEvaluated: taps.onCausalProofEvaluated,
     onScenarioOracleEvaluated: taps.onScenarioOracleEvaluated,
   }
-  return { port, linkage }
+  const captureHostGap = (round: HostGapRound): void => {
+    // A kernel may judge a round on another of its exchanges than the decisive probe: that round is no host gap either.
+    if (round.claims.transcript?.some(id => byProbe.has(id)))
+      return bump('kis.host_gap.kernel_sealed')
+    persistV11Kis({ kisSink: getSink(), personas }, round.oracle, ps =>
+      captureHostGapSnapshot(round, { personas: ps }),
+    )
+    bump(byProbe.has(round.claims.probe) ? 'kis.host_gap.captured' : 'kis.host_gap.not_persisted')
+  }
+  return { port, linkage, captureHostGap }
 }
 
 /** How a final verdict reached settlement: through a kernel evaluation, or refused before any oracle ran. */

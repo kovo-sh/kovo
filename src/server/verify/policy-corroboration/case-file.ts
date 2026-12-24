@@ -52,7 +52,7 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { redactKeepingCanaries } from '../replay/kis-wire-fidelity.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
-import { WIRE_READING_GUIDE } from './verdict-facts-shared.ts'
+import { RESTRICTION_BASIS_GUIDE, WIRE_READING_GUIDE } from './verdict-facts-shared.ts'
 import {
   denialOutcomeOf,
   type DenialOutcome,
@@ -122,7 +122,7 @@ Read two places before deciding: (1) the handler that served this operation and 
 other routers or transports serving that entity, e.g. an RPC procedure and a REST route) and the shared policies,
 middleware, ORM scopes and voters that govern that resource.
 Judge committed production source code (handlers, middleware, policies, ORM scopes, voters, config) — never
-tests, comments, docs, or OpenAPI text. EXPLICIT_RESTRICTION_VIOLATED requires production code proving either:
+tests, comments, docs, or OpenAPI text. EXPLICIT_RESTRICTION_VIOLATED requires production code proving one of:
   (a) a restriction on this operation's call path that is bypassed or misapplied for this actor; or
   (b) an inconsistent guard omission: another read or query of the same entity or of the same underlying record
       type returned in this response (list, detail, metadata, search, download, or command), or a shared
@@ -130,8 +130,14 @@ tests, comments, docs, or OpenAPI text. EXPLICIT_RESTRICTION_VIOLATED requires p
       this actor class, AND this handler exposes or mutates them without an active runtime grant matching this
       recorded exchange. The sibling must read or query that same entity / record type: a filter on an unrelated
       entity never proves inconsistency, and the else (non-admin) branch of this handler's own platform-global
-      admin flag check is NOT a contradicting sibling.
-Both (a) and (b) also require impact on the branch this exchange actually executed (the branch its method, path,
+      admin flag check is NOT a contradicting sibling; or
+  (c) for a write only, an unguarded write beside a guarded one: another write of the same entity refuses this actor
+      class, and this handler lets the same actor perform the same action, or change at least as much of the record,
+      without that check (e.g. an update requires an admin while the delete of the whole record checks nothing). A
+      dedicated route that writes a narrower field set or a self-service action (e.g. members edit an item's tags while
+      only admins edit the item) is intended design, and so is a create that is open while updates, deletes or
+      decisions on the created records are guarded: neither is a violation.
+Each of (a), (b) and (c) also requires impact on the branch this exchange actually executed (the branch its method, path,
 query and body select): that branch changes state, or its response exposes records or fields the restriction
 withholds that are tenant-private or restricted (another principal's data, PII, secrets, restricted attributes). A
 guard that runs only on another branch or route does not restrict this branch. An operational status or health
@@ -156,14 +162,16 @@ authorized_by_role_or_scope when the executed branch explicitly grants this acto
 role with an explicit action or field-read grant) this action or these fields — a guard on a sibling branch or
 another action (e.g. an edit refused to that role), or a filter on a different entity, never overrules that grant;
 unspecified when the source states none of these. Submit what the restriction you rely on restricts as
-restrictionBasis: same_entity_read_restricted when a read or query of the SAME entity / record type this exchange
-returned or mutated denies or filters out this actor class; explicit_read_grant_or_write_only when reads of that
-entity are granted unconditionally or explicitly to this actor and only writes are guarded (a read-open /
-write-restricted split); different_entity_only when the only restriction found filters or guards a different
-entity (e.g. a sibling model's scope); none when no restriction is found. public_lookup_or_form_defaults,
+restrictionBasis: ${RESTRICTION_BASIS_GUIDE}.
+Submit what establishes that the check is needed as requirementBasis: executable_production_code when committed
+production code or access-policy config does, non_executable_text_only when only a comment, a docstring, a disabled
+annotation, a document or a test says so, none_found otherwise. public_lookup_or_form_defaults,
 every executedBranchPolicy other than restricted_or_bypassed (explicitly_open_branch, authorized_by_role_or_scope,
-unspecified) and every restrictionBasis other than same_entity_read_restricted never pair with
-EXPLICIT_RESTRICTION_VIOLATED. If your steelmanDefense concedes the executed branch is a deliberate open or
+unspecified), every restrictionBasis other than same_entity_read_restricted and, for a write,
+same_entity_same_operation_restricted, and every requirementBasis other than executable_production_code never pair with
+EXPLICIT_RESTRICTION_VIOLATED. When the class under review is not an access-control class (e.g. an injection), the tool
+offers only not_applicable for the access-control facts: the violation is then executable code that carries untrusted
+input into a dangerous sink, or breaks an invariant that code relies on, with no layer on the path preventing it. If your steelmanDefense concedes the executed branch is a deliberate open or
 read-only override of the restriction (at most under-specified rather than a proven misapplied restriction), the
 label MUST be INTENTIONALLY_OPEN_OR_UNSPECIFIED.
 Active runtime grants that justify INTENTIONALLY_OPEN_OR_UNSPECIFIED are: a verified capability/share token for
@@ -193,12 +201,13 @@ reading or updating existing records of that entity is NOT a contradicting sibli
 path for that entity scopes the target container to the caller (especially when the caller still cannot read or
 modify the created record afterwards); label it INTENTIONALLY_OPEN_OR_UNSPECIFIED unless a create handler or shared
 create policy for that entity restricts which containers the caller may create in.
-INTENTIONALLY_OPEN_OR_UNSPECIFIED also remains right when NO read/query of that entity restricts or filters out this
-actor (including public resources and a consistent read-open / write-restricted split where all reads are
+For a read, INTENTIONALLY_OPEN_OR_UNSPECIFIED also remains right when NO read/query of that entity restricts or
+filters out this actor (including public resources and a consistent read-open / write-restricted split where all reads are
 unrestricted and only mutations are guarded).
 Weigh both sides neutrally: record the strongest violationCase (citing any contradicting sibling/scope) AND the
-strongest good-faith steelmanDefense answering it, then choose the label production code supports. For (b), cite
-BOTH the unguarded handler AND the guarding/filtering sibling or shared policy. When done, call submit_verdict
+strongest good-faith steelmanDefense answering it, then choose the label production code supports. For a violation, cite
+BOTH the unguarded handler AND the guarding/filtering sibling or shared policy (for (a), the bypassed guard itself):
+the first as role unguarded_path, the second as role restriction. When done, call submit_verdict
 exactly once, citing the production lines (paths relative to /repos) your label relies on.`
 
 /** One party of the claim: neutral persona / tenant tokens, the provisioned role, its rank and operator label. */

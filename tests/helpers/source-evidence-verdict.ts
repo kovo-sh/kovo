@@ -4,7 +4,7 @@ import {
   settleSourceEvidencedVerdict,
   type SettledSourceEvidence,
   type SourceEvidenceIntakeRef,
-} from '../../src/server/verify/source-evidence/verdict.ts'
+} from '../../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
 
 export function mintSourceEvidence(
   intake: SourceEvidenceIntakeRef,
@@ -15,6 +15,7 @@ export function mintSourceEvidence(
   const settled = settleSourceEvidencedVerdict({
     intake,
     vulnClass: 'authz',
+    operation: 'write',
     intakeCommitSha: commitSha,
     packetSha256: 'b'.repeat(64),
     outcome: {

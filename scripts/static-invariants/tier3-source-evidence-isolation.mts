@@ -1,6 +1,6 @@
 /**
  * Tier 3 Source-Evidenced import isolation (bidirectional). Tier 3 code (`src/server/verify/source-evidence/**`, its
- * store `storage/repos/source-evidenced-findings.ts` and table `storage/schema-source-evidence.ts`) carries no import
+ * isolated verdict mint `policy-corroboration/tier3-verdict-mint.ts`, its store `storage/repos/source-evidenced-findings.ts` and table `storage/schema-source-evidence.ts`) carries no import
  * edge (value or type-only) into Tier 1 confirmation (`verify/finding-sink.ts`,
  * `verify/inline/exec-verify-finding-store.ts`, `storage/repos/findings*.ts`) or the Tier 2 Judged verdict / gate /
  * storage seam (`JUDGED_SEAM_FILES`), and none of those imports Tier 3. Both review tiers share only neutral helpers
@@ -14,10 +14,11 @@ import { JUDGED_SEAM_FILES } from '../lib/adt-tier-firewall.mts'
 
 const SERVER = 'src/server'
 const TIER3_DIR = `${SERVER}/verify/source-evidence`
-const TIER3_VERDICT = `${TIER3_DIR}/verdict.ts`
+const TIER3_VERDICT = `${SERVER}/verify/policy-corroboration/tier3-verdict-mint.ts`
 const TIER3_FILES = [
   `${SERVER}/storage/repos/source-evidenced-findings.ts`,
   `${SERVER}/storage/schema-source-evidence.ts`,
+  TIER3_VERDICT,
 ] as const
 const FINDINGS_REPO_DIR = `${SERVER}/storage/repos`
 const FINDINGS_REPO_RE = /^findings[\w-]*\.ts$/
@@ -53,7 +54,7 @@ function zonesOf(ctx: RepoInvariantContext, out: string[]): Zones {
     if (FINDINGS_REPO_RE.test(name)) tier12.set(`${FINDINGS_REPO_DIR}/${name}`, 'Tier 1')
   for (const rel of JUDGED_SEAM_FILES) tier12.set(rel, 'Tier 2')
   // A guarded file that vanished (or moved without updating this rule) fails closed instead of guarding nothing.
-  for (const rel of [TIER3_VERDICT, ...tier3, ...tier12.keys()])
+  for (const rel of [...tier3, ...tier12.keys()])
     if (!ctx.exists(rel)) out.push(`${rel} is missing: update the Tier 3 isolation zones`)
   return { tier3, tier12 }
 }
@@ -90,7 +91,7 @@ export const invariant: RepoInvariant = {
   fixtures: {
     clean: {
       [TIER3_VERDICT]: [
-        "import type { CitedSpan } from '../policy-corroboration/span-attestor.ts'",
+        "import type { CitedSpan } from './span-attestor.ts'",
         'export type S = CitedSpan',
         '',
       ].join('\n'),
@@ -107,7 +108,7 @@ export const invariant: RepoInvariant = {
     },
     violating: {
       [TIER3_VERDICT]: [
-        "import type { JudgedAssessment } from '../policy-corroboration/verdict.ts'",
+        "import type { JudgedAssessment } from './verdict.ts'",
         'export type S = JudgedAssessment',
         '',
       ].join('\n'),
@@ -115,7 +116,7 @@ export const invariant: RepoInvariant = {
       [TIER3_FILES[1]]: 'export const t = 1\n',
       [`${FINDINGS_REPO_DIR}/findings.ts`]: 'export const f = 1\n',
       [TIER1_FILES[0]]:
-        "import type { S } from './source-evidence/verdict.ts'\nexport type Sink = S\n",
+        "import type { S } from './policy-corroboration/tier3-verdict-mint.ts'\nexport type Sink = S\n",
       [TIER1_FILES[1]]: 'export const s = 1\n',
       ...Object.fromEntries([...JUDGED_SEAM_FILES].map(rel => [rel, 'export const judged = 1\n'])),
       [NEUTRAL_HELPERS[1]]: "import { judged } from './verdict.ts'\nexport const span = judged\n",

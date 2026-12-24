@@ -13,7 +13,11 @@
       "role": "member",
       "path": "/api/orders/o-41",
       "status": 200,
-      "body": null
+      "body": {
+        "id": "o-41",
+        "ownerId": "u1",
+        "total": 30
+      }
     },
     {
       "slot": "probe",
@@ -22,7 +26,11 @@
       "role": "member",
       "path": "/api/orders/o-41",
       "status": 200,
-      "body": null
+      "body": {
+        "id": "o-41",
+        "ownerId": "u1",
+        "total": 30
+      }
     }
   ],
   "truthCitations": [

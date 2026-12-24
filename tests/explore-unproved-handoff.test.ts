@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   type Tier2AttorneyBinder,
@@ -283,6 +284,7 @@ async function fixture(
     maxDurationMs: 60_000,
     graph: {
       runtime: liveHostRuntime,
+      trace: createSeamTrace(),
       storage: recording,
       signal: new AbortController().signal,
       backend: null,

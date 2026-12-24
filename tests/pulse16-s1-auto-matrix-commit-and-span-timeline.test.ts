@@ -550,6 +550,7 @@ describe('3: spanClaimProbeOf carries the host-recorded timeline and probed-obje
       executedBranchData: 'tenant_private_or_state_change' as const,
       executedBranchPolicy: 'restricted_or_bypassed',
       restrictionBasis: 'same_entity_read_restricted',
+      requirementBasis: 'executable_production_code',
       citedSpans: [],
       probe,
       postRunExchanges: [],

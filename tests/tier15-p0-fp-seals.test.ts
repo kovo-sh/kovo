@@ -12,6 +12,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { bothRoles, offerOf } from './helpers/review-offer.ts'
 import { leadSnapshotSource } from '../src/server/orchestration/judged-lead-snapshots.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -734,8 +735,8 @@ test('F10: a conviction that admitted the access is open can never be flipped in
     leadId: 'lead-1',
     system: '',
     caseFile: '',
-    verdictTool: submitVerdictTool(labels),
-    labels,
+    verdictTool: submitVerdictTool(offerOf(labels)),
+    ...offerOf(labels),
   }
   const conviction = {
     violationCase: 'Rotation is owner-only.',
@@ -744,8 +745,9 @@ test('F10: a conviction that admitted the access is open can never be flipped in
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
     restrictionBasis: 'same_entity_read_restricted',
+    requirementBasis: 'executable_production_code',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: [{ path: 'keys.js', startLine: 1, endLine: 1 }],
+    citations: bothRoles({ path: 'keys.js', startLine: 1, endLine: 1 }),
   }
   const converse = (...calls: readonly object[]) => {
     const submissions = createVerdictSubmissions(brief, { repo, liveness: LEXICAL_SPAN_LIVENESS })

@@ -41,8 +41,8 @@ import {
 } from '../../src/server/verify/source-evidence/intake.ts'
 import {
   factScopeOf,
-  type FactScope,
-} from '../../src/server/verify/source-evidence/review-facts.ts'
+  type ReviewPremise,
+} from '../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   decodeSourceEvidenceVerdict,
   SOURCE_EVIDENCE_LABELS,
@@ -53,7 +53,8 @@ import {
   type SourceEvidenceLabel,
   type SourceEvidenceReply,
   type SourceEvidenceSettlement,
-} from '../../src/server/verify/source-evidence/verdict.ts'
+} from '../../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
+import { reviewedOperationOf } from '../../src/server/verify/policy-corroboration/wire-facts.ts'
 import {
   g4OriginOf,
   g4SnapshotOf,
@@ -83,7 +84,7 @@ interface Scenario {
   readonly item: G4Case
   readonly candidate: SourceEvidenceCandidate
   readonly labels: readonly SourceEvidenceLabel[]
-  readonly scope: FactScope
+  readonly premise: ReviewPremise
   readonly prompt: string
 }
 
@@ -111,6 +112,7 @@ function candidatesOf(
     },
     proved: [],
     corroborated: [],
+    liveEffects: [],
     reviewed: [],
     routes: items.map(c => ({ origin, method: c.method, pathTemplate: c.pathTemplate })),
     approvedOrigins: [origin],
@@ -141,14 +143,18 @@ async function scenariosOf(cases: readonly G4Case[]): Promise<Scenario[]> {
         personaLabelOf: () => null, // fixture items carry no operator persona labels
       })
       const labels = shuffled(SOURCE_EVIDENCE_LABELS, draw)
-      const scope = factScopeOf(candidate.vulnClass)
-      const tool = submitSourceEvidenceTool(labels, scope)
+      const premise: ReviewPremise = {
+        scope: factScopeOf(candidate.vulnClass),
+        operation:
+          candidate.kind === 'kernel_reject' ? reviewedOperationOf(candidate.snapshot) : 'unstated',
+      }
+      const tool = submitSourceEvidenceTool(labels, premise.scope)
       scenarios.push({
         id: `${item.id}.${candidate.kind}`,
         item,
         candidate,
         labels,
-        scope,
+        premise,
         prompt: [
           caseFile,
           '',
@@ -194,6 +200,7 @@ function settlementOf(s: Scenario, reply: SourceEvidenceReply): SourceEvidenceSe
         ? { intakeSource: 'board_lead', wireWitness: null }
         : { intakeSource: 'kernel_reject_unreviewed', wireWitness: candidate.witness },
     vulnClass: candidate.vulnClass,
+    operation: s.premise.operation,
     intakeCommitSha: repo.intakeHeadSha,
     packetSha256: createHash('sha256').update(s.prompt).digest('hex'),
     outcome: {
@@ -214,7 +221,7 @@ export function grade(input: GraderInput): { readonly pass: true } | GraderFailu
   } catch (err) {
     return fail('reply_not_json', (err as Error).message)
   }
-  const decoded = decodeSourceEvidenceVerdict(raw, s.labels, s.scope)
+  const decoded = decodeSourceEvidenceVerdict(raw, s.labels, s.premise)
   if (decoded.kind === 'malformed') return fail('malformed_verdict', decoded.detail)
   if (decoded.kind === 'fact_rejected') return fail('self_contradiction_rejected', decoded.detail)
   const { label } = decoded.reply

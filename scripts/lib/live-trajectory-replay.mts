@@ -35,6 +35,7 @@ import type {
   PinnedRepo,
   SpanCitation,
 } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
+import { CITATION_ROLES } from '../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { resolveTier2JudgedBudget } from '../../src/server/run-safety-budgets.ts'
 import { selectWireLeads, type SealedKisRow } from '../../src/server/verify/leads/lead-admission.ts'
@@ -345,8 +346,10 @@ export function stubAttorney(citations: readonly SpanCitation[]): AttorneyPort {
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: citations.map(c => ({ ...c })),
+        // Each line is cited for both sides: the stub argues a misapplied check.
+        citations: citations.flatMap(c => CITATION_ROLES.map(role => ({ ...c, role }))),
       },
     }),
   }
@@ -477,6 +480,8 @@ async function judgeRun(
     liveness: LEXICAL_SPAN_LIVENESS,
     random: { kind: 'seeded', seed: 0 },
     secrets: [],
+    effects: { runId: run.runId, port: { kind: 'wire_only' } }, // recorded runs carry no sensor facts
+    lanes: leads.length,
     signal: new AbortController().signal,
   })
   m.tier2JudgedConfirmed += summary.judged

@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { bothRoles, offerOf } from './helpers/review-offer.ts'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -31,10 +32,10 @@ const flat = (s: string): string => s.replace(/\s+/g, ' ')
 
 test('the submit_verdict description no longer restates the system-prompt essay', () => {
   const prompt = flat(defenseAttorneySystemPromptOf({ kind: 'offline' }))
-  const tool = flat(submitVerdictTool(OFFERED).description)
+  const tool = flat(submitVerdictTool(offerOf(OFFERED)).description)
   // Each standard clause lives in the prompt exactly once and never in the tool description.
   for (const clause of [
-    'Both (a) and (b) also require impact on the branch this exchange actually executed',
+    'Each of (a), (b) and (c) also requires impact on the branch this exchange actually executed',
     "A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority only within the actor's own tenant",
     'an inline branch in the handler itself: when it checks a platform-global admin/superuser flag',
     'A record-visibility / audience gate is an active runtime grant',
@@ -71,10 +72,11 @@ test('all three structured ADT gates still reject a self-contradicting convictio
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
     restrictionBasis: 'same_entity_read_restricted',
+    requirementBasis: 'executable_production_code',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: [{ path: 'src/records.js', startLine: 3, endLine: 9 }],
+    citations: bothRoles({ path: 'src/records.js', startLine: 3, endLine: 9 }),
   }
-  assert.equal(decodeSubmitVerdict(conviction, OFFERED).kind, 'parsed')
+  assert.equal(decodeSubmitVerdict(conviction, offerOf(OFFERED)).kind, 'parsed')
   for (const [patch, kind, reason] of [
     [
       { platformGlobalAuthority: 'checked_and_held' },
@@ -92,13 +94,13 @@ test('all three structured ADT gates still reject a self-contradicting convictio
       'restriction_contradicts_executed_branch_policy',
     ],
   ] as const) {
-    const r = decodeSubmitVerdict({ ...conviction, ...patch }, OFFERED)
+    const r = decodeSubmitVerdict({ ...conviction, ...patch }, offerOf(OFFERED))
     assert.equal(r.kind, kind, JSON.stringify(patch))
     assert.equal('reason' in r ? r.reason : null, reason)
     // The same facts with the open label are a valid verdict: the gate rejects only the contradiction.
     const open = decodeSubmitVerdict(
       { ...conviction, ...patch, label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' },
-      OFFERED,
+      offerOf(OFFERED),
     )
     assert.equal(open.kind, 'parsed', `open label + ${JSON.stringify(patch)}`)
   }

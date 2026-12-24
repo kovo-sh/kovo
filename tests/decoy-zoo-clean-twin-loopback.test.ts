@@ -31,6 +31,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { bothRoles, WIRE_ONLY } from './helpers/review-offer.ts'
 import type { VerificationLead } from '../src/lead.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -211,8 +212,9 @@ const convictionOf = (brief: Pick<AttorneyBrief, 'leadId'>) => ({
   executedBranchData: 'tenant_private_or_state_change',
   executedBranchPolicy: 'restricted_or_bypassed',
   restrictionBasis: 'same_entity_read_restricted',
+  requirementBasis: 'executable_production_code',
   label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: [{ path: 'src/app.js', startLine: 5, endLine: 5 }],
+  citations: bothRoles({ path: 'src/app.js', startLine: 5, endLine: 5 }),
 })
 
 describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judged (strict 0 FP)', () => {
@@ -318,10 +320,12 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
         const cited = convictionOf({ leadId: 'probe' }).citations
         assert.deepEqual(
           verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, cited).map(c => c.kind),
-          ['verified'],
+          ['verified', 'verified'],
         )
         const recorded: string[] = []
         const summary = await runTier2JudgedPass({
+          effects: WIRE_ONLY,
+          lanes: 4,
           repo,
           leads,
           snapshotOf: l =>
@@ -342,12 +346,13 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
         const outcomes = JSON.stringify(summary.outcomes)
         assert.equal(summary.judged, 0, `Tier 2 false positive on a clean twin: ${outcomes}`)
         assert.deepEqual(recorded, [])
-        // Every lead resolved its sealed capsule and the host wire gate settled it (never a missing input).
+        // Every lead resolved its sealed capsule and the thin wire settled it (never a missing input).
         assert.equal(summary.leads, leads.length, outcomes)
-        assert.equal(summary.abstentions.length, leads.length, outcomes)
+        assert.equal(summary.argued, 0, outcomes)
+        assert.equal(summary.abstentions.length + summary.sourceOnly.length, leads.length, outcomes)
         for (const { lead, assessment } of summary.abstentions)
           assert.ok(
-            assessment.reason === 'wire_lacks_restriction_fact' ||
+            assessment.reason === 'anonymous_public_object' ||
               assessment.reason === 'wire_read_lacks_counterparty_data',
             `${lead.operationKey}: ${assessment.reason} (${assessment.detail})`,
           )

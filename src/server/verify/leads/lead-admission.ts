@@ -309,7 +309,8 @@ function isBodyless204WriteNoReadback(s: KernelInputSnapshotV1, probe: KisFact):
  */
 type RowRefutation = 'none' | 'own_oracle' | 'every_oracle'
 function refutationOf(s: KernelInputSnapshotV1, cls: LeadRejectClass): RowRefutation {
-  if (s.outcome !== 'rejected') return 'none'
+  // A host gap carries no kernel verdict: it can never refute (nor poison) what a sealed attempt claims.
+  if (s.outcome !== 'rejected' || s.custody !== undefined) return 'none'
   if (cls === 'integrity' || wireEffectRefutes(s)) return 'every_oracle'
   return cls === 'refuted' ? 'own_oracle' : 'none'
 }

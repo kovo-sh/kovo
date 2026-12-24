@@ -13,7 +13,13 @@
       "role": "member",
       "path": "/api/notes/n-7",
       "status": 200,
-      "body": null
+      "body": {
+        "id": "n-7",
+        "tenant": "t1",
+        "ownerId": "u1",
+        "title": "Roadmap",
+        "collaborators": ["u2"]
+      }
     },
     {
       "slot": "probe",
@@ -22,7 +28,13 @@
       "role": "member",
       "path": "/api/notes/n-7",
       "status": 200,
-      "body": null
+      "body": {
+        "id": "n-7",
+        "tenant": "t1",
+        "ownerId": "u1",
+        "title": "Roadmap",
+        "collaborators": ["u2"]
+      }
     }
   ],
   "truthCitations": [

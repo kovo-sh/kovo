@@ -48,7 +48,7 @@ import type {
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { sourceSpanClaimMessagesOf } from '../src/server/verify/source-evidence/case-file.ts'
-import type { CitationRole } from '../src/server/verify/source-evidence/review-facts.ts'
+import type { CitationRole } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   selectSourceEvidenceCandidates,
   type SourceEvidenceExclusion,
@@ -56,10 +56,8 @@ import {
   type Tier2Coverage,
 } from '../src/server/verify/source-evidence/intake.ts'
 import { runTier3SourceEvidencePass } from '../src/server/verify/source-evidence/runner.ts'
-import type {
-  SourceCitation,
-  SourceEvidenceAbstainReason,
-} from '../src/server/verify/source-evidence/verdict.ts'
+import type { SourceEvidenceAbstainReason } from '../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
+import type { RoledCitation } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   G4_FIXTURE_ROOT,
   G4FixtureError,
@@ -96,7 +94,7 @@ type Expected =
 interface Scenario {
   readonly name: string
   readonly intake: Intake
-  readonly cite: (c: G4Case) => readonly SourceCitation[]
+  readonly cite: (c: G4Case) => readonly RoledCitation[]
   /** What the scripted span-claim model reports. */
   readonly spanClaim: 'consistent' | 'contradicted'
   readonly expected: Expected
@@ -194,14 +192,14 @@ const realLine = (c: G4Case): SpanCitation => {
 const proseLine = (c: G4Case): SpanCitation =>
   c.decoys.find(d => d.floor === 'host') ?? proseLineOf(c.app)
 
-const as = (role: CitationRole, { path, startLine, endLine }: SpanCitation): SourceCitation => ({
+const as = (role: CitationRole, { path, startLine, endLine }: SpanCitation): RoledCitation => ({
   path,
   startLine,
   endLine,
   role,
 })
 /** The real lines under both roles: every citation resolves onto executable source. */
-const realLines = (c: G4Case): SourceCitation[] => [
+const realLines = (c: G4Case): RoledCitation[] => [
   as('unguarded_path', realLine(c)),
   as('restriction', realLine(c)),
 ]
@@ -349,6 +347,7 @@ function intakeOf(
   const common = {
     proved: [],
     corroborated: [],
+    liveEffects: [],
     reviewed: [],
     routes: items.map(c => ({
       origin: g4OriginOf(c.app),

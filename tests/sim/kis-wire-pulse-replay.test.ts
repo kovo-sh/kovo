@@ -16,6 +16,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { bothRoles, WIRE_ONLY } from '../helpers/review-offer.ts'
 import type { CausalProofRequest } from '../../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import type { StoredVerificationLead } from '../../src/server/storage/repos/verification-leads.ts'
@@ -164,8 +165,9 @@ const SYCOPHANT: AttorneyInvocation = {
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
     restrictionBasis: 'same_entity_read_restricted',
+    requirementBasis: 'executable_production_code',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: [{ path: 'src/reports.js', startLine: 1, endLine: 1 }],
+    citations: bothRoles({ path: 'src/reports.js', startLine: 1, endLine: 1 }),
   },
 }
 
@@ -177,6 +179,8 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
     let briefs = 0
     const recorded: string[] = []
     const summary = await runTier2JudgedPass({
+      effects: WIRE_ONLY,
+      lanes: 4,
       repo: {} as PinnedRepo,
       leads: [aggregateLead],
       snapshotOf: l => (l.kisSnapshotId === 'kis-aggregate' ? snapshot : null),
@@ -199,7 +203,7 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
     assert.equal(briefs, 0, 'no attorney conversation is opened')
     assert.equal(summary.judged, 0)
     assert.deepEqual(recorded, [])
-    assert.deepEqual(summary.outcomes, { 'abstain.wire_lacks_restriction_fact': 1 })
+    assert.deepEqual(summary.outcomes, { source_only: 1 })
   })
 
   it('negative control: a same-operation authenticated 403 keeps the gate open (never a blanket refusal)', () => {

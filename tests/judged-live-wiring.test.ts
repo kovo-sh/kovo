@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { bothRoles, offerOf } from './helpers/review-offer.ts'
 import { determineExitCodeFromSarif } from '../scripts/lib/cli-exit-code.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { buildTier2AttorneyConfig } from '../src/server/core/config/schema.ts'
@@ -126,6 +127,7 @@ async function fixture(t: TestContext) {
     maxDurationMs: 60_000,
     graph: {
       runtime: liveHostRuntime,
+      trace: createSeamTrace(),
       storage: recording,
       signal: new AbortController().signal,
       backend: null,
@@ -149,8 +151,9 @@ const stub = (citations: readonly SpanCitation[], cases: string[] = []): Tier2At
           executedBranchData: 'tenant_private_or_state_change',
           executedBranchPolicy: 'restricted_or_bypassed',
           restrictionBasis: 'same_entity_read_restricted',
+          requirementBasis: 'executable_production_code',
           label: 'EXPLICIT_RESTRICTION_VIOLATED',
-          citations,
+          citations: citations.flatMap(bothRoles),
         },
       }
     },
@@ -203,6 +206,7 @@ test('Tier 2 Judged persists a git-pinned verdict and exports it under policy_co
       violationCase: judgedFacts[0]!.detail['violationCase'],
       executedBranchPolicy: judgedFacts[0]!.detail['executedBranchPolicy'],
       restrictionBasis: judgedFacts[0]!.detail['restrictionBasis'],
+      requirementBasis: judgedFacts[0]!.detail['requirementBasis'],
       packetSha256: judgedFacts[0]!.detail['packetSha256'],
     },
     {
@@ -210,6 +214,7 @@ test('Tier 2 Judged persists a git-pinned verdict and exports it under policy_co
       violationCase: 'Rotation may be admin-only.',
       executedBranchPolicy: 'restricted_or_bypassed',
       restrictionBasis: 'same_entity_read_restricted',
+      requirementBasis: 'executable_production_code',
       packetSha256: stored!.packetSha256,
     },
   )
@@ -291,7 +296,7 @@ test('the pass wall never cuts the shared seal; a plain git failure is a repo_un
 test('an abstained lead emits policy.tier2_judged.lead_abstained with its full detail and writes 0 findings', async t => {
   const { storage, runId, session, events } = await fixture(t)
   const findingsBefore = storage.queryFindings(runId).length
-  const citations = [{ path: 'src/keys.js', startLine: 3, endLine: 3 }]
+  const citations = bothRoles({ path: 'src/keys.js', startLine: 3, endLine: 3 })
   const port: AttorneyPort = {
     spanClaims: { kind: 'unwired', reason: 'offline_replay' },
     argue: async () => ({
@@ -303,6 +308,7 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'INSUFFICIENT_EVIDENCE',
         citations,
       },
@@ -366,11 +372,12 @@ const CITE = { path: 'src/keys.js', startLine: 3, endLine: 3 }
 test('submit_verdict: alphabetical key order judges; an invalid call is a tool error the attorney resubmits after', async t => {
   // Provider serializers may emit keys alphabetically (citations, label, steelmanDefense): never a malformed reply.
   const alphabetical = JSON.stringify({
-    citations: [CITE],
+    citations: bothRoles(CITE),
     platformGlobalAuthority: 'none',
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
     restrictionBasis: 'same_entity_read_restricted',
+    requirementBasis: 'executable_production_code',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     violationCase: 'Rotation may be admin-only.',
     steelmanDefense: 'Members may rotate.',
@@ -395,8 +402,9 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'VIOLATED',
-        citations: [CITE],
+        citations: bothRoles(CITE),
       }),
       JSON.stringify({
         violationCase: 'Rotation may be admin-only.',
@@ -405,6 +413,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: [{ file: 'src/keys.js', line: 3 }],
       }),
@@ -433,8 +442,9 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: [CITE],
+        citations: bothRoles(CITE),
       }),
       '{"steelmanDefense": ',
       JSON.stringify({
@@ -444,8 +454,9 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: [CITE],
+        citations: bothRoles(CITE),
         severity: 'high',
       }),
     ]
@@ -470,8 +481,9 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
-        citations: [CITE],
+        citations: bothRoles(CITE),
       }),
     ]
     await runJudgedPass(session, scriptedLoop(script, toolResults))
@@ -498,20 +510,21 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
       restrictionBasis: 'same_entity_read_restricted',
+      requirementBasis: 'executable_production_code',
       label: 'INSUFFICIENT_EVIDENCE',
-      citations: [CITE],
+      citations: bothRoles(CITE),
       violationCase: 'v',
       steelmanDefense: 'Open by design.',
     },
-    offered,
+    offerOf(offered),
   )
   assert.equal(ok.kind, 'parsed')
   const reasonOf = (raw: unknown): string => {
-    const r = decodeSubmitVerdict(raw, offered)
+    const r = decodeSubmitVerdict(raw, offerOf(offered))
     return r.kind === 'malformed' ? r.reason : 'parsed'
   }
   assert.equal(
-    reasonOf({ violationCase: 'v', label: 'INSUFFICIENT_EVIDENCE', citations: [CITE] }),
+    reasonOf({ violationCase: 'v', label: 'INSUFFICIENT_EVIDENCE', citations: bothRoles(CITE) }),
     'steelman_not_string',
   )
   assert.equal(
@@ -522,8 +535,9 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
       restrictionBasis: 'same_entity_read_restricted',
+      requirementBasis: 'executable_production_code',
       label: 'INSUFFICIENT_EVIDENCE',
-      citations: [CITE],
+      citations: bothRoles(CITE),
     }),
     'steelman_not_string',
   )
@@ -535,8 +549,9 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
       restrictionBasis: 'same_entity_read_restricted',
+      requirementBasis: 'executable_production_code',
       label: 'NOPE',
-      citations: [CITE],
+      citations: bothRoles(CITE),
     }),
     'label_not_offered',
   )
@@ -548,6 +563,7 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
       restrictionBasis: 'same_entity_read_restricted',
+      requirementBasis: 'executable_production_code',
       label: 'INSUFFICIENT_EVIDENCE',
       citations: [{ path: 'a' }],
     }),

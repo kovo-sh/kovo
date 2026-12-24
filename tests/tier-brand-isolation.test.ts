@@ -47,7 +47,7 @@ import {
   type SourceEvidenceOutcome,
   type SourceEvidenceReply,
   type SourceEvidenceSettleInput,
-} from '../src/server/verify/source-evidence/verdict.ts'
+} from '../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
 import type { PolicyCorroboratedAssessmentsRepository } from '../src/server/storage/repos/policy-corroborated-assessments.ts'
 import type { SourceEvidencedFindingRecord } from '../src/server/storage/repos/source-evidenced-findings.ts'
 import { verifyStoreSchema } from '../src/server/storage/store-facade-schema.ts'
@@ -370,6 +370,7 @@ const settle = (
   const input: SourceEvidenceSettleInput = {
     intake,
     vulnClass: 'authz',
+    operation: 'write',
     intakeCommitSha: COMMIT,
     packetSha256: 'a'.repeat(64),
     outcome,
@@ -642,7 +643,7 @@ describe('check-adt-boundary-bans tier firewall (real process)', () => {
       adtBaseline({
         'src/server/orchestration/run-session-judged.ts': NAMES_TIER3,
         'src/server/verify/finding-sink.ts': NAMES_TIER3,
-        'src/server/verify/source-evidence/verdict.ts': NAMES_TIER3,
+        'src/server/verify/policy-corroboration/tier3-verdict-mint.ts': NAMES_TIER3,
       }),
       {
         'src/server/orchestration/run-session-judged.ts': 2,

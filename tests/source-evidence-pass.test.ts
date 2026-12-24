@@ -15,6 +15,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import { WRITE_PREMISE } from './helpers/review-offer.ts'
 import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
 import { createTier2PollDeadline } from '../scripts/lib/tier2-poll-deadline.ts'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
@@ -82,8 +83,10 @@ import {
   factScopeOf,
   REQUIREMENT_BASES,
   SOURCE_FACT_KEYS,
+  type FactScope,
+  type ReviewedOperation,
   type SourceFactKey,
-} from '../src/server/verify/source-evidence/review-facts.ts'
+} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { runTier3SourceEvidencePass } from '../src/server/verify/source-evidence/runner.ts'
 import {
   createSourceEvidenceSubmissions,
@@ -92,7 +95,7 @@ import {
   SOURCE_EVIDENCE_LABELS,
   submitSourceEvidenceTool,
 } from '../src/server/verify/source-evidence/submit-verdict.ts'
-import type { SourceEvidenceLabel } from '../src/server/verify/source-evidence/verdict.ts'
+import type { SourceEvidenceLabel } from '../src/server/verify/policy-corroboration/tier3-verdict-mint.ts'
 import {
   g4OriginOf,
   g4SnapshotOf,
@@ -200,8 +203,9 @@ const openVerdict = (): MockReply =>
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'unspecified',
     restrictionBasis: 'none',
+    requirementBasis: 'none_found',
     label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-    citations: [{ path: 'src/keys.js', startLine: 3, endLine: 3 }],
+    citations: [{ path: 'src/keys.js', startLine: 3, endLine: 3, role: 'unguarded_path' }],
   })
 
 /** The external model: one scripted answer per kind of conversation. */
@@ -506,6 +510,16 @@ function destructiveReject(
   }
 }
 
+/** The same reject with no owner readback: a success status and nothing else. */
+function servedOnlyReject(): KernelInputSnapshotV1 {
+  const base = destructiveReject('without_peer_refusal')
+  return {
+    ...base,
+    facts: base.facts.filter(f => f.exchangeId !== 'after'),
+    claims: { ...base.claims, after: null },
+  } as KernelInputSnapshotV1
+}
+
 const WEBHOOK_LEAD = [
   'lead',
   'src/webhooks',
@@ -599,9 +613,9 @@ describe('Wave-0 falsification cases through the production close', () => {
     const live = await liveAdjudicator(t, 200)
     const run = await closeScan(t, {
       adjudicator: live.adjudicator,
-      leads: scan => scan.seal(destructiveReject('without_peer_refusal')),
+      leads: scan => scan.seal(servedOnlyReject()),
       model: {
-        tier2: () => assert.fail('the host wire gate refuses this lead before any attorney call'),
+        tier2: () => assert.fail('no live effect was sealed: no Tier 2 conversation is opened'),
         tier3: ctx =>
           ctx.toolOutputs.length === 0
             ? bash(
@@ -615,8 +629,9 @@ describe('Wave-0 falsification cases through the production close', () => {
     })
     const [lead] = run.storage.listVerificationLeadsForRun(run.runId)
     assert.equal(lead!.admitClass, 'safety_blocked_destructive')
-    const [gate] = run.detailOf(TIER2_JUDGED_EVENT.leadAbstained)
-    assert.equal(gate!['reason'], 'wire_lacks_restriction_fact')
+    assert.deepEqual(run.detailOf(TIER2_JUDGED_EVENT.leadAbstained), [])
+    const [tier2] = run.detailOf(TIER2_JUDGED_EVENT.settled)
+    assert.deepEqual(tier2!['outcomes'], { source_only: 1 })
     assert.equal(run.tier2.length, 0)
     assert.equal(run.rows.length, 1)
     assert.equal(run.rows[0]!.intakeSource, 'kernel_reject_unreviewed')
@@ -812,6 +827,7 @@ describe('intake exclusions and limits', () => {
       witnessesOf: () => [snapshot],
       proved: [],
       corroborated: [],
+      liveEffects: [],
       reviewed: [],
       routes: [],
       approvedOrigins: [ORIGIN],
@@ -853,6 +869,12 @@ describe('intake exclusions and limits', () => {
     assert.equal(select(blocked, snapshot, { proved: op }), 'already_proved')
     assert.equal(select(blocked, snapshot, { corroborated: op }), 'already_corroborated')
     assert.equal(select(leadOf('explore_unproved', null), snapshot), 'explore_unproved')
+    // A live effect argued on the operation drops the board post on it, never the sealed lead.
+    assert.equal(select(blocked, snapshot, { liveEffects: op }), 'review')
+    const post = { id: 'post-1', area: 'src', route: `POST ${ROTATE}`, oracle: 'bola', text: 'x' }
+    const board = { leads: [], boardLeads: [post] }
+    assert.equal(select(blocked, snapshot, board), 'review')
+    assert.equal(select(blocked, snapshot, { ...board, liveEffects: op }), 'covered_by_live_effect')
   })
 
   test("a board lead on a selected KIS lead's exact operation and class yields to the KIS lead", () => {
@@ -866,6 +888,7 @@ describe('intake exclusions and limits', () => {
         witnessesOf: () => [snapshot],
         proved: [],
         corroborated: [],
+        liveEffects: [],
         reviewed: [],
         routes: [],
         approvedOrigins: [ORIGIN],
@@ -891,7 +914,7 @@ describe('intake exclusions and limits', () => {
     const labels = ['MITIGATED_OR_GUARDED', 'SOURCE_EVIDENCED_DEFECT'] as const
     const cite = { ...SINK, role: 'unguarded_path' }
     const kindOf = (patch: Record<string, unknown>) =>
-      decodeSourceEvidenceVerdict({ ...DEFECT_ARGS, ...patch }, labels, 'access_control').kind
+      decodeSourceEvidenceVerdict({ ...DEFECT_ARGS, ...patch }, labels, WRITE_PREMISE).kind
     assert.equal(kindOf({}), 'parsed')
     for (const patch of [
       { steelmanDefense: ' ' },
@@ -945,8 +968,8 @@ describe('intake exclusions and limits', () => {
 
 describe('clean-twin FP pins: closed facts, sticky admissions, executable restriction', () => {
   const LABELS = SOURCE_EVIDENCE_LABELS
-  const decode = (patch: object, scope: 'access_control' | 'not_access_control') =>
-    decodeSourceEvidenceVerdict({ ...DEFECT_ARGS, ...patch }, LABELS, scope)
+  const decode = (patch: object, scope: FactScope, operation: ReviewedOperation = 'write') =>
+    decodeSourceEvidenceVerdict({ ...DEFECT_ARGS, ...patch }, LABELS, { scope, operation })
 
   test('the schema offers the Tier 2 enum arrays themselves, before the label', () => {
     const { properties, required } = submitSourceEvidenceTool(LABELS, 'access_control')
@@ -971,7 +994,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       platformGlobalAuthority: ['none', 'bypassed_or_misapplied'],
       executedBranchData: ['tenant_private_or_state_change'],
       executedBranchPolicy: ['restricted_or_bypassed'],
-      restrictionBasis: ['same_entity_read_restricted'],
+      restrictionBasis: ['same_entity_read_restricted', 'same_entity_same_operation_restricted'],
       requirementBasis: ['executable_production_code'],
     }
     for (const key of SOURCE_FACT_KEYS) {
@@ -986,6 +1009,10 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       for (const unknown of ['not_applicable', 'constructor', undefined])
         assert.equal(decode({ [key]: unknown }, 'access_control').kind, 'malformed', key)
     }
+    // A write restriction says nothing about a request the host decoded as a read.
+    const writeBasis = { restrictionBasis: 'same_entity_same_operation_restricted' }
+    assert.equal(decode(writeBasis, 'access_control', 'unstated').kind, 'parsed')
+    assert.equal(decode(writeBasis, 'access_control', 'read').kind, 'fact_rejected')
     // A missing role can still be completed: it is rejected, but admits nothing.
     for (const c of DEFECT_ARGS.citations) {
       const decoded = decode({ citations: [c] }, 'access_control')
@@ -1037,7 +1064,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         citations: ['unguarded_path', 'restriction'].map(role => ({ ...real, role })),
         ...patch,
       })
-    const open = () => createSourceEvidenceSubmissions(LABELS, 'access_control', source)
+    const open = () => createSourceEvidenceSubmissions(LABELS, WRITE_PREMISE, source)
     const grant = args({ executedBranchPolicy: 'authorized_by_role_or_scope' })
     const refused = {
       kind: 'accepted',
@@ -1094,6 +1121,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         witnessesOf: () => null,
         proved: [],
         corroborated: [],
+        liveEffects: [],
         reviewed: [],
         routes: [],
         approvedOrigins: [g4OriginOf(app)],
@@ -1148,6 +1176,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
       witnessesOf: () => [snapshot],
       proved: [],
       corroborated: [],
+      liveEffects: [],
       reviewed: [],
       routes: [],
       approvedOrigins: [g4OriginOf(item.app)],

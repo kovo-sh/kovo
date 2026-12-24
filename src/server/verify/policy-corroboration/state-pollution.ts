@@ -1,7 +1,7 @@
 /**
  * Host-attested mid-run state pollution: the reject codes with which the kernel (or the prove host) attests that another
  * exchange may have changed who may do what, or the state under test, between a round's own exchanges. A served probe
- * then proves nothing about the app's policy, so no attorney may argue it (`wire-gate.ts`, `intervening_state_pollution`).
+ * then proves nothing about the app's policy, so no attorney may argue it (`thin-wire-effect.ts`, `intervening_state_pollution`).
  *
  * The table is keyed on exact registered codes (never a substring of one); tests/tier2-wire-corroboration-gate pins that
  * every registered `intervening` code is in it. A causal capsule carries its grant veto only inside the kernel's own
@@ -85,7 +85,7 @@ function pollutionCodesOf({ reasonCode, failedStage, verdict }: PollutionVerdict
 }
 
 /** `a` provably completed before `b` was sent: host stamps, else the sealed round order (never across scopes). */
-function surelyBefore(a: KisFact, b: KisFact, sameRound: boolean): boolean {
+export function surelyBefore(a: KisFact, b: KisFact, sameRound: boolean): boolean {
   if (typeof a.doneOrder === 'number' && typeof b.sentOrder === 'number')
     return a.doneOrder < b.sentOrder
   return sameRound && a.seq !== null && b.seq !== null && a.seq < b.seq

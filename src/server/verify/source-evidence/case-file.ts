@@ -28,9 +28,13 @@ import {
   type SpanClaimProbe,
   type SpanClaimSpan,
 } from '../policy-corroboration/span-claim-check.ts'
-import { WIRE_READING_GUIDE } from '../policy-corroboration/verdict-facts-shared.ts'
+import {
+  RESTRICTION_BASIS_GUIDE,
+  SOURCE_FACT_KEYS,
+  WIRE_READING_GUIDE,
+  type SourceReviewFacts,
+} from '../policy-corroboration/verdict-facts-shared.ts'
 import type { SourceEvidenceCandidate } from './intake.ts'
-import { SOURCE_FACT_KEYS, type CitationRole, type SourceReviewFacts } from './review-facts.ts'
 import { BEARER_CAPABILITY_GRANT_RULE, SUBMIT_SOURCE_EVIDENCE_TOOL_NAME } from './submit-verdict.ts'
 
 /** The reviewer's system prompt, per network binding. */
@@ -58,10 +62,11 @@ requirementBasis is non_executable_text_only and there is no defect. A handler w
 name the executable code that restricts the same entity.
 SOURCE_EVIDENCED_DEFECT requires all of these:
   - executable code restricts this entity for this caller class: a guard on this path that is bypassed or misapplied, or
-    another read, query or mutation of the same entity or underlying record type (including sibling collections or
-    variants of that same resource, or a shared policy, scope, middleware or policy config governing that resource) that
-    denies or filters out this caller class where this path omits it (restrictionBasis: same_entity_read_restricted). A
-    filter or guard on an unrelated entity, or on writes only while reads are open, proves nothing here;
+    another operation on the same entity or underlying record type (including sibling collections or variants of that
+    same resource, or a shared policy, scope, middleware or policy config governing that resource) that denies or
+    filters out this caller class where this path omits it. State which as restrictionBasis:
+${RESTRICTION_BASIS_GUIDE}.
+    Only same_entity_read_restricted and, for a write, same_entity_same_operation_restricted are defects;
   - the branch this request executes changes state or exposes tenant-private or restricted data. An operational
     status or health value (e.g. a running/idle flag) or a lookup branch returning only non-sensitive identifiers or
     metadata has no such impact (executedBranchData: public_lookup_or_form_defaults, MITIGATED_OR_GUARDED), even when
@@ -156,7 +161,7 @@ export interface SourceSpanClaims extends SourceReviewFacts {
   readonly vulnerabilityCase: string
   readonly steelmanDefense: string
   readonly guardCheckTrace: string
-  readonly citedSpans: readonly (SpanClaimSpan & { readonly role: CitationRole })[]
+  readonly citedSpans: readonly SpanClaimSpan[]
   /** `null`: no exchange was recorded (a board lead). */
   readonly probe: SpanClaimProbe | null
   readonly postRun: readonly Pick<PostRunExchange, 'method' | 'path' | 'status'>[]
@@ -184,6 +189,10 @@ Report contradicted when any of these holds:
     filters the SAME entity or underlying record type for this caller class, sibling collections or variants of that
     resource and a shared policy governing it included (it guards an unrelated entity, only writes, or another caller
     class, or only masked text states the rule);
+  - restrictionBasis is same_entity_same_operation_restricted yet no restriction span contains executable code that
+    refuses this caller class a write of the SAME entity, or that write covers more fields or actions than the
+    unguarded_path lines change (a dedicated narrower route), or it is another kind of operation than this one (an
+    update or decision guard cited against a create);
   - requirementBasis is executable_production_code yet the cited spans hold no executable code that establishes the check
     or, for a class that is not access control, the sink or invariant;
   - executedBranchPolicy is restricted_or_bypassed yet the cited lines grant this caller the access (a role, scope,

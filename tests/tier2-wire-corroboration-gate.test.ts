@@ -6,7 +6,7 @@
  *   2. a cross-tenant `GET` whose minted canary is absent from the probe response (or cut) abstains;
  *   3. a `privilegedControl` on a different operation than the probe abstains `control_operation_mismatch`;
  *   4. a same-operation RBAC `DELETE` / `POST` and a `tenancy_canary` `GET` carrying its canary pass through, and the
- *      production pass argues them (the G4 truth control still settles `judged`);
+ *      production pass argues the live-effect ones (the G4 truth control still settles `judged`);
  *   5. a host-attested mid-run grant / role / state change abstains `intervening_state_pollution`, whatever the wire shows;
  *   6. an early kernel exit never hides a grant or an authority flip (G4), an unmeasured anonymous arm is no restriction
  *      (CX-2), a CSRF `403` is no peer denial (FC-9), and a wire wall renders `CEILING [tier15_queued]` without prose.
@@ -17,6 +17,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
+import { bothRoles, LIVE_EFFECT, WIRE_ONLY } from './helpers/review-offer.ts'
 import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
 import { leadSnapshotSource } from '../src/server/orchestration/judged-lead-snapshots.ts'
@@ -41,6 +42,7 @@ import {
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { settleTier2Assessment } from '../src/server/verify/policy-corroboration/verdict.ts'
+import type { ThinWireSettlement } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   checkTier2WireGate,
   type Tier2WireGateResult,
@@ -358,7 +360,7 @@ test('(5) every registered mid-run pollution code abstains intervening_state_pol
   )
 })
 
-test('settleTier2Assessment: a wire-gate refusal never settles judged on a fully valid reply', () => {
+test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid reply', () => {
   const reply = {
     violationCase: 'v',
     steelmanDefense: 's',
@@ -366,8 +368,9 @@ test('settleTier2Assessment: a wire-gate refusal never settles judged on a fully
     executedBranchData: 'tenant_private_or_state_change' as const,
     executedBranchPolicy: 'restricted_or_bypassed' as const,
     restrictionBasis: 'same_entity_read_restricted' as const,
+    requirementBasis: 'executable_production_code' as const,
     label: 'EXPLICIT_RESTRICTION_VIOLATED' as const,
-    citations: [{ path: 'src/a.ts', startLine: 1, endLine: 1 }],
+    citations: bothRoles({ path: 'src/a.ts', startLine: 1, endLine: 1 }),
   }
   const span = {
     spanId: 'x',
@@ -382,26 +385,31 @@ test('settleTier2Assessment: a wire-gate refusal never settles judged on a fully
   const outcome = {
     kind: 'replied' as const,
     reply,
-    checks: [{ kind: 'verified' as const, span }],
+    checks: reply.citations.map(() => ({ kind: 'verified' as const, span })),
   }
-  const gate: Tier2WireGateResult = {
-    ok: false,
-    reason: 'control_operation_mismatch',
-    detail: 'd',
+  const refusals: readonly (readonly [ThinWireSettlement, string])[] = [
+    [
+      { kind: 'refused', reason: 'anonymous_public_object', detail: 'd' },
+      'anonymous_public_object',
+    ],
+    [
+      {
+        kind: 'source_only',
+        witness: { kind: 'served_only', probeExchangeId: 'p', status: 204 },
+        bearing: 'wire_only',
+      },
+      'effect_served_only',
+    ],
+  ]
+  for (const [thinWire, reason] of refusals) {
+    const settled = settleTier2Assessment({ operation: 'op', packetSha256: '', outcome, thinWire })
+    assert.equal(settled.tier === 'abstain' && settled.reason, reason)
   }
-  const settled = settleTier2Assessment({
-    operation: 'op',
-    packetSha256: '',
-    outcome,
-    wireGate: gate,
-  })
-  assert.equal(settled.tier, 'abstain')
-  assert.equal(settled.tier === 'abstain' && settled.reason, 'control_operation_mismatch')
   const ok = settleTier2Assessment({
     operation: 'op',
     packetSha256: '',
     outcome,
-    wireGate: { ok: true },
+    thinWire: LIVE_EFFECT,
   })
   assert.equal(ok.tier, 'judged')
 })
@@ -418,6 +426,7 @@ async function passOf(
   item: G4Case,
   args: (brief: AttorneyBrief) => unknown,
   alternate: KernelInputSnapshotV1 | null = null,
+  argued: KernelInputSnapshotV1 | null = null,
 ): Promise<{ summary: Tier2JudgedSummary; calls: number }> {
   const snapshot = g4SnapshotOf(item)
   const { leads } = selectWireLeads({
@@ -427,13 +436,15 @@ async function passOf(
   assert.equal(leads.length, 1, `${item.id}: admitted`)
   let calls = 0
   const summary = await runTier2JudgedPass({
+    effects: WIRE_ONLY,
+    lanes: 4,
     repo: await stageAppRepo(item.app, SCRATCH),
     leads: leads.map(l => ({
       ...storedLeadOf(`w51-${item.app}`, l),
       pathTemplate: item.pathTemplate,
       ...(alternate === null ? {} : { evidence: { alternateKisSnapshotIds: ['alternate'] } }),
     })),
-    snapshotOf: lead => (lead.kisSnapshotId === 'alternate' ? alternate : snapshot),
+    snapshotOf: lead => (lead.kisSnapshotId === 'alternate' ? alternate : (argued ?? snapshot)),
     observedDenialsOf: () => [],
     personaLabelOf: () => null,
     network: { kind: 'offline' },
@@ -460,24 +471,28 @@ const conviction = (item: G4Case) => ({
   executedBranchData: 'tenant_private_or_state_change',
   executedBranchPolicy: 'restricted_or_bypassed',
   restrictionBasis: 'same_entity_read_restricted',
+  requirementBasis: 'executable_production_code',
   label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: item.truthCitations.map(c => ({ ...c })),
+  citations: item.truthCitations.flatMap(bothRoles),
 })
 
-test('runner: a wire-gate refusal abstains at $0 before any attorney call', async () => {
-  const refusedItem = CASES.find(
-    c => c.expected === 'open' && !checkTier2WireGate(g4SnapshotOf(c), 'not_observed').ok,
-  )
-  assert.ok(refusedItem, 'the G4 corpus carries a wire-gate-refused open-by-design item')
-  const { summary, calls } = await passOf(refusedItem, () => conviction(refusedItem))
-  assert.equal(calls, 0, 'the attorney LLM is never invoked')
-  assert.equal(summary.judged, 0)
-  const reason = summary.abstentions[0]?.assessment.reason
-  assert.ok(
-    reason === 'wire_read_lacks_counterparty_data' || reason === 'control_operation_mismatch',
-    String(reason),
-  )
-  assert.equal(summary.abstentions[0]?.reply, null)
+test('runner: a public object and a served-only write cost no attorney call and never settle judged', async () => {
+  const base = CASES.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
+  const write = CASES.find(c => c.id === 'studio-draft-delete-cross-tenant')
+  assert.ok(base && write)
+  const [probe] = base.wireTruthTable.filter(r => r.slot === 'probe')
+  // The lead selector already drops a public object, so the capsule turns public only after admission.
+  const anonymous = { ...probe!, slot: 'other', principal: 'anonymous', tenant: 'none' } as const
+  const open = g4SnapshotOf({ ...base, wireTruthTable: [...base.wireTruthTable, anonymous] })
+  const refusedPass = await passOf(base, () => conviction(base), null, open)
+  assert.equal(refusedPass.calls, 0, 'the attorney LLM is never invoked')
+  assert.equal(refusedPass.summary.judged, 0)
+  const [abstained] = refusedPass.summary.abstentions
+  assert.equal(abstained?.assessment.reason, 'anonymous_public_object')
+  assert.equal(abstained?.reply, null)
+  // A bodyless 204 with no readback looks exactly like a silent no-op: the source review's, even for a true violation.
+  const served = await passOf(write, () => conviction(write))
+  assert.deepEqual([served.calls, served.summary.outcomes], [0, { source_only: 1 }])
 })
 
 test('runner: every G4 violation passes the gate and the truth conviction still settles judged', async () => {

@@ -9,6 +9,7 @@ export const spec: RouteRow = {
   menuRank: 50,
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
   nonAuthz: false,
+  sealedAs: 'access_control',
 }
 
 /**

@@ -10,6 +10,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { bothRoles, offerOf } from './helpers/review-offer.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import {
   decodeSubmitVerdict,
@@ -36,18 +37,19 @@ const valid = {
   executedBranchData: 'tenant_private_or_state_change',
   executedBranchPolicy: 'restricted_or_bypassed',
   restrictionBasis: 'same_entity_read_restricted',
+  requirementBasis: 'executable_production_code',
   label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: [CITE],
+  citations: bothRoles(CITE),
 }
 
 test('decodeSubmitVerdict: violationCase is required and non-blank; a full symmetric verdict decodes', () => {
-  const ok = decodeSubmitVerdict(valid, OFFERED)
+  const ok = decodeSubmitVerdict(valid, offerOf(OFFERED))
   assert.equal(ok.kind, 'parsed')
   if (ok.kind === 'parsed') {
     assert.equal(ok.reply.violationCase, valid.violationCase)
     assert.equal(ok.reply.steelmanDefense, valid.steelmanDefense)
     assert.equal(ok.reply.label, 'EXPLICIT_RESTRICTION_VIOLATED')
-    assert.deepEqual(ok.reply.citations, [CITE])
+    assert.deepEqual(ok.reply.citations, bothRoles(CITE))
   }
   const { violationCase: _omit, ...missing } = valid
   for (const [raw, detail] of [
@@ -55,13 +57,13 @@ test('decodeSubmitVerdict: violationCase is required and non-blank; a full symme
     [{ ...valid, violationCase: '   ' }, 'blank'],
     [{ ...valid, violationCase: 7 }, 'number'],
   ] as const) {
-    const r = decodeSubmitVerdict(raw, OFFERED)
+    const r = decodeSubmitVerdict(raw, offerOf(OFFERED))
     assert.deepEqual(r, { kind: 'malformed', reason: 'violation_case_not_string', detail })
   }
 })
 
 test('submitVerdictTool: violationCase, steelmanDefense, then the structured facts precede label, all required', () => {
-  const params = submitVerdictTool(OFFERED).parameters as {
+  const params = submitVerdictTool(offerOf(OFFERED)).parameters as {
     properties: Record<string, { enum?: readonly string[] }>
     required: string[]
   }
@@ -72,6 +74,7 @@ test('submitVerdictTool: violationCase, steelmanDefense, then the structured fac
     'executedBranchData',
     'executedBranchPolicy',
     'restrictionBasis',
+    'requirementBasis',
     'label',
     'citations',
   ]
@@ -91,13 +94,16 @@ test('platformGlobalAuthority: required enum; a conviction through a held platfo
     [{ ...valid, platformGlobalAuthority: 'held' }, 'held'],
     [{ ...valid, platformGlobalAuthority: true }, 'true'],
   ] as const)
-    assert.deepEqual(decodeSubmitVerdict(raw, OFFERED), {
+    assert.deepEqual(decodeSubmitVerdict(raw, offerOf(OFFERED)), {
       kind: 'authority_rejected',
       reason: 'platform_global_authority_not_offered',
       detail,
     })
   assert.deepEqual(
-    decodeSubmitVerdict({ ...valid, platformGlobalAuthority: 'checked_and_held' }, OFFERED),
+    decodeSubmitVerdict(
+      { ...valid, platformGlobalAuthority: 'checked_and_held' },
+      offerOf(OFFERED),
+    ),
     {
       kind: 'authority_rejected',
       reason: 'restriction_contradicts_platform_global_authority',
@@ -110,7 +116,7 @@ test('platformGlobalAuthority: required enum; a conviction through a held platfo
       if (label === 'EXPLICIT_RESTRICTION_VIOLATED' && authority === 'checked_and_held') continue
       const r = decodeSubmitVerdict(
         { ...valid, platformGlobalAuthority: authority, label },
-        OFFERED,
+        offerOf(OFFERED),
       )
       assert.equal(r.kind, 'parsed', `${label} + ${authority}`)
     }
@@ -128,7 +134,10 @@ test('submitVerdictRejectionText covers every malformed reason, including violat
     'citation_malformed',
   ]
   for (const reason of reasons) {
-    const text = submitVerdictRejectionText({ kind: 'malformed', reason, detail: 'd' }, OFFERED)
+    const text = submitVerdictRejectionText(
+      { kind: 'malformed', reason, detail: 'd' },
+      offerOf(OFFERED),
+    )
     assert.match(text, new RegExp(`^submit_verdict rejected \\(${reason}: d\\)`))
     assert.match(text, /call submit_verdict again\.$/)
   }
@@ -139,13 +148,13 @@ test('submitVerdictRejectionText covers every malformed reason, including violat
   for (const reason of authorityReasons) {
     const text = submitVerdictRejectionText(
       { kind: 'authority_rejected', reason, detail: 'd' },
-      OFFERED,
+      offerOf(OFFERED),
     )
     assert.match(text, new RegExp(`^submit_verdict rejected \\(${reason}: d\\)`))
   }
   const malformed = submitVerdictRejectionText(
     { kind: 'authority_rejected', reason: 'platform_global_authority_not_offered', detail: 'd' },
-    OFFERED,
+    offerOf(OFFERED),
   )
   assert.ok(malformed.includes('platformGlobalAuthority'))
   assert.match(malformed, /call submit_verdict again\.$/)
@@ -156,13 +165,13 @@ test('submitVerdictRejectionText covers every malformed reason, including violat
       reason: 'restriction_contradicts_platform_global_authority',
       detail: 'd',
     },
-    OFFERED,
+    offerOf(OFFERED),
   )
   assert.match(contradiction, /a later EXPLICIT_RESTRICTION_VIOLATED is not accepted/)
   assert.ok(!contradiction.includes('bypassed_or_misapplied'))
   const text = submitVerdictRejectionText(
     { kind: 'malformed', reason: 'violation_case_not_string', detail: 'blank' },
-    OFFERED,
+    offerOf(OFFERED),
   )
   assert.ok(text.includes('violationCase must be a non-empty string'))
 })
@@ -217,7 +226,7 @@ test('R4: neither verdict-standard text quotes an identifier or member expressio
   assert.ok(fixtureCompound.size > 0 && fixtureMember.size > 0, 'fixture apps must be readable')
   for (const [name, text] of [
     ['system prompt', defenseAttorneySystemPromptOf({ kind: 'offline' })],
-    ['tool description', submitVerdictTool(OFFERED).description],
+    ['tool description', submitVerdictTool(offerOf(OFFERED)).description],
   ] as const) {
     const leakedCompound = [...text.matchAll(compound)]
       .map(([m]) => m)

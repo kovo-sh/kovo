@@ -22,6 +22,9 @@ import {
   type SourceLiveness,
 } from '../policy-corroboration/span-attestor.ts'
 import type { SpanClaimFinding } from '../policy-corroboration/span-claim-check.ts'
+import { factScopeOf, type ReviewPremise } from '../policy-corroboration/verdict-facts-shared.ts'
+import { reviewedOperationOf } from '../policy-corroboration/wire-facts.ts'
+import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import {
   sourceCaseOf,
   sourceReviewerSystemPromptOf,
@@ -29,7 +32,6 @@ import {
   type SourceSpanClaims,
 } from './case-file.ts'
 import type { SourceEvidenceCandidate } from './intake.ts'
-import { factScopeOf, type FactScope } from './review-facts.ts'
 import {
   decodeSourceEvidenceVerdict,
   SOURCE_EVIDENCE_LABELS,
@@ -46,7 +48,7 @@ import {
   type SourceEvidenceReply,
   type SourceEvidenceSettlement,
   type SourceEvidenceSpanClaim,
-} from './verdict.ts'
+} from '../policy-corroboration/tier3-verdict-mint.ts'
 
 /** The reviewer's ENTIRE input. */
 export interface SourceEvidenceBrief {
@@ -56,8 +58,8 @@ export interface SourceEvidenceBrief {
   readonly verdictTool: SourceEvidenceToolSchema
   /** The label permutation `verdictTool` offers (the decoder's allowlist). */
   readonly labels: readonly SourceEvidenceLabel[]
-  /** Which fact values `verdictTool` offers (host-decided from the candidate's class). */
-  readonly scope: FactScope
+  /** Which fact values `verdictTool` offers, and what the host decoded the request as. */
+  readonly premise: ReviewPremise
 }
 
 /** The injected reviewer: one fresh conversation per brief, and the fresh-context check over its cited spans. */
@@ -117,6 +119,21 @@ const intakeRefOf = (candidate: SourceEvidenceCandidate): SourceEvidenceIntakeRe
   }
 }
 
+/** A recorded probe is decoded; a named route is a read only by a safe method, and any other claim states nothing. */
+function premiseOf(candidate: SourceEvidenceCandidate): ReviewPremise {
+  const scope = factScopeOf(candidate.vulnClass)
+  switch (candidate.kind) {
+    case 'kernel_reject':
+      return { scope, operation: reviewedOperationOf(candidate.snapshot) }
+    case 'board_lead': {
+      const read = candidate.routed && isSafeMethod(candidate.subject.method)
+      return { scope, operation: read ? 'read' : 'unstated' }
+    }
+    default:
+      return assertNever(candidate, 'SourceEvidenceCandidate')
+  }
+}
+
 const spanClaimOf = (finding: SpanClaimFinding): SourceEvidenceSpanClaim => {
   switch (finding.kind) {
     case 'consistent':
@@ -147,7 +164,7 @@ async function outcomeOf(
   }
   const { end, postRun } = conversation
   if (end.kind === 'failed') return end
-  const decoded = decodeSourceEvidenceVerdict(end.args, brief.labels, brief.scope)
+  const decoded = decodeSourceEvidenceVerdict(end.args, brief.labels, brief.premise)
   if (decoded.kind !== 'parsed') return decoded
   const { reply } = decoded
   const checks = verifyCitedSpans(pass.liveness, pass.repo, reply.citations)
@@ -205,6 +222,7 @@ async function reviewOne(
   const settlement = settleSourceEvidencedVerdict({
     intake: intakeRefOf(candidate),
     vulnClass: candidate.vulnClass,
+    operation: brief.premise.operation,
     intakeCommitSha: pass.repo.intakeHeadSha,
     packetSha256: createHash('sha256').update(JSON.stringify(brief)).digest('hex'),
     outcome,
@@ -241,7 +259,7 @@ export async function runTier3SourceEvidencePass(
   const review = async (candidate: SourceEvidenceCandidate): Promise<SourceEvidenceResult> => {
     try {
       const labels = shuffled(SOURCE_EVIDENCE_LABELS, draw)
-      const scope = factScopeOf(candidate.vulnClass)
+      const premise = premiseOf(candidate)
       const { caseFile, probe } = sourceCaseOf(candidate, {
         secrets: pass.secrets,
         draw,
@@ -251,9 +269,9 @@ export async function runTier3SourceEvidencePass(
         leadId: candidate.subject.sourceLeadRef,
         system,
         caseFile,
-        verdictTool: submitSourceEvidenceTool(labels, scope),
+        verdictTool: submitSourceEvidenceTool(labels, premise.scope),
         labels,
-        scope,
+        premise,
       }
       return await reviewOne(pass, candidate, brief, probe)
     } catch (err) {

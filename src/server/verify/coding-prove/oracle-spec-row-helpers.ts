@@ -75,6 +75,8 @@ export interface RouteRow {
    * file / header boundary, OOB custody) — the swarm's non-AuthZ tally; AuthZ routes declare `false`.
    */
   readonly nonAuthz: boolean
+  /** The oracle name the route's kernel capsules are sealed under, when it is not the canonical one. */
+  readonly sealedAs?: string
   readonly aliases?: readonly string[]
   readonly summary: string
   readonly defaultMode?: string

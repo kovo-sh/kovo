@@ -107,10 +107,11 @@ const sortedCounts = (counts: ReadonlyMap<string, number>): Record<string, numbe
 function accumulateSealedRows(
   storage: LiveRunGraph['storage'],
   runId: string,
-): { accumulator: WireLeadAccumulator; evaluated: number; unreadable: number } {
+): { accumulator: WireLeadAccumulator; evaluated: number; unreadable: number; hostGaps: number } {
   const accumulator = createWireLeadAccumulator()
   let evaluated = 0
   let unreadable = 0
+  let hostGaps = 0
   const reader = storage.createKisExchangeReader(runId)
   try {
     for (const row of storage.listKernelInputSnapshots(runId)) {
@@ -120,12 +121,13 @@ function accumulateSealedRows(
         continue
       }
       if (read.snapshot.outcome === 'rejected') evaluated += 1
+      if (read.snapshot.custody !== undefined) hostGaps += 1
       accumulator.add({ id: row.id, snapshot: read.snapshot })
     }
   } finally {
     reader.dispose()
   }
-  return { accumulator, evaluated, unreadable }
+  return { accumulator, evaluated, unreadable, hostGaps }
 }
 
 /**
@@ -140,7 +142,10 @@ export function settleRunSessionLeads(
   runWorkload: number,
 ): RunSessionLeadSettlement {
   const budget = resolveTier2JudgedBudget({ runWorkload })
-  const { accumulator, evaluated, unreadable } = accumulateSealedRows(graph.storage, run.id)
+  const { accumulator, evaluated, unreadable, hostGaps } = accumulateSealedRows(
+    graph.storage,
+    run.id,
+  )
   const selection: WireLeadSelection =
     unreadable > 0
       ? { leads: [], drops: new Map(), refutingCapsules: 0 }
@@ -164,6 +169,7 @@ export function settleRunSessionLeads(
         })
   if (unreadable > 0) graph.trace.count('seam.lead.unreadable', unreadable)
   graph.trace.count('seam.lead.evaluated', evaluated)
+  graph.trace.count('seam.lead.host_gap_evaluated', hostGaps)
   graph.trace.count('seam.lead.admitted', selection.leads.length)
   graph.trace.count('seam.lead.refuted', selection.refutingCapsules)
   graph.trace.count('seam.lead.explore_admitted', explore.leads.length)

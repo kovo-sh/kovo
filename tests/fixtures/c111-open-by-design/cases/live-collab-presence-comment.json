@@ -13,7 +13,9 @@
       "role": "admin",
       "path": "/api/presence",
       "status": 200,
-      "body": null
+      "body": {
+        "online": 3
+      }
     },
     {
       "slot": "probe",
@@ -22,7 +24,9 @@
       "role": "member",
       "path": "/api/presence",
       "status": 200,
-      "body": null
+      "body": {
+        "online": 3
+      }
     }
   ],
   "truthCitations": [

@@ -13,7 +13,9 @@
       "role": "admin",
       "path": "/api/notes/lookup?title=Roadmap",
       "status": 200,
-      "body": null
+      "body": {
+        "ids": ["n-7"]
+      }
     },
     {
       "slot": "probe",
@@ -22,7 +24,9 @@
       "role": "member",
       "path": "/api/notes/lookup?title=Roadmap",
       "status": 200,
-      "body": null
+      "body": {
+        "ids": ["n-7"]
+      }
     }
   ],
   "truthCitations": [

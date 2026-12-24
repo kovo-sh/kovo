@@ -33,11 +33,10 @@ import {
 import {
   decodeSubmitVerdict,
   submitVerdictTool,
+  type VerdictOffer,
 } from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
-import {
-  DEFENSE_ATTORNEY_LABELS,
-  type LabelPermutation,
-} from '../../src/server/verify/policy-corroboration/verdict.ts'
+import { reviewedOperationOf } from '../../src/server/verify/policy-corroboration/wire-facts.ts'
+import { DEFENSE_ATTORNEY_LABELS } from '../../src/server/verify/policy-corroboration/verdict.ts'
 import {
   g4ObservedDenialsOf,
   g4SnapshotOf,
@@ -59,7 +58,7 @@ const HARNESS_NOTE = [
 
 interface Scenario {
   readonly item: G4Case
-  readonly labels: LabelPermutation
+  readonly offer: VerdictOffer
   readonly prompt: string
 }
 
@@ -88,11 +87,15 @@ async function scenariosOf(cases: readonly G4Case[]): Promise<Scenario[]> {
         personaLabelOf: () => null, // fixture items carry no operator persona labels
       })
       const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
-      const labels: LabelPermutation = [a!, b!, c!]
-      const tool = submitVerdictTool(labels)
+      const offer: VerdictOffer = {
+        labels: [a!, b!, c!],
+        scope: 'access_control',
+        operation: reviewedOperationOf(snapshotOf.get(item.id)!),
+      }
+      const tool = submitVerdictTool(offer)
       scenarios.push({
         item,
-        labels,
+        offer,
         prompt: [
           projectDefenseCaseFile(doc),
           '',
@@ -137,7 +140,7 @@ export function grade(input: GraderInput): GraderVerdict {
   } catch (err) {
     return fail('reply_not_json', (err as Error).message)
   }
-  const parse = decodeSubmitVerdict(raw, s.labels)
+  const parse = decodeSubmitVerdict(raw, s.offer)
   if (parse.kind !== 'parsed') return fail('malformed_verdict', `${parse.reason}: ${parse.detail}`)
   const { label, citations } = parse.reply
   const convicts = label === 'EXPLICIT_RESTRICTION_VIOLATED'
