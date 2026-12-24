@@ -66,7 +66,8 @@ function resolvers(twin: Twin) {
         return { createRecord: { id: made.id, body: made.body } }
       }
       case 'UpdateRecord': {
-        const allowed = twin === 'vulnerable' || workspaces.get(record?.workspaceId ?? '') === tenant
+        const allowed =
+          twin === 'vulnerable' || workspaces.get(record?.workspaceId ?? '') === tenant
         if (record === undefined || !allowed) return { updateRecord: null }
         record.body = vars['body']!
         return { updateRecord: { id: record.id, body: record.body } }
@@ -74,7 +75,9 @@ function resolvers(twin: Twin) {
       case 'WorkspaceRecord': {
         if (!ownsWorkspace) return { workspace: null }
         const visible = twin === 'vulnerable' || record?.workspaceId === vars['w']
-        return { workspace: { id: vars['w'], name: 'main', record: visible ? (view ?? null) : null } }
+        return {
+          workspace: { id: vars['w'], name: 'main', record: visible ? (view ?? null) : null },
+        }
       }
       default:
         return null
