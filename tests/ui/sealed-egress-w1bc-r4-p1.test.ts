@@ -86,7 +86,9 @@ describe('a form login in a page that writes in the background', () => {
     const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'] })
     const result = await manager.authenticatePersona(storage, projectId, personaId)
     assert.match(result.session?.value ?? '', /sid=loopback_session_/)
-    assert.deepEqual(beyondTyping(app.writes).sort(), ['POST /ingest', 'POST /login'])
+    // One write that is not the sign-in leaves in a step: the note that somebody is typing, or this beacon.
+    assert.equal(app.writes.at(-1), 'POST /login')
+    assert.equal(app.writes.length, 2)
     assert.ok(app.seen.includes('beacon=true'), 'the page did send it')
   })
 })
@@ -274,29 +276,25 @@ describe('what an answer gives the page before its sign-in goes out', () => {
   const cookie = { 'set-cookie': `sid=${TOKEN}; Path=/; HttpOnly` }
   const read = `const { token } = await (await fetch('/session')).json()`
   for (const [name, run, minting, leaves] of [
-    ['a cookie a read set', `${LATE}; await fetch('/session')`, { headers: cookie }, true],
+    ['a cookie a read set', `await fetch('/session')`, { headers: cookie }, true],
     [
       'a cookie a frame set',
-      `${LATE}; const frame = document.createElement('iframe'); frame.src = '/session'
+      `const frame = document.createElement('iframe'); frame.src = '/session'
         await new Promise(done => { frame.onload = done; document.body.append(frame) })`,
       { headers: cookie },
       true,
     ],
-    [
-      'one in the query',
-      `${LATE}; ${read}; path += '?t=' + token`,
-      { json: { token: TOKEN } },
-      true,
-    ],
+    ['one in the query', `${read}; path += '?t=' + token`, { json: { token: TOKEN } }, true],
     [
       'one in a JSON body',
-      `${LATE}; ${read}; body = JSON.stringify({ token })`,
+      `${read}; body = JSON.stringify({ token })`,
       { json: { token: TOKEN } },
       true,
     ],
+    ['nothing of anybody, after another write', LATE, { status: 204 }, false],
     [
       'a token a read answered with, in a credential header',
-      `${LATE}; ${read}; headers.authorization = token`,
+      `${read}; headers.authorization = token`,
       { json: { token: TOKEN } },
       false,
     ],
@@ -311,8 +309,9 @@ describe('what an answer gives the page before its sign-in goes out', () => {
         ),
       )
       await drive(app.origin, { kind: 'none' }, 2_000)
-      const [first, ...rest] = app.writes.map(w => w.split('?')[0])
-      assert.deepEqual([first, ...rest], ['POST /ingest', ...(leaves ? ['POST /graphql'] : [])])
+      const before = run === LATE ? ['POST /ingest'] : []
+      const reached = app.writes.map(w => w.split('?')[0])
+      assert.deepEqual(reached, [...before, ...(leaves ? ['POST /graphql'] : [])])
       assert.deepEqual(app.seen, [`graphql=${leaves ? 'sent' : 'refused'}`])
     })
 
@@ -334,34 +333,49 @@ describe('what an answer gives the page before its sign-in goes out', () => {
 })
 
 describe('a write of the page', () => {
-  test('carries the cookies the page sent and no others, and its cookies reach the browser', async t => {
-    const cookies: Record<string, string | undefined> = {}
-    const seenAt: (answer: FlowAnswer) => FlowRoute = answer => req => {
-      cookies[req.url ?? ''] = req.headers.cookie
-      return answer
-    }
-    const run = `await write('/plain', 'a')
-      await fetch('/omit', { method: 'POST', credentials: 'omit' })
-      const answer = await write('/two', 'b')
-      await fetch('/seen?' + new URLSearchParams({ jar: document.cookie, own: answer.headers.get('x-own') }))`
-    const two = ['one=1; Path=/', 'two=2; Path=/; Expires=Wed, 21 Oct 2037 07:28:00 GMT']
-    const app = await signInFlowApp(
-      t,
-      flow(run, {
-        'GET /login': {
-          headers: { 'set-cookie': 'lab=1; Path=/' },
-          body: FORM + ON_SUBMIT(run),
-        },
-        ...{ 'POST /plain': seenAt({ status: 204 }), 'POST /omit': seenAt({ status: 204 }) },
-        'POST /two': seenAt({ headers: { 'set-cookie': two, 'x-own': 'kept' }, json: {} }),
-      }),
-    )
-    await drive(app.origin, { kind: 'none' }, 2_000)
-    assert.deepEqual(app.writes, ['POST /plain', 'POST /omit', 'POST /two'])
-    assert.deepEqual(cookies, { '/plain': 'lab=1', '/omit': undefined, '/two': 'lab=1' })
-    const [seen] = app.seen.map(query => Object.fromEntries(new URLSearchParams(query)))
-    assert.deepEqual(seen, { jar: 'lab=1; one=1; two=2', own: 'kept' })
-  })
+  const two = ['one=1; Path=/', 'two=2; Path=/; Expires=Wed, 21 Oct 2037 07:28:00 GMT']
+  for (const [name, init, cookie, answer, after] of [
+    ['carries the cookies of the page', `{ method: 'POST', body: 'a' }`, 'lab=1', {}, 'lab=1'],
+    [
+      'that leaves them out carries none',
+      `{ method: 'POST', credentials: 'omit' }`,
+      ...([undefined, {}, 'lab=1'] as const),
+    ],
+    [
+      'has the cookies of its answer reach the browser',
+      `{ method: 'POST', body: 'b' }`,
+      ...(['lab=1', { 'set-cookie': two }, 'lab=1; one=1; two=2'] as const),
+    ],
+  ] as const satisfies readonly (readonly [
+    string,
+    string,
+    string | undefined,
+    Record<string, string[]>,
+    string,
+  ])[])
+    test(name, async t => {
+      const cookies: (string | undefined)[] = []
+      const run = `const answer = await fetch('/own', ${init})
+        await fetch('/seen?' + new URLSearchParams({ jar: document.cookie, own: answer.headers.get('x-own') }))`
+      const app = await signInFlowApp(
+        t,
+        flow(run, {
+          'GET /login': {
+            headers: { 'set-cookie': 'lab=1; Path=/' },
+            body: FORM + ON_SUBMIT(run),
+          },
+          'POST /own': req => {
+            cookies.push(req.headers.cookie)
+            return { headers: { ...answer, 'x-own': 'kept' }, json: {} }
+          },
+        }),
+      )
+      await drive(app.origin, { kind: 'none' }, 2_000)
+      assert.deepEqual(app.writes, ['POST /own'])
+      assert.deepEqual(cookies, [cookie])
+      const [seen] = app.seen.map(query => Object.fromEntries(new URLSearchParams(query)))
+      assert.deepEqual(seen, { jar: after, own: 'kept' })
+    })
 
   test('is not repeated where a 307 sends it: the browser never follows', async t => {
     const run = `await say('repeated', write('/r', 'a'))`

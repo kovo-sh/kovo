@@ -23,6 +23,7 @@ import { test, type TestContext } from 'node:test'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
 import { issuedSessionHeaders } from '../src/server/boundary/auth/issued-session-headers.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import { createCustodyExchangeRecorder } from '../src/server/boundary/auth/observed-custody-manifest.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
 import {
   buildPersonaHeader,
@@ -38,6 +39,8 @@ import {
 } from '../src/server/engine/exchange-custody-helpers.ts'
 import { toBrokerRequest } from '../src/server/engine/live-egress.ts'
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
+import { toLosslessHeaderList } from '../src/server/core/http/header-planes.ts'
+import { CREDENTIAL_PROVENANCE_BUDGET } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { PEER_EMAIL, signInPeer } from './helpers/peer-sign-in.ts'
@@ -483,6 +486,7 @@ async function jointApp(
   t: TestContext,
   accounts: readonly Account[],
   answer: (user: Account, project: string) => { status: number; body: unknown },
+  sentAs: (projectId: string) => string = projectId => projectId,
 ) {
   const emailOf = ({ handle }: Account) => `${handle}@app-a.test`
   const { origin } = await listenDisposable(t, async (req, res) => {
@@ -504,7 +508,9 @@ async function jointApp(
   const page: PageScript = {
     signedIn: (send, { body }) => {
       const { token, projectId } = JSON.parse(body) as { token: string; projectId: string }
-      return send('GET', '/api/me', { 'x-session': token, 'x-project-id': projectId })
+      return send('GET', '/api/me', {
+        ...{ 'x-session': token, 'x-project-id': sentAs(projectId) },
+      })
     },
     // Keeps a sign-in that proves no header on record, for the next account to compare with.
     cookies: [{ name: 'locale', value: 'en' }],
@@ -740,6 +746,15 @@ test('every value the sign-in issued is a candidate, whatever its name or shape:
     [APP]: { Authorization: `Token ${token}` },
   })
   assert.deepEqual(captured([signIn({}, body), page({ authorization: `Bearer ${token}` })]), {})
+  // Q2c: wrapped the same way in a header of the app's own; but never the typed pair itself, though the app repeats the
+  // account name.
+  const pair = (text: string) => Buffer.from(text).toString('base64')
+  for (const value of [`Token ${token}`, `Token token="${token}"`, pair(`${EMAIL}:${token}`)])
+    assert.deepEqual(captured([signIn({}, body), page({ 'x-custom-auth': value })]), {
+      [APP]: { 'x-custom-auth': value },
+    })
+  const typedPair = { 'x-custom-auth': `Basic ${pair(`${EMAIL}:${PASSWORD}`)}` }
+  assert.deepEqual(captured([signIn({}, { ...body, email: EMAIL }), page(typedPair)]), {})
   // Framing names, whatever they carry.
   for (const name of ['x-csrf-token', 'x-forwarded-user', 'accept-language'])
     assert.deepEqual(captured([signIn({ [name]: token }, body), page({ [name]: token })]), {}, name)
@@ -752,4 +767,45 @@ test('every value the sign-in issued is a candidate, whatever its name or shape:
   // No sign-in request in the capture, or an origin the persona's credentials may not go to.
   assert.deepEqual(captured([page({ 'x-user-token': token })]), {})
   assert.deepEqual(captured([signIn({}, body), page({ 'x-user-token': token })], false), {})
+})
+
+test('a page that retries a refused write for as long as it is open leaves room for the next session header', async () => {
+  const recorder = createCustodyExchangeRecorder()
+  const refuse = (url: string, headers: Record<string, string>) =>
+    recorder.onRefused({ method: 'POST', url }, toLosslessHeaderList(headers))
+  for (let i = 0; i <= CREDENTIAL_PROVENANCE_BUDGET.maxExchanges; i += 1)
+    refuse(`${APP}/poll?t=${i}`, { 'x-session': 'one' })
+  refuse(`${APP}/poll`, { 'x-session': 'two' })
+  refuse('http://api.app-a.test:3000/poll', { 'x-session': 'one' })
+  const { exchanges, truncated } = await recorder.settle()
+  assert.equal(truncated, false)
+  assert.deepEqual(
+    exchanges.map(({ url, requestHeaders }) => [new URL(url).host, requestHeaders['x-session']]),
+    [
+      ['app-a.test:3000', 'one'],
+      ['app-a.test:3000', 'two'],
+      ['api.app-a.test:3000', 'one'],
+    ],
+  )
+})
+
+test('a selector the app names in its answer is no credential, wrapped behind a scheme or not', async t => {
+  for (const wrap of [(id: string) => id, (id: string) => `Token ${id}`]) {
+    const own = { ...CAL, project: 'proj-0a1b2c3d4e5f6071' }
+    // Each project belongs to one account, so another one's selector does show another account.
+    const app = await jointApp(
+      t,
+      [BEA, own],
+      (_user, project) => {
+        const of = [BEA, own].find(account => wrap(account.project) === project)
+        if (of === undefined) return { status: 401, body: {} }
+        const { status, body } = signedInAs(of)
+        return { status, body: { ...body, project: of.project } }
+      },
+      wrap,
+    )
+    for (const handle of ['bea', 'cal', 'bea']) await app.signIn(handle)
+    for (const handle of ['bea', 'cal'])
+      assert.ok(!('x-project-id' in app.header(handle)!), wrap('project'))
+  }
 })

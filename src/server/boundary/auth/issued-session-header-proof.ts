@@ -26,7 +26,7 @@ import {
 } from '../../core/http/next-flight.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { accountOf, sharedHeaderNames, type PeerIssuedHeaders } from './issued-header-peers.ts'
-import type { SessionHeaderCandidates } from './issued-session-headers.ts'
+import { secretForms, type SessionHeaderCandidates } from './issued-session-headers.ts'
 import type { CredentialTargetScope, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import {
   namesCaller,
@@ -95,7 +95,10 @@ async function swap(
   )
 }
 
-/** Who a swapped request was signed in as; `peer` only when the answer repeats none of the `sent` peer values. */
+/**
+ * Who a swapped request was signed in as; `peer` only when the answer repeats none of the `sent` peer values, nor what
+ * one of them wraps: a selector behind a scheme is still a selector.
+ */
 function callerOf(
   { account, own }: Witness,
   swapped: Answer,
@@ -104,7 +107,9 @@ function callerOf(
 ): 'own' | 'peer' | 'unread' {
   if (!isHttp2xxStatus(swapped.status)) return 'unread'
   const caller = signedInAs(own.body, swapped.body, account, peer.account)
-  return caller === 'peer' && sent.some(value => reflects(swapped.body, value)) ? 'unread' : caller
+  return caller === 'peer' && sent.flatMap(secretForms).some(form => reflects(swapped.body, form))
+    ? 'unread'
+    : caller
 }
 
 /**

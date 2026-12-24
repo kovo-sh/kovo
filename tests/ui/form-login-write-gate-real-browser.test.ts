@@ -183,6 +183,7 @@ describe('what a page does before its sign-in leaves is nobody’s', () => {
 
 describe('UI-D: a token the sign-in answered with signs no write, and is still captured', () => {
   const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0In0.c2lnbmF0dXJlLW9mLWFkYQ'
+  const OPAQUE = 't0k3nabc9876'
   const BASIC = 'Basic YWRhOmlzc3VlZC1rZXk='
   const parse = `JSON.parse(text.slice(text.indexOf('{'))).token`
   for (const [name, answer, header, value] of [
@@ -200,12 +201,24 @@ describe('UI-D: a token the sign-in answered with signs no write, and is still c
     ['a token of 12 letters', { json: { token: 'abcdefghijkl' } }, 'X-Auth-Token', 'abcdefghijkl'],
     ['the part behind its scheme', { json: { token: `Bearer ${JWT}` } }, 'X-Auth-Token', JWT],
     ['Basic', { json: { token: BASIC } }, 'Authorization', BASIC],
+    [
+      ...(['Q2c: a header of the app’s own', { json: { token: OPAQUE } }] as const),
+      ...(['X-Custom-Auth', OPAQUE] as const),
+    ],
+    [
+      ...(['Q2c: and behind a scheme', { json: { token: OPAQUE } }] as const),
+      ...(['X-Custom-Auth', `Token ${OPAQUE}`] as const),
+    ],
+    [
+      ...(['Authorization by another scheme', { json: { token: OPAQUE } }] as const),
+      ...(['Authorization', `Token ${OPAQUE}`] as const),
+    ],
   ] as const satisfies readonly (readonly [string, FlowAnswer, string, string])[])
     test(name, async t => {
       const run = `${JSON_LOGIN}
         const text = await (await login()).text()
         const token = ${parse}
-        const value = '${header}' === 'X-Auth-Token' ? token.replace('Bearer ', '') : token
+        const value = ${JSON.stringify(value)}.replace(${JSON.stringify(value.split(' ').at(-1))}, token.split(' ').at(-1))
         await say('orders', write('/api/orders', '{}', { ...json, '${header}': value }))
         form.remove()`
       const PEER = value.startsWith('Basic') ? 'Basic YmVhOm90aGVyLWtleQ==' : 'peer-token-of-bea-1'
@@ -231,6 +244,38 @@ describe('UI-D: a token the sign-in answered with signs no write, and is still c
       assert.deepEqual(app.writes, ['POST /api/login'])
       assert.deepEqual(app.seen, ['orders=refused'])
       assert.ok(captured.includes(value.replace('Bearer ', '')), captured)
+    })
+})
+
+describe('a nonce an earlier write fetched is part of the sign-in', () => {
+  const NONCE = `const { nonce } = await (await write('/api/session/init', '{}')).json()`
+  for (const [name, run, path] of [
+    [
+      'Q5: in a header beside the password',
+      `const { username, password } = Object.fromEntries(fields); ${NONCE}
+        const headers = { 'content-type': 'application/json', 'X-Login-Nonce': nonce }
+        if ((await write('/api/login', JSON.stringify({ username, password }), headers)).ok) location.href = '/home'`,
+      '/api/login',
+    ],
+    [
+      'Q5b: in a hidden field of the native form',
+      `${NONCE}; const hidden = document.createElement('input')
+        hidden.type = 'hidden'; hidden.name = 'nonce'; hidden.value = nonce
+        form.append(hidden); form.submit()`,
+      '/login',
+    ],
+  ] as const)
+    test(name, async t => {
+      const app = await signInFlowApp(
+        t,
+        page(run, {
+          'POST /api/session/init': { json: { nonce: 'n0nce1234567890ab' } },
+          'POST /api/login': { json: {}, headers: SESSION },
+        }),
+      )
+      assert.match(await session(app.origin), SIGNED_IN)
+      assert.deepEqual(app.writes, ['POST /api/session/init', `POST ${path}`])
+      assert.deepEqual(app.seen, ['landing=refused'])
     })
 })
 
@@ -296,6 +341,66 @@ describe('the answer to the sign-in ends the step before the page has it', () =>
   })
 })
 
+describe('a write let go before the sign-in never leaves with its session', () => {
+  // Chromium has six connections per origin and takes the cookies when a request gets one: six slow reads hold back the
+  // write the page sends first, and without the barrier it would come out after the sign-in was answered.
+  const HELD_BACK = `for (let i = 0; i < 6; i++) fetch('/hold?i=' + i)
+    await new Promise(done => setTimeout(done, 100))
+    say('transfer', fetch('/api/transfer', { method: 'POST', priority: 'low', body: 'x' }))
+    await new Promise(done => setTimeout(done, 100))`
+  for (const [name, submit, path] of [
+    ['Q12: a native form', 'form.submit()', '/login'],
+    [
+      'Q13: a script',
+      `${JSON_LOGIN}; if ((await login()).ok) { await new Promise(done => setTimeout(done, 1200)); form.remove() }`,
+      '/api/login',
+    ],
+  ] as const)
+    for (const round of [1, 2, 3, 4])
+      test(`${name}, round ${round}`, async t => {
+        const order: string[] = []
+        const app = await signInFlowApp(
+          t,
+          page(`${HELD_BACK}; ${submit}`, {
+            'GET /hold': req => ({ afterMs: 500 + 100 * Number(req.url?.at(-1)), body: 'h' }),
+            'POST /api/transfer': req => {
+              order.push(`transfer ${req.headers.cookie ?? '-'}`)
+              return { body: 'moved' }
+            },
+            ...{ 'POST /login': () => (order.push('login'), LANDED) },
+            'POST /api/login': () => (order.push('login'), { json: {}, headers: SESSION }),
+            'GET /home': { body: '<p>home</p>' },
+          }),
+        )
+        assert.match(await session(app.origin, { timeoutMs: 12_000 }), SIGNED_IN)
+        assert.deepEqual(order, ['transfer -', 'login'])
+        assert.deepEqual(app.writes, ['POST /api/transfer', `POST ${path}`])
+      })
+
+  for (const [name, end] of [
+    ['aborted', 'stop.abort()'],
+    ['gone with its popup', 'popup.close()'],
+  ] as const)
+    test(`a popup's write that is ${name} holds no sign-in up`, async t => {
+      const run = `const popup = window.open('/popup')
+        await new Promise(done => setTimeout(done, 600))
+        const stop = new popup.AbortController()
+        popup.fetch('/api/hang', { method: 'POST', body: 'x', signal: stop.signal }).catch(() => {})
+        await new Promise(done => setTimeout(done, 200))
+        ${end}
+        form.submit()`
+      const app = await signInFlowApp(
+        t,
+        page(run, {
+          'GET /popup': { body: '<p>popup</p>' },
+          'POST /api/hang': { afterMs: 9_000 },
+        }),
+      )
+      assert.match(await session(app.origin), SIGNED_IN)
+      assert.deepEqual(app.writes, ['POST /api/hang', 'POST /login'])
+    })
+})
+
 describe('a login that never sends the password itself', () => {
   const HASHED = `const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fields.get('password')))
     const hash = [...new Uint8Array(digest)].map(b => b.toString(16)).join('')
@@ -311,6 +416,35 @@ describe('a login that never sends the password itself', () => {
     await session(app.origin)
     assert.deepEqual(app.writes, ['POST /api/login'])
     assert.deepEqual(app.seen, ['orders=refused'])
+  })
+
+  const TOKEN = 't0k3nabc9876'
+  const send = (body: string, headers = '{}') =>
+    `await say('orders', write('/api/orders', ${body}, ${headers}))`
+  for (const [name, sends] of [
+    ['Q1: in a JSON body', send('JSON.stringify({ auth: token, item: 1 })')],
+    ['Q1f: in a form body (RFC 6750)', send('new URLSearchParams({ access_token: token })')],
+    ['Q1n: three times over', send('JSON.stringify({ auth: token })').concat('\n').repeat(3)],
+    ['Q2a: behind a scheme', send("'{}'", `{ 'X-Custom-Auth': 'Token ' + token }`)],
+    ['Q2b: in Base64', send("'{}'", `{ 'X-Custom-Auth': btoa('u:' + token) }`)],
+  ] as const)
+    test(`${name} its token signs no write either`, async t => {
+      const run = `${HASHED}; const { token } = await answer.json(); ${sends}; form.remove()`
+      const app = await signInFlowApp(
+        t,
+        page(run, { 'POST /api/login': { json: { token: TOKEN } } }),
+      )
+      await session(app.origin)
+      assert.deepEqual(app.writes, ['POST /api/login'])
+      assert.deepEqual([...new Set(app.seen)], ['orders=refused'])
+    })
+
+  test('Q1n: nor does it write twice where nothing gives it away', async t => {
+    const run = `${HASHED}; for (let i = 0; i < 3; i++) await say('orders', write('/api/orders', '{}'))
+      form.remove()`
+    const app = await signInFlowApp(t, page(run, { 'POST /api/login': { json: {} } }))
+    await session(app.origin)
+    assert.deepEqual(app.writes, ['POST /api/login'])
   })
 
   test('UI-P2: nor does a cookie it set, and the session is kept', async t => {

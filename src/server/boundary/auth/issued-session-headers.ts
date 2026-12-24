@@ -10,7 +10,11 @@
  * tenant or role selector is a candidate like any other name; if one were ever proven, the kernel's never-credential
  * deny-set (`NON_CREDENTIAL_SHAPING_HEADERS`) still reads it as request shaping.
  */
-import { bearerToken68, credentialRemainder } from '../../core/http/auth-credentials.ts'
+import {
+  bearerToken68,
+  credentialBareForms,
+  credentialRemainder,
+} from '../../core/http/auth-credentials.ts'
 import { isRfcShapingHeader } from '../../core/http/credential-headers.ts'
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
@@ -19,6 +23,7 @@ import {
   readSpelledLeaf,
   spelledJsonReading,
 } from '../../core/json/wire-json.ts'
+import { decodeCanonicalText } from './auth-credential-codec.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
 
@@ -86,6 +91,30 @@ function recordIssued(issued: Set<string>, exchange: CapturedExchange): void {
   for (const { value } of jsonLeaves(exchange.responseBody)) issue(value)
 }
 
+/** What RFC 7617 packs into one `token68`: the user-id before the first `:` and the password after it; or nothing. */
+function packedPair(value: string): readonly [userId: string, password: string] | null {
+  const packed = credentialRemainder(value) ?? value
+  const text = decodeCanonicalText(packed, 'base64') ?? decodeCanonicalText(packed, 'base64url')
+  if (text === null) return null
+  const colon = text.indexOf(':')
+  return colon < 0 ? null : [text.slice(0, colon), text.slice(colon + 1)]
+}
+
+/**
+ * Every value `value` may stand for on the wire: itself, what follows an auth scheme (RFC 9110 §11.4), and what a
+ * `Basic` pair packs (RFC 7617), whatever the scheme or the header. They are only ever compared for equality with a
+ * value an answer gave, so a form that is no such thing matches nothing.
+ */
+export function carriedForms(value: string): string[] {
+  return [value, ...credentialBareForms(value), ...(packedPair(value) ?? [])].filter(Boolean)
+}
+
+/** The same without the user-id beside a packed secret: it says whose the pair is, and an answer may well name them. */
+export function secretForms(value: string): string[] {
+  const [userId = '', password = ''] = packedPair(value) ?? []
+  return [value, ...credentialBareForms(value), password || userId].filter(Boolean)
+}
+
 /** A request header that may carry a session credential this module owns (see the module doc for the exclusions). */
 function isCandidate(name: string, value: string): boolean {
   if (!isHttpToken(name) || value === '' || hasFieldValueCtl(value)) return false
@@ -99,16 +128,17 @@ function sessionHeadersOf(
   exchange: CapturedExchange,
   issued: ReadonlySet<string>,
   signedOut: ReadonlySet<string>,
+  typed: ReadonlySet<string>,
 ): Array<[string, string]> {
   const out: Array<[string, string]> = []
   for (const [rawName, rawValue] of Object.entries(exchange.requestHeaders)) {
     const name = rawName.toLowerCase()
     const value = rawValue.trim()
     if (!isCandidate(name, value) || signedOut.has(headerKey(name, value))) continue
-    // `Token abc` / `ApiKey abc`: the server issued the part after the scheme.
-    const credential =
-      name === 'authorization' && !issued.has(value) ? (credentialRemainder(value) ?? value) : value
-    if (!issued.has(credential)) continue
+    // `Token abc`, `Basic <user:abc>`: the server issued a part of it, in whatever header the page sends it. What Kovo
+    // typed is no such part: an answer that repeats the account name does not make the typed pair a session.
+    const parts = carriedForms(value).filter(form => form !== value && !typed.has(form))
+    if (![value, ...parts].some(form => issued.has(form))) continue
     out.push([name === 'authorization' ? 'Authorization' : name, value])
   }
   return out
@@ -145,7 +175,7 @@ export function issuedSessionHeaders(input: {
       if ((exchange.status ?? 0) < 400 && input.issuesSessions(origin))
         recordIssued(issued, exchange)
     } else if (signInSent && input.receivesCredentials(origin)) {
-      const headers = sessionHeadersOf(exchange, issued, signedOut)
+      const headers = sessionHeadersOf(exchange, issued, signedOut, typed)
       if (headers.length === 0) continue
       const seen = byOrigin.get(origin)
       const isWitness =

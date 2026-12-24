@@ -96,7 +96,7 @@ async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRo
     const on = (event: string, listener: (event: unknown) => void) =>
       void listeners.set(event, listener)
     return {
-      api: { send, on },
+      api: { send, on, detach: async () => void did.push('detach') },
       emit: (event: string, value: unknown) => listeners.get(event)?.(value),
     }
   }
@@ -107,7 +107,7 @@ async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRo
     browser: () => ({ newBrowserCDPSession: async () => browser.api }),
     newCDPSession: async () => own.api,
   } as unknown as PlaywrightFormContext
-  const attachPage = await installFormLoginRouteGuard(
+  const guard = await installFormLoginRouteGuard(
     { timeoutMs: 5_000, browserHostSafety: async () => ({ safe: true, addresses: [] }) },
     context,
     {
@@ -116,7 +116,7 @@ async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRo
       vendor: { routes, session: new LabVendorSession(), secrets: [] },
     },
   )
-  await attachPage({} as PlaywrightFormPage)
+  await guard.attachPage({} as PlaywrightFormPage)
   let hops = 0
   const paused = (id: string, hop: Hop, more: Record<string, unknown>) => {
     const { promise, resolve } = Promise.withResolvers<string>()
@@ -133,7 +133,7 @@ async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRo
     return promise
   }
   return {
-    ...{ writes, blocks, observer, did },
+    ...{ writes, blocks, observer, did, dispose: guard.dispose },
     post: () => through(proxy.proxyConfig, 'POST', `${origin}/login`),
     /** Chromium is about to send `hop`: its id, and what it was told to do. */
     ask: async (hop: Hop) => {
@@ -230,19 +230,20 @@ describe('a form login in a page that writes in the background', () => {
     const app = 'http://127.0.0.1:9'
     const stats = { url: `${app}/ingest` }
     for (const [headers, body, next, told] of [
-      [{}, '{}', { cookie: 'a=1' }, 'continueRequest'],
-      [{ 'set-cookie': 'a=1' }, '{}', { cookie: 'a=1' }, 'failRequest:Aborted'],
-      [{}, '{"token":"t-1"}', { 'x-any': 't-1' }, 'failRequest:Aborted'],
-      [{ 'content-type': 'text/event-stream' }, '', {}, 'failRequest:Aborted'],
-      [{ 'content-length': '900000' }, '', {}, 'failRequest:Aborted'],
+      [{}, '{}', { cookie: 'a=1' }, /another write had already left/],
+      [{ 'set-cookie': 'a=1' }, '{}', { cookie: 'a=1' }, /set a cookie/],
+      [{}, '{"token":"t-1"}', { 'x-any': 't-1' }, /headers carried a value/],
+      [{ 'content-type': 'text/event-stream' }, '', {}, /read whole/],
+      [{ 'content-length': '900000' }, '', {}, /read whole/],
     ] as const) {
-      const { writes, ask, answer } = await guardedSignIn(t, app)
+      const { writes, ask, answer, blocks } = await guardedSignIn(t, app)
       await writes.withSubmit(SIGN_IN, 5, async () => {
         const { id } = await ask(stats)
         assert.equal(await answer(id, stats, 200, headers, body), 'continueResponse')
         const { cookie, 'x-any': any } = next as Record<string, string | undefined>
         const sent = { ...(cookie ? { cookie } : {}), ...(any ? { 'x-any': any } : {}) }
-        assert.equal((await ask({ ...stats, headers: sent })).told, told, JSON.stringify(headers))
+        assert.equal((await ask({ ...stats, headers: sent })).told, 'failRequest:Aborted')
+        assert.match(blocks.blockedRequests([])[0]?.reason ?? '', told)
       })
     }
   })
@@ -287,10 +288,35 @@ describe('a form login in a page that writes in the background', () => {
     }
     await writes.withSubmit(SIGN_IN, 5, async () => {
       const { id } = await ask({ url: `${app}/ingest` })
-      const next = ask({ url: `${app}/ingest` })
+      const next = ask(login(app))
       lose(id)
       assert.equal((await next).told, 'continueRequest')
     })
+  })
+
+  test('an answer being read when the page gives its request up is still that request’s one end', async t => {
+    const app = 'http://127.0.0.1:9'
+    const { writes, ask, answer, lose, blocks } = await guardedSignIn(t, app)
+    await writes.withSubmit(SIGN_IN, 5, async () => {
+      const stats = { url: `${app}/ingest` }
+      const { id } = await ask(stats)
+      const answered = answer(id, stats, 200, {}, '{"token":"t-1"}')
+      lose(id)
+      assert.equal(await answered, 'continueResponse')
+      const order = { url: `${app}/orders`, headers: { 'x-any': 't-1' } }
+      assert.equal((await ask(order)).told, 'failRequest:Aborted')
+      assert.match(blocks.blockedRequests([])[0]?.reason ?? '', /headers carried a value/)
+    })
+  })
+
+  test('a disposed gate gives up what is under way and ends its browser session', async t => {
+    const app = 'http://127.0.0.1:9'
+    const { writes, ask, dispose, did } = await guardedSignIn(t, app)
+    await writes.withSubmit(SIGN_IN, 60_000, async () => {
+      assert.equal((await ask({ url: `${app}/ingest` })).told, 'continueRequest')
+      await dispose()
+    })
+    assert.deepEqual(did.slice(-2), ['Fetch.disable', 'detach'])
   })
 
   test('without CDP nobody judges a write, so none leaves, and that is said', async t => {

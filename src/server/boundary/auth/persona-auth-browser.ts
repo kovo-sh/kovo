@@ -51,6 +51,7 @@ import {
   readSignInRequest,
   redirectTargetOf,
   type SignInDestination,
+  type SignInRequest,
 } from './sign-in-write-surface.ts'
 import { isCredentialAddressAdmitted, isLabCredentialOrigin } from './auth-origin-policy.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
@@ -157,18 +158,23 @@ export interface FormLoginRouteGuard {
   readonly onRefusedWrite: SignInBlockRecorder['onDenied']
 }
 
+export interface InstalledFormLoginGuard {
+  readonly attachPage: (page: PlaywrightFormPage) => Promise<void>
+  readonly dispose: () => Promise<void>
+}
+
 /**
  * Form/OIDC login request router: records wire bearers through the auth wire observer and only continues
  * requests the `form_login` policy admits (exact-allowed, or a read-only in-scope non-document subresource)
  * whose DNS still matches the pins. What it continues, and every redirect hop after it, the CDP gate judges next
- * (`sign-in-cdp-gate.ts`): a write to an exact origin must be the sign-in's own. Call the result with the sign-in's page
- * before it goes anywhere.
+ * (`sign-in-cdp-gate.ts`): a write to an exact origin must be the sign-in's own. Attach the sign-in's page before it goes
+ * anywhere, and dispose once the context is closed.
  */
 export async function installFormLoginRouteGuard(
   deps: Pick<PersonaAuthStrategyDeps, 'timeoutMs' | 'browserHostSafety'>,
   context: PlaywrightFormContext,
   guard: FormLoginRouteGuard,
-): Promise<(page: PlaywrightFormPage) => Promise<void>> {
+): Promise<InstalledFormLoginGuard> {
   const writes = guard.policy.signInWrites
   if (writes === null) throw new Error('Only a form_login policy has a sign-in route guard.')
   const isVendor = (url: URL): boolean =>
@@ -259,19 +265,35 @@ export async function installFormLoginRouteGuard(
       const headers = asRawCallerHeaders(request.headers?.() ?? {})
       const body = request.postDataBuffer?.() ?? null
       const navigates = request.isNavigationRequest?.() === true
-      const asked = await readSignInRequest({
-        ...{ id: `vendor-${++vendorHops}`, method, url: parsed, headers, destination: 'idp' },
-        target: !navigates
-          ? 'subresource'
-          : signInPage !== null && navigatedPage(request)?.page === signInPage
-            ? 'page_navigation'
-            : 'foreign_navigation',
-        body: body === null ? { kind: 'none' } : { kind: 'bytes', bytes: body },
-        declaredHeaders: guard.declaredHeaders,
-      })
-      // Answered here, this hop never comes to the CDP gate: what the provider gives the page is told from here.
-      await writes.onBeforeRequest(asked)
       const abort = (code: string) => route.abort(code)
+      let asked: SignInRequest
+      // Answered here, this hop never comes to the CDP gate: the write gate rules on it, and is told what the provider
+      // gives the page, from here.
+      try {
+        asked = await readSignInRequest({
+          ...{ id: `vendor-${++vendorHops}`, method, url: parsed, headers, destination: 'idp' },
+          target: !navigates
+            ? 'subresource'
+            : signInPage !== null && navigatedPage(request)?.page === signInPage
+              ? 'page_navigation'
+              : 'foreign_navigation',
+          body: body === null ? { kind: 'none' } : { kind: 'bytes', bytes: body },
+          declaredHeaders: guard.declaredHeaders,
+        })
+        const asking = await writes.onBeforeRequest(asked)
+        if (asking.kind === 'refuse') {
+          if (asking.lostSignIn !== null)
+            guard.onRefusedWrite({
+              ...{ url: parsed.href, origin: parsed.origin, code: 'scope_denied' },
+              reason: `${asking.lostSignIn}, so the ${method} was not sent`,
+            })
+          await abort('aborted')
+          return
+        }
+      } catch {
+        await abort('blockedbyclient')
+        return
+      }
       const outcome = await answerLabVendorHop(
         {
           abort,
@@ -324,9 +346,14 @@ export async function installFormLoginRouteGuard(
       await route.abort('blockedbyclient')
     }
   })
-  return async page => {
-    signInPage = page
-    if (gate.kind === 'attached') await gate.attachPage(page)
+  return {
+    async attachPage(page) {
+      signInPage = page
+      if (gate.kind === 'attached') await gate.attachPage(page)
+    },
+    async dispose() {
+      if (gate.kind === 'attached') await gate.dispose()
+    },
   }
 }
 

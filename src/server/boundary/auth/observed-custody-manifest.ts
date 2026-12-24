@@ -467,7 +467,10 @@ const SETTLE_CUTOFF: unique symbol = Symbol('custody-settle-cutoff')
  */
 export function createCustodyExchangeRecorder(): {
   onResponse: (value: unknown) => void
-  /** A request the host refused: it has headers and no answer. Its body is never kept. */
+  /**
+   * A request the host refused: it has headers and no answer. Its body is never kept, and one that repeats only header
+   * lines already recorded for its origin is no news: a page that retries for as long as it is open takes no more room.
+   */
   onRefused: (
     request: { readonly method: string; readonly url: string },
     headers: LosslessHeaderList,
@@ -475,6 +478,7 @@ export function createCustodyExchangeRecorder(): {
   settle: () => Promise<{ exchanges: CapturedExchange[]; truncated: boolean }>
 } {
   const pending: Array<Promise<CapturedExchange | null>> = []
+  const refusedLines = new Set<string>()
   let truncated = false
   let cutOff: () => void = () => {}
   const cutoff = new Promise<typeof SETTLE_CUTOFF>(resolve => {
@@ -529,7 +533,12 @@ export function createCustodyExchangeRecorder(): {
   }
   return {
     onRefused({ method, url }, headers) {
-      if (!hasRoom()) return
+      const origin = URL.parse(url)?.origin ?? url
+      const news = headers
+        .map(([name, value]) => JSON.stringify([origin, name.toLowerCase(), value]))
+        .filter(line => !refusedLines.has(line))
+      if (news.length === 0 || !hasRoom()) return
+      for (const line of news) refusedLines.add(line)
       const requestHeaders = Object.fromEntries(headers)
       pending.push(
         Promise.resolve({ method, url, requestHeaders, status: undefined, responseHeaders: {} }),

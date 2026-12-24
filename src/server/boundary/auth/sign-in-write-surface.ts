@@ -47,7 +47,8 @@ async function bodyValues(bytes: Buffer, contentType: string): Promise<string[]>
     requestBody: text,
     requestHeaders: { 'content-type': contentType },
   })
-  const values = [text, text.trim(), ...slots.map(([, value]) => value)]
+  // `name=value` pairs count whatever type the page declared: a string body goes out as `text/plain`.
+  const values = [text, text.trim(), ...slots.map(([, value]) => value), ...fragmentValues(text)]
   values.push(...jsonLeaves(text).map(leaf => leaf.value))
   try {
     const form = await new Response(new Uint8Array(bytes), {

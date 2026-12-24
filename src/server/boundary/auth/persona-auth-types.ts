@@ -209,7 +209,9 @@ export interface PlaywrightFormContext {
   ): Promise<void>
   newPage(): Promise<PlaywrightFormPage>
   /** The browser-wide and the page's own CDP sessions the sign-in gate judges writes by (`sign-in-cdp-gate.ts`). */
-  browser?(): { newBrowserCDPSession(): Promise<Pick<PlaywrightCdpSession, 'send' | 'on'>> } | null
+  browser?(): {
+    newBrowserCDPSession(): Promise<Pick<PlaywrightCdpSession, 'send' | 'on' | 'detach'>>
+  } | null
   newCDPSession?(page: PlaywrightFormPage): Promise<Pick<PlaywrightCdpSession, 'send' | 'on'>>
   /** Playwright context events: how the driver knows what its page is still doing (`sign-in-page-activity.ts`). */
   on?: {

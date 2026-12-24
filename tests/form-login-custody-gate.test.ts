@@ -287,6 +287,67 @@ describe('the write that commits a sign-in', () => {
     }
   })
 
+  /** The ruling on `asked`, and whether it is there yet. */
+  const asking = async (gate: SignInCustodyGate, asked: SignInRequest) => {
+    const state = { ruled: false }
+    const ruling = gate.onBeforeRequest(asked).finally(() => (state.ruled = true))
+    await turn()
+    return { state, ruling }
+  }
+
+  // Q12, Q13: a write that was let go may still wait for a connection, and takes the cookies of when it gets one.
+  test('it waits until every write let go before it was answered or given up, in whatever step it left', async () => {
+    const secretRead = { method: 'GET', target: 'subresource' } as const
+    for (const commit of [
+      () => login(),
+      () => login({ target: 'page_navigation' }),
+      () => request(`/login?${new URLSearchParams({ password: PASSWORD })}`, secretRead),
+    ])
+      for (const earlier of [false, true])
+        for (const how of ['head', 'answer', 'lost'] as const) {
+          const gate = open()
+          const transfer = await request('/api/transfer')
+          const leave = async () => assert.equal(await admits(gate, transfer), true)
+          if (earlier) await step(gate, IDENTIFIER, leave)
+          await step(gate, SECRET, async ({ over }) => {
+            if (!earlier) await leave()
+            const asked = await commit()
+            const { state, ruling } = await asking(gate, asked)
+            assert.equal(state.ruled, false, 'held')
+            if (how === 'head') gate.onAnswerHead(transfer)
+            else if (how === 'answer') reply(gate, transfer)
+            else gate.onBeforeResponse(transfer, { kind: 'lost' })
+            assert.equal((await ruling).kind, 'continue', how)
+            const { state: order, ruling: refused } = await asking(gate, await login())
+            assert.equal(order.ruled, false, 'and now holds the ones after it')
+            reply(gate, asked)
+            assert.equal(over.aborted, true)
+            assert.equal((await refused).kind, 'refuse')
+          })
+        }
+  })
+
+  test('held to the end of its step it is refused, and said to be the sign-in', async () => {
+    const endings: Record<string, (gate: SignInCustodyGate) => void> = {
+      'the action returned': () => undefined,
+      'the sign-in is over': gate => gate.markSignedIn(),
+    }
+    for (const [name, end] of Object.entries(endings))
+      for (const method of ['POST', 'GET']) {
+        const gate = open()
+        let ruling: ReturnType<typeof gate.onBeforeRequest> | undefined
+        await step(gate, SECRET, async () => {
+          assert.equal(await admits(gate, await request('/api/transfer')), true)
+          const asked = await request(`/login?${new URLSearchParams({ p: PASSWORD })}`, { method })
+          ruling = (await asking(gate, asked)).ruling
+          end(gate)
+        })
+        const ruled = await ruling!
+        assert.ok(ruled.kind === 'refuse', name)
+        if (name === 'the action returned') assert.match(ruled.lostSignIn ?? '', /still under way/)
+      }
+  })
+
   // S1
   test("a navigation commits only as the host's own press", async () => {
     const gate = open()
@@ -357,13 +418,13 @@ describe('a write that commits nothing', () => {
       await exchange(gate, await request('/telemetry', { headers: { cookie: 'a=1' } }), rotates)
       const carrying = await refusal(gate, await request('/orders', { headers: { cookie } }))
       assert.match(carrying.lostSignIn ?? '', /set a cookie/)
-      await exchange(gate, await request('/omit', { headers: {} }))
+      const omits = await refusal(gate, await request('/omit', { headers: {} }))
+      assert.match(omits.lostSignIn ?? '', /another write had already left/)
       assert.equal(await admits(gate, await login({ headers: { ...JSON_TYPE, cookie } })), true)
     })
     // A cookie the page's script or a read set says nothing.
     const other = open()
     await step(other, SECRET, async () => {
-      await exchange(other, await request('/telemetry'))
       const csrf = await request('/csrf', { method: 'GET' })
       assert.equal(await admits(other, csrf), true)
       assert.equal(other.inspects(csrf), 'nothing')
@@ -410,6 +471,9 @@ describe('a write that commits nothing', () => {
         await request('/ingest', { headers: { ...version, 'x-app': 'c-1' } }),
         echo,
       )
+    })
+    await step(gate, SECRET, async () => {
+      const version = { 'x-client-version': '1.2' }
       const next = {
         ...version,
         'x-app': 'c-1',
@@ -434,23 +498,78 @@ describe('a write that commits nothing', () => {
     }
   })
 
-  test('waits for the answers before it; the sign-in itself does not', async () => {
+  // Q1n
+  test('leaves once in a step, answered or not; a failed login does not count, the sign-in always may', async () => {
     const gate = open()
     await step(gate, SECRET, async () => {
-      const poll = await request('/poll')
-      assert.equal(await admits(gate, poll), true)
-      const second = gate.onBeforeRequest(
-        await request('/orders', { headers: { cookie: 'sid=1' } }),
-      )
-      let judged = false
-      void second.then(() => (judged = true))
-      await turn()
-      assert.equal(judged, false)
-      reply(gate, poll, { headers: { 'set-cookie': 'sid=1' } })
-      assert.equal((await second).kind, 'refuse')
-      assert.equal(await admits(gate, await request('/poll', { headers: {} })), true)
-      assert.equal(await admits(gate, await login()), true)
+      await exchange(gate, await login(), { status: 401 })
+      const first = await request('/api/session/init')
+      assert.equal(await admits(gate, first), true)
+      for (const answered of [false, true]) {
+        if (answered) reply(gate, first)
+        const { lostSignIn } = await refusal(gate, await request('/orders'))
+        assert.match(lostSignIn ?? '', /another write had already left/)
+      }
+      await exchange(gate, await login())
     })
+    const steps = open()
+    for (const intent of [IDENTIFIER, SECRET])
+      await step(steps, intent, async () => void (await exchange(steps, await request('/ingest'))))
+  })
+
+  // Q1, Q1f, Q2a, Q2b
+  test('gives a value no later step’s write may carry in its body, its URL or an encoded header', async () => {
+    const token = 't0k3nabc9876'
+    const form = { 'content-type': 'application/x-www-form-urlencoded' }
+    const basic = (pair: string) => Buffer.from(pair).toString('base64')
+    const arrive = async () => {
+      const gate = open()
+      await step(gate, SECRET, async () => {
+        await exchange(gate, await request('/api/login', { body: { hash: 'c0ffee' } }), {
+          json: { token },
+        })
+      })
+      return gate
+    }
+    for (const [where, url, ask] of [
+      ['body', '/orders', { body: { auth: [{ token }], item: 1 } }],
+      ['body', '/orders', { body: { auth: `Bearer ${token}` } }],
+      ['body', '/orders', { headers: form, body: `access_token=${token}&item=1` }],
+      ['body', '/orders', { headers: {}, body: `access_token=${token}` }],
+      ['body', '/orders', { headers: { 'content-type': 'text/plain' }, body: token }],
+      ['body', `/orders?access_token=${token}`, {}],
+      ['headers', '/orders', { headers: { 'x-custom-auth': `Token ${token}` } }],
+      ['headers', '/orders', { headers: { 'x-custom-auth': `Token token="${token}"` } }],
+      ['headers', '/orders', { headers: { 'x-custom-auth': basic(`u:${token}`) } }],
+      ['headers', '/orders', { headers: { 'x-custom-auth': `Basic ${basic(`${token}:`)}` } }],
+    ] as const satisfies readonly (readonly [string, string, Ask])[]) {
+      const gate = await arrive()
+      await step(gate, SECRET, async () => {
+        const { lostSignIn, evidence } = await refusal(gate, await request(url, ask))
+        assert.match(lostSignIn ?? '', new RegExp(`${where} carried a value an earlier answer`))
+        assert.equal(evidence, true)
+        assert.equal(await admits(gate, await request('/ingest', { body: { item: 1 } })), true)
+      })
+    }
+  })
+
+  // Q5, Q5b
+  test('does not stand in the way of the sign-in, which may repeat what it gave', async () => {
+    const nonce = 'n0nce1234567890ab'
+    for (const [ask, press] of [
+      [{ headers: { ...JSON_TYPE, 'x-login-nonce': nonce } }, false],
+      [{ body: { password: PASSWORD, nonce } }, false],
+      [{ target: 'page_navigation', body: { password: PASSWORD, nonce } }, true],
+      [{ target: 'page_navigation', body: { hash: 'c0ffee', nonce } }, true],
+    ] as const satisfies readonly (readonly [Ask, boolean])[]) {
+      const gate = open()
+      await step(gate, SECRET, async handle => {
+        if (press) handle.press()
+        await exchange(gate, await request('/api/session/init'), { json: { nonce } })
+        await exchange(gate, await login(ask))
+        assert.equal(handle.over.aborted, true)
+      })
+    }
   })
 
   test('is refused once a secret was accepted: a later step passes only what it types', async () => {

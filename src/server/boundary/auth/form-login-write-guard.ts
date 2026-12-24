@@ -7,24 +7,25 @@
  * - The browser starts empty, so nothing the page writes before a typed secret or an identity provider's answer leaves can
  *   be the persona's: telemetry, rotating cookies and CSRF reads pass (`anonymous`).
  * - A write that COMMITS the sign-in carries what the host typed in this step, is the navigation the host's own press
- *   started, or is the one hand-off of what an identity provider gave. While it is under way every other write to the app is
- *   held. Its answer ends the step before the page gets it, unless it is an error or leads to an identity provider.
- * - Any other write waits for the answers before it and is refused once one of them may have signed the page in: it set a
- *   cookie the write would carry, gave a value the write carries in a header or a cookie, or could not be read.
+ *   started, or is the one hand-off of what an identity provider gave. Chromium reads the cookie jar when a request gets
+ *   its connection, not when it is let go, so a commit first waits until every write let go before it has been answered,
+ *   and while it is under way every other write to the app is held. Its answer ends the step before the page gets it, unless it is an error or leads to an identity provider.
+ * - Any other write may be a sign-in the gate cannot recognise, so a step lets ONE of them leave. It is refused as well
+ *   when an earlier step's answer gave a value it carries, in a header, a cookie, its URL or its body. A commit is never
+ *   refused for such a value in its URL or body, nor for the write before it: a nonce fetched first is part of a login.
  * - A header made for a credential signs a write on sight. The app's own (`loginConfig.headers`) and the typed account as
  *   RFC 7617 `Basic` are the exceptions.
  *
  * What still passes:
- * 1. After a login the gate cannot recognise (SRP, a client-side hash, a provider's token nobody here saw) that upgrades a
- *    cookie the browser already had and says so in no answer: the writes of that same document, one at a time, until the
- *    host's action returns. Their number is not bounded, for a count would be an invented cap; it is zero once the answer
- *    sets a cookie or gives a value the write carries, and once the page has landed on the app.
+ * 1. After a login the gate cannot recognise (SRP, a client-side hash) in one step, which upgrades a cookie the browser
+ *    already had and says so in no answer: one write of the next step.
  * 2. After an identity provider that gave nothing the gate saw, the first write to the app is taken for the hand-off,
  *    whatever it is: one write per visit to the provider.
  */
 import { isReplaySafeReadMethod, canonicalMethod } from '../../core/http/method-semantics.ts'
 import { credentialRemainder, parseAuthCredentials } from '../../core/http/auth-credentials.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { carriedForms } from './issued-session-headers.ts'
 import {
   cookieValues,
   credentialHeaderLines,
@@ -76,6 +77,7 @@ export type SignInAnswerRuling =
   | { readonly kind: 'veto'; readonly reason: string }
 
 const CONTINUE = { kind: 'continue' } as const
+const STILL_WAITING = 'an earlier write was still under way when the step ended'
 
 /** Whose authority the browser may hold; it only ever grows. */
 type AuthCausalEpoch = 'anonymous' | 'idp_active' | 'secret_committed'
@@ -104,6 +106,8 @@ interface Dispatched {
   readonly step: HostStep | null
   readonly role: RequestRole
   readonly opaque: boolean
+  /** Its answer has begun, so it left with the cookies of its own time; what the answer says may still be read. */
+  answered: boolean
 }
 
 /**
@@ -114,15 +118,13 @@ interface HostStep {
   readonly kind: 'submitting'
   readonly intent: SignInStepIntent
   readonly over: AbortController
-  /** Requests to the app that are under way. */
-  readonly inFlight: Map<string, RequestRole['kind']>
-  /** Resolved, and replaced, whenever what a held write waits for may have changed. */
-  changed: PromiseWithResolvers<void>
   latch: Latch
   /** The host has pressed; the first navigation by a write after that is its own. */
   press: 'awaited' | 'pressed' | 'navigated'
   wroteSincePress: boolean
   wrote: boolean
+  /** The one write that commits nothing has left. */
+  wroteUncommitted: boolean
   /** The typed value signed something already: it is no longer proof of a sign-in under way. */
   spent: boolean
   /** The host's action has returned: nothing new leaves, and what is under way is waited for. */
@@ -152,6 +154,8 @@ function repeatsWrite(method: string, status: number): boolean {
   return (status === 301 || status === 302) && canonicalMethod(method) !== 'POST'
 }
 
+const toApp = ({ role }: Dispatched): boolean => role.kind !== 'identity_provider'
+
 /** RFC 7617: the typed account, exactly. */
 function isTypedBasic(value: string, intent: SignInStepIntent): boolean {
   if (intent.kind !== 'secret' || parseAuthCredentials(value)?.scheme !== 'basic') return false
@@ -174,6 +178,8 @@ export class SignInCustodyGate {
   /** Values the app's answers to writes that committed nothing gave it. Reads are left out: a CSRF token is no session. */
   readonly #fromApp = new Set<string>()
   readonly #dispatched = new Map<string, Dispatched>()
+  /** Resolved, and replaced, whenever what a held request waits for may have changed. */
+  #changed = Promise.withResolvers<void>()
 
   constructor(policy: { readonly allowLocalLab: boolean }) {
     this.#policy = policy
@@ -190,10 +196,9 @@ export class SignInCustodyGate {
   ): Promise<T> {
     this.#assertSigningIn()
     const step: HostStep = {
-      ...{ kind: 'submitting', intent, inFlight: new Map() },
-      ...{ over: new AbortController(), changed: Promise.withResolvers<void>() },
+      ...{ kind: 'submitting', intent, over: new AbortController() },
       ...{ latch: { kind: 'open' }, press: 'awaited', wroteSincePress: false },
-      ...{ wrote: false, spent: false, closing: false },
+      ...{ wrote: false, wroteUncommitted: false, spent: false, closing: false },
     }
     this.#phase = step
     const press = (): void => {
@@ -210,13 +215,21 @@ export class SignInCustodyGate {
 
   async #drain(step: HostStep, drainMs: number): Promise<void> {
     step.closing = true
-    this.#wake(step)
+    this.#wake()
     const deadline = AbortSignal.timeout(drainMs)
     const late = new Promise<void>(resolve =>
       deadline.addEventListener('abort', () => resolve(), { once: true }),
     )
-    while (this.#phase === step && step.inFlight.size > 0 && !deadline.aborted)
-      await Promise.race([step.changed.promise, late])
+    const due = () => [...this.#dispatched.values()].some(sent => sent.step === step && toApp(sent))
+    while (this.#phase === step && due() && !deadline.aborted)
+      await Promise.race([this.#changed.promise, late])
+  }
+
+  /** What is on its way to the app, whichever step it left in: it may still be waiting for a connection. */
+  #underWay(): RequestRole['kind'][] {
+    return [...this.#dispatched.values()]
+      .filter(sent => toApp(sent) && !sent.answered)
+      .map(({ role }) => role.kind)
   }
 
   /** The sign-in completed: from here on the page writes nothing, a write still held included. */
@@ -260,12 +273,12 @@ export class SignInCustodyGate {
 
   #release(step: HostStep): void {
     step.over.abort()
-    this.#wake(step)
+    this.#wake()
   }
 
-  #wake(step: HostStep): void {
-    const { resolve } = step.changed
-    step.changed = Promise.withResolvers<void>()
+  #wake(): void {
+    const { resolve } = this.#changed
+    this.#changed = Promise.withResolvers<void>()
     resolve()
   }
 
@@ -278,9 +291,9 @@ export class SignInCustodyGate {
   }
 
   #dispatch(request: SignInRequest, step: HostStep | null, role: RequestRole): SignInRequestRuling {
-    this.#dispatched.set(request.id, { step, role, opaque: request.body === 'opaque_stream' })
+    const opaque = request.body === 'opaque_stream'
+    this.#dispatched.set(request.id, { step, role, opaque, answered: false })
     for (const value of [...headerCarriedValues(request), ...request.carried]) this.#sent.add(value)
-    if (step !== null && role.kind !== 'identity_provider') step.inFlight.set(request.id, role.kind)
     return CONTINUE
   }
 
@@ -296,7 +309,7 @@ export class SignInCustodyGate {
       case 'other':
         return CONTINUE
       case 'exact':
-        return read ? this.#read(request) : await this.#write(request)
+        return read ? await this.#read(request) : await this.#write(request)
       default:
         return assertNever(request.destination)
     }
@@ -326,11 +339,17 @@ export class SignInCustodyGate {
   }
 
   /** A read passes in every phase. One that carries the typed secret signs in like a write; an account name does not. */
-  #read(request: SignInRequest): SignInRequestRuling {
-    const step = this.#phase
-    if (step.kind !== 'submitting' || step.intent.kind === 'identifier') return this.#pass(request)
-    if (!this.#carriesTyped(request, step)) return this.#pass(request)
-    return this.#dispatch(request, step, { kind: 'commit', by: 'typed_value' })
+  async #read(request: SignInRequest): Promise<SignInRequestRuling> {
+    for (let held = false; ; held = true) {
+      const step = this.#phase
+      if (held && (step.kind !== 'submitting' || step.closing)) return this.#refuse(STILL_WAITING)
+      if (step.kind !== 'submitting' || step.intent.kind === 'identifier')
+        return this.#pass(request)
+      if (!this.#carriesTyped(request, step)) return this.#pass(request)
+      if (this.#underWay().length === 0)
+        return this.#dispatch(request, step, { kind: 'commit', by: 'typed_value' })
+      await this.#changed.promise
+    }
   }
 
   #pass(request: SignInRequest): SignInRequestRuling {
@@ -350,6 +369,8 @@ export class SignInCustodyGate {
   }
 
   async #write(request: SignInRequest): Promise<SignInRequestRuling> {
+    /** Why this one is lost if its step ends now: it is the sign-in, held only for a write that is not. */
+    let waiting: string | null = null
     for (;;) {
       const phase = this.#phase
       // Nothing attests a frame's or a popup's navigation to be the page's own.
@@ -357,7 +378,7 @@ export class SignInCustodyGate {
         return this.#refuse(null)
       switch (phase.kind) {
         case 'idle':
-          return this.#refuse(phase.lostSignIn)
+          return this.#refuse(waiting ?? phase.lostSignIn)
         case 'signed_in':
           return this.#refuse(null)
         case 'operator_step':
@@ -368,17 +389,17 @@ export class SignInCustodyGate {
           return assertNever(phase)
       }
       if (phase.closing)
-        return this.#refuse(phase.wrote ? null : 'the sign-in step was already over')
+        return this.#refuse(waiting ?? (phase.wrote ? null : 'the sign-in step was already over'))
       const ruled = this.#judge(request, phase)
       if (ruled.kind === 'refuse') return ruled
-      const held =
-        [...phase.inFlight.values()].includes('commit') ||
-        (ruled.kind === 'uncommitted' && phase.inFlight.size > 0)
-      if (held) {
-        await phase.changed.promise
+      const before = this.#underWay()
+      if (before.length > 0) {
+        waiting = ruled.kind === 'commit' && !before.includes('commit') ? STILL_WAITING : null
+        await this.#changed.promise
         continue
       }
       phase.wrote = true
+      if (ruled.kind === 'uncommitted') phase.wroteUncommitted = true
       if (phase.press !== 'awaited') phase.wroteSincePress = true
       if (ruled.kind === 'commit' && ruled.by === 'host_navigation') phase.press = 'navigated'
       if (ruled.kind === 'commit' && ruled.by === 'idp_handoff') this.#handoff = { kind: 'used' }
@@ -403,7 +424,7 @@ export class SignInCustodyGate {
     if (signed) return this.#refuse(`it was signed with a credential header ("${signed[0]}")`)
     // The secret itself says more than any other value beside it.
     if (typed) return { kind: 'commit', by: 'typed_value' }
-    const inHeaders = headerCarriedValues(request)
+    const inHeaders = headerCarriedValues(request).flatMap(carriedForms)
     if (inHeaders.some(value => this.#fromIdp.has(value)))
       return this.#refuse('its headers carried a value an identity provider had given')
     if (inHeaders.some(value => this.#fromApp.has(value)))
@@ -422,9 +443,15 @@ export class SignInCustodyGate {
     }
     if (step.intent.kind === 'mfa' || this.#epoch === 'secret_committed')
       return this.#refuse('a secret had already been accepted, and it did not carry the next one')
+    if ([...request.carried].flatMap(carriedForms).some(value => this.#fromApp.has(value)))
+      return this.#refuse('its URL or body carried a value an earlier answer had given')
     if (step.latch.kind === 'refuse_all') return this.#refuse(step.latch.reason)
     if (step.latch.kind === 'refuse_with_cookies' && withCookies)
       return this.#refuse('an earlier answer had set a cookie, and it did not carry what was typed')
+    if (step.wroteUncommitted)
+      return this.#refuse(
+        'another write had already left in this step, and neither carried what was typed',
+      )
     return { kind: 'uncommitted' }
   }
 
@@ -438,6 +465,15 @@ export class SignInCustodyGate {
     return sent === undefined && back ? 'cookies' : 'nothing'
   }
 
+  /** The answer to `request` has begun: it no longer waits for a connection, however long its body takes to read. */
+  onAnswerHead(request: SignInRequest): void {
+    const sent = this.#dispatched.get(request.id)
+    // The answer to a commit is ruled on at once, and what it holds goes by that ruling.
+    if (sent === undefined || sent.role.kind === 'commit') return
+    sent.answered = true
+    this.#wake()
+  }
+
   /** The answer to `request` is here and the page does not have it: what it changes, and whether the page may. */
   onBeforeResponse(request: SignInRequest, answer: SignInAnswer): SignInAnswerRuling {
     const sent = this.#dispatched.get(request.id)
@@ -446,7 +482,7 @@ export class SignInCustodyGate {
     if (answer.kind === 'lost') {
       if (step !== null && sent?.role.kind === 'commit')
         step.latch = { kind: 'refuse_all', reason: 'the answer to the sign-in never came' }
-      this.#settle(sent, request)
+      this.#wake()
       return CONTINUE
     }
     const { status, redirect, delivery } = answer
@@ -459,19 +495,13 @@ export class SignInCustodyGate {
         delivery.kind === 'unreadable' || (delivery.kind === 'read' && delivery.setsCookie)
       if (signsIn && this.#handoff.kind === 'open') this.#handoff = { kind: 'open', signedIn: true }
     } else this.#learn(sent, step, answer)
-    this.#settle(sent, request)
+    this.#wake()
     if (!repeats) return CONTINUE
     const { origin, pathname } = redirect.url
     return {
       kind: 'veto',
       reason: `a ${status} would have repeated the write at ${origin}${pathname}`,
     }
-  }
-
-  #settle(sent: Dispatched | undefined, request: SignInRequest): void {
-    if (!sent?.step) return
-    sent.step.inFlight.delete(request.id)
-    this.#wake(sent.step)
   }
 
   #learn(

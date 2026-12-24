@@ -9,6 +9,10 @@
  *
  * The browser target tells no `Set-Cookie`, so the sign-in page's own `Network` session does. An answer whose cookies
  * nobody told (a popup's, an out-of-process frame's) counts as one that set some.
+ *
+ * A request that is given up ends in no paused answer. The page's own session tells that by loader id; for a popup or an
+ * out-of-process frame Playwright's `requestfailed` does. A write of a worker that was terminated is told by nobody: a
+ * sign-in held for it is refused when its step ends.
  */
 import {
   CREDENTIAL_PROVENANCE_BUDGET,
@@ -25,7 +29,11 @@ import { hasMediaType } from '../../core/http/header-read.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type { PlaywrightCdpSession } from '../browser/launch.ts'
 import type { SignInAnswer, SignInCustodyGate, SignInDelivery } from './form-login-write-guard.ts'
-import type { PlaywrightFormContext, PlaywrightFormPage } from './persona-auth-types.ts'
+import type {
+  PlaywrightFormContext,
+  PlaywrightFormPage,
+  PlaywrightFormRoute,
+} from './persona-auth-types.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 import type { SignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import {
@@ -80,7 +88,43 @@ export interface SignInCdpGateConfig {
 /** `unavailable`: the driver has no CDP. Nothing judges a write then, so none may leave. */
 export type SignInCdpGate =
   | { readonly kind: 'unavailable' }
-  | { readonly kind: 'attached'; readonly attachPage: (page: PlaywrightFormPage) => Promise<void> }
+  | {
+      readonly kind: 'attached'
+      readonly attachPage: (page: PlaywrightFormPage) => Promise<void>
+      /** Call once the context is closed: Chromium lets every request go that is still paused. */
+      readonly dispose: () => Promise<void>
+    }
+
+type PlaywrightRequest = ReturnType<PlaywrightFormRoute['request']>
+
+/** What Playwright and CDP both tell of a request. */
+function requestKey(method: string, url: string): string {
+  const at = URL.parse(url)
+  if (at !== null) at.hash = ''
+  return `${canonicalMethod(method)} ${at?.href ?? url}`
+}
+
+/** The requests of the whole context, popups and out-of-process frames included, that have not ended yet. */
+class LiveRequests {
+  readonly #byKey = new Map<string, Set<PlaywrightRequest>>()
+
+  /** `onGone`: no request of that method and URL is left. Two alike are told apart by nobody, so both must end. */
+  constructor(context: PlaywrightFormContext, onGone: (key: string) => void) {
+    context.on?.('request', request => {
+      const key = requestKey(request.method?.() ?? '', request.url())
+      const alike = this.#byKey.get(key) ?? new Set()
+      this.#byKey.set(key, alike.add(request))
+    })
+    for (const event of ['requestfinished', 'requestfailed'] as const)
+      context.on?.(event, request => {
+        const key = requestKey(request.method?.() ?? '', request.url())
+        const alike = this.#byKey.get(key)
+        if (alike?.delete(request) !== true || alike.size > 0) return
+        this.#byKey.delete(key)
+        onGone(key)
+      })
+  }
+}
 
 function bodyOf({ request }: PausedHop): SignInRequestBody {
   if (request.hasPostData !== true) return { kind: 'none' }
@@ -138,6 +182,12 @@ class AnswerCookies {
   }
 }
 
+/** The error text may hold what a request carried, so only its kind is told. */
+function reportFailure(err: unknown): void {
+  const error = err instanceof Error ? err.name : typeof err
+  console.warn(JSON.stringify({ type: 'auth.sign_in_gate.failed', error }))
+}
+
 export async function attachSignInCdpGate(
   context: PlaywrightFormContext,
   config: SignInCdpGateConfig,
@@ -159,6 +209,9 @@ export async function attachSignInCdpGate(
     sent.delete(id)
     if (request) writes.onBeforeResponse(request, { kind: 'lost' })
   }
+  new LiveRequests(context, key => {
+    for (const [id, { method, url }] of sent) if (requestKey(method, url.href) === key) lose(id)
+  })
   /** Answers a paused hop; Chromium has forgotten one the page gave up, which is then lost. */
   const reply = async (requestId: string, answering: Promise<unknown>): Promise<void> => {
     await answering.catch(() => lose(requestId))
@@ -272,14 +325,18 @@ export async function attachSignInCdpGate(
 
   const beforeResponse = async (hop: PausedHop): Promise<void> => {
     const { requestId, networkId } = hop
-    const request = sent.get(requestId)
     const status = hop.responseStatusCode
+    if (networkId !== undefined) loading.delete(networkId)
     if (status === undefined) {
       lose(requestId)
       return await fail(requestId, 'Failed')
     }
     const index = cookies.answered(networkId)
+    const request = sent.get(requestId)
+    // From here on this answer is what became of the request: that the page gives it up meanwhile is no second end.
+    sent.delete(requestId)
     if (request !== undefined) {
+      writes.onAnswerHead(request)
       const headers = toLosslessHeaderList(
         (hop.responseHeaders ?? []).map(({ name, value }) => [name, value] as const),
       )
@@ -294,11 +351,12 @@ export async function attachSignInCdpGate(
         answer(
           writes.inspects(request) === 'nothing'
             ? { kind: 'not_inspected' }
-            : await readDelivery(hop, request, status, headers, index),
+            : await readDelivery(hop, request, status, headers, index).catch((err: unknown) => {
+                reportFailure(err)
+                return { kind: 'unreadable' } as const
+              }),
         ),
       )
-      sent.delete(requestId)
-      if (networkId !== undefined) loading.delete(networkId)
       if (ruling.kind === 'veto') {
         refused(request, 'redirect_blocked', ruling.reason)
         return await fail(requestId, 'Aborted')
@@ -311,9 +369,7 @@ export async function attachSignInCdpGate(
     const answered = hop.responseStatusCode !== undefined || hop.responseErrorReason !== undefined
     const judging = answered ? beforeResponse(hop) : beforeRequest(hop)
     judging.catch(async (err: unknown) => {
-      // The error text may hold what the request carried, so only its kind is told.
-      const error = err instanceof Error ? err.name : typeof err
-      console.warn(JSON.stringify({ type: 'auth.sign_in_gate.failed', error }))
+      reportFailure(err)
       lose(hop.requestId)
       await fail(hop.requestId, 'BlockedByClient')
     })
@@ -351,5 +407,16 @@ export async function attachSignInCdpGate(
       if (url !== null) writes.observeFragment(url.hash)
     })
   }
-  return { kind: 'attached', attachPage }
+  const dispose = async (): Promise<void> => {
+    for (const id of [...sent.keys()]) lose(id)
+    loading.clear()
+    // A browser that is gone took the session with it.
+    try {
+      await session.send('Fetch.disable')
+      await session.detach()
+    } catch (err) {
+      reportFailure(err)
+    }
+  }
+  return { kind: 'attached', attachPage, dispose }
 }

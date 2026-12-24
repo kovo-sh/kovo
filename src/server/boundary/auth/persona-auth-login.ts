@@ -53,6 +53,7 @@ import {
   installFormContextEgressGuards,
   installFormLoginRouteGuard,
   resolveValidatedFormHosts,
+  type InstalledFormLoginGuard,
 } from './persona-auth-browser.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
 import { newHardenedBrowserContext } from '../browser/launch.ts'
@@ -212,6 +213,7 @@ export async function browserLoginStrategy(
   let page: PlaywrightFormPage | undefined
   let loopbackProxy: EgressLoopbackProxy | undefined
   let vendorRelay: LabVendorRelay | undefined
+  let guard: InstalledFormLoginGuard | undefined
   const observer = createAuthWireObserver({
     policy,
     exactOriginHeadersOnly: false,
@@ -314,7 +316,7 @@ export async function browserLoginStrategy(
     })
     activity.attach(context)
     await installFormContextEgressGuards(deps, context, policy)
-    const attachGate = await installFormLoginRouteGuard(deps, context, {
+    guard = await installFormLoginRouteGuard(deps, context, {
       policy,
       pinnedHosts,
       observer,
@@ -328,7 +330,7 @@ export async function browserLoginStrategy(
     })
 
     page = await context.newPage()
-    await attachGate(page)
+    await guard.attachPage(page)
     activity.attachPage(page)
     observer.attach(page)
     blocks.attach(page)
@@ -737,6 +739,7 @@ export async function browserLoginStrategy(
   } finally {
     await page?.close().catch(() => undefined)
     await context?.close().catch(() => undefined)
+    await guard?.dispose()
     await browser?.close().catch(() => undefined)
     await loopbackProxy?.close().catch(() => undefined)
     await vendorRelay?.close()
