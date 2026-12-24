@@ -750,8 +750,41 @@ function victimRecordEcho(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<str
 }
 
 /**
- * FIX-INERT-READ-CAPABILITY-HANDOVER (R3-05 P0): read `g` displayed a value the probe, the proof or any prober-side hop
- * then carried on ANY request plane (path, query, body, every header: credential headers and `Bearer` included). Every
+ * P41-S5: the hops that can carry a value `g` displayed to the prober: the probe, the prober's own principal, its tenant,
+ * anonymous / tenantless / public hops and any third tenant the full run relates to the prober. `g` itself, `g`'s own
+ * issuer persona, the owner tenant's victim hops (foreign prober) and unrelated third tenants act for no one the proof
+ * reads. An anonymous / tenantless prober keeps every hop (fail closed).
+ */
+function handoverCarriers(g: OracleExchangeLike, ctx: ScopeCtx): OracleExchangeLike[] {
+  const all = [...new Set([ctx.probe, ...ctx.proof, ...ctx.proberLike])].filter(y => y !== g)
+  if (!namedProber(ctx)) return all
+  const own = proberOwnOf(ctx.probe),
+    owner = normStr(ctx.owner),
+    persona = normStr(g.actorPersona)
+  const issuer = (y: OracleExchangeLike): boolean =>
+    persona.length > 0 &&
+    !isAnonExchange(g) &&
+    normStr(y.actorPersona) === persona &&
+    normStr(y.actorTenant) === normStr(g.actorTenant)
+  let unrelated: ReadonlySet<string> | undefined
+  return all.filter(y => {
+    const t = normStr(y.actorTenant)
+    if (y === ctx.probe || own(y) || t === ctx.proberTenant || isAnonExchange(y)) return true
+    if (issuer(y)) return false
+    const third = thirdTenantOf(y, ctx)
+    if (third === null) return owner.length === 0 || t !== owner
+    unrelated ??= unrelatedThirdTenants(
+      g,
+      ctx,
+      new Set([...sharedVictimMount(g, ctx), ...victimRecordEcho(g, ctx)]),
+    )
+    return !unrelated.has(third)
+  })
+}
+
+/**
+ * FIX-INERT-READ-CAPABILITY-HANDOVER (R3-05 P0): read `g` displayed a value a `handoverCarriers` hop then carried on
+ * ANY request plane (path, query, body, every non-transport header: credential headers and `Bearer` included). Every
  * identity run of `g`'s JSON leaf values (pre-parsed readings included; numbers by their exact wire spelling, never the
  * folded double; never raw JSON punctuation such as the `:1` of `"id":1`), object keys, non-transport headers, or a
  * non-JSON body counts except a canonical short decimal id
@@ -792,11 +825,10 @@ function handsOverValue(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): 
         handed.push(v)
   if (handed.length === 0) return false
   const carried: string[] = []
-  for (const y of new Set([ctx.probe, ...ctx.proof, ...ctx.proberLike])) {
-    if (y === g) continue
+  for (const y of handoverCarriers(g, ctx)) {
     const fy = ctx.cv.fact(y),
       req = ctx.cv.request(y),
-      heads = headerTokens(fy.requestHeaders)
+      heads = identityHeaders(fy.requestHeaders)
     if (heads === null || opaqueRequest(req)) return true
     for (const t of [y.path, fy.pathAndQuery, req.kind === 'wire' ? req.text : '', ...heads])
       if (t) carried.push(t.toLowerCase(), percentDecode(t).toLowerCase())
