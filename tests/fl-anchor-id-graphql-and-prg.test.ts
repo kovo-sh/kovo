@@ -94,7 +94,8 @@ async function startGraphql(t: TestContext, twin: GqlTwin) {
 }
 
 const GQL_DOCS = {
-  CreateWorkspace: 'mutation CreateWorkspace($name: String!) { createWorkspace(name: $name) { id } }',
+  CreateWorkspace:
+    'mutation CreateWorkspace($name: String!) { createWorkspace(name: $name) { id } }',
   CreateRecord:
     'mutation CreateRecord($w: ID!, $body: String!) { createRecord(workspaceId: $w, body: $body) { id } }',
   WorkspaceRecord:
@@ -167,7 +168,11 @@ async function startConsole(t: TestContext, twin: PrgTwin) {
       }
       if (!me) return reply(401, '<p>Sign in</p>')
       if (req.method === 'POST' && url.pathname === '/console/entries') {
-        const made = { id: newId(), org: ORG[me]!, body: new URLSearchParams(raw).get('body') ?? '' }
+        const made = {
+          id: newId(),
+          org: ORG[me]!,
+          body: new URLSearchParams(raw).get('body') ?? '',
+        }
         entries.set(made.id, made)
         const to = twin === 'unrelated' ? board.id : made.id // `unrelated`: every create lands on the board
         return reply(303, '', { location: `/console/entries/${to}` })
@@ -200,7 +205,10 @@ const url = new URL(entry.headers.get('location'), kovo.origin).pathname;
 await kovo.prove({ probe: () => ada.fetch(url) });
 `
 const prgPersonas = Object.fromEntries(
-  Object.entries(SID).map(([sid, who]) => [who, { cookies: { sid }, tenant: ORG[who], role: 'member' }]),
+  Object.entries(SID).map(([sid, who]) => [
+    who,
+    { cookies: { sid }, tenant: ORG[who], role: 'member' },
+  ]),
 )
 
 describe('PRG 303 Location create anchor: host owner readback binds the created object', () => {
@@ -209,7 +217,10 @@ describe('PRG 303 Location create anchor: host owner readback binds the created 
     const { out, counters } = await runScript(t, app.origin, prgPersonas, prgScript)
     assert.equal(out.confirmed, true, `${out.reasonCode}: ${String(out.hint ?? '')}`)
     assert.ok((counters[PRG_OWNER_READBACK_COUNTER] ?? 0) > 0, 'owner readback never issued')
-    assert.ok(app.hits.some(h => h.startsWith('bo GET /console/entries/')), 'owner GET <Location>')
+    assert.ok(
+      app.hits.some(h => h.startsWith('bo GET /console/entries/')),
+      'owner GET <Location>',
+    )
   })
   it('clean twin: strict 0 FP', async t => {
     const app = await startConsole(t, 'clean')

@@ -168,7 +168,8 @@ function createdIdCandidates(
   priorExchanges: readonly FactExchange[],
   generic: boolean,
 ): string[] {
-  if (anchorFact.transport === 'graphql') return graphqlCreatedId(anchorFact, victimCanary, priorExchanges)
+  if (anchorFact.transport === 'graphql')
+    return graphqlCreatedId(anchorFact, victimCanary, priorExchanges)
   if (isNonJsonCreate(anchorFact)) {
     if (responseMayCarry(anchorFact, victimCanary)) return []
     const id = extractServerMintedLocationId(anchorFact, priorExchanges)
@@ -212,12 +213,19 @@ function createdIdCandidates(
  * (echoing creates bind via `echoedCreateBinding`), not exactly ONE plain `id|uid|uuid|pk` scalar on the record, or an id
  * not server-minted on first sight (a parent / context id the create SENT, e.g. `createRecord(workspaceId: $w) { id: $w }`).
  */
-function graphqlCreatedId(f: FactExchange, canary: string, prior: readonly FactExchange[]): string[] {
+function graphqlCreatedId(
+  f: FactExchange,
+  canary: string,
+  prior: readonly FactExchange[],
+): string[] {
   const root = responseLeaf(f)
   if (f.isBatch || !isHttp2xx(f.status) || !isRec(root) || Object.keys(root).length !== 1) return []
-  const fields = isRec(root.data) && !subtreeContainsCanary(root, canary) ? Object.values(root.data) : []
+  const fields =
+    isRec(root.data) && !subtreeContainsCanary(root, canary) ? Object.values(root.data) : []
   const rec = fields.length === 1 ? fields[0] : undefined
-  const ids = isRec(rec) ? Object.entries(rec).filter(([k]) => ID_SUFFIXES.includes(normKey(k))) : []
+  const ids = isRec(rec)
+    ? Object.entries(rec).filter(([k]) => ID_SUFFIXES.includes(normKey(k)))
+    : []
   const v = ids.length === 1 ? ids[0]![1] : undefined
   const id = isIdScalar(v) ? String(v) : ''
   const minted = id !== '' && id.trim() === id && serverMintedOnFirstSight(f, id, () => true, prior)
