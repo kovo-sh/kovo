@@ -205,7 +205,7 @@ export const actorUnresolved = (
   plane.unresolvedParties.includes(canonicalPersonaId(actor))
 
 /** The bound snapshot port of the run (`null`: no lab DB, nothing is bracketed). */
-export const boundSnapshotPort = (core: ProveHostCore) =>
+export const boundSnapshotPort = (core: Pick<ProveHostCore, 'dbSnapshots'>) =>
   core.dbSnapshots.kind === 'bound' ? core.dbSnapshots : null
 
 const FORK_UNBRACKETED = 'coding_prove.db_bracket.fork_unbracketed'
@@ -215,7 +215,10 @@ const FORK_UNBRACKETED = 'coding_prove.db_bracket.fork_unbracketed'
  * reads the LIVE lab DB only, so a fork-dialed hop is never bracketed: its rows move in a DB no port reads, and a live
  * read beside its wire would pair two universes. Every bracket opening reads its port here.
  */
-export function snapshotPortOn(core: ProveHostCore, dial: HopDial) {
+export function snapshotPortOn(
+  core: Pick<ProveHostCore, 'dbSnapshots' | 'onCounter'>,
+  dial: HopDial,
+) {
   const port = boundSnapshotPort(core)
   switch (dial.kind) {
     case 'canonical':

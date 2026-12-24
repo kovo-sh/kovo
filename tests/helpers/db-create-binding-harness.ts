@@ -138,11 +138,12 @@ function seedDb(extraSql = ''): string {
 }
 
 /** The lab engine executor: the sandbox-ruled `exec <db> sqlite3 ... <file> <sql>` argv, answered by `node:sqlite`. */
-function sqliteExecutor(latencyMs = 0): DbPlantExecutor {
+function sqliteExecutor(latencyMs: number): DbPlantExecutor {
   return {
-    async run(argv) {
+    async run(argv, signal) {
       assertSandboxRuleArgv(argv, 'lab')
-      if (latencyMs > 0) await delay(latencyMs)
+      // An aborted engine call is killed, as a real `docker exec` client is.
+      if (latencyMs > 0) await delay(latencyMs, undefined, { signal })
       return runFakeSqlite3Cli(argv, dir, (db, sql) => {
         const row = db.prepare(sql).get() as Record<string, unknown> | undefined
         return row === undefined ? '' : String(Object.values(row)[0] ?? '')
@@ -373,6 +374,8 @@ export interface Scenario {
   readonly browser?: 'chromium'
   /** Latency of every lab DB engine call (a real `docker exec` is never instant); absent: none. */
   readonly dbLatencyMs?: number
+  /** The round's operator timeout; absent: the host default. */
+  readonly roundTimeoutMs?: number
   /** Extra seed SQL run after the shared rows (a scenario's own side rows). */
   readonly seedSql?: string
   /** The lab server's other databases, discovered before the app's own: each one's whole SQL (`''`: empty). */
@@ -472,7 +475,7 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     s.labDb === false
       ? { kind: 'unavailable', reason: 'test_no_lab_db' }
       : bindLabDbSnapshotPort({
-          exec: sqliteExecutor(s.dbLatencyMs),
+          exec: sqliteExecutor(s.dbLatencyMs ?? 0),
           connections: async () =>
             [...siblings, file].map(
               f => ({ engine: 'sqlite', container: 'lab-db', file: f }) as const,
@@ -539,6 +542,7 @@ export async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
       ? { oracle: UNIVERSAL_PROVE_ORACLE }
       : { oracle: 'tenancy_canary', mode: s.mode }),
     script: s.script,
+    ...(s.roundTimeoutMs === undefined ? {} : { timeoutMs: s.roundTimeoutMs }),
   })
   return { out, counters, tapped: tap.tapped }
 }

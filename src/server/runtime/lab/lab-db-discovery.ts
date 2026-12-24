@@ -27,6 +27,7 @@ import {
   sqliteClientProbeArgv,
   type SqliteClientRung,
 } from './db-plant-sqlite-client.ts'
+import { isLabUniverseScratchFile } from './lab-universe-scratch-file.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -235,7 +236,8 @@ function afterForeignBody(body: string, roots: readonly string[]): string {
  * by that file's first 16 bytes. A SQLite-extension path line is kept as listed (its header is checked by
  * `sqliteCandidateFiles`); any other file only when its dumped header is exactly the SQLite 3 header (an `od` / `head`
  * failure dumps nothing: the file is not shown to be SQLite). A header-like text inside a file's 16 bytes can never
- * be followed by the 16-byte SQLite header, so file contents never add a file.
+ * be followed by the 16-byte SQLite header, so file contents never add a file. The lab universe pool's own `S_0` / fork
+ * copies (`isLabUniverseScratchFile`; an interrupted run orphans them) are never the app's database.
  */
 function headerListedFiles(out: string, roots: readonly string[]): string[] {
   const kept: string[] = []
@@ -248,7 +250,7 @@ function headerListedFiles(out: string, roots: readonly string[]): string[] {
       listedLines(body.slice(SQLITE_MAGIC.length), kept)
     } else listedLines(afterForeignBody(body, roots), kept)
   })
-  return pathsOf(kept.join('\n'))
+  return pathsOf(kept.join('\n')).filter(file => !isLabUniverseScratchFile(file))
 }
 
 /** `find -print` path lines, each optionally followed by its `od` hex-dump line(s), appended to `kept`. */
