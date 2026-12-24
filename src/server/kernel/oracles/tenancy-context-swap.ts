@@ -18,6 +18,7 @@ import {
   KERNEL_JSON_WALK_MAX_DEPTH,
   leafVisitor,
   walkJsonBounded,
+  walkJsonLeavesBounded,
 } from '../support/bounded-json-walk.ts'
 import {
   keyedSelectorSlot,
@@ -59,7 +60,6 @@ import {
   type CanaryOwnershipInput,
   type EchoedCreateBinding,
   pathSegs,
-  responseSpellsValue,
   spells,
   subtreeContainsCanary,
   type TenantContextSwapInput,
@@ -251,7 +251,7 @@ export function canaryEntityIds(
  * element merely holding the target and the canary as sibling records, `[{items: [target, other]}]` / `[[target, other]]`, never credits).
  * Else, when the listing attributes the canary to an id-bearing record ({@link canaryEntityIds}) or names the target id on another element,
  * the canary belongs to another object of the listing (a path-ignoring feed serving the owner's public record) and `id` binds nothing: null
- * (fail closed; a leaf past the walk depth counts as off-target). Applies only to a read-operation probe (a read mints no record, so
+ * (fail closed; a leaf past the walk depth or node budget counts as off-target). Applies only to a read-operation probe (a read mints no record, so
  * another id-bearing record is a pre-existing object; a non-read probe's derived copy faces `assessDerivedCopy`) addressing `id` exactly
  * (`targetsExactObject`, strict: any other probe faces the caller's target-mismatch gate); an id-less listing that never names the target,
  * a non-JSON probe, and every non-read mode keep `id` unchanged.
@@ -297,10 +297,12 @@ export function listedCanaryTarget(
   }
   walk(leaf, [], false, 0)
   if (root || onTarget || (!listed && !overflow)) return id
-  const attributed =
-    overflow ||
-    canaryEntityIds(leaf, canary) !== null ||
-    ids.some(v => responseSpellsValue(leaf, v))
+  // QA-12c462955 n3: a target-id search past the walk budget is `exhausted`, never "absent" (veto: unknown names it).
+  const namesId = (v: string) => {
+    const r = walkJsonLeavesBounded(leaf, l => spells(l.value, v))
+    return r.kind === 'exhausted' || r.value
+  }
+  const attributed = overflow || canaryEntityIds(leaf, canary) !== null || ids.some(namesId)
   return attributed ? null : id
 }
 export const innermostCanaryObjectId = (node: unknown, canary: string): string | null =>

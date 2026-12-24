@@ -5,7 +5,6 @@
  */
 import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
-import { walkJsonBounded } from './bounded-json-walk.ts'
 import type { WindowEvidenceExchange } from './tenancy-window-soundness.ts'
 import { isNamedTenant, normStr } from './tenant-identity.ts'
 
@@ -45,17 +44,6 @@ export const spells = (x: unknown, v: string): boolean => {
   if (typeof x !== 'string' && typeof x !== 'number') return false
   const s = String(x).trim()
   return s === v || (/^\d+$/.test(v) && /^-?\d+(?:\.0+)?$/.test(s) && Number(s) === Number(v))
-}
-/** Credit polarity: some scalar leaf of `root` within the bounded walk spells `v` (overflow never credits). */
-export function responseSpellsValue(root: unknown, v: string): boolean {
-  let hit = false
-  walkJsonBounded(root, {
-    onLeaf: x => void (hit ||= typeof x !== 'boolean' && spells(x, v)),
-    onEntry: () => (hit ? 'halt' : 'descend'),
-    skipObject: () => false,
-    onObjectEnd: () => undefined,
-  })
-  return hit
 }
 /**
  * J-N1 declared `tenant_ref` path equivalence: owner and probe path segments match one-to-one, and a segment may differ ONLY
