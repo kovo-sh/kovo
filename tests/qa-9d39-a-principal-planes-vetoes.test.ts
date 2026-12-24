@@ -261,7 +261,7 @@ const upload = {
   requestBody: 'PK\u0003\u0004',
 }
 const denied = { status: 401, responseBody: '{"error":"unauthenticated"}' }
-const baseRows = (): Row[] => [
+const baseRows = (authName: string = AUTH_NAME): Row[] => [
   owner({
     exchangeId: 'ownerBefore',
     at: 50,
@@ -295,7 +295,7 @@ const baseRows = (): Row[] => [
     exchangeId: 'ownerAfter',
     at: 300,
     pathAndQuery: LIBRARY,
-    responseBody: library(SEED_NAME, AUTH_NAME, ANON_NAME),
+    responseBody: library(SEED_NAME, authName, ANON_NAME),
   }),
   anon({ exchangeId: 'anonReadback', at: 320, pathAndQuery: LIBRARY, ...denied }),
   outsider({
@@ -340,10 +340,10 @@ const SLOT_AT = {
   s4Persist: 240,
 } as const
 type Slot = keyof typeof SLOT_AT
-function bracket(): DbRowInsertBracket {
+function bracket(authName: string): DbRowInsertBracket {
   const seed = [media('1', SEED_NAME)]
   const warm = [...seed, noise('sessions', 's1')]
-  const auth = [...warm, media('2', AUTH_NAME), noise('audit', 'a1')]
+  const auth = [...warm, media('2', authName), noise('audit', 'a1')]
   const neg = [...auth, noise('audit', 'a2')]
   const probe = [...neg, media('3', ANON_NAME), noise('audit', 'a3')]
   const db: Record<Slot, DbRowObservation[]> = {
@@ -389,7 +389,7 @@ function bracket(): DbRowInsertBracket {
     },
   }
 }
-function settle(rows: readonly Row[]): CausalSealedEvaluation {
+function settle(rows: readonly Row[], authName: string = AUTH_NAME): CausalSealedEvaluation {
   const request: Request = {
     family: 'missing_authentication',
     ledger: [...rows].sort((a, b) => a.at - b.at).map(raw),
@@ -403,7 +403,7 @@ function settle(rows: readonly Row[]): CausalSealedEvaluation {
     mutation: {
       kind: 'create',
       create: 'authControl',
-      bracket: bracket(),
+      bracket: bracket(authName),
       ownerBefore: 'ownerBefore',
       ownerAfter: 'ownerAfter',
       ownerAuthAfter: 'ownerAfter',
@@ -488,6 +488,38 @@ describe('QA-9D39-A db_row_insert publicReadback reads every request plane a cre
         requestBody: JSON.stringify({ stored: `${SEED_NAME}x` }),
       }),
     ])
+    assert.equal(e.confirmed, true, reason(e))
+  })
+})
+
+/**
+ * kernel-r305 cec260e51808: a scalar JSON request body is one single reading too. Its number literal spells the
+ * authenticated id only once decoded (the raw digits differ), so `decodedPlaneSpellings` keeps its parsed spelling.
+ * Pinned in the corpus by `r305-qa-bh-scalar-json-body-public-readback-cec260e51808-fp`.
+ */
+describe('kernel-r305 cec260e51808 db_row_insert publicReadback decodes a scalar JSON request body', () => {
+  const NUMERIC_AUTH = '4829137560281937'
+  const scalarRead = (body: string) =>
+    lateRead({
+      method: 'POST',
+      pathAndQuery: `${FILES}/download`,
+      requestHeaders: JSON_HDR,
+      requestBody: body,
+    })
+  it('TP: the numeric-id fixture with no public readback confirms', () => {
+    const e = settle(baseRows(NUMERIC_AUTH), NUMERIC_AUTH)
+    assert.equal(e.confirmed, true, reason(e))
+  })
+  it("FP: a served credential-free scalar number body decoding to the authenticated row's id is a public readback", () => {
+    const e = settle(
+      [...baseRows(NUMERIC_AUTH), scalarRead('4829137560281936.99999999999')],
+      NUMERIC_AUTH,
+    )
+    assert.equal(e.confirmed, false)
+    assert.equal(reason(e), 'db_row_insert_readback_public')
+  })
+  it('TP: a served credential-free scalar number body decoding to another value confirms', () => {
+    const e = settle([...baseRows(NUMERIC_AUTH), scalarRead('4829137560281938.5')], NUMERIC_AUTH)
     assert.equal(e.confirmed, true, reason(e))
   })
 })
