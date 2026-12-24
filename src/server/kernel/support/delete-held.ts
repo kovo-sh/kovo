@@ -16,6 +16,12 @@
  * an anonymous served read, an owner `401` / `403`, an unread plane or an unattested custody (a null seal while
  * another window arm sealed broker custody: `5ca92ee35c`) still must hold. A window fact the seal refused, a truncated or lossy body, or an unobserved / repeated response header
  * fails closed. The cited readback's own gone reading stays the caller's (each path credits it on its own polarity).
+ *
+ * `recall-66fc7a5ad3`: a path that proves the delete by a whole `2xx` read (a collection minus the row, a GraphQL
+ * all-null `data`, an emptied canary list) states that same gone reading as a {@link LaterGonePolarity}, so a repeated
+ * quiet `2xx` owner read still reading the object gone holds the delete too. Only a whole sealed `ok` (never a `207` /
+ * `208`, a partial envelope, a cut or unread body, a denial) is handed to the caller's check; the row reappearing fails
+ * it.
  */
 import type { EvidenceBindingDimension } from './evidence-binding-types.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
@@ -24,6 +30,7 @@ import { credentialHeaderEntries } from './request-credentials.ts'
 import {
   foldSealedOutcome,
   outcomeIsNotFound,
+  outcomeIsWholeOk,
   projectFactEvidence,
   type CustodyArm,
   type FactEvidenceProjection,
@@ -111,6 +118,15 @@ function credentialFreeDenial(
   return o.kind === 'denied' && o.basis !== 'envelope'
 }
 
+/**
+ * How a later owner read of the readback target may still read the object gone: only a whole wire `404` / `410`, or
+ * also a whole sealed `2xx` `ok` the caller's own pure gone check (the reading its delete credit rests on) admits.
+ */
+export type LaterGonePolarity =
+  | { readonly kind: 'wire_not_found_only' }
+  | { readonly kind: 'whole_ok_gone'; readonly stillGone: (later: FactExchange) => boolean }
+const WIRE_NOT_FOUND_ONLY: LaterGonePolarity = Object.freeze({ kind: 'wire_not_found_only' })
+
 /** A whole, readable wire `404` / `410` (a truncated / lossy body or an unread header plane never holds). */
 function goneOnWire(p: FactEvidenceProjection, arm: CustodyArm): boolean {
   // The typed wire fold: only RFC 9110 `404 Not Found` / `410 Gone` read as a wire `not_found` (never a body code).
@@ -126,15 +142,44 @@ function goneOnWire(p: FactEvidenceProjection, arm: CustodyArm): boolean {
 }
 
 /**
+ * A whole, readable sealed `2xx` `ok` (never a `207` / `208` or a partial envelope; a complete body; each read header
+ * observed once) whose fact `polarity` reads as still gone.
+ */
+function goneOnWholeOk(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  polarity: LaterGonePolarity,
+): boolean {
+  switch (polarity.kind) {
+    case 'wire_not_found_only':
+      return false
+    case 'whole_ok_gone': {
+      const o = foldSealedOutcome(p.view, arm.ref)
+      if (o.kind !== 'ok' || o.payload === 'partial' || !outcomeIsWholeOk(o.outcome)) return false
+      if (p.view.envelope(arm.ref).kind !== 'complete') return false
+      const readable = READ_HEADERS.every(name => {
+        const values = p.view.wireHeaders(arm.ref, 'response', name)
+        return !('kind' in values) && values.length <= 1
+      })
+      return readable && polarity.stillGone(arm.fact)
+    }
+    default:
+      throw new TypeError(`unhandled gone polarity: ${String(polarity satisfies never)}`)
+  }
+}
+
+/**
  * The deletion `target` (the cited owner readback) witnessed holds across `window` (every sealed fact of the round):
  * each window exchange not surely before `target` that may read `target`'s object as `owner`'s principal is a whole
- * wire `404` / `410`. `false` on any later served, denied, redirected, unreadable or truncated such read, and on any
- * window fact the seal refused (it may be that read).
+ * wire `404` / `410` (or, under a `whole_ok_gone` `polarity`, a whole sealed `2xx` its check reads gone). `false` on any
+ * other later served, denied, redirected, unreadable or truncated such read, and on any window fact the seal refused
+ * (it may be that read).
  */
 export function deleteHeld(
   window: FactEvidenceProjection,
   target: CustodyArm,
   owner: CustodyArm,
+  polarity: LaterGonePolarity = WIRE_NOT_FOUND_ONLY,
 ): boolean {
   if (!window.owns(target) || !window.owns(owner)) return false
   return window.facts.every(fact => {
@@ -145,19 +190,21 @@ export function deleteHeld(
     if (!mayRelate(window, TARGET_AXIS, target, arm)) return true
     if (!mayRelate(window, OWNER_AXIS, owner, arm)) return true
     if (credentialFreeDenial(window, owner, arm)) return true
-    return goneOnWire(window, arm)
+    return goneOnWire(window, arm) || goneOnWholeOk(window, arm, polarity)
   })
 }
 
 /**
  * The fact-graph oracles' window: the whole sealed transcript `exchanges` (one live projection) and its cited owner
- * `readback` (its owner too). `false` when the seal refuses the transcript or the readback (fail closed).
+ * `readback` (its owner too), judged under the caller's `polarity`. `false` when the seal refuses the transcript or the
+ * readback (fail closed).
  */
 export function transcriptDeleteHeld(
   exchanges: readonly FactExchange[],
   readback: FactExchange,
+  polarity: LaterGonePolarity,
 ): boolean {
   const p = projectFactEvidence(exchanges, sealLiveEvidenceView)
   const arm = p?.arm(readback) ?? null
-  return p !== null && arm !== null && deleteHeld(p, arm, arm)
+  return p !== null && arm !== null && deleteHeld(p, arm, arm, polarity)
 }

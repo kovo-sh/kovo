@@ -398,7 +398,22 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
     return fail(wit.query.code, witnessMsg(wit.query), witnessSlots(evPub, wit.query))
   // R3-05 (`c60-df78002554`): a gone first post-probe owner read credits nothing a later one contradicts (`deleteHeld`;
   // judged last, veto-only, so every earlier settled reject keeps its code).
-  if (deletedReadback !== null && !transcriptDeleteHeld(graph.exchanges, deletedReadback))
+  // recall-66fc7a5ad3: a later whole `2xx` owner read holds it only as the same owner's readback of the anchor that
+  // still reads the victim canary deleted (a reappearing canary fails it).
+  const stillGone = (later: FactExchange): boolean => {
+    const ex = pending.find(x => graph.exchangesById.get(oracleFactId(x)) === later)
+    return (
+      ex !== undefined &&
+      !isAnonExchange(ex) &&
+      normStr(ex.actorTenant) === victimTenant &&
+      normStr(ex.actorPersona) === normStr(anchor.actorPersona) &&
+      !isStaleGenerationEvidence(ex) &&
+      isReadbackOfAnchor(anchor, ex, anchorFact, later) &&
+      victimCanaryDeleted(ex, anchorFact, later, input.victimCanary)
+    )
+  }
+  const polarity = { kind: 'whole_ok_gone', stillGone } as const
+  if (deletedReadback !== null && !transcriptDeleteHeld(graph.exchanges, deletedReadback, polarity))
     return fail('victim_canary_not_deleted', 'deletion did not hold over later owner reads', evPub)
   return {
     confirmed: true,

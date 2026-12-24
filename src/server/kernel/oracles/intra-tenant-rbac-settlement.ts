@@ -15,6 +15,7 @@ import {
 import { enumPriorRoleContradicted } from '../support/rbac-enum-subject-state.ts'
 import { findInterveningMutationId, readsAttestedRole } from '../support/rbac-probe-marker.ts'
 import { evaluateSuperiorTargetMutation, soleResponseJson } from '../support/capability-lattice.ts'
+import { assessRowRemovalSlotDelta } from '../support/rbac-slot-delta.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
 import { isWholeOkStatus } from '../support/typed-outcome.ts'
 import { transcriptDeleteHeld } from '../support/delete-held.ts'
@@ -60,6 +61,7 @@ import {
   type ReadbackChain,
   sameDecodedQuery,
   sameReadbackObject,
+  slotPorts,
   traceReadbackChain,
 } from './intra-tenant-rbac-primitives.ts'
 import type { ControlledRbacClaim } from './intra-tenant-rbac-controls.ts'
@@ -251,7 +253,30 @@ function settleWriteReadback(
             (isNotFoundOutcome(aFact) ||
               isGraphqlNullDelete(before, bFact, after, aFact, principals.same)))) &&
         // R3-05 (`c60-457e81e305`): a later owner read serving the object again never credits the delete.
-        transcriptDeleteHeld(graph.exchanges, aFact)
+        // recall-66fc7a5ad3: a later whole `2xx` owner read holds it only on the credit's own gone reading.
+        transcriptDeleteHeld(graph.exchanges, aFact, {
+          kind: 'whole_ok_gone',
+          stillGone: later => {
+            const slot = () =>
+              assessRowRemovalSlotDelta(
+                graph.exchanges,
+                probeFact,
+                bFact,
+                later,
+                extractTargetHint(probe, probeFact),
+                slotPorts(view),
+              ).kind === 'verified'
+            const laterEx = () =>
+              [...(input.transcript ?? []), ...(input.controlExchanges ?? []), after].find(
+                x => graph.exchangesById.get(oracleFactId(x)) === later,
+              )
+            const gql = (ex: Ex | undefined) =>
+              ex !== undefined && isGraphqlNullDelete(before, bFact, ex, later, principals.same)
+            return slotGone
+              ? slot()
+              : isGraphqlNullDelete(before, bFact, after, aFact, principals.same) && gql(laterEx())
+          },
+        })
       // Twin control proves only target delete custody (never marker / enum-role readbacks), except a JSON-RPC batch-item
       // premise's enum-role escalation: the premise already holds the actor's own refusal of the byte-identical call on
       // the target, so the twin only shows the superior served the operation (the escalation readback is its effect).

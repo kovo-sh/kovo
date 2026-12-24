@@ -17,7 +17,7 @@ import {
 } from '../src/server/kernel/causal/effects/tenancy-canary-effect.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
   createKernel,
   evaluateTenancyCanary,
@@ -141,10 +141,38 @@ describe('deleteHeld: the one predicate (unit)', () => {
       { tag: 'later', raw: get('owner', 200, { id: '42' }) },
     ]
     const facts = buildEvidenceFactGraph({ exchanges: ordered(ORIGIN, raws) }).exchanges
-    assert.equal(transcriptDeleteHeld(facts, facts[0]!), false)
-    assert.equal(transcriptDeleteHeld(facts.slice(0, 1), facts[0]!), true)
+    const wireOnly = { kind: 'wire_not_found_only' } as const
+    assert.equal(transcriptDeleteHeld(facts, facts[0]!, wireOnly), false)
+    assert.equal(transcriptDeleteHeld(facts.slice(0, 1), facts[0]!, wireOnly), true)
     // A readback outside the sealed transcript fails closed.
-    assert.equal(transcriptDeleteHeld(facts.slice(1), facts[0]!), false)
+    assert.equal(transcriptDeleteHeld(facts.slice(1), facts[0]!, wireOnly), false)
+  })
+  // recall-66fc7a5ad3: a caller whose credit reads a whole `2xx` as gone states that reading as its polarity.
+  const goneList = { items: [], page: 1 }
+  const listedAgain = { items: [{ id: '42' }], page: 1 }
+  const readsGone = (f: FactExchange): boolean => f.responseBody === JSON.stringify(goneList)
+  const heldUnder = (later: readonly Raw[], stillGone = readsGone): boolean => {
+    const { p, readback } = round(later)
+    return deleteHeld(p, readback, readback, { kind: 'whole_ok_gone', stillGone })
+  }
+  test('whole_ok_gone: a repeated whole 200 owner read the caller reads gone holds; a reappearing object does not', () => {
+    assert.equal(heldUnder([get('owner', 200, goneList)]), true)
+    assert.equal(heldUnder([get('owner', 200, goneList), get('owner', 404, NOT_FOUND)]), true)
+    assert.equal(heldUnder([get('owner', 200, listedAgain)]), false)
+    assert.equal(heldUnder([get('owner', 200, goneList), get('owner', 200, { id: '42' })]), false)
+    // The wire-only default never credits a served read.
+    assert.equal(held([get('owner', 200, goneList)]), false)
+  })
+  test('whole_ok_gone fails closed on a 207, a denial, a truncated body even when the caller check passes', () => {
+    const always = () => true
+    assert.equal(heldUnder([get('owner', 200, goneList)], always), true)
+    assert.equal(heldUnder([get('owner', 207, goneList)], always), false)
+    assert.equal(heldUnder([get('owner', 403, goneList)], always), false)
+    assert.equal(heldUnder([get('owner', 302, '')], always), false)
+    const body = JSON.stringify(goneList)
+    const cut: Raw = { ...get('owner', 200, goneList), ...truncated(200, body) }
+    delete (cut as { responseBody?: string }).responseBody
+    assert.equal(heldUnder([cut], always), false)
   })
 })
 
@@ -282,7 +310,10 @@ describe('c60-df78002554: the tenancy canary delete settlement credits only a ho
       ...ownerA,
       ...wire(status, body),
     })
-  const input = (later: readonly TenancyCanaryExchange[]): TenancyCanaryInput => ({
+  const input = (
+    later: readonly TenancyCanaryExchange[],
+    after = ownerRead('after', 10, 404, NOT_FOUND),
+  ): TenancyCanaryInput => ({
     priorRunGrants: [],
     mode: 'delete',
     victimCanary: CANARY,
@@ -305,7 +336,7 @@ describe('c60-df78002554: the tenancy canary delete settlement credits only a ho
       status: 204,
       responseBody: '',
     }),
-    afterReadExchange: ownerRead('after', 10, 404, NOT_FOUND),
+    afterReadExchange: after,
     anonExchanges: [
       tex({
         exchangeId: 'anon',
@@ -326,8 +357,11 @@ describe('c60-df78002554: the tenancy canary delete settlement credits only a ho
       uncertainEpoch: false,
     },
   })
-  const verdict = (later: readonly TenancyCanaryExchange[]): string => {
-    const v = evaluateTenancyCanary(input(later))
+  const verdict = (
+    later: readonly TenancyCanaryExchange[],
+    after?: TenancyCanaryExchange,
+  ): string => {
+    const v = evaluateTenancyCanary(input(later, after))
     return v.confirmed ? 'confirmed' : `${v.rejectedBy}: ${v.reason}`
   }
 
@@ -338,6 +372,18 @@ describe('c60-df78002554: the tenancy canary delete settlement credits only a ho
   })
   test('clean twin: the first post-probe owner read is 404, a later one serves the object again', () => {
     const v = verdict([ownerRead('again', 12, 200, doc)])
+    assert.ok(v.startsWith('victim_canary_not_deleted'), v)
+  })
+  // recall-66fc7a5ad3: the settlement credits a whole canary-free `200` owner readback; a repeated one holds it.
+  const canaryFree = { id: DOC, title: 'untitled' }
+  test('TP: a repeated whole 200 owner read still free of the canary keeps the delete confirmed', () => {
+    const after = ownerRead('after', 10, 200, canaryFree)
+    assert.equal(verdict([], after), 'confirmed')
+    assert.equal(verdict([ownerRead('again', 12, 200, canaryFree)], after), 'confirmed')
+  })
+  test('clean twin: a later whole 200 owner read serving the canary again rejects', () => {
+    const after = ownerRead('after', 10, 200, canaryFree)
+    const v = verdict([ownerRead('again', 12, 200, doc)], after)
     assert.ok(v.startsWith('victim_canary_not_deleted'), v)
   })
 })
