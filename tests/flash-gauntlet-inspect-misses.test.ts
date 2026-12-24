@@ -6,15 +6,15 @@
  *    `report.json` carry the top 3 `(oracle, failedStage, reasonCode, count)` plus activation counters. A 0-confirmed
  *    vulnerable cell is always inspected; `--inspect-misses` adds the off-route-only and inconclusive cells.
  * 2. A store that cannot be summarized is named `unavailable`, and `--inspect-misses` without `--mode live` is usage.
- * 3. `--preset scale` / `--preset nasty` smoke: every pair leaks, 0 decoy leaks, 0 clean-twin FPs.
+ * 3. `--preset scale` smoke: every pair leaks, 0 decoy leaks, 0 clean-twin FPs (`--preset nasty` has its own file,
+ *    `nasty-gauntlet-expansion.test.ts`).
  * 4. The scaled repos: exact file counts, and `openapi.json` documents exactly the 500 operations the app mounts.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, describe, test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { main } from '../scripts/flash-gauntlet.mts'
 import type { GauntletReport } from '../scripts/lib/flash-gauntlet/gate.mts'
@@ -27,6 +27,7 @@ import {
 } from '../scripts/lib/flash-gauntlet/runner.mts'
 import { saveModelProvider } from '../src/server/runtime/llm/model-providers.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import { runNode } from './helpers/drainer-fixture.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -112,13 +113,16 @@ async function runMain(...argv: string[]) {
   }
 }
 
-/** The spawned script (real exit code); the auto-enabled run goes through `runMain` instead. */
-function runScript(...argv: string[]) {
-  return spawnSync(process.execPath, [SCRIPT, ...argv], { cwd: ROOT, encoding: 'utf8' })
-}
+/** The spawned script (real exit code), async so the concurrent tests keep running. */
+const scriptRunner =
+  (t: TestContext) =>
+  async (...argv: string[]) => {
+    const { code, stdout, stderr } = await runNode(t, [SCRIPT, ...argv], process.env)
+    return { status: code, stdout, stderr }
+  }
 
 async function runLive(
-  run: typeof runMain | typeof runScript,
+  run: typeof runMain | ReturnType<typeof scriptRunner>,
   dataDir: string,
   extra: readonly string[],
 ) {
@@ -141,10 +145,10 @@ const inspectedIds = (r: GauntletReport): string[] =>
   r.cells.filter(c => c.missInspection !== null).map(c => `${c.caseId}/${c.variant}`)
 
 describe('flash gauntlet misses and scale', { concurrency: true }, () => {
-  test('live (real process): 0-confirmed cells are always inspected, --inspect-misses adds every other miss', async () => {
+  test('live (real process): 0-confirmed cells are always inspected, --inspect-misses adds every other miss', async t => {
     const dataDir = await operatorDataDir()
     const auto = await runLive(runMain, dataDir, [])
-    const all = await runLive(runScript, dataDir, ['--inspect-misses'])
+    const all = await runLive(scriptRunner(t), dataDir, ['--inspect-misses'])
     assert.deepEqual(inspectedIds(auto.report), [`${SILENT}/vulnerable`])
     const cell = join(auto.outDir, 'cells', `${SILENT}-vulnerable`)
     assert.ok(!existsSync(join(cell, 'home-store', 'kovo.sqlite')), 'the home store stays empty')
@@ -214,28 +218,20 @@ describe('flash gauntlet misses and scale', { concurrency: true }, () => {
     assert.match(smoke.stderr, /--inspect-misses needs --mode live/)
   })
 
-  for (const [preset, pairs, cells] of [
-    ['scale', 2, 4],
-    ['nasty', 15, 34],
-  ] as const)
-    test(`--preset ${preset}: every pair leaks, 0 decoy leaks, 0 clean-twin FPs`, async () => {
-      const r = await runMain('--mode', 'smoke', '--preset', preset, '--json')
-      const report = JSON.parse(r.stdout) as GauntletReport
-      assert.equal(r.status, 0, JSON.stringify(report.gate))
-      assert.deepEqual(report.gate, { kind: 'pass' })
-      assert.equal(report.cells.length, cells)
-      assert.deepEqual([report.vulnConfirmed, report.vulnTotal], [pairs, pairs])
-      assert.deepEqual([report.cleanTwinFps, report.inconclusive], [0, 0])
-      for (const c of report.cells) {
-        assert.ok(c.outcome.kind === 'conclusive' && c.outcome.value.decoyLeak === null, c.caseId)
-        assert.equal(c.missInspection, null, 'smoke cells have no scan store')
-        if (preset === 'scale')
-          assert.equal(
-            c.repo?.files,
-            c.caseId === 'scale-openapi-500op-nested-mutation' ? 400 : 300,
-          )
-      }
-    })
+  test('--preset scale: every pair leaks, 0 decoy leaks, 0 clean-twin FPs', async () => {
+    const r = await runMain('--mode', 'smoke', '--preset', 'scale', '--json')
+    const report = JSON.parse(r.stdout) as GauntletReport
+    assert.equal(r.status, 0, JSON.stringify(report.gate))
+    assert.deepEqual(report.gate, { kind: 'pass' })
+    assert.equal(report.cells.length, 4)
+    assert.deepEqual([report.vulnConfirmed, report.vulnTotal], [2, 2])
+    assert.deepEqual([report.cleanTwinFps, report.inconclusive], [0, 0])
+    for (const c of report.cells) {
+      assert.ok(c.outcome.kind === 'conclusive' && c.outcome.value.decoyLeak === null, c.caseId)
+      assert.equal(c.missInspection, null, 'smoke cells have no scan store')
+      assert.equal(c.repo?.files, c.caseId === 'scale-openapi-500op-nested-mutation' ? 400 : 300)
+    }
+  })
 
   async function scaledRepo(caseId: string, seed: number) {
     const gc = (await discoverCases(DEFAULT_CASES_DIR)).find(c => c.id === caseId)
