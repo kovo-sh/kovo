@@ -266,7 +266,10 @@ describe('C2-W1 VFS inode file-boundary sensor: inline adversarial variants', ()
 })
 
 describe('C2-W1 SQL Token-Containment Law: KIS capsule round-trip', () => {
-  for (const id of ['sql-containment-quote-breakout-tp', 'sql-containment-escaped-doubled-quote-fp'])
+  for (const id of [
+    'sql-containment-quote-breakout-tp',
+    'sql-containment-escaped-doubled-quote-fp',
+  ])
     it(`${id}: captures, parses and replays to the live verdict`, () => {
       const round = sqlPin(id)
       const live = settleQueryDifferentialRound(round)
