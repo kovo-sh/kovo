@@ -9,8 +9,16 @@ import {
   registrableApex,
 } from '../../public-suffix.ts'
 import type { BrowserStorageBundle, PlaywrightStorageState } from '../custody/vault.ts'
-import { validateAndNormalizeOriginEntry, wwwSiblingOrigin } from './auth-origin-policy.ts'
+import {
+  cookieMatchesAllowedOrigins,
+  isLabCredentialOrigin,
+  validateAndNormalizeOriginEntry,
+  wwwSiblingOrigin,
+} from './auth-origin-policy.ts'
+import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { CaptureSummary, InteractiveCaptureMetadata } from './browser-session-auth-types.ts'
+import type { CapturedExchange } from './credential-provenance.ts'
+import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 
 // ---------------------------------------------------------------------------
 // Interactive Human Sign-In Egress (Separate from Strict Unattended Refresher)
@@ -205,6 +213,31 @@ export function classifyCapturedOriginsWithIdpHosts(
     capturedAppOrigins,
     capturedIdpOrigins,
   }
+}
+
+/**
+ * Refuse a sign-in by hand that holds no credential of the app (no cookie, auth header or stored token) because the
+ * browser dropped its `Secure` cookie over plain HTTP: the operator reads that reason, not a later "session expired".
+ */
+export function assertNoSessionLostToSecureCookie(
+  bundle: BrowserStorageBundle,
+  { capturedAppOrigins }: InteractiveCaptureMetadata,
+  exchanges: readonly CapturedExchange[],
+  policy: AuthOriginPolicy,
+): void {
+  const appOrigins = new Set(capturedAppOrigins)
+  const holdsCredential =
+    Object.keys(bundle.observedHeaders ?? {}).length > 0 ||
+    bundle.storageState.cookies.some(cookie =>
+      cookieMatchesAllowedOrigins(cookie.domain, appOrigins),
+    )
+  if (holdsCredential) return
+  const reason = droppedSecureCookieReason(
+    `Browser sign-in on ${bundle.targetOrigin}`,
+    exchanges,
+    origin => isLabCredentialOrigin(policy, origin),
+  )
+  if (reason) throw new Error(reason)
 }
 
 export function summarizeBrowserStorageBundle(

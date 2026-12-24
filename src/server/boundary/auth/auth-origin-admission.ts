@@ -145,7 +145,9 @@ export function livenessEvidenceOrigin(
 
 /**
  * Determine whether a cookie's `domain` applies to at least one origin in `allowedOrigins`.
- * Rejects public suffixes (e.g. `.com`, `.co.uk`, `.github.io`) so broad cookies can never match.
+ * Rejects public suffixes (e.g. `.com`, `.co.uk`, `.github.io`) so broad cookies can never match. A host-only cookie
+ * (recorded without a leading dot) of exactly an allowed host is never broad, even when that host is a single label the
+ * suffix list cannot tell from a TLD: a lab service name such as `app` in `http://app:3000`.
  */
 export function cookieMatchesAllowedOrigins(
   cookieDomain: string,
@@ -153,7 +155,15 @@ export function cookieMatchesAllowedOrigins(
 ): boolean {
   const cleanCookie = canonicalCookieDomain(cookieDomain)
   if (!cleanCookie) return false
-  if (!isIpLiteralHost(cleanCookie) && isPublicSuffixHost(cleanCookie)) return false
+  if (!isIpLiteralHost(cleanCookie) && isPublicSuffixHost(cleanCookie)) {
+    return (
+      !cookieDomain.startsWith('.') &&
+      [...allowedOrigins].some(
+        origin =>
+          URL.canParse(origin) && normalizeHostname(new URL(origin).hostname) === cleanCookie,
+      )
+    )
+  }
   for (const origin of allowedOrigins) {
     if (URL.canParse(origin) && cookieDomainMatchesHost(cleanCookie, new URL(origin).hostname))
       return true

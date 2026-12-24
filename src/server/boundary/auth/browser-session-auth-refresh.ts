@@ -18,7 +18,11 @@ import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import { canonicalPathAndQuery, normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { buildPlaywrightChromiumLaunchOptions } from '../browser/launch.ts'
-import { admitBrowserHttpUrl, livenessEvidenceOrigin } from './auth-origin-policy.ts'
+import {
+  admitBrowserHttpUrl,
+  isLabCredentialOrigin,
+  livenessEvidenceOrigin,
+} from './auth-origin-policy.ts'
 import type { AuthPolicyCell } from './auth-loopback-proxy.ts'
 import type { AuthOriginPolicy, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
 import { createAuthWireObserver, mergeRefreshObservedHeaders } from './auth-wire-observer.ts'
@@ -37,6 +41,7 @@ import {
   throwIfRefreshAborted,
 } from './refresh-abort.ts'
 import { attestIssuedSameSite } from './issued-same-site.ts'
+import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import { deriveExpRefreshSchedule } from './observed-custody-manifest.ts'
 import {
   calibrationForRequest,
@@ -397,6 +402,17 @@ export async function refreshBrowserSessionWith(
       ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
     }
   } catch (err) {
+    // A dead session whose replacement cookie the browser dropped names that cookie; the verdict stays what it was.
+    if (err instanceof SessionLivenessError && err.evidence && !signal?.aborted) {
+      const { exchanges } = await observer.settleCustody()
+      const droppedSecureCookie = droppedSecureCookieReason(
+        `Session refresh on ${targetUrl.origin}${verifyUrl.pathname}`,
+        exchanges,
+        origin => isLabCredentialOrigin(egressPolicy, origin),
+      )
+      if (droppedSecureCookie)
+        throw new SessionLivenessError(err.verdict, { ...err.evidence, droppedSecureCookie })
+    }
     throw normalizeRefreshAbortError(err, signal) // abort-racing teardown noise -> typed cancellation
   } finally {
     signal?.removeEventListener('abort', onAbort)

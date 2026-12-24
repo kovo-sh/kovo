@@ -29,6 +29,7 @@ import type {
   PlaywrightCdpSessionLike,
 } from './browser-session-auth-capture-input.ts'
 import {
+  assertNoSessionLostToSecureCookie,
   detectInteractiveProxyResponseError,
   formatInteractiveNavigationError,
 } from './browser-session-auth-interactive.ts'
@@ -602,13 +603,15 @@ export async function runInteractiveLoginCapture(
           meta.verifyPath.length <= SESSION_LIVENESS_BUDGET.maxVerifyPathChars
             ? await pairedCaptureCalibration(page, targetUrl.href, anonymous, capturedDocument)
             : undefined
-        return buildCapturedBrowserBundle(
+        const bundle = buildCapturedBrowserBundle(
           storageState,
           meta,
           observer.snapshot().headersByOrigin,
           custodyManifest,
           capturedDocument === observer.snapshot().latestDocument ? calibration : undefined,
         )
+        assertNoSessionLostToSecureCookie(bundle, meta, capture.exchanges, cell.current)
+        return bundle
       } finally {
         await cleanupResources('completed')
       }

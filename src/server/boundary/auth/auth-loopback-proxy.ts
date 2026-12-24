@@ -133,6 +133,10 @@ export async function createAuthLoopbackProxy(
     // Asked again right before the dial: the policy cell may have changed while the host resolved.
     admitForward: (hop: LoopbackForwardHop) => admitAuthForward(cell, hop),
     ...(opts.resolveHost ? { resolveHost: opts.resolveHost } : {}),
+    // A lab origin's `Secure` session cookie survives plain HTTP in every auth browser (`lab-secure-cookie.ts`).
+    transformResponseHeaders: keepLabSecureCookies(origin =>
+      isLabCredentialOrigin(cell.current, origin),
+    ),
     timeoutMs: opts.timeoutMs,
     ...(opts.onDenied ? { onDenied: opts.onDenied } : {}),
   }
@@ -167,8 +171,6 @@ export async function createAuthLoopbackProxy(
         // `evaluateEgress` admits; every other `http:` origin stays refused.
         allowLocalLab: labOrigins.size > 0,
         allowLocalLabOrigin: origin => labOrigins.has(origin),
-        // A lab origin's `Secure` session cookie survives plain HTTP in the sign-in browser (`lab-secure-cookie.ts`).
-        transformResponseHeaders: keepLabSecureCookies(origin => labOrigins.has(origin)),
         ...(loopbackHosts.length > 0
           ? { allowedLoopbackOnlyHosts: [...new Set(loopbackHosts)] }
           : {}),

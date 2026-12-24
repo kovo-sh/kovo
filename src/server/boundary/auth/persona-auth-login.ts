@@ -205,8 +205,10 @@ export async function browserLoginStrategy(
   // A sign-in that kept no session because the browser dropped a plain-HTTP `Secure` cookie fails with that reason.
   const assertNoDroppedSecureCookie = async (): Promise<void> => {
     const { exchanges } = await observer.settleCustody()
-    const reason = droppedSecureCookieReason(validatedLoginUrl, exchanges, origin =>
-      isLabCredentialOrigin(policy, origin),
+    const reason = droppedSecureCookieReason(
+      `Browser login on ${validatedLoginUrl}`,
+      exchanges,
+      origin => isLabCredentialOrigin(policy, origin),
     )
     if (reason) throw new PersonaAuthError('AUTH_FAILED', reason)
   }

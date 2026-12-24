@@ -2,12 +2,12 @@
  * `Secure` session cookies on Kovo's own plain-HTTP local lab.
  *
  * Browsers drop a `Set-Cookie ...; Secure` received over plain HTTP from any origin other than loopback, so a
- * production-built app served at `http://app:3000` inside the lab can never keep its session cookie during a
- * credential sign-in. Under exactly the plaintext lab grant (`isLabCredentialOrigin`: a local-lab project and an
- * exactly allowlisted lab origin), the form-login proxy strips `Secure` from that origin's `Set-Cookie` lines so the
- * sign-in browser keeps the cookie and sends it back to the same lab host (the only transport that host has). Every
- * other origin is untouched, and a `Secure` cookie the browser still dropped is reported as the sign-in failure reason
- * instead of a rejected password.
+ * production-built app served at `http://app:3000` inside the lab can never keep its session cookie in an auth
+ * browser. Under exactly the plaintext lab grant (`isLabCredentialOrigin`: a local-lab project and an exactly
+ * allowlisted lab origin), the auth proxy (form login, sign-in by hand, session refresh) strips `Secure` from that
+ * origin's `Set-Cookie` lines so the browser keeps the cookie and sends it back to the same lab host (the only
+ * transport that host has). Every other origin is untouched, and a `Secure` cookie the browser still dropped is reported
+ * as the reason no session was kept, instead of a rejected password or an expired session.
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import { cookieNameRequiresSecure } from '../custody/lab-cookie-origin.ts'
@@ -27,7 +27,7 @@ function withoutSecureAttribute(line: string): string {
 }
 
 /**
- * Form-login proxy response transform: on a plain-HTTP, non-loopback response from a lab credential origin
+ * Auth proxy response transform: on a plain-HTTP, non-loopback response from a lab credential origin
  * (`isLabOrigin`), drop `Secure` from each `Set-Cookie` line whose name does not require it. Any other response is
  * returned unchanged.
  */
@@ -45,7 +45,7 @@ export function keepLabSecureCookies(
 }
 
 /**
- * A credential-fetch (JSON sign-in) response under the same lab transform the form-login proxy applies
+ * A credential-fetch (JSON sign-in) response under the same lab transform the auth proxy applies
  * ({@link keepLabSecureCookies}), so both sign-ins keep a lab app's `Secure` session cookie. Any other response is
  * returned as is.
  */
@@ -89,11 +89,12 @@ export function droppedSecureCookieOrigins(exchanges: readonly CapturedExchange[
 }
 
 /**
- * The sign-in failure reason for dropped `Secure` cookies, or `null` when none was dropped. A lab origin only drops a
+ * Why `attempt` (e.g. `Browser login on <url>`) kept no session: its dropped `Secure` cookies, or `null` when none was
+ * dropped. A lab origin only drops a
  * `__Secure-` / `__Host-` cookie (those require HTTPS); any other origin is outside the plaintext lab grant.
  */
 export function droppedSecureCookieReason(
-  loginUrl: string,
+  attempt: string,
   exchanges: readonly CapturedExchange[],
   isLabOrigin: (origin: string) => boolean,
 ): string | null {
@@ -105,7 +106,7 @@ export function droppedSecureCookieReason(
     : 'Serve the app over HTTPS, or use a local-lab project with a lab origin (localhost, a private IP, or a lab ' +
       "service name such as http://app:3000), where Kovo keeps the lab app's Secure cookies."
   return (
-    `Browser login on ${loginUrl} did not keep a session: ${origins.join(', ')} set a Secure cookie over plain ` +
+    `${attempt} did not keep a session: ${origins.join(', ')} set a Secure cookie over plain ` +
     `HTTP, which the browser drops. This is not evidence of a wrong password. ${remedy}`
   )
 }
