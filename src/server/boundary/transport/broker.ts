@@ -10,6 +10,7 @@ import {
   type ApprovalPolicy, type ApprovedEndpointPattern, type CapabilityTier, type LabVendorRoutes,
 } from '../../../domain.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
+import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { hasFieldValueCtl } from '../../core/http/field-syntax.ts'
 import { EgressGateway } from '../egress/gateway.ts'
 import { bindRawWirePath, rawWirePathOf } from '../egress/gateway-http1.ts'
@@ -257,6 +258,8 @@ export interface JarKeyScope {
   forkFromRound?: string | undefined
   /** DJ-AFL S2.5: a `frozen_jar` fork of this source session label's jar (`BrokerHttpRequest.frozenForkFromJarId`). */
   frozenForkFromJarId?: string | undefined
+  /** The lab fork universe the hop dials: its jars are the fork's own (`resolveJarKey`). Absent = the live target. */
+  forkDial?: RuntimeForkDial | undefined
   scopePolicy?: Pick<ScopePolicy, 'runId'>
 }
 

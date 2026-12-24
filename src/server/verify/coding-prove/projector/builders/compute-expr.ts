@@ -104,8 +104,13 @@ export function computeExprRoundOf({ state, input }: ProjectorSettlementContext)
   const vulnClass = settledKernelClass(input.oracle, input.mode, COMPUTE_EXPR_CLASSES)
   if (vulnClass === null)
     return { kind: 'gap', result: kernelClassUnresolved(input, pathTemplate, COMPUTE_EXPR_CLASSES) }
-  // `mode: 'stored'` or any `afterRead` readback: 2-step store -> render custody; otherwise same-exchange (default).
-  if (input.mode === 'stored' || state.exchanges.some(e => e.roleTag === 'afterRead'))
+  // `mode: 'stored'`, any `afterRead` readback, or an answer only a later read served: 2-step store -> render custody;
+  // otherwise same-exchange (default).
+  if (
+    input.mode === 'stored' ||
+    state.exchanges.some(e => e.roleTag === 'afterRead') ||
+    answeredByLaterRead(state)
+  )
     return storedRoundOf(state, pathTemplate, vulnClass)
   const [first, second] = state.mathChallenges
     .map(mc => ({
@@ -128,9 +133,11 @@ export function computeExprRoundOf({ state, input }: ProjectorSettlementContext)
 }
 
 /**
- * Stored / workflow custody: store exchanges carry the host-minted benign / expr handles; each is evaluated by the
- * render series after it: the first later `afterRead` readback and the readbacks recorded right behind it (a deferred
- * worker's `kovo.settle` re-reads, e.g. `202` pending then the render). The series' last read is the eval witness.
+ * Stored / workflow custody: store exchanges carry the host-minted benign / expr handles; each challenge is evaluated
+ * by the first later render series whose settled read serves its answer (else the first later one, which the kernel
+ * rejects), and the control by the first later series on that same render route. A series is one readback and the
+ * readbacks recorded right behind it (a deferred worker's `kovo.settle` re-reads, e.g. `202` pending then the render);
+ * its last read is the eval witness.
  */
 function storedRoundOf(
   state: RoundState,
@@ -143,6 +150,7 @@ function storedRoundOf(
   })
   const storeOf = (handle: string): RecordedRoundExchange | undefined =>
     state.exchanges.find(e => e.roleTag !== 'afterRead' && e.usedHandles.includes(handle))
+  const isRead = renderReadOf(state.exchanges)
   const [first, second] = state.mathChallenges
     .map(mc => ({ mc, store: storeOf(mc.exprHandle) }))
     .filter((row): row is { mc: MathMintRecord; store: RecordedRoundExchange } => !!row.store)
@@ -150,11 +158,19 @@ function storedRoundOf(
   const path = normalizePathTemplate(first.store.path)
   const benignStore = storeOf(first.mc.benignHandle)
   if (!benignStore) return gap('missing_benign_control', path)
-  if (!state.exchanges.some(e => e.roleTag === 'afterRead' && e.seq < benignStore.seq))
+  if (!state.exchanges.some(e => isRead(e) && e.seq < benignStore.seq))
     return gap('missing_stored_baseline', path)
-  const controlRender = renderSeriesAfter(state.exchanges, benignStore)
-  const firstRender = renderSeriesAfter(state.exchanges, first.store)
-  const secondRender = second && renderSeriesAfter(state.exchanges, second.store)
+  const renderOf = (
+    store: RecordedRoundExchange,
+    wanted: (settled: RecordedRoundExchange) => boolean,
+  ) => {
+    const series = renderSeriesAfter(state.exchanges, store, isRead)
+    return series.find(s => wanted(s.settled)) ?? series[0]
+  }
+  const firstRender = renderOf(first.store, r => servesAnswer(r, first.mc))
+  const secondRender = second && renderOf(second.store, r => servesAnswer(r, second.mc))
+  const controlRender =
+    firstRender && renderOf(benignStore, r => sameRenderRoute(r, firstRender.settled))
   if (!controlRender || !firstRender || (second && !secondRender))
     return gap('missing_stored_readback', path)
   return {
@@ -251,26 +267,62 @@ export interface RenderSeries {
   readonly reads: number
 }
 
+/** Which exchanges are a round's stored readbacks: the bound `afterRead` ones, else (none bound) every handle-free one. */
+function renderReadOf(
+  exchanges: readonly RecordedRoundExchange[],
+): (e: RecordedRoundExchange) => boolean {
+  return exchanges.some(e => e.roleTag === 'afterRead')
+    ? e => e.roleTag === 'afterRead'
+    : e => e.usedHandles.length === 0
+}
+
+/** Selects a candidate render only: the kernel decides whether the served answer is an evaluation. */
+const servesAnswer = (ex: RecordedRoundExchange, mc: MathMintRecord): boolean =>
+  ex.responseBody.includes(mc.expected)
+
+const sameRenderRoute = (a: RecordedRoundExchange, b: RecordedRoundExchange): boolean =>
+  a.method === b.method && normalizePathTemplate(a.path) === normalizePathTemplate(b.path)
+
+/** The first sent challenge's own response lacks its answer and a later handle-free read serves it (no role bound). */
+function answeredByLaterRead({ mathChallenges, exchanges }: RoundState): boolean {
+  for (const mc of mathChallenges) {
+    const ex = exchanges.find(e => e.usedHandles.includes(mc.exprHandle))
+    if (ex === undefined) continue
+    return (
+      !servesAnswer(ex, mc) &&
+      exchanges.some(e => e.seq > ex.seq && e.usedHandles.length === 0 && servesAnswer(e, mc))
+    )
+  }
+  return false
+}
+
 /**
- * The render series of a stored step: the first later `afterRead` readback plus the `afterRead` readbacks recorded
- * directly behind it that re-issue the same request (a `kovo.settle` poll re-runs one render). The first other
- * recorded exchange ends the series; the kernel re-checks the settled render's slot, route and host order.
+ * Every render series recorded after a stored step, in order: a readback plus the readbacks recorded directly behind it
+ * that re-issue the same request (a `kovo.settle` poll re-runs one render). Any other recorded exchange ends a series;
+ * the kernel re-checks the settled render's slot, route and host order.
  */
 function renderSeriesAfter(
   exchanges: readonly RecordedRoundExchange[],
   store: RecordedRoundExchange,
-): RenderSeries | undefined {
-  const at = exchanges.findIndex(e => e.roleTag === 'afterRead' && e.seq > store.seq)
-  if (at < 0) return undefined
-  const head = exchanges[at]!
-  let settled = head
-  let reads = 1
-  for (const next of exchanges.slice(at + 1)) {
-    if (next.roleTag !== 'afterRead' || !reissuesRender(head, next)) break
-    settled = next
-    reads++
+  isRead: (e: RecordedRoundExchange) => boolean,
+): RenderSeries[] {
+  const out: RenderSeries[] = []
+  let open: RenderSeries | null = null
+  for (const e of exchanges) {
+    if (e.seq <= store.seq) continue
+    if (!isRead(e)) {
+      open = null
+      continue
+    }
+    if (open !== null && reissuesRender(open.settled, e)) {
+      open = { settled: e, reads: open.reads + 1 }
+      out[out.length - 1] = open
+    } else {
+      open = { settled: e, reads: 1 }
+      out.push(open)
+    }
   }
-  return { settled, reads }
+  return out
 }
 
 /** `b` re-sends `a`'s render verbatim (same persona, method, script-authored URL and body). */

@@ -39,7 +39,6 @@ import {
 import type { AuthPwRequest, AuthWireObserver } from '../src/server/boundary/auth/auth-wire-observer.ts'
 import { refreshPolicy } from './helpers/auth-origin-policy-helpers.ts'
 import {
-  alignSeedCookieDomain,
   seedStorageInitScript,
   toPlaywrightSeedCookie,
 } from '../src/server/boundary/browser/session-seed.ts'
@@ -111,7 +110,7 @@ test('parseSetCookieLine records deletions as tombstones and honours Max-Age pre
   const live = cookieCodec.parseSetCookieRecord('Sid=v1; Domain=.NorthStar.Example; Path=/a; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=None', origin)
   assert.ok(live)
   assert.equal(live.value, 'v1')
-  assert.equal(live.domain, 'northstar.example')
+  assert.equal(live.domain, '.northstar.example')
   assert.equal(live.path, '/a')
   assert.ok(typeof live.expires === 'number' && live.expires > Date.now(), 'Max-Age wins over a past Expires')
   assert.equal(live.sameSite, 'None')
@@ -590,17 +589,16 @@ test('toPlaywrightSeedCookie normalizes ms expiry and repairs SameSite=None so C
   assert.equal('expires' in httpsNone, false, 'session cookies carry no expiry')
 })
 
-test('vault domain cookies re-dot only for strict subdomains; host-only cookies never leak to siblings', () => {
-  const parent = { name: 'sid', value: 'v', domain: 'northstar.example', path: '/' }
-  const aligned = alignSeedCookieDomain(parent, APP)
-  assert.equal(aligned.domain, '.northstar.example')
-  assert.equal(filterCookiesForOrigin([aligned], APP).length, 1)
+test('a recorded Domain cookie seeds subdomains; a host-only cookie never leaks to one', () => {
+  const parent = { name: 'sid', value: 'v', domain: '.northstar.example', path: '/' }
+  assert.equal(filterCookiesForOrigin([parent], APP)[0]?.domain, '.northstar.example')
 
-  const hostOnly = { name: 'sid', value: 'v', domain: 'app.northstar.example', path: '/' }
-  assert.equal(alignSeedCookieDomain(hostOnly, APP).domain, 'app.northstar.example')
-  assert.equal(filterCookiesForOrigin([alignSeedCookieDomain(hostOnly, APP)], 'https://admin.northstar.example').length, 0)
-  assert.equal(alignSeedCookieDomain(hostOnly, 'https://admin.northstar.example').domain, 'app.northstar.example', 'unrelated sibling stays unmatched')
-  assert.equal(alignSeedCookieDomain({ ...parent, domain: '0.0.1' }, 'https://127.0.0.1').domain, '0.0.1')
-  assert.equal(alignSeedCookieDomain({ ...parent, domain: 'localhost' }, 'http://localhost:3000').domain, 'localhost')
+  const apexHostOnly = { ...parent, domain: 'northstar.example' }
+  assert.equal(filterCookiesForOrigin([apexHostOnly], APP).length, 0)
+  assert.equal(filterCookiesForOrigin([apexHostOnly], 'https://northstar.example').length, 1)
+
+  const hostOnly = { ...parent, domain: 'app.northstar.example' }
+  assert.equal(filterCookiesForOrigin([hostOnly], APP)[0]?.domain, 'app.northstar.example')
+  assert.equal(filterCookiesForOrigin([hostOnly], 'https://admin.northstar.example').length, 0)
 })
 

@@ -138,6 +138,8 @@ export abstract class BrokerRecordingBase {
   protected reauthHandler?: BrokerOptions['reauth']
   protected mintIsolatedSessionHandler?: BrokerOptions['mintIsolatedSession']
   protected readonly isolatedSessions = new IsolatedSessionCache()
+  /** Logins minted inside lab forks (`forkSessionKey`): their own table, so none ever evicts a live login. */
+  protected readonly forkSessions = new IsolatedSessionCache()
   /** Always-on shared-persona auth custody (liveness, rotation escrow, self-brick quarantine, degraded health). */
   protected readonly authCustody = new PersonaAuthCustody()
   /** C92 M1/M4: run-scoped wire-auth HMAC keys + host JWS derivation ledger (released on `disposeRun`). */
@@ -654,6 +656,7 @@ export abstract class BrokerRecordingBase {
     this.redactionCapacityWarnedByRun.delete(key)
     this.redactionCapacitySaturatedByRun.delete(key)
     this.isolatedSessions.disposeRun(key)
+    this.forkSessions.disposeRun(key)
     this.authCustody.disposeRun(key)
     this.wireAuthCustody.disposeRun(key)
     this.wireEventLogs.disposeRun(key, this.options.storage)
@@ -665,6 +668,7 @@ export abstract class BrokerRecordingBase {
     const live = [
       ...this.getRegisteredSecrets(runKey),
       ...this.isolatedSessions.generationCustody(runKey),
+      ...this.forkSessions.generationCustody(runKey),
     ]
     return runCustodyExclusionDigests(runKey, live, this.retiredCredentials)
   }

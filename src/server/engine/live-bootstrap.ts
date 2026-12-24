@@ -290,6 +290,7 @@ function extractOpenApiSpecRoutes(
             isMutation: isCrudMutationMethod(method),
             isAuthInfra: false,
             authoritative: true,
+            provenance: 'declared',
           })
         }
       }
@@ -480,6 +481,7 @@ export function mergePhase0CatalogRoutes(
       isMutation: isCrudMutationMethod(method),
       isAuthInfra: false,
       authoritative: true,
+      provenance: 'declared',
     })
   }
   for (const ep of catalogs.graphqlEndpoints) addOp(ep.origin, 'POST', ep.endpoint)
@@ -529,6 +531,7 @@ export function bootstrapV9Routes(storage: Store, run: Run): GridRoute[] {
         isMutation: isCrudMutationMethod(method),
         isAuthInfra: false,
         authoritative: true,
+        provenance: 'captured',
         ...(ep.pathTemplate.includes('#') ? { operationKey: `${method} ${ep.pathTemplate}` } : {}),
       })
     }
@@ -547,7 +550,7 @@ export function bootstrapV9Routes(storage: Store, run: Run): GridRoute[] {
         isMutation: false,
         isAuthInfra: false,
         authoritative: true,
-        placeholder: true,
+        provenance: 'placeholder',
       })
   }
   return routes

@@ -60,6 +60,7 @@ const gridRoute = (r: { method: string; pathTemplate: string }): GridRoute => ({
   isMutation: r.method !== 'GET',
   isAuthInfra: false,
   authoritative: true,
+  provenance: 'captured',
 })
 
 function pinnedRepo(t: TestContext) {

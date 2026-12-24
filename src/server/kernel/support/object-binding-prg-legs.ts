@@ -479,6 +479,10 @@ export function prgStartIds(c: PrgSealedCase): readonly string[] {
  * sit on any of them, never provably on the node (an unrelated `303 Location` landing on a board / listing page). Fail
  * closed: an unreadable body, an undecidable attribute plane, an unparsable reference, or a reference path carrying a
  * character reference (`&`: its raw and decoded spellings differ) or an undecodable escape.
+ *
+ * A static route word at the slot (`/entries/add/` in the page's nav) names a route, never a sibling record, when the
+ * node's id is outside that character class (a minted, non-route-word token): a record the page lists shares the id
+ * slot's class. A route-word id (`namespace_label` custody) keeps every other segment a sibling (fail closed).
  */
 function listsSibling(view: BindingView, x: BindingExchange, page: PrgPage, id: string): boolean {
   const body = responseTextOf(view, x)
@@ -487,6 +491,7 @@ function listsSibling(view: BindingView, x: BindingExchange, page: PrgPage, id: 
   const plane = decodeHtmlAttrPlane(body.text)
   if (plane.kind === 'undecidable') return true
   const prefix = page.segments.slice(0, page.index)
+  const routeSlot = (seg: string): boolean => !isRouteWord(id) && isStaticWord(seg)
   return plane.attrs.some(a => {
     if (!URL_ATTRS.has(a.name)) return false
     if (a.value.split('#', 1)[0]!.split('?', 1)[0]!.includes('&')) return true
@@ -498,7 +503,8 @@ function listsSibling(view: BindingView, x: BindingExchange, page: PrgPage, id: 
       segs === null ||
       (segs.length > page.index &&
         sameSegments(segs.slice(0, page.index), prefix) &&
-        segs[page.index] !== id)
+        segs[page.index] !== id &&
+        !routeSlot(segs[page.index]!))
     )
   })
 }

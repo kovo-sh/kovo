@@ -4,7 +4,7 @@
  * exchange to its role (nor to a registry synonym of it). A `kovo.diff` phase binds its generic slot (`control`,
  * `beforeRead`, `probe`, `afterRead`); each sub-oracle's registry role synonyms read those slots as its own roles
  * (`oracle-spec-authz-rows.ts`, `oracle-spec-session-lifecycle-rows.ts`), so the variant's causal role receipts resolve
- * through the one `causalRoleReceipts` path. The legs (each variant's `diffHooks`, `prove-protocol-state-contracts.ts`):
+ * through the one `causalRoleReceipts` path. The legs (each sub-oracle's row in `preparations/protocol-state.ts`):
  *
  *  - Hook 1 (`afterControl`, in round after the `control` phase, before the first `observe` and the probe):
  *    `step_up_bypass` `unauthControl` = the isolated anonymous replay of the wrong-factor control (the kernel requires

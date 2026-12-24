@@ -6,7 +6,6 @@
 import { movedStatePathOf, shapeSerialTwinRace } from '../../prove-protocol-race-settlement.ts'
 import {
   NO_CONFIRMED_VETO,
-  NO_DIFF_HOOKS,
   pathArg,
   type ProtocolVariant,
   raceOutcome,
@@ -21,5 +20,4 @@ export const variant: ProtocolVariant = {
       }),
     ),
   vetoConfirmed: NO_CONFIRMED_VETO,
-  diffHooks: NO_DIFF_HOOKS,
 }

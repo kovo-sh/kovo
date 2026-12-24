@@ -520,24 +520,26 @@ export function judgeCrossSiteCsrf(record: CrossSiteCsrfRecord): CrossSiteJudgem
   }
 }
 
-type CrossSiteSettler = (
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-) => RoundExecutionResult | Promise<RoundExecutionResult>
+/** One cross-site route: what the host drains before the round settles, and its synchronous kernel settlement. */
+interface CrossSiteSettler {
+  readonly drain: (state: RoundState) => Promise<void>
+  readonly settle: (
+    core: ProveHostCore,
+    state: RoundState,
+    input: ProofScriptInput,
+  ) => RoundExecutionResult
+}
+const NO_DRAIN = async (): Promise<void> => {}
 
 /** Canonical cross-site route -> its round handler (the one dispatch table; a route absent here never settles here). */
 const CROSS_SITE_SETTLERS: ReadonlyMap<string, CrossSiteSettler> = new Map<
   string,
   CrossSiteSettler
 >([
-  [BROWSER_CSRF_ORACLE, (core, state, input) => settleCsrfRound(core, state, input)],
-  [
-    BROWSER_CLICKJACKING_ORACLE,
-    (core, state, input) => settleClickjackingRound(core, state, input),
-  ],
-  [BROWSER_SSO_ORACLE, (core, state, input) => settleSsoRound(core, state, input)],
-  [BROWSER_CSWSH_ORACLE, (core, state, input) => settleCswshRound(core, state, input)],
+  [BROWSER_CSRF_ORACLE, { drain: NO_DRAIN, settle: settleCsrfRound }],
+  [BROWSER_CLICKJACKING_ORACLE, { drain: NO_DRAIN, settle: settleClickjackingRound }],
+  [BROWSER_SSO_ORACLE, { drain: drainRoundPages, settle: settleSsoRound }],
+  [BROWSER_CSWSH_ORACLE, { drain: NO_DRAIN, settle: settleCswshRound }],
 ])
 
 const settlerOf = (input: Pick<ProofScriptInput, 'oracle'>): CrossSiteSettler | null =>
@@ -548,12 +550,20 @@ export function settlesCrossSite(input: Pick<ProofScriptInput, 'oracle'>): boole
   return settlerOf(input) !== null
 }
 
+/** Host preparation of a cross-site round: its route's page drain (nothing once the round's fork scope refused a hop). */
+export async function drainCrossSiteRound(
+  state: RoundState,
+  input: Pick<ProofScriptInput, 'oracle'>,
+): Promise<void> {
+  if (refusedCrossSiteHopOf(state) === null) await settlerOf(input)?.drain(state)
+}
+
 /** Settle a cross-site round through its route's kernel oracle (`CROSS_SITE_SETTLERS`; `browser_csrf` otherwise). */
-export async function settleCrossSiteRound(
+export function settleCrossSiteRound(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
-): Promise<RoundExecutionResult> {
+): RoundExecutionResult {
   const refused = refusedCrossSiteHopOf(state)
   if (refused !== null) {
     const path = inferPathTemplate(input, state.exchanges)
@@ -564,7 +574,7 @@ export async function settleCrossSiteRound(
       resolveOracleRoute(input.oracle)?.canonical ?? BROWSER_CSRF_ORACLE,
     )
   }
-  return (settlerOf(input) ?? settleCsrfRound)(core, state, input)
+  return (settlerOf(input)?.settle ?? settleCsrfRound)(core, state, input)
 }
 
 /** `browser_cswsh`: the round's ONE cross-site diff -> its sockets -> `evaluateBrowserCswsh` (relayed unchanged). */
@@ -632,18 +642,24 @@ function settleCswshRound(
   })
 }
 
-/** `browser_sso`: drain open cross-site pages and judge recorded 3A / 3B facts through `evaluateBrowserSso`. */
-async function settleSsoRound(
+/** Drain the round's open cross-site pages (bounded): a late callback or redemption lands before the round is judged. */
+async function drainRoundPages(state: RoundState): Promise<void> {
+  await Promise.allSettled(
+    roundCrossSitePagesOf(state).map(p =>
+      p.session.drain(AbortSignal.timeout(CROSS_SITE_SSO_SETTLE_DRAIN_MS)),
+    ),
+  )
+}
+
+/** `browser_sso`: judge the drained pages' recorded 3A / 3B facts through `evaluateBrowserSso`. */
+function settleSsoRound(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
-): Promise<RoundExecutionResult> {
+): RoundExecutionResult {
   const stage = BROWSER_SSO_ORACLE
   const count = (name: string) => core.onCounter?.(`coding_prove.browser_sso.${name}`)
-  const pages = roundPages.get(state) ?? []
-  await Promise.allSettled(
-    pages.map(p => p.session.drain(AbortSignal.timeout(CROSS_SITE_SSO_SETTLE_DRAIN_MS))),
-  )
+  const pages = roundCrossSitePagesOf(state)
   const requested = input.mode ?? (input.oracle === BROWSER_SSO_ORACLE ? undefined : input.oracle)
   const want3A = requested !== 'sso_login_csrf'
   const want3B = requested !== 'sso_credential_leak'

@@ -9,7 +9,7 @@ import { clerkTestAddress, createClerkUser, newClerkPassword, personaClerk, regi
 import { normalizeOrigin } from './live-target.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
 import {
-  duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, repeatsSignInEmail, sentCredentialKey,
+  duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, repeatsSignInName, sentCredentialKey,
 } from './persona-duplicates.mjs'
 import { personaCoverage, personaViews, resolvePersonaRefs } from './persona-scan.mjs'
 import { personaTestReport, removeEach, subject } from './persona-test-output.mjs'
@@ -124,7 +124,8 @@ export function pickPersona(detail, project, ref) {
 
 const describe = p => {
   const plan = p.entitlement === null ? '' : `, subscribed to ${p.entitlement.price} (${p.entitlement.status})`
-  return `${p.handle} (${p.authKind}${p.tenantRef ? `, tenant ${p.tenantRef}` : ''}${plan})`
+  const by = p.signInWith === 'username' ? ' by username' : ''
+  return `${p.handle} (${p.authKind}${by}${p.tenantRef ? `, tenant ${p.tenantRef}` : ''}${plan})`
 }
 
 /** The last sign-in check in one word. @param {import('./persona-scan.mjs').PersonaSignIn} signIn */
@@ -172,7 +173,7 @@ export function cmdPersonaList(ctx, flags, positionals) {
 /** The same `persona add` the agent ran, with `--secret-prompt`, for the user to run in their own terminal. */
 function userPromptCommand(ctx, flags, project) {
   const parts = ['persona', 'add', '--project', project.projectId]
-  for (const name of ['handle', 'kind', 'email', 'login-url', 'adapter', 'header-name', 'role', 'tenant', 'privilege',
+  for (const name of ['handle', 'kind', 'email', 'username', 'login-url', 'adapter', 'header-name', 'role', 'tenant', 'privilege',
     'verify-path']) {
     if (flags[name] !== undefined) parts.push(`--${name}`, userShellQuote(ctx, String(flags[name])))
   }
@@ -223,7 +224,7 @@ function addExample(flags) {
     case 'header':
       return `${who} --kind header --header-name X-Api-Key --verify-path /<signed-in page> --secret-prompt`
     default:
-      return `${who} --kind login --email alice@example.com --secret-prompt`
+      return `${who} --kind login ${flags.username === undefined ? '--email alice@example.com' : '--username alice'} --secret-prompt`
   }
 }
 
@@ -256,7 +257,7 @@ function checkAddFlags(flags) {
     if (flags['secret-stdin'] || flags['secret-prompt']) {
       throw usage('--storage-state holds the signed-in session: drop --secret-stdin/--secret-prompt.', example)
     }
-    for (const name of ['email', 'login-url', 'adapter', 'header-name']) {
+    for (const name of ['email', 'username', 'login-url', 'adapter', 'header-name']) {
       if (flags[name] !== undefined) throw usage(`--${name} does not apply to --storage-state.`, example)
     }
     return 'storage_state'
@@ -264,9 +265,14 @@ function checkAddFlags(flags) {
   if (!SECRET_KINDS.includes(flags.kind)) {
     throw usage(`--kind must be one of ${SECRET_KINDS.join('|')} (or pass --storage-state <file>).`, example)
   }
-  const loginOnly = ['email', 'login-url', 'adapter']
+  const loginOnly = ['email', 'username', 'login-url', 'adapter']
   if (flags.kind === 'login') {
-    if (!flags.email) throw usage('--kind login needs --email (the account to sign in as).', example)
+    if (flags.email !== undefined && flags.username !== undefined) {
+      throw usage('Use either --email or --username: the one the app\'s sign-in form asks for.', example)
+    }
+    if (!flags.email && !flags.username) {
+      throw usage('--kind login needs the account to sign in as: --email, or --username when the app signs in by username.', example)
+    }
     const loginUrl = flags['login-url']
     if (loginUrl !== undefined && !(URL.canParse(loginUrl) && ['http:', 'https:'].includes(new URL(loginUrl).protocol))) {
       throw usage(`--login-url must be the sign-in page's absolute URL (got "${loginUrl}"). Pass it only when the sign-in `
@@ -410,6 +416,8 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     }
     // A Clerk test address: Kovo's sign-in answers its email-code step with Clerk's fixed development code.
     const email = flags['create-in-clerk'] ? clerkTestAddress(flags.email) : flags.email
+    // The server keeps the sign-in name in `email`, whichever it is; `signInWith` marks a username.
+    const signInName = flags.username === undefined ? { email } : { email: flags.username, signInWith: 'username' }
     const roleLabel = flags.role ?? flags.privilege ?? ''
     const base = {
       requestId: randomUUID(), projectId: project.projectId, handle: flags.handle, roleLabel,
@@ -436,7 +444,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
           [{ text: 'The user runs this in their own terminal', command }])
       }
       const loginConfig = {
-        adapter: flags.adapter ?? 'browser_session', email,
+        adapter: flags.adapter ?? 'browser_session', ...signInName,
         ...(flags['login-url'] === undefined ? {} : { loginUrl: flags['login-url'] }), ...verifyPath,
       }
       const input = {
@@ -583,12 +591,12 @@ const unopenedCheck = outcome =>
   ({ outcome, origin: null, path: null, httpStatus: null, retryAfterSec: null, signIn: null })
 
 /**
- * The verdict of a persona whose sign-in email another persona already has: Kovo asks for no sign-in, which would only
- * spend the app's own sign-in limit. Null for any other persona. {@link withDuplicate} adds the account and the fix.
+ * The verdict of a persona whose sign-in email or username another persona already has: Kovo asks for no sign-in, which
+ * would only spend the app's own sign-in limit. Null for any other persona. {@link withDuplicate} adds the account and the fix.
  * @param {PersonaView[]} personas @param {PersonaView} persona @returns {SignInVerdict | null}
  */
 function knownRepeat(personas, persona) {
-  if (!repeatsSignInEmail(personas, persona)) return null
+  if (!repeatsSignInName(personas, persona)) return null
   return { status: 'error', check: unopenedCheck('duplicate'), say: handles => {
     const facts = `Kovo did not sign ${handles.join(', ')} in, because the project already has `
       + (handles.length === 1 ? 'this account.' : 'these accounts.')
@@ -781,8 +789,8 @@ async function checkInTurn(ctx, personas, known, check) {
 /**
  * `kovo persona test <handle|id>... [--origin <url>] [--verify-path <path>]`: check that each named persona signs in.
  * The answer groups the personas that share an outcome and its advice (persona-test-output.mjs), with the wait of a
- * rate-limited one in its entry's `rateLimit`. A persona whose sign-in email another one has is reported as its duplicate
- * without a sign-in.
+ * rate-limited one in its entry's `rateLimit`. A persona whose sign-in email or username another one has is reported as its
+ * duplicate without a sign-in.
  */
 export function cmdPersonaTest(ctx, flags, positionals) {
   return agentCommand(ctx, flags, 'persona test', async agentEmit => {

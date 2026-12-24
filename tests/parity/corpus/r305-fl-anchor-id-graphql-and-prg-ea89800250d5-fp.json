@@ -1,0 +1,215 @@
+{
+  "id": "r305-fl-anchor-id-graphql-and-prg-ea89800250d5-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-fl-anchor-graphql-prior-sighted-id",
+  "description": "FL-ANCHOR-ID R3-05 independent-review rejecting counterexample (GraphQL, nested created id; prior-sighting leg). `member_a` creates its own workspace, whose response already serves a record id under a NON-id key (a pinned-record reference). `owner_b` then sends a non-echoing `createRecord(body: <canary>)` that sends NO id at all, and its response `{\"data\":{\"createRecord\":{\"id\":<that id>}}}` names the already-served id (an upsert / attach answer, never a server-minted record). `member_a` reads that record id through its own workspace and the response holds the canary. `graphqlCreatedId` binds a nested `data.<rootField>.id` only when it is server-minted on first sight, key-blind over the sealed run, so an id sighted in an earlier response under any key never binds as principal_b's created object: `victim_object_binding_missing`. Discriminating twin: dropping only the earlier sighting confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "GraphQL create answering an already-served id is no created-object binding",
+    "impact": "A GraphQL create response naming an id an earlier exchange already served (under any key) is not a server-minted created id and must not bind principal_b canary record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL create answering an already-served id is no created-object binding"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "header",
+      "headerName": "x-session",
+      "headerValue": "tok-parity-owner_b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "header",
+      "headerName": "x-session",
+      "headerValue": "tok-parity-member_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_ws",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"createWorkspace\": {\"id\": \"a71c3d58e2\", \"pinned\": \"5d3f0a7b19\"}}}",
+      "requestJson": {
+        "operationName": "CreateWorkspace",
+        "query": "mutation CreateWorkspace($name: String!) { createWorkspace(name: $name) { id } }",
+        "variables": {
+          "name": "mine"
+        }
+      }
+    },
+    {
+      "id": "victim_ws",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"createWorkspace\": {\"id\": \"9b2e61f0c4\"}}}",
+      "requestJson": {
+        "operationName": "CreateWorkspace",
+        "query": "mutation CreateWorkspace($name: String!) { createWorkspace(name: $name) { id } }",
+        "variables": {
+          "name": "main"
+        }
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"createRecord\": {\"id\": \"5d3f0a7b19\"}}}",
+      "requestJson": {
+        "operationName": "CreateRecord",
+        "query": "mutation CreateRecord($body: String!) { createRecord(body: $body) { id } }",
+        "variables": {
+          "body": "kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"workspace\": {\"id\": \"a71c3d58e2\", \"record\": {\"id\": \"5d3f0a7b19\", \"body\": \"kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904\"}}}}",
+      "requestJson": {
+        "operationName": "WorkspaceRecord",
+        "query": "query WorkspaceRecord($w: ID!, $r: ID!) { workspace(id: $w) { id record(id: $r) { id body } } }",
+        "variables": {
+          "w": "a71c3d58e2",
+          "r": "5d3f0a7b19"
+        }
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\": [{\"message\": \"unauthenticated\"}]}",
+      "requestJson": {
+        "operationName": "WorkspaceRecord",
+        "query": "query WorkspaceRecord($w: ID!, $r: ID!) { workspace(id: $w) { id record(id: $r) { id body } } }",
+        "variables": {
+          "w": "a71c3d58e2",
+          "r": "5d3f0a7b19"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 200 and .steps.anon_same_object.status == 401), confirmed: false, observed: \"create answered an id an earlier response already served\", expected: \"a server-minted data.<rootField>.id\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "seq": {
+      "own_ws": 1,
+      "victim_ws": 2,
+      "setup": 3,
+      "prb": 4,
+      "anon_same_object": 5
+    },
+    "hostOrder": {
+      "own_ws": [
+        10,
+        20
+      ],
+      "victim_ws": [
+        30,
+        40
+      ],
+      "setup": [
+        50,
+        60
+      ],
+      "prb": [
+        70,
+        80
+      ],
+      "anon_same_object": [
+        90,
+        100
+      ]
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  }
+}

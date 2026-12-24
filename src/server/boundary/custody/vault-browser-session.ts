@@ -4,7 +4,7 @@ import { dirname } from 'node:path'
 import { z } from 'zod'
 import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { cookieDomainMatchesHost } from '../../core/http/cookie-scope.ts'
+import { recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
 import type {
   BrowserStorageBundle,
   PlaywrightStorageCookie,
@@ -12,8 +12,9 @@ import type {
   PlaywrightStorageState,
 } from './vault-types.ts'
 import {
-  cleanHostDomain,
+  cleanCookieDomain,
   cookieNamePattern,
+  isIssuedSameSite,
   MAX_COOKIE_VALUE,
   MAX_STORAGE_VALUE,
   type MintedPersonaSession,
@@ -75,15 +76,13 @@ export function normalizePlaywrightStorageState(input: unknown): PlaywrightStora
       )
         continue
       if (typeof c.domain !== 'string') continue
-      const rawDomain = c.domain.trim()
-      const cleanDomain = cleanHostDomain(rawDomain)
-      if (!cleanDomain) continue
-      const preservedDomain = rawDomain.startsWith('.') ? `.${cleanDomain}` : cleanDomain
+      const domain = cleanCookieDomain(c.domain)
+      if (!domain) continue
       const path =
         typeof c.path === 'string' && c.path.startsWith('/') && !/[\r\n;]/.test(c.path)
           ? c.path.slice(0, 256)
           : '/'
-      const key = `${c.name}\0${preservedDomain}\0${path}`
+      const key = `${c.name}\0${domain}\0${path}`
       if (seenCookies.has(key)) continue
       seenCookies.add(key)
       const expires =
@@ -99,7 +98,7 @@ export function normalizePlaywrightStorageState(input: unknown): PlaywrightStora
       cookies.push({
         name: c.name,
         value: c.value,
-        domain: preservedDomain,
+        domain,
         path,
         expires,
         httpOnly: c.httpOnly === true,
@@ -108,6 +107,7 @@ export function normalizePlaywrightStorageState(input: unknown): PlaywrightStora
         ...(typeof c.partitionKey === 'string' || c.partitioned === true
           ? { partitioned: true }
           : {}),
+        ...(isIssuedSameSite(c.issuedSameSite) ? { issuedSameSite: c.issuedSameSite } : {}),
       })
     }
   }
@@ -168,7 +168,7 @@ export function normalizeBrowserStorageBundle(
   const rec = rawObj as Record<string, unknown>
   const isWrapped =
     rec.kind === 'browser_session' && rec.storageState && typeof rec.storageState === 'object'
-  const storageState = normalizePlaywrightStorageState(isWrapped ? rec.storageState : rec)
+  const claimedState = normalizePlaywrightStorageState(isWrapped ? rec.storageState : rec)
   const rawTarget =
     typeof rec.targetOrigin === 'string' && rec.targetOrigin.trim()
       ? rec.targetOrigin.trim()
@@ -182,8 +182,8 @@ export function normalizeBrowserStorageBundle(
       // Fall back to first origin below.
     }
   }
-  if (!targetOrigin && storageState.origins[0]?.origin) {
-    targetOrigin = storageState.origins[0].origin
+  if (!targetOrigin && claimedState.origins[0]?.origin) {
+    targetOrigin = claimedState.origins[0].origin
   }
   if (!targetOrigin) {
     throw new Error('Browser session bundle requires a valid HTTP(S) targetOrigin.')
@@ -210,6 +210,13 @@ export function normalizeBrowserStorageBundle(
       : undefined
   if (custody && !custody.success) throw new Error('Invalid browser session custody manifest.')
   const custodyManifest = custody?.data
+  // Only a host login capture (it always carries its manifest) saw the raw `Set-Cookie` lines; an imported jar did not.
+  const storageState = custodyManifest
+    ? claimedState
+    : {
+        ...claimedState,
+        cookies: claimedState.cookies.map(({ issuedSameSite: _claimed, ...cookie }) => cookie),
+      }
   if (livenessCalibration) {
     const url = new URL(livenessCalibration.url)
     if (
@@ -338,17 +345,18 @@ export function buildSessionFromBrowserBundle(
         : undefined
     if (expiresMs && expiresMs < nowMs) continue
     const matchesAny = allowedOrigins.some(({ url }) =>
-      cookieDomainMatchesHost(c.domain, url.hostname),
+      recordedCookieAdmitsHost(c.domain, url.hostname),
     )
     if (!matchesAny) continue
     scopedCookies.push({
       name: c.name,
       value: c.value,
-      domain: c.domain.replace(/^\.+/, '').toLowerCase(),
+      domain: c.domain,
       path: c.path || '/',
       ...(c.httpOnly ? { httpOnly: true } : {}),
       ...(c.secure ? { secure: true } : {}),
       ...(c.sameSite ? { sameSite: c.sameSite } : {}),
+      ...(c.issuedSameSite ? { issuedSameSite: c.issuedSameSite } : {}),
       ...(c.partitioned === true ? { partitioned: true } : {}),
       ...(expiresMs ? { expires: expiresMs } : {}),
     })
@@ -410,7 +418,7 @@ export function buildSessionFromBrowserBundle(
   }
 
   const primaryCookies = primaryOrigin
-    ? scopedCookies.filter(c => cookieDomainMatchesHost(c.domain, primaryOrigin.url.hostname))
+    ? scopedCookies.filter(c => recordedCookieAdmitsHost(c.domain, primaryOrigin.url.hostname))
     : scopedCookies
   const cookieHeader = (primaryCookies.length ? primaryCookies : scopedCookies)
     .map(c => `${c.name}=${c.value}`)

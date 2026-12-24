@@ -30,7 +30,6 @@ import type { ContextTurnUsage } from './swarm-worker.ts'
 import { estimatePromptTokens } from './prompt-budget.ts'
 import { attachTurnUsage } from './swarm-worker.ts'
 import { attachTurnStopReason, turnStopReasonOf } from './turn-stop-reason.ts'
-import { resolveSwarmGlobalTurnCeiling } from './coding-swarm/turn-ceiling.ts'
 import { CODING_SWARM_BASH_PI_TOOL } from './coding-swarm/tool-surface.ts'
 import {
   FINISH_SCAN_PI_TOOL, MESSAGE_WORKER_PI_TOOL, requestsCoordinatorTools, SPAWN_WORKER_PI_TOOL, STOP_WORKER_PI_TOOL,
@@ -103,9 +102,6 @@ export interface V9TurnDriverDeps {
   readonly metrics: V9TurnDriverMetrics
   /** The run's ONE stall-credited horizon: the driver credits discarded provider waits onto it and reads it live. */
   readonly horizon: StallCreditedRunTimeHorizon
-  readonly maxDurationMs?: number
-  /** Run USD ceiling scaling the global turn backstop (default: the run row's `budgetUsd`). */
-  readonly budgetUsd?: number
   readonly turnTimeouts?: V9TurnTimeoutOverrides
   readonly checkRunLimit: () => V9TurnDriverMetrics['terminationReason'] | null
   readonly assertRunLimit: () => void
@@ -265,7 +261,6 @@ async function runCandidateAttempt(
   req: Option7SurfaceTurnRequest,
   sessionKey: string,
   remainingMs: number,
-  assertTurnBudget: () => void,
   attempt: InFlightAttempt,
   hasBackup: boolean,
   prefill: CandidatePrefill,
@@ -311,7 +306,7 @@ async function runCandidateAttempt(
       timeouts: {
         kind: 'explicit', firstEventMs: timeouts.firstEventTimeoutMs, idleMs: timeouts.idleTimeoutMs, totalMs: timeouts.totalTimeoutMs,
       },
-      beforeCall: assertTurnBudget,
+      beforeCall: deps.assertRunLimit,
       onTelemetry: tally.observe,
       // B2: the sanitized pi-ai stream buffers events until terminal, so liveness flips on the first upstream SSE
       // frame instead; a healthy, actively streaming sibling is never preempted by another turn's stall trip.
@@ -492,33 +487,6 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       })
     } catch { /* telemetry is additive */ }
   }
-  // Swarm-start turn window: pre-swarm wall clock never shrinks the turn ceiling (the deadline still stops each turn).
-  const turnBudgetUsd = deps.budgetUsd ?? Number(deps.run.budgetUsd)
-  const { window: turnWindow, maxTurns: maxGlobalTurns } = resolveSwarmGlobalTurnCeiling({
-    maxDurationMs: deps.maxDurationMs, deadlineMs: deps.horizon.deadlineMs, nowMs: deps.runtime.wallNow(), budgetUsd: turnBudgetUsd,
-  })
-  const turnWindowMs = turnWindow.windowMs
-  if (turnWindow.preSwarmShrinkAbsorbed) {
-    try {
-      deps.storage.event(deps.run.id, 'v9.turn_budget.swarm_window', `Option 7 v9 turn ceiling sized from the swarm window (${maxGlobalTurns} turns), not the ${turnWindow.remainingMs}ms left after pre-swarm stages.`, {
-        maxTurns: maxGlobalTurns, windowMs: turnWindowMs, remainingMs: turnWindow.remainingMs, source: turnWindow.source,
-      })
-    } catch { /* telemetry is additive */ }
-  }
-  let logicalTurns = 0, turnCapReported = false
-  // Structured truncation telemetry, emitted once: the host stop seam reads `terminationReason` to stop popping leads.
-  const onTurnCap = (): readonly InvestigatorAction[] => {
-    deps.metrics.terminationReason = 'budget_exhausted'
-    if (!turnCapReported) {
-      turnCapReported = true
-      try {
-        deps.storage.event(deps.run.id, 'v9.turn_budget.exhausted', `Option 7 v9 global turn ceiling reached (${maxGlobalTurns} turns).`, {
-          maxTurns: maxGlobalTurns, maxDurationMs: turnWindowMs, ...(Number.isFinite(turnBudgetUsd) ? { budgetUsd: turnBudgetUsd } : {}),
-        })
-      } catch { /* telemetry is additive; the stop signal above is authoritative */ }
-    }
-    return Object.freeze([])
-  }
   /** An unserved turn: no actions; `checkRunLimit` latches the run's stop reason on `metrics`. */
   const terminated = (): readonly InvestigatorAction[] => {
     deps.checkRunLimit()
@@ -537,15 +505,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     }
     return out.messages === req.messages ? req : { ...req, messages: out.messages }
   }
-  const assertTurnBudget = () => {
-    deps.assertRunLimit()
-    if (logicalTurns > maxGlobalTurns) throw new BudgetExceededError('The v9 turn budget for this run was reached.')
-  }
-
   const serveTurn = async (req: Option7TurnRequest, tally: LlmTurnTally): Promise<readonly InvestigatorAction[]> => {
     if (deps.checkRunLimit() !== null || req.signal?.aborted) return terminated()
-    if (logicalTurns >= maxGlobalTurns) return onTurnCap()
-    logicalTurns += 1
     const oneShotPlanner = isOneShotPlannerRequest(req)
     noteToolSurface(deps, req.toolNames)
     const sendReq = oneShotPlanner ? req : guardKvPrefix(req)
@@ -611,7 +572,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
           rollingLatencyP99Ms: circuitRouter.rollingLatencyP99Ms(candidate.id),
         }
         outcome = await runCandidateAttempt(
-          deps, candidate, sendReq, sessionKey, remainingMs, assertTurnBudget, attempt, hasBackup, prefill, tally, spend, callOrigins,
+          deps, candidate, sendReq, sessionKey, remainingMs, attempt, hasBackup, prefill, tally, spend, callOrigins,
         )
       } finally {
         siblings.delete(attempt)

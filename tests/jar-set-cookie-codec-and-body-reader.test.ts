@@ -41,7 +41,7 @@ describe('shared Set-Cookie codec', () => {
     assert.equal(cookieCodec.parseSetCookieRecord('sid=v; Domain=co.uk', uk), null)
     assert.equal(
       cookieCodec.parseSetCookieRecord('sid=v; Domain=acme.co.uk', uk)?.domain,
-      'acme.co.uk',
+      '.acme.co.uk',
     )
   })
 

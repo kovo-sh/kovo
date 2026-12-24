@@ -1,8 +1,8 @@
 /**
  * P27-KU4: the live host producer of the `exported_artifact_read` causal family (`layer: verify`). An owner's export
  * produced a file from a private record, and a credential-free `GET` downloads it. The host assembles one
- * `ExportedArtifactCausalRequest` from its own custody and `kernel.evaluateCausalProof` (via the KIS tap
- * `evaluateCausalProofWithKis`) is the only verdict source:
+ * `ExportedArtifactCausalRequest` from its own custody and `kernel.evaluateCausalProof`
+ * (`projector/exported-artifact-settlement.ts`, KIS-tapped) is the only verdict source:
  *  - the script's role-tagged arms, each exactly one recorded exchange: `plant` (the owner's write carrying the canary),
  *    `sourceReadBefore`, `exportTrigger`, `sourceReadAfter`, the credential-free `probe` download and, in `anon_index`
  *    mode, the credential-free `index` listing that returned the probe's target;
@@ -43,12 +43,12 @@ import { attestedCsrfDigestOf } from '../../boundary/transport/broker-csrf-attes
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { ExportedArtifactReadInput } from '../../kernel/causal/effects/exported-artifact-read-effect.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
-import type { CausalProofFacadeResult, CausalProofRequest } from '../../kernel/index.ts'
+import type { CausalProofRequest } from '../../kernel/index.ts'
 import { assertNever } from '../../run-status.ts'
 import { withoutForeignAntiForgery } from './tactics/anon-control.tactic.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
-import { evaluateCausalProofWithKis, otherLedgerWrites } from './prove-causal-authz-settlement.ts'
+import { otherLedgerWrites } from './prove-causal-authz-settlement.ts'
 import { personaInfoOf } from './prove-host-core.ts'
 import { replayRequestOf } from './prove-control-replay.ts'
 import { replayProveWireBody } from './prove-wire-body.ts'
@@ -109,14 +109,10 @@ export type ExportedArtifactUnarmedReason =
   | { readonly kind: 'poll_series_outside_window' }
   | { readonly kind: 'control_send_failed'; readonly slot: ControlSlot; readonly error: string }
 
-/** A typed producer miss, or the kernel's evaluation of the armed request. */
-export type ExportedArtifactCausalSettlement =
+/** A typed producer miss, or the armed kernel request (`projector/exported-artifact-settlement.ts` evaluates it). */
+export type ExportedArtifactArming =
   | { readonly kind: 'unarmed'; readonly reason: ExportedArtifactUnarmedReason }
-  | {
-      readonly kind: 'evaluated'
-      readonly request: ExportedArtifactCausalRequest
-      readonly result: CausalProofFacadeResult
-    }
+  | { readonly kind: 'armed'; readonly request: ExportedArtifactCausalRequest }
 
 class Unarmed extends Error {
   readonly reason: ExportedArtifactUnarmedReason
@@ -541,15 +537,18 @@ export function exportedArtifactCitedArms(input: ExportedArtifactReadInput): rea
   ]
 }
 
-/** Arms the claim's host controls and settles it on `kernel.evaluateCausalProof` (module doc). */
-export async function settleExportedArtifactCausal(
+/** Arms the claim's host controls (module doc): the kernel request over the round's ledger, or the typed miss. */
+export async function armExportedArtifactCausal(
   core: ProveHostCore,
   state: RoundState,
   claim: ExportedArtifactClaim,
-): Promise<ExportedArtifactCausalSettlement> {
-  let request: ExportedArtifactCausalRequest
+): Promise<ExportedArtifactArming> {
   try {
-    request = await armOrThrow(core, state, claim)
+    const request = await armOrThrow(core, state, claim)
+    core.onCounter?.(
+      `coding_prove.exported_artifact_read.provenance_bound.${request.exportMint.kind}`,
+    )
+    return { kind: 'armed', request }
   } catch (err) {
     if (!(err instanceof Unarmed)) throw err
     core.onCounter?.(
@@ -557,14 +556,4 @@ export async function settleExportedArtifactCausal(
     )
     return { kind: 'unarmed', reason: err.reason }
   }
-  core.onCounter?.(
-    `coding_prove.exported_artifact_read.provenance_bound.${request.exportMint.kind}`,
-  )
-  const result = evaluateCausalProofWithKis(core, request)
-  core.onCounter?.(
-    result.ok
-      ? 'coding_prove.exported_artifact_read.causal_confirmed'
-      : `coding_prove.exported_artifact_read.causal_rejected.${result.rejectCode}`,
-  )
-  return { kind: 'evaluated', request, result }
 }

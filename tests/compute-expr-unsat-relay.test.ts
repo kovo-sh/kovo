@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 
 import type { AlgebraicEvalRound } from '../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
 import { relayCustodyOutcome } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
-import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { dispatchNonAuthzCustody } from './helpers/non-authz-custody-dispatch.ts'
 import {
   buildAlgebraicRound,
   legacyComputeExprRound,

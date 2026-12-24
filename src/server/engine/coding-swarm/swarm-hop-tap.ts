@@ -23,7 +23,7 @@ import {
   disposableEgressUniverseOf,
 } from '../live-egress-disposable.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
-import { dispatchQueryOf, effectiveMethodOf } from './route-dispatch-identity.ts'
+import { dispatchQueryOf, effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
 import { assertNever } from './seam-contracts.ts'
 import { countHostMarkers } from './shared-plane-surface.ts'
 

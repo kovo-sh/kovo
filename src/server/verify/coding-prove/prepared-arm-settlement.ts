@@ -1,13 +1,27 @@
 /**
  * Settles one resolved arm (`layer: verify`): the host's preparation step (`preparations/<name>.ts`, discovered into
  * `GENERATED_ARM_PREPARATIONS`) puts every request the arm's kernel input still needs on the wire, then its custody
- * builder (`projector/builders/<name>.ts`) reads one finished transcript and can neither send nor wait.
+ * builder (`projector/builders/<name>.ts`) reads one finished transcript and can neither send nor wait. A preparation may
+ * instead name the arm that judges the round: the terminal one ({@link settleTerminalArm}), or the tenancy read kernel.
  */
 import type { SettlementArm } from './auto-armer/types.ts'
-import type { ArmSettlementTable, RouteSettlementContext } from './oracle-module-contract.ts'
+import type {
+  ArmSettlementTable,
+  ProjectorSettlementContext,
+  RouteSettlementContext,
+} from './oracle-module-contract.ts'
 import { GENERATED_ARM_PREPARATIONS } from './oracles/generated-oracle-settlements.ts'
-import { settleTerminalRound } from './oracles/terminal.settle.ts'
+import { prepare as prepareTerminal } from './preparations/terminal.ts'
+import { settle as settleTerminal } from './projector/builders/terminal.ts'
+import { settleMissingAuthenticationRead } from './prove-missing-auth-read-settlement.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
+
+/** Prepare and settle a terminal round: an unrouted oracle's, or one its own arm does not judge. */
+export async function settleTerminalArm(
+  ctx: ProjectorSettlementContext,
+): Promise<RoundExecutionResult> {
+  return settleTerminal({ ...ctx, prepared: await prepareTerminal(ctx) })
+}
 
 /** Prepare a resolved arm's round on the wire, then settle it through the arm's one settlement. */
 export async function settlePreparedArm(
@@ -17,7 +31,12 @@ export async function settlePreparedArm(
   const prepared = (await GENERATED_ARM_PREPARATIONS[ctx.plan.route.settlement]?.(ctx)) ?? {
     kind: 'transcript',
   }
-  return prepared.kind === 'terminal'
-    ? settleTerminalRound(ctx.core, ctx.state, ctx.input)
-    : settle({ ...ctx, prepared })
+  switch (prepared.kind) {
+    case 'terminal':
+      return settleTerminalArm(ctx)
+    case 'tenancy_read':
+      return settleMissingAuthenticationRead(ctx)
+    default:
+      return settle({ ...ctx, prepared })
+  }
 }

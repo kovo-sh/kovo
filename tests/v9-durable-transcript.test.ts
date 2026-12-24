@@ -147,7 +147,10 @@ test('1+2: coding swarm turns persist to the worker session sqlite and round-tri
           // A persona hop carries the broker's credential attestation (live egress forwards it).
           ...(req.principalId ? { credentialFingerprint: testCredentialFingerprint(req.principalId) } : {}),
         }),
-        routes: [{ routeKey: `${ORIGIN} GET /api/orders`, origin: ORIGIN, method: 'GET', pathTemplate: '/api/orders', authSchemes: [], isMutation: false, isAuthInfra: false, authoritative: true }],
+        routes: [{
+          routeKey: `${ORIGIN} GET /api/orders`, origin: ORIGIN, method: 'GET', pathTemplate: '/api/orders', authSchemes: [],
+          isMutation: false, isAuthInfra: false, authoritative: true, provenance: 'captured',
+        }],
         principals: [{ id: 'alice', tenantId: 't1', role: 'member', privilegeTier: 'low', authState: 'active', multiTenant: false }],
         swarmRuntime: {
           persistSwarmLead: () => {}, // no durable run board in this harness

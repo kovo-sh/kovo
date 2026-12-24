@@ -2,8 +2,13 @@
  * The live binder's fresh-context span-claim check (`span-claim-check.ts`): ONE one-shot model call per would-be
  * Tier 2 `judged` or Tier 3 `source_evidenced` verdict, on the reviewer's own model pool (the run's configured scan
  * model; Flash-only policy enforced by `attorneyPoolOf`), with a system prompt + one user message and the single
- * `report_span_check` tool. It sees none of the reviewer's conversation, case file or label. A reply without exactly one decodable `report_span_check` call is
- * `unverifiable` (the runner then abstains, fail closed).
+ * `report_span_check` tool. It sees none of the reviewer's conversation, case file or label. A reply without exactly one
+ * decodable `report_span_check` call is `unverifiable` (the runner then abstains, fail closed).
+ *
+ * A reply that filed NO report settled nothing, so the same claims are asked once more. Every filed report is final,
+ * a contradicted, undecodable or duplicated one included: re-asking those would re-roll a verdict until it passes.
+ * A claim is held only while its call is live: an identical overlapping claim is refused `unverifiable`, and a failed,
+ * aborted or unsettled one releases its hold, so a later retry is served.
  */
 import type { SwarmLlmPort, SwarmLlmToolDef } from '../engine/coding-swarm/swarm-llm-types.ts'
 import {
@@ -51,27 +56,43 @@ export function liveSpanClaimCheckOf<Input>(
   readonly kind: 'model'
   readonly verify: (input: Input, signal: AbortSignal) => Promise<SpanClaimFinding>
 } {
+  const live = new Set<string>()
+  const ask = async ({ system, user }: SpanClaimMessages, signal: AbortSignal) => {
+    const res = await llmOf(SPAN_CLAIM_TOOL, signal).complete({
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+      tools: [SPAN_CLAIM_TOOL_DEF],
+      toolChoice: 'required',
+      signal,
+    })
+    const reports = res.toolCalls.filter(c => c.function.name === SPAN_CLAIM_TOOL_NAME)
+    return { reports, finishReason: res.finishReason }
+  }
   return {
     kind: 'model',
     verify: async (input, signal) => {
-      const { system, user } = messagesOf(input)
-      const res = await llmOf(SPAN_CLAIM_TOOL, signal).complete({
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: user },
-        ],
-        tools: [SPAN_CLAIM_TOOL_DEF],
-        toolChoice: 'required',
-        signal,
-      })
-      const calls = res.toolCalls.filter(c => c.function.name === SPAN_CLAIM_TOOL_NAME)
-      const [call] = calls
-      if (call === undefined || calls.length !== 1)
-        return {
-          kind: 'unverifiable',
-          detail: `${calls.length} ${SPAN_CLAIM_TOOL_NAME} calls (finish ${res.finishReason ?? 'none'})`,
-        }
-      return decodeSpanClaimReport(call.function.arguments)
+      const messages = messagesOf(input)
+      const claim = JSON.stringify([messages.system, messages.user])
+      if (live.has(claim))
+        return { kind: 'unverifiable', detail: 'an identical span claim is already being checked' }
+      live.add(claim)
+      try {
+        let reply = await ask(messages, signal)
+        if (reply.reports.length === 0 && !signal.aborted) reply = await ask(messages, signal)
+        const [report] = reply.reports
+        if (report === undefined || reply.reports.length !== 1)
+          return {
+            kind: 'unverifiable',
+            detail:
+              `${reply.reports.length} ${SPAN_CLAIM_TOOL_NAME} calls ` +
+              `(finish ${reply.finishReason ?? 'none'})`,
+          }
+        return decodeSpanClaimReport(report.function.arguments)
+      } finally {
+        live.delete(claim)
+      }
     },
   }
 }

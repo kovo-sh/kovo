@@ -81,7 +81,7 @@ for (let i = 0; i < 9; i += 1) reject(2, 'universal', null, 'stage_' + i, 'code_
 reject(1, 'tenancy_canary', 'idor', 'canary_binding', 'canary_unbound')
 reject(1, 'tenancy_canary', 'bola', 'canary_binding', 'canary_unbound')
 reject(1, 'tenancy_canary', 'bfla', 'canary_binding', 'canary_unbound')
-event.run('v9.lead.evaluated', '{}')
+event.run('v9.lead.settled', JSON.stringify({ evaluated: 1, admitted: 0, persisted: 0 }))
 const kis = db.prepare("INSERT INTO kernel_input_snapshots (id, run_id, attempt_index, oracle, outcome, reason_code, snapshot_json, created_at) VALUES (?, 'run-a', ?, 'access_control', 'rejected', 'missing_role_restriction_premise', '{}', '')")
 for (let i = 0; i < 4; i += 1) kis.run('kis-' + i, i)
 db.close()

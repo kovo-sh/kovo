@@ -125,13 +125,19 @@ const OWNER_ONLY = new Set(['owner'])
 const PAIR = [`owner ${COLLECTION} 200`, `member ${COLLECTION} 403`]
 
 describe('(a) parent collection of an action-tail route', () => {
-  for (const tail of ['edit', 'custom-op', 'zq', 'v2', 'bearbeiten?dry=1#x'])
+  for (const tail of ['edit', 'custom-op', 'zq', 'v2', 'bearbeiten#x'])
     test(`/<id>/${tail} witnesses the collection above the id`, async t => {
       const run = await startRun(t, { served: OWNER_ONLY })
       const out = await ensureParent(run, probeOf(run.origin, `${COLLECTION}/it-7/${tail}`))
       assert.equal(out.kind, 'brokered')
       assert.deepEqual(run.hops, PAIR)
     })
+
+  test('the scoping query of an action-tail route rides its collection read', async t => {
+    const run = await startRun(t, { served: OWNER_ONLY })
+    await ensureParent(run, probeOf(run.origin, `${COLLECTION}/it-7/bearbeiten?dry=1#x`))
+    assert.deepEqual(run.hops, [`owner ${COLLECTION}?dry=1 200`, `member ${COLLECTION}?dry=1 403`])
+  })
 
   test('an id leaf keeps its direct parent, nested or not', async t => {
     const run = await startRun(t, { served: OWNER_ONLY })

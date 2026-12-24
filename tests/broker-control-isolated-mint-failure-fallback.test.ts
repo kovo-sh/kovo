@@ -16,6 +16,7 @@ import type { Grant, PublicAddress } from '../src/server/boundary/transport/brok
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
+  CANONICAL_LOGIN,
   IsolatedSessionCache,
   type MintIsolatedSessionHandler,
 } from '../src/server/broker-session-isolation.ts'
@@ -188,6 +189,7 @@ test(
         isolatedSessions: new IsolatedSessionCache(),
         servedIsolated: { mintedAt: 1, deadSince: null },
         mintIsolatedSession: mint,
+        universe: CANONICAL_LOGIN,
         surface: { store: undefined, runKey: 'run-retry' },
         rebuildSharedHeaders: () => ({ Authorization: `Bearer ${SHARED_TOKEN}` }),
         clearJarCookies: () => {},

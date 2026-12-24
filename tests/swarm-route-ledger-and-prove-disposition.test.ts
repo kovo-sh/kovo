@@ -364,6 +364,7 @@ describe('(c2) what a verdict may retire', () => {
     probeAnchor: 'tagged' as const,
     persona,
     protocolOp,
+    dispatch: '',
   })
 
   it('a preflight refusal never retires a live 2xx route, whatever its reason code', () => {

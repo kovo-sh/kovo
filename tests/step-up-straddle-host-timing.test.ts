@@ -7,10 +7,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { HostExchangeFact } from '../src/server/host-fact-log.ts'
-import {
-  dispatchNonAuthzCustody,
-  stepUpContractCustodyRequest,
-} from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { stepUpContractCustodyRequest } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { dispatchNonAuthzCustody } from './helpers/non-authz-custody-dispatch.ts'
 
 const ORIGIN = 'https://app.example.test'
 const JSON_HDR = { 'content-type': 'application/json' }

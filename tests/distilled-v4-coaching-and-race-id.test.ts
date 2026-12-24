@@ -10,10 +10,10 @@ import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import {
-  dispatchNonAuthzCustody,
   serialTwinRaceCustodyRequest,
   type CustodyRaceArm,
 } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { dispatchNonAuthzCustody } from './helpers/non-authz-custody-dispatch.ts'
 import type { RaceStateCustody } from '../src/server/verify/inline/non-authz-custody-observations.ts'
 import { raceArmRequestIdentity } from '../src/server/verify/inline/race-twin-request-identity.ts'
 import { raceTranscriptRecorder, type RaceTranscriptRecorder } from './helpers/race-transcript.ts'

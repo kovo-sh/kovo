@@ -16,7 +16,7 @@ import type {
   SessionActorTier,
 } from '../../kernel/oracles/protocol-state.ts'
 import { assertNever } from '../../run-status.ts'
-import type { NonAuthzCustodyRequest } from '../inline/non-authz-dispatch.ts'
+import type { ProtocolCustodyRequest } from '../inline/non-authz-dispatch.ts'
 import type { OracleModeSpec } from './oracle-spec-compile.ts'
 import { causalRoleReceiptGap, causalRoleReceipts } from './prove-exchange-views.ts'
 import type { DeclaredPersonaPrivilege } from './prove-persona-privilege.ts'
@@ -57,7 +57,7 @@ export interface SessionLifecycleRound {
 }
 
 export interface ShapedSessionLifecycle {
-  readonly request: NonAuthzCustodyRequest
+  readonly request: ProtocolCustodyRequest
   readonly cited: readonly (RecordedRoundExchange | undefined)[]
   readonly vulnClass: string
 }
@@ -130,7 +130,7 @@ export function shapeSessionLifecycle(
     return ex ? round.armOf(ex) : null
   }
   const transcript = round.exchanges.map(round.armOf)
-  const wrap = (input: ProtocolStateOracleRequest): NonAuthzCustodyRequest => ({
+  const wrap = (input: ProtocolStateOracleRequest): ProtocolCustodyRequest => ({
     family: 'protocol_state',
     input,
   })

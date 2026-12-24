@@ -6,6 +6,7 @@
  * exchanges; the kernel still judges every binding these targets feed.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { dispatchQueryOf, effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { canaryEntityIds } from '../../kernel/oracles/tenancy-context-swap.ts'
 import { canaryMayBeListed } from '../../kernel/support/tenancy-context-helpers.ts'
@@ -28,6 +29,7 @@ import {
   walkJsonBfs,
 } from '../inline/live-tenancy-baseline-helpers.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
+import { withParentCollectionQuery } from './parent-collection-query.ts'
 import { requestJsonOf } from './prove-csrf-token-carrier.ts'
 import { queryPairsOfPathAndQuery, wireRequestBodyOf } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -66,6 +68,36 @@ export const isProtocolReadOverWriteMethod = (ex: DecodableRequest): boolean =>
 /** The protocol operation a recorded exchange decodes to (`gql:query:x`), `null` for a plain REST request. */
 export const protocolOpOf = (ex: DecodableRequest): string | null =>
   splitOperationSuffix(decodedRequestOf(ex).operationKey).opId || null
+
+/** The request facts the hop tap keys an operation by beyond its route (`request-dispatch-identity.ts`). */
+export type DispatchRequest = Pick<
+  RecordedProveExchange,
+  'origin' | 'method' | 'pathAndQuery' | 'rawRequestUrl' | 'requestHeaders' | 'requestBody'
+>
+
+/**
+ * The effective method (the sent `POST`'s override verb) and dispatch query of a recorded exchange, exactly as the hop
+ * tap keys the same sent request. A dispatch pair the host's egress substitution rewrote (script and sent queries
+ * disagree) is dropped (`''`), as the hop tap drops one carrying a round mint: a handle or plaintext never leaves.
+ */
+export function dispatchIdentityOf(ex: DispatchRequest): { method: string; dispatch: string } {
+  const url = new URL(ex.pathAndQuery, ex.origin)
+  const body = ex.requestBody ?? null
+  const method = effectiveMethodOf({
+    method: ex.method,
+    url: url.href,
+    headers: ex.requestHeaders,
+    body,
+  })
+  const sent = dispatchQueryOf(method, url)
+  let script: string
+  try {
+    script = dispatchQueryOf(method, new URL(ex.rawRequestUrl, ex.origin))
+  } catch {
+    script = ''
+  }
+  return { method, dispatch: sent === script ? sent : '' }
+}
 
 /** URI-decoded path segments (a malformed escape keeps its raw segment). */
 export const pathSegmentsOf = (path: string): string[] =>
@@ -754,9 +786,13 @@ function writeTargetMismatchRepair(
   )
 }
 
-/** `<collection>` of a query-less REST item path `<collection>/<item>`, or null (root / single-segment / query). */
+/** `<collection>` of a REST item `<collection>/<item>`, its scoping query kept; null for a root / single-segment path. */
 export function parentCollectionOf(pathAndQuery: string): string | null {
-  if (/[?#]/.test(pathAndQuery)) return null
-  const segs = pathAndQuery.replace(/\/+$/, '').split('/')
-  return segs.length > 2 && segs.at(-1) !== '' ? segs.slice(0, -1).join('/') : null
+  if (pathAndQuery.includes('#')) return null
+  const at = pathAndQuery.indexOf('?')
+  const segs = (at < 0 ? pathAndQuery : pathAndQuery.slice(0, at)).replace(/\/+$/, '').split('/')
+  const item = segs.at(-1) ?? ''
+  if (segs.length <= 2 || item === '') return null
+  const query = at < 0 ? '' : pathAndQuery.slice(at + 1)
+  return withParentCollectionQuery(segs.slice(0, -1).join('/'), query, item)
 }

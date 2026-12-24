@@ -36,6 +36,23 @@ export function slotFactsOf<E extends ExchangeRef>(
   return [...facts.values()]
 }
 
+/**
+ * A causal request's ledger as arm-tagged facts, in ledger order: each exchange carries every `intentKeys` slot whose
+ * id in `cited` names it (the inverse of an id-slot projector's placement).
+ */
+export function citedLedgerFactsOf<E extends ExchangeRef>(
+  intentKeys: readonly string[],
+  cited: Readonly<Record<string, unknown>>,
+  ledger: readonly E[],
+): readonly ProveFact<E>[] {
+  return ledger.map(exchange => ({
+    exchange,
+    arms: intentKeys
+      .filter(key => cited[key] === exchange.exchangeId)
+      .map(key => ({ key, ordinal: 0 })),
+  }))
+}
+
 /** The assembled kernel input. A refusal means the settlement filled a slot table wrongly: fail closed, no verdict. */
 export function liveInputOf<I>(family: string, assembled: AssembledInput<I>): I {
   if (assembled.kind === 'refused')

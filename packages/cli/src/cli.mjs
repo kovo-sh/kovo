@@ -296,7 +296,7 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
       list: { options: { ...DIR, ...CONN, project: str, json: bool }, run: cmdPersonaList },
       add: {
         options: {
-          ...DIR, ...CONN, project: str, handle: str, role: str, tenant: str, privilege: str, kind: str, email: str,
+          ...DIR, ...CONN, project: str, handle: str, role: str, tenant: str, privilege: str, kind: str, email: str, username: str,
           'login-url': str, adapter: str, 'header-name': str, origin: { type: 'string', multiple: true },
           'verify-path': str, 'storage-state': str, 'secret-stdin': bool, 'secret-prompt': bool, json: bool,
           'create-in-clerk': bool,
@@ -315,7 +315,7 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
     },
     help: `Usage:
   kovo persona list [--json]
-  kovo persona add --handle <h> --kind login --email <email> (--secret-prompt | --secret-stdin) [options]
+  kovo persona add --handle <h> --kind login (--email <email> | --username <name>) (--secret-prompt | --secret-stdin) [options]
   kovo persona add --handle <h> --kind login --email <email> --create-in-clerk [options]
   kovo persona add --handle <h> --kind cookie|bearer (--secret-prompt | --secret-stdin) [options]
   kovo persona add --handle <h> --kind header --header-name <name> (--secret-prompt | --secret-stdin) [options]
@@ -341,8 +341,10 @@ checkout. Running it again creates nothing twice and sends the webhooks the app 
 Options:
   --project <id>        Project (default: the lab Kovo booted for the repo holding the current directory)
   --handle <h>          Short name: lowercase letters, digits, _ and - (add)
-  --kind <kind>         login (email + password), cookie (Cookie header), bearer (token), header (add)
-  --email <email>       Account to sign in as (--kind login; subscribe: the email of a cookie or token account)
+  --kind <kind>         login (email or username + password), cookie (Cookie header), bearer (token), header (add)
+  --email <email>       Account to sign in as, when the app signs in by email (--kind login; subscribe: the email of
+                        a username, cookie or token account)
+  --username <name>     Account to sign in as, when the app signs in by username (--kind login, instead of --email)
   --login-url <url>     Sign-in page or login API URL (--kind login; optional)
   --adapter <a>         browser_session (fill the sign-in form, default) or json (POST a JSON login API)
   --header-name <name>  Header that carries the secret (--kind header)

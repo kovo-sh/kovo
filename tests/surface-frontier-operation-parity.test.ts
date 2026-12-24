@@ -122,7 +122,6 @@ function seededCoverage(
     orderedExchanges: () => [],
   } as unknown as HostFactLog
   const binding = createRuntimeCoverageBinding({
-    origin: ORIGIN,
     personas: [{ id: 'anonymous', authenticated: false }],
     whiteBox: true,
     factLog,

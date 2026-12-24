@@ -19,10 +19,8 @@ import {
 } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import type { RaceStateCustody } from '../src/server/verify/inline/non-authz-custody-observations.ts'
-import {
-  dispatchNonAuthzCustody,
-  serialTwinRaceCustodyRequest,
-} from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { serialTwinRaceCustodyRequest } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { dispatchNonAuthzCustody } from './helpers/non-authz-custody-dispatch.ts'
 import { timingDoseTrials } from '../src/server/verify/inline/timing-dose-carriers.ts'
 import { raceTranscriptRecorder, type RaceTranscriptRecorder } from './helpers/race-transcript.ts'
 

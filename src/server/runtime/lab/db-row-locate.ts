@@ -5,11 +5,11 @@
  *     hex-encoded by the dialect) over every single-key table of every database. Two rows, in one table, two tables or
  *     two databases, are `ambiguous`; one unreadable database refuses the whole locate (the second row may sit there);
  *   - `locateOwnedRowKeys`: the rows of one table a persona's live anchors reach through declared FKs, the candidates its
- *     live custody walk (`lab-db-seed-adoption-fk-walk.ts`) can prove. It proves nothing: the caller captures each one.
+ *     live custody walk (`lab-db-seed-adoption-fk-walk.ts`) can prove, however many (a composite-key row by its
+ *     `compositeRowPk`). It proves nothing: the caller captures the ones it claims.
  *   - `scanGrantRowsOf`: every row of every database, for the caller to reduce host-side before anything is signed.
  * Never throws (a typed refusal; an aborted read is `read_aborted`) and never branches on a table or column name.
  */
-import { DB_ROW_SNAPSHOT_MAX_ROWS } from '../../core/budgets/run-safety-budgets-lab.ts'
 import type { DbOmittedTable, DbRowObservation } from '../../host-db-snapshot-log.ts'
 import type { DbForeignKey, DbPlant, DbRowRef, DbSchemaGraph, DbTableSchema } from './db-plant.ts'
 import { singlePkOf } from './db-plant-reads.ts'
@@ -22,6 +22,7 @@ import {
   type DbSnapshotOwnershipContext,
   type OwnedRowKeys,
 } from './db-row-snapshot.ts'
+import { readRowKey } from './lab-db-row-frontier.ts'
 import {
   observeRow,
   resolveLiveRowOwnership,
@@ -137,9 +138,19 @@ interface Descent {
 }
 
 /**
+ * The key columns that enter a `via` row as a row of its own: its single key, or a composite key when `via` is the
+ * located `table` itself. Another composite-key row (or a keyless one) is only crossed to its parents: no FK the walk
+ * follows references it.
+ */
+function entryKeyOf(graph: DbSchemaGraph, table: string, via: string): readonly string[] {
+  const { primaryKey } = graph.tables.get(via)!
+  return primaryKey.length === 1 || via === table ? primaryKey : []
+}
+
+/**
  * The FK descents that can lead to `table` (the custody walk's edges reversed): a referencing row is entered itself when
- * single-keyed, its other parents when it is a membership row (no single key, or a key that is itself an FK), and a row
- * of `table` it references is always a candidate. A descent leading nowhere near `table` is never read.
+ * keyed (`entryKeyOf`), its other parents when it is a membership row (no single key, or a key that is itself an FK), and
+ * a row of `table` it references is always a candidate. A descent leading nowhere near `table` is never read.
  */
 function descentsTo(graph: DbSchemaGraph, table: string): Map<string, readonly Descent[]> {
   const walkable = (t: DbTableSchema): DbForeignKey[] =>
@@ -155,7 +166,7 @@ function descentsTo(graph: DbSchemaGraph, table: string): Map<string, readonly D
   })
   const leads = new Set([table])
   const useful = (d: Descent): boolean =>
-    (singlePkOf(graph, d.via) !== null && leads.has(d.via)) ||
+    (entryKeyOf(graph, table, d.via).length > 0 && leads.has(d.via)) ||
     d.across.some(f => leads.has(f.refTable))
   for (let size = 0; size !== leads.size;) {
     size = leads.size
@@ -191,10 +202,8 @@ export async function locateOwnedRowKeys(
     while (level.length > 0) {
       const steps = level.flatMap(r => (descents.get(r.table) ?? []).map(d => ({ r, d })))
       const reqs = steps.map(({ r, d }) => {
-        const pk = singlePkOf(graph, d.via)
-        const [first, ...rest] = [
-          ...new Set([...(pk === null ? [] : [pk]), ...d.across.map(f => f.column)]),
-        ]
+        const entry = entryKeyOf(graph, table, d.via)
+        const [first, ...rest] = [...new Set([...entry, ...d.across.map(f => f.column)])]
         // A useful descent enters the `via` row by its key or one of its other parents, so a column is always read.
         const columns = [first ?? d.from.column, ...rest] as const
         return { table: d.via, keyColumn: d.from.column, key: r.pk, columns }
@@ -203,10 +212,11 @@ export async function locateOwnedRowKeys(
       const next: DbRowRef[] = []
       for (const [i, { d }] of steps.entries())
         for (const values of found[i]!) {
-          const cell = (column: string) => values[reqs[i]!.columns.indexOf(column)] ?? null
-          const pk = singlePkOf(graph, d.via)
+          const { columns } = reqs[i]!
+          const cell = (column: string) => values[columns.indexOf(column)] ?? null
+          const entered = entryKeyOf(graph, table, d.via).length > 0
           const reached = [
-            ...(pk === null ? [] : [{ table: d.via, pk: cell(pk) }]),
+            ...(entered ? [{ table: d.via, pk: readRowKey(graph, d.via, columns, values) }] : []),
             ...d.across.map(f => ({ table: f.refTable, pk: cell(f.column) })),
           ]
           for (const ref of reached) {
@@ -218,8 +228,6 @@ export async function locateOwnedRowKeys(
             next.push(row)
           }
         }
-      // One capture claims at most this many rows, so a wider reach could never be proved.
-      if (seen.size > DB_ROW_SNAPSHOT_MAX_ROWS) return { kind: 'truncated', cause: 'row_ceiling' }
       level = next
     }
     return { kind: 'complete', pks: [...pks].sort(byText) }

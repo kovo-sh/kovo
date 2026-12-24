@@ -4,8 +4,8 @@
  *   - `resolveLiveRowOwnership`: live identities over ALL personas, a digest stable across reads that moves when a party
  *     identity row moves, and a persona with no identity row named in `unresolvedParties`;
  *   - `classifyRowWithFrontier`: owner custody through the live FK walk, the grant frontier (a share row to an
- *     outsider, the owner FK ancestor), a site-wide row with no owner FK, an absent row, and a frontier past the
- *     registered `DB_ROW_SNAPSHOT_MAX_ROWS` ceiling (`truncated`, fail closed);
+ *     outsider, the owner FK ancestor), a site-wide row with no owner FK, an absent row, and a frontier wider than
+ *     `DB_ROW_SNAPSHOT_MAX_ROWS` rows (read whole: a row count never truncates a keyed capture);
  *   - `classifyFrontierSiblings` (G4): same-table frontier siblings carry live `custodyOf` custody (owned / foreign /
  *     unproven, never assumed), and a multi-target capture never erases it with another target's unclassified copy;
  *   - the bound port: an unreadable sibling database refuses a capture no verified database answers as
@@ -247,7 +247,7 @@ describe('classifyRowWithFrontier', () => {
       assert.deepEqual(of(ownerless, pk)?.row.owner, { kind: 'owner_fk_unproven', reason: 'U6' })
   })
 
-  it('fails closed as truncated when the frontier passes the registered row ceiling', async () => {
+  it('reads a frontier wider than the whole-scope row ceiling complete, every share row in it', async () => {
     const rows = Array.from(
       { length: DB_ROW_SNAPSHOT_MAX_ROWS + 1 },
       (_, i) => `(${1000 + i}, 1, 103)`,
@@ -262,7 +262,11 @@ describe('classifyRowWithFrontier', () => {
       res,
       signal(),
     )
-    assert.deepEqual(c, { kind: 'truncated', cause: 'row_ceiling' })
+    assert.equal(c.kind, 'classified')
+    if (c.kind !== 'classified') return
+    assert.equal(c.custody.kind, 'owned')
+    const shares = new Set(c.links.filter(r => r.table === 'share_links').map(r => r.pk))
+    for (let i = 0; i <= DB_ROW_SNAPSHOT_MAX_ROWS; i++) assert.ok(shares.has(String(1000 + i)))
   })
 })
 

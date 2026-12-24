@@ -26,6 +26,8 @@ export interface PlaywrightStorageCookie {
   sameSite: 'Strict' | 'Lax' | 'None'
   /** Set when Playwright reported a CHIPS `partitionKey` for the cookie. */
   partitioned?: boolean
+  /** Wire-attested issued `SameSite` (`PersonaCookieRecord.issuedSameSite`); only a host capture sets it. */
+  issuedSameSite?: 'Strict' | 'Lax' | 'None' | 'omitted'
 }
 
 /** Playwright `context.storageState()` per-origin localStorage shape. */

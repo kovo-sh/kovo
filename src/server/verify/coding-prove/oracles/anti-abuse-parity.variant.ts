@@ -1,5 +1,5 @@
 /**
- * `anti_abuse_parity` variant of the `missing_authentication` route settlement (`layer: verify`, CWE-307): a burst
+ * `anti_abuse_parity` variant of the `missing_authentication` host preparation (`layer: verify`, CWE-307): a burst
  * of distinct invalid guesses (role:'invalidGuess') against one auth operation, then ONE valid control
  * (role:'validControl') at the same cadence. An optional single role:'tokenReadback' read, sent after the control
  * lands, carries a JSON-body token the control minted (C107): the kernel credits that token's liveness only from this host-recorded arm plus the host's own
@@ -14,22 +14,29 @@
  * custody (`projectAntiAbuseWireParityFacts`), its post-burst session readback bracket as the kernel's `tokenReadback`.
  * A failed pre-flight readback stops before any guess; a drive transport failure stops the round (both inconclusive).
  *
+ * The kernel call here only plans that drive; the round's verdict is the builder's own evaluation of the sealed arms
+ * (`projector/anti-abuse-settlement.ts`).
+ *
  * The kernel input is rebuilt solely from host-recorded HostFactLog facts (wire headers / bodies, host `seq`, host
  * timing window, broker-transcript witness) plus the fact log's bound auth custody; script return values and the
  * sandbox view of an exchange are never read. The host adds one structural guard the kernel cannot see: the burst ->
  * control window holds no foreign exchange to the target origin (a counter reset slipped between the arms fails closed).
  */
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
-import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import {
   computeHostExchangeContentDigest,
   createHostVerifiedExchangeWitness,
   evaluateAntiAbuseParity,
   type AntiAbuseExchange,
+  type AntiAbuseParityInput,
 } from '../../../kernel/index.ts'
 import { hostSpanOf, strictlyBeforeByHostOrder } from '../../../kernel/support/host-order.ts'
 import { assertNever } from '../../../run-status.ts'
-import type { RouteSettlementContext } from '../oracle-module-contract.ts'
+import type { PreparedRound, RouteSettlementContext } from '../oracle-module-contract.ts'
+import {
+  ANTI_ABUSE_PARITY_ORACLE,
+  type PreparedAntiAbuse,
+} from '../projector/anti-abuse-settlement.ts'
 import {
   driveFormLoginAntiAbuseRound,
   type FormLoginDriveInput,
@@ -41,29 +48,26 @@ import { replayExchange } from '../prove-control-replay.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { roundHostOrder } from '../prove-host-order.ts'
 import { FACT_LOG_UNBOUND } from '../prove-host-ports.ts'
-import {
-  inferPathTemplate,
-  type RoundExecutionResult,
-  type RoundState,
-} from '../prove-round-state.ts'
-import { confirmedSettlement, machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
+import { inferPathTemplate, type RoundState } from '../prove-round-state.ts'
+import { rejectedSettlement } from '../prove-terminal-evidence.ts'
 
 /**
- * The `anti_abuse_parity` settlement of a `missing_authentication` arm routed from its canonical name; `null` for every
- * other route. The readback bracket replays through the host's own broker (`replayExchange`), never the script.
+ * The host preparation of a `missing_authentication` arm routed from `anti_abuse_parity`; `null` for every other
+ * route. The readback bracket replays through the host's own broker (`replayExchange`), never the script.
  */
-export function settleAntiAbuseParityVariant(
+export async function prepareAntiAbuseParityVariant(
   ctx: RouteSettlementContext,
-): Promise<RoundExecutionResult> | null {
+): Promise<PreparedRound | null> {
   if (ctx.plan.route.canonical !== ANTI_ABUSE_PARITY_ORACLE) return null
   const { core, state, input } = ctx
-  return settleAntiAbuseParity(
+  const round = await prepareAntiAbuseParity(
     core,
     state,
     input,
     (src, swaps) => replayExchange(core, state, src, swaps),
     drive => driveFormLoginAntiAbuseRound({ ...drive, core, state }),
   )
+  return { kind: 'anti_abuse', round }
 }
 
 /** The host form-login drive port (`driveFormLoginAntiAbuseRound` bound to the round's core and state). */
@@ -74,6 +78,9 @@ export type FormLoginDrive = (
 const formLoginDriveResolves = (rejectedBy: string | null): boolean =>
   rejectedBy === 'anti_abuse_non_auth_failure_in_burst' ||
   rejectedBy === 'anti_abuse_insufficient_invalid_burst'
+
+/** A host gap the round settles on before any kernel call. */
+type HostGap = Extract<PreparedAntiAbuse, { readonly kind: 'settled' }>
 
 interface ArmPlacement {
   readonly sent: number
@@ -89,29 +96,32 @@ const UNPLACED_ARM: ArmPlacement = Object.freeze({
   endedAtMs: Infinity,
 })
 
-/** Canonical `--prove` name of the route (route row `anti_abuse_parity.route.ts`; a `missing_authentication` variant). */
-const ANTI_ABUSE_PARITY_ORACLE = 'anti_abuse_parity'
 const BURST_ROLE = 'invalidGuess'
 const CONTROL_ROLE = 'validControl'
 const READBACK_ROLE = 'tokenReadback'
-const STAGE = 'anti_abuse_parity'
 
-/** `anti_abuse_parity` -> `evaluateAntiAbuseParity` over host-recorded burst + control (+ readback pair) facts. */
-export async function settleAntiAbuseParity(
+/** The kernel's `AntiAbuseParityInput` over host-recorded burst + control (+ readback pair) facts, or the host gap. */
+export async function prepareAntiAbuseParity(
   core: Pick<ProveHostCore, 'evidence' | 'onCounter' | 'bindWireValue'>,
   state: RoundState,
   input: ProofScriptInput,
   replay: ReadbackReplay,
   drive: FormLoginDrive,
-): Promise<RoundExecutionResult> {
+): Promise<PreparedAntiAbuse> {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const reject = (code: string, hint: string) => rejectedSettlement(pathTemplate, code, hint, STAGE)
+  const reject = (
+    code: string,
+    hint: string,
+    stage: string = ANTI_ABUSE_PARITY_ORACLE,
+  ): HostGap => ({
+    kind: 'settled',
+    result: rejectedSettlement(pathTemplate, code, hint, stage),
+  })
   switch (core.evidence.kind) {
     case 'recorded':
       break
     case 'unbound':
-      return rejectedSettlement(
-        pathTemplate,
+      return reject(
         FACT_LOG_UNBOUND,
         `Oracle "${ANTI_ABUSE_PARITY_ORACLE}" requires a bound host fact log (${core.evidence.reason}).`,
         FACT_LOG_UNBOUND,
@@ -143,7 +153,7 @@ export async function settleAntiAbuseParity(
   /** Per-arm host placement: event-order stamps and the wall-clock window. */
   const placed = new Map<string, ArmPlacement>()
   /** One host-recorded, host-timed, host-ordered arm as the kernel's exchange view (else the rejection). */
-  const armView = (id: string): AntiAbuseExchange | RoundExecutionResult => {
+  const armView = (id: string): AntiAbuseExchange | HostGap => {
     const fact = recordedIds.has(id) ? factLog.getExchange(id) : undefined
     if (!fact)
       return reject(
@@ -193,7 +203,7 @@ export async function settleAntiAbuseParity(
   const views: AntiAbuseExchange[] = []
   for (const id of [...burstIds, ...controlIds, ...readbackIds]) {
     const view = armView(id)
-    if ('confirmed' in view) return view
+    if ('kind' in view) return view
     views.push(view)
   }
   const tokenReadback = readbackIds.length === 1 ? views.pop()! : null
@@ -243,18 +253,20 @@ export async function settleAntiAbuseParity(
   /** A sent bracket arm as a placed kernel view (unsent / unplaced: `null`, so the readback never credits). */
   const bracketArm = (id: string | null | undefined): AntiAbuseExchange | null => {
     const arm = id == null ? null : armView(id)
-    if (!arm || 'confirmed' in arm) return null
+    if (!arm || 'kind' in arm) return null
     armIds.add(arm.exchangeId)
     return arm
   }
   const negativeControl = bracketArm(bracket?.negativeControl)
   const livenessReplay = bracketArm(bracket?.livenessReplay)
-  const verdict = evaluateAntiAbuseParity({
+  const scripted: AntiAbuseParityInput = {
     invalidBurst: burst,
     validControl: control,
     authCustody: custody.kind === 'observed' ? custody.facts : null,
     tokenReadback: tokenReadback && { readback: tokenReadback, negativeControl, livenessReplay },
-  })
+  }
+  // Plans the drive only (a pure kernel call): the builder's own evaluation is the round's verdict.
+  const verdict = evaluateAntiAbuseParity(scripted)
   const formBurst = burst.every(b => b.status !== null && b.status >= 200 && b.status < 300)
   if (
     !verdict.confirmed &&
@@ -305,14 +317,14 @@ export async function settleAntiAbuseParity(
     const driveViews: AntiAbuseExchange[] = []
     for (const id of [...driveIds, ...bracketIds(rb), ...(post ? bracketIds(post) : [])]) {
       const view = armView(id)
-      if ('confirmed' in view) return view
+      if ('kind' in view) return view
       driveViews.push(view)
     }
     const [preView, ...rest] = driveViews
     const postViews = post ? rest.splice(-3) : null
     const [readbackView, negativeView, livenessView] = rest.splice(-3)
     const postView = rest.pop()!
-    const driveVerdict = evaluateAntiAbuseParity({
+    const driveInput: AntiAbuseParityInput = {
       invalidBurst: rest,
       validControl: postView,
       authCustody: custody.facts,
@@ -338,34 +350,13 @@ export async function settleAntiAbuseParity(
         postControlReadbackArmIds: driven.postBracketArmIds,
         hmac: core.bindWireValue,
       }),
-    })
-    return settleVerdict(driveVerdict, postView, [
-      ...driveIds,
-      ...driven.bracketArmIds,
-      ...driven.postBracketArmIds,
-    ])
+    }
+    return {
+      kind: 'sealed',
+      input: driveInput,
+      control: postView,
+      exchangeIds: [...driveIds, ...driven.bracketArmIds, ...driven.postBracketArmIds],
+    }
   }
-  return settleVerdict(verdict, control, [...armIds])
-}
-
-/** The settled kernel verdict on its control's resolved path (confirmed evidence cites every judged arm). */
-function settleVerdict(
-  verdict: ReturnType<typeof evaluateAntiAbuseParity>,
-  control: AntiAbuseExchange,
-  exchangeIds: readonly string[],
-): RoundExecutionResult {
-  const resolvedPath = normalizePathTemplate(control.pathAndQuery.split('?')[0]!)
-  if (!verdict.confirmed)
-    return rejectedSettlement(
-      resolvedPath,
-      machineCode('anti_abuse_parity_rejected', verdict.rejectedBy),
-      verdict.reason,
-      STAGE,
-    )
-  return confirmedSettlement(verdict, resolvedPath, 'confirmed', {
-    oracle: verdict.oracleId,
-    vulnClass: 'auth_bypass',
-    evidence: verdict.evidence,
-    exchangeIds: [...exchangeIds],
-  })
+  return { kind: 'sealed', input: scripted, control, exchangeIds: [...armIds] }
 }

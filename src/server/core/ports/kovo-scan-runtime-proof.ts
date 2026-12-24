@@ -167,7 +167,10 @@ export interface ProveAutoMatrixReading {
  * arm or last exchange, a position and never an attested operation).
  */
 export interface ProofDecisiveProbe {
+  /** The probe's effective method (`effectiveMethodOf`: a `POST`'s override verb), as the hop tap keys it. */
   readonly probeMethod: string
+  /** The probe's front-controller dispatch query (`dispatchQueryOf`, `''`: none), as the hop tap keys it. */
+  readonly dispatch: string
   /** The host-sent route (`ProofScriptTimelineExchange.wireRoute`); `null`: no sound wire route exists. */
   readonly wireRoute: string | null
   readonly probeAnchor: 'tagged' | 'adjudicated' | 'none'
@@ -195,8 +198,13 @@ export interface ProofScriptOutcome {
   readonly oracle: string
   readonly round: 1 | 2
   readonly pathTemplate?: string
-  /** Confirmed only: the decisive receipt probe's method (`null`: none cited), the method-exact board subject. */
+  /**
+   * Confirmed only: the decisive receipt probe's effective method (`effectiveMethodOf`; `null`: none cited), the
+   * method-exact board subject.
+   */
   readonly probeMethod?: string | null
+  /** Confirmed only: the decisive receipt probe's dispatch query (`dispatchQueryOf`; `''`: none, `null`: none cited). */
+  readonly probeDispatch?: string | null
   /** Confirmed only: the decisive receipt probe's decoded protocol operation (`null`: none cited, or plain REST). */
   readonly probeProtocolOp?: string | null
   /** Rejection of a settled round only: the rejecting round's decisive probe (`null`: it recorded no exchange). */

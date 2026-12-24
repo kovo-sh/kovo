@@ -219,9 +219,12 @@ function isVictimScopedCollection(
   exchanges: readonly RecordedRoundExchange[],
   probe: RecordedRoundExchange,
 ): boolean {
-  if (parent.split('/').some(s => s !== '' && normalizePathTemplate(`/${s}`) === '/:id'))
-    return true
-  const segments = pathSegmentsOf(parent).filter(Boolean).slice(0, -1)
+  const [pathname = '', query = ''] = parent.split('?', 2)
+  // A kept query value scopes the listing exactly as a path param does (`/items?user=<victim>`).
+  const scopes = [...new URLSearchParams(query).values()].filter(Boolean)
+  const params = [...pathname.split('/').filter(Boolean), ...scopes.map(encodeURIComponent)]
+  if (params.some(s => normalizePathTemplate(`/${s}`) === '/:id')) return true
+  const segments = [...pathSegmentsOf(pathname).filter(Boolean).slice(0, -1), ...scopes]
   if (segments.length === 0) return false
   try {
     const victim = victimSideValues(exchanges, probe)
