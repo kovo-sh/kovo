@@ -12,7 +12,7 @@ Canonical protocol for warm-farm sweeps, recall forensics, and ablations. Every 
 
 ### Gate 0 — Pre-Sweep Direct GT Proof-Feasibility (`$0` Flash)
 
-- **When:** mandatory **before** spending live LLM tokens on any warm-farm cohort (plus Hard Invariants 7–8).
+- **When:** mandatory **before** spending live LLM tokens on any warm-farm cohort (plus Hard Invariants 7–9).
 - **Command:** run `~/foundry/scripts/bench-proof-feasibility-gate.mjs`
   (`oracle-upper-bound.ts --mode farm` against `<app>` + `<app>-clean`).
 - **Pass bar:** every scored app must classify `PROVABLE_0FP`
@@ -36,7 +36,8 @@ Canonical protocol for warm-farm sweeps, recall forensics, and ablations. Every 
 - **When:** only on `PROVABLE_0FP` apps cleared by Gate 0.
 - **Command:** `@foundry-warm-farm-ops` runs `node scripts/preflight-provider-canary.mjs`
   followed by paired `<app>` + `<app>-clean` sweeps wrapped in
-  `node scripts/run-babysitter.mjs`.
+  `node scripts/run-babysitter.mjs`; warm-farm pulses launch only through
+  `~/foundry/scripts/bench-pulse-run.mjs` (Hard Invariant 9).
 - **North star:** **unassisted recall at strict `0.0%` clean-twin FP** is the
   sole production metric; any clean-twin confirmation is an immediate veto.
 
@@ -100,3 +101,4 @@ Canonical protocol for warm-farm sweeps, recall forensics, and ablations. Every 
 6. **`>= 1`-cell Engine-Resilience Trigger:** any live cell exiting `root_failed`, `origin_liveness_lost`, or `PREMATURE_NON_BUDGET_STOP` fires [`proactive-reflexes.md`](../../room-skills/room-manager/rules/proactive-reflexes.md) #19: `@foundry-warm-farm-ops` attaches that Engine Resilience Audit + `$0 / <30s` fault-injection test to its 1-hop `@coordinator` pack; no live re-run until the test passes.
 7. **`$0` live-smoke before done:** any newly shipped recall primitive (e.g. `DbPlant`, `kovo.matrix`, Turn-0 tools, new oracles) must pass a `$0` single-app live lab smoke check showing its production counter `> 0` (e.g. `rowsPlanted > 0` and the Turn-0 hint rendered) before it is marked done or any multi-app paid sweep launches.
 8. **Pre-pulse smoke ladder (before any 30-minute warm-farm pulse):** run `node scripts/check-kis-flips.mts --runs-dir <retained pulse runs> --fail-on-regression` (`$0`, under 5 seconds), then a ~60-second single-app live-activation smoke showing every newly wired plane or primitive firing (counter `> 0`, as in item 7; `~/foundry/scripts/recall-primitive-live-smoke.mjs`). Before a pulse relies on a newly shipped agent-facing CLI or prompt feature, also run a ~2-minute `node scripts/flash-dx-eval.mts --spec <spec>` live DX eval. Fix any wiring failure these find before the pulse launches. A paid 30-minute pulse runs only after new single-case fast-loop flips (activation counter `> 0`, `0%` FP; [`test-ladder.md`](../../rules/test-ladder.md) Rung 3) or as a `>= 2h` or milestone soak on a changed `HEAD`; never repeat it blind on an unchanged `HEAD` (the free `scripts/parallel-pulse.sh` is unaffected).
+9. **Single pulse front door:** launch every warm-farm pulse with `node ~/foundry/scripts/bench-pulse-run.mjs --sha <guardian-sha> --tag <tag> --prev-pulse-dir <dir> [--apps <app-a,app-b>] [--nodes <node,...>] [--dry-run]`, never a hand-written `run-p<N>.sh` script. It syncs Foundry, rebuilds `kovo-worker:v4` with rootless `podman build` when `kovo.worker.source_hash` drifts, runs the activation preflight, launches one app per node at once under `warm-node-lock` plus a 1-minute load check, runs Autopsy v2 and writes `pulse-scorecard.json`.
