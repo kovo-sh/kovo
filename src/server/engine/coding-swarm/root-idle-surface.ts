@@ -3,7 +3,7 @@
  * prefix is never rewritten). Signal-dense, complete and never a gate:
  *
  *   - `slots: 'idle'` (a worker slot is free): open tier-0 obligations, `unprovedLive2xxOps` verbatim, the unprobed
- *     write routes risk-first (`unprobedWriteRoutesOf`), every live-`2xx` GET joined with its unsent write siblings
+ *     write routes new since the previous idle result, risk-first (`UnprobedWriteRouteDeltas`), every live-`2xx` GET joined with its unsent write siblings
  *     (spec-less: the live-`2xx` id GETs no write was sent on, `observedReadOnlyIdRoutes`),
  *     unprobed route families, 404-only routes and the prove thrash rows (a read row joined with its unsent write
  *     siblings). The flat `unprobedRoutes` list stays in `/kovo-shared/route-coverage.json` (its count and path here);
@@ -25,6 +25,33 @@ import {
 import type { NotFoundOnlyRoute, ThrashRoute } from './root-route-probe-coverage.ts'
 import { isStateChangingOp, templateOf, unsentWriteSiblingsOf } from './route-write-siblings.ts'
 
+/** The unprobed state-changing `METHOD /template` rows, as a delta over the Root's current conversation. */
+export interface UnprobedWriteRouteDelta {
+  readonly total: number
+  /** Rows the previous idle result did not count, risk-first (`unprobedWriteRoutesOf`), complete. */
+  readonly added: readonly string[]
+  /** Path of the `route-coverage.json` holding every row (`null`: none written yet). */
+  readonly file: string | null
+}
+
+/** Which unprobed write routes the Root's current conversation was already given (one per run). */
+export class UnprobedWriteRouteDeltas {
+  private delivered: ReadonlySet<string> = new Set()
+
+  /** The rows of `routes` new since the previous call; they count as delivered from here on. */
+  next(routes: RouteCoverageFacts, file: string | null): UnprobedWriteRouteDelta {
+    const rows = unprobedWriteRoutesOf(routes)
+    const added = rows.filter(op => !this.delivered.has(op))
+    this.delivered = new Set(rows)
+    return { total: rows.length, added, file }
+  }
+
+  /** The Root opened a fresh conversation: it holds no earlier result, so the next one names every row again. */
+  reset(): void {
+    this.delivered = new Set()
+  }
+}
+
 /** One prove thrash row; a read row carries the discovered write siblings on its shape no round sent. */
 export interface ThrashSiblingRow extends ThrashRoute {
   readonly unsentWriteSiblings: readonly string[]
@@ -42,8 +69,7 @@ export interface RootIdleSlotSurface {
    * (a live write / delete foothold), that no settled prove named (`unproved_2xx_ops`).
    */
   readonly unprovedLive2xxOps: readonly UnprovedLive2xxOp[]
-  /** Unprobed state-changing `METHOD /template` rows, risk-first (`unprobedWriteRoutesOf`), complete. */
-  readonly unprobedWriteRoutes: readonly string[]
+  readonly unprobedWriteRoutes: UnprobedWriteRouteDelta
   /** Live-`2xx` GETs and their discovered-but-unsent write siblings, one per method. */
   readonly noWriteSiblingOps: readonly NoWriteSiblingRow[]
   /** No discovered write route (spec-less): live-`2xx` id GETs no state-changing method was sent on. */
@@ -79,6 +105,8 @@ export interface RootIdleSurfaceInput {
   readonly unprobedRouteFamilies: () => readonly string[]
   readonly routes: RouteCoverageFacts
   readonly routeCoverageFile: string | null
+  /** Advanced by every idle / solo read; a busy read names no write route and leaves it alone. */
+  readonly writeRouteDeltas: UnprobedWriteRouteDeltas
   readonly repeatedRejectClasses: readonly RejectClassCount[]
 }
 
@@ -102,7 +130,7 @@ export function rootIdleSurfaceOf(i: RootIdleSurfaceInput): RootIdleSurfaceFacts
     remainingWallSec: i.remainingWallSec,
     tier0Open: i.tier0Open(),
     unprovedLive2xxOps: routes.unprovedLive2xxOps,
-    unprobedWriteRoutes: unprobedWriteRoutesOf(routes),
+    unprobedWriteRoutes: i.writeRouteDeltas.next(routes, i.routeCoverageFile),
     noWriteSiblingOps,
     observedReadOnlyIdRoutes,
     unprobedRouteFamilies: i.unprobedRouteFamilies(),

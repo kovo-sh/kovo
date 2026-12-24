@@ -70,9 +70,15 @@ import { roundHostOrder, runAxisDbReadSpan } from './prove-host-order.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import type { PreProbeHop } from './prove-pre-probe-arms.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
+import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { recordedProbeIntentOf } from './prove-universal-intent.ts'
+import {
+  NonAuthzLeafDepthExceededError,
+  scalarLeaves,
+  type ScalarLeaf,
+} from './support/json-leaves.ts'
 
 type PreRead = Extract<DbCreatePreRead, { readonly kind: 'complete' }>
 
@@ -310,6 +316,26 @@ function unlocatedReason(where: Extract<DbCreatePostRead, { readonly kind: 'unlo
   return l.reason === 'row_ambiguous' ? `canary_row_ambiguous.${l.cause}` : `canary_${l.reason}`
 }
 
+/**
+ * The create's host-attested response keys its own request never carried (`created_wire_key`): its minted `Location`
+ * segments (`mintedLocationSegmentsOf`) and every string / number JSON response scalar its request (path, query,
+ * body) never carries as a whole token. A JSON body past the registered leaf-depth ceiling names no key (fail closed).
+ */
+function createdWireKeysOf(create: RecordedProveExchange): string[] {
+  let leaves: ScalarLeaf[]
+  try {
+    leaves = scalarLeaves(create.responseJson)
+  } catch (err) {
+    if (err instanceof NonAuthzLeafDepthExceededError) return []
+    throw err
+  }
+  const sent = `${create.pathAndQuery}\n${create.requestBody ?? ''}`
+  const fresh = leaves.flatMap(([, v]) =>
+    typeof v === 'boolean' || carriesToken(sent, String(v)) ? [] : [String(v)],
+  )
+  return [...new Set([...mintedLocationSegmentsOf(create).map(s => s.value), ...fresh])]
+}
+
 /** The owner's create landed: locate its row, name the targets, read `sCreatePost` and seal `sCreatePre` over them. */
 async function landCreate(
   core: ProveHostCore,
@@ -322,7 +348,11 @@ async function landCreate(
   if (port === null) return voidSpan(core, state, 'port_unbound')
   // ONE post-create read across the pre read's databases: the canary's location, then only its row's keys.
   const located = boundedSpanRead(state, signal)
-  const owned = { owner: b.owner, plaintext: b.plaintext }
+  const owned = {
+    owner: b.owner,
+    plaintext: b.plaintext,
+    createdWireKeys: createdWireKeysOf(create),
+  }
   const read = await port.captureCreatePost(owned, b.ownership, located.signal)
   if (read.kind === 'unlocated') return voidSpan(core, state, unlocatedReason(read))
   if (read.kind !== 'complete')

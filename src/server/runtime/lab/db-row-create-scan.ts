@@ -6,7 +6,9 @@
  *    plane and every single-key table's keys (`scanSinglePkKeys`: the create's table is unknown until it lands). A
  *    database whose own read fails is dropped, never fatal while another one resolves;
  *  - post-create (`captureCreatePostSnapshot`): the canary's ONE row `(T, K)` across all of them under the
- *    `any_in_one_row` cell policy (one fresh row may carry it in several cells), then, on that row's database only,
+ *    `any_in_one_row` cell policy (one fresh row may carry it in several cells; an all-owned set no FK dominance settles
+ *    narrows only to the ONE row whose key the create's own response minted, `created_wire_key`), then, on that row's
+ *    database only,
  *    `T`'s keys plus a keyed point lookup of `K` in every other single-key table (`scanCreatedRowKeys`). A refused
  *    location returns at once (`unlocated`) and scans no key, so an ambiguous / in-place / absent create never pays a
  *    whole-database key scan.
@@ -23,6 +25,7 @@ import {
   locateDbCanariesOnPlants,
   type CanaryLocation,
   type DbCanary,
+  type DbCreatePostCanary,
   type DbCreatePostRead,
   type DbCreatePreRead,
   type DbKeyScan,
@@ -196,7 +199,7 @@ export async function captureCreatePreSnapshot(
 /** The post-create read of `canary` over the pre read's `plants` (see {@link DbCreatePostRead}). */
 export async function captureCreatePostSnapshot(
   plants: readonly CreatePlant[],
-  canary: DbCanary,
+  canary: DbCreatePostCanary,
   ownershipContext: DbSnapshotOwnershipContext,
   signal: AbortSignal,
 ): Promise<DbCreatePostRead> {
@@ -207,6 +210,7 @@ export async function captureCreatePostSnapshot(
       ownershipContext,
       signal,
       'any_in_one_row',
+      { kind: 'created_wire_key', keys: new Set(canary.createdWireKeys) },
       plants.map(p => p.graph),
     )
     if (location === undefined) return { kind: 'truncated', cause: 'count_mismatch' }

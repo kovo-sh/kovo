@@ -70,6 +70,7 @@ import {
   type HostSpanStamp,
 } from '../support/host-order.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { readBodyJson } from '../support/json-leaves.ts'
 import { readFlightRows } from '../../core/http/flight-framing.ts'
 import { isFlightMediaType } from '../../core/http/next-flight.ts'
 import { hasDuplicateJsonKeyInRaw, stepRequestBody } from '../support/v8-family-evidence.ts'
@@ -686,11 +687,33 @@ export function isZeroDeltaPostMutationReadback(
   termEx: HydratableEntry | undefined,
   entriesById: ReadonlyMap<string, HydratableEntry>,
 ): boolean {
+  // R3-05 P0 dd156a7955: veto polarity, zero when ANY reading of the readback equals ANY reading of a baseline (a
+  // repeated key fingerprints `null`, so its last-wins / first-wins readings are compared instead of lapsing the veto).
   return (
     routeBaselineDelta(rb, termEx, entriesById).kind === 'zero' ||
-    routeBaselineDelta(rb, termEx, entriesById, e => readbackStateFingerprint(e.step)).kind ===
-      'zero'
+    readingStateFps(rb).some(
+      s =>
+        routeBaselineDelta(rb, termEx, entriesById, e =>
+          e.exchangeId === rb.exchangeId || readingStateFps(e).includes(s) ? s : null,
+        ).kind === 'zero',
+    )
   )
+}
+/**
+ * R3-05 P0 dd156a7955 (veto polarity): every state fingerprint a client may read off `e`'s recorded body. A repeated key
+ * fingerprints `null` (no one state), so its recorded `json` and the wire codec's last-wins / first-wins readings each
+ * fingerprint instead; any other body is its one `readbackStateFingerprint` (none when it has none).
+ */
+function readingStateFps(e: HydratableEntry): string[] {
+  const { json, body } = e.step
+  const fp = readbackStateFingerprint(e.step)
+  if (fp !== null) return [fp]
+  if (typeof body !== 'string' || readBodyJson(e.step).kind !== 'unread') return []
+  const wj = parseWireJsonText(body.trim())
+  return [
+    ...(json !== undefined ? [json] : []),
+    ...(wj.kind === 'duplicate_key' ? [wj.lastWins, wj.firstWins] : []),
+  ].flatMap(v => readbackStateFingerprint({ json: v }) ?? [])
 }
 const resourcePathOf = (e: HydratableEntry): string =>
   normalizeGuardPath(e.step.pathAndQuery ?? e.step.route)

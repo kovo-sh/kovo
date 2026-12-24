@@ -101,19 +101,21 @@ export function renderOverview(db: DatabaseSync): string {
       .all(),
     { grammar: 'str', c: 'int', l: 'int' },
   )
-  // Leaf directory = path up to its last `/` (works for deep package trees and flat repos alike).
+  // Leaf directory = path up to its last `/` (works for deep package trees and flat repos alike); `total` = every
+  // leaf directory before the LIMIT, so the line states how many it leaves out.
   const dirs = rowsOf(
     db
       .prepare(
         `SELECT CASE WHEN instr(f.path, '/') = 0 THEN '.'
                    ELSE rtrim(rtrim(f.path, replace(f.path, '/', '')), '/') END AS dir,
-              count(DISTINCT f.id) AS files, count(d.id) AS defs
+              count(DISTINCT f.id) AS files, count(d.id) AS defs, count(*) OVER () AS total
        FROM files f LEFT JOIN defs d ON d.file_id = f.id
        GROUP BY dir ORDER BY defs DESC, dir LIMIT 8`,
       )
       .all(),
-    { dir: 'str', files: 'int', defs: 'int' },
+    { dir: 'str', files: 'int', defs: 'int', total: 'int' },
   )
+  const dirsCut = (dirs[0]?.total ?? 0) - dirs.length
   const heads = headerHeads(db)
   const allDecs = heads.filter(h => h.role === 'decoration')
   const allBases = heads.filter(h => h.role === 'heritage')
@@ -144,7 +146,7 @@ export function renderOverview(db: DatabaseSync): string {
     `# code graph · ${totals.c} files · ${totals.d} defs · ${totals.e} parse-error files`,
     ...(gaps === null ? [] : [`coverage    PARTIAL: ${gaps}; no match is not proof of absence`]),
     `languages   ${langs.map(x => `${x.grammar} ${x.c} (${kl(x.l)}kL)`).join(' · ')}`,
-    `top dirs    ${dirs.map(x => `${x.dir} (${x.files}f/${x.defs}d)`).join(' · ')}`,
+    `top dirs    ${dirs.map(x => `${x.dir} (${x.files}f/${x.defs}d)`).join(' · ')}${dirsCut > 0 ? ` (+${dirsCut} more)` : ''}`,
   ]
   if (decs.length > 0) lines.push(`decorators  ${headsLine(decs, allDecs.length)}`)
   if (bases.length > 0) lines.push(`bases       ${headsLine(bases, allBases.length)}`)

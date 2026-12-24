@@ -34,6 +34,8 @@ export const CODE_GRAPH_SUMMARY_FILE = 'code-graph.md'
 export const CODE_GRAPH_HEADS_FILE = 'code-graph-heads.tsv'
 /** Declared-spec route doc: one JSON row per OpenAPI / Swagger operation (`/kovo-shared` + `/surface/`). */
 export const OPENAPI_ROUTES_DOC = 'openapi-routes.jsonl'
+/** The write-once shared head every sub-worker conversation opens with (`worker-prelude.ts`). */
+export const APP_PRELUDE_FILE = 'app-prelude.md'
 
 interface SharedPlaneDoc {
   readonly path: string
@@ -100,8 +102,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
   },
   {
     path: S('observed-surface.jsonl'),
-    writer: 'each session opening (broker wire templates, projected templates, live role denials)',
-    schema: "{protocol, source: 'wire'|'surface'|'role_denial', ...template or denial}",
+    writer:
+      'each session opening (captured wire + projected templates, declared templates never seen on the wire, live role denials)',
+    schema: "{protocol, source: 'wire'|'surface'|'declared'|'role_denial', ...template or denial}",
     oneLiner: `jq -c 'select(.source == "role_denial")' ${S('observed-surface.jsonl')}`,
   },
   {
@@ -170,6 +173,14 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'frequent first',
     schema: 'tab-separated role, head, count, first file:line',
     oneLiner: `rg '^decoration' ${S(CODE_GRAPH_HEADS_FILE)}`,
+  },
+  {
+    path: S(APP_PRELUDE_FILE),
+    writer:
+      'the host, once per run at the first sub-worker opening (never rewritten): the shared facts already inline at ' +
+      'the top of every sub-worker conversation',
+    schema: 'plain text',
+    oneLiner: `cat ${S(APP_PRELUDE_FILE)}`,
   },
   {
     path: S('external-report[.<ext>]'),

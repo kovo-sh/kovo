@@ -26,7 +26,10 @@ import { renderProveRunPlainText } from '../src/server/engine/coding-swarm/kovo-
 import { OriginLivenessMonitor } from '../src/server/engine/coding-swarm/origin-liveness.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { ProveRejectTally } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
-import { rootIdleSurfaceOf } from '../src/server/engine/coding-swarm/root-idle-surface.ts'
+import {
+  rootIdleSurfaceOf,
+  UnprobedWriteRouteDeltas,
+} from '../src/server/engine/coding-swarm/root-idle-surface.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import { AttemptGroupForks } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import type {
@@ -285,6 +288,7 @@ describe('(d) the reject tally and the solo surface reach the Root', () => {
         thrashRoutes: [],
       },
       routeCoverageFile: null,
+      writeRouteDeltas: new UnprobedWriteRouteDeltas(),
       repeatedRejectClasses: rejects,
     })
 

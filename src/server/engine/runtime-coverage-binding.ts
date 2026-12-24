@@ -52,6 +52,7 @@ import {
 } from '../protocol/operation-key.ts'
 import { resolveOracleRoute, tenancyRouteForMethod } from '../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA } from '../verify/coding-prove/persona-aliases.ts'
+import { shellSegmentWords } from './coding-swarm/builtin-command-parser.ts'
 
 /** `rt.coverage`: the ledger port plus the run summary and resumable snapshot. */
 export interface HostedRuntimeCoveragePort extends RuntimeCoveragePort {
@@ -239,22 +240,26 @@ const READ_COMMANDS: Readonly<Record<string, true>> = {
   less: true,
   bat: true,
 }
-const SHELL_SEGMENT_RE = /\|\||&&|[|;&\n]/
-const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/
+/** The script operand of `bash -c '...'` / `sh -lc '...'`, else `undefined`. */
+function nestedShellScript(words: readonly string[]): string | undefined {
+  const name = posix.basename(words[0] ?? '')
+  if (name !== 'bash' && name !== 'sh') return undefined
+  const at = words.findIndex(w => /^-[a-z]*c$/.test(w))
+  return at < 0 ? undefined : words[at + 1]
+}
 
-/** Operand paths of reader commands in a shell line (flags skipped; relative operands resolved against `cwd`). */
+/**
+ * Operand paths of reader commands in a shell line (flags skipped; relative operands resolved against `cwd`). Segments
+ * come from the shared shell lexer, so `rg "a|b" x.ts` is one command; a line it cannot lex credits nothing.
+ */
 export function shellReadPaths(command: string, cwd?: string): string[] {
   const paths: string[] = []
-  for (const segment of command.split(SHELL_SEGMENT_RE)) {
-    const words = segment
-      .trim()
-      .split(/\s+/)
-      .map(w => w.replace(/^["']|["']$/g, ''))
-      .filter(w => w.length > 0 && w !== '<')
-    const at = words.findIndex(w => !ENV_ASSIGN_RE.test(w))
-    if (at < 0 || !Object.hasOwn(READ_COMMANDS, posix.basename(words[at]!))) continue
-    for (const word of words.slice(at + 1)) {
-      if (word.startsWith('-') || word.includes('>')) continue
+  for (const words of shellSegmentWords(command) ?? []) {
+    const nested = nestedShellScript(words)
+    if (nested !== undefined) paths.push(...shellReadPaths(nested, cwd))
+    if (!Object.hasOwn(READ_COMMANDS, posix.basename(words[0] ?? ''))) continue
+    for (const word of words.slice(1)) {
+      if (word === '' || word === '<' || word.startsWith('-') || word.includes('>')) continue
       paths.push(cwd !== undefined && !word.startsWith('/') ? posix.join(cwd, word) : word)
     }
   }

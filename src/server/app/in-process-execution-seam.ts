@@ -496,7 +496,7 @@ function seedTemplateRoutes(
       isMutation: !isReplaySafeReadMethod(method),
       isAuthInfra: false,
       authoritative: false,
-      provenance: 'captured', // the cell's recorded seed templates
+      provenance: t.provenance, // the cell's recorded seed templates
       ...(t.opId !== undefined ? { operationKey: t.opId } : {}),
     }
   })

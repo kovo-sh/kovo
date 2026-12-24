@@ -221,7 +221,7 @@ describe('(b) seen_before round footer', () => {
     const rt = await createSeamScanRuntime({
       target,
       personas: { alice: headersOf('alice'), bob: headersOf('bob') },
-      seedTemplates: [{ method: 'GET', pathTemplate: '/api/reports' }],
+      seedTemplates: [{ method: 'GET', pathTemplate: '/api/reports', provenance: 'captured' }],
     })
     t.after(() => rt.dispose())
     const { ledger, round } = harness(() => {}, target)

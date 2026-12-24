@@ -13,7 +13,8 @@
  * guards (`core/budgets/run-safety-budgets-repo-topology.ts`). Every dropped entry (file ceiling, depth ceiling,
  * unlistable directory, unreadable file) is counted in `truncated`; nothing is dropped silently. Pruned vendored /
  * build trees, gitignored paths, symlinks, binaries (NUL byte in the sniff window) and `isSensitiveRepoPath` paths
- * are excluded by design, not truncation. An unreadable repository root fails fast.
+ * are excluded by design, not truncation; the pruned trees are listed in `repo-tree.md`, because their name table
+ * (`PRUNED_DIRS` / `NOISE_DIRS`) is a Residual Heuristic (Debt) that can hide first-party source. An unreadable repository root fails fast.
  */
 import { closeSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs'
 import type { Dirent } from 'node:fs'
@@ -80,6 +81,7 @@ export function buildRepoTopologyDigest(
     throw new Error(`repo topology: repository root is not readable (${code})`, { cause: err })
   }
   const files: string[] = []
+  const prunedDirs: string[] = []
   let truncated = 0
   const visit = (relDir: string, depth: number, scopes: readonly IgnoreScope[]): void => {
     const abs = relDir ? join(repoRoot, relDir) : repoRoot
@@ -101,7 +103,10 @@ export function buildRepoTopologyDigest(
       const rel = relDir ? `${relDir}/${entry.name}` : entry.name
       if (isSensitiveRepoPath(rel)) continue
       if (entry.isDirectory()) {
-        if (PRUNED_DIRS.has(entry.name) || NOISE_DIRS.has(entry.name)) continue
+        if (PRUNED_DIRS.has(entry.name) || NOISE_DIRS.has(entry.name)) {
+          prunedDirs.push(`${rel}/`)
+          continue
+        }
         if (isIgnored(local, rel, true)) continue
         if (depth + 1 > budget.maxDepth) truncated += 1
         else visit(rel, depth + 1, local)
@@ -126,7 +131,7 @@ export function buildRepoTopologyDigest(
   const telemetry: RepoTopologyTelemetry = { files: files.length, truncated }
   return {
     repoFiles: files.map(f => `${f}\n`).join(''),
-    repoTree: renderRepoTree(files, telemetry),
+    repoTree: renderRepoTree(files, telemetry, prunedDirs),
     telemetry,
   }
 }
@@ -209,8 +214,13 @@ function treeRows(dirs: ReadonlyMap<string, DirNode>): TreeRow[] {
  * Byte-budgeted Markdown: summary + extension histogram + the folded directory tree. Rows are admitted shallowest
  * first (path order within a depth) until the registered byte budget is spent and rendered in path order, so every
  * top-level subtree keeps its counts before any deeper row; omitted rows are counted and point at the full file list.
+ * `prunedDirs` (directories the walk skipped by name) share that budget and render as their own section.
  */
-export function renderRepoTree(files: readonly string[], t: RepoTopologyTelemetry): string {
+export function renderRepoTree(
+  files: readonly string[],
+  t: RepoTopologyTelemetry,
+  prunedDirs: readonly string[],
+): string {
   const rows = treeRows(dirTree(files))
   const head = [
     '# Repository topology (advisory, $0)',
@@ -226,19 +236,44 @@ export function renderRepoTree(files: readonly string[], t: RepoTopologyTelemetr
     '',
   ]
   const footer = (omitted: number): string =>
-    `\n_${omitted} deeper directory row(s) omitted (${REPO_TREE_DOC} byte budget); ` +
-    `${REPO_FILES_DOC} lists every file._\n`
+    omitted === 0
+      ? ''
+      : `\n_${omitted} deeper directory row(s) omitted (${REPO_TREE_DOC} byte budget); ` +
+        `${REPO_FILES_DOC} lists every file._\n`
+  const prunedHead =
+    prunedDirs.length === 0
+      ? ''
+      : `\n## Not walked: ${prunedDirs.length} vendored / build / fixture directories skipped by name ` +
+        `(absent from ${REPO_FILES_DOC} and the code graph)\n\n`
+  const prunedFooter = (omitted: number): string =>
+    omitted === 0 ? '' : `\n_${omitted} skipped directory row(s) omitted (byte budget)._\n`
   const out = `${head.join('\n')}\n`
-  let bytes = Buffer.byteLength(out) + Buffer.byteLength(footer(rows.length))
+  let bytes = Buffer.byteLength(
+    out + footer(rows.length) + prunedHead + prunedFooter(prunedDirs.length),
+  )
+  const prunedRows = prunedDirs.map(dir => ({
+    depth: dir.split('/').length - 1,
+    line: `- \`${dir}\``,
+  }))
+  const all: readonly TreeRow[] = [...rows, ...prunedRows]
   const kept = new Set<number>()
-  const byDepth = rows.map((r, n) => ({ ...r, n })).sort((a, b) => a.depth - b.depth || a.n - b.n)
+  const byDepth = all.map((r, n) => ({ ...r, n })).sort((a, b) => a.depth - b.depth || a.n - b.n)
   for (const row of byDepth) {
     bytes += Buffer.byteLength(row.line) + 1
     if (bytes > REPO_TOPOLOGY_TREE_MAX_BYTES) break
     kept.add(row.n)
   }
-  const body = rows.flatMap((r, n) => (kept.has(n) ? [`${r.line}\n`] : [])).join('')
-  return kept.size < rows.length ? out + body + footer(rows.length - kept.size) : out + body
+  const shown = all.flatMap((r, n) => (kept.has(n) ? [{ n, text: `${r.line}\n` }] : []))
+  const tree = shown.filter(r => r.n < rows.length).map(r => r.text)
+  const pruned = shown.filter(r => r.n >= rows.length).map(r => r.text)
+  return (
+    out +
+    tree.join('') +
+    footer(rows.length - tree.length) +
+    prunedHead +
+    pruned.join('') +
+    prunedFooter(prunedDirs.length - pruned.length)
+  )
 }
 
 /**

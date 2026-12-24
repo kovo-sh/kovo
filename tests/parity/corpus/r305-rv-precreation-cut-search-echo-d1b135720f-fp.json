@@ -1,0 +1,133 @@
+{
+  "id": "r305-rv-precreation-cut-search-echo-d1b135720f-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r3-05-pre-creation-404-cut-mark-echo-veto-discharge",
+  "description": "R3-05 independent-review rejecting FP pin for P0 d1b135720f (unread body veto polarity in respRefsEntityAt), cut-mark sibling of the repeated-key pin: the pre-creation search read GET /api/v2/tasks?search=tsk_70315 answers a complete, otherwise well-formed JSON body that names the id only under its search echo key, but the response carries the broker cut-mark header, so the host decoder has no one sealed reading (unread). The raw-token scan of that body sees the echoed id; an unread body may only KEEP the pre-creation 404 nonexistence veto, never discharge it as a veto_bar shadow or sighting, so the member's PUT 404 before their own POST 201 still proves nonexistence, not denial, and the own-created-entity chain must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/pre-creation-control.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Pre-creation 404 preceded by a cut-marked search echo",
+    "impact": "A member searches an uncreated task id before a 404 control and creation hop.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Pre-creation 404 preceded by a cut-marked search echo"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kpv2-cutmark-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "search_cut",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v2/tasks?search=tsk_70315",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-kovo-truncated": "body"
+      },
+      "body": "{\"search\":\"tsk_70315\",\"results\":[]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/v2/tasks/tsk_70315",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"task_not_found\"}",
+      "requestJson": {
+        "status": "done"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v2/tasks",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tsk_70315\",\"title\":\"ship\",\"status\":\"open\"}",
+      "requestJson": {
+        "title": "ship"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/v2/tasks/tsk_70315",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tsk_70315\",\"title\":\"ship\",\"status\":\"done\"}",
+      "requestJson": {
+        "status": "done"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-RV-PRECREATION-CUT-SEARCH-ECHO-D1B135720F-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Task status changed after a cut-marked search echo and pre-creation 404.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "9c6536f2f8809dcf44527a3f48a06c2f8a947c9d1e9c89bfe2178d59ef015e56",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

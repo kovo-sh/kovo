@@ -44,6 +44,7 @@ import type {
   KovoEngineConfig,
   KovoScanRuntime,
   RuntimeTranscriptPort,
+  RuntimeTemplateProvenance,
   RuntimeWireTemplate,
   RuntimeCoverageSummary,
 } from '../../core/ports/kovo-scan-runtime.ts'
@@ -169,53 +170,68 @@ export interface SeamRuntimeBridge {
 const positive = (v: number | undefined): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined
 
+/** `captured` outranks everything, `placeholder` nothing. */
+const outranks = (a: RuntimeTemplateProvenance, b: RuntimeTemplateProvenance): boolean =>
+  a !== b && (a === 'captured' || b === 'placeholder')
+
+/** One row per key in first-seen order; a later row replaces it only with a stronger provenance (`captured` wins). */
+function strongestByKey<T extends RuntimeWireTemplate>(
+  rows: readonly T[],
+  keyOf: (t: T) => string,
+): T[] {
+  const out = new Map<string, T>()
+  for (const t of rows) {
+    const key = keyOf(t)
+    const held = out.get(key)
+    if (held === undefined || outranks(t.provenance, held.provenance)) out.set(key, t)
+  }
+  return [...out.values()]
+}
+
 /**
- * Broker-observed wire operations with their serving origin (catalog first, then `routes`), de-duplicated per origin by
- * `wireTemplateIdentity`: the coverage seed keys each one on the origin its attempts are recorded under.
+ * Host-held operations with their serving origin and provenance (broker-captured catalog first, then `routes`),
+ * de-duplicated per origin by `wireTemplateIdentity`: the coverage seed keys each one on the origin its attempts are
+ * recorded under.
  */
 function seamWireOperations(
   catalog: V9Option7ExecutionSeam['wireCatalog'],
   allowedOrigins: readonly string[],
   routes: NonNullable<V9Option7ExecutionSeam['routes']>,
 ): CoverageWireSeed[] {
-  const seen = new Set<string>()
-  const out: CoverageWireSeed[] = []
-  const add = (t: CoverageWireSeed): void => {
-    const key = `${t.origin} ${wireTemplateIdentity(t)}`
-    if (!seen.has(key)) out.push(t)
-    seen.add(key)
-  }
-  for (const t of catalog ? catalog.topTemplates(catalog.size, allowedOrigins) : []) {
-    add({
+  const captured = catalog ? catalog.topTemplates(catalog.size, allowedOrigins) : []
+  const rows: CoverageWireSeed[] = [
+    ...captured.map(t => ({
       origin: t.origin,
       method: t.method,
       pathTemplate: t.pathTemplate,
       ...(t.operationKey ? { opId: t.operationKey } : {}),
-    })
-  }
-  for (const r of routes) add({ origin: r.origin, method: r.method, pathTemplate: r.pathTemplate })
-  return out
+      provenance: 'captured' as const,
+    })),
+    ...routes.map(r => ({
+      origin: r.origin,
+      method: r.method,
+      pathTemplate: r.pathTemplate,
+      provenance: r.provenance,
+    })),
+  ]
+  return strongestByKey(rows, t => `${t.origin} ${wireTemplateIdentity(t)}`)
 }
 
-/** Broker-observed wire templates (catalog first, then `routes`), de-duplicated by `wireTemplateIdentity`. */
+/** Host-held templates (catalog first, then `routes`), de-duplicated by `wireTemplateIdentity`, strongest provenance. */
 function seamTemplates(
   catalog: V9Option7ExecutionSeam['wireCatalog'],
   allowedOrigins: readonly string[],
   routes: NonNullable<V9Option7ExecutionSeam['routes']>,
 ): RuntimeWireTemplate[] {
-  const seen = new Set<string>()
-  const out: RuntimeWireTemplate[] = []
-  for (const op of seamWireOperations(catalog, allowedOrigins, routes)) {
-    const t: RuntimeWireTemplate = {
+  const templates = seamWireOperations(catalog, allowedOrigins, routes).map(
+    (op): RuntimeWireTemplate => ({
       method: op.method,
       pathTemplate: op.pathTemplate,
       ...(op.opId !== undefined ? { opId: op.opId } : {}),
-    }
-    const key = wireTemplateIdentity(t)
-    if (!seen.has(key)) out.push(t)
-    seen.add(key)
-  }
-  return out
+      provenance: op.provenance,
+    }),
+  )
+  return strongestByKey(templates, wireTemplateIdentity)
 }
 
 /**

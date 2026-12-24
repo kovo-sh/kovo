@@ -1,8 +1,9 @@
 /**
  * KOVO-NEXT-P3 byte-identical KV-prefix worker fork for pass@k `attempt_group` siblings (`SwarmWorkerPool`).
  *
- *   - Every sibling of one attempt group runs over the SAME frozen head: the run-constant worker system prompt
- *     (`buildWorkerSystemPrompt`, built once per session by `worker-loop.ts`). The pool's per-child LLM port hands
+ *   - Every sibling of one attempt group runs over the SAME frozen head: `messages[0]` the run-constant worker system
+ *     prompt (`buildWorkerSystemPrompt`) and `messages[1]` the write-once app prelude (`worker-prelude.ts`); the
+ *     sibling's own assignment starts at `messages[2]`. The pool's per-child LLM port hands
  *     every provider-bound request to `observeRequest`, and `forkWorkerPrefix` verifies its head with the provider
  *     seam's own `createKvPrefixGuard` (the group is one branch key: the first request freezes the head, every later
  *     request of any sibling must re-send it byte for byte). A drifted head fails closed (throws): a fork never
@@ -35,11 +36,12 @@ export interface WorkerPrefixFork {
   readonly kvPrefixHash: string
 }
 
-/** The frozen head of a provider request: its leading system message (the run-constant worker system prompt). */
-function requestHeadOf(messages: readonly SwarmLlmMessage[]): readonly ContextMessage[] {
-  const head = messages[0]
-  return head === undefined ? [] : [{ role: head.role, content: head.content ?? '' }]
-}
+/** Frozen head size: the system prompt and the app prelude. */
+const FORK_PREFIX_MESSAGES = 2
+
+/** The frozen head of a provider request. */
+const requestHeadOf = (messages: readonly SwarmLlmMessage[]): readonly ContextMessage[] =>
+  messages.slice(0, FORK_PREFIX_MESSAGES).map(m => ({ role: m.role, content: m.content ?? '' }))
 
 /**
  * Verify one sibling request head over the group's KV prefix through `guard` (one branch key per group, `turn` = the
@@ -52,7 +54,14 @@ export function forkWorkerPrefix(
   workerId: string,
   messages: readonly SwarmLlmMessage[],
 ): WorkerPrefixFork {
-  const out = guard.apply(`attempt_group:${group}`, turn, requestHeadOf(messages))
+  const head = requestHeadOf(messages)
+  // The guard passes a short array through unverified, so a request without the whole head is refused here.
+  if (head.length < FORK_PREFIX_MESSAGES)
+    throw new Error(
+      `forkWorkerPrefix: attempt group '${group}' fork ${workerId} sent ${head.length} of the ` +
+        `${FORK_PREFIX_MESSAGES} frozen KV prefix messages`,
+    )
+  const out = guard.apply(`attempt_group:${group}`, turn, head)
   if (out.driftedIndexes.length > 0 || !guard.telemetry().kvPrefixStable)
     throw new Error(
       `forkWorkerPrefix: attempt group '${group}' fork ${workerId} drifted from the frozen KV prefix ` +
@@ -103,7 +112,7 @@ export class AttemptGroupForks {
   join(group: string, workerId: string, member: AttemptGroupMember): void {
     let g = this.groups.get(group)
     if (g === undefined) {
-      const guard = createKvPrefixGuard({ prefixMessages: 1 })
+      const guard = createKvPrefixGuard({ prefixMessages: FORK_PREFIX_MESSAGES })
       g = { guard, requests: 0, kvPrefixHash: null, members: new Map() }
       this.groups.set(group, g)
     }

@@ -349,6 +349,15 @@ export function stripHeredocBodies(command: string): string {
   return out + command.slice(from)
 }
 
+/**
+ * Quote-removed words of every command segment of a shell line (quoted operators never split, heredoc bodies are not
+ * commands), wrapper prefixes (`timeout 20`, `KEY=VAL`, ...) peeled; `null` when the lexer rejects the line.
+ */
+export function shellSegmentWords(command: string): readonly (readonly string[])[] | null {
+  const lexed = lex(command, noBuiltin)
+  return 'error' in lexed ? null : lexed.segments.map(s => unwrapCommandPrefix(s.words))
+}
+
 const noBuiltin = (_word: string): boolean => false
 
 const isEmpty = (s: Segment): boolean => s.words.length === 0 && s.heredocs.length === 0

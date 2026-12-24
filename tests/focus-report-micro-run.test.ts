@@ -200,7 +200,9 @@ function harness(status: number) {
       },
     },
     vault: {
-      listTemplates: () => [{ method: 'GET', pathTemplate: '/api/items', opId: 'listItems' }],
+      listTemplates: () => [
+        { method: 'GET', pathTemplate: '/api/items', opId: 'listItems', provenance: 'captured' },
+      ],
       listConcreteGets: () => [],
       roleDenialCount: () => 0,
     },

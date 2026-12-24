@@ -24,11 +24,12 @@ export function labExtServicesBinding(input: {
       sensors: host.sensors,
       oidc: idpIssuanceLedgerPlane(host.oidc),
     },
-    attachSensors: ({ containers, docker, attachDbWireJournal }) => {
+    attachSensors: ({ containers, docker, fsSentinelRoots, attachDbWireJournal }) => {
       attachDbWireJournal(host.sensors)
       return host.attachEbpfSensors({
         containers,
         docker,
+        fsSentinelRoots,
         socketPath: KOVO_SENSOR_BPF_SOCKET_PATH,
         signal,
       })

@@ -25,7 +25,7 @@ import {
   type GuardChronoEntry,
 } from './hydrated-entry-primitives.ts'
 import { allHeaderStrings, singleHeader } from './v8-family-evidence.ts'
-import { readBodyJson } from './json-leaves.ts'
+import { readBodyJson, type StepJsonReading } from './json-leaves.ts'
 
 type HEntry = HydratableEntry
 
@@ -61,6 +61,9 @@ type LeafReach = 'whole' | 'veto_bar'
 const VETO_BAR = Object.freeze({ depth: 5, arrayElements: 64, tokenScanChars: 65_536 })
 const assertNeverReach = (r: never): never => {
   throw new TypeError(`unhandled leaf reach: ${String(r)}`)
+}
+const assertNeverReading = (r: never): never => {
+  throw new TypeError(`unhandled step JSON reading: ${JSON.stringify(r)}`)
 }
 const walksKey = (k: string): boolean => !JSON_ECHO_KEY_RE.test(k)
 /** Whether `v` carries `id` as a JSON leaf admissible under {@link VETO_BAR}: the `veto_bar` reach. */
@@ -121,8 +124,39 @@ const tokenWindow = (body: string, reach: LeafReach): string => {
       return assertNeverReach(reach)
   }
 }
+/**
+ * Whether the raw body text names `id` as a token, for a body with no parsed reading. An `absent` (non-JSON) body is
+ * scanned within the reach's {@link tokenWindow}. An `unread` JSON-shaped body (repeated key, cut, malformed) has no one
+ * sealed reading: the raw scan sees every copy, including echo keys ({@link walksKey}) the leaf walk skips, so it may
+ * only KEEP the pre-creation veto (`whole`: a creation, a `clock_first` shadow that credits nothing) and never
+ * discharge it (`veto_bar` admits nothing: a sighting or shadow from an unread body would read an echoed id as
+ * pre-existence; P0 d1b135720f).
+ */
+const rawBodyNamesId = (
+  e: HEntry,
+  reading: StepJsonReading,
+  id: string,
+  reach: LeafReach,
+): boolean => {
+  if (typeof e.step.body !== 'string') return false
+  const scan = (): boolean =>
+    tokenWindow(e.step.body as string, reach)
+      .toLowerCase()
+      .split(/[^a-z0-9_.:-]+/)
+      .includes(id)
+  switch (reading.kind) {
+    case 'parsed':
+      return false
+    case 'absent':
+      return scan()
+    case 'unread':
+      return reach === 'whole' && scan()
+    default:
+      return assertNeverReading(reading)
+  }
+}
 const respRefsEntityAt = (e: HEntry, id: string, anyLoc: boolean, reach: LeafReach): boolean => {
-  // c60-f7910c6032: an `unread` body binds no one reading; the raw-token scan below sees every repeated copy instead.
+  // c60-f7910c6032: an `unread` body binds no one reading; {@link rawBodyNamesId} decides it by veto polarity.
   const reading = readBodyJson(e.step),
     parsed = reading.kind === 'parsed' ? reading.value : undefined
   if (jsonHasLeafAt(parsed, id, reach)) return true
@@ -136,14 +170,7 @@ const respRefsEntityAt = (e: HEntry, id: string, anyLoc: boolean, reach: LeafRea
     locs.some(loc => idSegsFromRaw(loc.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '')).includes(id))
   )
     return true
-  return (
-    parsed === undefined &&
-    typeof e.step.body === 'string' &&
-    tokenWindow(e.step.body, reach)
-      .toLowerCase()
-      .split(/[^a-z0-9_.:-]+/)
-      .includes(id)
-  )
+  return rawBodyNamesId(e, reading, id, reach)
 }
 const entityRefsAt = (e: HEntry, id: string, anyLoc: boolean, reach: LeafReach): boolean =>
   normKey(e.entityId) === id || idSegsOf(e).includes(id) || respRefsEntityAt(e, id, anyLoc, reach)

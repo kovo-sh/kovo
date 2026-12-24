@@ -21,6 +21,7 @@ function normalizeTemplates(raw: unknown): RuntimeWireTemplate[] {
       method,
       pathTemplate,
       ...(typeof rec.opId === 'string' ? { opId: rec.opId } : {}),
+      provenance: 'captured', // operator-recorded wire templates
     })
   }
   return out
