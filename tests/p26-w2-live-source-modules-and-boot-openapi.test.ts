@@ -109,7 +109,6 @@ describe('live source modules: seeded at bind time, idempotent with the projecti
   it('seedSourceModules then seedFromProjection of the same modules never double-counts', () => {
     const counters = new Map<string, number>()
     const binding = createRuntimeCoverageBinding({
-      origin: TARGET,
       personas: [{ id: 'alice', authenticated: true }],
       whiteBox: true,
       factLog: inertFactLog,
@@ -233,7 +232,6 @@ async function runToTurn0(o: {
 }): Promise<Turn0View | null> {
   const runScratch = tmp('scratch')
   const coverage = createRuntimeCoverageBinding({
-    origin: TARGET,
     personas: [{ id: 'alice', authenticated: true }],
     whiteBox: true,
     factLog: inertFactLog,

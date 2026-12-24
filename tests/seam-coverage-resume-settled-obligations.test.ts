@@ -39,7 +39,6 @@ after(() => {
 
 function newBinding() {
   const binding = createRuntimeCoverageBinding({
-    origin: ORIGIN,
     personas: [{ id: 'alice', authenticated: true }],
     whiteBox: true,
     factLog: { getExchange: () => undefined, orderedExchanges: () => [] } as unknown as HostFactLog,
@@ -54,7 +53,7 @@ function seed(binding: ReturnType<typeof newBinding>): void {
   dirs.push(dir)
   binding.seedFromProjection(
     { dir, sourceModules: null },
-    { templates: TEMPLATES.map(t => ({ ...t, sources: ['captured' as const], personas2xx: [] })) },
+    { templates: TEMPLATES.map(t => ({ ...t, origin: ORIGIN, sources: ['captured' as const], personas2xx: [] })) },
   )
 }
 

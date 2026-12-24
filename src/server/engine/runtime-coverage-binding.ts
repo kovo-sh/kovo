@@ -61,14 +61,20 @@ export interface HostedRuntimeCoveragePort extends RuntimeCoveragePort {
 }
 
 export interface RuntimeCoverageDeps {
-  /** Canonical target origin the projected static-layer routes are served from. */
-  readonly origin: string
   readonly personas: readonly { readonly id: string; readonly authenticated: boolean }[]
   readonly whiteBox: boolean
   readonly factLog: HostFactLog
   readonly bump: (name: string, delta?: number) => void
   /** Untrusted (`JSON.parse`d) prior `exportSnapshot()`; hydrated fail-closed. */
   readonly resume?: unknown
+}
+
+/**
+ * A captured wire operation with the approved origin that served it: seeded under that exact origin, the one its
+ * attempts key on (`HostExchangeFact.origin`), so a secondary-origin operation is never owed under the primary origin.
+ */
+export interface CoverageWireSeed extends RuntimeWireTemplate {
+  readonly origin: string
 }
 
 /** A sandbox port producing `R` (the run port's legacy result, or a swarm shell's `RuntimeSandboxExecOutcome`). */
@@ -84,7 +90,7 @@ export interface RuntimeCoverageBinding {
    */
   seedFromProjection<R extends CoverageProjectionSeed>(
     result: R,
-    snapshot: { readonly templates: readonly RuntimeWireTemplate[] } | null,
+    snapshot: { readonly templates: readonly CoverageWireSeed[] } | null,
   ): R
   /**
    * Seed white-box source modules (`indexSourceModules` ranks) as uninspected obligations; idempotent per repo-relative
@@ -286,9 +292,9 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
     bump(`coverage.prove_outcome.${settled.outcome}`)
   }
   /** Seed every captured wire operation (REST and multiplexed); returns the operations that added owed work. */
-  const seedWireTemplates = (templates: readonly RuntimeWireTemplate[]): number =>
+  const seedWireTemplates = (templates: readonly CoverageWireSeed[]): number =>
     templates.filter(t => {
-      const op = { origin: deps.origin, method: t.method, pathTemplate: ledgerTemplatePath(t) }
+      const op = { origin: t.origin, method: t.method, pathTemplate: ledgerTemplatePath(t) }
       return ledger.seedWireOperation(op) > 0
     }).length
   const seedSourceModules = (modules: readonly SourceModuleRank[]): void => {
