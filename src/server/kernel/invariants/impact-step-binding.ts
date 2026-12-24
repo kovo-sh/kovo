@@ -18,6 +18,7 @@ import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
 import { stepHostOrder, type ClockedStep, type HostOrderVerdict } from '../support/host-order.ts'
 import { normalizedReadTarget, sameReadTarget, type BindingStep } from '../support/impact-target.ts'
+import { negotiationLinesOf, negotiationPlanesBind } from '../support/negotiation-binding.ts'
 
 export { normalizedReadTarget, sameReadTarget, type BindingStep } from '../support/impact-target.ts'
 
@@ -99,6 +100,24 @@ export function sameImpactTarget(a: BindingStep, b: BindingStep): boolean {
     args === stableCanonicalJson(db.args) &&
     wa.payload === wb.payload
   )
+}
+
+/**
+ * COUNCIL-ARM-IDENTITY W2: two reads of one readback pair carry the same RFC 9110 §12 proactive negotiation
+ * (`negotiationPlanesBind` over the raw recorded lines: a one-sided, repeated or drifted `Accept` /
+ * `Accept-Language` never binds, so a vendor media type selecting another representation behind one route is no
+ * readback of the same object). Kept beside, never inside, {@link sameImpactTarget}: several guards read that binder
+ * negated (publicness, churn and contradiction controls), where a stricter target would loosen them. A pair whose
+ * header planes were BOTH never recorded carries no negotiation to compare and binds as before; one recorded plane
+ * beside an unrecorded one never binds (`negotiation_unobserved`).
+ */
+export function sameReadbackNegotiation(a: BindingStep, b: BindingStep): boolean {
+  const unrecorded = (s: BindingStep): boolean => s.requestHeaders === null || s.requestHeaders === undefined
+  if (unrecorded(a) && unrecorded(b)) return true
+  return negotiationPlanesBind(
+    negotiationLinesOf(a.requestHeaders && Object.entries(a.requestHeaders)),
+    negotiationLinesOf(b.requestHeaders && Object.entries(b.requestHeaders)),
+  ).ok
 }
 
 const NO_ATTESTED: ReadonlySet<string> = new Set()

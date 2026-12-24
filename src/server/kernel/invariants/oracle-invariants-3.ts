@@ -22,6 +22,7 @@ import {
   pathAddressesResource,
   readsCreatedObject,
   sameImpactPrincipal,
+  sameReadbackNegotiation,
   sameImpactTarget,
   sameReadTarget,
 } from './impact-step-binding.ts'
@@ -136,6 +137,7 @@ export function matchReaderBoundReadbackPair(
   after: ImpactStep,
 ): { readonly fresh: boolean } | null {
   if (![before, after].every(r => sameImpactPrincipal(r, readerPrincipal))) return null
+  if (!sameReadbackNegotiation(before, after)) return null // W2: a drifted Accept reads another representation
   const sameTarget = sameImpactTarget(before, after)
   if (!sameTarget && !readsCreatedObject(steps, probe, after, resourceIdsInJson)) return null
   const rec = probeRecord(steps, probe, after)
