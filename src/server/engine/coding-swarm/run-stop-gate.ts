@@ -8,7 +8,9 @@
  * Admission and cancellation are separate: an operator spend trip (`usd_budget` / `turn_budget`) only closes admission
  * (`open()` refuses every later turn), so a round already on the wire, which costs no LLM spend, still settles and
  * persists. The deadline timer stays armed behind it. The deadline closes admission of turns AND script rounds; when
- * proof rounds (`observe()`) are in flight, the abort waits for them to settle, at most `runSettleGraceMs`. Every other
+ * proof rounds (`observe()`) are in flight, the abort waits for them to settle, at most `runSettleGraceMs` past the
+ * deadline itself: the deadline sits one reserve inside the outer hard stop and the grace is half of it, so a trip that
+ * fires late (a blocked event loop) spends its grace instead of moving the settle past the hard stop. Every other
  * trip (operator cancel, failure) aborts the controller at once, also inside that grace.
  *
  * Teardown is `dispose()`: it clears the timer and aborts the controller WITHOUT a trip, so a run that ended on its own
@@ -162,13 +164,21 @@ export class RunStopGate {
     this.rt.telemetry.recordCounter('coding_swarm.deadline_settle.round_refused')
     throw new Error('the run deadline passed: no new round may start')
   }
-  /** The deadline passed: abort now, or once the proof rounds in flight settled (bounded by the settle grace). */
+  /** The deadline passed: abort now, or once the proof rounds in flight settled (at most the grace past the deadline). */
   private settleProofs(): void {
     if (this.deadlinePassed || this.signal.aborted) return
     this.deadlinePassed = true
-    if (this.activeProofs === 0 || this.settleGraceMs === 0) return this.abort('deadline')
+    const graceMs = this.settleGraceLeftMs()
+    if (this.activeProofs === 0 || graceMs === 0) return this.abort('deadline')
     this.rt.telemetry.recordCounter('coding_swarm.deadline_settle.deferred', this.activeProofs)
-    this.abortAfter(this.settleGraceMs, 'grace_expired')
+    this.abortAfter(graceMs, 'grace_expired')
+  }
+  /** What is left of the grace now: it ends `settleGraceMs` past the live deadline, however late the trip fired. */
+  private settleGraceLeftMs(): number {
+    const deadline = this.deadlineMs()
+    if (deadline === null) return 0
+    const leftMs = deadline + this.settleGraceMs - this.runtime.wallNow()
+    return Math.min(this.settleGraceMs, Math.max(0, leftMs))
   }
   private abortAfter(ms: number, why: 'proofs_settled' | 'grace_expired'): void {
     this.clearTimer()

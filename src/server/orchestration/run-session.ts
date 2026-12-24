@@ -57,7 +57,11 @@ import { loadRuntimeServerActionsFromStorage } from '../engine/probing-helpers.t
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
 import { runPrimaryOriginOf, sealRunEgress } from './run-egress-seal.ts'
 import { openRunDisposableObjects } from './run-disposable-objects-seed.ts'
-import { closeRunSession, startLivePostLoopReview } from './run-session-close.ts'
+import {
+  closeRunSession,
+  holdDrainForDeadlineUnwind,
+  startLivePostLoopReview,
+} from './run-session-close.ts'
 import { borrowRunLabExt, type ReleaseRunLabExt } from './run-lab-ext.ts'
 import { bindRunLabSensors, type RunLabSensors } from './run-lab-sensors.ts'
 import { seedAttachBootFacts } from './run-attach-boot-facts.ts'
@@ -149,6 +153,8 @@ export interface RunSession extends LiveRunSession {
   readonly forkUniverse: ReturnType<typeof runForkUniverseBinding>
   /** Aborted on close: the session-lifetime prewarms (lab DB discovery, the hot standby fork) stop with it. */
   readonly prewarmSignal: AbortSignal
+  /** Ends the drain-window hold of a Phase 1 unwinding past its deadline (`holdDrainForDeadlineUnwind`). */
+  readonly releaseUnwindHold: () => void
 }
 
 /**
@@ -527,6 +533,7 @@ export function openRunSession(
     turnSource: source.kind,
     preflight: classifyPreflightTargetHealth(approvedOrigins, priorQuarantine),
     prewarmSignal: dbPrewarm.signal,
+    releaseUnwindHold: holdDrainForDeadlineUnwind(graph, deadlineMs),
     get closed() {
       return closed
     },
