@@ -300,7 +300,10 @@ describe('c60-d5ed36487f: an overflowing Socket.IO payload overlaps the public-a
   test('TP clean twin c60-8cc1a83ec1: a non-overflowing heartbeat prefix on a distinct event never aliases', () => {
     assert.equal(overlap(heartbeats(32).join(RS), '6'), false)
     const ping = `42/billing,["presence_ping",{"seq":1}]`
-    assert.equal(overlap([...heartbeats(31), ping].join(RS), `40/billing,{"sid":"nsAnon31"}`), false)
+    assert.equal(
+      overlap([...heartbeats(31), ping].join(RS), `40/billing,{"sid":"nsAnon31"}`),
+      false,
+    )
     assert.equal(overlap(controlFlood(31), anonServed(1)), true)
   })
 

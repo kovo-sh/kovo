@@ -100,7 +100,10 @@ test('c60-c0c7d377c8: a read verb carrying a URL GraphQL mutation is no read', (
     }
   }
   // Clean twins: a URL-carried read query, a plain REST GET, and an unrelated parameter stay reads.
-  assert.equal(stepReadsState({ method: 'GET', pathAndQuery: `/graphql?query=${enc(READ_DOC)}` }), true)
+  assert.equal(
+    stepReadsState({ method: 'GET', pathAndQuery: `/graphql?query=${enc(READ_DOC)}` }),
+    true,
+  )
   assert.equal(stepReadsState({ method: 'GET', pathAndQuery: '/api/notes/note_1?locale=en' }), true)
   assert.equal(stepReadsState({ method: 'GET', pathAndQuery: '/graphql' }), true)
   assert.equal(stepReadsState({ method: 'GET' }), true)
@@ -127,7 +130,11 @@ test('c60-c0c7d377c8: raw application/graphql body + URL ?extensions= / ?operati
   }
   // Clean twin: the raw read document with no URL carrier (or an unrelated parameter) stays a read.
   assertRead(post('/graphql', raw), true, 'raw application/graphql read')
-  assertRead(post('/graphql?locale=en', raw), true, 'raw application/graphql read + unrelated param')
+  assertRead(
+    post('/graphql?locale=en', raw),
+    true,
+    'raw application/graphql read + unrelated param',
+  )
 })
 
 test('clean twins: no conflicting URL carrier keeps the read-only GraphQL POST a read', () => {
