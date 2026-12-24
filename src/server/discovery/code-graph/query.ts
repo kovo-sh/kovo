@@ -61,12 +61,13 @@ const symbols: Cmd = (s, [target]) => {
   return 1
 }
 
-const file: Cmd = (s, [rel]) => {
-  if (!rel) return usage(s, 'file requires <relPath>')
+const file: Cmd = (s, [target]) => {
+  if (!target) return usage(s, 'file requires <relPath>')
+  const rel = s.graphPath(target)
   const fRow = s.db.prepare('SELECT id, path, parse_errors FROM files WHERE path = ?').get(rel)
   if (!fRow) {
     const skip = codeGraphSkipOf(s.db, rel)
-    s.err.push(`kovo-graph: file not indexed: ${rel}${skip === null ? '' : ` (${skip})`}`)
+    s.err.push(`kovo-graph: file not indexed: ${target}${skip === null ? '' : ` (${skip})`}`)
     return 1
   }
   const f = rowOf(fRow, { id: 'int', path: 'str', parse_errors: 'int' })
@@ -254,29 +255,43 @@ function moduleScopeCallers(s: QuerySession, targetIds: readonly number[], rank:
   })
 }
 
+/**
+ * Name every same-name call site the closure could not follow: ambiguous names (several defs), and unique names whose
+ * receiver or import did not resolve. The latter carry one sample site, since stdout may hold nothing else.
+ */
 function reportFrontier(s: QuerySession, up: boolean, seedJson: string): void {
   const stmt = up
     ? s.db.prepare(
-        `SELECT d.name AS callee, u.cnt AS n, count(*) AS cnt
+        `SELECT d.name AS callee, u.cnt AS n, count(*) AS cnt, min(f.path || ':' || c.line) AS site
            FROM defs d JOIN name_counts u ON u.name = d.name
-             AND u.owned = CASE WHEN d.owner IS NULL THEN 0 ELSE 1 END AND u.cnt > 1
-           JOIN calls c ON c.callee = d.name AND c.receiver_kind <> 'expr'
+             AND u.owned = CASE WHEN d.owner IS NULL THEN 0 ELSE 1 END
+             AND (u.cnt > 1 OR u.target_id = d.id)
+           JOIN calls c ON c.callee = d.name AND (c.receiver_kind <> 'expr' OR u.cnt = 1)
+           JOIN files f ON f.id = c.file_id
            WHERE d.id IN (SELECT value FROM json_each(?))
              AND NOT EXISTS (SELECT 1 FROM call_edges e WHERE e.call_id = c.id)
            GROUP BY d.name, u.cnt`,
       )
     : s.db.prepare(
-        `SELECT c.callee, u.cnt AS n, count(*) AS cnt
+        `SELECT c.callee, u.cnt AS n, count(*) AS cnt, min(f.path || ':' || c.line) AS site
            FROM calls c JOIN name_counts u ON u.name = c.callee
-             AND u.owned = CASE WHEN c.receiver_kind = 'none' THEN 0 ELSE 1 END AND u.cnt > 1
+             AND u.owned = CASE WHEN c.receiver_kind = 'none' THEN 0 ELSE 1 END
+           JOIN files f ON f.id = c.file_id
            WHERE c.caller_id IN (SELECT value FROM json_each(?)) AND c.receiver_kind <> 'expr'
              AND NOT EXISTS (SELECT 1 FROM call_edges e WHERE e.call_id = c.id)
            GROUP BY c.callee, u.cnt`,
       )
-  const skipped = rowsOf(stmt.all(seedJson), { callee: 'str', n: 'int', cnt: 'int' })
+  const skipped = rowsOf(stmt.all(seedJson), {
+    callee: 'str',
+    n: 'int',
+    cnt: 'int',
+    site: 'str',
+  })
   for (const x of skipped) {
     s.err.push(
-      `kovo-graph: not followed: ${x.cnt} unresolved ambiguous call(s) to '${x.callee}' (${x.n} defs)`,
+      x.n === 1
+        ? `kovo-graph: not followed: ${x.cnt} unresolved unique-name call(s) to '${x.callee}' (1 def; e.g. ${x.site})`
+        : `kovo-graph: not followed: ${x.cnt} unresolved ambiguous call(s) to '${x.callee}' (${x.n} defs)`,
     )
   }
 }
