@@ -8,13 +8,17 @@
  *    protocol-private (`graphql-document-ops.ts` never exports it); callers take `isReadOnlyGraphqlPost`;
  *  - `constant-url-plane`: a `decodeProtocolRequest(..)` / `isReadOnlyGraphqlPost(..)` call that carries a body beside
  *    a constant `path`, or no `path` and no opaque spread: a body-only reader that drops every URL carrier;
- *  - `url-plane-fallback`: its `path` falls back to a constant (`x ?? '/'`, `opt || '/'`, `x ? x : '/'`), so a request
- *    whose URL plane is missing is silently read from its body alone;
- *  - `query-dropped`: its `path` is built from a `pathname` with neither `search` nor a `query` member beside it;
- *  - `body-query-parse`: `parseGraphqlExecutableDocument` over a `.query` envelope member (the hand-rolled codec).
- * Import aliases (`x as y`), `const` aliases, request objects / paths held in variables and object spreads are followed
- * inside one file; a request built by a helper function or a parameter is opaque to this rule.
- * Kept call sites ({@link KEPT}) are pinned one hit each to their function: a second hit or a stale entry fails.
+ *  - `url-plane-fallback`: its `path` falls back to a constant (`x ?? '/'`, `opt || '/'`, `x ? x : '/'`, a parameter or
+ *    destructuring default `{ path = '/' }`), so a request whose URL plane is missing is silently read from its body alone;
+ *  - `query-dropped`: its `path` is built from a `pathname`, or is the head of a `split('?')`, with neither `search` nor
+ *    a `query` member beside it;
+ *  - `body-query-parse`: `parseGraphqlExecutableDocument` over a `.query` envelope member (the hand-rolled codec), also
+ *    behind a string method or a fallback (`env.query.trim()`, `env.query ?? ''`).
+ * Import aliases (`x as y`), `const` / destructured / computed (`codec['decodeProtocolRequest']`) callee aliases, request
+ * objects / paths held in variables and object spreads are followed inside one file; a request built by a helper function
+ * or a parameter is opaque to this rule.
+ * Kept call sites ({@link KEPT}) are pinned one hit each to their function: a second hit, a stale entry or a deleted /
+ * renamed kept file fails.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
@@ -86,27 +90,55 @@ interface Hit {
   readonly text: string
 }
 
-const nameText = (n: ts.PropertyName | ts.BindingName | undefined): string | null =>
-  n && (ts.isIdentifier(n) || ts.isStringLiteral(n)) ? n.text : null
+function nameText(n: ts.PropertyName | ts.BindingName | undefined): string | null {
+  if (n === undefined) return null
+  if (ts.isComputedPropertyName(n))
+    return ts.isStringLiteralLike(n.expression) ? n.expression.text : null
+  return ts.isIdentifier(n) || ts.isStringLiteral(n) ? n.text : null
+}
 
-/** What a name is bound to: an initializer, or the member it destructures; `null` when opaque (parameter, import). */
+/**
+ * What a name is bound to: an initializer, the member or array slot it destructures, or a defaulted parameter; `null`
+ * when opaque (plain parameter, import). `fallback` is the default an absent value takes.
+ */
 type Binding =
   | { readonly kind: 'value'; readonly value: ts.Expression }
-  | { readonly kind: 'member'; readonly member: string }
-
-function bindingIn(name: ts.BindingName, init: ts.Expression | undefined, id: string) {
-  if (ts.isIdentifier(name))
-    return name.text === id
-      ? { hit: (init ? { kind: 'value', value: init } : null) as Binding | null }
-      : null
-  for (const el of name.elements) {
-    if (!ts.isBindingElement(el)) continue
-    if (ts.isIdentifier(el.name) && el.name.text === id) {
-      const member = el.dotDotDotToken ? null : nameText(el.propertyName ?? el.name)
-      return { hit: (member ? { kind: 'member', member } : null) as Binding | null }
+  | {
+      readonly kind: 'member'
+      readonly member: string
+      readonly fallback: ts.Expression | undefined
     }
+  | {
+      readonly kind: 'slot'
+      readonly of: ts.Expression | undefined
+      readonly index: number
+      readonly fallback: ts.Expression | undefined
+    }
+  | { readonly kind: 'param'; readonly fallback: ts.Expression }
+
+function bindingIn(
+  name: ts.BindingName,
+  init: ts.Expression | undefined,
+  id: string,
+): { readonly hit: Binding | null } | null {
+  if (ts.isIdentifier(name))
+    return name.text === id ? { hit: init ? { kind: 'value', value: init } : null } : null
+  const isArray = ts.isArrayBindingPattern(name)
+  for (const [index, el] of name.elements.entries()) {
+    if (!ts.isBindingElement(el) || !ts.isIdentifier(el.name) || el.name.text !== id) continue
+    if (el.dotDotDotToken) return { hit: null }
+    const fallback = el.initializer
+    if (isArray) return { hit: { kind: 'slot', of: init, index, fallback } }
+    const member = nameText(el.propertyName ?? el.name)
+    return { hit: member === null ? null : { kind: 'member', member, fallback } }
   }
   return null
+}
+
+function parameterBinding(p: ts.ParameterDeclaration, id: string) {
+  const found = bindingIn(p.name, undefined, id)
+  if (found === null || !ts.isIdentifier(p.name) || !p.initializer) return found
+  return { hit: { kind: 'param', fallback: p.initializer } satisfies Binding }
 }
 
 /** Lexically nearest declaration of `id` seen from `from`. */
@@ -114,7 +146,7 @@ function bindingOf(id: string, from: ts.Node): Binding | null {
   for (let scope: ts.Node | undefined = from.parent; scope; scope = scope.parent) {
     if (ts.isFunctionLike(scope))
       for (const p of scope.parameters) {
-        const found = bindingIn(p.name, undefined, id)
+        const found = parameterBinding(p, id)
         if (found) return found.hit
       }
     if (!ts.isBlock(scope) && !ts.isSourceFile(scope) && !ts.isCaseOrDefaultClause(scope)) continue
@@ -160,10 +192,51 @@ function membersRead(e: ts.Node, out: Set<string>, seen: Set<ts.Node>): Set<stri
     const b = bindingOf(e.text, e)
     if (b?.kind === 'member') out.add(b.member)
     else if (b?.kind === 'value') membersRead(b.value, out, seen)
+    else if (b?.kind === 'slot' && b.of) membersRead(b.of, out, seen)
     return out
   }
   ts.forEachChild(e, c => void membersRead(c, out, seen))
   return out
+}
+
+/** `x.split('?')` / `x.split('?', 1)`. */
+function isQuerySplit(e: ts.Expression): boolean {
+  const x = resolve(e)
+  if (!ts.isCallExpression(x)) return false
+  const callee = unwrapExpression(x.expression)
+  const by = x.arguments[0]
+  return (
+    ts.isPropertyAccessExpression(callee) &&
+    callee.name.text === 'split' &&
+    by !== undefined &&
+    ts.isStringLiteralLike(by) &&
+    by.text === '?'
+  )
+}
+
+/** Whether an expression reads the head of a `split('?')` (`split('?')[0]`, `const [p] = x.split('?')`). */
+function readsQuerySplitHead(e: ts.Node, seen: Set<ts.Node>): boolean {
+  if (seen.has(e)) return false
+  seen.add(e)
+  if (ts.isElementAccessExpression(e)) {
+    const at = unwrapExpression(e.argumentExpression)
+    if (ts.isNumericLiteral(at) && at.text === '0' && isQuerySplit(e.expression)) return true
+  }
+  if (ts.isIdentifier(e)) {
+    const b = bindingOf(e.text, e)
+    if (b?.kind === 'slot') return b.index === 0 && b.of !== undefined && isQuerySplit(b.of)
+    return b?.kind === 'value' && readsQuerySplitHead(b.value, seen)
+  }
+  // A member name is no variable read.
+  if (ts.isPropertyAccessExpression(e)) return readsQuerySplitHead(e.expression, seen)
+  return ts.forEachChild(e, c => readsQuerySplitHead(c, seen)) ?? false
+}
+
+/** Whether a name takes a constant default when its source is absent (`{ path = '/' }`, `(path = '/') =>`). */
+function hasConstantDefault(x: ts.Expression): boolean {
+  if (!ts.isIdentifier(x)) return false
+  const b = bindingOf(x.text, x)
+  return b !== null && b.kind !== 'value' && b.fallback !== undefined && isConstant(b.fallback)
 }
 
 interface RequestMembers {
@@ -203,6 +276,7 @@ function foldSpread(e: ts.Expression, m: RequestMembers): void {
 function pathShape(e: ts.Expression, m: RequestMembers): Shape | null {
   const x = resolve(e)
   if (isConstant(x)) return 'constant-url-plane'
+  if (hasConstantDefault(x)) return 'url-plane-fallback'
   if (ts.isBinaryExpression(x)) {
     const op = x.operatorToken.kind
     if (op === ts.SyntaxKind.QuestionQuestionToken && isConstant(x.right))
@@ -215,7 +289,8 @@ function pathShape(e: ts.Expression, m: RequestMembers): Shape | null {
   if (m.query) return null
   const read = membersRead(x, new Set(), new Set())
   const carriesQuery = ['search', 'searchParams', 'href'].some(k => read.has(k))
-  return read.has('pathname') && !carriesQuery ? 'query-dropped' : null
+  if (carriesQuery) return null
+  return read.has('pathname') || readsQuerySplitHead(x, new Set()) ? 'query-dropped' : null
 }
 
 /** The URL-plane defect of one request-reader argument, or `null` (sound, or not visible in this file). */
@@ -231,6 +306,37 @@ function requestShape(arg: ts.Expression | undefined): Shape | null {
   return pathShape(m.path, m)
 }
 
+/** String methods whose result is still the document text they were called on. */
+const TEXT_METHODS: ReadonlySet<string> = new Set([
+  'trim',
+  'trimStart',
+  'trimEnd',
+  'toString',
+  'valueOf',
+  'normalize',
+  'replace',
+  'replaceAll',
+  'slice',
+  'substring',
+  'concat',
+])
+
+/** The operands an expression may evaluate to: fallback and conditional arms, a string method's receiver. */
+function textOperands(x: ts.Expression): readonly ts.Expression[] {
+  if (ts.isBinaryExpression(x)) {
+    const op = x.operatorToken.kind
+    return op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken
+      ? [x.left, x.right]
+      : []
+  }
+  if (ts.isConditionalExpression(x)) return [x.whenTrue, x.whenFalse]
+  if (!ts.isCallExpression(x)) return []
+  const callee = unwrapExpression(x.expression)
+  if (ts.isPropertyAccessExpression(callee))
+    return TEXT_METHODS.has(callee.name.text) ? [callee.expression] : []
+  return ts.isIdentifier(callee) && callee.text === 'String' ? x.arguments : []
+}
+
 /** Whether `e` is an envelope's `query` member, followed through variables and the parameters of a local function. */
 function isQueryMember(e: ts.Expression, sf: ts.SourceFile, seen: Set<ts.Node>): boolean {
   const x = resolve(e)
@@ -238,10 +344,10 @@ function isQueryMember(e: ts.Expression, sf: ts.SourceFile, seen: Set<ts.Node>):
   seen.add(x)
   if (ts.isPropertyAccessExpression(x)) return x.name.text === 'query'
   if (ts.isElementAccessExpression(x))
-    return ts.isStringLiteral(x.argumentExpression) && x.argumentExpression.text === 'query'
-  if (!ts.isIdentifier(x)) return false
+    return ts.isStringLiteralLike(x.argumentExpression) && x.argumentExpression.text === 'query'
+  if (!ts.isIdentifier(x)) return textOperands(x).some(o => isQueryMember(o, sf, seen))
   const b = bindingOf(x.text, x)
-  if (b !== null) return b.kind === 'member' && b.member === 'query'
+  if (b !== null && b.kind !== 'param') return b.kind === 'member' && b.member === 'query'
   for (let f: ts.Node | undefined = x.parent; f; f = f.parent) {
     if (!ts.isFunctionLike(f)) continue
     const at = f.parameters.findIndex(p => nameText(p.name) === x.text)
@@ -301,7 +407,14 @@ function scan(sf: ts.SourceFile): Hit[] {
   const aliases = importAliases(sf)
   const calledName = (c: ts.CallExpression): string | null => {
     const e = resolve(c.expression)
-    if (ts.isIdentifier(e)) return aliases.get(e.text) ?? e.text
+    if (ts.isIdentifier(e)) {
+      const b = bindingOf(e.text, e)
+      return b?.kind === 'member' ? b.member : (aliases.get(e.text) ?? e.text)
+    }
+    if (ts.isElementAccessExpression(e)) {
+      const key = resolve(e.argumentExpression)
+      return ts.isStringLiteralLike(key) ? key.text : null
+    }
     return ts.isPropertyAccessExpression(e) ? e.name.text : null
   }
   const at = (n: ts.Node, shape: Shape): void =>
@@ -312,7 +425,8 @@ function scan(sf: ts.SourceFile): Hit[] {
       text: n.getText(sf).split('\n', 1)[0]!.slice(0, 100),
     })
   const visit = (n: ts.Node): void => {
-    if (ts.isIdentifier(n) && n.text === BODY_ONLY) at(n, 'body-only-classifier')
+    if ((ts.isIdentifier(n) || ts.isStringLiteralLike(n)) && n.text === BODY_ONLY)
+      at(n, 'body-only-classifier')
     if (ts.isCallExpression(n)) {
       const name = calledName(n)
       const arg = n.arguments[0]
@@ -365,6 +479,9 @@ function check(ctx: RepoInvariantContext): string[] {
       `${PRIMITIVE_FILE}: body-only-classifier: \`${BODY_ONLY}\` is exported; keep it protocol-private and export ` +
         `only the request-level \`${PRIMITIVE}\``,
     )
+  // A deleted or renamed kept file takes its pin with it: never a silent pass.
+  for (const file of new Set(KEPT.map(k => k.file)))
+    if (!ctx.exists(file)) out.push(`${file}: kept file vanished; move or delete its KEPT entries`)
   if (!ctx.exists(SRC)) return out
   for (const rel of ctx.files(SRC)) {
     if (!isProductionTs(rel) || rel.startsWith(PROTOCOL)) continue
@@ -403,8 +520,25 @@ const PRIMITIVE_CLEAN = [
 ].join('\n')
 const BROWSER = `${SRC}/boundary/browser/scoped-browser-request-policy.ts`
 const ORACLE = `${SRC}/verify/step-read.ts`
-const ADMISSION = KEPT[0]!.file
+/** One pinned call site as its kept file shows it. */
+const keptSource = (k: Kept): string => {
+  switch (k.shape) {
+    case 'body-query-parse':
+      return `export const ${k.fn} = body => parseGraphqlExecutableDocument(JSON.parse(body).query, null).ok\n`
+    case 'constant-url-plane':
+      return `export const ${k.fn} = body => !decodeProtocolRequest({ method: 'POST', path: '/', body }).isReadOperation\n`
+    case 'url-plane-fallback':
+      return `export const ${k.fn} = step => decodeProtocolRequest({ path: step.pathAndQuery ?? '/', body: step.body })\n`
+    case 'body-only-classifier':
+    case 'query-dropped':
+      throw new Error(`no kept call site may show ${k.shape}`)
+  }
+}
+const KEPT_FILES: Readonly<Record<string, string>> = Object.fromEntries(
+  KEPT.map(k => [k.file, keptSource(k)]),
+)
 const CLEAN: Readonly<Record<string, string>> = {
+  ...KEPT_FILES,
   [PRIMITIVE_FILE]: PRIMITIVE_CLEAN,
   [BROWSER]: [
     "import { isReadOnlyGraphqlPost } from '../../protocol/graphql-document-ops.ts'",
@@ -417,10 +551,13 @@ const CLEAN: Readonly<Record<string, string>> = {
     "import { isReadOnlyGraphqlPost as read } from '../../protocol/graphql-document-ops.ts'",
     'export const isRead = step => step.pathAndQuery !== undefined && read({ path: step.pathAndQuery, body: step.body })',
     'export const decodeStep = step => decodeProtocolRequest({ ...step, method: "POST" })',
+    'export const own = ({ path, body }) => decodeProtocolRequest({ path, body })',
+    "export const noFragment = step => decodeProtocolRequest({ path: step.target.split('#')[0], body: step.body })",
+    "export const split = (step, query) => decodeProtocolRequest({ path: step.target.split('?')[0], query, body: step.body })",
+    "export const viaMember = (codec, step) => codec['decodeProtocolRequest']({ path: step.pathAndQuery, body: step.body })",
+    'export const document = text => parseGraphqlExecutableDocument(text.trim(), null).ok',
     '',
   ].join('\n'),
-  [ADMISSION]:
-    "export const inspectJsonRpcPayloadWith = body => !decodeProtocolRequest({ method: 'POST', path: '/', body }).isReadOperation\n",
 }
 const VIOLATING: Readonly<Record<string, string>> = {
   ...CLEAN,
@@ -440,6 +577,14 @@ const VIOLATING: Readonly<Record<string, string>> = {
     'export const noPath = body => decode ({ method: "POST", body }).isReadOperation',
     "export const held = body => { const req = { path: '/graphql', body }; return decode(req).isReadOperation }",
     'export const hand = body => parseGraphqlExecutableDocument(JSON.parse(body).query, null).ok',
+    "export const splitHead = step => decode({ path: step.target.split('?')[0], body: step.body })",
+    "export const splitSlot = step => { const [path] = step.target.split('?', 1); return decode({ path, body: step.body }) }",
+    "export const defaulted = step => { const { path = '/', body } = step; return decode({ path, body }) }",
+    "export const defaultedParam = ({ path = '/', body }) => decode({ path, body })",
+    'export const trimmed = env => parseGraphqlExecutableDocument(env.query.trim(), null).ok',
+    "export const orEmpty = env => parseGraphqlExecutableDocument(env.query ?? '', null).ok",
+    "export const destructured = (codec, body) => { const { decodeProtocolRequest: d } = codec; return d({ path: '/', body }) }",
+    "export const computed = (codec, body) => codec['decodeProtocolRequest']({ path: '/', body })",
     '',
   ].join('\n'),
 }

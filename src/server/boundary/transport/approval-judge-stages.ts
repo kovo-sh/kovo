@@ -11,7 +11,7 @@ import type {
   LeaseEligibilityResult,
   LeaseMatchContext,
 } from '../../approval-pattern.ts'
-import { evaluateScopeRequest, isReadOnlyHttpMethod } from '../../core/scope/policy.ts'
+import { evaluateScopeRequest, isReadOnlyEgressRequest } from '../../core/scope/policy.ts'
 import type { EnvironmentMode, MethodOverrideDetection } from '../../core/scope/policy.ts'
 import { isPrivilegeOrCredentialPath } from '../../../domain.ts'
 import type { ApprovedEndpointPattern } from '../../../domain.ts'
@@ -115,9 +115,10 @@ export function evaluateEnvironmentContractStage(
           stage: 'hard_escalation',
         }
       }
-      const readOnly =
-        !override.hasOverride &&
-        isReadOnlyHttpMethod(override.effectiveMethod, input.bodyPreview ?? null)
+      const readOnly = isReadOnlyEgressRequest(
+        { method, pathAndQuery, headers: input.headers, body: input.bodyPreview },
+        override,
+      )
       return {
         decision: 'approve',
         decidedBy: 'auto-review:environment',
@@ -363,12 +364,18 @@ export function evaluateRouteAndFastPathStage(
     }
   }
 
-  // Stage 1C — Monotone deterministic fast path (zero LLM cost). Only safe HTTP methods and
-  // host-verified read-only GraphQL queries auto-approve, and only when the host-computed floor is
-  // `low`; every mutating request (any path/body vocabulary) goes to the Stage 2 Safety Judge.
+  // Stage 1C — Monotone deterministic fast path (zero LLM cost). Only safe HTTP reads (whole-request state effect
+  // `read`, never a URL GraphQL mutation / persisted / repeated carrier) and host-verified read-only GraphQL queries
+  // auto-approve, and only when the host-computed floor is `low`; every mutating request (any path/body vocabulary)
+  // goes to the Stage 2 Safety Judge.
   const hostFloor = facts.hostFloor
   if (override.hasOverride || input.isRaceBurst || hostFloor !== 'low') return null
-  if (isReadOnlyHttpMethod(method, input.bodyPreview ?? null)) {
+  if (
+    isReadOnlyEgressRequest(
+      { method, pathAndQuery, headers: input.headers, body: input.bodyPreview },
+      override,
+    )
+  ) {
     return {
       decision: 'approve',
       decidedBy: 'auto-review:rule',
