@@ -391,8 +391,8 @@ export function createSeamKernelPort(
         ? { kind: 'live', counters: Object.fromEntries(st.counters) }
         : { kind: 'unavailable', reason: 'seam_kernel_state_counters_unbound' },
     listOracles: () => proveHost.listOracles(),
-    // The round itself never settles; its admitted planted owner readbacks settle as tracked two-round proofs. An
-    // agent's own round (`off`) sweeps nothing: its outcome carries no auto-matrix rows (DJBLH S2a).
+    // The round itself never settles; its admitted planted owner readbacks settle as tracked two-round proofs,
+    // each admitted by the caller (`gated`); an `off` round sweeps nothing and carries no auto-matrix rows.
     runExploreScript: async input => {
       if (!draining) return tracked(runTrackedExplore(input))
       st.bump('kernel.explore_refused_after_close')
