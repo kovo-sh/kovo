@@ -41,6 +41,10 @@ import {
 } from '../../tests/helpers/dj-dbop-bracket.ts'
 import { baselineCellOf, type ModelEvaluator, type ModelSeed } from './clean-twin-model-cells.mts'
 import { CSWSH_PIN_KEY, cswshSeedsOf } from './clean-twin-corpus-cswsh-seeds.mts'
+import {
+  SQL_CONTAINMENT_PIN_KEY,
+  sqlContainmentSeedsOf,
+} from './clean-twin-corpus-sql-containment-seeds.mts'
 import { FIELD_MASK_PIN_KEY, fieldMaskSeedsOf } from './clean-twin-corpus-field-mask-seeds.mts'
 import {
   OWNER_DEMOTION_PIN_KEY,
@@ -274,6 +278,8 @@ export interface CorpusSeeds {
   readonly fieldMask: FuzzFixture[]
   /** Every confirming TP capability-readback `bh83Pins` input (`clean-twin-corpus-owner-demotion-seeds.mts`): Family AF's seeds. */
   readonly ownerDemotion: FuzzFixture[]
+  /** Every confirming TP `sqlContainmentPins` round (`clean-twin-corpus-sql-containment-seeds.mts`): Family AL's seeds. */
+  readonly sqlContainment: FuzzFixture[]
   /** Every confirming TP Mode-2 `browser_exec` (`cross_origin_message`) sealer pin, as a causal capsule. */
   readonly browserExecMessage: FuzzFixture[]
 }
@@ -312,6 +318,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const cswsh: FuzzFixture[] = []
   const fieldMask: FuzzFixture[] = []
   const ownerDemotion: FuzzFixture[] = []
+  const sqlContainment: FuzzFixture[] = []
   const browserExecMessage: FuzzFixture[] = []
   for (const file of readdirSync(dir)
     .filter(f => f.endsWith('.json'))
@@ -329,6 +336,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       fieldMask.push(...fieldMaskSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(OWNER_DEMOTION_PIN_KEY))
       ownerDemotion.push(...ownerDemotionSeedsOf(file, JSON.parse(text) as unknown))
+    if (text.includes(SQL_CONTAINMENT_PIN_KEY))
+      sqlContainment.push(...sqlContainmentSeedsOf(file, JSON.parse(text) as unknown))
     if (!text.includes(PIN_KEY)) continue
     const parsed: unknown = JSON.parse(text)
     if (!isRec(parsed)) continue
@@ -357,6 +366,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     cswsh,
     fieldMask,
     ownerDemotion,
+    sqlContainment,
     browserExecMessage,
   }
 }
