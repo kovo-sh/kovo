@@ -246,7 +246,10 @@ function readCurrentFindings(db: DatabaseSync, run: Row): FindingCitations[] {
   return rows.flatMap(r => {
     const finding = safeJsonParse<Row | null>(text(r.finding), null)
     const superseded = r.superseded_by_finding_id ?? finding?.supersededByFindingId
-    if (superseded || !isCurrentGoalRevisionFinding({ goalRevision: revisionOf(r) }, revisionOf(run)))
+    if (
+      superseded ||
+      !isCurrentGoalRevisionFinding({ goalRevision: revisionOf(r) }, revisionOf(run))
+    )
       return []
     return [
       {

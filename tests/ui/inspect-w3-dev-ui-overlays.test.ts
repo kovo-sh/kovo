@@ -62,7 +62,9 @@ function ensureFreshBuild(): void {
     existsSync(join(BUILD, 'server', 'server.js')) &&
     existsSync(assets) &&
     readdirSync(assets).some(
-      f => f.endsWith('.js') && readFileSync(join(assets, f), 'utf8').includes('dev-graph-overlay-bar'),
+      f =>
+        f.endsWith('.js') &&
+        readFileSync(join(assets, f), 'utf8').includes('dev-graph-overlay-bar'),
     )
   if (!fresh) execFileSync('npm', ['run', 'build'], { cwd: ROOT, stdio: 'pipe' })
 }
@@ -262,16 +264,11 @@ async function startInspectCli(
     '--ui-build',
     BUILD,
   ]
-  const { child } = spawnDisposable(
-    t,
-    process.execPath,
-    [...HARDENED, ...args, ...overlayArgs],
-    {
-      cwd: ROOT,
-      env: { ...process.env, NODE_ENV: 'test', KOVO_ALLOW_UNHARDENED_NODE_FOR_TEST: '1' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  )
+  const { child } = spawnDisposable(t, process.execPath, [...HARDENED, ...args, ...overlayArgs], {
+    cwd: ROOT,
+    env: { ...process.env, NODE_ENV: 'test', KOVO_ALLOW_UNHARDENED_NODE_FOR_TEST: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
   let out = ''
   child.stderr?.on('data', chunk => (out += chunk))
   return new Promise<string>((resolveUrl, rejectUrl) => {
@@ -640,11 +637,16 @@ test(
     const badgeOf = (id: string) => page.locator(`[data-n="${id}"]`).getByTestId('dev-node-overlay')
     const badge = badgeOf(s.workerId)
     assert.equal(await badge.getByTestId('dev-node-targets').innerText(), '1/2 targets')
-    assert.match((await badge.getAttribute('title')) ?? '', /\/api\/notes\/:id · 2 exchanges · note reads/)
+    assert.match(
+      (await badge.getAttribute('title')) ?? '',
+      /\/api\/notes\/:id · 2 exchanges · note reads/,
+    )
     assert.deepEqual(
       await badge
         .locator('[data-finding-label]')
-        .evaluateAll(els => els.map(e => `${e.getAttribute('data-finding-label')}:${e.textContent}`)),
+        .evaluateAll(els =>
+          els.map(e => `${e.getAttribute('data-finding-label')}:${e.textContent}`),
+        ),
       ['falsePositive:FP 1'],
     )
     assert.equal(await badgeOf(other).getByTestId('dev-node-targets').innerText(), '0/2 targets')
@@ -664,7 +666,9 @@ test(
           barBottom: rect('[data-testid="dev-graph-overlay-bar"]').bottom,
           phasesTop: rect('[data-wf-topbar]').top,
           covered: [...document.querySelectorAll('[data-wf-kind="worker"]')].some(card => {
-            const b = card.querySelector('[data-testid="dev-node-overlay"]')!.getBoundingClientRect()
+            const b = card
+              .querySelector('[data-testid="dev-node-overlay"]')!
+              .getBoundingClientRect()
             const turns = card.querySelector('[data-wf-turns]')!.getBoundingClientRect()
             const next = card.nextElementSibling?.getBoundingClientRect()
             return b.top < turns.bottom - 2 || (!!next && next.top > b.top && b.bottom > next.top)

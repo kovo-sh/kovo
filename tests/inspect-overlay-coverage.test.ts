@@ -199,7 +199,8 @@ function seedWorkerFindings(f: Seeded): string {
     exchange('sub-put', `${second}::w:w2`, 'PUT', '/api/boards/b1')
     db.prepare(`INSERT INTO evidence (id, run_id, assignment_id, scope_revision, goal_revision, title, kind, created_at)
       VALUES ('ev-second', ?, ?, 0, ?, 'e', 'note', 1)`).run(f.runId, second, run.goalRevision)
-    const insertF = db.prepare(`INSERT INTO findings (id, run_id, asset_id, goal_revision, check_id, case_id,
+    const insertF =
+      db.prepare(`INSERT INTO findings (id, run_id, asset_id, goal_revision, check_id, case_id,
       finding_kind, source_origins, superseded_by_finding_id, finding)
       VALUES (?, ?, 'asset', ?, 'chain', ?, 'multi_step_chain', '[]', ?, ?)`)
     const finding = (
