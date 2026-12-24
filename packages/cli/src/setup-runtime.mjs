@@ -46,14 +46,15 @@ export function runtimeFlag(ctx, flags) {
  * passed before Kovo had a VM keeps its native engine. Switching engines stops the old sandbox and drops the CLI
  * session: it belongs to the old server's data, and the start step mints the new server's.
  * @param {object} ctx @param {object} flags @param {RuntimeChoiceDeps} deps @param {string} home @param {SetupState} state
- * @returns {Promise<{ state: SetupState, note: string | null }>} `note` prefixes this call's envelope message
+ * @returns {Promise<{ state: SetupState, note: string | null }>} `note` prefixes this call's envelope message: the call that
+ *   makes a decision says why, later calls that keep it do not repeat it
  */
 export async function chooseLinuxRuntime(ctx, flags, deps, home, state) {
   if (ctx.platform !== 'linux') return { state, note: null }
   const requested = runtimeFlag(ctx, flags)
   const recorded = state.runtime !== undefined || isPassed(state.steps.runtime)
   const keep = requested === null && recorded && !(pendingFallback(state) && !runtimeJobRunning(home, state, ctx))
-  if (keep) return { state, note: fallbackNote(state) }
+  if (keep) return { state, note: null }
   const setting = requested ?? 'vm'
   const kvm = setting === 'vm' ? await deps.probeKvm(ctx) : { kind: 'kvm' }
   const previous = linuxEngine(state)
@@ -65,7 +66,11 @@ export async function chooseLinuxRuntime(ctx, flags, deps, home, state) {
   saveSetupState(home, chosen.state)
   if (pendingFallback(state) && linuxEngine(chosen.state) === 'vm')
     return { state: chosen.state, note: 'This user can use /dev/kvm now, so Kovo runs on the Kovo VM.' }
-  if (!chosen.engineChanged) return { state: chosen.state, note: fallbackNote(chosen.state) }
+  if (!chosen.engineChanged) {
+    // The re-probe of a fallback that found the same thing decided nothing new.
+    const same = requested === null && state.runtime?.fallback === chosen.state.runtime?.fallback
+    return { state: chosen.state, note: same ? null : fallbackNote(chosen.state) }
+  }
   const engine = linuxEngine(chosen.state) === 'vm' ? 'the Kovo VM' : 'Docker on this machine'
   const why = fallbackNote(chosen.state)
   return { state: chosen.state, note: `${why ? `${why} ` : ''}Kovo now runs on ${engine}; setup prepares and starts it again.` }

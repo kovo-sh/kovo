@@ -76,9 +76,8 @@ test('stopLabJob: a running boot is signalled, and its record says it was stoppe
   assert.ok(signalled.length >= 1 && Math.abs(signalled[0]) === process.pid)
   const poll = jobs.peekJob(home, setupJobs.labJobName(repo), Date.now())
   assert.equal(poll?.kind, 'finished')
-  assert.equal(poll.result.kind, 'error')
+  assert.equal(poll.result.kind, 'cancelled')
   assert.match(poll.result.reason, /stopped by `kovo lab down` while it was building web/)
-  assert.match(poll.result.reason, /kovo lab boot --json/)
 })
 
 test('stopLabJob: no job is idle, and a job that outlives the wait fails without a finished record', async t => {
@@ -184,10 +183,14 @@ test('a running build step republishes its elapsed time, and an Emulate build sa
     /^building emulate \(4 min so far; it installs emulate@0\.15\.0 from the npm registry/,
   )
   assert.equal(
-    progress.buildProgress({ label: 'building web', step: 2, total: 5 }, 10_000, false, subject, {
-      step: null,
-      output: null,
-    }).label,
+    progress.buildProgress(
+      { label: 'building web', step: 2, total: 5 },
+      10_000,
+      false,
+      subject,
+      { step: null, output: null },
+      10_000,
+    ).label,
     'building web (under a minute so far)',
   )
 })

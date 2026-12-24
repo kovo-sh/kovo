@@ -48,7 +48,8 @@ export const LAB_BOOT = 'kovo lab boot --json'
  *   | JobError} StartResult
  * @typedef {{ kind: 'error', reason: string, fixes: import('./lab-network.mjs').KovoFix[] }} JobError `fixes`: the
  *   commands that resolve it, before the job is retried
- * @typedef {Exclude<LabBootResult, { kind: 'ready' }> | JobError
+ * @typedef {{ kind: 'cancelled', reason: string }} JobCancelled `kovo lab down` stopped the job (`lab-lock.mjs`)
+ * @typedef {Exclude<LabBootResult, { kind: 'ready' }> | JobError | JobCancelled
  *   | (Extract<LabBootResult, { kind: 'ready' }> & { hostPorts: import('./lab-vm.mjs').PublishResult })} LabJobResult
  *   `hostPorts`: the lab's published ports forwarded from host 127.0.0.1 (Kovo VM; none on a native engine)
  * @typedef {Exclude<import('./runtime/windows.mjs').InstallResult, { kind: 'ready' }> | { kind: 'ready', engine: string }
@@ -593,6 +594,8 @@ export const labBootFixes = result =>
         [remediation('Run the command of the option the user picks (data.vendorQuestions), then boot again', LAB_BOOT)]
       : result.kind === 'lab_file_missing'
         ? [remediation(`Read ${LAB_FILE_GUIDE}, write the lab file, then boot the lab`, LAB_BOOT)]
+        : result.kind === 'cancelled'
+          ? [remediation('Boot the lab again', LAB_BOOT)]
         : [...kovoFixes(result), remediation(FIX_THEN_RETRY[result.kind === 'failed' ? result.fixBy : 'kovo'], LAB_BOOT)]
 
 const VENDOR_OR_ENTRY = {
@@ -600,7 +603,11 @@ const VENDOR_OR_ENTRY = {
   vendor_choice: 'Ask the user how the lab should reach each vendor.',
 }
 
-/** A finished lab job result as a setup step outcome. @param {LabJobResult} result */
+/**
+ * A finished lab job result as a setup step outcome. A `pending` one (the agent moves next, nothing failed) names the
+ * envelope `status` it is reported with.
+ * @param {LabJobResult} result
+ */
 export const labOutcome = (result, data) =>
   result.kind === 'ready'
     ? completed(data)
@@ -609,10 +616,13 @@ export const labOutcome = (result, data) =>
       : result.kind === 'lab_file_missing'
         ? {
             kind: 'pending',
+            status: 'lab_file_needed',
             reason: `The app is chosen. Next, write its lab file: ${result.path} does not exist yet.`,
             fixes: labBootFixes(result),
             data,
           }
+        : result.kind === 'cancelled'
+          ? { kind: 'pending', status: 'ok', reason: result.reason, fixes: labBootFixes(result), data }
         : { ...failed(result.kind === 'failed' ? result.hint : result.reason, labBootFixes(result)), data }
 
 /** Envelope data (health, logs) of a finished lab job. @param {LabJobResult} result */
@@ -622,6 +632,8 @@ export function labData(result) {
       return { candidates: result.candidates, buildHosts: result.buildHosts }
     case 'lab_file_missing':
       return { labFile: { kind: 'missing' } }
+    case 'cancelled':
+      return { job: { kind: 'cancelled' } }
     case 'vendor_choice':
       return { vendorQuestions: result.questions }
     case 'error':

@@ -1,7 +1,8 @@
 // The sign-in checks of `kovo persona test`: sign in as each persona on the server, say its verdict and the next step, and
 // mark the personas that repeat an account.
 import { duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, repeatsSignInName } from './persona-duplicates.mjs'
-import { describeSignInObservation, parseSignInObservation, signInObservationFix } from './persona-sign-in-observed.mjs'
+import { installUpdate } from './install-update.mjs'
+import { blockedByKovo, describeSignInObservation, parseSignInObservation, signInObservationFix } from './persona-sign-in-observed.mjs'
 import { removeEach, subject } from './persona-test-output.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { RpcServerError, rpcCall } from './rpc.mjs'
@@ -203,10 +204,13 @@ export async function checkSignIn(ctx, conn, flags, project, persona, words) {
   // already carries the provider's own message in data.check.signIn, so only a human line quotes it.
   const signIn = check.signIn
   const saw = signIn === null ? '' : ` ${describeSignInObservation(signIn, words)}`
-  if (signIn !== null && signInObservationFix(signIn, [persona.handle], project.projectId) !== null) {
+  // Only a refusal of Kovo's own asks GitHub whether a newer Kovo exists.
+  /** @type {import('./install-update.mjs').InstallUpdate} */
+  const update = signIn !== null && blockedByKovo(signIn) ? await installUpdate(ctx) : { kind: 'unknown', command: 'kovo upgrade' }
+  if (signIn !== null && signInObservationFix(signIn, [persona.handle], project.projectId, update) !== null) {
     return { status: 'error', check, say: handles => ({
       message: `${subject(handles)} did not sign in (${check.outcome}).${observed}${saw}`,
-      fixes: signInObservationFix(signIn, handles, project.projectId) ?? [], facts: null,
+      fixes: signInObservationFix(signIn, handles, project.projectId, update) ?? [], facts: null,
     }) }
   }
   const refused = refusedAfterSignIn(check, persona)

@@ -3,6 +3,8 @@ import { httpRequest } from './http.mjs'
 import { DEFAULT_IMAGE_TAG, compareVersions } from './version.mjs'
 
 export const RELEASES_LATEST_API = 'https://api.github.com/repos/kovo-sh/kovo/releases/latest'
+const COMMITS_API = 'https://api.github.com/repos/kovo-sh/kovo/commits'
+const LOOKUP_TIMEOUT_MS = 1_500
 export const UPGRADE_COMMAND = 'npx @kovo-sh/cli@latest upgrade'
 const RELEASE_TAG_RE = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
@@ -16,25 +18,20 @@ export function compareReleaseTags(a, b) {
 }
 
 /**
- * Latest published Kovo release tag (`vX.Y.Z`) from the public GitHub API, or null. One anonymous
- * GET (no tokens, no telemetry), hard `timeoutMs` deadline, never throws.
+ * One anonymous GET of the public GitHub API (no tokens, no telemetry) read by `parse`, or null. Hard `timeoutMs`
+ * deadline, never throws.
+ * @template T @param {object} ctx @param {string} url @param {string} accept @param {number} timeoutMs
+ * @param {(text: string) => T | null} parse @returns {Promise<T | null>}
  */
-export async function fetchLatestReleaseTag(ctx, { timeoutMs = 1_500 } = {}) {
+async function githubGet(ctx, url, accept, timeoutMs, parse) {
   const request = ctx.request ?? httpRequest
   let timer
   const deadline = new Promise(resolve => { timer = setTimeout(() => resolve(null), timeoutMs) })
   const attempt = (async () => {
     try {
-      const res = await request(RELEASES_LATEST_API, {
-        method: 'GET',
-        headers: { accept: 'application/vnd.github+json', 'user-agent': 'kovo' },
-        timeoutMs,
-      })
+      const res = await request(url, { method: 'GET', headers: { accept, 'user-agent': 'kovo' }, timeoutMs })
       if (res.status !== 200 || String(res.text ?? '').length > 512 * 1024) return null
-      const body = JSON.parse(res.text)
-      const tag = typeof body?.tag_name === 'string' ? body.tag_name.trim() : ''
-      if (body?.draft === true || body?.prerelease === true || !RELEASE_TAG_RE.test(tag)) return null
-      return tag.startsWith('v') ? tag : `v${tag}`
+      return parse(res.text)
     } catch {
       return null
     }
@@ -44,6 +41,25 @@ export async function fetchLatestReleaseTag(ctx, { timeoutMs = 1_500 } = {}) {
   } finally {
     clearTimeout(timer)
   }
+}
+
+/** Latest published Kovo release tag (`vX.Y.Z`), or null when GitHub did not say. */
+export async function fetchLatestReleaseTag(ctx, { timeoutMs = LOOKUP_TIMEOUT_MS } = {}) {
+  return githubGet(ctx, RELEASES_LATEST_API, 'application/vnd.github+json', timeoutMs, text => {
+    const body = JSON.parse(text)
+    const tag = typeof body?.tag_name === 'string' ? body.tag_name.trim() : ''
+    if (body?.draft === true || body?.prerelease === true || !RELEASE_TAG_RE.test(tag)) return null
+    return tag.startsWith('v') ? tag : `v${tag}`
+  })
+}
+
+/** The newest commit of a git ref (branch, tag or commit), or null when GitHub did not say. @param {string} ref */
+export async function fetchNewestCommit(ctx, ref) {
+  const url = `${COMMITS_API}/${encodeURIComponent(ref)}`
+  return githubGet(ctx, url, 'application/vnd.github.sha', LOOKUP_TIMEOUT_MS, text => {
+    const sha = text.trim()
+    return /^[0-9a-f]{40}$/.test(sha) ? sha : null
+  })
 }
 
 /**

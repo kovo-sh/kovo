@@ -192,9 +192,12 @@ export async function needsHuman(ctx, reasons, steps) {
       `The sandbox needs a one-time system change: ${reasons.join('; ')}. The script makes only the changes ` +
       `Kovo's sandbox needs: ${numbered(steps.map(s => s.change))}. To undo them later: ${numbered(steps.map(s => s.undo))}.`,
     script: { changes: steps.map(({ change, undo }) => ({ change, undo })) },
-    action: kvm.kind === 'kvm_group' ? `Quickest: ${kvm.title.replace(/^./, c => c.toLowerCase())} (\`${kvm.command}\`). Or: ${fix}` : fix,
-    // The command matches the route the action leads with.
-    resumeCommand: kvm.kind === 'kvm_group' ? kvm.command : RESUME_COMMAND,
+    action: fix,
+    resumeCommand: RESUME_COMMAND,
+    // Its command works only after an admin step and a new login, so it never leads.
+    later: kvm.kind === 'kvm_group'
+      ? [{ title: `Instead of the script, only after an admin step and a new login: ${kvm.title}`, command: kvm.command }]
+      : [],
   }
 }
 
