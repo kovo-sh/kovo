@@ -15,7 +15,7 @@ import { PersonaAuthError } from './persona-auth-types.ts'
 import type { PlaywrightFormCookie, PlaywrightFormPage } from './persona-auth-types.ts'
 import { normalizeHostname, registrableDomain } from '../../public-suffix.ts'
 import { bearerOf, cookieCodec } from './auth-credential-codec.ts'
-import { cookieDomainMatchesHost } from '../../core/http/cookie-scope.ts'
+import { recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
 
 /**
  * Registrable-domain scoping is backed by the vendored Public Suffix List
@@ -103,9 +103,9 @@ export function isExactAllowlistedOrigin(origin: string, allowlist: readonly str
   })
 }
 
-/** Allowlist-host cookie scope of the credential profiles (an exact or parent-domain match of an allowlisted host). */
+/** Allowlist-host cookie scope of the credential profiles: some allowlisted host receives a cookie recorded for `domain`. */
 export function cookieDomainInAllowlist(domain: string, allowlist: readonly string[]): boolean {
-  return allowedHostnames(allowlist).some(allowed => cookieDomainMatchesHost(domain, allowed))
+  return allowedHostnames(allowlist).some(allowed => recordedCookieAdmitsHost(domain, allowed))
 }
 
 export function buildImportedBundle(params: {
@@ -113,7 +113,7 @@ export function buildImportedBundle(params: {
   headersByOrigin: Map<string, Record<string, string>>
   storageByOrigin: Map<string, PersonaStorageSnapshot>
   allowlist: readonly string[]
-  /** Browser-captured cookies are already context-scoped; bind unmatched mock/edge domains here. */
+  /** The origin whose headers and cookies lead the session when it is in scope. */
   fallbackOrigin?: string
 }): { session: MintedPersonaSession; origins: string[] } {
   const knownOrigins = allowlistOrigins(params.allowlist)
@@ -122,19 +122,9 @@ export function buildImportedBundle(params: {
   const origins = new Set<string>()
   const attachments: NonNullable<PersonaCredentialBundle['attachments']> = []
 
-  let cookies = params.cookies.filter(cookie =>
+  const cookies = params.cookies.filter(cookie =>
     cookieDomainInAllowlist(cookie.domain, params.allowlist),
   )
-  if (
-    !cookies.length &&
-    params.cookies.length &&
-    params.fallbackOrigin &&
-    isAllowedOrigin(params.fallbackOrigin)
-  ) {
-    const fallbackHost = new URL(params.fallbackOrigin).hostname
-    cookies = params.cookies.map(cookie => ({ ...cookie, domain: fallbackHost }))
-    origins.add(params.fallbackOrigin)
-  }
 
   for (const origin of params.headersByOrigin.keys()) {
     if (isAllowedOrigin(origin)) origins.add(origin)
@@ -146,7 +136,7 @@ export function buildImportedBundle(params: {
     // Derive origins from cookie domains + allowlist so a cookie-only import still scopes.
     for (const origin of knownOrigins) {
       const host = new URL(origin).hostname
-      if (cookies.some(cookie => cookieDomainMatchesHost(cookie.domain, host))) origins.add(origin)
+      if (cookies.some(cookie => recordedCookieAdmitsHost(cookie.domain, host))) origins.add(origin)
     }
   }
 
@@ -154,7 +144,7 @@ export function buildImportedBundle(params: {
   for (const origin of knownOrigins) {
     if (origins.has(origin)) continue
     const host = new URL(origin).hostname
-    if (cookies.some(cookie => cookieDomainMatchesHost(cookie.domain, host))) origins.add(origin)
+    if (cookies.some(cookie => recordedCookieAdmitsHost(cookie.domain, host))) origins.add(origin)
   }
 
   for (const origin of origins) {
@@ -215,7 +205,7 @@ export function buildImportedBundle(params: {
   const bearer = bearerOf(authorization)
   const applicableCookies = primaryOrigin
     ? cookies.filter(cookie =>
-        cookieDomainMatchesHost(cookie.domain, new URL(primaryOrigin).hostname),
+        recordedCookieAdmitsHost(cookie.domain, new URL(primaryOrigin).hostname),
       )
     : cookies
   const cookieHeader = cookieCodec.serializeCookieHeader(

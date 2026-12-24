@@ -27,7 +27,7 @@ import {
   extractCsrfFromBody,
 } from '../../core/http/csrf-extract.ts'
 import type { JsonLoginReplayProbe } from './persona-auth-json-bundle.ts'
-import { cookieDomainMatchesHost } from '../../core/http/cookie-scope.ts'
+import { recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
 import { defaultUserAgent } from '../transport/transport-config.ts'
 import {
   frameForSessionOrigin,
@@ -374,7 +374,7 @@ export async function jsonLoginStrategy(
     csrfCookies = (prefetched?.cookies ?? []).filter(
       cookie =>
         (!cookie.secure || loginTarget.url.protocol === 'https:') &&
-        cookieDomainMatchesHost(cookie.domain, loginTarget.url.hostname),
+        recordedCookieAdmitsHost(cookie.domain, loginTarget.url.hostname),
     )
     const cookies = new Map(csrfCookies.map(({ name, value }) => [name, value]))
     if (cookies.size) setHeader(loginHeaders, 'Cookie', cookieCodec.serializeCookieHeader(cookies))

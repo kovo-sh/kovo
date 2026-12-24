@@ -1,3 +1,4 @@
+import { recordedCookieAdmitsHost, recordedCookieDomain } from '../../core/http/cookie-scope.ts'
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
@@ -21,7 +22,7 @@ export function isTrustworthyCookieOrigin(url: URL): boolean {
 export interface PersonaCookieRecord {
   name: string
   value: string
-  /** Cookie domain as issued by the server (`app.example.com` or `.example.com`). */
+  /** Cookie scope: `.example.com` when issued with a `Domain` attribute, the bare issuing host when host-only. */
   domain: string
   path: string
   httpOnly?: boolean
@@ -29,8 +30,9 @@ export interface PersonaCookieRecord {
   sameSite?: 'Strict' | 'Lax' | 'None'
   /**
    * EXP-B3A: the `SameSite` attribute custody saw on the cookie's own raw `Set-Cookie` (`'omitted'` = no attribute).
-   * Set only by the persona login jar; browser bundles cannot tell an omitted attribute from a default and leave it
-   * unset (unattested). `sameSite` above stays the browser attachment value.
+   * Set only from recorded wire (the persona login jar, or a browser sign-in's captured exchanges); a browser jar alone
+   * cannot tell an omitted attribute from a default and leaves it unset (unattested). `sameSite` above stays the browser
+   * attachment value.
    */
   issuedSameSite?: 'Strict' | 'Lax' | 'None' | 'omitted'
   /** CHIPS `Partitioned` cookie (keyed to a top-level site); Mode 2 cross-site seeding drops it, never repairs it. */
@@ -150,7 +152,7 @@ const UNSAFE_BUNDLE_HEADERS: Readonly<Record<string, true>> = {
 export const cookieNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,256}$/
 const headerNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/
 
-export function cleanHostDomain(domain: string): string | null {
+function cleanHostDomain(domain: string): string | null {
   const raw = domain.trim().toLowerCase().replace(/^\.+/, '')
   if (!raw || raw.length > 253) return null
   if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(raw)) return null
@@ -158,7 +160,13 @@ export function cleanHostDomain(domain: string): string | null {
   return raw
 }
 
-const isIssuedSameSite = (v: unknown): v is NonNullable<PersonaCookieRecord['issuedSameSite']> =>
+/** A validated recorded cookie domain, its leading-dot `Domain` scope kept; `null` when it is no hostname. */
+export function cleanCookieDomain(raw: string): string | null {
+  const host = cleanHostDomain(raw)
+  return host === null ? null : recordedCookieDomain(host, !raw.trim().startsWith('.'))
+}
+
+export const isIssuedSameSite = (v: unknown): v is NonNullable<PersonaCookieRecord['issuedSameSite']> =>
   v === 'Strict' || v === 'Lax' || v === 'None' || v === 'omitted'
 
 function sanitizeCookieRecords(input: unknown): PersonaCookieRecord[] {
@@ -171,7 +179,7 @@ function sanitizeCookieRecords(input: unknown): PersonaCookieRecord[] {
     if (typeof rec.name !== 'string' || !cookieNamePattern.test(rec.name)) continue
     if (typeof rec.value !== 'string' || rec.value.length > MAX_COOKIE_VALUE) continue
     if (/[\r\n\0]/.test(rec.value)) continue
-    const domain = typeof rec.domain === 'string' ? cleanHostDomain(rec.domain) : null
+    const domain = typeof rec.domain === 'string' ? cleanCookieDomain(rec.domain) : null
     if (!domain) continue
     const path =
       typeof rec.path === 'string' && rec.path.startsWith('/') && !/[\r\n;]/.test(rec.path)
@@ -461,11 +469,9 @@ export function orderCookiesByPathSpecificity<T extends { path: string }>(
     .map(entry => entry.cookie)
 }
 
-function cookieAppliesToOrigin(cookie: PersonaCookieRecord, origin: URL): boolean {
-  const host = origin.hostname.toLowerCase()
-  const domain = cookie.domain.toLowerCase()
-  const hostMatches = host === domain || host.endsWith(`.${domain}`)
-  if (!hostMatches) return false
+/** Whether a user agent attaches `cookie` to some path of `origin` (host scope, `Secure`, expiry). */
+export function cookieAppliesToOrigin(cookie: PersonaCookieRecord, origin: URL): boolean {
+  if (!recordedCookieAdmitsHost(cookie.domain, origin.hostname)) return false
   if (cookie.secure === true && !isTrustworthyCookieOrigin(origin)) return false
   if (typeof cookie.expires === 'number' && cookie.expires > 0 && cookie.expires < Date.now())
     return false

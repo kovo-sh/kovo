@@ -23,7 +23,11 @@ import {
 } from '../custody/vault-bundle.ts'
 import { isPublicSuffixHost } from '../../public-suffix.ts'
 import { bearerToken68, parseAuthCredentials } from '../../core/http/auth-credentials.ts'
-import { canonicalCookieDomain, cookieDomainMatchesHost } from '../../core/http/cookie-scope.ts'
+import {
+  canonicalCookieDomain,
+  cookieDomainMatchesHost,
+  recordedCookieDomain,
+} from '../../core/http/cookie-scope.ts'
 import {
   setCookieAttributes,
   setCookieDomain,
@@ -309,7 +313,7 @@ function parseSetCookieRecord(line: string, url: URL): PersonaCookieRecord | nul
   if (!parsed) return null
   const base = {
     name: parsed.name,
-    domain: parsed.domain,
+    domain: recordedCookieDomain(parsed.domain, parsed.hostOnly),
     path: defaultPath(parsed.path, url.pathname),
   }
   if (!parsed.value || parsed.expired) return { ...base, value: '', expires: 0 }
@@ -341,9 +345,10 @@ function readSetCookie(headers: Headers, url: URL): PersonaCookieRecord[] {
   for (const line of setCookieLines(headers)) {
     const cookie = parseSetCookieRecord(line, url)
     if (!cookie || (cookie.secure && !isTrustworthyCookieOrigin(url))) continue
+    const domain = canonicalCookieDomain(cookie.domain)
     if (
-      cookie.domain !== host &&
-      (!cookieDomainMatchesHost(cookie.domain, host) || isPublicSuffixHost(cookie.domain))
+      domain !== host &&
+      (!cookieDomainMatchesHost(domain, host) || isPublicSuffixHost(domain))
     )
       continue
     records.push(cookie)

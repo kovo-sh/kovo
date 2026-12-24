@@ -29,6 +29,22 @@ export function cookieDomainMatchesHost(domain: string, host: string): boolean {
   )
 }
 
+/**
+ * The `domain` spelling of a recorded cookie (Playwright's): `.example.com` for a cookie issued with a `Domain`
+ * attribute, the bare host for a host-only one. An IP literal has no subdomains, so it is always host-only.
+ */
+export function recordedCookieDomain(domain: string, hostOnly: boolean): string {
+  return hostOnly || isIpLiteralHost(domain) ? domain : `.${domain}`
+}
+
+/** Whether a recorded cookie `domain` ({@link recordedCookieDomain}) admits `host`: a dotless one is host-only. */
+export function recordedCookieAdmitsHost(domain: string, host: string): boolean {
+  if (domain.startsWith('.')) return cookieDomainMatchesHost(domain, host)
+  const bare = (raw: string) => normalizeHostname(raw).replace(/^\[|\]$/g, '')
+  const cookieHost = bare(domain)
+  return cookieHost !== '' && cookieHost === bare(host)
+}
+
 /** RFC 6265 §5.1.4 path-match of a request path against a cookie path. */
 export function cookiePathMatches(requestPath: string, cookiePath: string): boolean {
   if (cookiePath === '/') return true
