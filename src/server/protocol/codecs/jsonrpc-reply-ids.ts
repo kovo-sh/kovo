@@ -234,6 +234,61 @@ export function jsonRpcAllAuthRefused(reading: JsonRpcCallReading, rawResponse: 
   }
 }
 
+/** One call of an exactly correlated JSON-RPC batch: its identity and its one paired reply. */
+export interface CorrelatedJsonRpcCall {
+  readonly identity: string
+  readonly reply:
+    | { readonly kind: 'served'; readonly result: unknown }
+    | { readonly kind: 'errored'; readonly error: Readonly<Record<string, unknown>> }
+}
+
+/** An exactly correlated JSON-RPC batch exchange: its calls in wire order and the reply's one lossless reading. */
+export interface CorrelatedJsonRpcBatch {
+  readonly calls: readonly CorrelatedJsonRpcCall[]
+  readonly reply: unknown
+}
+
+/** One reply item exactly `{ jsonrpc: "2.0", id, result }` (non-null `result`) or `{ jsonrpc: "2.0", id, error }`. */
+function correlatedReplyOf(r: unknown): [string, CorrelatedJsonRpcCall['reply']] | null {
+  const id = replyIs(r, 'served')
+  if (id !== null) return [id, { kind: 'served', result: (r as { result: unknown }).result }]
+  if (!isRecord(r) || r.jsonrpc !== '2.0' || !isRecord(r.error) || !hasAttributedId(r)) return null
+  if (!Object.keys(r).every(k => REFUSAL_MEMBERS.has(k))) return null
+  return [rpcIdKey(r), { kind: 'errored', error: r.error }]
+}
+
+/**
+ * recall-f31f77a32d (B): pair every call of a batch request with its one reply item by `id` (never by index). `null`
+ * (fail closed) unless the request reads as a {@link readJsonRpcCalls} `batch` (every call attributed, ids pairwise
+ * distinct) and the reply is one lossless JSON array holding exactly one item per call id (no partial, extra, foreign
+ * or repeated id), each item exactly a served `{ jsonrpc, id, result }` (non-null `result`) or an error-only
+ * `{ jsonrpc, id, error }` record. Any other item (a `result` beside an `error`, a null result) fails closed; what an
+ * `error` means is the caller's typed-code reading.
+ */
+export function correlateJsonRpcBatch(
+  rawRequest: string,
+  rawResponse: string,
+): CorrelatedJsonRpcBatch | null {
+  const batch = readJsonRpcCalls(rawRequest)
+  if (batch.kind !== 'batch') return null
+  const doc = exactJson(rawResponse)
+  if (doc === null || !Array.isArray(doc.value) || doc.value.length !== batch.ids.length)
+    return null
+  const replies = new Map<string, CorrelatedJsonRpcCall['reply']>()
+  for (const r of doc.value) {
+    const pair = correlatedReplyOf(r)
+    if (pair === null || replies.has(pair[0])) return null
+    replies.set(pair[0], Object.freeze(pair[1]))
+  }
+  const calls: CorrelatedJsonRpcCall[] = []
+  for (const [i, id] of batch.ids.entries()) {
+    const reply = replies.get(id)
+    if (reply === undefined) return null
+    calls.push(Object.freeze({ identity: batch.identities[i]!, reply }))
+  }
+  return Object.freeze({ calls: Object.freeze(calls), reply: doc.value })
+}
+
 function assertNeverReading(r: never): never {
   throw new TypeError(`unknown JSON-RPC call reading ${JSON.stringify(r)}`)
 }

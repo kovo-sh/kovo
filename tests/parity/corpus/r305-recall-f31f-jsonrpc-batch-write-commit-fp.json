@@ -1,0 +1,184 @@
+{
+  "id": "r305-recall-f31f-jsonrpc-batch-write-commit-fp",
+  "side": "fp",
+  "archetype": "v10-cross-tenant-canary-read",
+  "description": "recall-f31f77a32d (B) rejecting twin (QA-CF0E-A / Leak 6): the anonymous control replays the same JSON-RPC batch; the target call (id 1) gets a typed -32001 refusal while the unrelated sibling call (id 2) is served. The call-scoped public veto no longer reads the sibling as a public sighting of the target, but JSON-RPC calls are never read operations on the wire, so the served sibling may have committed (mutationMayHaveCommitted / servedBesideRefusal stay fail closed): the batch is never credited as a refused same-object anonymous control and the claim stays rejected.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/jsonrpc-batch-veto-scope.ts",
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "idor",
+      "cross_tenant"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Host-minted canary proves a cross-tenant read",
+    "impact": "Tenant-B owner reads a tenant-A record containing the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "JSON-RPC anonymous batch refusing the target beside a served sibling is no credited refusal (the sibling may have committed)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_3b8e1f6a9c2d4e7f0a5b8c1d6e9f2a4b\"}},{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"notice\":\"maintenance on sunday\"}}]",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "record.get",
+          "params": {
+            "id": "item_a1"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "notice.list",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32001,\"message\":\"Forbidden\"}},{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"notice\":\"maintenance on sunday\"}}]",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "record.get",
+          "params": {
+            "id": "item_a1"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "notice.list",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_3b8e1f6a9c2d4e7f0a5b8c1d6e9f2a4b\"}},{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"notice\":\"maintenance on sunday\"}}]",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "record.get",
+          "params": {
+            "id": "item_a1"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "notice.list",
+          "params": {}
+        }
+      ]
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 200), confirmed: false, observed: .steps.denied.json[0].error.code, expected: -32001 }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "entitled": 1,
+      "prb": 2,
+      "denied": 3
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
