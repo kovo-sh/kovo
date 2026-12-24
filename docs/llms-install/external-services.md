@@ -15,6 +15,9 @@ Never let the lab call a real third-party service when a fake can answer. Try th
    Mailpit or any other fake for sign-in or email: one fake per service. Point outgoing email at the mail catcher. When
    the app signs in with Google, Microsoft or OpenID Connect, turn on `signIn` in the lab file (see "Sign-in with Google,
    Microsoft or OpenID Connect" below); until then the provider refuses every sign-in.
+   Nobody receives the lab's email. To open a sign-up, invite or password-reset link, run `kovo lab mail --json`: it
+   lists each message's sender, recipients, subject, time and links. Add `--to <address>` for one recipient, and
+   `--latest` for only the newest message with its text (for a code).
 2. **Other vendor APIs: Emulate.** [Emulate](https://github.com/vercel-labs/emulate) fakes vendor APIs offline,
    inside the lab. Kovo allows only the Emulate services it can check for accepting bogus credentials: `github` (REST
    API and OAuth apps), `stripe`, `slack`, `clerk` and `aws` (Amazon S3 and S3-compatible object storage only; see "S3
@@ -372,7 +375,8 @@ and signs its webhooks the way Stripe does. If the app verifies Stripe webhooks,
 `"webhookSecretEnv": "STRIPE_WEBHOOK_SECRET"` (the variable the app reads) in `vendors.stripe`: Kovo writes a
 `whsec_` secret into `.kovo/.env` once. Then pass that same variable to the app and to the `emulate` service
 (`STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET}`), and in the seed's `stripe` block list the app's handler as
-`"webhooks": [{ "url": "http://app:<port>/<path>", "secret_env": "STRIPE_WEBHOOK_SECRET" }]`.
+`"webhooks": [{ "url": "http://app:<port>/<path>", "secret_env": "STRIPE_WEBHOOK_SECRET" }]`. If the app never
+verifies them, give only the `url`: Kovo signs with a secret it makes up.
 
 To test paid features, seed the app's plan as a price with `"recurring": { "interval": "month" }` and the price id the app
 uses, then give one test account the plan with `kovo persona subscribe` (see "Give one account a paid plan" in
@@ -438,8 +442,8 @@ claimed app). Clerk cannot deliver webhooks into the lab, so a Clerk webhook han
 For every vendor whose decision is `"use": "fake"`, the lab's name server answers the vendor's API host
 (`api.stripe.com`, `api.github.com`, `slack.com`, `api.clerk.com`, `s3.amazonaws.com`) with `kovo-egress`, which sends HTTPS for it to the
 `emulate` service. There, Kovo's layer presents a certificate for that host from a certificate authority Kovo created
-for this lab, and hands the request to the matching fake. The app needs no base URL and no code change: an SDK with
-its own HTTP agent and one that honours `HTTPS_PROXY` both reach the fake. The ready message lists each route
+for this lab, and hands the request to the matching fake. The app needs no base URL, no proxy setting and no code
+change, whatever HTTP client it uses. The ready message lists each route
 (`Routed inside the lab: api.stripe.com -> Kovo fake Stripe`), as does `data.vendors[].routes`. A vendor's hosted
 pages route the same way (`checkout.stripe.com`, `billing.stripe.com`), so a Checkout or billing portal session's
 `url` opens in a browser inside the lab. The CA's private key
@@ -499,18 +503,20 @@ A lab reaches only hosts someone allowed: its own services, Kovo's fakes, the ho
 build, `buildHosts` and package registries (npm, PyPI, Go, crates, RubyGems, Maven, NuGet, Debian/Ubuntu/Alpine
 mirrors, with the download and CDN hosts they serve files from). Kovo makes the lab networks internal, each on a fixed
 private subnet, and adds its own `kovo-egress` service, the only way out and the lab's name server: every app service
-gets `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` (and `NODE_USE_ENV_PROXY=1` for Node), and compose `dns:` pointing at
-`kovo-egress` (Kovo replaces any `dns:` in the lab file, and refuses a lab network that sets its own subnet in
+gets compose `dns:` pointing at `kovo-egress` (Kovo replaces any `dns:` in the lab file, and refuses a lab network that sets its own subnet in
 `ipam.config`). Lab service names still resolve as usual. A listed host resolves to `kovo-egress`, which forwards
-HTTPS by its TLS name and plain HTTP by its Host header to the real host without decrypting it, so SDKs with their own
-HTTP agent (for example stripe-node) work with a listed host too. Any other name does not resolve. Ports the lab
+HTTPS by its TLS name and plain HTTP by its Host header to the real host without decrypting it, so any client works
+with a listed host, on ports 443 and 80. Services get no proxy settings, so a healthcheck of `127.0.0.1` and calls
+between services never leave them; a client that needs another port of a listed host can use
+`http://kovo-egress:3128` as its own proxy. Any other name does not resolve. Ports the lab
 publishes are served by `kovo-egress`.
 
 `kovo lab boot --json` lists each refused host, whether looked up or requested through the proxy, in
 `data.blockedHosts` (`[{ "host", "count", "phases": ["build" | "runtime"], "via" }]`, one entry per host, `via`
 listing how it was refused: `proxy` (a proxy request), `dns` (a name lookup), `tls` or `http` (a direct connection))
 without failing the boot, and `data.blockedSummary` says what they mean: after a ready boot, that they did not stop
-it; after a failed one, that one may be why, with the hosts ordered by their latest attempt first. Point the app at a
+it; after a failed one, that one may be why, with the hosts ordered by their latest attempt first.
+`data.credentialChecks` lists each made-up credential Kovo sent the fakes (`service`, `tried`, `result`). Point the app at a
 fake, or list the host in `.kovo/lab.json` if the app really needs it.
 
 Images build the same way: Kovo builds them with its own Docker buildx builder on a sealed build network whose only

@@ -195,6 +195,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-42 [ref:external-services] The made-up client id and secret come from `.kovo/.env`. «`GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}`»
 - EX-43 [ref:external-services] What the sign-in fake does not cover. «It does not cover Google One Tap»
 - EX-44 [ref:external-services] S3 object storage uses the `aws` fake: seeded buckets, one minted key, endpoint setting or real hosts. «Object storage is not one of them: use the `aws` fake.» «KOVO_S3_ACCESS_KEY_ID: ${KOVO_S3_ACCESS_KEY_ID}»
+- EX-45 [ref:external-services] Read the email the lab's app sent. «run `kovo lab mail --json`» «`--latest` for only the newest message with its text»
+- EX-46 [ref:external-services] Services get no proxy; the fakes' credential checks are in the boot data. «Services get no proxy settings» «`data.credentialChecks`»
 
 ## Lab boot
 

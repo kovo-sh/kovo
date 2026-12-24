@@ -624,6 +624,7 @@ export function labData(result) {
           blockedHosts: result.blockedHosts,
           blockedSummary: blockedHostsSummary(result.blockedHosts, { kind: 'ready' }),
           baseImageRegistries: result.baseImageRegistries,
+          credentialChecks: result.credentialChecks,
           vendors: result.vendors,
         }
       return {
@@ -634,6 +635,7 @@ export function labData(result) {
         blockedHosts: result.blockedHosts,
         blockedSummary: blockedHostsSummary(result.blockedHosts, { kind: 'failed', stage: result.stage }),
         baseImageRegistries: result.baseImageRegistries,
+        credentialChecks: result.credentialChecks,
       }
     }
     default:

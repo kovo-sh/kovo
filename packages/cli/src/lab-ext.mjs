@@ -29,6 +29,11 @@ export const LAB_EXT_PIPES = Object.freeze([
   Object.freeze({ socket: 'http.sock', port: 8081 }),
   Object.freeze({ socket: 'smtp.sock', port: 2525 }),
 ])
+/** The mail catcher as the ready envelope lists it among the lab's fakes (`VendorReport` in `lab-vendors.mjs`). */
+export const LAB_MAIL_REPORT = Object.freeze({
+  vendor: 'mail', use: 'fake', decidedBy: 'kovo', untested: [], routes: [],
+  note: 'Email: Kovo mail catcher at mock-smtp:2525; `kovo lab mail --json` lists what the app sent',
+})
 /** Where the fakes' folder is mounted in the container. */
 export const LAB_EXT_DIR = '/kovo-ext'
 

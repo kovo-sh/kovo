@@ -48,6 +48,9 @@ const customerOf = object => {
   return typeof object.customer === 'string' ? object.customer : null
 }
 
+/** A signing secret as Stripe makes one. */
+const newSecret = () => `whsec_${randomBytes(24).toString('hex')}`
+
 /** Sign a webhook body as Stripe does. @param {string} body @param {string} secret @param {number} t unix seconds */
 function stripeSignature(body, secret, t) {
   return `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${body}`).digest('hex')}`
@@ -56,7 +59,8 @@ function stripeSignature(body, secret, t) {
 /**
  * The lab's endpoints from the `stripe` seed's `webhooks`: `url`, optional `events` (default every event), and the
  * signing secret, given as `secret` or as `secret_env`, the name of a variable in the layer's environment (the lab
- * passes the same value the app reads, so the secret never sits in a committed file).
+ * passes the same value the app reads, so the secret never sits in a committed file). An app that never verifies needs
+ * neither: the endpoint then gets a made-up secret, because Stripe signs every delivery.
  * @param {unknown} webhooks @param {Record<string, string | undefined>} env
  * @returns {SeedEndpoint[]}
  */
@@ -70,9 +74,11 @@ export function seedEndpoints(webhooks, env) {
     const events = hook.events ?? ['*']
     if (!Array.isArray(events) || !events.every(e => typeof e === 'string'))
       throw new Error(`${at}.events must list event types`)
+    if (hook.secret === undefined && hook.secret_env === undefined)
+      return { url: hook.url, events, secret: newSecret() }
     const named = typeof hook.secret_env === 'string'
     if (named === (typeof hook.secret === 'string'))
-      throw new Error(`${at} needs exactly one of secret or secret_env`)
+      throw new Error(`${at} takes one of secret or secret_env, as text`)
     const secret = named ? env[hook.secret_env] : hook.secret
     if (typeof secret !== 'string' || secret === '')
       throw new Error(
@@ -279,7 +285,7 @@ export function createWebhooks({ seeded, now, log, outward, delivery }) {
      *   apiVersion: string | null }} p
      */
     createEndpoint(p) {
-      const secret = `whsec_${randomBytes(24).toString('hex')}`
+      const secret = newSecret()
       const endpoint = endpointObject(p.url, p.enabled, now(), {
         api_version: p.apiVersion,
         description: p.description,

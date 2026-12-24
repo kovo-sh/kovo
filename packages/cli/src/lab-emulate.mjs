@@ -43,8 +43,11 @@ import { ensureLabGitignore } from './lab-repo-config.mjs'
  * @typedef {{ violations: LabViolation[], probes: EmulateProbe[], services: string[] }} EmulateCheck `services`: every
  *   Emulate service name the lab's sidecars run (`--service`), sorted; `probes` is complete only when
  *   `violations` is empty
- * @typedef {{ kind: 'refuses_bogus' }
- *   | { kind: 'failed', composeService: string, fixBy: 'compose_file' | 'kovo', hint: string }} EmulateProbeResult
+ * @typedef {{ service: string, tried: string, result: 'refused' | 'accepted' | 'unproven' }} CredentialCheck one made-up
+ *   credential Kovo sent a fake, as the boot result reports it: `tried` says what and where (never the value);
+ *   `unproven`: the answer, or no answer, is neither a refusal nor an acceptance
+ * @typedef {{ checks: CredentialCheck[] } & ({ kind: 'refuses_bogus' }
+ *   | { kind: 'failed', composeService: string, fixBy: 'compose_file' | 'kovo', hint: string })} EmulateProbeResult
  */
 
 /** Where the lab keeps Emulate's Dockerfile and seed, relative to the repo. */
@@ -385,9 +388,11 @@ function seedProblems(seed, listed) {
  * @returns {Promise<EmulateProbeResult>}
  */
 export async function probeEmulateCredentials(ctx, engine, { kovoId, project, probes, deadline }) {
+  /** @type {CredentialCheck[]} */
+  const checks = []
   for (const probe of probes) {
     const { composeService, service, port, method, path } = probe
-    const fail = (fixBy, hint) => ({ kind: 'failed', composeService, fixBy, hint })
+    const fail = (fixBy, hint) => ({ kind: 'failed', composeService, fixBy, hint, checks })
     const container = await serviceContainer(engine, project, composeService)
     if (container.kind === 'failed') {
       return fail(
@@ -402,9 +407,12 @@ export async function probeEmulateCredentials(ctx, engine, { kovoId, project, pr
       return fail('kovo', `Kovo could not read ${where}, so it cannot check Emulate's ${service}.`)
     }
     const url = `http://${ip.includes(':') ? `[${ip}]` : ip}:${port}${path}`
-    const verdict = await firstUnrefused(bogusHeaders(probe, url, ctx.now()), headers =>
-      bogusVerdict(ctx, engine, kovoId, url, method, headers, probe.refusal, deadline))
     const asked = `${method} ${path} on port ${port}`
+    const verdict = await firstUnrefused(bogusCredentials(probe, url, ctx.now()), async ({ what, headers }) => {
+      const answer = await bogusVerdict(ctx, engine, kovoId, url, method, headers, probe.refusal, deadline)
+      checks.push({ service, tried: `${what}: ${asked}`, result: answer.kind })
+      return answer
+    })
     switch (verdict.kind) {
       case 'refused':
         continue
@@ -426,22 +434,26 @@ export async function probeEmulateCredentials(ctx, engine, { kovoId, project, pr
         throw new Error(`unexpected Emulate verdict ${JSON.stringify(verdict)}`)
     }
   }
-  return { kind: 'refuses_bogus' }
+  return { kind: 'refuses_bogus', checks }
 }
 
 /** A random value Kovo never seeded. */
 const bogusValue = () => `kovo_bogus_${randomBytes(18).toString('hex')}`
 
 /**
- * The header sets of every bogus credential one service is asked with.
- * @param {EmulateProbe} probe @param {string} url @param {number} now @returns {Record<string, string>[]}
+ * Every bogus credential one service is asked with: what it is, in words, and its headers.
+ * @param {EmulateProbe} probe @param {string} url @param {number} now
+ * @returns {{ what: string, headers: Record<string, string> }[]}
  */
-function bogusHeaders({ credential, env, method, path }, url, now) {
+function bogusCredentials({ credential, env, method, path }, url, now) {
   switch (credential.kind) {
     case 'bearer':
-      return [{ authorization: `Bearer ${credential.prefix}${bogusValue()}` }]
+      return [{ what: 'a made-up key', headers: { authorization: `Bearer ${credential.prefix}${bogusValue()}` } }]
     case 'aws_signature':
-      return [bogusValue(), env[credential.keyIdEnv]].map(keyId => {
+      return [
+        { what: 'a made-up access key', keyId: bogusValue() },
+        { what: "the lab's access key id with a wrong secret", keyId: env[credential.keyIdEnv] },
+      ].map(({ what, keyId }) => {
         const amzDate = new Date(now).toISOString().replace(/[-:]|\.\d+/g, '')
         const payload = sha256Hex('')
         const signed = { host: new URL(url).host, 'x-amz-content-sha256': payload, 'x-amz-date': amzDate }
@@ -450,7 +462,7 @@ function bogusHeaders({ credential, env, method, path }, url, now) {
         const { scope, signature } = signatureV4({ request, signedHeaders, payload, amzDate, region: 'us-east-1', secret: bogusValue() })
         const { host: _sentByFetch, ...headers } = signed
         const parts = [`Credential=${keyId}/${scope}`, `SignedHeaders=${signedHeaders.join(';')}`, `Signature=${signature}`]
-        return { ...headers, authorization: `AWS4-HMAC-SHA256 ${parts.join(', ')}` }
+        return { what, headers: { ...headers, authorization: `AWS4-HMAC-SHA256 ${parts.join(', ')}` } }
       })
     default:
       throw new Error(`unexpected probe credential ${JSON.stringify(credential)}`)
@@ -459,12 +471,12 @@ function bogusHeaders({ credential, env, method, path }, url, now) {
 
 /**
  * Ask with each bogus credential in turn: the first answer that is not a refusal, else `refused`.
- * @template {{ kind: string }} V
- * @param {Record<string, string>[]} attempts @param {(headers: Record<string, string>) => Promise<V>} ask
+ * @template A @template {{ kind: string }} V
+ * @param {A[]} attempts @param {(attempt: A) => Promise<V>} ask
  */
 async function firstUnrefused(attempts, ask) {
-  for (const headers of attempts) {
-    const verdict = await ask(headers)
+  for (const attempt of attempts) {
+    const verdict = await ask(attempt)
     if (verdict.kind !== 'refused') return verdict
   }
   return { kind: /** @type {const} */ ('refused') }

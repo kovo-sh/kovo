@@ -3,12 +3,13 @@
 // the lab's own service names and Kovo's fakes, the real hosts listed in `.kovo/lab.json` `externalServices`, and
 // package registries while images build. One gate, two entrances:
 //
-//   proxy  an HTTP proxy (absolute-form or CONNECT) for tools that honour the proxy variables
+//   proxy  an HTTP proxy (absolute-form or CONNECT) for Kovo's own browsers and for build steps; the running lab's
+//          services get no proxy variables, so their loopback and lab traffic never comes here
 //   dns    the lab's name server (compose `dns:` points app services at the gate's fixed address; Docker's own resolver
 //          still answers lab service names and asks the gate for every other name). An allowed outside name resolves to
 //          the gate itself; any other name gets NXDOMAIN. The gate then forwards a TLS connection by its SNI name (443)
 //          and plain HTTP by its Host header (80) to the real host, without terminating TLS. This catches SDKs with
-//          their own HTTP agent, which ignore the proxy variables.
+//          their own HTTP agent as well as every other client.
 //
 // A faked vendor host (`fakes`: the lab picked Kovo's fake for that vendor) resolves to the gate as well, but its TLS
 // connections, by SNI on 443 or by a proxy CONNECT to port 443, go to the Emulate sidecar's HTTPS front instead of the
@@ -20,8 +21,9 @@
 // port), and so on along the chain. Each one is recorded ({"kovoEgress":"redirected",...}). It never opens a faked vendor
 // host or a private address, and a redirect inside TLS is invisible to the gate, so it opens nothing.
 //
-// Every refusal is recorded as one JSON line on stdout ({"kovoEgress":"blocked","phase":...,"host":...,"via":...}),
-// which `kovo lab boot` reads back. Ports the lab publishes are relayed by the gate too: a service only on internal
+// Every refusal of an outside host is recorded as one JSON line on stdout ({"kovoEgress":"blocked","phase":...,"host":...,"via":...}),
+// which `kovo lab boot` reads back. A loopback or same-lab address is no outside host, so refusing one records nothing.
+// Ports the lab publishes are relayed by the gate too: a service only on internal
 // networks gets no port mapping, so the gate publishes the port and pipes each connection to the service.
 //
 // Zero dependencies; Kovo runs it as `node --input-type=module -e <this file>` from a pinned Node image with the config
@@ -73,6 +75,23 @@ export const gateAllows = (config, host) => config.allow.includes(gateHost(host)
 
 /** Where TLS for a faked vendor host goes, null for any other host. @param {GateConfig} config @param {string} host */
 export const gateFake = (config, host) => config.fakes.find(f => f.name === gateHost(host)) ?? null
+
+/**
+ * Whether a refused host is inside the lab: a loopback name or address, or an address on one of the gate's own networks
+ * (each a /24 holding the gate's name server, `lab-dns.mjs`). No allow list opens one: a client reaches it directly.
+ * @param {GateConfig} config @param {string} host
+ */
+export function insideLab(config, host) {
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  const family = net.isIP(host)
+  if (family === 0) return false
+  const inside = new net.BlockList()
+  inside.addSubnet('127.0.0.0', 8, 'ipv4')
+  inside.addAddress('0.0.0.0', 'ipv4')
+  for (const address of ['::', '::1']) inside.addAddress(address, 'ipv6')
+  for (const { address } of config.dns) inside.addSubnet(address, 24, 'ipv4')
+  return inside.check(host, family === 6 ? 'ipv6' : 'ipv4')
+}
 
 const REDIRECT_STATUSES = [301, 302, 303, 307, 308]
 /** Addresses that are not on the public internet (IANA special-purpose ranges): a redirect never opens one. */
@@ -265,12 +284,17 @@ function connectTarget(target) {
  */
 export async function startGate(config, log, redirectAddress = publicAddress) {
   /** @param {string} host @param {GateEntrance} via */
-  const blocked = (host, via) => log(JSON.stringify({ kovoEgress: 'blocked', phase: config.phase, host, via }))
+  const blocked = (host, via) => {
+    if (!insideLab(config, host)) log(JSON.stringify({ kovoEgress: 'blocked', phase: config.phase, host, via }))
+  }
   const why =
     config.phase === 'build'
       ? 'is not a package registry or a host listed in .kovo/lab.json buildHosts or externalServices'
       : 'is not a lab service or a host listed in .kovo/lab.json externalServices'
-  const refusal = host => 'Kovo blocked ' + host + ': it ' + why + '.\n'
+  const refusal = host =>
+    insideLab(config, host)
+      ? 'Kovo does not proxy ' + host + ': it is inside the lab, so connect to it without the proxy.\n'
+      : 'Kovo blocked ' + host + ': it ' + why + '.\n'
 
   /** @type {RedirectGrant[]} requests a redirect opened and nothing has made yet */
   const grants = []

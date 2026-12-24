@@ -389,3 +389,8 @@ export const stopRunLabAction = createServerFn({ method: 'POST' })
 export const checkRunLabHealthAction = createServerFn({ method: 'GET' })
   .validator(z.object({ runId: id }))
   .handler(({ data }) => labRpc.checkRunLabHealth(actionContext(), data))
+
+/** `kovo lab mail`: the email the project's lab app sent, as the lab's mail catcher recorded it. */
+export const readLabMail = createServerFn({ method: 'GET' })
+  .validator(z.object({ projectId: id, to: z.string().trim().min(1).max(320).nullable(), latest: z.boolean() }))
+  .handler(({ data }) => labRpc.readLabMail(actionContext(), data))

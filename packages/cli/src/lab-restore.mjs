@@ -28,6 +28,7 @@ import {
 } from './lab-boot.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { checkLabNetworksSealed, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
+import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import { readLabManifest, readLabSecrets, scrubLabSecrets } from './lab-repo-config.mjs'
@@ -109,7 +110,7 @@ export function loopbackPortOpen(port) {
 export async function labRestore(ctx, input) {
   /** @param {string} hint @returns {LabBootResult} */
   const refused = hint =>
-    ({ kind: 'failed', stage: 'validate', fixBy: 'compose_file', services: [], hint, blockedHosts: [], baseImageRegistries: [] })
+    ({ kind: 'failed', stage: 'validate', fixBy: 'compose_file', services: [], hint, blockedHosts: [], baseImageRegistries: [], credentialChecks: [] })
   const manifest = readLabManifest(input.repo)
   if (manifest.kind === 'invalid')
     return refused(manifest.reason)
@@ -120,7 +121,7 @@ export async function labRestore(ctx, input) {
   // `compose up` re-reads the lab file: the Clerk keys the boot used again (never a new app).
   const clerk = storedLabClerk({ home: input.home, project: labProjectName(input.repo), repo: input.repo, vendors: vendors.vendors })
   if (clerk.kind === 'failed') return refused(clerk.reason)
-  const reports = [...vendors.vendors, ...signInReports(readLabSignIn(input.repo))]
+  const reports = [...vendors.vendors, LAB_MAIL_REPORT, ...signInReports(readLabSignIn(input.repo))]
   const clerked = labClerkWiring(clerk, reports, manifest.externalServices)
   const result = await restoreLab(ctx, input, clerked)
   return scrubLabSecrets(scrubLabSecrets(result, readLabSecrets(input.repo), LAB_ENV_FILE), clerked.secrets, clerked.from)
@@ -136,7 +137,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }) {
   const project = labProjectName(input.repo)
   const record = readLabRecord(input.home, project)
   const fail = (stage, fixBy, services, hint) =>
-    ({ kind: 'failed', stage, fixBy, services, hint, blockedHosts: [], baseImageRegistries: [] })
+    ({ kind: 'failed', stage, fixBy, services, hint, blockedHosts: [], baseImageRegistries: [], credentialChecks: [] })
   if (record === null || record.restore === null)
     return fail('start', 'kovo', [], `Kovo has no record of how this lab was started. ${REBOOT}.`)
   const spec = record.restore
@@ -217,6 +218,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }) {
   const blockedHosts = groupBlockedHosts(attempts, 'ready')
   const { origin, projectId } = record
   return {
-    kind: 'ready', origin, projectId, services: ready, externalServices, warnings, blockedHosts, baseImageRegistries: [], vendors,
+    kind: 'ready', origin, projectId, services: ready, externalServices, warnings, blockedHosts, baseImageRegistries: [],
+    credentialChecks: [], vendors,
   }
 }
