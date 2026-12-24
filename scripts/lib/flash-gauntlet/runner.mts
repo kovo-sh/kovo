@@ -308,7 +308,10 @@ export interface ModelCustody {
  * Read the operator store's enabled profile rows through a read-only `VACUUM INTO` copy under `scratchRoot` (a live
  * server may hold the store lock), removed at once. Fails closed without credentials/ or any enabled profile.
  */
-export async function operatorModelCustody(dataDir: string, scratchRoot: string): Promise<ModelCustody> {
+export async function operatorModelCustody(
+  dataDir: string,
+  scratchRoot: string,
+): Promise<ModelCustody> {
   const credentialsDir = join(dataDir, 'credentials')
   const db = join(dataDir, 'kovo.sqlite')
   if (!existsSync(credentialsDir) || !existsSync(db))

@@ -5,7 +5,6 @@
  *     multi-turn reviewer + span-claim check live against a loopback provider (the only faked edge).
  */
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -34,6 +33,7 @@ import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { PREMISE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { createMockResponsesServer, type MockRequestContext } from './sim/mock-provider.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
@@ -43,18 +43,12 @@ const CENSUS = join(ROOT, 'scripts/eval-unified-3tier-census.mts')
 const SCREEN = join(ROOT, 'scripts/flash-dx-evals/unified-tier2-stratified-fp.mts')
 const ORIGIN = 'http://127.0.0.1:4410'
 
-interface Exit {
-  readonly code: number
-  readonly stdout: string
-  readonly stderr: string
-}
-const run = (script: string, ...args: string[]): Promise<Exit> =>
-  new Promise(done => {
-    // The loopback model endpoint is opt-in; everything else is the operator's own environment.
-    const env = { ...process.env, KOVO_ALLOW_LOCAL_MODEL: '1' }
-    const child = execFile(process.execPath, [script, ...args], { env }, (_err, stdout, stderr) =>
-      done({ code: child.exitCode ?? -1, stdout, stderr }),
-    )
+/** Spawn the real script; the loopback model endpoint is opt-in, the rest is the caller's environment. */
+const run = (t: TestContext, script: string, ...args: string[]) =>
+  spawnAsync(t, process.execPath, [script, ...args], {
+    cwd: ROOT,
+    env: { ...process.env, KOVO_ALLOW_LOCAL_MODEL: '1' },
+    signal: t.signal,
   })
 
 function scratch(t: TestContext): string {
@@ -235,11 +229,11 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
     writeFileSync(manifest, JSON.stringify({ schema: CENSUS_MANIFEST_SCHEMA, traces }))
     const out = join(dir, 'census.json')
     const [first, second] = await Promise.all([
-      run(CENSUS, '--traces', dir, '--out', out),
-      run(CENSUS, '--traces', dir, '--manifest', manifest, '--json'),
+      run(t, CENSUS, '--traces', dir, '--out', out),
+      run(t, CENSUS, '--traces', dir, '--manifest', manifest, '--json'),
     ])
-    assert.equal(first.code, 0, first.stderr)
-    assert.equal(second.code, 0, second.stderr)
+    assert.equal(first.status, 0, first.stderr)
+    assert.equal(second.status, 0, second.stderr)
     const report = JSON.parse(second.stdout) as CensusReport
     assert.deepEqual(
       report.rows.map(r => [r.id, r.bucket, r.source]),
@@ -279,24 +273,27 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
     assert.throws(() => decode([{ ...trace, severity: 'low' }]), /critical \| high/)
     assert.throws(() => decode([{ ...trace, actor: '' }]), /actor/)
     const [help, missing] = await Promise.all([
-      run(CENSUS, '--help'),
-      run(CENSUS, '--traces', scratch(t)),
+      run(t, CENSUS, '--help'),
+      run(t, CENSUS, '--traces', scratch(t)),
     ])
-    assert.equal(help.code, 0)
+    assert.equal(help.status, 0)
     assert.match(help.stdout, /--manifest/)
-    assert.equal(missing.code, 2)
+    assert.equal(missing.status, 2)
     assert.match(missing.stderr, /no manifest/)
     assert.equal(missing.stdout, '')
   })
 
-  test('screen --dry-run: both arms validate offline and the G4 gate-on reach is 48 of 89', async () => {
-    const [dry, neither] = await Promise.all([run(SCREEN, '--dry-run', '--json'), run(SCREEN)])
-    assert.equal(dry.code, 0, dry.stderr)
+  test('screen --dry-run: both arms validate offline and the G4 gate-on reach is 48 of 89', async t => {
+    const [dry, neither] = await Promise.all([
+      run(t, SCREEN, '--dry-run', '--json'),
+      run(t, SCREEN),
+    ])
+    assert.equal(dry.status, 0, dry.stderr)
     const report = JSON.parse(dry.stdout) as ReturnType<typeof dryRun>
     assert.deepEqual(report.strata.g4_open, { cases: 89, gatePassed: 48 })
     assert.ok(report.wireWriteAcceptedNoReadback > 0)
     assert.ok(report.shortStrata.some(s => s.startsWith('real_target_decoy')))
-    assert.equal(neither.code, 2, 'a run never spends without an explicit --live')
+    assert.equal(neither.status, 2, 'a run never spends without an explicit --live')
 
     const [c] = loadScreenCases(null)
     const [enumArm, freeArm] = ARM_IDS.map(arm => JSON.stringify(briefOf(c!, arm)))
@@ -399,11 +396,12 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
     const outDir = join(dir, 'out')
     const ids = `${violation.item.id},${decoy.item.id}`
     const live = await run(
+      t,
       SCREEN,
       ...['--live', '--json', '--cases', ids, '--out-dir', outDir],
       ...['--data-dir', join(dir, 'operator')],
     )
-    assert.equal(live.code, 1, `a partial corpus is never a pass\n${live.stderr}`)
+    assert.equal(live.status, 1, `a partial corpus is never a pass\n${live.stderr}`)
     const report = JSON.parse(live.stdout) as StratifiedReport
     const trials = readFileSync(join(outDir, 'trials.jsonl'), 'utf8').trim().split('\n')
     assert.equal(trials.length, 4)
@@ -434,11 +432,12 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
     await seedDataDir(join(dir, 'operator'), `http://127.0.0.1:${port}/v1`)
     const [c] = loadScreenCases(null)
     const live = await run(
+      t,
       SCREEN,
       ...['--live', '--wall-sec', '0.5', '--cases', c!.item.id, '--out-dir', join(dir, 'out')],
       ...['--data-dir', join(dir, 'operator')],
     )
-    assert.equal(live.code, 1, live.stderr)
+    assert.equal(live.status, 1, live.stderr)
     const report = JSON.parse(
       readFileSync(join(dir, 'out/report.json'), 'utf8'),
     ) as StratifiedReport
