@@ -39,10 +39,7 @@ import {
   readLabRunRecord,
   writeLabRunRecord,
 } from '../src/server/lab-runner.ts'
-import {
-  LabForkRouter,
-  buildLabForkRunArgs,
-} from '../src/server/runtime/lab/lab-fork-router.ts'
+import { LabForkRouter, buildLabForkRunArgs } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
 import type { LabContainerRunArgsInput } from '../src/server/runtime/lab/lab-proxy-container-args.ts'

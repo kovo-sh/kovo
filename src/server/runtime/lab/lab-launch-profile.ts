@@ -75,9 +75,7 @@ export function recordLabServiceLaunch(
 
 /** The run's fork template, or `undefined` while the run has no launch profile, live primary or proxy. */
 export function labForkTemplateOf(input: {
-  readonly profile:
-    | Pick<LabLaunchProfile, 'primaryLaunch' | 'primaryData' | 'services'>
-    | undefined
+  readonly profile: Pick<LabLaunchProfile, 'primaryLaunch' | 'primaryData' | 'services'> | undefined
   readonly target:
     | { readonly origin: string; readonly internalPort: number; readonly healthPath: string }
     | undefined

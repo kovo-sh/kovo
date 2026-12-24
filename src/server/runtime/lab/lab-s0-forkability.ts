@@ -293,8 +293,7 @@ async function readRunLiveness(
   if (!ids.includes(primary.id))
     return unproven(`primary ${primary.name} is no container of the run now`)
   const gone = services.find(({ containerId }) => !ids.includes(containerId))
-  if (gone !== undefined)
-    return unproven(`service ${gone.service} has no container of the run now`)
+  if (gone !== undefined) return unproven(`service ${gone.service} has no container of the run now`)
   const starts: string[] = []
   for (const doc of await Promise.all(ids.map(id => inspectContainer(exec, id, signal)))) {
     const { StartedAt } = asRecord(doc.State)

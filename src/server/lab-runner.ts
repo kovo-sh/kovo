@@ -164,7 +164,7 @@ export {
 
 export class LabRunner extends LabRunnerBase {
   /** Per-run launch profile (FS sentinels + `t=0` boot origins on every service); reused by patch rebuilds. */
-  private readonly launchProfiles = new Map<string, LabLaunchProfile>()
+  protected readonly launchProfiles = new Map<string, LabLaunchProfile>()
 
   /** Host view of the run's out-of-root FS sentinels (`ctx.prove.fileBoundary`); undefined when none was minted. */
   fsSentinelFor(runId: string): LabFsSentinelHostView | undefined {

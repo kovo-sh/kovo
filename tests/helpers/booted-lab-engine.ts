@@ -65,7 +65,14 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
         l.slice(l.indexOf('=') + 1),
       ]),
     )
-    containers.set(name, { id, name, labels, env: flagValues(argv, '-e'), exitCode: null, mounts: [] })
+    containers.set(name, {
+      id,
+      name,
+      labels,
+      env: flagValues(argv, '-e'),
+      exitCode: null,
+      mounts: [],
+    })
     if (labels['dev.kovo.role'] === 'proxy') {
       const mount = argv.find(arg => arg.startsWith(PROXY_SOURCE)) ?? ''
       const dir = mount.slice(PROXY_SOURCE.length, mount.indexOf(',target='))
