@@ -318,6 +318,7 @@ const arm = (id: string, seq: number, method: string, path: string, o: Partial<A
     pathAndQuery: path,
     status: 200,
     armIdentity: PRE_W1_ARM_IDENTITY,
+    requestHeaders: {},
     ...o,
   }
 }
