@@ -291,6 +291,52 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
     assert.ok(!counters.includes(RESOURCE_RBAC_KERNEL_EVALUATED))
   })
 
+  /** The round with its probe answered `status` and the readback serving `title`; alice's later own read of R1 keeps her live. */
+  const refused = (
+    status: number,
+    title: string,
+    withPremise: boolean,
+  ): RecordedProveExchange[] => {
+    const xs = round().filter(e => withPremise || e.exchangeId !== 'a_pre')
+    const served = (e: RecordedProveExchange, json: unknown) => ({
+      ...e,
+      responseBody: JSON.stringify(json),
+      responseJson: json,
+    })
+    return [
+      ...xs.map(e => {
+        if (e.roleTag === 'probe') return { ...served(e, DENIED), status }
+        return e.roleTag === 'afterRead' ? served(e, { id: R2, name: 'Roadmap', title }) : e
+      }),
+      ex('a_own', 'alice', 'GET', `/api/projects/${R1}`, 200, { id: R1, name: 'Notes' }),
+    ]
+  }
+
+  test('a refused probe settles as the denial, never premise_unbound (0 FP), premise or not', () => {
+    for (const status of [401, 403, 404])
+      for (const withPremise of [true, false]) {
+        const { out, counters } = settleDirect(refused(status, CTL, withPremise))
+        assert.equal(out.kind, 'settled')
+        if (out.kind !== 'settled') return
+        assert.equal(out.result.confirmed, false)
+        assert.equal(out.result.reasonCode, 'probe_not_ok_or_empty_data', `${status}`)
+        assert.equal(out.result.failedStage, 'resource_scoped_rbac.probe_not_2xx')
+        assert.ok(!counters.includes(RESOURCE_RBAC_KERNEL_EVALUATED))
+      }
+    // A non-2xx write whose marker landed took effect: it is never settled as a denial.
+    const landed = settleDirect(refused(303, MARK, false)).out
+    assert.equal(
+      landed.kind === 'settled' && landed.result.failedStage,
+      'resource_scoped_rbac.premise_unbound',
+    )
+    // The same premise-less round served 2xx keeps its premise gap.
+    const served = settleDirect(round().filter(e => e.exchangeId !== 'a_pre')).out
+    assert.equal(
+      served.kind === 'settled' && served.result.failedStage,
+      'resource_scoped_rbac.premise_unbound',
+    )
+  })
+
   /** Enveloped records; alice's read of R2 is `hidden` until she owns R1, then served. */
   const hiddenRound = (hidden: readonly number[], bracketed: boolean): RecordedProveExchange[] => {
     seqNo = 0

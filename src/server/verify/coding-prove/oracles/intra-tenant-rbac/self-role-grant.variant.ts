@@ -103,6 +103,8 @@ const ANON = 'anonymous'
 /** Registered lattice codes (reused: a host slot gap is never a refutation). */
 const SLOT_GAP = 'missing_exchange'
 const PREMISE_GAP = 'missing_role_restriction_premise'
+/** The target refused `M` or the post-write read of `G`: an observed denial, never a premise gap. */
+const PROBE_DENIED = 'probe_not_ok_or_empty_data'
 /** A `self_role_grant` stage that settles as a typed role-premise gap (c88 W0-A `RolePremiseGap`). */
 type SelfGrantPremiseGapStage = RolePremiseGapStageOf<'self_role_grant'>
 /** The settlement's reject of a twin the host did not attest fresh. */
@@ -622,6 +624,13 @@ async function settleSelfGrantSlots(
     rejectOn(core.onCounter, code, stage, hint)
   if (slotGap !== null) return reject(SLOT_GAP, 'slot_unbound', slotGap)
   const s = (r: SelfGrantRole) => slot.get(r)!
+  // A live principal still refused `G` has nothing to confirm (the kernel credits only 2xx): settle before any premise
+  // is sourced or twin write is sent. Never the denial: a dead session, or a non-2xx `M` (a form `303`) that opened `G`.
+  if (!isHttp2xx(s('grantedAfter').status) && isHttp2xx(s('aliveBefore').status)) {
+    const denied = isHttp2xx(s('probe').status) ? 'grantedAfter' : 'probe'
+    adjudicateRoundProbe(state.exchanges, s('probe'), slot.values())
+    return reject(PROBE_DENIED, `${denied}_not_2xx`, `${denied} answered HTTP ${s(denied).status}`)
+  }
   const fieldPath = pathParam(state, 'restrictedWritePath')
   const expected = at(s('probe').requestJson, fieldPath)
   // Before the twin synthesis: a schema premise decides whether the host twin sends its skeleton write.
