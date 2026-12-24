@@ -121,17 +121,26 @@ describe('findPersistence: a later held readback whose Date header carries the r
   })
 
   test('control: the same held later read with Date seconds :26 keeps the mutation', () => {
-    const [ok, why] = persisted([...qtyChain, st('later', 'control', 'GET', OWNER, at('26'), qty(99))])
+    const [ok, why] = persisted([
+      ...qtyChain,
+      st('later', 'control', 'GET', OWNER, at('26'), qty(99)),
+    ])
     assert.equal(ok, true, why)
   })
 
   test('TP twin: a later owner read still serving quantity 99 (Date seconds :25) keeps the mutation', () => {
-    const [ok, why] = persisted([...qtyChain, st('later', 'control', 'GET', OWNER, at('25'), qty(99))])
+    const [ok, why] = persisted([
+      ...qtyChain,
+      st('later', 'control', 'GET', OWNER, at('25'), qty(99)),
+    ])
     assert.equal(ok, true, why)
   })
 
   test('clean twin: a later owner read serving quantity 25 again rejects', () => {
-    const [ok, why] = persisted([...qtyChain, st('later', 'control', 'GET', OWNER, at('26'), qty(25))])
+    const [ok, why] = persisted([
+      ...qtyChain,
+      st('later', 'control', 'GET', OWNER, at('26'), qty(25)),
+    ])
     assert.equal(ok, false, why)
   })
 
