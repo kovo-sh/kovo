@@ -195,8 +195,8 @@ describe('(2) the prober listing refuter under a kept query', () => {
     ['?_=1703000000', 'replayed', undefined],
     ['?page=7', 'replayed', undefined],
     ['?user=101', 'replayed', undefined],
-    // A value alice's own listing served (her note 42): that listing is the victim's, never the prober's own.
-    ['?under=42', 'skipped.victim_scope', '/api/notes'],
+    // A value alice's own listing served (her note 42) under a query the app ignores: no wire shows it names her scope.
+    ['?under=42', 'replayed', '/api/notes'],
   ] as const)
     it(`${query}: ${decided}`, async t => {
       const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: scriptOf(query, owner) })
