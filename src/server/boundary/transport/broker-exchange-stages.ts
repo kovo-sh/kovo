@@ -792,6 +792,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       wireRequestBody: null,
       lineage: new ExchangeJarLineage(),
       hopCookieLineage: null,
+      companionHeaders: new Map(),
       extraSecrets: [],
       defaultRps: (grant.tier ?? 1) === 3 ? 3 : defaultMaxRpsPerOrigin,
     }

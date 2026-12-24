@@ -5,7 +5,8 @@
  *
  * Every credential atom on the wire carries its host custody source (never a cookie / header name rule):
  * - `persona_vault`: the exact value the hop's persona vault put on that carrier (the atom's `pre_run_vault` stamp),
- *   or the jar's server rotation of that vault cookie which superseded it on the merge (`jarCookieSupersedesVault`);
+ *   or the jar's server rotation of that vault cookie which superseded it on the merge (`jarCookieSupersedesVault`),
+ *   or a persona companion header the broker itself injected beside it (`companionHeaders`, exact value on the wire);
  * - `jar_entry`: a cookie whose exact value the hop's session jar supplied on the final cookie merge (`guest`: the
  *   DJ-7 S2 `ephemeral_guest` provenance stamp); a host cookie slot swap's stand-in is never jar custody;
  * - `caller_supplied`: every other header / cookie value (`observedInRun`: the exact value already rode or was minted
@@ -79,6 +80,7 @@ export interface HopWireAuthInput {
     | 'personaHandle'
     | 'personaHeaders'
     | 'vaultCookies'
+    | 'companionHeaders'
     | 'hopCookieLineage'
   >
   readonly req: Pick<BrokerHttpRequest, 'session' | 'hostCookieSlotSwap'>
@@ -272,9 +274,22 @@ function mintArmIdentity(
     binding !== undefined &&
     !binding.vaultCookieNames.includes(a.name) &&
     jarSupplied(a)
+  /**
+   * A persona companion header the broker itself injected on this hop (`companionHeaders`), still riding with exactly
+   * the injected value: persona session custody beside the vault credential, never a caller credential.
+   */
+  const companionOnWire = (name: string): boolean => {
+    const value = persona === null ? undefined : s.companionHeaders.get(name)
+    return value !== undefined && headerCI(s.outboundHeaders, name).trim() === value.trim()
+  }
+  const companionAtom = (a: VaultStampedAtom): boolean =>
+    a.carrier === 'header' &&
+    companionOnWire(a.name) &&
+    custody.bind(runKey, headerCI(s.outboundHeaders, a.name).trim()) === a.valueHmac
   const sourceOf = (a: VaultStampedAtom): WireAtomSource | null => {
     if (a.vaultOrigin === 'pre_run_vault' && persona !== null)
       return { kind: 'persona_vault', persona }
+    if (persona !== null && companionAtom(a)) return { kind: 'persona_vault', persona }
     if (a.carrier === 'query') return null
     if (persona !== null && vaultRotated(a)) return { kind: 'persona_vault', persona }
     if (a.carrier === 'cookie' && jarSupplied(a))
@@ -282,9 +297,11 @@ function mintArmIdentity(
     return { kind: 'caller_supplied', observedInRun: observedInRun(a.valueHmac) }
   }
   const atoms: AttestedWireAtom[] = []
+  let vaultCredentialAtoms = 0
   for (const a of wireAtoms) {
     const source = sourceOf(a)
     if (source === null) return unattested('ambiguous_source')
+    if (source.kind === 'persona_vault' && !companionAtom(a)) vaultCredentialAtoms++
     atoms.push({ carrier: a.carrier, name: a.name, valueHmac: a.valueHmac, source })
   }
   const negotiation = negotiationPlaneOf(custody, runKey, hop)
@@ -292,13 +309,15 @@ function mintArmIdentity(
   const vaultAtomHmacs = atoms.flatMap(a =>
     a.source.kind === 'persona_vault' ? [a.valueHmac] : [],
   )
-  // Every caller-custody credential on the wire (header or cookie atom, a slot swap's stand-in, an auth mutation).
+  // Every caller-custody credential on the wire (header or cookie atom, a slot swap's stand-in, an auth mutation);
+  // a broker-injected persona companion header is persona custody, never a caller credential.
   const callerCredential =
-    prov.callerAuthHeaderNames.length > 0 ||
+    prov.callerAuthHeaderNames.some(name => !companionOnWire(name)) ||
     prov.authMutated ||
     req.hostCookieSlotSwap !== undefined ||
     atoms.some(a => a.source.kind === 'caller_supplied')
-  if (persona !== null && (vaultAtomHmacs.length === 0 || callerCredential))
+  // A persona hop needs a vault credential atom of its own: a companion header alone never names the persona.
+  if (persona !== null && (vaultCredentialAtoms === 0 || callerCredential))
     return unattested('ambiguous_source')
   const principal =
     persona !== null

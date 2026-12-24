@@ -87,6 +87,11 @@ export interface ExchangeHopState {
   addresses: PublicAddress[]
   outboundHeaders: Record<string, string>
   vaultCookies: Map<string, string>
+  /**
+   * The persona companion headers the broker itself injected on the current hop (`missingCompanionHeaders`; lowercased
+   * name -> exact value): persona session custody riding beside the vault credential, never a caller credential.
+   */
+  companionHeaders: ReadonlyMap<string, string>
   wireCredentialProvenance: WireCredentialProvenance
   hopRouteTemplate: RouteScope
   telemetryRunId: string | null
