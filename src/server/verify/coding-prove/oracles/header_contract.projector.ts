@@ -8,7 +8,12 @@ import { evaluateHeaderContract, type HeaderContractInput } from '../../../kerne
 import { captureHeaderContractSnapshot } from '../../replay/kernel-input-snapshot.ts'
 import { defineGraphProjector } from '../projector/exchange-id-projector.ts'
 
-export const projector = defineGraphProjector<'header_contract', HeaderContractInput>({
+export const projector = defineGraphProjector<
+  'header_contract',
+  HeaderContractInput,
+  never,
+  ReturnType<typeof evaluateHeaderContract>
+>({
   family: 'header_contract',
   inputs: { mode: 'required', canaryOrigin: 'required' },
   pointers: {},

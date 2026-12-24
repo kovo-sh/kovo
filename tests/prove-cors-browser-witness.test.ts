@@ -36,10 +36,10 @@ import {
 } from '../src/server/kernel/wire-leaves.ts'
 import {
   produceCorsBrowserWitness,
-  settleCorsCredentialedRead,
   type ProveCorsReadPort,
 } from '../src/server/verify/coding-prove/prove-cors-browser-witness.ts'
 import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { settleCorsRead } from './helpers/cors-read-settlement.ts'
 
 const CANARY = 'https://kovo-cors-5eed0c0ffee1.invalid'
 const PERSONA = 'principal_b'
@@ -199,11 +199,7 @@ describe('header_contract CORS browser witness (real Chromium)', () => {
       kind: 'bound',
       read: readerFor(custodyWith(sessionCookie('None'))),
     }
-    const { verdict, witnessGap } = await settleCorsCredentialedRead(
-      hostWith(port, counters),
-      round(),
-      arms,
-    )
+    const { verdict, witnessGap } = await settleCorsRead(hostWith(port, counters), round(), arms)
     assert.equal(verdict.confirmed, true, verdict.reason)
     assert.equal(verdict.evidence.authMode, 'browser_witnessed')
     assert.deepEqual(counters, ['coding_prove.cors_browser_witness.minted'])
@@ -235,11 +231,7 @@ describe('header_contract CORS browser witness (real Chromium)', () => {
       kind: 'bound',
       read: (p, tgt) => (reads.push(p), read(p, tgt)),
     }
-    const { verdict, witnessGap } = await settleCorsCredentialedRead(
-      hostWith(counting, []),
-      round(),
-      arms,
-    )
+    const { verdict, witnessGap } = await settleCorsRead(hostWith(counting, []), round(), arms)
     assert.equal(verdict.confirmed, false)
     assert.equal(verdict.rejectedBy, 'cors_acao_not_canary_origin')
     assert.deepEqual(reads, [], 'the kernel rejected on headers first: Chromium never launched')
@@ -256,11 +248,7 @@ describe('header_contract CORS browser witness (real Chromium)', () => {
       kind: 'bound',
       read: readerFor(custodyWith(sessionCookie('Lax'))),
     }
-    const { verdict, witnessGap } = await settleCorsCredentialedRead(
-      hostWith(port, counters),
-      round(),
-      arms,
-    )
+    const { verdict, witnessGap } = await settleCorsRead(hostWith(port, counters), round(), arms)
     assert.equal(verdict.confirmed, false)
     assert.equal(verdict.rejectedBy, 'cors_browser_witness_missing')
     assert.deepEqual(counters, [
@@ -283,7 +271,7 @@ describe('header_contract CORS browser witness: no runtime fails closed', () => 
     const arms = await recordArms(target.origin)
     const counters: string[] = []
     const unavailable: ProveCorsReadPort = { kind: 'unavailable', reason: 'test_no_browser' }
-    const { verdict, witnessGap } = await settleCorsCredentialedRead(
+    const { verdict, witnessGap } = await settleCorsRead(
       hostWith(unavailable, counters),
       round(),
       arms,

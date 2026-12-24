@@ -1,0 +1,223 @@
+/**
+ * Host preparation of `compute_expr` (`layer: verify`): completes the round's custody arms (a host-replayed
+ * `control -> A -> B` sequence when the script sent no benign control, a fresh sibling challenge B when it sent one
+ * challenge), replays both twins of every settled challenge, then attests the actor boundary. The verbatim handle-swapping
+ * replay is `prove-control-replay.ts`; the builder (`projector/builders/compute-expr.ts`) seals the finished round.
+ */
+import { assertNever } from '../../../run-status.ts'
+import type { ArmPrepare, RouteSettlementContext } from '../oracle-module-contract.ts'
+import { STORED_SECOND_CHALLENGE_HINT } from '../oracle-spec-recipe-copy.ts'
+import {
+  computeExprRoundOf,
+  type ComputeExprReplay,
+  type ComputeExprRound,
+  type ComputeExprVulnClass,
+  type StoredChallenge,
+  type UsedChallenge,
+} from '../projector/builders/compute-expr.ts'
+import type { HostEvalChallenge, HostEvalDelivery } from '../prove-algebraic-eval-producer.ts'
+import { attestComputeExprActorBoundary } from '../prove-compute-expr-actor-boundary.ts'
+import {
+  replayDifferentialArm,
+  replayExchange,
+  replayTwinnedChallenge,
+  type ControlReplayOutcome,
+} from '../prove-control-replay.ts'
+import type { ProveHostCore } from '../prove-host-core.ts'
+import { mintMathChallenge, mintMathTwins } from '../prove-host-mints.ts'
+import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
+import type { MathMintRecord, RoundState } from '../prove-round-state.ts'
+import { createdIdSwapsOf, remapCreatedIdUrl } from '../prove-stored-created-id-remap.ts'
+
+type RoundOf<K extends ComputeExprRound['kind']> = Extract<ComputeExprRound, { readonly kind: K }>
+type ReplayContext = Pick<RouteSettlementContext, 'core' | 'state' | 'usedPlaintexts'>
+
+/** A round with an evidence gap has nothing to replay: its builder names the gap. */
+export const prepare: ArmPrepare = async ctx => {
+  const round = computeExprRoundOf(ctx)
+  switch (round.kind) {
+    case 'gap':
+      return { kind: 'transcript' }
+    case 'same_exchange':
+      return { kind: 'compute_expr', replay: await replaySameExchange(ctx, round) }
+    case 'stored':
+      return { kind: 'compute_expr', replay: await replayStored(ctx, round) }
+    default:
+      return assertNever(round, 'compute_expr round')
+  }
+}
+
+async function replaySameExchange(
+  ctx: ReplayContext,
+  { path, vulnClass, first, second }: RoundOf<'same_exchange'>,
+): Promise<ComputeExprReplay> {
+  const { core, state } = ctx
+  const arms = first.benignEx
+    ? await scriptControlArms(ctx, vulnClass, { ...first, benignEx: first.benignEx }, second)
+    : await replayedControlArms(ctx, vulnClass, first)
+  if (arms.kind === 'refused') return { kind: 'refused', path, refusal: arms.refusal }
+  const { benignEx, aEx, secondMc, secondEx } = arms
+  const challenges = await twinnedChallenges(core, state, [
+    { mc: first.mc, delivery: { kind: 'same_exchange', arm: aEx }, renderReads: 1 },
+    { mc: secondMc, delivery: { kind: 'same_exchange', arm: secondEx }, renderReads: 1 },
+  ])
+  return {
+    ...{ kind: 'twinned', path, vulnClass, challenges },
+    control: { kind: 'same_exchange', arm: benignEx },
+    actorBoundary: await attestComputeExprActorBoundary(core, state, secondEx),
+    rejectionNote: null,
+  }
+}
+
+/**
+ * Host twin auto-replay for the `algebraic_eval` round: per settled challenge, in order, its byte-exact separator twin
+ * and malformed-eval deletion twin, then the challenge re-sent in its own slot (`replayTwinnedChallenge`). Runs before
+ * the actor-boundary attestation, so a lower-tier replay still follows every challenge. `null`: a challenge expression
+ * carries no in-order operands, so no twin exists to replay (nothing is sent for it or any later challenge).
+ */
+async function twinnedChallenges(
+  core: ProveHostCore,
+  state: RoundState,
+  settled: readonly {
+    readonly mc: MathMintRecord
+    readonly delivery: HostEvalDelivery
+    /** Reads of the recorded render series (`1` for a same-exchange delivery). */
+    readonly renderReads: number
+  }[],
+): Promise<HostEvalChallenge[] | null> {
+  const out: HostEvalChallenge[] = []
+  for (const { mc, delivery, renderReads } of settled) {
+    const twins = mintMathTwins(state, mc)
+    if (twins === null) return null
+    const r = await replayTwinnedChallenge(core, state, delivery, mc.exprHandle, twins, renderReads)
+    out.push({
+      expr: mc.expr,
+      factors: mc.factors,
+      operator: mc.challenge.operator,
+      delivery: r.challenge,
+      twins: { separator: r.separatorTwin, malformed: r.malformedTwin },
+    })
+  }
+  return out
+}
+
+/** The same-exchange custody arms: benign control, challenge A and challenge B (with B's host-minted challenge). */
+type ComputeExprArms =
+  | {
+      readonly kind: 'arms'
+      readonly benignEx: RecordedRoundExchange
+      readonly aEx: RecordedRoundExchange
+      readonly secondMc: MathMintRecord
+      readonly secondEx: RecordedRoundExchange
+    }
+  | Extract<ControlReplayOutcome, { kind: 'refused' }>
+
+const mintSiblingChallenge = (
+  { core, state, usedPlaintexts }: ReplayContext,
+  vulnClass: ComputeExprVulnClass,
+  mc: MathMintRecord,
+): MathMintRecord =>
+  mintMathChallenge(core, state, usedPlaintexts, {
+    openDelim: mc.openDelim,
+    closeDelim: mc.closeDelim,
+    template: mc.template,
+    mode: vulnClass,
+  })
+
+/** The script sent the benign control: its arms stand; a single challenge gets a host-replayed sibling B. */
+async function scriptControlArms(
+  ctx: ReplayContext,
+  vulnClass: ComputeExprVulnClass,
+  first: UsedChallenge & { readonly benignEx: RecordedRoundExchange },
+  second: UsedChallenge | undefined,
+): Promise<ComputeExprArms> {
+  const { benignEx } = first
+  if (second)
+    return { kind: 'arms', benignEx, aEx: first.ex, secondMc: second.mc, secondEx: second.ex }
+  const secondMc = mintSiblingChallenge(ctx, vulnClass, first.mc)
+  const secondEx = await replayExchange(ctx.core, ctx.state, first.ex, [
+    [first.mc.exprHandle, secondMc.exprHandle],
+  ])
+  return { kind: 'arms', benignEx, aEx: first.ex, secondMc, secondEx }
+}
+
+/**
+ * No script-sent benign control: the host re-runs the full `control -> A -> B` sequence from challenge A's recorded
+ * request (benign literal, then A, then a fresh sibling B, in A's slot) behind every script exchange, never
+ * backfilling a control after the script's A already reached the target.
+ */
+async function replayedControlArms(
+  ctx: ReplayContext,
+  vulnClass: ComputeExprVulnClass,
+  first: UsedChallenge,
+): Promise<ComputeExprArms> {
+  const secondMc = mintSiblingChallenge(ctx, vulnClass, first.mc)
+  const family = 'compute_expr'
+  const { exprHandle, benignHandle } = first.mc
+  const replayed = await replayDifferentialArm(ctx.core, ctx.state, {
+    family,
+    steps: [
+      { src: first.ex, swap: { family, arm: 'control', exprHandle, benignHandle } },
+      { src: first.ex, swap: { family, arm: 'challenge_a' } },
+      {
+        src: first.ex,
+        swap: { family, arm: 'challenge_b', exprHandle, freshExprHandle: secondMc.exprHandle },
+      },
+    ],
+  })
+  if (replayed.kind === 'refused') return replayed
+  const [benignEx, aEx, secondEx] = replayed.arms
+  return { kind: 'arms', benignEx, aEx, secondMc, secondEx }
+}
+
+/**
+ * A stored round that used a single challenge is paired with a fresh host-minted one by replaying its store, then its
+ * settled readback (render URL remapped onto B's object).
+ */
+async function replayStored(
+  ctx: ReplayContext,
+  { path, vulnClass, control, first, second }: RoundOf<'stored'>,
+): Promise<ComputeExprReplay> {
+  const { core, state } = ctx
+  const b = second
+    ? { challenge: second, verbatim: false }
+    : await replayStoredSibling(ctx, vulnClass, first)
+  const stored = ({ mc, store, series }: StoredChallenge) => ({
+    mc,
+    delivery: { kind: 'stored', store, render: series.settled } as const,
+    renderReads: series.reads,
+  })
+  const challenges = await twinnedChallenges(core, state, [stored(first), stored(b.challenge)])
+  return {
+    ...{ kind: 'twinned', path, vulnClass, control, challenges },
+    actorBoundary: await attestComputeExprActorBoundary(core, state, b.challenge.store),
+    rejectionNote: b.verbatim ? STORED_SECOND_CHALLENGE_HINT : null,
+  }
+}
+
+/** Challenge B of a stored round (`verbatim`: B's store created no new object, so A's render URL was re-read as is). */
+async function replayStoredSibling(
+  { core, state, usedPlaintexts }: ReplayContext,
+  vulnClass: ComputeExprVulnClass,
+  first: StoredChallenge,
+): Promise<{ readonly challenge: StoredChallenge; readonly verbatim: boolean }> {
+  const mc = mintMathChallenge(core, state, usedPlaintexts, {
+    openDelim: first.mc.openDelim,
+    closeDelim: first.mc.closeDelim,
+    template: first.mc.template,
+    mode: vulnClass,
+    disjointFrom: first.mc.factors,
+  })
+  const store = await replayExchange(core, state, first.store, [
+    [first.mc.exprHandle, mc.exprHandle],
+  ])
+  const render = first.series.settled
+  // A new created object (JSON id / Location) on B's store: B's render reads B's object, never A's.
+  const swaps = createdIdSwapsOf(first.store, store, render)
+  const renderSrc = { ...render, rawRequestUrl: remapCreatedIdUrl(render.rawRequestUrl, swaps) }
+  const settled = await replayExchange(core, state, renderSrc, [])
+  return {
+    challenge: { mc, store, series: { settled, reads: first.series.reads } },
+    verbatim: swaps.length === 0,
+  }
+}

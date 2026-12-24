@@ -167,7 +167,7 @@ describe('settlement static guard: no synthesized privileged role or fabricated 
   it('the settlement glob reaches per-oracle module settlements, obligations and variants', () => {
     for (const f of [
       'prove-tenancy-settlement.ts',
-      'oracles/header-contract.settle.ts',
+      'oracles/tenancy.settle.ts',
       'oracles/header_contract.variant.ts',
       'oracles/header-contract/claims.obligation.ts',
       'oracles/header-contract/strict.variant.ts',

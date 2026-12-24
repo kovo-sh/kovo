@@ -18,7 +18,7 @@ export const spec: RouteRow = {
     "anonymous control; open_redirect: a 3xx to kovo.mint('redirectCanary') (query or body param only) vs a later control.",
   modes: [
     {
-      // The host auto-sends the anonymous control of the same surface (`header-contract.settle.ts`).
+      // The host auto-sends the anonymous control of the same surface (`preparations/header-contract.ts`).
       spec: 'header_contract_cors cors_credentialed_read | corsCanaryOrigin +anon | variant ? control',
       aliases: HEADER_ALIASES,
       ex: `kovo.bind({ variant: await kovo.http(a.id, '/fixture-b/me', { headers: { Origin: kovo.mint('corsCanaryOrigin') } }) })`,

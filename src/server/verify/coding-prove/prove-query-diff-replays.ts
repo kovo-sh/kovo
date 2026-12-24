@@ -1,5 +1,5 @@
 /**
- * Host-replayed `query_differential` rounds for `CodingProveHost.settleQueryDifferential` (`layer: verify`).
+ * Host-replayed `query_differential` rounds for `preparations/query-differential.ts` (`layer: verify`).
  *
  * Every replayed true / false pair carries freshly minted operands: the kernel rejects `same_request_repeats` when an
  * operand separating the arms recurs across `t1 f1 t2 f2` (a response frozen per distinct request replays identical
