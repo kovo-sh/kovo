@@ -10,6 +10,8 @@
  *    authenticated actor). A foreign or unattributed tenant, or an equal-rank same-tenant peer (the kernel's own
  *    `peerTierOf`), is a tenancy claim; any other same-tenant pair is an `intra_tenant_rbac` claim.
  *
+ * A round whose mints name a non-AuthZ claim alone (`NON_AUTHZ_PREMISE_MINTS`, no owner canary) demands no AuthZ arm.
+ *
  * It only picks which arms the host sends. Settlement still judges every admitted candidate through the untouched kernel.
  */
 import { normStr } from '../../kernel/support/tenant-identity.ts'
@@ -22,6 +24,12 @@ import { equalRankPeers, plantedOwnersOf } from './prove-probe-owners.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { NON_AUTHZ_PREMISE_MINTS } from './prove-non-authz-mints.ts'
+import {
+  exclusiveNonAuthzMintOf,
+  roundMintKindsOf,
+  type RoundMintSource,
+} from './prove-sealed-round-facts.ts'
 
 /** The tenancy mode of one probe operation (module doc). */
 function probeModeOf(method: string, isReadOperation: boolean): TenancyHopMode {
@@ -42,12 +50,14 @@ interface Prober {
 }
 
 function resolveUniversal(
-  state: Pick<RoundState, 'canaries'>,
+  state: Pick<RoundState, 'canaries'> & RoundMintSource,
   before: readonly RecordedProveExchange[],
   prober: Prober,
   mode: () => TenancyHopMode,
 ): HopSettlementIntent {
   if (!prober.authenticated) return { kind: 'none', reason: 'unauthenticated_probe' }
+  if (exclusiveNonAuthzMintOf(roundMintKindsOf(state), NON_AUTHZ_PREMISE_MINTS))
+    return { kind: 'none', reason: 'non_authz_mint' }
   const victimHandles = new Set(
     state.canaries.filter(c => c.kind === 'victimCanary').map(c => c.handle),
   )
@@ -94,7 +104,7 @@ export function hopSettlementIntentOf(
 
 /** The settlement intent of a recorded `probe`, read off its own host-stamped actor. */
 export function recordedProbeIntentOf(
-  state: Pick<RoundState, 'settlementIntent' | 'canaries' | 'exchanges'>,
+  state: Pick<RoundState, 'settlementIntent' | 'canaries' | 'exchanges'> & RoundMintSource,
   probe: RecordedProveExchange,
 ): HopSettlementIntent {
   const intent = state.settlementIntent

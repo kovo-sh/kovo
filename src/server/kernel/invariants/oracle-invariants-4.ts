@@ -167,10 +167,11 @@ const REVERT =
  * own reader (`sameImpactPrincipal`), with no successful write strictly between the two in host order on the probe
  * object or on the credited read's own exact target (recall-5ed730ff10: an owner cleanup of an action-created object),
  * must still read the credited state: a `404` / `410` removal stays a wire `404` / `410`; a `2xx` delta stays a whole
- * path-exact `2xx` JSON read that neither restores a changed path's `before` value nor carries a removed `before` value
- * the credited read itself never carried: in its body text, or as a whole response header value (recall-18b505debe: a
- * header carries a value, never a fragment of one, so `Date` seconds never collide with a short scalar). Veto polarity
- * only: it never credits a read.
+ * path-exact `2xx` JSON read that neither restores a changed path's `before` value nor carries (body text or response
+ * header plane) a removed `before` value the credited read itself never carried. A response header counts only when the credited read
+ * never carried that header or it reverted to the exact value `before` carried (recall-18b505debe): volatile metadata
+ * every read carries (`Date`, `ETag`, request id, rate-limit counter) changes anyway and is not the value reappearing.
+ * Veto polarity only: it never credits a read.
  */
 function laterReadbackReverts(
   input: ImpactInput,
@@ -209,23 +210,29 @@ function laterReadbackReverts(
     plane = (r: ImpactStep) =>
       r.responseHeaders == null
         ? null
-        : (v: string) =>
-            (r.body ?? '').includes(v) ||
-            Object.values(r.responseHeaders!).some(h => String(h).trim() === v),
-    [was, now, readCarries] = [view(before), view(read), plane(read)],
+        : [r.body ?? '', ...Object.entries(r.responseHeaders).map(([k, v]) => `${k}:${v}`)],
+    [was, now, readPlane] = [view(before), view(read), plane(read)],
     paths = delta ? [...delta.changed, ...delta.added, ...delta.removed] : [],
     removed = paths.flatMap(p => {
       const v = was.get(p)
-      return v && !readCarries?.(v) ? [v] : []
+      return v && !readPlane?.some(t => t.includes(v)) ? [v] : []
     })
+  const at = (r: ImpactStep, k: string) => headerValue(r.responseHeaders, k.toLowerCase()),
+    reverted = (k: string, h: string) =>
+      at(read, k) === null || before.responseHeaders == null || at(before, k) === h
   return laters.some(s => {
     if (!isSuccess(s.status) || s.json == null || foldedReadback(s)) return true
     if (flattenJsonPathExact(s.json).kind !== 'path_exact') return true
-    const got = view(s),
-      carries = plane(s)
+    const got = view(s)
     if (paths.some(p => got.get(p) !== now.get(p) && got.get(p) === was.get(p))) return true
     if (removed.length === 0) return false
-    return carries === null || removed.some(carries)
+    if (s.responseHeaders == null) return true
+    const heads = Object.entries(s.responseHeaders)
+    return removed.some(
+      v =>
+        (s.body ?? '').includes(v) ||
+        heads.some(([k, h]) => `${k}:${h}`.includes(v) && reverted(k, h)),
+    )
   })
 }
 
