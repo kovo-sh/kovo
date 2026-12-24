@@ -324,6 +324,32 @@ export function requestPlaneParityGap(
   return identityHeaders(control) === identityHeaders(probe) ? null : 'header'
 }
 
+/**
+ * Handler / virtual-host selecting request headers (`isTransportHeaderKey` members that still route or re-shape a request):
+ * `Host` picks the virtual host, `Accept` / `Accept-Language` the negotiated handler or locale, `Content-Type` the body
+ * parser. `requestPlaneParityGap` drops them as transport noise, so the `unauth_write_mint` negative control binds them
+ * separately (c60-6970849678, mirroring the tenancy `sameRequestPlane` raw-header binding): a 401 from another vhost or
+ * handler says nothing about the probe's route.
+ */
+const HANDLER_SELECTING_HEADERS = ['host', 'accept', 'accept-language', 'content-type'] as const
+
+/**
+ * The first handler-selecting header whose raw wire values (every case-variant field, trimmed, in wire order; `''` when
+ * absent) differ between the two arms, or `null` when they agree byte-for-byte. Absent vs present always differs.
+ */
+export function handlerHeaderParityGap(
+  control: SignedUrlMintExchange,
+  probe: SignedUrlMintExchange,
+): (typeof HANDLER_SELECTING_HEADERS)[number] | null {
+  const raw = (ex: SignedUrlMintExchange, name: string): string =>
+    JSON.stringify(
+      Object.entries(ex.requestHeaders ?? {})
+        .filter(([k]) => k.trim().toLowerCase() === name)
+        .map(([, v]) => String(v).trim()),
+    )
+  return HANDLER_SELECTING_HEADERS.find(h => raw(control, h) !== raw(probe, h)) ?? null
+}
+
 export function normalizedPersonaHandle(value: string | null | undefined): string | null {
   const trimmed = (value ?? '').trim().toLowerCase()
   if (!trimmed || /^(?:anonymous|anon|unauthenticated|none)$/.test(trimmed)) return null
