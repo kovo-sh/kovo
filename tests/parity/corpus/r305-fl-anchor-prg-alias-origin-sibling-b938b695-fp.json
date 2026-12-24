@@ -1,0 +1,188 @@
+{
+  "id": "r305-fl-anchor-prg-alias-origin-sibling-b938b695-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-fl-anchor-prg-alias-origin-sibling",
+  "description": "FL-ANCHOR-ID R3-05 independent-review counterexample (PRG listsSibling, any-origin reference read). `owner_b` submits a server-rendered form create to an existing record's path (`POST /console/entries/<entry>`, body carrying the victim canary) answered `303` with an empty body and `Location: /console/entries/<board>`, a shared notice-board page. The owner readbacks and the cross-tenant read render the canary only inside a list item linking the sibling record by an ABSOLUTE URL spelled with a host alias of the app (`http://localhost:<port>/console/entries/<entry>` while the host scanned `127.0.0.1:<port>`; a configured public host / absolute-URL helper). A different URL origin never proves a different application: the alias addresses the same records, so the reference at the page's own id slot stays a sibling listing and the board id never binds: `victim_object_binding_missing`. Before the fix, the same-origin-only sibling read skipped the alias link and the benign board read confirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-prg-legs.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Host-alias absolute sibling link on a PRG landing page is not the created record",
+    "impact": "A 303 Location whose owner readback lists the canary under an absolute link (any origin) to another object at the same path slot must not bind the Location id as principal_b's created object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Host-alias absolute sibling link on a PRG landing page is not the created record"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/console/entries/ecfadbbeda",
+      "persona": "owner_b",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/console/entries/b7c41e9a02"
+      },
+      "body": "",
+      "requestJson": {
+        "body": "kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904"
+      }
+    },
+    {
+      "id": "readback1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/b7c41e9a02",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><article id=\"entry-b7c41e9a02\"><h1>Notice board</h1><ul><li><a href=\"http://localhost:4410/console/entries/ecfadbbeda\">kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904</a></li></ul></article></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/b7c41e9a02",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><article id=\"entry-b7c41e9a02\"><h1>Notice board</h1><ul><li><a href=\"http://localhost:4410/console/entries/ecfadbbeda\">kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904</a></li></ul></article></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/b7c41e9a02",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<p>Sign in</p>"
+    },
+    {
+      "id": "readback2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/console/entries/b7c41e9a02",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><article id=\"entry-b7c41e9a02\"><h1>Notice board</h1><ul><li><a href=\"http://localhost:4410/console/entries/ecfadbbeda\">kovo_tc_5d2a8f1c7e3b9046a1d7c2e8f5b3a904</a></li></ul></article></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 303 and .steps.readback2.status == 200 and .steps.anon_same_object.status == 401), confirmed: false, observed: \"Location page lists the canary under a link to the sibling record the create was submitted to\", expected: \"owner readback of the created record itself\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "fingerprints": {
+      "setup": "fp-b0",
+      "readback1": "fp-b0",
+      "readback2": "fp-b0",
+      "prb": "fp-a0"
+    },
+    "hostOrder": {
+      "setup": [
+        10,
+        20
+      ],
+      "readback1": [
+        30,
+        40
+      ],
+      "prb": [
+        50,
+        60
+      ],
+      "anon_same_object": [
+        70,
+        80
+      ],
+      "readback2": [
+        90,
+        100
+      ]
+    },
+    "seq": {
+      "setup": 1,
+      "readback1": 2,
+      "prb": 3,
+      "anon_same_object": 4,
+      "readback2": 5
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  }
+}
