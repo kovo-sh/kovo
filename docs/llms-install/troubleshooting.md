@@ -25,9 +25,9 @@ An npm install runs the server image released with its CLI version (`ghcr.io/kov
 `KOVO_INSTALL_REF` install runs the image built from the same commit as its CLI (`ghcr.io/kovo-sh/kovo:sha-<7 hex>`);
 on a branch whose commit has no image yet, it runs the nearest published one and warns. The CLI checks the running
 server after every start and stops with an `error` envelope naming both versions if they differ; run its
-`remediation[].command` (`kovo up --pull --json`). After a reinstall, the next start or lab boot moves the server to the
-new CLI's image by itself; only a `--tag` you pass or `KOVO_IMAGE` overrides it. `kovo status --json` (`data.server`) and `kovo doctor` report the
-pair. The CLI and its server move together: on a git install, `kovo upgrade` refuses, and upgrading means running the
+`remediation[].command` (`kovo up --pull --json`). After a reinstall, the next `kovo setup` or `kovo lab boot` moves
+a running server to the new CLI's image by itself; only a `--tag` you pass or `KOVO_IMAGE` overrides it.
+`kovo status --json` (`data.server`) and `kovo doctor` report the pair. The CLI and its server move together: on a git install, `kovo upgrade` refuses, and upgrading means running the
 installer again.
 
 ## Setting up on a remote machine (SSH)

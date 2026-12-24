@@ -32,7 +32,7 @@ import {
 } from './sandbox-userns.mjs'
 import { CLI_VERSION, IMAGE_TAG_RE, compareVersions, imagesForTag, installSource, serverPin } from './version.mjs'
 import {
-  ServerMismatchError, assertImagePin, assertServerPin, nearestImageWarning, serverMismatchEnvelope, serverMismatchFixes,
+  ServerMismatchError, assertImagePin, assertServerPin, nearestImageWarning, serverMismatchEnvelope, errorFixes,
 } from './server-pin.mjs'
 import {
   DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, mintPairingLink, normalizeServerUrl, resolveHome,
@@ -200,7 +200,7 @@ export async function enableLocalLab(ctx, home) {
     const hint = error instanceof CliError && error.hint ? ` ${error.hint}` : ''
     const message = String(error?.message ?? error).replace(/\.$/, '')
     const reason = redactText(`Kovo could not restart with local labs enabled: ${message}.${hint}`)
-    return { kind: 'failed', reason, fixes: serverMismatchFixes(error) }
+    return { kind: 'failed', reason, fixes: errorFixes(error) }
   }
 }
 
@@ -266,7 +266,11 @@ export function managedEngineError(result) {
   const reason = result.kind === 'restart_required'
     ? 'Windows needs a restart to finish preparing the sandbox.'
     : redactText((result.kind === 'missing' ? result.plan : result.reason) ?? 'Kovo could not start its sandbox engine.')
-  return new CliError(reason, { hint: 'Run `kovo setup --json` to finish preparing the sandbox.' })
+  const command = 'kovo setup --json'
+  return new CliError(reason, {
+    hint: `Run \`${command}\` to finish preparing the sandbox.`,
+    remediation: [{ code: 'sandbox_not_ready', message: 'Finish preparing the sandbox', command }],
+  })
 }
 
 /** Kovo VM dashboard forwards established per stack config (QEMU drops them when the VM restarts). */

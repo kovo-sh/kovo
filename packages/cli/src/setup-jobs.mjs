@@ -24,7 +24,7 @@ import {
   startStack,
 } from './stack.mjs'
 import { recordStartedStack, startedStackUnchanged, stackFingerprint } from './stack-fingerprint.mjs'
-import { serverMismatchFixes } from './server-pin.mjs'
+import { errorFixes, serverOutdated } from './server-pin.mjs'
 import { createContext } from './util.mjs'
 
 export { JOB_WAIT_MS } from './background-job.mjs'
@@ -120,7 +120,7 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
   try {
     result = await executeTask(ctx, home, task, deps, onProgress)
   } catch (error) {
-    result = { kind: 'error', reason: redactText(error?.message ?? error, { max: 500 }), fixes: serverMismatchFixes(error) }
+    result = { kind: 'error', reason: redactText(error?.message ?? error, { max: 500 }), fixes: errorFixes(error) }
   }
   publishJob(home, name, { ...record, kind: 'finished', result })
 }
@@ -134,6 +134,11 @@ async function executeTask(ctx, home, task, deps, onProgress) {
         onProgress({ label: 'copying the app into the Kovo VM', step: 0, total: null })
         const mirrored = await deps.mirrorLabRepo(ctx, task.repo)
         if (mirrored.kind === 'failed') return { kind: 'error', reason: mirrored.reason, fixes: [] }
+      }
+      if (serverOutdated(ctx, home)) {
+        onProgress({ label: 'moving Kovo to the server image this CLI pins', step: 0, total: null })
+        const moved = await enableLocalLabAnswering(ctx, home, deps)
+        if (moved.kind === 'failed') return { kind: 'error', reason: moved.reason, fixes: moved.fixes }
       }
       return withHostPorts(ctx, home, task.repo, deps, await deps.labBoot(ctx, {
         repo: task.repo,
@@ -172,7 +177,9 @@ async function executeTask(ctx, home, task, deps, onProgress) {
       // The engine runs; an unchanged stack whose server answers needs no image load or `docker compose up`.
       const fingerprint = stackFingerprint(local, home)
       const unchanged =
-        startedStackUnchanged(home, fingerprint) && (await deps.checkHealth(local, localConnection(local, home))).ok
+        !serverOutdated(local, home) &&
+        startedStackUnchanged(home, fingerprint) &&
+        (await deps.checkHealth(local, localConnection(local, home))).ok
       if (!unchanged) {
         recordStartedStack(home, null)
         onProgress({ label: 'loading the Kovo images', step: 2, total: 3 })
@@ -284,7 +291,8 @@ export const jobDeps = {
 /**
  * "done" is history, not liveness: after a reboot the engine and server are down. When `start` has passed but
  * /health does not answer, or the stack changed (e.g. a CLI upgrade), run the start job again before any later step
- * talks to the server or the engine. A healthy server does not prove the engine a booted lab is probed through (a
+ * talks to the server or the engine. A healthy server that is not the image this CLI pins (a reinstall) is moved the
+ * same way, unless a lab job is using it right now. A healthy server does not prove the engine a booted lab is probed through (a
  * dockerd that died can leave its containers serving), so with a lab recorded the engine is proven here first; the
  * proven runtime is kept on `local` so the lab probe that follows does not start it a second time. Two cheap signals
  * replace that proof: the containers the last full probe saw still run (`live-proof.mjs`), or a lab job is driving the
@@ -296,12 +304,14 @@ export const jobDeps = {
 export async function reviveStack(local, home, state, deps, deadline, announce, reader) {
   if (!isPassed(state.steps.start)) return { kind: 'live', lab: 'unproven' }
   const recorded = labRecorded(state)
-  const jobRuns = recorded && labJobRunning(home, state.app.path, local.now())
+  const hasRepo = Boolean(state.app) && state.app.kind !== 'url'
+  const jobRuns = hasRepo && labJobRunning(home, state.app.path, local.now())
+  const outdated = !jobRuns && serverOutdated(local, home)
   const [health, proven] = await Promise.all([
     deps.checkHealth(local, localConnection(local, home)),
-    recorded && !jobRuns ? deps.liveProof.holds(local, home, state.app.path) : false,
+    recorded && !jobRuns && !outdated ? deps.liveProof.holds(local, home, state.app.path) : false,
   ])
-  const healthy = health.ok
+  const healthy = health.ok && !outdated
   if (healthy && (!recorded || jobRuns || proven)) return { kind: 'live', lab: proven ? 'proven' : 'unproven' }
   announce('start')
   if (healthy) {
