@@ -441,11 +441,10 @@ function sharesGateDemandNode(nodes, prof) {
  * sharded gate spreads onto idle siblings), then most free; ties go to the least recently placed node.
  * Returns selectNodeForProfile's place / wait shapes.
  */
-export function selectShardFloorNode(
-  nodes,
-  inflightByNode = {},
-  { lastPlacedAt = {}, cleanHeldShards = 0, fitHeldShards = 0 } = {},
-) {
+export function selectShardFloorNode(nodes, inflightByNode, { lastPlacedAt, cleanHeldShards, fitHeldShards }) {
+  // Required held-shard counts (every caller computes both): an omitted count is a contract error, never a silent 0.
+  for (const [k, v] of Object.entries({ cleanHeldShards, fitHeldShards }))
+    if (!Number.isInteger(v) || v < 0) throw new TypeError(`selectShardFloorNode: ${k} must be a held-shard count`)
   const prof = MERGE_GATE_PROFILE
   const needRamGb = Math.max(prof.ramGb, prof.headlessFloor.ramGb)
   const rejected = []

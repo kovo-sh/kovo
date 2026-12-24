@@ -8,7 +8,10 @@
  *  - the gateDisabled kovo-worker-4 never takes a shard;
  *  - the shard floor skips a node whose load outside the pool's slices (`pressure.poolCpuShare`) leaves no core for a
  *    shard while another node can take it, still floor-places the same load when it is pool-worker load (it yields to
- *    kovo-gates.slice), and fails open (every node placed) when every node is saturated that way.
+ *    kovo-gates.slice), and fails open (every node placed) when every node is saturated that way;
+ *  - the pre-enqueue floor pick (pre-enqueue-shard-run `placePreEnqueuePeers`) applies the same guard: with a fitting
+ *    held shard, an overloaded remaining candidate is skipped (a `foreign_load` wait) and logged, never kept;
+ *  - `selectShardFloorNode` refuses a call that omits a held-shard count (never a silent 0).
  * Real scheduler / headroom / ranking code; the lease ledger is an in-memory stand-in whose leases start 10 minutes
  * ago (past LAUNCH_CPU_DECAY_MS).
  */
@@ -20,6 +23,7 @@ import { after, describe, it } from 'node:test'
 
 import { placementRankPenalty } from '../scripts/lib/pool-placement-spread.mts'
 import { shardPickCapacity } from '../scripts/lib/pool-shard-floor-foreign.mts'
+import { placePreEnqueuePeers, preEnqueuePoolLibs } from '../scripts/lib/pre-enqueue-shard-run.mts'
 import {
   defaultShardedGateDeps,
   poolLibs,
@@ -50,6 +54,7 @@ after(() => {
 })
 
 const GB = 1024 * 1024
+const HELD_NONE = { lastPlacedAt: {}, cleanHeldShards: 0, fitHeldShards: 0 }
 const AGED_MS = 10 * 60_000
 const W = (i: number) => `kovo-worker-${i}`
 type Row = { readonly name: string; readonly host: string; readonly [k: string]: unknown }
@@ -197,11 +202,11 @@ describe('gate-lease-aware ranking', () => {
   it('the shard floor pick prefers a gate-free node over a freer node holding a decayed gate lease', () => {
     const rows = [node(W(0)), node(W(1), { load1: 6, load5: 6 })]
     const inflight = leaseInflight([agedGateLease(W(0))], Date.now())
-    const d = selectShardFloorNode(rows, inflight, {})
+    const d = selectShardFloorNode(rows, inflight, HELD_NONE)
     assert.equal(d.action, 'place')
     assert.equal(d.node, W(1))
     // Without live gate leases the freer node still wins.
-    assert.equal(selectShardFloorNode(rows, {}, {}).node, W(0))
+    assert.equal(selectShardFloorNode(rows, {}, HELD_NONE).node, W(0))
   })
 })
 
@@ -269,7 +274,7 @@ describe('shard floor counts load that does not yield to kovo-gates.slice', () =
 
   it('an unsampled pool share (legacy probe, no cgroup v2) is never skipped', () => {
     const rows = [node(W(0), { load1: 64, load5: 64 })]
-    const d = selectShardFloorNode(rows, {}, { fitHeldShards: 1 })
+    const d = selectShardFloorNode(rows, {}, { ...HELD_NONE, fitHeldShards: 1 })
     assert.equal(d.action, 'place')
     assert.equal(d.node, W(0))
   })
@@ -284,5 +289,57 @@ describe('shard floor counts load that does not yield to kovo-gates.slice', () =
     assert.equal(at(4), 0.05 * 27.2)
     assert.ok(Math.abs(at(26.7) - 0.5) < 1e-9, String(at(26.7)))
     assert.equal(at(40), 0.05 * 27.2, 'a fail-open pick with no room keeps the plain floor weight')
+  })
+
+  it('refuses a call that omits a held-shard count (never a silent 0)', () => {
+    const rows = [node(W(0))]
+    assert.throws(
+      () => selectShardFloorNode(rows, {}, { lastPlacedAt: {}, cleanHeldShards: 0 }),
+      /fitHeldShards must be a held-shard count/,
+    )
+    assert.throws(
+      () => selectShardFloorNode(rows, {}, { lastPlacedAt: {}, fitHeldShards: 0 }),
+      /cleanHeldShards must be a held-shard count/,
+    )
+  })
+
+  it('pre-enqueue floor pick: a fitting held shard skips the only, overloaded candidate', async () => {
+    type PreLib = Awaited<ReturnType<typeof preEnqueuePoolLibs>>
+    const pre = await preEnqueuePoolLibs()
+    // kovo-worker-1 holds the run's shard (fits); kovo-worker-0 is saturated by load outside the pool slices.
+    const rows = [saturated(W(0), 0.1), node(W(1))]
+    const leases: Lease[] = []
+    let seq = 0
+    const transact = (select: (s: object) => { action: string; node?: string }) => {
+      const now = Date.now()
+      const decision = select({
+        leases,
+        inflightByNode: leaseInflight(leases, now),
+        lastPlacedAt: {},
+        gateDemand: null,
+      })
+      return { decision, lease: decision.action === 'place' ? { id: `P${++seq}` } : null }
+    }
+    const lib = {
+      ...pre,
+      probePool: async () => ({ nodes: rows }),
+      transactPlacement: ({ select }: { select: (s: object) => { action: string } }) =>
+        transact(select),
+      // Every peer is below shard headroom: placement falls through to the floor pick.
+      pickWithLeases: (nodes: Row[], o: { job: string }) =>
+        transact(() => pre.selectNode(nodes, o.job, {}, { minHeadroom: 2 }) as { action: string }),
+    } as unknown as PreLib
+    const lines: string[] = []
+    const { picks, unplaced } = await placePreEnqueuePeers(lib, [], [W(1)], 4, l => lines.push(l))
+    assert.deepEqual(picks, [], lines.join('\n'))
+    assert.equal(unplaced, 1)
+    const skip = lines.filter(l => l.startsWith(`SHARD_FLOOR_FOREIGN_SKIP node=${W(0)} `))
+    assert.equal(skip.length, 1, lines.join('\n'))
+    assert.match(skip[0]!, /nonyielding_cores=28\.8 with_shard_per_core=1\.15 fit_held=1$/)
+    assert.ok(lines.some(l => l.includes('floor pick: none (foreign_load)')), lines.join('\n'))
+    assert.deepEqual(
+      lines.filter(l => l.startsWith('SHARD_FLOOR_FOREIGN_FAIL_OPEN')),
+      [],
+    )
   })
 })
