@@ -50,7 +50,9 @@ export function negotiationLinesOf(
   headers: Readonly<Record<string, string>> | null | undefined,
 ): NegotiationArm {
   if (headers === null || headers === undefined) return undefined
-  return Object.entries(headers).filter(([k]) => isProactiveNegotiationHeader(k.trim().toLowerCase()))
+  return Object.entries(headers).filter(([k]) =>
+    isProactiveNegotiationHeader(k.trim().toLowerCase()),
+  )
 }
 
 /** The arm's trimmed proactive negotiation values by lowercase name; `null` when any header name repeats. */

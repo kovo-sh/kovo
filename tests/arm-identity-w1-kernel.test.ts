@@ -143,12 +143,22 @@ describe('relateArms: one total relation over sealed host identities', () => {
   })
 
   it('two HMAC domains never compare; an unattested arm never relates', () => {
-    const otherDomain = persona('owner_a', 'org-a', OWNER_A_TOKEN, [jarCookie(ORG_A_COOKIE)], hex('e'))
+    const otherDomain = persona(
+      'owner_a',
+      'org-a',
+      OWNER_A_TOKEN,
+      [jarCookie(ORG_A_COOKIE)],
+      hex('e'),
+    )
     assert.deepEqual(relateArms(ownerA, otherDomain), {
       kind: 'scope_unproven',
       why: 'domain_differs',
     })
-    for (const raw of [undefined, { kind: 'unattested', reason: 'duplicate_carrier' }, { kind: 'x' }])
+    for (const raw of [
+      undefined,
+      { kind: 'unattested', reason: 'duplicate_carrier' },
+      { kind: 'x' },
+    ])
       assert.deepEqual(relateArms(ownerA, freezeHostArmIdentity(raw)), {
         kind: 'scope_unproven',
         why: 'unattested',
@@ -163,7 +173,10 @@ describe('relateArms: one total relation over sealed host identities', () => {
     assert.equal(armIdentitiesAdmit(ownerA, ownerA, 'same_principal'), true)
     assert.equal(armIdentitiesAdmit(ownerA, credentialFree(), 'same_principal'), false)
     assert.equal(armIdentitiesAdmit(ownerA, credentialFree(), 'same_or_credential_free'), true)
-    assert.equal(armIdentitiesAdmit(ownerA, callerBearer(ORG_B_BEARER), 'same_or_credential_free'), false)
+    assert.equal(
+      armIdentitiesAdmit(ownerA, callerBearer(ORG_B_BEARER), 'same_or_credential_free'),
+      false,
+    )
   })
 })
 
@@ -212,36 +225,71 @@ const planes = (
 const READBACK: ControlVariation = { kind: 'any_operation', principal: 'other', body: 'free' }
 
 describe('sameTargetExceptValue: strict negotiation and no control selector drop', () => {
-  const write = planes('POST', '/api/roles', { 'content-type': 'application/json' }, '{"role":"admin"}')
+  const write = planes(
+    'POST',
+    '/api/roles',
+    { 'content-type': 'application/json' },
+    '{"role":"admin"}',
+  )
 
   it('a one-sided vendor Accept readback never binds (blueprint FP #2); the aligned readback does', () => {
     const vendor = { accept: 'application/vnd.org-b+json' }
-    assert.equal(sameTargetExceptValue(write, planes('GET', '/api/roles', vendor, ''), READBACK), false)
-    const aligned = { ...write, headers: { requestHeaders: { ...vendor }, attestedAuthHeaders: [] } }
-    assert.equal(sameTargetExceptValue(aligned, planes('GET', '/api/roles', vendor, ''), READBACK), true)
+    assert.equal(
+      sameTargetExceptValue(write, planes('GET', '/api/roles', vendor, ''), READBACK),
+      false,
+    )
+    const aligned = {
+      ...write,
+      headers: { requestHeaders: { ...vendor }, attestedAuthHeaders: [] },
+    }
+    assert.equal(
+      sameTargetExceptValue(aligned, planes('GET', '/api/roles', vendor, ''), READBACK),
+      true,
+    )
   })
 
   it('a scrubbed control never drops X-Org-Id (blueprint FP #3); the carrying control binds', () => {
     const probe = planes('POST', '/api/items/7', { 'x-org-id': 'org-a', cookie: 'sid=s1' }, '{}')
     const denied: ControlVariation = { kind: 'denied_control', principal: 'same' }
-    assert.equal(sameTargetExceptValue(probe, planes('POST', '/api/items/7', {}, '{}'), denied), false)
+    assert.equal(
+      sameTargetExceptValue(probe, planes('POST', '/api/items/7', {}, '{}'), denied),
+      false,
+    )
     const carried = planes('POST', '/api/items/7', { 'x-org-id': 'org-a' }, '{}')
     assert.equal(sameTargetExceptValue(probe, carried, denied), true)
   })
 
   it('QA P2: a bodyless DELETE control never binds a body-addressed write; a bodyless GET does', () => {
     const probe = planes('POST', '/api/items/7', {}, '{"org":"org-a"}')
-    const control: ControlVariation = { kind: 'any_operation', principal: 'same', body: 'same_method' }
-    assert.equal(sameTargetExceptValue(probe, planes('DELETE', '/api/items/7', {}, ''), control), false)
+    const control: ControlVariation = {
+      kind: 'any_operation',
+      principal: 'same',
+      body: 'same_method',
+    }
+    assert.equal(
+      sameTargetExceptValue(probe, planes('DELETE', '/api/items/7', {}, ''), control),
+      false,
+    )
     assert.equal(sameTargetExceptValue(probe, planes('GET', '/api/items/7', {}, ''), control), true)
   })
 
   it('QA P2: OPTIONS / TRACE / QUERY never count as the safe read that may drop initiator context', () => {
     const probe = planes('POST', '/api/items/7', { origin: 'https://evil.test' }, '')
-    const control: ControlVariation = { kind: 'any_operation', principal: 'same', body: 'same_method' }
+    const control: ControlVariation = {
+      kind: 'any_operation',
+      principal: 'same',
+      body: 'same_method',
+    }
     for (const m of ['OPTIONS', 'TRACE', 'QUERY'])
-      assert.equal(sameTargetExceptValue(probe, planes(m, '/api/items/7', {}, ''), control), false, m)
-    assert.equal(sameTargetExceptValue(probe, planes('HEAD', '/api/items/7', {}, ''), control), true)
+      assert.equal(
+        sameTargetExceptValue(probe, planes(m, '/api/items/7', {}, ''), control),
+        false,
+        m,
+      )
+    assert.equal(
+      sameTargetExceptValue(probe, planes('HEAD', '/api/items/7', {}, ''), control),
+      true,
+    )
   })
 })
 

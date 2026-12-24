@@ -49,7 +49,14 @@ function ex(
     Pick<TenancyCanaryExchange, 'exchangeId' | 'seq' | 'method' | 'path'>,
 ): TenancyCanaryExchange {
   // An observed (empty) header plane: an unrecorded one never binds a readback (`negotiation_unobserved`).
-  return { origin: ORIGIN, status: 200, actorPersona: null, actorTenant: null, requestHeaders: {}, ...over }
+  return {
+    origin: ORIGIN,
+    status: 200,
+    actorPersona: null,
+    actorTenant: null,
+    requestHeaders: {},
+    ...over,
+  }
 }
 
 /** The sibling worker's legitimate org invite (owner of org-a adds org-b's owner as Admin of org-a). */

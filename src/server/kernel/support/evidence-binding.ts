@@ -40,6 +40,7 @@ import {
   credentialHeaderEntries,
   credentialPlaneMatch,
   isMaskedWireValue,
+  nonCredHeadersCover,
   nonCredHeadersMatch,
   repeatsHeaderName,
   type HeaderPlane,
@@ -498,7 +499,9 @@ const deniedSelectorsBind = (
   skip: (lowerName: string) => boolean,
 ): boolean =>
   negotiationBinds(probe, control) &&
-  nonCredHeadersMatch(withoutHeaders(probe, skip), withoutHeaders(control, skip))
+  // Mutual cover: each side covers the other, so a one-way cover's credential-free drop never applies either way.
+  nonCredHeadersCover(probe, control, skip) &&
+  nonCredHeadersCover(control, probe, skip)
 
 /**
  * How a pairing reads request-initiator context and the anti-forgery token carrier: `bound` (a same-method control of
@@ -643,12 +646,8 @@ export function sameTargetExceptValue(
             ch,
             lk => isBodyFramingHeader(lk) || isBrowserAmbientHeader(lk),
           ) && credentialPlaneMatch(ph, ch, 'control_subset')
-        : targetHeadersMatch(
-            probe,
-            control,
-            !bodyFree,
-            initiatorPlaneOf(varied, probe, control),
-          ) && credentialsBind(ph, ch, varied)
+        : targetHeadersMatch(probe, control, !bodyFree, initiatorPlaneOf(varied, probe, control)) &&
+          credentialsBind(ph, ch, varied)
   if (!headersBind) return false
   const queryDiffs = pairValueDiffs(
     sortedQuery(probe.pathAndQuery!),
@@ -747,7 +746,11 @@ export function readbackPlanesBind(
 ): boolean {
   // COUNCIL-ARM-IDENTITY W1-KERNEL: a same-principal readback's host identity is the target's own wire or
   // credential-free (`relateArms`); a cookie-free reader holding another credential never binds.
-  const sameScope = armIdentitiesAdmit(target.armIdentity, rb.armIdentity, 'same_or_credential_free')
+  const sameScope = armIdentitiesAdmit(
+    target.armIdentity,
+    rb.armIdentity,
+    'same_or_credential_free',
+  )
   if (principal === 'same' && !sameScope) return false
   const [t, r] = entryPairPlanes(target, rb)
   const retargeted = { ...t, method: r.method, pathAndQuery: r.pathAndQuery, body: r.body }

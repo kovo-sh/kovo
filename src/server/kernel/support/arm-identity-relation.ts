@@ -43,7 +43,7 @@ export type ArmRelation =
   | { readonly kind: 'other_persona_same_scope' }
   | { readonly kind: 'scope_unproven'; readonly why: ArmScopeUnprovenReason }
 
-type Attested = Extract<HostArmIdentity, { readonly kind: 'attested' }>
+type AttestedIdentity = Extract<HostArmIdentity, { readonly kind: 'attested' }>
 
 /** Whether the principal puts a credential on the wire: a vault persona or a caller-supplied credential does. */
 const carriesCredential = (p: AttestedArmPrincipal): boolean =>
@@ -68,7 +68,8 @@ function sourceKey(source: WireAtomSource): string {
 }
 
 const wireKey = (a: AttestedWireAtom): string => JSON.stringify([a.carrier, a.name, a.valueHmac])
-const custodyKey = (a: AttestedWireAtom): string => JSON.stringify([wireKey(a), sourceKey(a.source)])
+const custodyKey = (a: AttestedWireAtom): string =>
+  JSON.stringify([wireKey(a), sourceKey(a.source)])
 
 /** Two string multisets are equal. */
 function sameMultiset(a: readonly string[], b: readonly string[]): boolean {
@@ -83,14 +84,14 @@ const principalKey = (p: AttestedArmPrincipal): string =>
 const unproven = (why: ArmScopeUnprovenReason): ArmRelation => ({ kind: 'scope_unproven', why })
 
 /** Two distinct attested personas (rule 6). */
-function relatePersonas(probe: Attested, arm: Attested): ArmRelation {
+function relatePersonas(probe: AttestedIdentity, arm: AttestedIdentity): ArmRelation {
   const [pp, ap] = [probe.principal, arm.principal]
   if (pp.kind !== 'persona' || ap.kind !== 'persona') return unproven('principal_differs')
   if (pp.tenant === null || ap.tenant === null) return unproven('tenant_unattested')
   if (pp.tenant !== ap.tenant) return unproven('principal_differs')
   const vault = new Set<string>(pp.vaultAtomHmacs)
   if (ap.vaultAtomHmacs.some(h => vault.has(h))) return unproven('principal_differs')
-  const context = (x: Attested): string[] =>
+  const context = (x: AttestedIdentity): string[] =>
     x.atoms.filter(a => a.source.kind !== 'persona_vault').map(wireKey)
   return sameMultiset(context(probe), context(arm))
     ? { kind: 'other_persona_same_scope' }
