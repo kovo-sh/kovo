@@ -218,10 +218,10 @@ test('unreviewed leads stay internal; every surface agrees; Tier 2 / 3 rows alon
   const props = log.runs[0]!.properties
   assert.deepEqual(props.tierCounts, { tier1Proved: 0, ...COUNTS })
   assert.equal(props.liveVerifiedCount, 1)
-  assert.deepEqual(
-    log.runs[0]!.results.map(r => r.properties.kovo.exportedTier).sort(),
-    ['tier_2_live_verified', 'tier_3_source_evidenced'],
-  )
+  assert.deepEqual(log.runs[0]!.results.map(r => r.properties.kovo.exportedTier).sort(), [
+    'tier_2_live_verified',
+    'tier_3_source_evidenced',
+  ])
   for (const failOn of ['low', 'critical'] as const)
     assert.equal(determineExitCodeFromSarif(log, failOn, 'complete'), 0)
   const summary = buildCliTierSummary({

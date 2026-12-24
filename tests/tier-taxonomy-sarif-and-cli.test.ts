@@ -290,7 +290,10 @@ test('SARIF + CLI summary + leads.json: three user-facing tiers, internal leads 
   ])
   // The retired Tier 1.5 label and machine token never ship.
   const sarifText = JSON.stringify(log)
-  assert.doesNotMatch(sarifText, /Tier 1\.5|tier_1_5_judged|tier_2_runtime_evidenced|tier_3_unverified/)
+  assert.doesNotMatch(
+    sarifText,
+    /Tier 1\.5|tier_1_5_judged|tier_2_runtime_evidenced|tier_3_unverified/,
+  )
 
   const { summary, leads } = cliProjection(h.storage, h.runId, log)
   assert.deepEqual(summary, {
