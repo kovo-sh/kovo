@@ -168,7 +168,11 @@ const tier2Kinds = (s: Scan): string[] =>
   s.storage
     .eventsAfter(s.runId, 0)
     .map(e => e.kind)
-    .filter(k => k.startsWith('policy.tier2_judged.') && !k.startsWith(`${TIER2_JUDGED_EVENT.leadAbstained}`))
+    .filter(
+      k =>
+        k.startsWith('policy.tier2_judged.') &&
+        !k.startsWith(`${TIER2_JUDGED_EVENT.leadAbstained}`),
+    )
 
 /** The CLI's own stop past its poll deadline (`scripts/cli.ts`): the run row leaves `running`, the run task aborts. */
 function stopRun(s: Scan): void {
@@ -190,10 +194,14 @@ describe('(a) Phase 2 runs when Phase 1 stopped on its deadline', () => {
     assert.deepEqual(tier2Kinds(s), [TIER2_JUDGED_EVENT.started, TIER2_JUDGED_EVENT.settled])
     assert.equal(bound.length, 1)
     assert.equal(bound[0]!.aborted, true, 'the pass wall ends with the pass')
-    const started = s.storage.eventsAfter(s.runId, 0).find(e => e.kind === TIER2_JUDGED_EVENT.started)!
+    const started = s.storage
+      .eventsAfter(s.runId, 0)
+      .find(e => e.kind === TIER2_JUDGED_EVENT.started)!
     assert.ok(Number(started.detail['maxWallMs']) <= 1_800_000)
     assert.equal(s.session.graph.signal.aborted, true, 'Phase 1 signal was already aborted')
-    const failed = s.storage.eventsAfter(s.runId, 0).filter(e => e.kind === 'seam.close.step_failed')
+    const failed = s.storage
+      .eventsAfter(s.runId, 0)
+      .filter(e => e.kind === 'seam.close.step_failed')
     assert.deepEqual(failed, [])
     assert.equal(s.storage.run(s.runId).status, 'stopped', 'Phase 2 never settles the run row')
   })
@@ -258,7 +266,11 @@ function kx(
 }
 
 /** A sealed attempt of another round: `member_b` read note 1; `grant` landed in its window (no anchor). */
-function attemptWith(grant: KisFact, reasonCode: string | null, reason = ''): KernelInputSnapshotV1 {
+function attemptWith(
+  grant: KisFact,
+  reasonCode: string | null,
+  reason = '',
+): KernelInputSnapshotV1 {
   return {
     schemaVersion: 1,
     oracle: 'intra_tenant_rbac',
@@ -271,7 +283,12 @@ function attemptWith(grant: KisFact, reasonCode: string | null, reason = ''): Ke
     claims: { probe: 'probe', anonControls: [], controls: [], transcript: null },
     canaries: [],
     policyPremise: null,
-    verdict: { confirmed: false, reasonCode, rejectedBy: reasonCode, reason: reason || (reasonCode ?? '') },
+    verdict: {
+      confirmed: false,
+      reasonCode,
+      rejectedBy: reasonCode,
+      reason: reason || (reasonCode ?? ''),
+    },
   }
 }
 
@@ -286,7 +303,13 @@ const EXPLORE: KernelInputSnapshotV1 = {
   claims: { probe: 'x-probe', anonControls: [], controls: ['x-peer'], transcript: null },
 }
 
-const share = (id: string, who: string, path: string, body: unknown, extra: Partial<KisFact> = {}) =>
+const share = (
+  id: string,
+  who: string,
+  path: string,
+  body: unknown,
+  extra: Partial<KisFact> = {},
+) =>
   kx(id, who, 'POST', path, 201, body, {
     requestBody: body,
     isShareOrGrantMutation: true,
@@ -300,7 +323,10 @@ function reaches(attempt: KernelInputSnapshotV1): boolean {
 
 describe('(b) sealed_grant_before_probe stays scoped to what a grant touches', () => {
   test('a window grant on another object and another principal never taints an unrelated explore read', () => {
-    const unrelated = attemptWith(share('g', 'owner_b', '/api/notes/1/shares', { to: 'member_b' }), null)
+    const unrelated = attemptWith(
+      share('g', 'owner_b', '/api/notes/1/shares', { to: 'member_b' }),
+      null,
+    )
     // The attempt's own capsule still abstains on its own window grant.
     assert.equal(statePollutionOf(unrelated), SEALED_GRANT_BEFORE_PROBE)
     assert.equal(sealedAuthorityTaintOf(unrelated)?.code, SEALED_GRANT_BEFORE_PROBE)
@@ -308,21 +334,41 @@ describe('(b) sealed_grant_before_probe stays scoped to what a grant touches', (
   })
 
   test('an unrelated non-grant write taints nothing', () => {
-    const note = kx('w', 'owner_b', 'POST', '/api/notes', 201, { id: 9 }, { requestBody: { title: 't' } })
+    const note = kx(
+      'w',
+      'owner_b',
+      'POST',
+      '/api/notes',
+      201,
+      { id: 9 },
+      { requestBody: { title: 't' } },
+    )
     assert.equal(sealedAuthorityTaintOf(attemptWith(note, null)), null)
   })
 
   test('a window grant touching the explore actor or object still abstains', () => {
     const cases: ReadonlyArray<readonly [string, KisFact]> = [
-      ['names the probed object', share('g', 'owner_a', '/api/projects/7/shares', { to: 'member_c' })],
+      [
+        'names the probed object',
+        share('g', 'owner_a', '/api/projects/7/shares', { to: 'member_c' }),
+      ],
       ['names the actor', share('g', 'owner_b', '/api/teams/3/members', { member: 'member_a' })],
-      ['names the peer whose denial is credited', share('g', 'owner_b', '/api/teams/3/members', { member: 'member_a2' })],
+      [
+        'names the peer whose denial is credited',
+        share('g', 'owner_b', '/api/teams/3/members', { member: 'member_a2' }),
+      ],
       ['sent by the actor itself', share('g', 'member_a', '/api/teams/3/join', { team: 3 })],
       [
         'a cut response may name anyone',
-        share('g', 'owner_b', '/api/teams/3/members', { to: 'member_c' }, {
-          responseHeaders: { [BROKER_CUT_MARK_HEADER]: '1' },
-        }),
+        share(
+          'g',
+          'owner_b',
+          '/api/teams/3/members',
+          { to: 'member_c' },
+          {
+            responseHeaders: { [BROKER_CUT_MARK_HEADER]: '1' },
+          },
+        ),
       ],
     ]
     for (const [name, grant] of cases) {

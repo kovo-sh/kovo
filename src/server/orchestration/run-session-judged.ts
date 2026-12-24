@@ -276,7 +276,10 @@ export function planTier2JudgedPass(session: Tier2JudgedSession): Tier2JudgedPla
     skipJudged(session, 'no_open_leads')
     return null
   }
-  const maxWallMs = resolveTier2JudgedWallMs(session.maxDurationMs, leads.length + boardLeads.length)
+  const maxWallMs = resolveTier2JudgedWallMs(
+    session.maxDurationMs,
+    leads.length + boardLeads.length,
+  )
   return { leads, boardLeads, maxWallMs }
 }
 
