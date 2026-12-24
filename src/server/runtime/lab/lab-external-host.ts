@@ -15,6 +15,9 @@
  *   capture rings, programmed routes) is written
  *   atomically to `ext-host-state.json` (`write tmp` -> `chmod 0600` -> `rename`) so a split-process `seed apply` ->
  *   `scan` sequence rehydrates byte-identical keys and claims via {@link LabExternalServicesHost.load}.
+ * - Sign-in: a lab whose file has `signIn` gets {@link LabExternalServicesHost.applySignIn}: the OIDC listener then also
+ *   answers for Google and Microsoft by `Host`, with the sign-in page (`lab-idp.ts`); the state file gains one key,
+ *   `signIn`. Without it the file and the listener are unchanged.
  * - Custody isolation: this module owns its own state file and imports nothing from Kovo's auth vault / persona
  *   custody, so no mutable state is shared with it.
  */
@@ -36,6 +39,8 @@ import {
 } from './lab-ebpf-sensor-collector.ts'
 import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import { MockOidcProvider } from './ext-mock-oidc.ts'
+import type { LabIdpConfig } from './lab-idp-config.ts'
+import { LabIdp } from './lab-idp.ts'
 import { MockSmtpInbox } from './ext-mock-smtp.ts'
 import { writePaced } from './lab-paced-socket.ts'
 import {
@@ -110,6 +115,8 @@ const stateFileSchema = z.strictObject({
   oidc: z.unknown(),
   smtp: z.unknown(),
   http: z.unknown(),
+  /** Present only in a lab whose file has `signIn` (`LabIdp.snapshot`). */
+  signIn: z.unknown().optional(),
 })
 
 type Listener =
@@ -125,6 +132,12 @@ export class LabExternalServicesHost {
   readonly #seed: LabExternalHostSeed
   readonly #runtime: LabExternalHostRuntime
   readonly #listeners: Listener[] = []
+  #signIn: LabIdp | null = null
+  /** Called after every request or mail command that may have changed the state ({@link persistOnChange}). */
+  #changed: () => void = () => {}
+  #saving: Promise<void> | null = null
+  /** Another process took over the state file and the sockets: this host must not touch either again. */
+  #disowned = false
   #ebpf: LabEbpfAttachment | { kind: 'detached' } = { kind: 'detached' }
   readonly #socketPaths: string[] = []
   readonly #faults: LabExternalListenerFaults = {
@@ -222,7 +235,55 @@ export class LabExternalServicesHost {
           `lab external host: persisted ${name} budget ${budget} != ${state.captureBudgetBytes}`,
         )
     }
-    return new LabExternalServicesHost(state, runtime, services)
+    const host = new LabExternalServicesHost(state, runtime, services)
+    if (state.signIn !== undefined)
+      host.#signIn = LabIdp.restore(state.signIn, host.#signInOptions())
+    return host
+  }
+
+  #signInOptions() {
+    return {
+      primary: this.oidc,
+      grantBudgetBytes: this.#seed.captureBudgetBytes,
+      nowMs: this.#runtime.nowMs,
+    }
+  }
+
+  /**
+   * Serve exactly the clients and accounts of the lab file's `signIn` (`null`: it has none). Signing keys, the issuance
+   * ledger and unchanged accounts are kept.
+   */
+  applySignIn(config: LabIdpConfig | null): void {
+    const previous = this.#signIn?.snapshot() ?? null
+    if (config !== null) this.#signIn = LabIdp.configure(config, previous, this.#signInOptions())
+    else if (previous !== null) {
+      this.oidc.replaceRegistrations([], [])
+      this.#signIn = null
+    }
+  }
+
+  /**
+   * Also save the state after each change, one write at a time, so a killed process loses at most the write in flight.
+   * `onError` hears a failed write; the next change tries again.
+   */
+  persistOnChange(onError: (err: unknown) => void): void {
+    let pending = false
+    const drain = async (): Promise<void> => {
+      while (pending) {
+        pending = false
+        await this.persist().catch(onError)
+      }
+      this.#saving = null
+    }
+    this.#changed = () => {
+      pending = true
+      this.#saving ??= drain()
+    }
+  }
+
+  /** Give up the state file and the sockets without writing or removing them: their next holder already has them. */
+  disown(): void {
+    this.#disowned = true
   }
 
   /** Listener faults observed so far (handler exceptions, client socket errors). */
@@ -235,7 +296,9 @@ export class LabExternalServicesHost {
     if (this.#listeners.length > 0) throw new Error('lab external host: already started')
     const socketMode = await socketModeForDir(this.#runtime.socketDir)
     return {
-      oidc: await this.#bindHttp('oidc', socketMode, req => this.oidc.handle(req)),
+      oidc: await this.#bindHttp('oidc', socketMode, req =>
+        this.#signIn === null ? this.oidc.handle(req) : this.#signIn.handle(hostOf(req), req),
+      ),
       smtp: await this.#bindSmtp(socketMode),
       http: await this.#bindHttp('http', socketMode, (req, peer) => this.http.handle(req, peer)),
     }
@@ -243,6 +306,7 @@ export class LabExternalServicesHost {
 
   /** Atomically writes the full state (`write tmp` -> `chmod 0600` -> `rename`). */
   async persist(): Promise<void> {
+    if (this.#disowned) return
     const state: z.infer<typeof stateFileSchema> = {
       version: 1,
       issuer: this.#seed.issuer,
@@ -251,6 +315,7 @@ export class LabExternalServicesHost {
       oidc: this.oidc.snapshot(),
       smtp: this.smtp.snapshot(),
       http: this.http.snapshot(),
+      ...(this.#signIn === null ? {} : { signIn: this.#signIn.snapshot() }),
     }
     const tmp = `${this.#runtime.statePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
     await writeFile(tmp, JSON.stringify(state), { mode: 0o600, flag: 'wx' })
@@ -291,7 +356,10 @@ export class LabExternalServicesHost {
           }),
       ),
     )
-    await Promise.all(this.#socketPaths.splice(0).map(path => rm(path, { force: true })))
+    const sockets = this.#socketPaths.splice(0)
+    if (!this.#disowned) await Promise.all(sockets.map(path => rm(path, { force: true })))
+    this.#changed = () => {}
+    await this.#saving
     await this.persist()
   }
 
@@ -331,6 +399,7 @@ export class LabExternalServicesHost {
         socket.on('data', (chunk: Buffer) => {
           const result = session.feed(chunk)
           for (const reply of result.replies) writePaced(socket, reply)
+          this.#changed()
           if (result.close) socket.end()
         })
       })
@@ -414,10 +483,17 @@ export class LabExternalServicesHost {
           body: JSON.stringify({ error: 'server_error' }),
         }
       }
+      this.#changed()
       res.writeHead(reply.status, reply.headers.flat())
       res.end(reply.body)
     })
   }
+}
+
+/** The request's Host header without its port. */
+function hostOf(req: ExtHttpRequest): string {
+  const raw = req.headers.find(([name]) => name.toLowerCase() === 'host')?.[1] ?? ''
+  return URL.parse(`http://${raw}`)?.hostname ?? ''
 }
 
 function listen(

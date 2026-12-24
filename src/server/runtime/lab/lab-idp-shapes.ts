@@ -1,7 +1,8 @@
 /**
- * The Google, Microsoft and plain OpenID Connect shapes of Kovo's fake sign-in provider: which path of which real host
- * is which endpoint, the claims an account carries there, and the discovery and profile documents. Data and pure
- * functions only; `lab-idp.ts` serves them over {@link MockOidcProvider}, which owns every credential check.
+ * The Google and Microsoft shapes of Kovo's fake sign-in provider: which path of which real host is which endpoint, the
+ * claims an account carries at each provider, and the discovery and profile documents. Data and pure functions only;
+ * `lab-idp.ts` serves them over {@link MockOidcProvider}, which owns every credential check and serves the plain OpenID
+ * Connect issuer's own paths.
  *
  * Paths and fields follow the providers' published discovery documents and what the common client libraries hard-code
  * (Google: `/o/oauth2/auth`, `/oauth2/v4/token` and `/oauth2/v2/userinfo` beside the documented ones).
@@ -11,7 +12,7 @@ import { roleGroupClaims } from '../../../domain/lab-idp-claims.ts'
 import type { LabClaimNames } from '../../../domain/lab-idp-claims.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { OidcClaims } from './ext-mock-oidc.ts'
-import type { LabIdpAccount, LabIdpProviderConfig } from './lab-idp-config.ts'
+import type { LabIdpAccount, LabIdpProviderConfig, LabIdpVendorConfig } from './lab-idp-config.ts'
 
 export type LabIdpEndpoint =
   | { readonly kind: 'discovery'; readonly issuer: string; readonly tenant: string }
@@ -23,18 +24,23 @@ export type LabIdpEndpoint =
 
 const GOOGLE_ISSUER = 'https://accounts.google.com'
 const MICROSOFT_LOGIN = 'https://login.microsoftonline.com'
-/** Plain OpenID Connect issuer of a lab: a name only the lab's gate knows (`.test` is reserved, RFC 6761). */
-const OIDC_ISSUER = 'https://mock-idp.test'
+/** Every host the Google and Microsoft shapes answer on; any other `Host` means the lab's own issuer. */
+export const LAB_IDP_VENDOR_HOSTS: ReadonlySet<string> = new Set([
+  'accounts.google.com',
+  'oauth2.googleapis.com',
+  'openidconnect.googleapis.com',
+  'www.googleapis.com',
+  'login.microsoftonline.com',
+  'graph.microsoft.com',
+])
 
 /** The `iss` of every token the provider signs. */
-export function labIdpIssuer(provider: LabIdpProviderConfig): string {
+export function labIdpIssuer(provider: LabIdpVendorConfig): string {
   switch (provider.kind) {
     case 'google':
       return GOOGLE_ISSUER
     case 'microsoft':
       return `${MICROSOFT_LOGIN}/${provider.tenantId}/v2.0`
-    case 'oidc':
-      return OIDC_ISSUER
     default:
       return assertNever(provider, 'LabIdpProviderConfig')
   }
@@ -71,24 +77,6 @@ function googleEndpoint(at: string): LabIdpEndpoint | null {
   }
 }
 
-/** `at`: host and path. */
-function oidcEndpoint(at: string): LabIdpEndpoint | null {
-  switch (at) {
-    case 'mock-idp.test/.well-known/openid-configuration':
-      return { kind: 'discovery', issuer: OIDC_ISSUER, tenant: '' }
-    case 'mock-idp.test/authorize':
-      return { kind: 'authorize' }
-    case 'mock-idp.test/token':
-      return { kind: 'token' }
-    case 'mock-idp.test/jwks.json':
-      return { kind: 'jwks' }
-    case 'mock-idp.test/userinfo':
-      return userinfo('openid')
-    default:
-      return null
-  }
-}
-
 function microsoftEndpoint(tenantId: string, host: string, path: string): LabIdpEndpoint | null {
   if (host === 'graph.microsoft.com') {
     if (path === '/v1.0/me') return userinfo('graph_me')
@@ -120,7 +108,7 @@ function microsoftEndpoint(tenantId: string, host: string, path: string): LabIdp
 
 /** The endpoint a request to one of the provider's hosts is for; null when it serves none there. */
 export function labIdpEndpoint(
-  provider: LabIdpProviderConfig,
+  provider: LabIdpVendorConfig,
   host: string,
   path: string,
 ): LabIdpEndpoint | null {
@@ -129,15 +117,13 @@ export function labIdpEndpoint(
       return googleEndpoint(`${host}${path}`)
     case 'microsoft':
       return microsoftEndpoint(provider.tenantId, host, path)
-    case 'oidc':
-      return oidcEndpoint(`${host}${path}`)
     default:
       return assertNever(provider, 'LabIdpProviderConfig')
   }
 }
 
 /** The endpoint URLs a discovery document names. */
-function endpointUrls(provider: LabIdpProviderConfig, tenant: string) {
+function endpointUrls(provider: LabIdpVendorConfig, tenant: string) {
   switch (provider.kind) {
     case 'google':
       return {
@@ -153,20 +139,13 @@ function endpointUrls(provider: LabIdpProviderConfig, tenant: string) {
         userinfo_endpoint: 'https://graph.microsoft.com/oidc/userinfo',
         jwks_uri: `${MICROSOFT_LOGIN}/${tenant}/discovery/v2.0/keys`,
       }
-    case 'oidc':
-      return {
-        authorization_endpoint: `${OIDC_ISSUER}/authorize`,
-        token_endpoint: `${OIDC_ISSUER}/token`,
-        userinfo_endpoint: `${OIDC_ISSUER}/userinfo`,
-        jwks_uri: `${OIDC_ISSUER}/jwks.json`,
-      }
     default:
       return assertNever(provider, 'LabIdpProviderConfig')
   }
 }
 
 export function labIdpDiscovery(
-  provider: LabIdpProviderConfig,
+  provider: LabIdpVendorConfig,
   at: Extract<LabIdpEndpoint, { kind: 'discovery' }>,
 ): Record<string, unknown> {
   return {

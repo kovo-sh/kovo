@@ -92,7 +92,8 @@ COPY --from=builder /app/build ./build
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/scripts ./scripts
 COPY --from=builder /app/src ./src
-COPY --from=builder /app/packages/cli/src/agent-envelope.mjs ./packages/cli/src/agent-envelope.mjs
+COPY --from=builder /app/packages/cli/src/agent-envelope.mjs /app/packages/cli/src/lab-ext.mjs ./packages/cli/src/
+COPY --from=builder /app/packages/cli/assets/lab-ext ./packages/cli/assets/lab-ext
 COPY --from=builder /app/drizzle ./drizzle
 # Runtime asset resolved via src/server/runtime/app-paths.ts (KOVO_APP_ROOT): the worker wire protocol the
 # host worker backend references.

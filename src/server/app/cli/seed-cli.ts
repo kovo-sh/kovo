@@ -196,7 +196,7 @@ interface OpenExtHost {
 
 /**
  * Socket access for the ext host of a stack on `target`: a `--compose-network` stack's sockets are dialed by the
- * `kovo-ext` sidecar's non-root uid (search-only dir, `0666` sockets), otherwise the operator-configured access.
+ * `kovo-ext` container's non-root uid (search-only dir, `0666` sockets), otherwise the operator-configured access.
  */
 function extSocketAccess(deps: SeedCliDeps, target: SeedComposeTarget): LabSocketDirAccess {
   return target.composeNetwork === null ? deps.ext.socketAccess : { kind: 'foreign_uid_peer' }

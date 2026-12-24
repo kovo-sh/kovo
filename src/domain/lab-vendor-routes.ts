@@ -4,12 +4,30 @@
  * those hosts are reached through, and the lab CA certificate the fakes present. `kovo lab boot` registers them on
  * every boot (`packages/cli/src/lab-vendor-routes.mjs`); `none` clears a previous boot's routes.
  *
+ * One entry is no outside vendor: `mock-idp`, the lab's own OpenID Connect provider ({@link LAB_OIDC_ISSUER}), reached
+ * over plain HTTP on its own port. A one-label name exists only inside the lab, so it needs no certificate.
+ *
  * Kovo's browsers and HTTP exchange path reach exactly these hosts through exactly this gate, trusting the CA only for
  * them, and only for the project's own lab contexts. A route host is navigable, never a scan target, and never
  * receives a persona credential.
  */
 import { z } from 'zod'
 import { id } from './primitives.ts'
+
+/** The issuer of every lab's own OpenID Connect provider (`LAB_OIDC_ISSUER` in `packages/cli/src/lab-ext.mjs`). */
+export const LAB_OIDC_ISSUER = 'http://mock-idp:8080'
+const LAB_OIDC_URL = new URL(LAB_OIDC_ISSUER)
+
+/** Where a registered host answers: the lab's own provider at its issuer, every faked vendor over HTTPS on 443. */
+export type LabVendorEndpoint =
+  | { readonly scheme: 'http'; readonly port: number }
+  | { readonly scheme: 'https'; readonly port: 443 }
+
+export function labVendorEndpoint(host: string): LabVendorEndpoint {
+  return host === LAB_OIDC_URL.hostname
+    ? { scheme: 'http', port: Number(LAB_OIDC_URL.port) }
+    : { scheme: 'https', port: 443 }
+}
 
 /** One faked vendor host: a bare lowercase DNS name, and the vendor faking it (for messages only). */
 export interface LabVendorHost {
@@ -29,8 +47,11 @@ export type LabVendorRoutes =
   | {
       readonly kind: 'gate'
       readonly proxy: LabGateProxy
-      /** The lab CA certificate (PEM, public). Trusted only for `hosts`, only through `proxy`. */
-      readonly caPem: string
+      /**
+       * The lab CA certificate (PEM, public). Trusted only for `hosts`, only through `proxy`; null in a lab whose only
+       * entry is its own provider, which has no certificate.
+       */
+      readonly caPem: string | null
       readonly hosts: readonly LabVendorHost[]
     }
 
@@ -66,7 +87,7 @@ const ipv4Literal = z
   )
 
 const vendorHost = z.object({
-  host: z.string().trim().min(1).max(253).refine(isBareDnsHost, {
+  host: z.string().trim().min(1).max(253).refine(h => h === LAB_OIDC_URL.hostname || isBareDnsHost(h), {
     message: 'A faked vendor host is not a bare lowercase DNS host name.',
   }),
   vendor: z.string().trim().min(1).max(64),
@@ -81,13 +102,21 @@ export const registerLabVendorRoutesSchema = z.object({
   projectId: id,
   routes: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('none') }),
-    z.object({
-      kind: z.literal('gate'),
-      proxy: z.object({ host: ipv4Literal, port: z.number().int().min(1).max(65535) }),
-      caPem: z.string().refine(v => v.trim().startsWith(PEM_CERT) && !v.includes('PRIVATE KEY'), {
-        message: 'The lab CA is not one PEM certificate.',
-      }),
-      hosts: z.array(vendorHost).min(1),
-    }),
+    z
+      .object({
+        kind: z.literal('gate'),
+        proxy: z.object({ host: ipv4Literal, port: z.number().int().min(1).max(65535) }),
+        caPem: z
+          .string()
+          .refine(v => v.trim().startsWith(PEM_CERT) && !v.includes('PRIVATE KEY'), {
+            message: 'The lab CA is not one PEM certificate.',
+          })
+          .nullable(),
+        hosts: z.array(vendorHost).min(1),
+      })
+      .refine(
+        r => r.caPem !== null || r.hosts.every(h => labVendorEndpoint(h.host).scheme === 'http'),
+        { message: 'A faked vendor host needs the lab CA certificate.' },
+      ),
   ]),
 })

@@ -1,13 +1,14 @@
-// Sign-in for a lab app through Kovo's own fake provider: Google, Microsoft, or a plain OpenID Connect issuer. The lab
-// file `.kovo/lab.json` opts in per provider and lists the test accounts with the roles and groups they carry:
+// Sign-in for a lab app through the lab's own fake provider (`lab-ext.mjs`): Google, Microsoft, or a plain OpenID Connect
+// issuer. The lab file `.kovo/lab.json` opts in per provider and lists the test accounts with the roles and groups they carry:
 //
 //   { "signIn": { "google": { "redirectUris": ["/auth/google/callback"] },
 //                 "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada", "roles": ["admin"] }] } }
 //
-//   run      `kovo lab boot` adds one service, `kovo-idp`, to the lab: the Kovo server's own image running
-//            `scripts/lab-idp.ts`, with no route out and nothing of Kovo's data.
-//   route    the provider's real hosts (`SIGN_IN_PROVIDERS`, the one list) join the faked vendor hosts, so the app's
-//            containers and Kovo's browsers reach the fake through the lab gate and never the real provider.
+//   run      the lab's `kovo-ext` service serves these clients and accounts (every lab has that service; without `signIn`
+//            it knows no client and refuses every sign-in).
+//   route    Google's and Microsoft's real hosts (`SIGN_IN_PROVIDERS`, the one list) join the faked vendor hosts, so the
+//            app's containers and Kovo's browsers reach the fake through the lab gate and never the real provider. The
+//            plain issuer is a name of the lab itself, `http://mock-idp:8080`.
 //   client   Kovo makes up the app's client id and secret once, in `.kovo/.env`, and never prints them.
 //   probe    before the lab counts as ready, Kovo asks every routed endpoint, through that same gate, to accept a
 //            forged token, a forged code, a wrong secret, an unknown client and an unregistered redirect URI. Anything
@@ -16,8 +17,9 @@
 // An account's password is a made-up lab value the lab file commits, like a seeded one. Kovo's sign-in browser proves it
 // to the fake without sending it (`src/server/core/auth/lab-idp-challenge.ts`).
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
-import { FAKE_TLS_PORT, GATE_PORT, IDP_SERVICE } from './lab-egress.mjs'
-import { lastLine, kovoContainer } from './lab-network.mjs'
+import { GATE_PORT } from './lab-egress.mjs'
+import { LAB_EXT_SERVICE, LAB_OIDC_ISSUER } from './lab-ext.mjs'
+import { lastLine } from './lab-network.mjs'
 import { readLabSecrets } from './lab-repo-config.mjs'
 import { readManifestObject, saveLabSecret } from './lab-vendors.mjs'
 
@@ -35,21 +37,20 @@ import { readManifestObject, saveLabSecret } from './lab-vendors.mjs'
  * @typedef {{ clientId: string, clientSecret: string, redirectUris: string[] }} SignInClient
  * @typedef {{ kind: 'google' | 'oidc', client: SignInClient }
  *   | { kind: 'microsoft', client: SignInClient, tenantId: string }} IdpProvider
- * @typedef {{ kind: 'off' } | { kind: 'failed', reason: string }
- *   | { kind: 'on', image: string, config: { providers: IdpProvider[], accounts: SignInAccount[],
- *     claimNames: { roles: string, groups: string } } }} LabIdpPlan `config`: `labIdpConfigSchema` on the server side
- * @typedef {{ name: string, host: string, method: 'GET' | 'POST', path: string, headers: Record<string, string>,
- *   body: string | null }} IdpCheck one request the fake must refuse
+ * @typedef {{ providers: IdpProvider[], accounts: SignInAccount[], claimNames: { roles: string, groups: string } }}
+ *   LabIdpConfig `labIdpConfigSchema` on the server side
+ * @typedef {{ name: string, scheme: 'http' | 'https', host: string, port: number, method: 'GET' | 'POST', path: string,
+ *   headers: Record<string, string>, body: string | null }} IdpCheck one request the fake must refuse
  */
 
 /** Vendor id of the routed hosts (`LAB_IDP_VENDOR` in `src/server/core/auth/lab-idp-challenge.ts`). */
 const IDP_VENDOR = 'mock-idp'
-const IDP_ENTRY = '/app/scripts/lab-idp.ts'
 /** The tenant a Microsoft-shaped fake signs for, in URLs that take the tenant id. */
 const TENANT = '{tenant}'
 
 /**
- * Every provider: the hosts its client libraries call for a sign-in and nothing else, the endpoints Kovo probes there,
+ * Every provider: the outside hosts its client libraries call for a sign-in and nothing else (none for the plain issuer,
+ * a name of the lab itself), the endpoints Kovo probes there,
  * and the prefix of its variables in `.kovo/.env`.
  */
 const SIGN_IN_PROVIDERS = Object.freeze({
@@ -79,11 +80,11 @@ const SIGN_IN_PROVIDERS = Object.freeze({
   oidc: {
     label: 'OpenID Connect sign-in',
     env: 'KOVO_OIDC',
-    hosts: ['mock-idp.test'],
-    issuer: 'https://mock-idp.test',
-    authorize: ['https://mock-idp.test/authorize'],
-    token: ['https://mock-idp.test/token'],
-    userinfo: ['https://mock-idp.test/userinfo'],
+    hosts: [],
+    issuer: LAB_OIDC_ISSUER,
+    authorize: [`${LAB_OIDC_ISSUER}/authorize`],
+    token: [`${LAB_OIDC_ISSUER}/token`],
+    userinfo: [`${LAB_OIDC_ISSUER}/userinfo`],
     clientId: () => `kovo-lab-${randomBytes(8).toString('hex')}`,
   },
 })
@@ -171,18 +172,11 @@ export function mintSignInClients(repo, signIn) {
 }
 
 /**
- * What the `kovo-idp` service runs: the Kovo server's own image, and its settings with each callback path resolved on
- * the lab app's possible origins. @param {LabEngine} engine @param {string} repo @param {LabSignIn} signIn
- * @param {string[]} origins @returns {Promise<LabIdpPlan>}
+ * The clients and accounts the lab's `kovo-ext` serves, each callback path resolved on the lab app's possible origins.
+ * @param {string} repo @param {Extract<LabSignIn, { kind: 'on' }>} signIn @param {string[]} origins
+ * @returns {LabIdpConfig}
  */
-export async function planLabIdp(engine, repo, signIn, origins) {
-  if (signIn.kind === 'off') return { kind: 'off' }
-  if (signIn.kind === 'invalid') return { kind: 'failed', reason: signIn.reason }
-  const kovo = await kovoContainer(engine)
-  if (kovo.kind === 'failed') return kovo
-  const image = await engine.docker(['inspect', '--format', '{{.Image}}', kovo.id])
-  if (image.code !== 0 || image.stdout.trim() === '')
-    return { kind: 'failed', reason: `Kovo could not read its server image to run the fake sign-in provider: ${lastLine(image)}` }
+export function planLabIdp(repo, signIn, origins) {
   const env = new Map(readLabSecrets(repo).map(s => [s.name, s.value]))
   const providers = signIn.providers.map(({ kind, redirectUris }) => {
     const names = envNames(kind)
@@ -199,63 +193,39 @@ export async function planLabIdp(engine, repo, signIn, origins) {
     return kind === 'microsoft' ? { kind, client, tenantId: read(names.tenantId) } : { kind, client }
   })
   const { accounts, claimNames } = signIn
-  return { kind: 'on', image: image.stdout.trim(), config: { providers, accounts, claimNames } }
+  return { providers, accounts, claimNames }
 }
 
-/** The routed sign-in hosts, served by `kovo-idp`. @param {LabSignIn} signIn @returns {FakeRoute[]} */
+/** The routed sign-in hosts, served by the lab's `kovo-ext`. @param {LabSignIn} signIn @returns {FakeRoute[]} */
 export function signInRoutes(signIn) {
   if (signIn.kind !== 'on') return []
   return signIn.providers.flatMap(({ kind }) => {
     const { hosts, label } = SIGN_IN_PROVIDERS[kind]
-    return hosts.map(host => ({ host, vendor: IDP_VENDOR, label, composeService: IDP_SERVICE }))
+    return hosts.map(host => ({ host, vendor: IDP_VENDOR, label, composeService: LAB_EXT_SERVICE }))
   })
+}
+
+/**
+ * The lab's own issuer as a host Kovo's browsers may visit (no certificate, no outside name), when an app signs in there.
+ * @param {LabSignIn} signIn @returns {{ host: string, vendor: string, label: string }[]}
+ */
+export function labIssuerHosts(signIn) {
+  if (signIn.kind !== 'on' || !signIn.providers.some(p => p.kind === 'oidc')) return []
+  return [{ host: new URL(LAB_OIDC_ISSUER).hostname, vendor: IDP_VENDOR, label: SIGN_IN_PROVIDERS.oidc.label }]
 }
 
 /** One line per provider for the ready envelope. @param {LabSignIn} signIn @returns {import('./lab-vendors.mjs').VendorReport[]} */
 export function signInReports(signIn) {
   if (signIn.kind !== 'on') return []
   return signIn.providers.map(({ kind }) => {
-    const { label, hosts } = SIGN_IN_PROVIDERS[kind]
+    const { label, hosts, issuer } = SIGN_IN_PROVIDERS[kind]
     const { clientId, clientSecret } = envNames(kind)
     return {
       vendor: kind, use: 'fake', decidedBy: 'user', untested: [],
       note: `${label}: using Kovo fake; the app's client id and secret are ${clientId} and ${clientSecret} in .kovo/.env`,
-      routes: hosts.map(host => `${host} -> Kovo fake ${label}`),
+      routes: (hosts.length === 0 ? [issuer] : hosts).map(at => `${at} -> Kovo fake ${label}`),
     }
   })
-}
-
-/**
- * Add `kovo-idp` to the `compose up` override's services (`aliasesOverride` JSON), and make every lab service wait for
- * it: an app may read the provider's discovery document when it starts. `egressOverride` puts it on the lab networks and
- * mounts its certificate. @param {string} aliases @param {any} model @param {LabIdpPlan} plan @returns {string}
- */
-export function withLabIdp(aliases, model, plan) {
-  if (plan.kind !== 'on') return aliases
-  const parsed = JSON.parse(aliases)
-  const services = (parsed.services ??= {})
-  for (const name of Object.keys(model.services)) {
-    const own = (services[name] ??= {})
-    own.depends_on = { ...own.depends_on, [IDP_SERVICE]: { condition: 'service_healthy' } }
-  }
-  const listening = `process.getBuiltinModule('node:net').connect(${FAKE_TLS_PORT},'127.0.0.1')`
-  services[IDP_SERVICE] = {
-    image: plan.image,
-    pull_policy: 'never',
-    read_only: true,
-    cap_drop: ['ALL'],
-    security_opt: ['no-new-privileges:true'],
-    entrypoint: ['node', IDP_ENTRY],
-    // `$` doubled so compose interpolation keeps it literal.
-    environment: { KOVO_LAB_IDP: JSON.stringify(plan.config).replaceAll('$', '$$$$') },
-    healthcheck: {
-      test: ['CMD', 'node', '-e', `${listening}.on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))`],
-      interval: '1s',
-      timeout: '2s',
-      start_period: '60s',
-    },
-  }
-  return JSON.stringify(parsed)
 }
 
 /** A token shaped like the provider's own, signed by nobody. @param {string} issuer @param {string} clientId */
@@ -273,8 +243,12 @@ export function idpChecks(provider) {
   const { clientId, clientSecret, redirectUris } = provider.client
   const [redirectUri] = redirectUris
   const bogus = `kovo-bogus-${randomBytes(18).toString('hex')}`
+  const where = url => {
+    const scheme = /** @type {'http' | 'https'} */ (url.protocol.slice(0, -1))
+    return { scheme, host: url.hostname, port: Number(url.port || (scheme === 'https' ? 443 : 80)) }
+  }
   /** @returns {IdpCheck} */
-  const get = (name, url, headers) => ({ name, host: url.host, method: 'GET', path: url.pathname + url.search, headers, body: null })
+  const get = (name, url, headers) => ({ name, ...where(url), method: 'GET', path: url.pathname + url.search, headers, body: null })
   const ask = (name, url, query) => {
     const full = at(url)
     full.search = new URLSearchParams({ response_type: 'code', scope: 'openid email', state: 'kovo', ...query }).toString()
@@ -282,7 +256,7 @@ export function idpChecks(provider) {
   }
   /** @returns {IdpCheck} */
   const redeem = (name, url, id, secret) => ({
-    name, host: at(url).host, method: 'POST', path: at(url).pathname,
+    name, ...where(at(url)), method: 'POST', path: at(url).pathname,
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       grant_type: 'authorization_code', code: bogus, redirect_uri: redirectUri, client_id: id, client_secret: secret,
@@ -313,17 +287,18 @@ export const IDP_PROBE_SCRIPT = [
   'const{proxy,ca,timeoutMs,checks}=JSON.parse(raw);',
   'const ask=c=>new Promise(done=>{',
   'const fail=()=>done(0);',
-  "const tunnel=http.request({...proxy,method:'CONNECT',path:c.host+':443',timeout:timeoutMs});",
+  "const tunnel=http.request({...proxy,method:'CONNECT',path:c.host+':'+c.port,timeout:timeoutMs});",
   "tunnel.on('error',fail).on('timeout',()=>tunnel.destroy(new Error('timeout')));",
   "tunnel.on('response',fail).on('connect',(res,socket)=>{",
   'if(res.statusCode!==200){socket.destroy();return fail()}',
-  'const secure=tls.connect({socket,servername:c.host,ca:[ca]},()=>{',
-  "const headers={host:c.host,connection:'close',...c.headers};",
+  'const send=stream=>{',
+  "const headers={host:c.scheme==='https'?c.host:c.host+':'+c.port,connection:'close',...c.headers};",
   "if(c.body!==null)headers['content-length']=Buffer.byteLength(c.body);",
-  'const req=http.request({createConnection:()=>secure,method:c.method,path:c.path,headers,timeout:timeoutMs},r=>{',
+  'const req=http.request({createConnection:()=>stream,method:c.method,path:c.path,headers,timeout:timeoutMs},r=>{',
   'r.resume();done(r.statusCode)});',
-  "req.on('error',fail).on('timeout',()=>req.destroy(new Error('timeout')));req.end(c.body??undefined)});",
-  "secure.on('error',fail)});tunnel.end()});",
+  "req.on('error',fail).on('timeout',()=>req.destroy(new Error('timeout')));req.end(c.body??undefined)};",
+  "if(c.scheme==='http')return send(socket.on('error',fail));",
+  "const secure=tls.connect({socket,servername:c.host,ca:[ca]},()=>send(secure));secure.on('error',fail)});tunnel.end()});",
   'const statuses=[];for(const c of checks)statuses.push(await ask(c));',
   'process.stdout.write(JSON.stringify(statuses),()=>process.exit(0))})',
 ].join('')
@@ -334,12 +309,11 @@ const REFUSALS = Object.freeze([400, 401, 403])
 /**
  * Prove through the lab gate that no routed sign-in endpoint accepts anything forged. Any answer but a refusal, no
  * answer included, fails the boot: against a fake that accepts anything, every cross-account finding would be fabricated.
- * @param {LabEngine} engine @param {{ kovoId: string, plan: LabIdpPlan, gateAddress: string, caPem: string,
+ * @param {LabEngine} engine @param {{ kovoId: string, config: LabIdpConfig, gateAddress: string, caPem: string | null,
  *   timeoutMs: number }} where @returns {Promise<{ kind: 'refuses_bogus' } | { kind: 'failed', reason: string }>}
  */
-export async function probeLabIdp(engine, { kovoId, plan, gateAddress, caPem, timeoutMs }) {
-  if (plan.kind !== 'on') return { kind: 'refuses_bogus' }
-  const checks = plan.config.providers.flatMap(idpChecks)
+export async function probeLabIdp(engine, { kovoId, config, gateAddress, caPem, timeoutMs }) {
+  const checks = config.providers.flatMap(idpChecks)
   const input = Buffer.from(JSON.stringify({ proxy: { host: gateAddress, port: GATE_PORT }, ca: caPem, timeoutMs, checks }))
   const res = await engine.docker(['exec', '-i', kovoId, 'node', '-e', IDP_PROBE_SCRIPT], { input })
   const unread = why => ({ kind: /** @type {const} */ ('failed'), reason: `Kovo could not check its fake sign-in provider: ${why}` })
@@ -353,7 +327,8 @@ export async function probeLabIdp(engine, { kovoId, plan, gateAddress, caPem, ti
   if (!Array.isArray(statuses) || statuses.length !== checks.length) return unread('the check did not answer every request')
   for (const [i, check] of checks.entries()) {
     if (REFUSALS.includes(statuses[i])) continue
-    const asked = `${check.method} https://${check.host}${check.path.split('?')[0]}`
+    const port = check.scheme === 'https' ? '' : `:${check.port}`
+    const asked = `${check.method} ${check.scheme}://${check.host}${port}${check.path.split('?')[0]}`
     const answer = statuses[i] === 0 ? 'gave no answer' : `answered ${statuses[i]}`
     return {
       kind: 'failed',

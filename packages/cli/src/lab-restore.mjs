@@ -28,6 +28,7 @@ import {
 } from './lab-boot.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { checkLabNetworksSealed, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
+import { prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import { readLabManifest, readLabSecrets, scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
@@ -145,7 +146,6 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }) {
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   // `compose up` re-reads the lab file, which may have changed since the boot: refuse what a boot refuses, on the same
   // base model a boot checks (without the egress override, whose gate service and out-network are Kovo's own).
-  const stdin = { input: Buffer.from(spec.override) }
   const hostRoot = resolve(input.repo)
   const composePath = join(hostRoot, ...spec.composeFile.split('/'))
   let text
@@ -164,6 +164,11 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }) {
   }
   const policy = validateLabCompose(model, { root: spec.root, hostRoot, project, text, shown: spec.composeFile })
   if (policy.kind === 'refused') return fail('validate', 'compose_file', policy.services, policy.hint)
+  // The lab's mail catcher and sign-in provider keep their records; only their image follows an updated Kovo.
+  const ext = await prepareLabExt(engine, project)
+  if (ext.kind === 'failed') return fail('start', 'kovo', [], ext.reason)
+  const override = withCurrentExtImage(spec.override, ext.place.image)
+  const stdin = { input: Buffer.from(override) }
   // `LAB_UP_ARGS` carries `--no-build`: a `build:` service added since the boot fails here (reboot builds it in the gate).
   const up = await lab(['-f', '-', ...LAB_UP_ARGS], stdin)
   if (up.code !== 0) {
@@ -208,7 +213,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }) {
   const ready = readyServices(await serviceStates(lab))
   // Committed vendor-key warnings belong to `kovo lab boot`, which reads the repo; a restart reuses the booted lab. The
   // restored lab runs the egress gate the boot recorded in its override.
-  const { attempts, warnings } = await runtimeEgressReport(lab, spec.override)
+  const { attempts, warnings } = await runtimeEgressReport(lab, override)
   const blockedHosts = groupBlockedHosts(attempts, 'ready')
   const { origin, projectId } = record
   return {
