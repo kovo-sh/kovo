@@ -9,12 +9,14 @@ import {
   evaluateAuthorityTwinMassAssign,
   type AuthorityTwinMassAssignInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const CANARY = 'kovo-pp-canary-5d81f0a3c6'
 const ORIGIN = 'https://app.example.test'
 const who = { principalId: 'mallory', credentialFingerprint: 'fp-mallory' }
 const arm = (exchangeId: string, seq: number, method: string, extra: Record<string, unknown>) => ({
   exchangeId,
+  armIdentity: PRE_W1_ARM_IDENTITY,
   seq,
   origin: ORIGIN,
   method,

@@ -26,6 +26,7 @@ import {
   negotiationLinesOf,
   negotiationPlanesBind,
 } from '../src/server/kernel/support/negotiation-binding.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const hex = (c: string): string => c.repeat(64)
 const DOMAIN = hex('d')
@@ -85,11 +86,13 @@ const credentialFree = (atoms: readonly object[] = []) =>
     negotiation: [],
   })
 
-/** The kernel's retired legacy marker (read by the unchanged kernel; arm-identity W1 R3 Part B retires it). */
-const KERNEL_LEGACY_MARKER = Object.freeze({
-  kind: 'unattested',
-  reason: 'legacy_snapshot',
-} as const)
+/**
+ * The one explicit pre-W1 record (arm-identity W1 R3 Part B, c60-cd586bcd7f): only `{kind:'legacy_pre_w1'}` reads
+ * legacy; a missing / `undefined` / `null` / malformed identity fails closed.
+ */
+const KERNEL_LEGACY_MARKER = PRE_W1_ARM_IDENTITY
+/** A missing identity smuggled past the required field (an unstamped JSON arm): never a legacy record. */
+const MISSING = undefined as unknown as SealedRequestPlanes['armIdentity']
 
 describe('relateArms: one total relation over sealed host identities', () => {
   const ownerA = persona('owner_a', 'org-a', OWNER_A_TOKEN, [jarCookie(ORG_A_COOKIE)])
@@ -175,21 +178,33 @@ describe('relateArms: one total relation over sealed host identities', () => {
       })
   })
 
-  it('armIdentitiesAdmit: two legacy snapshots defer to the wire planes; a mixed or degraded pair never binds', () => {
-    // The kernel's own (retired) legacy marker: the port codec never decodes a recorded one (systemic-7f3a7c1298).
+  it('armIdentitiesAdmit: two explicit pre-W1 records defer to the wire planes; a missing, mixed or degraded pair never binds', () => {
+    // The explicit pre-W1 record: the port codec never decodes a recorded one (systemic-7f3a7c1298).
     const legacy = KERNEL_LEGACY_MARKER
     assert.deepEqual(freezeHostArmIdentity(legacy), {
       kind: 'unattested',
       reason: 'malformed_record',
     })
-    assert.equal(armIdentitiesAdmit(undefined, undefined, 'same_principal'), true)
-    assert.equal(armIdentitiesAdmit(legacy, undefined, 'same_principal'), true)
+    assert.equal(armIdentitiesAdmit(legacy, legacy, 'same_principal'), true)
+    // c60-cd586bcd7f: a missing identity is never a legacy record, alone or beside one.
+    assert.equal(armIdentitiesAdmit(MISSING, MISSING, 'same_principal'), false)
+    assert.equal(armIdentitiesAdmit(legacy, MISSING, 'same_principal'), false)
+    assert.equal(armIdentitiesAdmit(legacy, null, 'same_principal'), false)
+    assert.equal(armIdentitiesAdmit(legacy, ownerA, 'same_principal'), false)
+    const retired = { kind: 'unattested', reason: 'legacy_snapshot' } as unknown as typeof legacy
+    assert.equal(armIdentitiesAdmit(retired, retired, 'same_principal'), false)
+    const malformed = { kind: 'legacy' } as unknown as typeof legacy
+    assert.equal(armIdentitiesAdmit(malformed, malformed, 'any_principal'), false)
     // systemic-727fe0d472: `null` is never a legacy record, and a stripped post-W1 fact (`fact_log_unbound`) never binds.
-    assert.equal(armIdentitiesAdmit(undefined, null, 'same_principal'), false)
+    assert.equal(armIdentitiesAdmit(MISSING, null, 'same_principal'), false)
     assert.equal(armIdentitiesAdmit(null, null, 'same_principal'), false)
     const unbound = freezeHostArmIdentity({ kind: 'unattested', reason: 'fact_log_unbound' })
     assert.equal(armIdentitiesAdmit(unbound, unbound, 'same_or_credential_free'), false)
-    assert.equal(armIdentitiesAdmit(ownerA, undefined, 'same_principal'), false)
+    assert.equal(armIdentitiesAdmit(ownerA, MISSING, 'same_principal'), false)
+    // Two unattested arms never admit, under any pairing.
+    const unattested = freezeHostArmIdentity({ kind: 'unattested', reason: 'unclassified_credential' })
+    for (const pairing of ['same_principal', 'same_or_credential_free', 'any_principal', 'credential_free'] as const)
+      assert.equal(armIdentitiesAdmit(unattested, unattested, pairing), false, pairing)
     const dup = freezeHostArmIdentity({ kind: 'unattested', reason: 'duplicate_carrier' })
     assert.equal(armIdentitiesAdmit(dup, dup, 'same_principal'), false)
     assert.equal(armIdentitiesAdmit(ownerA, ownerA, 'same_principal'), true)
@@ -303,16 +318,18 @@ const planes = (
   pathAndQuery: string,
   requestHeaders: Record<string, string>,
   body: string,
-  armIdentity: SealedRequestPlanes['armIdentity'] = undefined,
+  // A rest slot, not a default: an explicit `MISSING` (`undefined`) identity must reach the kernel as one.
+  ...id: [SealedRequestPlanes['armIdentity']?]
 ): SealedRequestPlanes => ({
   origin: ORIGIN,
   method,
   pathAndQuery,
   headers: { requestHeaders, attestedAuthHeaders: [] },
   body,
-  armIdentity,
+  armIdentity: id.length === 0 ? KERNEL_LEGACY_MARKER : id[0]!,
 })
 const READBACK: ControlVariation = { kind: 'any_operation', principal: 'other', body: 'free' }
+const EQUAL = { kind: 'equal' } as const
 
 describe('sameTargetExceptValue: strict negotiation and no control selector drop', () => {
   const write = planes(
@@ -340,7 +357,7 @@ describe('sameTargetExceptValue: strict negotiation and no control selector drop
 
   it('a scrubbed control never drops X-Org-Id (blueprint FP #3); the carrying control binds', () => {
     const probe = planes('POST', '/api/items/7', { 'x-org-id': 'org-a', cookie: 'sid=s1' }, '{}')
-    const denied: ControlVariation = { kind: 'denied_control', principal: 'same' }
+    const denied: ControlVariation = { kind: 'denied_control', principal: 'same', body: EQUAL }
     assert.equal(
       sameTargetExceptValue(probe, planes('POST', '/api/items/7', {}, '{}'), denied),
       false,
@@ -393,17 +410,21 @@ describe('systemic-26480daf7e: ONE required arm-relation check on every sameTarg
     { kind: 'none' },
     { kind: 'one_value' },
     { kind: 'other_body' },
-    { kind: 'denied_control', principal: 'same' },
+    { kind: 'denied_control', principal: 'same', body: EQUAL },
     { kind: 'csrf_valid_control' },
     { kind: 'any_operation', principal: 'same', body: 'same_method' },
   ]
 
-  it('an unrelated or degraded control arm never binds; the same wire (or two legacy records) does', () => {
+  it('an unrelated or degraded control arm never binds; the same wire (or two explicit pre-W1 records) does', () => {
     for (const v of variations) {
       const tag = JSON.stringify(v)
       assert.equal(sameTargetExceptValue(at(ownerA), at(ownerA), v), true, `${tag} same wire`)
-      assert.equal(sameTargetExceptValue(at(undefined), at(undefined), v), true, `${tag} legacy`)
-      for (const arm of [callerBearer(ORG_B_BEARER), switched, null, undefined])
+      const legacy = KERNEL_LEGACY_MARKER
+      assert.equal(sameTargetExceptValue(at(legacy), at(legacy), v), true, `${tag} legacy`)
+      // c60-cd586bcd7f: both arms missing an identity never bind (never a pre-W1 record).
+      assert.equal(sameTargetExceptValue(at(MISSING), at(MISSING), v), false, `${tag} missing`)
+      assert.equal(sameTargetExceptValue(at(legacy), at(MISSING), v), false, `${tag} mixed`)
+      for (const arm of [callerBearer(ORG_B_BEARER), switched, null, MISSING, legacy])
         assert.equal(
           sameTargetExceptValue(at(ownerA), at(arm), v),
           false,
@@ -413,7 +434,7 @@ describe('systemic-26480daf7e: ONE required arm-relation check on every sameTarg
   })
 
   it('a cross-principal denied control binds another attested persona, never a swapped selector beside one session', () => {
-    const other: ControlVariation = { kind: 'denied_control', principal: 'other' }
+    const other: ControlVariation = { kind: 'denied_control', principal: 'other', body: EQUAL }
     assert.equal(sameTargetExceptValue(at(ownerA), at(memberA), other), true)
     assert.equal(sameTargetExceptValue(at(ownerA), at(switched), other), false)
     assert.equal(sameTargetExceptValue(at(ownerA), at(callerBearer(ORG_B_BEARER)), other), false)
@@ -437,14 +458,14 @@ describe('systemic-26480daf7e: ONE required arm-relation check on every sameTarg
     )
   })
 
-  it('REST denied control: a credentialed control carries every probe body field; an unauth one is free', () => {
-    const denied: ControlVariation = { kind: 'denied_control', principal: 'same' }
+  it('c60-8c7ee98750: a REST denied control re-sends every probe body key, value and element under any custody', () => {
+    const denied: ControlVariation = { kind: 'denied_control', principal: 'same', body: EQUAL }
     const auth = { authorization: 'Bearer owner-a' }
     const req = (
       h: Record<string, string>,
       body: string,
-      id: SealedRequestPlanes['armIdentity'] = undefined,
-    ) => planes('PATCH', '/api/items/7', h, body, id)
+      ...id: [SealedRequestPlanes['armIdentity']?]
+    ) => planes('PATCH', '/api/items/7', h, body, ...id)
     const probe = req(auth, '{"org":"org-b","title":"x"}')
     // (A repeated-key body never decodes one REST operation: the caller's `armOperation` binding rejects it.)
     for (const body of [
@@ -453,30 +474,57 @@ describe('systemic-26480daf7e: ONE required arm-relation check on every sameTarg
       '{"title":"x"}',
       '{"org":"org-b"}',
       '{"org":{"id":"org-b"},"title":"x"}',
+      // A swapped body selector under legacy custody: refused for another object, not for the probe's.
+      '{"org":"org-a","title":"x"}',
+      // An added key the probe never sent (no attested factor).
+      '{"org":"org-b","title":"x","otp":"000000"}',
     ])
       assert.equal(sameTargetExceptValue(probe, req(auth, body), denied), false, body)
-    // A control whose sealed identity attests the probe's credential binds every probe value too.
+    // Credential-free custody never relaxes the body: a swapped selector, an empty or `{}` body never binds.
     const attested = req(auth, '{"org":"org-b","title":"x"}', ownerA)
+    for (const body of ['', '{}', '{"org":"org-a","title":"x"}'])
+      assert.equal(sameTargetExceptValue(attested, req({}, body, credentialFree()), denied), false, body)
     assert.equal(
       sameTargetExceptValue(attested, req(auth, '{"org":"org-a","title":"x"}', ownerA), denied),
       false,
     )
+    // An added array element never binds; the probe's own elements do.
+    const list = req(auth, '{"ids":[1]}')
+    assert.equal(sameTargetExceptValue(list, req(auth, '{"ids":[1,2]}'), denied), false)
+    assert.equal(sameTargetExceptValue(list, req(auth, '{"ids":[1]}'), denied), true)
+    // Mixed JSON / urlencoded encodings never bind; two declared form bodies relate pair by pair.
+    const form = { ...auth, 'content-type': 'application/x-www-form-urlencoded' }
+    assert.equal(sameTargetExceptValue(probe, req(form, 'org=org-b&title=x'), denied), false)
+    const formProbe = req(form, 'org=org-b&title=x')
+    assert.equal(sameTargetExceptValue(formProbe, req(form, 'title=x&org=org-b'), denied), true)
+    assert.equal(sameTargetExceptValue(formProbe, req(form, 'org=org-a&title=x'), denied), false)
+    assert.equal(sameTargetExceptValue(formProbe, req(auth, 'title=x&org=org-b'), denied), false)
+    // Clean twins: the probe's own fields under any custody, reordered.
+    assert.equal(sameTargetExceptValue(probe, req(auth, '{"title":"x","org":"org-b"}'), denied), true)
     assert.equal(
       sameTargetExceptValue(attested, req(auth, '{"title":"x","org":"org-b"}', ownerA), denied),
       true,
     )
-    // Clean twins: the probe's own fields (plus a wrong factor it adds), and a credential-free control sending none.
     assert.equal(
-      sameTargetExceptValue(probe, req(auth, '{"title":"x","org":"org-b"}'), denied),
+      sameTargetExceptValue(attested, req({}, '{"title":"x","org":"org-b"}', credentialFree()), denied),
       true,
     )
+    // A step-up wrong-factor control adds exactly the host-attested factor field, never another value.
+    const factor: ControlVariation = {
+      kind: 'denied_control',
+      principal: 'same',
+      body: { kind: 'factor_added', fields: ['/otp'] },
+    }
     assert.equal(
-      sameTargetExceptValue(probe, req(auth, '{"org":"org-b","title":"x","otp":"000000"}'), denied),
+      sameTargetExceptValue(probe, req(auth, '{"org":"org-b","title":"x","otp":"000000"}'), factor),
       true,
     )
-    assert.equal(sameTargetExceptValue(probe, req({}, ''), denied), true)
-    assert.equal(sameTargetExceptValue(probe, req({}, '{}'), denied), true)
-    assert.equal(sameTargetExceptValue(attested, req({}, '', credentialFree()), denied), true)
+    for (const body of [
+      '{"org":"org-a","title":"x","otp":"000000"}',
+      '{"org":"org-b","title":"x","otp":"000000","role":"admin"}',
+      '{"org":"org-b","title":"x","otp":{"code":"000000"}}',
+    ])
+      assert.equal(sameTargetExceptValue(probe, req(auth, body), factor), false, body)
     // The accepted same-origin CSRF control writes its own value under the probe's keys (values free, keys bound).
     const csrf: ControlVariation = { kind: 'csrf_valid_control' }
     assert.equal(
@@ -485,6 +533,46 @@ describe('systemic-26480daf7e: ONE required arm-relation check on every sameTarg
     )
     assert.equal(
       sameTargetExceptValue(attested, req(auth, '{"title":"ctrl"}', ownerA), csrf),
+      false,
+    )
+    assert.equal(
+      sameTargetExceptValue(list, req(auth, '{"ids":[1,2]}', KERNEL_LEGACY_MARKER), csrf),
+      false,
+    )
+  })
+
+  it('c60-8c7ee98750: a GraphQL or JSON-RPC denied control re-sends every probe argument by value', () => {
+    const denied: ControlVariation = { kind: 'denied_control', principal: 'same', body: EQUAL }
+    const json = { 'content-type': 'application/json', authorization: 'Bearer owner-a' }
+    const post = (path: string, body: unknown) => planes('POST', path, json, JSON.stringify(body))
+    const gql = (id: string) =>
+      post('/graphql', {
+        query: 'mutation Del($id: ID!) { deleteItem(id: $id) { id } }',
+        variables: { id },
+      })
+    assert.equal(sameTargetExceptValue(gql('7'), gql('8'), denied), false)
+    assert.equal(sameTargetExceptValue(gql('7'), gql('7'), denied), true)
+    const rpc = (params: unknown) =>
+      post('/rpc', { jsonrpc: '2.0', method: 'items.delete', params, id: 1 })
+    assert.equal(sameTargetExceptValue(rpc({ id: 7 }), rpc({ id: 8 }), denied), false)
+    assert.equal(sameTargetExceptValue(rpc({ id: 7 }), rpc({ id: 7, org: 'org-b' }), denied), false)
+    assert.equal(sameTargetExceptValue(rpc({ id: 7 }), rpc({ id: 7 }), denied), true)
+  })
+
+  it('c60-8c7ee98750: a CSRF unauth control differs from the probe only in its canary slots', () => {
+    const canary = 'kovo-canary-1'
+    const slots: ControlVariation = {
+      kind: 'denied_control',
+      principal: 'same',
+      body: { kind: 'canary_leaves', canary },
+    }
+    const req = (body: string) => planes('POST', '/api/profile', {}, body)
+    const probe = req(JSON.stringify({ bio: canary, org: 'org-b' }))
+    assert.equal(sameTargetExceptValue(probe, req('{"bio":"anon","org":"org-b"}'), slots), true)
+    assert.equal(sameTargetExceptValue(probe, req('{"bio":"anon","org":"org-a"}'), slots), false)
+    assert.equal(sameTargetExceptValue(probe, req('{"bio":"anon"}'), slots), false)
+    assert.equal(
+      sameTargetExceptValue(probe, req('{"bio":"anon","org":"org-b","role":"admin"}'), slots),
       false,
     )
   })
@@ -514,6 +602,7 @@ describe('readbackPlanesBind: a same-principal readback binds only the target id
     assert.equal(readbackPlanesBind(entry(ownerA), target, 'same'), true)
     assert.equal(readbackPlanesBind(entry(credentialFree()), target, 'same'), true)
     assert.equal(readbackPlanesBind(entry(undefined), target, 'same'), false)
+    // A receipt transcript entry's schema carries no identity: its record seam reads two omitted keys pre-W1.
     assert.equal(readbackPlanesBind(entry(undefined), entry(undefined, 'PATCH'), 'same'), true)
   })
 
@@ -575,20 +664,24 @@ type ArmRelationPin = { readonly id: string; readonly side: 'fp' | 'tp' } & (
 )
 
 /**
- * A recorded identity re-sealed by the port codec; an omitted key stays a pre-W1 record and `null` stays `null`. The
- * kernel's retired legacy marker (`unattested` / `legacy_snapshot`) is the kernel's own reading, not a codec-decodable
- * record (systemic-7f3a7c1298: the codec reads a recorded one `malformed_record`), so it reaches the kernel verbatim.
+ * A recorded identity re-sealed by the port codec; an omitted key stays `undefined` (never a pre-W1 record on a sealed
+ * plane, c60-cd586bcd7f) and `null` stays `null`. The explicit pre-W1 record (`legacy_pre_w1`) is the kernel's own
+ * reading, not a codec-decodable record (systemic-7f3a7c1298: the codec reads a recorded one `malformed_record`), so it
+ * reaches the kernel verbatim.
  */
-const sealId = (raw: RecordedIdentity | undefined) =>
-  raw === undefined || raw === null
-    ? raw
-    : JSON.stringify(raw) === JSON.stringify(KERNEL_LEGACY_MARKER)
-      ? KERNEL_LEGACY_MARKER
-      : freezeHostArmIdentity(raw)
+const sealId = (raw: RecordedIdentity | undefined): SealedRequestPlanes['armIdentity'] =>
+  raw === undefined
+    ? MISSING
+    : raw === null
+      ? null
+      : JSON.stringify(raw) === JSON.stringify(KERNEL_LEGACY_MARKER)
+        ? KERNEL_LEGACY_MARKER
+        : freezeHostArmIdentity(raw)
 const sealPlanes = (p: PinPlanes): SealedRequestPlanes => ({
   ...p,
   armIdentity: sealId(p.armIdentity),
 })
+/** A receipt transcript entry keeps an omitted key absent: its record seam (`armIdentityOfRecord`) owns that reading. */
 const sealEntry = (e: PinEntry): PinEntry =>
   'armIdentity' in e ? { ...e, armIdentity: sealId(e.armIdentity) } : e
 

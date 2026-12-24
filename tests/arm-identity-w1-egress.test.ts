@@ -672,7 +672,7 @@ test('R3-05 pin r305-arm-id-w1-r2-unsigned-transcript-fp: an unsigned rebuilt at
   // Clean twin: host-signed entries rebuild attested under the host key; the owner's before / after reads bind as one
   // principal.
   const signed = HostFactLog.fromTranscript(transcript, { signingKey: key })
-  const signedId = (id: string) => signed.getExchange(id)?.armIdentity
+  const signedId = (id: string) => signed.getExchange(id)?.armIdentity ?? null
   for (const id of ids) assert.equal(signedId(id)?.kind, 'attested', id)
   assert.equal(armIdentitiesAdmit(signedId('before'), signedId('after'), 'same_principal'), true)
 
@@ -685,7 +685,7 @@ test('R3-05 pin r305-arm-id-w1-r2-unsigned-transcript-fp: an unsigned rebuilt at
     }),
   }
   const rebuilt = HostFactLog.fromTranscript(unsigned as typeof transcript)
-  const rebuiltId = (id: string) => rebuilt.getExchange(id)?.armIdentity
+  const rebuiltId = (id: string) => rebuilt.getExchange(id)?.armIdentity ?? null
   for (const id of ids)
     assert.deepEqual(rebuiltId(id), pin.armIdentityForgery.expectedRebuilt, `${id}: unattested`)
   assert.deepEqual(pin.armIdentityForgery.expectedRebuilt, {

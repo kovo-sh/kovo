@@ -28,6 +28,7 @@ import {
   credentialPlaneMatch,
   nonCredHeadersCover,
 } from '../src/server/kernel/support/request-credentials.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://api.rkp1.example.test'
 const CROSS_SITE = 'https://elsewhere.rkp1.example.test'
@@ -336,7 +337,7 @@ describe('different-method pre-chain control body (c60-d0952c460f)', () => {
       pathAndQuery: ROLES,
       headers: { requestHeaders: { authorization: 'Bearer a' }, attestedAuthHeaders: [] },
       body,
-      armIdentity: undefined,
+      armIdentity: PRE_W1_ARM_IDENTITY,
     })
     const denied = { kind: 'any_operation', principal: 'denied', body: 'same_method' } as const
     const probe = planes('POST', BODY)
@@ -366,7 +367,7 @@ describe('pre-chain principal & cross-principal readbacks (c60-d0952c460f)', () 
       pathAndQuery: '/api/settings',
       headers: { requestHeaders: { cookie }, attestedAuthHeaders: [] },
       body: method === 'GET' ? '' : BODY,
-      armIdentity: undefined,
+      armIdentity: PRE_W1_ARM_IDENTITY,
     })
     const other = { kind: 'any_operation', principal: 'other', body: 'free' } as const
     const probe = p('sid=s1; current_org=org-a')
@@ -604,10 +605,10 @@ describe('rk2 G9 content negotiation binds (c60-f5e7249f93)', () => {
       pathAndQuery: ROLES,
       headers: { requestHeaders: h, attestedAuthHeaders: [] },
       body,
-      armIdentity: undefined,
+      armIdentity: PRE_W1_ARM_IDENTITY,
     })
     const a = planes({ accept: 'application/vnd.org-a+json', 'content-type': 'application/json' })
-    const denied = { kind: 'denied_control', principal: 'same' } as const
+    const denied = { kind: 'denied_control', principal: 'same', body: { kind: 'equal' } } as const
     const read = { kind: 'any_operation', principal: 'other', body: 'free' } as const
     const b = planes({ accept: 'application/vnd.org-b+json' })
     assert.equal(sameTargetExceptValue(a, b, denied), false)
@@ -651,7 +652,7 @@ describe('rk2 G9 read pairings: negotiation binds exactly, one-sided or differin
     pathAndQuery: ROLES,
     headers: { requestHeaders: h, attestedAuthHeaders: [] },
     body: '',
-    armIdentity: undefined,
+    armIdentity: PRE_W1_ARM_IDENTITY,
   })
   const none = { kind: 'none' } as const
   const readback = { kind: 'any_operation', principal: 'other', body: 'free' } as const

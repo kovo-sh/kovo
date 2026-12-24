@@ -30,6 +30,7 @@ import {
 import { csrfTokenStateOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.example.test'
 const CROSS = 'https://evil.example.net'
@@ -41,6 +42,7 @@ const JSON_CT = { 'content-type': 'application/json' }
 type Arm = { -readonly [K in keyof ProtocolReadArm]: ProtocolReadArm[K] }
 const ex = (id: string, seq: number, method: string, status: number, o: Partial<Arm>): Arm => ({
   ...{ exchangeId: id, seq, origin: ORIGIN, method, pathAndQuery: PATH, status },
+  armIdentity: PRE_W1_ARM_IDENTITY,
   ...o,
 })
 const victim = { principalId: 'victim', credentialFingerprint: 'fp-victim' }

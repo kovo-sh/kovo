@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "worker_authored",
   "archetype": "arm-id-w1-r2-rest-denied-body-selector",
-  "description": "COUNCIL-ARM-IDENTITY W1 R2 Step 2 pin (systemic-26480daf7e): a REST `denied_control` pair no longer binds on its planes alone. A credentialed control carries every probe body field (`jsonShapeCovers`): a refused `PATCH` with `''` or `{}` never binds a successful `PATCH` with `{\"org\":\"org-b\"}`, and when the control's sealed egress identity attests the credential every field binds by value, so a refused `{\"org\":\"org-a\"}` never binds it either (a pre-W1 record keeps values free: a CSRF control writes its own value). Clean twins: the probe's own fields plus a wrong factor the control adds, and a credential-free (unauth) control sending no body, whose refusal is its missing credential's. The top-level recorded exchanges replay the shared W1-R2 tenancy shape (owner_a's own by-id DELETE: the parity replay rejects it as same-tenant). `armRelationPins` carry the pairing-primitive cases tests/arm-identity-w1-kernel.test.ts replays verbatim (identities re-sealed by `freezeHostArmIdentity`; an omitted `armIdentity` key is a pre-W1 legacy record).",
+  "description": "COUNCIL-ARM-IDENTITY W1 R2 Step 2 pin (systemic-26480daf7e): a REST `denied_control` pair no longer binds on its planes alone. A credentialed control carries every probe body field (`jsonShapeCovers`): a refused `PATCH` with `''` or `{}` never binds a successful `PATCH` with `{\"org\":\"org-b\"}`, and when the control's sealed egress identity attests the credential every field binds by value, so a refused `{\"org\":\"org-a\"}` never binds it either (a pre-W1 record keeps values free: a CSRF control writes its own value). Clean twins: the probe's own fields plus the host-attested wrong factor the control adds (`factor_added`), and an unauth control re-sending the probe's body. Arm-identity W1 R3 Part B (c60-8c7ee98750): an unauth control sending no body never binds a body-carrying probe (its refusal may be the missing body's). The top-level recorded exchanges replay the shared W1-R2 tenancy shape (owner_a's own by-id DELETE: the parity replay rejects it as same-tenant). `armRelationPins` carry the pairing-primitive cases tests/arm-identity-w1-kernel.test.ts replays verbatim (identities re-sealed by `freezeHostArmIdentity`; an omitted `armIdentity` key reaches the pairing primitive as `undefined` and fails closed; a pre-W1 record names `legacy_pre_w1`).",
   "covers": {
     "files": [
       "src/server/kernel/support/arm-identity-relation.ts",
@@ -166,7 +166,10 @@
           },
           "attestedAuthHeaders": []
         },
-        "body": "{\"org\":\"org-b\"}"
+        "body": "{\"org\":\"org-b\"}",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
       },
       "control": {
         "origin": "https://app-a.test",
@@ -178,11 +181,17 @@
           },
           "attestedAuthHeaders": []
         },
-        "body": ""
+        "body": "",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
       },
       "variation": {
         "kind": "denied_control",
-        "principal": "same"
+        "principal": "same",
+        "body": {
+          "kind": "equal"
+        }
       },
       "expected": false
     },
@@ -200,7 +209,10 @@
           },
           "attestedAuthHeaders": []
         },
-        "body": "{\"org\":\"org-b\"}"
+        "body": "{\"org\":\"org-b\"}",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
       },
       "control": {
         "origin": "https://app-a.test",
@@ -212,11 +224,17 @@
           },
           "attestedAuthHeaders": []
         },
-        "body": "{}"
+        "body": "{}",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
       },
       "variation": {
         "kind": "denied_control",
-        "principal": "same"
+        "principal": "same",
+        "body": {
+          "kind": "equal"
+        }
       },
       "expected": false
     },
@@ -316,7 +334,10 @@
       },
       "variation": {
         "kind": "denied_control",
-        "principal": "same"
+        "principal": "same",
+        "body": {
+          "kind": "equal"
+        }
       },
       "expected": false
     },
@@ -334,7 +355,10 @@
           },
           "attestedAuthHeaders": []
         },
-        "body": "{\"org\":\"org-b\"}"
+        "body": "{\"org\":\"org-b\"}",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
       },
       "control": {
         "origin": "https://app-a.test",
@@ -346,16 +370,66 @@
           },
           "attestedAuthHeaders": []
         },
-        "body": "{\"org\":\"org-b\",\"otp\":\"000000\"}"
+        "body": "{\"org\":\"org-b\",\"otp\":\"000000\"}",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
       },
       "variation": {
         "kind": "denied_control",
-        "principal": "same"
+        "principal": "same",
+        "body": {
+          "kind": "factor_added",
+          "fields": [
+            "/otp"
+          ]
+        }
       },
       "expected": true
     },
     {
-      "id": "unauth-no-body-clean-twin",
+      "id": "unauth-no-body-refused",
+      "side": "fp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {
+            "authorization": "Bearer owner-a"
+          },
+          "attestedAuthHeaders": []
+        },
+        "body": "{\"org\":\"org-b\"}",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {},
+          "attestedAuthHeaders": []
+        },
+        "body": "",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "same",
+        "body": {
+          "kind": "equal"
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "unauth-probe-body-clean-twin",
       "side": "tp",
       "primitive": "sameTargetExceptValue",
       "probe": {
@@ -368,7 +442,10 @@
           },
           "attestedAuthHeaders": []
         },
-        "body": "{\"org\":\"org-b\"}"
+        "body": "{\"org\":\"org-b\"}",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
       },
       "control": {
         "origin": "https://app-a.test",
@@ -378,11 +455,17 @@
           "requestHeaders": {},
           "attestedAuthHeaders": []
         },
-        "body": ""
+        "body": "{\"org\":\"org-b\"}",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
       },
       "variation": {
         "kind": "denied_control",
-        "principal": "same"
+        "principal": "same",
+        "body": {
+          "kind": "equal"
+        }
       },
       "expected": true
     }

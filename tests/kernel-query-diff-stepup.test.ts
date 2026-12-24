@@ -13,6 +13,7 @@ import {
   type StepUpArm,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 interface NegativeControl {
   id: string
@@ -108,6 +109,7 @@ function loginEvidence(control: LoginControl) {
     extra: Partial<StepUpArm>,
   ): StepUpArm => ({
     exchangeId,
+    armIdentity: PRE_W1_ARM_IDENTITY,
     seq,
     status,
     origin,

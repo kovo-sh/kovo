@@ -26,6 +26,7 @@ import {
 } from '../src/server/kernel/oracles/protocol-state.ts'
 import { stepUpContractCustodyRequest } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import { dispatchNonAuthzCustody } from './helpers/non-authz-custody-dispatch.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.example.test'
 
@@ -79,6 +80,7 @@ const ownerRemovesMember = (victimStatus: number) => ({
 /** Audit P0-6: two anonymous logins before the bystander read (the host attests neither minted principal). */
 const login = (exchangeId: string, seq: number, startedAtMs: number): ProtocolReadArm => ({
   exchangeId,
+  armIdentity: PRE_W1_ARM_IDENTITY,
   seq,
   origin: ORIGIN,
   method: 'POST',
@@ -151,6 +153,7 @@ const arm = (
   stepUpFactor?: Tag,
 ): StepUpArm => ({
   exchangeId,
+  armIdentity: PRE_W1_ARM_IDENTITY,
   seq,
   origin: ORIGIN,
   method,

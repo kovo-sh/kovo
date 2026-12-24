@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "worker_authored",
   "archetype": "arm-id-w1-r2-denied-control-arm-mismatch",
-  "description": "COUNCIL-ARM-IDENTITY W1 R2 Step 2 pin (systemic-26480daf7e): every `sameTargetExceptValue` pairing runs ONE required arm-relation check (`armPairingOf`). A same-principal denied control or accepted CSRF control riding a caller-supplied credential, or the probe's persona with a swapped `current_org` selector atom, never binds identical header planes; a cross-principal (`other`) denied control no longer skips the credential plane (a swapped selector cookie beside the probe's session never binds) nor the arm relation. Clean twins: the same wire, and another attested persona for `other`. The top-level recorded exchanges replay the shared W1-R2 tenancy shape (owner_a's own by-id DELETE: the parity replay rejects it as same-tenant). `armRelationPins` carry the pairing-primitive cases tests/arm-identity-w1-kernel.test.ts replays verbatim (identities re-sealed by `freezeHostArmIdentity`; an omitted `armIdentity` key is a pre-W1 legacy record).",
+  "description": "COUNCIL-ARM-IDENTITY W1 R2 Step 2 pin (systemic-26480daf7e): every `sameTargetExceptValue` pairing runs ONE required arm-relation check (`armPairingOf`). A same-principal denied control or accepted CSRF control riding a caller-supplied credential, or the probe's persona with a swapped `current_org` selector atom, never binds identical header planes; a cross-principal (`other`) denied control no longer skips the credential plane (a swapped selector cookie beside the probe's session never binds) nor the arm relation. Clean twins: the same wire, and another attested persona for `other`. The top-level recorded exchanges replay the shared W1-R2 tenancy shape (owner_a's own by-id DELETE: the parity replay rejects it as same-tenant). `armRelationPins` carry the pairing-primitive cases tests/arm-identity-w1-kernel.test.ts replays verbatim (identities re-sealed by `freezeHostArmIdentity`; arm-identity W1 R3 Part B: a pre-W1 record names `legacy_pre_w1`; an omitted key on a sealed plane is `undefined` and fails closed, while a receipt transcript entry's omitted key is its record seam's `armIdentityOfRecord` reading).",
   "covers": {
     "files": [
       "src/server/kernel/support/arm-identity-relation.ts",
@@ -234,7 +234,10 @@
       },
       "variation": {
         "kind": "denied_control",
-        "principal": "same"
+        "principal": "same",
+        "body": {
+          "kind": "equal"
+        }
       },
       "expected": false
     },
@@ -351,7 +354,10 @@
           },
           "attestedAuthHeaders": []
         },
-        "body": "{}"
+        "body": "{}",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
       },
       "control": {
         "origin": "https://app-a.test",
@@ -363,11 +369,17 @@
           },
           "attestedAuthHeaders": []
         },
-        "body": "{}"
+        "body": "{}",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
       },
       "variation": {
         "kind": "denied_control",
-        "principal": "other"
+        "principal": "other",
+        "body": {
+          "kind": "equal"
+        }
       },
       "expected": false
     },
@@ -463,7 +475,10 @@
       },
       "variation": {
         "kind": "denied_control",
-        "principal": "other"
+        "principal": "other",
+        "body": {
+          "kind": "equal"
+        }
       },
       "expected": false
     },
@@ -563,7 +578,10 @@
       },
       "variation": {
         "kind": "denied_control",
-        "principal": "same"
+        "principal": "same",
+        "body": {
+          "kind": "equal"
+        }
       },
       "expected": true
     },
@@ -659,7 +677,10 @@
       },
       "variation": {
         "kind": "denied_control",
-        "principal": "other"
+        "principal": "other",
+        "body": {
+          "kind": "equal"
+        }
       },
       "expected": true
     }

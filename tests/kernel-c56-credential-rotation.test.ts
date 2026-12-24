@@ -18,6 +18,7 @@ import {
   type CredentialRotationInput,
   type RotationLoginArm,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.example.test'
 const CANARY = 'kc-m10a-pw-canary-7f3e2a91'
@@ -28,6 +29,7 @@ type Arm = { -readonly [K in keyof RotationLoginArm]: RotationLoginArm[K] }
 
 const arm = (id: string, seq: number, method: string, path: string, status: number): Arm => ({
   exchangeId: id,
+  armIdentity: PRE_W1_ARM_IDENTITY,
   seq,
   origin: ORIGIN,
   method,

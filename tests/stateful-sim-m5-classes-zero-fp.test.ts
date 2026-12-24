@@ -52,6 +52,7 @@ import {
   temporalReadReplayRequest,
   type TemporalCausalVerdict,
 } from './helpers/temporal-causal-request.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.m5.test'
 const EVIL = 'https://evil.m5.test'
@@ -385,6 +386,7 @@ const recorded = (x: Rx) => {
 }
 const protocolArm = (x: Rx) => ({
   exchangeId: x.exchangeId,
+  armIdentity: PRE_W1_ARM_IDENTITY,
   seq: x.seq,
   origin: ORIGIN,
   method: x.method,

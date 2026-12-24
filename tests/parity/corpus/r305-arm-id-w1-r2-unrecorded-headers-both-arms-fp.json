@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "worker_authored",
   "archetype": "arm-id-w1-r2-unrecorded-headers-both-arms",
-  "description": "COUNCIL-ARM-IDENTITY W1 R2 Step 2 pin (systemic-26b15aeae5): an unrecorded request header plane (`null` / absent) is never an observed empty one, so a readback whose target and reader both recorded no header plane never binds (`entryRequestPlanes` no longer coerces an absent record to `{}`), and the negotiation binding reports `negotiation_unobserved` on both arms. Clean twin: two observed empty planes bind. The top-level recorded exchanges replay the shared W1-R2 tenancy shape (owner_a's own by-id DELETE: the parity replay rejects it as same-tenant). `armRelationPins` carry the pairing-primitive cases tests/arm-identity-w1-kernel.test.ts replays verbatim (identities re-sealed by `freezeHostArmIdentity`; an omitted `armIdentity` key is a pre-W1 legacy record).",
+  "description": "COUNCIL-ARM-IDENTITY W1 R2 Step 2 pin (systemic-26b15aeae5): an unrecorded request header plane (`null` / absent) is never an observed empty one, so a readback whose target and reader both recorded no header plane never binds (`entryRequestPlanes` no longer coerces an absent record to `{}`), and the negotiation binding reports `negotiation_unobserved` on both arms. Clean twin: two observed empty planes bind. The top-level recorded exchanges replay the shared W1-R2 tenancy shape (owner_a's own by-id DELETE: the parity replay rejects it as same-tenant). `armRelationPins` carry the pairing-primitive cases tests/arm-identity-w1-kernel.test.ts replays verbatim (identities re-sealed by `freezeHostArmIdentity`; arm-identity W1 R3 Part B: a pre-W1 record names `legacy_pre_w1`; an omitted key on a sealed plane is `undefined` and fails closed, while a receipt transcript entry's omitted key is its record seam's `armIdentityOfRecord` reading).",
   "covers": {
     "files": [
       "src/server/kernel/support/arm-identity-relation.ts",
@@ -194,14 +194,20 @@
         "method": "GET",
         "pathAndQuery": "/api/items/7",
         "headers": null,
-        "body": ""
+        "body": "",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
       },
       "control": {
         "origin": "https://app-a.test",
         "method": "GET",
         "pathAndQuery": "/api/items/7",
         "headers": null,
-        "body": ""
+        "body": "",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
       },
       "variation": {
         "kind": "none"

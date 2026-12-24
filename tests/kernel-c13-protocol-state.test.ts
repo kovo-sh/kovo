@@ -35,6 +35,7 @@ import {
   type JwtCausalOptions,
   type LegacyJwtRound,
 } from './helpers/jwt-causal-pin.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] extends object ? Mutable<T[K]> : T[K] }
 type Ex = Mutable<ProtocolExchange> & {
@@ -42,6 +43,7 @@ type Ex = Mutable<ProtocolExchange> & {
   requestJson?: any
   requestHeaders?: Record<string, string>
   responseHeaders?: Record<string, string>
+  armIdentity: typeof PRE_W1_ARM_IDENTITY
 }
 
 const ORIGIN = 'https://app.example.test'
@@ -61,6 +63,7 @@ const ex = (
   status,
   // Arm-identity W1 R3 Part B (c60-cd586bcd7f): an unrecorded request header plane fails closed; record an empty one.
   requestHeaders: {},
+  armIdentity: PRE_W1_ARM_IDENTITY,
   ...extra,
 })
 

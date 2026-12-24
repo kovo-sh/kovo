@@ -30,6 +30,7 @@ import {
   sameRequest,
   type ProtocolExchange,
 } from '../src/server/kernel/oracles/protocol-state-helpers.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://api.mode-a-selector.example.test'
 const MEMBER = {
@@ -135,7 +136,7 @@ const planes = (
   pathAndQuery: '/api/org/roles',
   headers: h === null ? null : plane(h),
   body: '{"inviteCode":"inv-7f3a91c2"}',
-  armIdentity: undefined,
+  armIdentity: PRE_W1_ARM_IDENTITY,
 })
 const DENIED = { kind: 'any_operation', principal: 'denied', body: 'same_method' } as const
 const SAME_OR_ANON = {

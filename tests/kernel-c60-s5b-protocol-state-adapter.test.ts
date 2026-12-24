@@ -36,6 +36,7 @@ import { protocolArmWireOf } from '../src/server/verify/coding-prove/prove-excha
 import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-c60-s5b-protocol-state-readback-straddle-fp'
@@ -49,6 +50,7 @@ const ORIGIN = 'https://app.example.test'
 function arm(id: string, seq: number, over: Partial<ProtocolReadArm> = {}): ProtocolReadArm {
   return {
     exchangeId: id,
+    armIdentity: PRE_W1_ARM_IDENTITY,
     seq,
     origin: ORIGIN,
     method: 'GET',

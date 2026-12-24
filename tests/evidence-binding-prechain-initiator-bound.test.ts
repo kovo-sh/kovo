@@ -18,6 +18,7 @@ import {
   sameTargetExceptValue,
   type SealedRequestPlanes,
 } from '../src/server/kernel/support/evidence-binding.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://api.mbpi.example.test'
 const CROSS_SITE = 'https://elsewhere.mbpi.example.test'
@@ -218,7 +219,7 @@ const planes = (
   pathAndQuery: ROLES,
   headers: { requestHeaders: { ...headers }, attestedAuthHeaders: [] },
   body: method === 'GET' ? '' : BODY,
-  armIdentity: undefined,
+  armIdentity: PRE_W1_ARM_IDENTITY,
 })
 
 test('@kernel same_method pre-chain pairing binds initiator context and the token carrier; readbacks stay free', () => {

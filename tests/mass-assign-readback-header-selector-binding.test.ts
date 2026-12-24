@@ -44,6 +44,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-causal-oob-producer.ts'
 import { readOnlyPremises } from './helpers/mass-assign-premise.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 // ===== 1. the shared primitive over every sealed request plane =====
 
@@ -56,7 +57,7 @@ const planes = (over: Partial<SealedRequestPlanes> = {}): SealedRequestPlanes =>
     attestedAuthHeaders: [],
   },
   body: '{"url":"https://a.example.test/x","mode":"fetch"}',
-  armIdentity: undefined,
+  armIdentity: PRE_W1_ARM_IDENTITY,
   ...over,
 })
 const hdr = (h: Record<string, string>): SealedRequestPlanes['headers'] => ({
@@ -68,7 +69,7 @@ const ONE = { kind: 'one_value' } as const
 const ANY_OP = { kind: 'any_operation', principal: 'same', body: 'same_method' } as const
 const READBACK = { kind: 'any_operation', principal: 'other', body: 'free' } as const
 const OTHER_BODY = { kind: 'other_body' } as const
-const DENIED = { kind: 'denied_control', principal: 'same' } as const
+const DENIED = { kind: 'denied_control', principal: 'same', body: { kind: 'equal' } } as const
 const PRE_CHAIN = { kind: 'any_operation', principal: 'denied', body: 'same_method' } as const
 
 describe('sameTargetExceptValue: every sealed request plane binds (@kernel)', () => {

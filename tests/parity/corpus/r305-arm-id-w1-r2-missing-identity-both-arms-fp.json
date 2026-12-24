@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "worker_authored",
   "archetype": "arm-id-w1-r2-missing-identity-both-arms",
-  "description": "COUNCIL-ARM-IDENTITY W1 R2 Step 2 pin (systemic-727fe0d472): `null` is never a legacy record and a stripped post-W1 fact (`fact_log_unbound`) is unattested, so two such arms never bind a readback or control pairing on their header planes alone; only two pre-W1 records (no identity field, or the explicit `legacy_snapshot` marker) defer to the wire planes, and two attested same-wire arms bind. The top-level recorded exchanges replay the shared W1-R2 tenancy shape (owner_a's own by-id DELETE: the parity replay rejects it as same-tenant). `armRelationPins` carry the pairing-primitive cases tests/arm-identity-w1-kernel.test.ts replays verbatim (identities re-sealed by `freezeHostArmIdentity`; an omitted `armIdentity` key is a pre-W1 legacy record).",
+  "description": "COUNCIL-ARM-IDENTITY W1 R2 Step 2 pin (systemic-727fe0d472): `null` is never a legacy record and a stripped post-W1 fact (`fact_log_unbound`) is unattested, so two such arms never bind a readback or control pairing on their header planes alone; only two explicit `legacy_pre_w1` records (arm-identity W1 R3 Part B: never a missing field) defer to the wire planes, and two attested same-wire arms bind. The top-level recorded exchanges replay the shared W1-R2 tenancy shape (owner_a's own by-id DELETE: the parity replay rejects it as same-tenant). `armRelationPins` carry the pairing-primitive cases tests/arm-identity-w1-kernel.test.ts replays verbatim (identities re-sealed by `freezeHostArmIdentity`; an omitted `armIdentity` key reaches the pairing primitive as `undefined` and fails closed).",
   "covers": {
     "files": [
       "src/server/kernel/support/arm-identity-relation.ts",
@@ -230,7 +230,10 @@
       },
       "variation": {
         "kind": "denied_control",
-        "principal": "same"
+        "principal": "same",
+        "body": {
+          "kind": "equal"
+        }
       },
       "expected": false
     },
@@ -239,12 +242,10 @@
       "side": "tp",
       "primitive": "armIdentitiesAdmit",
       "probe": {
-        "kind": "unattested",
-        "reason": "legacy_snapshot"
+        "kind": "legacy_pre_w1"
       },
       "arm": {
-        "kind": "unattested",
-        "reason": "legacy_snapshot"
+        "kind": "legacy_pre_w1"
       },
       "pairing": "same_principal",
       "expected": true
@@ -338,6 +339,131 @@
         }
       },
       "principal": "same",
+      "expected": true
+    },
+    {
+      "id": "undefined-both-arms",
+      "side": "fp",
+      "primitive": "armIdentitiesAdmit",
+      "pairing": "same_principal",
+      "expected": false
+    },
+    {
+      "id": "undefined-beside-legacy",
+      "side": "fp",
+      "primitive": "armIdentitiesAdmit",
+      "probe": {
+        "kind": "legacy_pre_w1"
+      },
+      "pairing": "same_principal",
+      "expected": false
+    },
+    {
+      "id": "undefined-both-arms-control",
+      "side": "fp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {},
+          "attestedAuthHeaders": []
+        },
+        "body": "{}"
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {},
+          "attestedAuthHeaders": []
+        },
+        "body": "{}"
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "same",
+        "body": {
+          "kind": "equal"
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "undefined-beside-legacy-control",
+      "side": "fp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {},
+          "attestedAuthHeaders": []
+        },
+        "body": "{}",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {},
+          "attestedAuthHeaders": []
+        },
+        "body": "{}"
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "same",
+        "body": {
+          "kind": "equal"
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "explicit-legacy-control-clean-twin",
+      "side": "tp",
+      "primitive": "sameTargetExceptValue",
+      "probe": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {},
+          "attestedAuthHeaders": []
+        },
+        "body": "{}",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
+      },
+      "control": {
+        "origin": "https://app-a.test",
+        "method": "PATCH",
+        "pathAndQuery": "/api/items/7",
+        "headers": {
+          "requestHeaders": {},
+          "attestedAuthHeaders": []
+        },
+        "body": "{}",
+        "armIdentity": {
+          "kind": "legacy_pre_w1"
+        }
+      },
+      "variation": {
+        "kind": "denied_control",
+        "principal": "same",
+        "body": {
+          "kind": "equal"
+        }
+      },
       "expected": true
     }
   ]

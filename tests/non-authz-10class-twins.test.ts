@@ -22,6 +22,7 @@ import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { judgeLegacyBrowserPin } from './helpers/browser-exec-legacy-pin.ts'
 import { jwtCausalRequestOf, jwtCausalVerdict } from './helpers/jwt-causal-pin.ts'
 import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const RUN_ID = 'run-c13-10class-twins'
 const OOB_KEY = 'c13-loopback-twin-oob-custody-hmac-key-0001'
@@ -285,6 +286,7 @@ async function send(
 
 const protocolArm = (s: Sent, extra: Record<string, unknown> = {}) => ({
   exchangeId: s.exchangeId,
+  armIdentity: PRE_W1_ARM_IDENTITY,
   seq: s.seq,
   origin: s.origin,
   method: s.method,

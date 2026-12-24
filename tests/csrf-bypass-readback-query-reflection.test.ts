@@ -14,13 +14,17 @@ import {
   type CsrfBypassInput,
   type ProtocolExchange,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.example.test'
 const CROSS = 'https://evil.example.net'
 const CANARY = 'kovo-csrf-canary-5c2e8b0d47'
 const PATH = '/api/v1/profile'
 
-type Wire = ProtocolExchange & { readonly requestHeaders?: Readonly<Record<string, string>> }
+type Wire = ProtocolExchange & {
+  readonly requestHeaders?: Readonly<Record<string, string>>
+  readonly armIdentity: typeof PRE_W1_ARM_IDENTITY
+}
 
 const ex = (
   exchangeId: string,
@@ -29,7 +33,17 @@ const ex = (
   pathAndQuery: string,
   status: number,
   extra: Partial<Wire>,
-): Wire => ({ exchangeId, seq, origin: ORIGIN, method, pathAndQuery, status, ...extra })
+): Wire => ({
+  exchangeId,
+  seq,
+  origin: ORIGIN,
+  method,
+  pathAndQuery,
+  status,
+  requestHeaders: {},
+  armIdentity: PRE_W1_ARM_IDENTITY,
+  ...extra,
+})
 
 const victim = { principalId: 'victim', credentialFingerprint: 'fp-victim' }
 

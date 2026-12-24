@@ -20,6 +20,7 @@ import {
   evaluateStepUpFactorBypass,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
 const ORIGIN = 'https://app.example.test'
 type Tag = StepUpArm['stepUpFactor']
@@ -55,6 +56,7 @@ const arm = (
   stepUpFactor?: Tag,
 ): StepUpArm => ({
   exchangeId,
+  armIdentity: PRE_W1_ARM_IDENTITY,
   seq,
   origin: ORIGIN,
   method,
