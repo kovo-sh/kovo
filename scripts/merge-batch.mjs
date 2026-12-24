@@ -87,7 +87,7 @@ import { createGateHealthRecorder } from './lib/gate-worker-health-evidence.mts'
 import { createFlakyTracker } from './lib/merge-batch-flaky.mts'
 import { defaultFlakyDispatchDeps } from './lib/flaky-test-dispatch.mts'
 import { isKernelOrCriticalTestFileWithTags } from './test-tiers.ts'
-import { landingTurns, runBinarySplit, runBlameEjection, runSoloFanout } from './lib/merge-batch-solo-fanout.mts'
+import { runBinarySplit, runBlameEjection, runSoloFanout, serialLanding } from './lib/merge-batch-solo-fanout.mts'
 import { testReachIn } from './lib/merge-batch-flake-attribution.mts'
 import { createBatchDecisionLedger } from './lib/merge-batch-decision-ledger.mts'
 import { redGateOwnership } from './lib/merge-batch-static-findings.mts'
@@ -259,15 +259,13 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     buildCache,
   }
   opts.queueFile = rawOpts.queueFile || process.env.KOVO_REVIEW_QUEUE_FILE || join(opts.stateDir, 'review-queue.json')
-  const now = deps.now || Date.now
-  const t0 = now()
+  const now = deps.now || Date.now, t0 = now()
   const gate = (deps.wrapGate || ((g) => g))(deps.gate || makeDefaultGate(opts, { planned }))
   const remotePlacement = !process.env.KOVO_MERGE_BATCH_GATE_CMD && opts.remoteGate !== 'off'
   // Injected gates (tests) never probe the real pool unless a picker is injected too.
   const bisectHosts = deps.pickBisectHosts || (deps.gate || !remotePlacement ? async () => null : () => defaultBisectHosts())
   const soloHosts = soloHostPicker(deps, opts.remoteGate)
-  const kernelReview = deps.kernelReview || defaultKernelReview
-  const say = (m) => process.stderr.write(`${m}\n`)
+  const kernelReview = deps.kernelReview || defaultKernelReview, say = (m) => process.stderr.write(`${m}\n`)
   const timing = createLandingTiming({ now, startedAt, claimedAt: deps.claimedAt || {}, claimWindow: deps.claimWindow || { kind: 'head' },
     logDir: join(opts.stateDir, 'merge-logs'), say })
   timing.shared.lock = t0 - startedAt
@@ -285,10 +283,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   const smartTriage = createSmartTriage({ git, repo, opts, say, model: deps.smartTriageModel }) // SMART-TRIAGE: model names culprits
   const postMergeReview = deps.postMergeReview || startPostMergeReview
   const opusCleared = new Map() // branch sha -> 'PREMERGE_NOTE' (a bound premerge note; the range review may skip)
-  let postMerge = null
-  const landingChecks = deps.landingChecks || runLandingChecks
-  const idEnv = identityEnv(repo, process.env)
-  const warn = (m) => say(`merge-batch: warning: ${m}`)
+  let postMerge = null; const landingChecks = deps.landingChecks || runLandingChecks
+  const idEnv = identityEnv(repo, process.env), warn = (m) => say(`merge-batch: warning: ${m}`)
   const publisher = createLandingPublisher({ repo, base: opts.base, push: opts.push && !opts.dryRun, now, say, warn,
     stateDir: opts.stateDir, timeoutMs: deps.landingGitTimeoutMs || LANDING_GIT_TIMEOUT_MS, // a stalled origin fails the push, never wedges
     run: deps.runHook || defaultRunHook, revParse: (ref) => revParse(repo, ref), isAncestor: (a, b) => isAncestor(repo, a, b),
@@ -495,7 +491,9 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   const regateOf = (res, reason, { to = state.base, sameGroup = true } = {}) => planRegate({ reason, from: res.baseSha, to,
     sameGroup, priorMs: gateRunMs(res.timing || {}), say,
     git: (args) => git(repo, args, { allowFail: true }), tickets: () => readQueue(rawOpts.trainQueueFile || queuePath()).entries })
-  async function land(res, externalRetries) {
+  // lib serialLanding: concurrent gates (eject lead + riders, split halves, rolling groups) land one turn at a time.
+  const land = serialLanding(landNow)
+  async function landNow(res, externalRetries) {
     let external = false
     if (!opts.dryRun) {
       const actual = revParse(repo, opts.base)
@@ -667,14 +665,13 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     // A moved base re-gates the group on the new base inside land(); a red group bisects only its own passers.
     if (combined.group.length) await (combined.pass ? land(combined, retries) : settleFail(combined, retries, bisect))
   }
-  const splitLandTurn = landingTurns() // split halves gate concurrently, land one at a time (each CAS on the base it saw)
   /** lib/merge-batch-solo-fanout.mts runBinarySplit: halves gate concurrently; a green half lands at once, a red one recurses. */
   async function bisect(group, retries, depth = 0) {
     // Both halves speculate in parallel on the same base: top-2 pool nodes (worker-1 + worker-2), else remote/local
     // (`local` parked in the registry: both halves remote-only, never a local hint).
     const hosts = await bisectHosts()
     const second = localGateState() === 'enabled' ? 'local' : 'remote'
-    return runBinarySplit(group, depth, { say, record: ledger.binarySplit, land: (res) => splitLandTurn(() => land(res, retries)),
+    return runBinarySplit(group, depth, { say, record: ledger.binarySplit, land: (res) => land(res, retries),
       gateHalf: (half, i) => (i === 0 ? test(half, 'remote', hosts?.[0]) : test(half, second, hosts?.[1])),
       outcome: (res) => (!res.group.length ? 'dropped' : res.pass ? 'pass' : 'fail'),
       settleRed: (res, d) => settleFail(res, retries, (g, r) => bisect(g, r, d + 1)) })
