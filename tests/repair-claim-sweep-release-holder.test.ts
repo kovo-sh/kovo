@@ -7,11 +7,19 @@
  * Real sweep, real claim flock, real git repo, real child process; only the process table and spawn are injected.
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
 import { test, type TestContext } from 'node:test'
 import {
   REPAIR_NO_LANDING_DETAIL,
@@ -19,6 +27,7 @@ import {
   repairClaimPath,
 } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
 import { sweepOrphanRepairs } from '../scripts/lib/merge-train-orphan-sweep.mts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const q = await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)
 
@@ -28,6 +37,15 @@ function deadPid(): number {
     encoding: 'utf8',
   })
   return Number(r.stdout)
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
+  }
 }
 
 function fixture(t: TestContext, stream: string, status: string) {
@@ -104,7 +122,7 @@ function fixture(t: TestContext, stream: string, status: string) {
     )
     return { r, lines }
   }
-  return { lock, priorHolder, says, sweep, wait }
+  return { root, lock, priorHolder, says, sweep, wait }
 }
 
 test('a sweep that escalates without spawning leaves the waiter a conclusive owner-done', async t => {
@@ -125,15 +143,22 @@ test('a sweep that escalates without spawning leaves the waiter a conclusive own
     'the daemon never records itself as the claim holder',
   )
   const { r, lines } = await f.wait()
-  assert.deepEqual(r, { status: 'failed', exit: 1, detail: REPAIR_NO_LANDING_DETAIL }, lines.join('\n'))
+  assert.deepEqual(
+    r,
+    { status: 'failed', exit: 1, detail: REPAIR_NO_LANDING_DETAIL },
+    lines.join('\n'),
+  )
 })
 
 test('clean twin: a sweep that spawns records the child, and the waiter waits while it lives', async t => {
   const f = fixture(t, 'app-spawn', 'STATIC_COLLISION')
-  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
-  t.after(() => child.kill('SIGKILL'))
-  const pid = child.pid
-  assert.ok(pid)
+  // The spawned repair dispatch: a live child (process group torn down by the helper) that reports its pid.
+  const pidFile = join(f.root, 'child.pid')
+  const stop = new AbortController()
+  const script = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`
+  const exited = spawnAsync(t, process.execPath, ['-e', script], { cwd: f.root, signal: stop.signal })
+  while (!existsSync(pidFile) || !readFileSync(pidFile, 'utf8')) await delay(10)
+  const pid = Number(readFileSync(pidFile, 'utf8'))
   const jobs = f.sweep(() => pid)
   assert.equal(jobs.length, 1, f.says.join('\n'))
   assert.equal(jobs[0].pid, pid)
@@ -145,8 +170,9 @@ test('clean twin: a sweep that spawns records the child, and the waiter waits wh
     live.lines.join('\n'),
   )
   // Once the spawned owner ends, the same claim reads owner-done.
-  child.kill('SIGKILL')
-  await once(child, 'exit')
+  stop.abort()
+  await assert.rejects(exited, /aborted/)
+  while (isAlive(pid)) await delay(10)
   const ended = await f.wait()
   assert.equal(ended.r.detail, REPAIR_NO_LANDING_DETAIL, ended.lines.join('\n'))
 })
