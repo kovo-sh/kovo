@@ -50,7 +50,6 @@ import type {
 import type { BindingObservationClaim } from './prove-binding-ledger.ts'
 import {
   actorUnresolved,
-  boundSnapshotPort,
   norm,
   openDbBracketCursor,
   originQuiesceOf,
@@ -58,12 +57,12 @@ import {
   roundLabPersonasOf,
   signRoundDbFact,
   signRoundDbRead,
-  snapshotPortOn,
   timedRoundDbRead,
   type DbBracketQuiesceCursor,
   type RoundDbRead,
   type TimedRoundDbRead,
 } from './prove-db-bracket-scope.ts'
+import { boundSnapshotPort, snapshotPortOn } from './prove-db-universe-port.ts'
 import type { HopDial } from './prove-fork-universe.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder, runAxisDbReadSpan } from './prove-host-order.ts'
@@ -193,7 +192,7 @@ function openerOf(core: ProveHostCore, state: RoundState, hop: PreProbeHop, dial
   if (hop.role !== undefined) return skip('hop_role_tagged')
   if (who.tenant === null) return skip('tenant_unresolved')
   if (evidenceFactLog(core.evidence) === undefined) return skip('run_log_unbound')
-  const port = snapshotPortOn(core, dial)
+  const port = snapshotPortOn(core, state, dial)
   if (port === null) return skip(dial.kind === 'fork' ? 'fork_dial' : 'port_unbound')
   const [mint, ...more] = mints.fresh
   if (mint === undefined) return skip('victim_canary_planted')
@@ -235,7 +234,7 @@ export async function bracketDbCreatePreWindow(
 ): Promise<DbCreateProbeLeg> {
   const open = state.dbRowSnapshots.createBracket
   if (open?.kind === 'created') {
-    if (!isProbeCandidate(core, open, hop) || snapshotPortOn(core, dial) === null)
+    if (!isProbeCandidate(core, open, hop) || snapshotPortOn(core, state, dial) === null)
       return NO_PROBE_LEG
     return capturePreProbe(core, state, open, signal)
   }
@@ -344,7 +343,7 @@ async function landCreate(
   create: RecordedProveExchange,
   signal: AbortSignal,
 ): Promise<void> {
-  const port = boundSnapshotPort(core)
+  const port = boundSnapshotPort(core, state)
   if (port === null) return voidSpan(core, state, 'port_unbound')
   // ONE post-create read across the pre read's databases: the canary's location, then only its row's keys.
   const located = boundedSpanRead(state, signal)
@@ -411,7 +410,7 @@ async function capturePreProbe(
   b: Extract<DbCreateBracket, { readonly kind: 'created' }>,
   signal: AbortSignal,
 ): Promise<DbCreateProbeLeg> {
-  const port = boundSnapshotPort(core)
+  const port = boundSnapshotPort(core, state)
   if (port === null) {
     core.onCounter?.(`${COUNTER}.probe_skip.port_unbound`)
     return NO_PROBE_LEG
@@ -478,7 +477,7 @@ async function sealOnProbe(
   const planes = [b.prePlant, b.sCreatePost.plane, leg.sPreProbe.plane]
   if (planes.some(plane => actorUnresolved(plane, probe.actorPersona)))
     return drop('actor_identity_unresolved')
-  const port = boundSnapshotPort(core)
+  const port = boundSnapshotPort(core, state)
   if (port === null) return drop('port_unbound')
   const intent = recordedProbeIntentOf(state, probe)
   const write = intent.kind === 'tenancy' && intent.mode === 'write'

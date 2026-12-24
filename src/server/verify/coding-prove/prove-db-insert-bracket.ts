@@ -38,11 +38,11 @@ import { GENERATED_ORACLE_PROJECTORS } from './oracles/generated-oracle-projecto
 import { evaluateIdSlotRequest } from './projector/live-settlement.ts'
 import { citedLedgerFactsOf } from './projector/live-slot-facts.ts'
 import {
-  snapshotPortOfRound,
   openDbBracketCursor,
   signRoundDbRead,
   sealedRoundLedgerOf,
 } from './prove-db-bracket-scope.ts'
+import { snapshotPortOfRound } from './prove-db-universe-port.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { ROUND_DIAL } from './prove-fork-universe.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'

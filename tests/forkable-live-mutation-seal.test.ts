@@ -28,6 +28,7 @@ import {
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
+import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
 
 const RUN = 'p0-live-seal'
 const ID = {
@@ -88,7 +89,13 @@ async function labOf(t: TestContext, lab: Lab) {
         const dispose = async () => void disposed.push(forkId)
         return {
           kind: 'forked',
-          fork: { forkId, origin: fork.origin, fsSentinel: { kind: 'not_mounted' }, dispose },
+          fork: {
+            forkId,
+            origin: fork.origin,
+            fsSentinel: { kind: 'not_mounted' },
+            dbSnapshots: NO_FORK_DB,
+            dispose,
+          },
         }
       },
     },

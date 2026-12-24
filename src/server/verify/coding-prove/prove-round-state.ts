@@ -41,7 +41,7 @@ import type {
 } from '../../proof-receipt.ts'
 import type { ExchangeId } from '../../../shared/brands.ts'
 import type { ChainEdgeIntent, ChainValueHandle, ChainValueSource } from './prove-chain-types.ts'
-import { newSharedRoundForkLedger, type RoundForkLedger } from './prove-fork-universe.ts'
+import { newSharedRoundForkLedger, type RoundForkLedger } from './prove-fork-round-ledger.ts'
 import type { ProveCustodyMint } from './prove-exchange-custody.ts'
 import type { ProveRoundBindings } from './prove-explicit-bindings.ts'
 import type { ProveMintKind as CatalogProveMintKind } from './prove-dialects-catalog.ts'

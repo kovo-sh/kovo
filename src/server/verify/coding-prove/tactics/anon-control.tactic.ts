@@ -51,6 +51,7 @@ import { replayProveWireBody } from '../prove-wire-body.ts'
 import { ownerReadAnchorOf } from '../support/prove-armer-helpers.ts'
 import { proveOperationKeyOf } from '../support/prove-exchange-custody-leaves.ts'
 import { attestedRedirectTarget } from '../auto-armer/attested-redirect.ts'
+import { activeDialOf } from '../prove-fork-round-ledger.ts'
 
 /**
  * The write probe's own mutation canary `M` to swap (`none`: no leaf to swap; `body_addressed`: the body may carry an
@@ -291,7 +292,7 @@ export async function runIsolatedAnonControl(
           await withoutForeignAntiForgery(
             state,
             probe.origin,
-            state.fork.active,
+            activeDialOf(state.fork),
             { headers: asRawCallerHeaders(probe.requestHeaders), body: blank(probe.requestBody) },
             () => {},
           )
@@ -352,7 +353,7 @@ export async function runIsolatedAnonControl(
     : await withoutForeignAntiForgery(
         state,
         probe.origin,
-        state.fork.active,
+        activeDialOf(state.fork),
         { headers, body: text },
         count,
       )

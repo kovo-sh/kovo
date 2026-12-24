@@ -27,6 +27,7 @@ import {
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
+import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const SIGNAL = (): AbortSignal => AbortSignal.timeout(4_000)
@@ -62,6 +63,7 @@ function exploreLab(forkable: boolean) {
             forkId: 'fork-1',
             origin: 'http://127.0.0.1:41001',
             fsSentinel: { kind: 'not_mounted' },
+            dbSnapshots: NO_FORK_DB,
             dispose: async () => {},
           },
         }

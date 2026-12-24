@@ -1,0 +1,29 @@
+/**
+ * Fork fakes' DB snapshot ports (Council 2 M6): every checked-out `ProveForkUniverse` carries the snapshot port over
+ * its OWN databases. A fake fork with no database of its own carries {@link NO_FORK_DB}; a lab `LabForkPort` reaches
+ * the prove host through the production run binding ({@link boundForkUniverse}), exactly as a live run session's does.
+ */
+import { runForkUniverseBinding } from '../../src/server/orchestration/run-fork-prewarm.ts'
+import type { ForkDbSnapshotBinder } from '../../src/server/orchestration/run-fork-prewarm.ts'
+import type { LabForkPort } from '../../src/server/runtime/lab/lab-fork-router.ts'
+import type { ProveDbSnapshotPort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
+
+/** A fake fork's snapshot port: it holds no database the host can read (its DB brackets fail closed). */
+export const NO_FORK_DB: ProveDbSnapshotPort = Object.freeze({
+  kind: 'unavailable',
+  reason: 'test_fork_db_unbound',
+})
+
+const noForkDb: ForkDbSnapshotBinder = () => NO_FORK_DB
+
+/** `port` bound the way a live run session binds it: each checked-out fork gains its `forkDb` snapshot port. */
+export function boundForkUniverse(port: LabForkPort, forkDb: ForkDbSnapshotBinder = noForkDb) {
+  const bound = runForkUniverseBinding(
+    { forkPortFor: () => port },
+    'test-run',
+    { kind: 'lab' },
+    forkDb,
+  )
+  if (bound.kind !== 'bound') throw new Error(`fork universe not bound: ${bound.kind}`)
+  return bound
+}

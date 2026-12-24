@@ -65,6 +65,7 @@ import {
   liveTenantOf,
   thirdTenantPeerOf,
 } from './support/prove-armer-helpers.ts'
+import { activeDialOf } from './prove-fork-round-ledger.ts'
 
 /** The kernel request this producer arms (the `exported_artifact_read` member of the causal union). */
 export type ExportedArtifactCausalRequest = Extract<
@@ -243,7 +244,7 @@ async function anonReplay(
     : await withoutForeignAntiForgery(
         state,
         src.origin,
-        state.fork.active,
+        activeDialOf(state.fork),
         { headers, body },
         count,
       )

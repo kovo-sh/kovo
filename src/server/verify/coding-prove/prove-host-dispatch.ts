@@ -101,6 +101,7 @@ import {
   type HopDialSource,
 } from './prove-fork-universe.ts'
 import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
+import { activeDialOf } from './prove-fork-round-ledger.ts'
 
 export async function dispatchExchange(
   core: ProveHostCore,
@@ -680,7 +681,7 @@ async function sendHostControl(
 
 /** The universe whose CSRF warm-up a control reads: its probe hop's, else the round's current one. */
 const surfaceDialOf = (state: RoundState, source: HopDialSource): HopDial =>
-  source.kind === 'inherit' ? source.dial : state.fork.active
+  source.kind === 'inherit' ? source.dial : activeDialOf(state.fork)
 
 /**
  * The round's causal-arm send on `jar` (the round's own, or an ephemeral class: the credential-free `control` jar):

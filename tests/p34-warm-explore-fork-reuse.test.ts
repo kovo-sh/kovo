@@ -2,8 +2,11 @@
  * P34 Fix 1B (`<5s`, `$0`, zero LLM): a swarm worker's read-only explore rounds share one warm fork, and the time a
  * relayed `kovo-run` spends host-side is not billed to its sandbox shell's timeout.
  *
- * Real seams: `createCodingProveHost` over a loopback target per universe (the fork pool is the one fake: the container
- * boundary), and the builtin relay + its `bash` shim under the worker's own `shell_exec` runner.
+ * Real seams: `createCodingProveHost` over a loopback target per universe, each holding its own SQLite database that the
+ * fork's real snapshot port (`bindLabDbSnapshotPort`) reads (the fork pool and the in-container `sqlite3` CLI are the
+ * fakes: the container boundary), and the builtin relay + its `bash` shim under the worker's own `shell_exec` runner.
+ * Council 2 M3: a fork is kept warm only when its OWN database reads back unchanged across the round, so a `GET` that
+ * writes spends it; a non-`GET` / `HEAD` round still spends it (no sensor attests the app's mounts yet).
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -11,7 +14,8 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
+import { DatabaseSync } from 'node:sqlite'
+import { after, describe, it, type TestContext } from 'node:test'
 import { MAX_SHELL_HOST_WAIT_MS } from '../src/server/core/budgets/run-safety-budgets-shell.ts'
 import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { openBuiltinSandboxRelay } from '../src/server/engine/coding-swarm/builtin-sandbox-relay.ts'
@@ -29,29 +33,63 @@ import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/pr
 import { createShellExecRunner } from '../worker/shell-exec.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
+import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
+import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 
 const ORIGIN = 'http://127.0.0.1:4021'
 const PERSONAS = attestedPersonas([
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
 ])
 
-/** One forked copy of the target: a note list `POST` appends to; `/hang` never answers, `/drop` cuts the connection. */
-async function serveUniverse(t: TestContext): Promise<string> {
-  const notes: string[] = []
+const dir = mkdtempSync(join(tmpdir(), 'kovo-p34-db-'))
+after(() => rmSync(dir, { recursive: true, force: true }))
+let universes = 0
+
+/**
+ * One forked copy of the target over its own SQLite file: `POST` (and a `GET /notes/touch`) appends a note row; `/search`
+ * answers a `POST` without writing; `/hang` never answers, `/drop` cuts the connection.
+ */
+async function serveUniverse(
+  t: TestContext,
+): Promise<{ readonly origin: string; readonly file: string }> {
+  const file = join(dir, `universe-${++universes}.sqlite`)
+  const seed = new DatabaseSync(file)
+  seed.exec('CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)')
+  seed.close()
   const server = createServer((req, res) => {
     if (req.url === '/hang') return
     if (req.url === '/drop') return void req.socket.destroy()
-    if (req.method === 'POST') notes.push('written')
-    res.setHeader('content-type', 'application/json')
-    res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ notes }))
+    const db = new DatabaseSync(file)
+    try {
+      const writes = req.url === '/notes/touch' || (req.method === 'POST' && req.url !== '/search')
+      if (writes) db.prepare('INSERT INTO notes (body) VALUES (?)').run('written')
+      const notes = db.prepare('SELECT body FROM notes').all()
+      res.setHeader('content-type', 'application/json')
+      res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ notes }))
+    } finally {
+      db.close()
+    }
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => {
     server.closeAllConnections()
     server.close()
   })
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, file }
 }
+
+/** The snapshot port over one fork's OWN database file (never the live lab's). */
+const forkDbPortOf = (file: string) =>
+  bindLabDbSnapshotPort({
+    exec: {
+      run: async argv =>
+        runFakeSqlite3Cli(argv, dir, (db, sql) => {
+          const row = db.prepare(sql).get() as Record<string, unknown> | undefined
+          return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+        }),
+    },
+    connections: async () => [{ engine: 'sqlite', container: 'fork-db', file }],
+  })
 
 function lab(t: TestContext) {
   const forks = { checkedOut: [] as string[], disposed: [] as string[] }
@@ -64,11 +102,12 @@ function lab(t: TestContext) {
       fork: async () => {
         const forkId = `kovo_fork_${String(forks.checkedOut.length + 1).padStart(16, '0')}`
         forks.checkedOut.push(forkId)
-        const origin = await serveUniverse(t)
+        const { origin, file } = await serveUniverse(t)
         const dispose = async () => void forks.disposed.push(forkId)
+        const dbSnapshots = forkDbPortOf(file)
         return {
           kind: 'forked',
-          fork: { forkId, origin, fsSentinel: { kind: 'not_mounted' }, dispose },
+          fork: { forkId, origin, fsSentinel: { kind: 'not_mounted' }, dbSnapshots, dispose },
         }
       },
     },
@@ -134,6 +173,43 @@ describe('P34: one warm explore fork per worker across read-only rounds', () => 
     for (const hop of l.sent)
       assert.deepEqual(hop, { universe: l.forks.checkedOut[0], custody: 'isolated_fork_explore' })
     assert.equal(l.counters.filter(c => c === 'coding_prove.fork.explore_reused').length, 2)
+    assert.equal(
+      l.counters.filter(c => c === 'coding_prove.fork.explore_db_attested_unchanged').length,
+      3,
+    )
+  })
+
+  it('a GET that writes its fork DB spends the warm fork (never trusted by its verb)', async t => {
+    const l = lab(t)
+    const w = worker()
+    await l.explore(w.caller, READ)
+    const touch = await l.explore(
+      w.caller,
+      `return (await kovo.http('alice', '/notes/touch')).status`,
+    )
+    assert.equal(touch.ok, true, JSON.stringify(touch.error))
+    assert.ok(
+      l.counters.includes('coding_prove.fork.explore_spent.db_rows_changed'),
+      String(l.counters),
+    )
+    assert.deepEqual(l.forks.disposed, l.forks.checkedOut, 'disposed when the round drained')
+    assert.equal((await l.explore(w.caller, READ)).returnValue, 0, 'no write crosses rounds')
+    assert.equal(l.forks.checkedOut.length, 2)
+  })
+
+  it('a POST that leaves its fork DB unchanged still spends the fork: no sensor attests the mounts', async t => {
+    const l = lab(t)
+    const w = worker()
+    const search = await l.explore(
+      w.caller,
+      `return (await kovo.http('alice', { method: 'POST', url: '/search' })).status`,
+    )
+    assert.equal(search.ok, true, JSON.stringify(search.error))
+    assert.ok(
+      l.counters.includes('coding_prove.fork.explore_spent.mount_unattested'),
+      String(l.counters),
+    )
+    assert.deepEqual(l.forks.disposed, l.forks.checkedOut)
   })
 
   for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])

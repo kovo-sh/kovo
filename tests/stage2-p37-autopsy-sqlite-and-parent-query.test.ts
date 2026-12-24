@@ -21,7 +21,8 @@ import { selectForkDbConnections } from '../src/server/runtime/lab/lab-fork-db-e
 import { labDbConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { brokerPreProbeParentWitness } from '../src/server/verify/coding-prove/auto-armer/families/rbac.ts'
-import { snapshotPortOn } from '../src/server/verify/coding-prove/prove-db-bracket-scope.ts'
+import { snapshotPortOn } from '../src/server/verify/coding-prove/prove-db-universe-port.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { parentCollectionOf } from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import { dump, prove, type Proved } from './helpers/db-create-binding-harness.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -243,8 +244,9 @@ describe('(3) the owner-create span reads under the round clock', () => {
     const canonicalOrigin = 'http://127.0.0.1:4201'
     const loopbackOrigin = 'http://127.0.0.1:4202'
     const fork = { forkId: 'kovo_fork_1', loopbackOrigin, canonicalOrigin }
-    assert.equal(snapshotPortOn(core, { kind: 'fork', role: 'probe', fork }), null)
+    const round = { fork: newSharedRoundForkLedger() }
+    assert.equal(snapshotPortOn(core, round, { kind: 'fork', role: 'probe', fork }), null)
     assert.deepEqual(counters, ['coding_prove.db_bracket.fork_unbracketed'])
-    assert.equal(snapshotPortOn(core, { kind: 'canonical' }), core.dbSnapshots)
+    assert.equal(snapshotPortOn(core, round, { kind: 'canonical' }), core.dbSnapshots)
   })
 })

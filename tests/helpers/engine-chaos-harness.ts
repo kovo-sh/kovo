@@ -35,10 +35,9 @@ import {
   type V9TurnTimeoutOverrides,
 } from '../../src/server/engine/live-turn-driver.ts'
 import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
-import {
-  newRoundForkLedger,
-  releaseExploreFork,
-} from '../../src/server/verify/coding-prove/prove-fork-universe.ts'
+import { releaseExploreFork } from '../../src/server/verify/coding-prove/prove-fork-universe.ts'
+import { newRoundForkLedger } from '../../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { NO_FORK_DB } from './fork-db-ports.ts'
 import type {
   ProveForkUniverse,
   ProveForkUniversePort,
@@ -319,6 +318,7 @@ export function labForkSource(
         forkId,
         origin,
         fsSentinel: { kind: 'not_mounted' },
+        dbSnapshots: NO_FORK_DB,
         async dispose() {
           attempts.push(forkId)
           const fault = teardownFault(n, forkId)

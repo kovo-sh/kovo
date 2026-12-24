@@ -45,6 +45,7 @@ import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import { controlBodyOf, fkBodyOf, mapFkBody } from './prove-secondary-fk-int-control.ts'
 import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
+import { activeDialOf } from './prove-fork-round-ledger.ts'
 
 const COUNTER = 'coding_prove.secondary_fk.own_control'
 /** Host settlement tags of the witness arms (never script-supplied: `kovo.http` takes no `role` option). */
@@ -189,7 +190,7 @@ async function planOwnWrite(
     : await withoutForeignAntiForgery(
         state,
         probe.origin,
-        state.fork.active,
+        activeDialOf(state.fork),
         { headers: asRawCallerHeaders(swappedHeaders), body: sent.body },
         name => core.onCounter?.(name),
       )

@@ -20,7 +20,9 @@ import type {
 } from '../../runtime/lab/db-row-snapshot.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
-import { boundSnapshotPort, norm } from './prove-db-bracket-scope.ts'
+import { norm } from './prove-db-bracket-scope.ts'
+import type { RoundState } from './prove-round-state.ts'
+import { boundSnapshotPort } from './prove-db-universe-port.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.ts'
 
@@ -173,6 +175,7 @@ export const bracketPeerOf = (
  */
 export async function discoverPeerRow(
   core: ProveHostCore,
+  state: Pick<RoundState, 'fork'>,
   at: BracketAddress,
   scope: {
     readonly targets: readonly DbRowTarget[]
@@ -182,7 +185,7 @@ export async function discoverPeerRow(
   actor: string,
   signal: AbortSignal,
 ): Promise<DbRowTarget | null> {
-  const port = boundSnapshotPort(core)
+  const port = boundSnapshotPort(core, state)
   if (port === null || bracketPeerOf(core, at, scope.targets, actor, null) !== null) return null
   const refused = new Set<string>()
   const nextPeer = (): string | null => thirdTenantHolder(core, at, actor, id => !refused.has(id))

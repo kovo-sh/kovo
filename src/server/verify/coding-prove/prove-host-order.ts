@@ -4,8 +4,15 @@
  * Kernel `seq` is completion-ordered and wall-clock stamps are whole milliseconds, so neither proves "a completed
  * before b was sent". The host stamps one monotonic per-round counter when it hands a request to the transport and
  * again when the response lands; the kernel's custody windows and chronology compare these stamps (never wall time).
+ *
+ * Council 2 (Seam Edge `E6`): every tick is ALSO stamped on the process's ONE shared host order clock
+ * (`processHostOrderClock()`: `orderEpochId` + `monotonicNs`), the clock every lab physical sensor record and every
+ * fact-log exchange completion rides, so a hop's send / completion and a sensor event order on one causal axis
+ * ({@link roundHostNsSpan}); a stamp of another epoch never orders against it.
  */
 import { crossSiteHostNow } from '../../boundary/browser/cross-site-wire-recorder.ts'
+import type { HostOrderStamp } from '../../core/ports/kernel-host-ports.ts'
+import { processHostOrderClock } from '../../runtime/lab/physical-sensor-envelope.ts'
 import type { RoundState } from './prove-round-state.ts'
 
 /** Host order stamps as kernel exchange fields (`null` = not dispatched by this round's host: unstamped). */
@@ -19,6 +26,8 @@ interface RoundOrder {
   readonly byId: Map<string, HostOrderFields>
   /** The host clock (`crossSiteHostNow()`, the browser recorders' axis) at each tick: `clockAt[tick - 1]`. */
   readonly clockAt: number[]
+  /** The process host order clock's stamp at each tick: `nsAt[tick - 1]`. */
+  readonly nsAt: HostOrderStamp[]
 }
 
 const UNSTAMPED: HostOrderFields = Object.freeze({ sentOrder: null, doneOrder: null })
@@ -28,7 +37,7 @@ const ORDER_OF_ROUND = new WeakMap<RoundState, RoundOrder>()
 function roundOrder(state: RoundState): RoundOrder {
   const known = ORDER_OF_ROUND.get(state)
   if (known) return known
-  const fresh: RoundOrder = { tick: 0, byId: new Map(), clockAt: [] }
+  const fresh: RoundOrder = { tick: 0, byId: new Map(), clockAt: [], nsAt: [] }
   ORDER_OF_ROUND.set(state, fresh)
   return fresh
 }
@@ -43,6 +52,7 @@ export function nextHostTick(state: RoundState): number {
   const o = roundOrder(state)
   o.tick += 1
   o.clockAt.push(crossSiteHostNow())
+  o.nsAt.push(processHostOrderClock().stamp())
   return o.tick
 }
 
@@ -71,6 +81,27 @@ export function roundHostClockSpan(
   const at = (tick: number | null) => (tick === null ? undefined : o.clockAt[tick - 1])
   const [sent, done] = [at(stamps.sentOrder), at(stamps.doneOrder)]
   return sent === undefined || done === undefined ? null : { sent, done }
+}
+
+/** One stamped exchange's send / completion instants on the process host order clock (one epoch). */
+export interface RoundHostNsSpan {
+  readonly exchangeId: string
+  readonly orderEpochId: HostOrderStamp['orderEpochId']
+  readonly sentNs: string
+  readonly doneNs: string
+}
+
+/** The process-clock span of a stamped exchange (`null`: unstamped, or its two stamps straddle epochs). */
+export function roundHostNsSpan(state: RoundState, exchangeId: string): RoundHostNsSpan | null {
+  const o = ORDER_OF_ROUND.get(state)
+  const stamps = o?.byId.get(exchangeId)
+  if (o === undefined || stamps === undefined) return null
+  const at = (tick: number | null) => (tick === null ? undefined : o.nsAt[tick - 1])
+  const [sent, done] = [at(stamps.sentOrder), at(stamps.doneOrder)]
+  if (sent === undefined || done === undefined || sent.orderEpochId !== done.orderEpochId)
+    return null
+  const { orderEpochId } = sent
+  return { exchangeId, orderEpochId, sentNs: sent.monotonicNs, doneNs: done.monotonicNs }
 }
 
 /** The run ledger's n14 order of one recorded witness: completion `seq` and ledger completions seen at dispatch. */

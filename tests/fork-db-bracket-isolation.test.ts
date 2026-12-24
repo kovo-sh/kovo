@@ -31,6 +31,7 @@ import {
   type FixtureRequest,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
+import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -133,7 +134,12 @@ async function prove(t: TestContext, on: 'live' | 'fork', proof: Proof, body: st
         const { origin, hops } = await serveUniverse(t)
         forkHops.push(hops)
         const forkId = `kovo_fork_${String(forkHops.length).padStart(16, '0')}`
-        const fork = { forkId, origin, fsSentinel: { kind: 'not_mounted' } } as const
+        const fork = {
+          forkId,
+          origin,
+          fsSentinel: { kind: 'not_mounted' },
+          dbSnapshots: NO_FORK_DB,
+        } as const
         return { kind: 'forked', fork: { ...fork, dispose: async () => undefined } }
       },
     },
@@ -277,7 +283,7 @@ async function checkout(...answers: Answer[]) {
         const dispose = async () => undefined
         return {
           kind: 'forked',
-          fork: { ...fork, fsSentinel: { kind: 'not_mounted' }, dispose },
+          fork: { ...fork, fsSentinel: { kind: 'not_mounted' }, dbSnapshots: NO_FORK_DB, dispose },
         }
       },
     },

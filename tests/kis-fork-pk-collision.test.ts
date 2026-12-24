@@ -37,6 +37,7 @@ import {
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { provePriorRunGrants } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { boundForkUniverse } from './helpers/fork-db-ports.ts'
 
 type Twin = 'clean' | 'vulnerable'
 
@@ -198,7 +199,7 @@ function run(twin: Twin, explorer: 'forkable' | 'unforkable' = 'forkable') {
     return createCodingProveHost({
       ...proveHostTestPorts(recording.evidence),
       forkUniverse: forkable
-        ? { kind: 'bound', port }
+        ? boundForkUniverse(port)
         : { kind: 'unavailable', reason: 'remote_target_unforkable' },
       runId: 'run-kis-fork-pk-collision',
       targetOrigin: ORIGIN,
