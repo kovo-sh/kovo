@@ -81,8 +81,9 @@ test('stop-path drain on a deadline_stop review: review aborted and close teardo
   )
   storage.updateRun(runId, { status: 'running', phase: 'investigation' })
 
-  // The run's RunContext: its signal is the Phase-1 run signal; a short drain stands in for the 5s production default.
-  const runContext = new RunContext({ runId, defaultDrainTimeoutMs: 200 })
+  // The run's RunContext: its signal is the Phase-1 run signal; a shorter drain stands in for the 5s production default.
+  // The review starts inside it, and only once `git` pinned the repo: it must outlast that on a loaded host.
+  const runContext = new RunContext({ runId, defaultDrainTimeoutMs: 2_000 })
   const graph = composeRun(
     {
       storage,

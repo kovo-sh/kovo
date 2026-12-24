@@ -92,7 +92,11 @@ async function slowUnwind(t: TestContext, deadline: 'passed' | 'ahead'): Promise
   mkdirSync(join(repo, 'src'), { recursive: true })
   writeFileSync(join(repo, 'src/keys.js'), 'export const rotate = (req, res) => res.json({})\n')
   const identity = ['-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa']
-  for (const args of [['init', '-q'], ['add', '.'], ['commit', '-qm', 'fixture']])
+  for (const args of [
+    ['init', '-q'],
+    ['add', '.'],
+    ['commit', '-qm', 'fixture'],
+  ])
     execFileSync('git', ['-C', repo, ...identity, ...args], { stdio: 'ignore' })
   const snapshot = JSON.parse(strippedSnapshotRow().snapshotJson)
   assert.ok(saveKernelInputSnapshot(storage, snapshot, { runId }).saved)
