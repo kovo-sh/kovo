@@ -83,7 +83,11 @@ describe('kovo-graph path, callback and frontier blind spots', () => {
       const want = await q([cmd, rel])
       assert.equal(want.code, 0, `${cmd} ${rel}: ${want.stderr.join('\n')}`)
       for (const prefix of ['/repos/', 'repos/', './', '/', './repos/', '/repos/./'])
-        assert.deepEqual((await q([cmd, prefix + rel])).stdout, want.stdout, `${cmd} ${prefix}${rel}`)
+        assert.deepEqual(
+          (await q([cmd, prefix + rel])).stdout,
+          want.stdout,
+          `${cmd} ${prefix}${rel}`,
+        )
     }
   })
 
@@ -119,7 +123,10 @@ describe('kovo-graph path, callback and frontier blind spots', () => {
       route.stdout.join('\n'),
       /^src\/routes\.ts:3: .*tier=import def=<module> call=approve$/m,
     )
-    assert.match((await q(['callers', 'detail'])).stdout.join('\n'), /^app\/urls\.py:4: .*def=register$/m)
+    assert.match(
+      (await q(['callers', 'detail'])).stdout.join('\n'),
+      /^app\/urls\.py:4: .*def=register$/m,
+    )
   })
 
   it('stores no call site for a bare argument that names no indexed callable', async () => {

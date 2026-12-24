@@ -13,8 +13,7 @@
  *                        plane (`prepareRunSharedDir`: wire index, page bundles, `seedSharedPlane` topology docs,
  *                        the generated `kovo-sdk/` docs `KOVO_SDK_DOCS`: `kovo.d.ts` types + `oracles/*.md` + `examples/`)
  *                        read-only at `/kovo-shared` (its `kovo-sdk/` also read-only at `/kovo-sdk`), identical
- *                        for the Coordinator and every worker. The container
- *                        opens lazily on the
+ *                        for the Coordinator and every worker. The container opens lazily on the
  *                        first command that needs it; `release()` disposes it in `finally`. With a `runScratchDir` the
  *                        scratch lives under the run's persistent root (`<dataDir>/scratch/<runId>/ws-*`) and survives
  *                        release for the run-file viewer (the orphan sweep owns retention); without one (or when DooD

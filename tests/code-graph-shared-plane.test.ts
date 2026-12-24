@@ -195,10 +195,18 @@ describe('code graph on the run-shared plane', () => {
     assert.equal(piped.exitCode, 0, piped.text)
     assert.match(piped.text, /AdminView\.get \(from app\/views\.py:\d+\)/)
     assert.equal((await runKovoGraphBuiltin(plane, ['--help'], undefined, noBump)).exitCode, 0)
-    const db = await runKovoGraphBuiltin(plane, ['--db', '/etc/passwd', 'overview'], undefined, noBump)
+    const db = await runKovoGraphBuiltin(
+      plane,
+      ['--db', '/etc/passwd', 'overview'],
+      undefined,
+      noBump,
+    )
     assert.equal(db.exitCode, 2)
     assert.match(db.text, /--db is not served/)
-    assert.equal((await runKovoGraphBuiltin(plane, ['build', '/repos'], undefined, noBump)).exitCode, 2)
+    assert.equal(
+      (await runKovoGraphBuiltin(plane, ['build', '/repos'], undefined, noBump)).exitCode,
+      2,
+    )
     assert.equal((await runKovoGraphBuiltin(plane, ['bogus'], undefined, noBump)).exitCode, 2)
     const write = await runKovoGraphBuiltin(plane, ['sql', 'DELETE FROM defs'], undefined, noBump)
     assert.equal(write.exitCode, 1)

@@ -7,13 +7,13 @@
  * or `--without` answer from a partial graph names the graph's gaps (`coverage.ts`).
  */
 import { existsSync } from 'node:fs'
-import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { constants, DatabaseSync } from 'node:sqlite'
 import {
   type CodeGraphSqlBudgets,
   resolveCodeGraphSqlBudgets,
 } from '../../core/budgets/run-safety-budgets-code-graph.ts'
+import { spawnDisposable } from '../../runtime/disposable-handles.ts'
 import { codeGraphGaps, codeGraphSkipOf } from './coverage.ts'
 import { tierToRank } from './grammar-fields.ts'
 import { renderOverview } from './overview.ts'
@@ -446,45 +446,41 @@ type SqlChildEnd =
     }
 
 /** Run one `sql-child.ts` query to its end or to the first ceiling it crosses (SIGKILL); rejects if it cannot run. */
-function runSqlChild(input: string, budgets: CodeGraphSqlBudgets): Promise<SqlChildEnd> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [SQL_CHILD], { stdio: 'pipe' })
-    let crossed: 'time_ceiling' | 'output_ceiling' | null = null
-    const kill = (ceiling: 'time_ceiling' | 'output_ceiling'): void => {
-      crossed ??= ceiling
-      child.kill('SIGKILL')
-    }
-    const timer = setTimeout(() => kill('time_ceiling'), budgets.timeoutMs)
-    const collect = (stream: NodeJS.ReadableStream): Buffer[] => {
-      const chunks: Buffer[] = []
-      let bytes = 0
-      stream.on('data', (chunk: Buffer) => {
-        if (crossed) return
-        bytes += chunk.length
-        if (bytes > budgets.maxOutputBytes) return kill('output_ceiling')
-        chunks.push(chunk)
-      })
-      return chunks
-    }
-    const stdout = collect(child.stdout)
-    const stderr = collect(child.stderr)
-    const fail = (err: Error): void => {
-      clearTimeout(timer)
-      child.kill('SIGKILL')
-      reject(err)
-    }
-    child.once('error', fail)
+async function runSqlChild(input: string, budgets: CodeGraphSqlBudgets): Promise<SqlChildEnd> {
+  await using teardown = new AsyncDisposableStack()
+  const { child } = spawnDisposable(teardown, process.execPath, [SQL_CHILD], { stdio: 'pipe' })
+  let crossed: 'time_ceiling' | 'output_ceiling' | null = null
+  const kill = (ceiling: 'time_ceiling' | 'output_ceiling'): void => {
+    crossed ??= ceiling
+    child.kill('SIGKILL')
+  }
+  const timer = setTimeout(() => kill('time_ceiling'), budgets.timeoutMs)
+  teardown.defer(() => clearTimeout(timer))
+  const collect = (stream: NodeJS.ReadableStream | null): Buffer[] => {
+    const chunks: Buffer[] = []
+    let bytes = 0
+    stream?.on('data', (chunk: Buffer) => {
+      if (crossed) return
+      bytes += chunk.length
+      if (bytes > budgets.maxOutputBytes) return kill('output_ceiling')
+      chunks.push(chunk)
+    })
+    return chunks
+  }
+  const stdout = collect(child.stdout)
+  const stderr = collect(child.stderr)
+  return await new Promise<SqlChildEnd>((resolve, reject) => {
+    child.once('error', reject)
     // EPIPE: the child ended before it read the request; its exit status and stderr say why.
-    child.stdin.on('error', (err: NodeJS.ErrnoException) => {
-      if (err.code !== 'EPIPE') fail(err)
+    child.stdin?.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code !== 'EPIPE') reject(err)
     })
     child.once('close', (status, signal) => {
-      clearTimeout(timer)
       if (crossed) return resolve({ kind: crossed })
       const text = (chunks: Buffer[]): string => Buffer.concat(chunks).toString('utf8')
       resolve({ kind: 'exited', status, signal, stdout: text(stdout), stderr: text(stderr) })
     })
-    child.stdin.end(input)
+    child.stdin?.end(input)
   })
 }
 

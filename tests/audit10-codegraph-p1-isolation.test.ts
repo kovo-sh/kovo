@@ -73,10 +73,14 @@ describe('one bad file never removes the graph', () => {
     const g = await graph({ ...good, 'src/a-poison.ts': POISON })
     assert.equal(g.stats.files, 200, 'the rest of the poisoned shard was resumed')
     assert.deepEqual(g.stats.skipped, { parse_failed: 1 })
-    assert.deepEqual((await g.ask(['sql', 'SELECT path, reason, detail FROM coverage_gaps'])).stdout, [
-      'src/a-poison.ts\tparse_failed\tRangeError: Maximum call stack size exceeded',
-    ])
-    assert.match(await g.stderr(['file', 'src/a-poison.ts']), /not indexed: .* \(parse_failed: RangeErr/)
+    assert.deepEqual(
+      (await g.ask(['sql', 'SELECT path, reason, detail FROM coverage_gaps'])).stdout,
+      ['src/a-poison.ts\tparse_failed\tRangeError: Maximum call stack size exceeded'],
+    )
+    assert.match(
+      await g.stderr(['file', 'src/a-poison.ts']),
+      /not indexed: .* \(parse_failed: RangeErr/,
+    )
   })
 
   it('walks very deep syntax without the JS stack, so the defs after it are indexed', async () => {
@@ -162,13 +166,16 @@ describe('a partial graph never gives a confident negative', () => {
     assert.match(await g.stderr(['symbols', 'hugeOnly']), partial)
     assert.match(await g.stderr(['callers', 'hugeOnly']), partial)
     assert.match(await g.stderr(['sql', "SELECT id FROM defs WHERE name = 'hugeOnly'"]), partial)
-    const without = (await g.ask(['decorated', 'Route'], 'Guard'))
+    const without = await g.ask(['decorated', 'Route'], 'Guard')
     assert.match(without.stderr.join('\n'), partial)
     assert.match(
       await g.stderr(['file', 'huge.ts']),
       /not indexed: huge\.ts \(oversize: \d+ bytes > \d+\)/,
     )
-    assert.match((await g.ask(['overview'])).stdout.join('\n'), /^coverage {4}PARTIAL: 1 path\(s\)/m)
+    assert.match(
+      (await g.ask(['overview'])).stdout.join('\n'),
+      /^coverage {4}PARTIAL: 1 path\(s\)/m,
+    )
     // A positive answer, a usage error and a failed query are not claims of absence.
     for (const argv of [['symbols', 'A'], ['symbols'], ['sql', 'SELECT nope']])
       assert.doesNotMatch(await g.stderr(argv), /PARTIAL/, argv.join(' '))
@@ -178,12 +185,17 @@ describe('a partial graph never gives a confident negative', () => {
     const g = await graph({ 'a.ts': 'export function ok() {}\nclass { ) ( broken\n' })
     assert.equal(g.stats.parseErrorFiles, 1)
     assert.match(await g.stderr(['symbols', 'broken']), /PARTIAL graph.*\(syntax_errors 1\)/)
-    assert.match(await g.stderr(['file', 'a.ts']), /syntax-error region\(s\) in a\.ts were not extracted/)
+    assert.match(
+      await g.stderr(['file', 'a.ts']),
+      /syntax-error region\(s\) in a\.ts were not extracted/,
+    )
   })
 
   it('stays silent on a complete graph', async () => {
     const g = await graph({ 'a.ts': GUARDED })
-    assert.deepEqual((await g.ask(['symbols', 'nope'])).stderr, ['kovo-graph: no symbols matching nope'])
+    assert.deepEqual((await g.ask(['symbols', 'nope'])).stderr, [
+      'kovo-graph: no symbols matching nope',
+    ])
     assert.equal((await g.ask(['decorated', 'Route'], 'Guard')).stderr.length, 1)
     assert.doesNotMatch((await g.ask(['overview'])).stdout.join('\n'), /coverage/)
   })
@@ -191,7 +203,8 @@ describe('a partial graph never gives a confident negative', () => {
 
 describe('the plane states whether the graph is pending, failed or absent', () => {
   const planeOf = (hostDir: string) => ({ hostDir, mountedAt: '/kovo-shared' })
-  const ask = (hostDir: string) => runKovoGraphBuiltin(planeOf(hostDir), ['overview'], undefined, () => {})
+  const ask = (hostDir: string) =>
+    runKovoGraphBuiltin(planeOf(hostDir), ['overview'], undefined, () => {})
 
   it('pending while the build runs, then ready with its gaps counted', async () => {
     const shared = tmp()

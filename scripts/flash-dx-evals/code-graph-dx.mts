@@ -380,7 +380,10 @@ function graphOf(s: Scenario): Promise<string> {
 
 /** The target def's line span, read from the real graph (fail closed when the fixture no longer defines it). */
 async function targetSpan(db: string, s: Scenario): Promise<{ start: number; end: number }> {
-  const out = await runCodeGraphQuery(db, ['file', s.expect.file], { ...QUERY_DEFAULTS, json: true })
+  const out = await runCodeGraphQuery(db, ['file', s.expect.file], {
+    ...QUERY_DEFAULTS,
+    json: true,
+  })
   for (const row of out.stdout) {
     const def = JSON.parse(row) as { qualname: string; start_line: number; end_line: number }
     if (def.qualname === s.expect.qualname) return { start: def.start_line, end: def.end_line }

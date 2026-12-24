@@ -129,7 +129,8 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
     abandon.addEventListener('abort', onAbort, { once: true })
     if (abandon.aborted) onAbort() // aborted already: its event never fires again
     try {
-      const mounts = plane === null ? undefined : { kind: 'shared_plane' as const, sharedDir: plane }
+      const mounts =
+        plane === null ? undefined : { kind: 'shared_plane' as const, sharedDir: plane }
       return { session: await open(opening.signal, mounts), plane }
     } finally {
       abandon.removeEventListener('abort', onAbort)
@@ -229,7 +230,10 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
       for (const waiter of waiters.splice(0)) waiter.wake(null)
       const sessions = idle.splice(0)
       live -= sessions.length
-      await Promise.allSettled([...sessions.map(s => dispose(s.session)), ...[...dedicated].map(l => l.release())])
+      await Promise.allSettled([
+        ...sessions.map(s => dispose(s.session)),
+        ...[...dedicated].map(l => l.release()),
+      ])
     },
   }
   return pool
