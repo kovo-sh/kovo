@@ -12,8 +12,7 @@
  * sign-then-verify adds no trust boundary and would publish signatures nobody can check.
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
-import type { HostExchangeFact } from '../../../../host-fact-log.ts'
-import { hasRecordedRequestPlane } from '../../../../host-fact-planes.ts'
+import { hasRecordedRequestPlane, type HostExchangeFact } from '../../../../host-fact-log.ts'
 import { assertNever } from '../../../../run-status.ts'
 import {
   oobRoundDrainReject,

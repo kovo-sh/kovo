@@ -17,8 +17,11 @@ import { isNonCredentialShapingHeader } from '../../core/http/credential-headers
 import { headerCI } from '../../core/http/header-read.ts'
 import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
-import type { HostExchangeFact } from '../../host-fact-log.ts'
-import { hasRecordedRequestPlane, type WithRecordedRequestPlane } from '../../host-fact-planes.ts'
+import {
+  hasRecordedRequestPlane,
+  type HostExchangeFact,
+  type WithRecordedRequestPlane,
+} from '../../host-fact-log.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   exchangeAuthHeaderPredicate,

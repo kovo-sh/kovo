@@ -14,8 +14,11 @@
  *   signed_url_policy   signed_url_upload_policy          (host-claim only: handler witness in signed-url-handler-witness.ts)
  */
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
-import type { HostExchangeFact } from '../../host-fact-log.ts'
-import { hasRecordedRequestPlane, type WithRecordedRequestPlane } from '../../host-fact-planes.ts'
+import {
+  hasRecordedRequestPlane,
+  type HostExchangeFact,
+  type WithRecordedRequestPlane,
+} from '../../host-fact-log.ts'
 import { type ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
 import { type TimingDoseUnsat } from '../../kernel/oracles/timing-dose.ts'
 import { raceBatchStateOf, type RaceStateCustody } from './non-authz-custody-observations.ts'

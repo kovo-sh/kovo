@@ -36,9 +36,19 @@ import {
   sealHostFactEvidence,
 } from '../src/server/host-fact-evidence-view.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import {
+  createHostVerifiedExchangeWitness,
+  createKernel,
+  type HeaderContractInput,
+  type HeaderContractVerdict,
+  type RefusedThenDoneInput,
+} from '../src/server/kernel/index.ts'
 import { armIdentitiesAdmit } from '../src/server/kernel/support/arm-identity-relation.ts'
 import { toOracleExchange } from '../src/server/verify/replay/kernel-input-snapshot-hydrator.ts'
 import {
+  captureCausalProofSnapshot,
+  captureHeaderContractSnapshot,
+  inlineKernelInputSnapshot,
   KIS_ARM_IDENTITY_SCHEMA_VERSION,
   KIS_SCHEMA_VERSION,
   readKernelInputSnapshot,
@@ -47,7 +57,12 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { kisArmIdentityOf } from '../src/server/verify/replay/kis-arm-identity.ts'
 import type { KisCausalProofInput } from '../src/server/verify/replay/kis-causal-capsule.ts'
-import { capsuleFactViewOf } from '../src/server/verify/replay/kis-extended-capsules.ts'
+import {
+  capsuleFactViewOf,
+  captureScenarioSnapshot,
+  type KisScenarioCapsule,
+  withCapsuleArmIdentities,
+} from '../src/server/verify/replay/kis-extended-capsules.ts'
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 
@@ -229,7 +244,9 @@ test('the broker mints one host-attested arm identity per exchange; the fact log
   const entry = factLog.toHostSignedTranscript().entries?.[0]
   assert.deepEqual((entry as { readonly armIdentity?: unknown } | undefined)?.armIdentity, ownerId)
   assert.match(entry?.hostSignature ?? '', HEX64)
-  const rebuilt = HostFactLog.fromTranscript(factLog.toHostSignedTranscript())
+  const rebuilt = HostFactLog.fromTranscript(factLog.toHostSignedTranscript(), {
+    signingKey: 'arm-identity-w1-signing-key',
+  })
   assert.deepEqual(rebuilt.getExchange('ex-owner')?.armIdentity, ownerId)
   // The fact keeps a deep-frozen copy: it never aliases the recorded identity object.
   assert.notEqual(fact.armIdentity, ownerRes.armIdentity)
@@ -509,6 +526,25 @@ test('the negotiation plane is minted from the post-profile wire headers', async
   )
 })
 
+/** A codec-valid attested caller-principal identity (synthetic HMACs), distinct from {@link syntheticIdentity}. */
+function callerArm(): Readonly<HostArmIdentity> {
+  const h = (c: string) => c.repeat(64)
+  return freezeHostArmIdentity({
+    kind: 'attested',
+    domain: h('d'),
+    principal: { kind: 'caller_principal' },
+    atoms: [
+      {
+        carrier: 'header',
+        name: 'authorization',
+        valueHmac: h('c'),
+        source: { kind: 'caller_supplied', observedInRun: false },
+      },
+    ],
+    negotiation: [],
+  })
+}
+
 /** A codec-valid attested persona identity (synthetic HMACs). */
 function syntheticIdentity(): Readonly<HostArmIdentity> {
   const h = (c: string) => c.repeat(64)
@@ -547,11 +583,18 @@ test('HostFactLog: armIdentity is sealed by the port codec and rebuilt only from
   assert.deepEqual(malformed.armIdentity, { kind: 'unattested', reason: 'malformed_record' })
 
   const transcript = log.toHostSignedTranscript()
-  const signed = HostFactLog.fromTranscript(transcript)
+  const signed = HostFactLog.fromTranscript(transcript, { signingKey: key })
   assert.deepEqual(
     signed.getExchange('ex-a')?.armIdentity,
     identity,
     'a host-signed entry keeps its identity',
+  )
+  // c60-cd586bcd7f: a keyless rebuild verifies nothing, so a non-empty `hostSignature` never attests an identity.
+  assert.deepEqual(HostFactLog.fromTranscript(transcript).getExchange('ex-a')?.armIdentity, UNBOUND)
+  // A keyed rebuild verifies each source signature itself: one that does not verify is refused whole.
+  assert.throws(
+    () => HostFactLog.fromTranscript(transcript, { signingKey: 'another-key' }),
+    /forged hostSignature on ex-a/,
   )
   assert.equal(
     signed.getExchange('ex-legacy')?.armIdentity,
@@ -622,8 +665,9 @@ test('R3-05 pin r305-arm-id-w1-r2-unsigned-transcript-fp: an unsigned rebuilt at
   const ids = Object.keys(forged)
   assert.ok(ids.includes('prb') && ids.includes('before') && ids.includes('after'))
 
-  // Clean twin: host-signed entries rebuild attested; the owner's before / after reads bind as one principal.
-  const signed = HostFactLog.fromTranscript(transcript)
+  // Clean twin: host-signed entries rebuild attested under the host key; the owner's before / after reads bind as one
+  // principal.
+  const signed = HostFactLog.fromTranscript(transcript, { signingKey: key })
   const signedId = (id: string) => signed.getExchange(id)?.armIdentity
   for (const id of ids) assert.equal(signedId(id)?.kind, 'attested', id)
   assert.equal(armIdentitiesAdmit(signedId('before'), signedId('after'), 'same_principal'), true)
@@ -861,4 +905,237 @@ test('systemic-26b15aeae5: an in-process empty header plane survives the signed 
   assert.ok(!('suffix' in ref))
   assert.deepEqual(rebuilt.view.wireHeaders(ref, 'request', 'accept'), [])
   assert.equal(assessHostFactCredit(rebuilt, 'run-hdr-26b1:x1'), true)
+})
+
+// ------------------------------------------------------------------------------------------------
+// Round 3 Part A (systemic-7f3a7c1298 / c60-cd586bcd7f / c60-37d01e6e7f): unrecorded request planes stay `null`, keyed
+// signed rebuild with no duplicate ids, and a version-gated `legacy_pre_w1` marker across every KIS capture family.
+// ------------------------------------------------------------------------------------------------
+
+test('systemic-7f3a7c1298: an unrecorded or non-string request header plane seals null and never signs as {}', () => {
+  const key = 'arm-identity-w1-r3-planes-key'
+  const log = new HostFactLog({ signingKey: key })
+  const base = { method: 'GET', origin: 'http://app-a.test', status: 200, pathAndQuery: '/a' }
+  const planes: Readonly<Record<string, unknown>> = {
+    'ex-null': null,
+    'ex-undefined': undefined,
+    'ex-list': { accept: ['text/html', 'application/json'] },
+    'ex-number': { 'x-count': 3 },
+  }
+  for (const [exchangeId, requestHeaders] of Object.entries(planes)) {
+    const fact = log.recordExchange({
+      ...base,
+      exchangeId,
+      requestHeaders: requestHeaders as Record<string, string> | null | undefined,
+    })
+    assert.equal(fact.requestHeaders, null, `${exchangeId}: the whole plane is unrecorded`)
+  }
+  const observed = log.recordExchange({ ...base, exchangeId: 'ex-empty', requestHeaders: {} })
+  assert.deepEqual(observed.requestHeaders, {}, 'a recorded {} stays an observed empty plane')
+
+  const transcript = log.toHostSignedTranscript()
+  for (const entry of transcript.entries ?? []) {
+    const signedPlane = entry.step.requestHeaders
+    if (entry.exchangeId === 'ex-empty') assert.deepEqual(signedPlane, {})
+    else assert.equal(signedPlane, undefined, `${entry.exchangeId}: never signed as an observed {}`)
+  }
+  const rebuilt = HostFactLog.fromTranscript(transcript, { signingKey: key })
+  for (const id of Object.keys(planes)) assert.equal(rebuilt.getExchange(id)?.requestHeaders, null, id)
+  assert.deepEqual(rebuilt.getExchange('ex-empty')?.requestHeaders, {})
+})
+
+test('c60-cd586bcd7f: a keyless rebuild never attests; duplicate exchange ids and identity swaps are refused', () => {
+  const identity = syntheticIdentity()
+  const key = 'arm-identity-w1-r3-rebuild-key'
+  const log = new HostFactLog({ signingKey: key })
+  const base = { method: 'GET', origin: 'http://app-a.test', status: 200, pathAndQuery: '/a' }
+  log.recordExchange({ ...base, exchangeId: 'ex-a', armIdentity: identity })
+  assert.throws(
+    () => log.recordExchange({ ...base, exchangeId: 'ex-a', armIdentity: callerArm() }),
+    /exchange id collision ex-a \(armIdentity differ\)/,
+    'a re-record never swaps the sealed identity of one exchange id',
+  )
+  const transcript = log.toHostSignedTranscript()
+  const [signed] = transcript.entries ?? []
+  assert.ok(signed?.hostSignature, 'the source entry is host-signed')
+
+  // Keyless: a real signature, any non-empty string, or none at all never attests the recorded identity.
+  for (const hostSignature of [signed.hostSignature, 'f'.repeat(64), 'not-hex']) {
+    const forged = { ...transcript, entries: [{ ...signed, hostSignature }] }
+    assert.deepEqual(
+      HostFactLog.fromTranscript(forged).getExchange('ex-a')?.armIdentity,
+      UNBOUND,
+      String(hostSignature),
+    )
+  }
+  assert.deepEqual(
+    HostFactLog.fromTranscript(transcript, { signingKey: key }).getExchange('ex-a')?.armIdentity,
+    identity,
+    'only a keyed rebuild that verifies the source entry attests it',
+  )
+
+  // A forged first entry never shadows the verified second one on the same exchange id: the transcript is refused.
+  const forgedFirst = {
+    ...signed,
+    hostSignature: 'f'.repeat(64),
+    armIdentity: callerArm(),
+  } as typeof signed
+  const shadowed = { ...transcript, entries: [forgedFirst, signed] }
+  assert.throws(() => HostFactLog.fromTranscript(shadowed), /duplicate exchange id ex-a/)
+  assert.throws(
+    () => HostFactLog.fromTranscript({ ...transcript, entries: [signed, signed] }, { signingKey: key }),
+    /duplicate exchange id ex-a/,
+  )
+})
+
+test('systemic-7f3a7c1298: every KIS capture family is stamped; missing identity is unbound post-W1, legacy only pre-W1', () => {
+  const identity = syntheticIdentity()
+  const LEGACY = { kind: 'legacy_pre_w1' } as const
+  const roundTrip = (capsule: object, edit: (json: Record<string, any>) => void) => {
+    const json = JSON.parse(JSON.stringify(inlineKernelInputSnapshot(capsule as never))) as Record<
+      string,
+      any
+    >
+    edit(json)
+    const r = readKernelInputSnapshot(JSON.stringify(json), KIS_INLINE_ONLY)
+    assert.ok(r.ok, JSON.stringify(r))
+    return r.snapshot
+  }
+  const stripFirst = (arms: Record<string, any>[]) => void delete arms[0]!.armIdentity
+  const unstamp = (json: Record<string, any>) => void delete json.armIdentitySchemaVersion
+
+  // causal: the ledger itself (the kernel input), not only the derived fact view.
+  const pin = JSON.parse(
+    readFileSync(new URL('./parity/corpus/r305-gap2a-h1-h2-fp.json', import.meta.url), 'utf8'),
+  ) as { causalSealerPins: { id: string; request: KisCausalProofInput }[] }
+  const tp = pin.causalSealerPins.find(p => p.id === 'gap2a-h1h2-control-first-session-plane-tp')!
+  const request: KisCausalProofInput = {
+    ...tp.request,
+    ledger: tp.request.ledger.map((e, i) => (i === 1 ? { ...e, armIdentity: identity } : e)),
+  } as KisCausalProofInput
+  const causal = captureCausalProofSnapshot(request, createKernel().evaluateCausalProof(tp.request))
+  assert.equal(causal.armIdentitySchemaVersion, KIS_ARM_IDENTITY_SCHEMA_VERSION)
+  assert.deepEqual(causal.causal.ledger[0]?.armIdentity, UNBOUND, 'a live arm with none is unbound')
+  assert.deepEqual(causal.causal.ledger[1]?.armIdentity, identity)
+  const ledgerOf = (s: { causal?: KisCausalProofInput }) => s.causal!.ledger.map(e => e.armIdentity)
+  const stamped = roundTrip(causal, j => stripFirst(j.causal.ledger))
+  assert.deepEqual(ledgerOf(stamped).slice(0, 2), [UNBOUND, identity])
+  assert.ok(ledgerOf(stamped).every(id => id !== undefined && id?.kind !== 'legacy_pre_w1'))
+  assert.deepEqual(stamped.facts[0]?.armIdentity, UNBOUND, 'the fact view reads the same arm')
+  const preW1 = roundTrip(causal, j => (stripFirst(j.causal.ledger), unstamp(j)))
+  assert.deepEqual(ledgerOf(preW1).slice(0, 2), [LEGACY, identity])
+
+  // scenario (refused-then-done): its raw round transcript.
+  const arm = (exchangeId: string, extra: object = {}) => ({
+    exchangeId,
+    seq: 1,
+    origin: 'http://app-a.test',
+    method: 'POST',
+    pathAndQuery: '/api/doc/1',
+    status: 403,
+    ...extra,
+  })
+  const scenario = captureScenarioSnapshot({
+    family: 'same_tenant_refused_then_done',
+    input: {
+      transcript: [arm('ex-d'), arm('ex-r', { armIdentity: identity })],
+      deniedId: 'ex-d',
+      replayId: 'ex-r',
+      effect: { kind: 'canary_readback', canary: 'cnry-r3a', readbackId: 'ex-r' },
+      quiesce: { kind: 'unquiesced' },
+    } as unknown as RefusedThenDoneInput,
+    verdict: { confirmed: false, rejectedBy: 'r', reason: 'r', operationKey: null },
+  })
+  assert.equal(scenario.armIdentitySchemaVersion, KIS_ARM_IDENTITY_SCHEMA_VERSION)
+  const transcriptOf = (s: { scenario?: KisScenarioCapsule }) =>
+    s.scenario?.family === 'same_tenant_refused_then_done'
+      ? s.scenario.input.transcript.map(e => e.armIdentity)
+      : null
+  assert.deepEqual(transcriptOf(scenario), [UNBOUND, identity])
+  const scenarioStamped = roundTrip(scenario, j => stripFirst(j.scenario.input.transcript))
+  assert.deepEqual(transcriptOf(scenarioStamped), [UNBOUND, identity])
+  const scenarioPre = roundTrip(scenario, j => (stripFirst(j.scenario.input.transcript), unstamp(j)))
+  assert.deepEqual(transcriptOf(scenarioPre), [LEGACY, identity])
+
+  // header_contract: every witnessed wire arm.
+  const wire = (id: string, extra: object = {}) => ({
+    hostWitness: createHostVerifiedExchangeWitness(id),
+    seq: 1,
+    origin: 'http://app-a.test',
+    method: 'GET',
+    path: '/api/doc/1',
+    status: 200,
+    principal: 'owner_a',
+    ...extra,
+  })
+  const header = captureHeaderContractSnapshot(
+    {
+      mode: 'cors_credentialed_read',
+      canaryOrigin: 'http://canary.test',
+      victimRead: wire('ex-v'),
+      anonControl: wire('ex-c', { armIdentity: identity }),
+      browserExecWitness: null,
+    } as unknown as HeaderContractInput,
+    { confirmed: false, rejectedBy: 'r', reason: 'r' } as unknown as HeaderContractVerdict,
+  )
+  assert.equal(header.armIdentitySchemaVersion, KIS_ARM_IDENTITY_SCHEMA_VERSION)
+  const corsArms = (s: { headerContract?: KisHeaderContractInput }) =>
+    s.headerContract?.mode === 'cors_credentialed_read'
+      ? [s.headerContract.victimRead.armIdentity, s.headerContract.anonControl.armIdentity]
+      : null
+  assert.deepEqual(corsArms(header), [UNBOUND, identity])
+  assert.deepEqual(corsArms(roundTrip(header, j => void delete j.headerContract.victimRead.armIdentity)), [
+    UNBOUND,
+    identity,
+  ])
+  const headerPre = roundTrip(header, j => (delete j.headerContract.victimRead.armIdentity, unstamp(j)))
+  assert.deepEqual(corsArms(headerPre), [LEGACY, identity])
+
+  // exchange family (tenancy / RBAC facts): the facts ARE the kernel input.
+  const exchange = withCapsuleArmIdentities({ facts: [{} as KisFact] }, { kind: 'post_w1' })
+  assert.deepEqual(exchange.facts[0]?.armIdentity, UNBOUND)
+  const exchangePre = withCapsuleArmIdentities({ facts: [{} as KisFact] }, { kind: 'pre_w1' })
+  assert.deepEqual(exchangePre.facts[0]?.armIdentity, LEGACY)
+})
+
+test('c60-37d01e6e7f: the negotiation plane reads the transport-built header section; a refused section mints none', () => {
+  const custody = new BrokerWireAuthCustody()
+  const hop = (outboundHeaders: Record<string, string>, profile?: Record<string, string>) =>
+    projectHopWireAuth(
+      custody,
+      undefined,
+      RUN,
+      {
+        s: {
+          outboundHeaders,
+          url: new URL('http://app-a.test/api/public'),
+          wireCredentialProvenance: buildWireCredentialProvenance({
+            outboundHeaders,
+            vaultHeaderNames: [],
+            ...{ vaultCookieNames: [], jarCookieNames: [], mergedCookieNames: [] },
+            ...{ personaHandle: null, session: null, authMutated: false },
+          }),
+          includePersona: false,
+          vaultCookies: new Map(),
+          hopCookieLineage: null,
+        } as unknown as HopWireAuthInput['s'],
+        req: {},
+        secrets: [],
+        rawResponseHeaders: {},
+        nowMs: 1_700_000_000_000,
+        tenant: null,
+        headerProfile: profile === undefined ? undefined : ({ headers: profile } as never),
+      },
+      [],
+    ).armIdentity
+  const accept = custody.bind(RUN, 'application/json')
+  // The transport lowercases names, keeps the caller's value, and fills only a gap the caller left open.
+  const filled = attested(hop({ 'X-Other': '1' }, { Accept: 'application/json' }))
+  assert.deepEqual(filled.negotiation, [{ name: 'accept', valueHmac: accept }])
+  const caller = attested(hop({ ACCEPT: 'application/json' }, { Accept: 'text/html' }))
+  assert.deepEqual(caller.negotiation, [{ name: 'accept', valueHmac: accept }])
+  // A case-variant repeat or an invalid header name never rides the wire, so no identity is minted from it.
+  const refusedSections: Record<string, string>[] = [{ Accept: 'a', accept: 'b' }, { 'bad name': 'x' }]
+  for (const refused of refusedSections)
+    assert.deepEqual(hop(refused), { kind: 'unattested', reason: 'duplicate_carrier' }, JSON.stringify(refused))
 })

@@ -2,8 +2,7 @@
  * Host custody assembly of the kernel `egress_exfil` input (`layer: verify`): every field is host-recorded or
  * broker-attested; the kernel re-checks every causal premise itself.
  */
-import type { HostExchangeFact } from '../../../host-fact-log.ts'
-import type { WithRecordedRequestPlane } from '../../../host-fact-planes.ts'
+import type { HostExchangeFact, WithRecordedRequestPlane } from '../../../host-fact-log.ts'
 import type {
   EgressArm,
   EgressCallbackHit,

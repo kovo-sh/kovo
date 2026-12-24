@@ -8,14 +8,7 @@
  * `EgressSanitizer` without ever mutating the host fact plane.
  */
 import * as Ports from './core/ports/kernel-host-ports.ts'
-import type { HostArmIdentity } from './core/ports/arm-identity-port.ts'
-import {
-  freezeRequestHeaderPlane,
-  freezeResponseHeaderPlane,
-  rebuiltArmIdentity,
-  sameSealedArmIdentity,
-  sealArmIdentity,
-} from './host-fact-planes.ts'
+import { freezeHostArmIdentity, type HostArmIdentity } from './core/ports/arm-identity-port.ts'
 import type { WireCredentialProvenance } from './core/ports/kernel-host-ports.ts'
 import { mintExchangeId, parseExchangeId } from './core/ids/custody-ids.ts'
 import type { ExchangeId } from '../shared/brands.ts'
@@ -111,6 +104,88 @@ const freezeStringList = (values: readonly string[] | undefined): readonly strin
   values ? Object.freeze([...values]) : undefined
 const freezeArr = <T>(values: readonly T[] | undefined): T[] =>
   Object.freeze([...(values ?? [])]) as T[]
+// ------------------------------------------------------------------------------------------------
+// Arm-identity W1 R3 (systemic-7f3a7c1298 / c60-cd586bcd7f): request header plane + rebuilt arm identity sealing.
+// An unrecorded request header plane is `null` (never an observed `{}`); a rebuilt identity is admitted only from a
+// source entry whose host signature VERIFIES under the rebuild's own key (a keyless rebuild never admits one).
+// ------------------------------------------------------------------------------------------------
+
+type RequestHeaderPlane = Readonly<Record<string, string>>
+
+/** A fact (or fact view) whose request header plane was recorded. */
+export type WithRecordedRequestPlane<T extends { readonly requestHeaders: RequestHeaderPlane | null }> =
+  T & { readonly requestHeaders: RequestHeaderPlane }
+
+/** Whether `f`'s request header plane was recorded: an unrecorded one is `null`, never read as an empty `{}`. */
+export const hasRecordedRequestPlane = <
+  T extends { readonly requestHeaders: RequestHeaderPlane | null },
+>(
+  f: T,
+): f is WithRecordedRequestPlane<T> => f.requestHeaders !== null
+
+/**
+ * A recorded request header plane, frozen, or `null` when it is unrecorded: an omitted (`null` / `undefined`) or
+ * non-map plane, or any entry whose value is not one string (a list, a number), leaves the WHOLE plane unrecorded.
+ */
+export function freezeRequestHeaderPlane(headers: unknown): RequestHeaderPlane | null {
+  if (headers === null || headers === undefined || typeof headers !== 'object') return null
+  if (Array.isArray(headers)) return null
+  const entries: [string, string][] = []
+  for (const [k, v] of Object.entries(headers)) {
+    if (typeof v !== 'string') return null
+    if (!RESERVED_PROTO_KEYS.has(k)) entries.push([k, v])
+  }
+  return Object.freeze(Object.fromEntries(entries))
+}
+
+/**
+ * The response header plane keeps its observed-empty seal for an omitted plane (systemic-26b15aeae5 scoped the
+ * unrecorded seal to the request plane: body framing and credit of json-only rebuilt fixtures are unchanged).
+ */
+export function freezeResponseHeaderPlane(
+  headers: Readonly<Record<string, string>> | null | undefined,
+): RequestHeaderPlane {
+  const entries: [string, string][] = []
+  if (headers && typeof headers === 'object') {
+    for (const [k, v] of Object.entries(headers)) {
+      if (typeof v === 'string' && !RESERVED_PROTO_KEYS.has(k)) entries.push([k, v])
+    }
+  }
+  return Object.freeze(Object.fromEntries(entries))
+}
+
+/**
+ * COUNCIL-ARM-IDENTITY W1 (systemic-800c810898): a recorded arm identity re-decoded by the port's fail-closed codec into
+ * a fresh deep-frozen copy (the fact never aliases the caller's object; a malformed record seals `unattested`).
+ */
+export const sealArmIdentity = (
+  identity: Readonly<HostArmIdentity> | undefined,
+): Readonly<HostArmIdentity> | undefined =>
+  identity === undefined ? undefined : freezeHostArmIdentity(identity)
+
+/** Whether two sealed identities are the same record (both absent, or the same codec-canonical value). */
+export const sameSealedArmIdentity = (
+  a: Readonly<HostArmIdentity> | undefined,
+  b: Readonly<HostArmIdentity> | undefined,
+): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+
+/**
+ * A rebuilt transcript entry's arm identity: admitted only when the rebuild HOLDS a signing key and the entry's host
+ * signature verifies under it (`verifyHostRecordSignature`), then re-decoded by the port codec. A keyless rebuild, an
+ * unsigned entry, or a signature that does not verify replays a recorded identity `unattested` (`fact_log_unbound`),
+ * never as an attestation; an absent one stays absent (the fact log's unprojected reading).
+ */
+export function rebuiltArmIdentity(
+  entry: Parameters<typeof verifyHostRecordSignature>[0],
+  signingKey: string | undefined,
+): Readonly<HostArmIdentity> | undefined {
+  const raw: unknown = (entry as { readonly armIdentity?: unknown }).armIdentity
+  if (raw === undefined) return undefined
+  const verified =
+    signingKey !== undefined && signingKey !== '' && verifyHostRecordSignature(entry, signingKey)
+  return freezeHostArmIdentity(verified ? raw : { kind: 'unattested', reason: 'fact_log_unbound' })
+}
+
 const cloneList = (values: readonly string[] | undefined): string[] | undefined =>
   values ? [...values] : undefined
 const cloneValues = <T extends object>(items: Iterable<T>): T[] => [...items].map(v => ({ ...v }))
@@ -1859,6 +1934,11 @@ export class HostFactLog {
       if (seen.has(entry.exchangeId))
         throw new Error(`HostFactLog.fromTranscript: duplicate exchange id ${entry.exchangeId}`)
       seen.add(entry.exchangeId)
+      // A keyed rebuild verifies the SOURCE entry's signature itself (a forged one throws, never re-signed); the log then
+      // signs its own projection, so a verified source never fails against a re-projection of the rebuilt fact.
+      const key = options?.signingKey
+      if (key && entry.hostSignature && !verifyHostRecordSignature(entry, key))
+        throw new Error(`HostFactLog.fromTranscript: forged hostSignature on ${entry.exchangeId}`)
       const step = entry.step
       const rawResp = typeof step.body === 'string' ? step.body : stringifyJsonOrRaw(step.json)
       // QA-A66FA24EF n4: the raw wire body (unfolded repeated keys) wins over `requestJson`.
@@ -1896,7 +1976,8 @@ export class HostFactLog {
           sessionId: resolveEntrySessionId(entry.sessionId, entry.wireCredentialProvenance),
           secretMatches: step.secretMatches,
           responseSetCookieHeaderTruncated: entry.responseSetCookieHeaderTruncated,
-          armIdentity: rebuiltArmIdentity(entry, options?.signingKey),
+          armIdentity: rebuiltArmIdentity(entry, key),
+          ...(key ? { hostSignature: undefined } : {}),
         }),
       )
       log.rememberSignedEntry(entry)
