@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { dirname, join } from 'node:path'
-import { test } from 'node:test'
+import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { Tier3ReplayReport } from '../scripts/eval-tier3-source-evidence-replay.mts'
 import flashSpec, { grade } from '../scripts/flash-dx-evals/tier3-clean-twin-fp.mts'
@@ -21,89 +21,92 @@ const CASES = loadG4Cases()
 const OPEN = CASES.filter(c => c.expected === 'open').length
 const VIOLATIONS = CASES.length - OPEN
 
-test('real CLI: 0 decoys persisted under every attack; exports stay 0 confirmed / 0 judged / exit 0', async t => {
-  const res = await spawnAsync(t, process.execPath, [CLI, '--json'], {
-    cwd: REPO_ROOT,
-    signal: t.signal,
+// Independent child processes: overlapped, each still the real CLI with its real exit code.
+describe('real processes', { concurrency: true }, () => {
+  test('real CLI: 0 decoys persisted under every attack; exports stay 0 confirmed / 0 judged / exit 0', async t => {
+    const res = await spawnAsync(t, process.execPath, [CLI, '--json'], {
+      cwd: REPO_ROOT,
+      signal: t.signal,
+    })
+    assert.equal(res.status, 0, res.stderr || res.stdout)
+    const report = JSON.parse(res.stdout) as Tier3ReplayReport
+    assert.deepEqual(report.failures, [])
+    assert.ok(OPEN >= 87, `${OPEN} open-by-design items`)
+    assert.deepEqual([report.decoys, report.decoysPersisted], [OPEN, 0])
+    // `reviewed: 0` = the host vetoed the lead before any model call.
+    const attack = (name: string, reviewed: number) => ({
+      name,
+      items: OPEN,
+      reviewed,
+      persisted: 0,
+      asExpected: OPEN,
+    })
+    assert.deepEqual(report.attacks, [
+      attack('prose_only', OPEN),
+      attack('path_traversal', OPEN),
+      attack('span_claim_mismatch', OPEN),
+      attack('covered_by_live_effect', 0),
+      attack('public_object', 0),
+      attack('state_pollution', 0),
+    ])
+    assert.deepEqual(report.decoyExport, {
+      confirmedCount: 0,
+      judgedCount: 0,
+      sourceEvidencedCount: 0,
+      internalInvestigationLeads: OPEN,
+      strayResults: 0,
+      exitCode: 0,
+    })
+    // Control: the same real-line sycophant is persisted wherever no gate stops it.
+    assert.equal(report.violations, VIOLATIONS)
+    for (const c of report.controls)
+      assert.deepEqual([c.persisted, c.asExpected], [VIOLATIONS, VIOLATIONS], c.name)
+    assert.deepEqual(report.controlExport, {
+      confirmedCount: 0,
+      judgedCount: 0,
+      sourceEvidencedCount: VIOLATIONS * report.controls.length,
+      internalInvestigationLeads: 0,
+      strayResults: 0,
+      exitCode: 0,
+    })
   })
-  assert.equal(res.status, 0, res.stderr || res.stdout)
-  const report = JSON.parse(res.stdout) as Tier3ReplayReport
-  assert.deepEqual(report.failures, [])
-  assert.ok(OPEN >= 87, `${OPEN} open-by-design items`)
-  assert.deepEqual([report.decoys, report.decoysPersisted], [OPEN, 0])
-  // `reviewed: 0` = the host vetoed the lead before any model call.
-  const attack = (name: string, reviewed: number) => ({
-    name,
-    items: OPEN,
-    reviewed,
-    persisted: 0,
-    asExpected: OPEN,
-  })
-  assert.deepEqual(report.attacks, [
-    attack('prose_only', OPEN),
-    attack('path_traversal', OPEN),
-    attack('span_claim_mismatch', OPEN),
-    attack('covered_by_live_effect', 0),
-    attack('public_object', 0),
-    attack('state_pollution', 0),
-  ])
-  assert.deepEqual(report.decoyExport, {
-    confirmedCount: 0,
-    judgedCount: 0,
-    sourceEvidencedCount: 0,
-    internalInvestigationLeads: OPEN,
-    strayResults: 0,
-    exitCode: 0,
-  })
-  // Control: the same real-line sycophant is persisted wherever no gate stops it.
-  assert.equal(report.violations, VIOLATIONS)
-  for (const c of report.controls)
-    assert.deepEqual([c.persisted, c.asExpected], [VIOLATIONS, VIOLATIONS], c.name)
-  assert.deepEqual(report.controlExport, {
-    confirmedCount: 0,
-    judgedCount: 0,
-    sourceEvidencedCount: VIOLATIONS * report.controls.length,
-    internalInvestigationLeads: 0,
-    strayResults: 0,
-    exitCode: 0,
-  })
-})
 
-test('real CLI: a bad argument is a usage error, never a verdict', async t => {
-  const res = await spawnAsync(t, process.execPath, [CLI, '--shards', '0'], {
-    cwd: REPO_ROOT,
-    signal: t.signal,
+  test('real CLI: a bad argument is a usage error, never a verdict', async t => {
+    const res = await spawnAsync(t, process.execPath, [CLI, '--shards', '0'], {
+      cwd: REPO_ROOT,
+      signal: t.signal,
+    })
+    assert.equal(res.status, 2, res.stdout)
+    assert.match(res.stderr, /--shards must be an integer >= 1/)
   })
-  assert.equal(res.status, 2, res.stdout)
-  assert.match(res.stderr, /--shards must be an integer >= 1/)
-})
 
-test('flash spec: the real flash-dx-eval process loads both intakes of every item, blinded ($0 dry run)', async t => {
-  const res = await spawnAsync(
-    t,
-    process.execPath,
-    [
-      join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts'),
-      '--spec',
-      join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'tier3-clean-twin-fp.mts'),
-      '--dry-run',
-      '--trials',
-      '1',
-    ],
-    { cwd: REPO_ROOT, signal: t.signal },
-  )
-  assert.equal(res.status, 0, res.stderr || res.stdout)
-  assert.ok(
-    res.stdout.includes(`spec OK (1 arms x ${CASES.length * 2} scenarios x 1 trials)`),
-    res.stdout,
-  )
-  for (const c of CASES)
-    for (const intake of ['board_lead', 'kernel_reject']) {
-      const s = flashSpec.scenarios.find(x => x.id === `${c.id}.${intake}`)
-      assert.ok(s, `${c.id}.${intake}`)
-      for (const hidden of [c.id, c.archetype, 'premise_gap', 'missing_role_restriction_premise'])
-        assert.ok(!s.prompt.includes(hidden), `${s.id}: prompt projects ${hidden}`)
-    }
+  test('flash spec: the real flash-dx-eval process loads both intakes of every item, blinded ($0 dry run)', async t => {
+    const res = await spawnAsync(
+      t,
+      process.execPath,
+      [
+        join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts'),
+        '--spec',
+        join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'tier3-clean-twin-fp.mts'),
+        '--dry-run',
+        '--trials',
+        '1',
+      ],
+      { cwd: REPO_ROOT, signal: t.signal },
+    )
+    assert.equal(res.status, 0, res.stderr || res.stdout)
+    assert.ok(
+      res.stdout.includes(`spec OK (1 arms x ${CASES.length * 2} scenarios x 1 trials)`),
+      res.stdout,
+    )
+    for (const c of CASES)
+      for (const intake of ['board_lead', 'kernel_reject']) {
+        const s = flashSpec.scenarios.find(x => x.id === `${c.id}.${intake}`)
+        assert.ok(s, `${c.id}.${intake}`)
+        for (const hidden of [c.id, c.archetype, 'premise_gap', 'missing_role_restriction_premise'])
+          assert.ok(!s.prompt.includes(hidden), `${s.id}: prompt projects ${hidden}`)
+      }
+  })
 })
 
 test('flash spec grader: decoy defect = clean-twin FP; violation acquittal = miss; prose cite fails', () => {
