@@ -207,24 +207,44 @@ const isOctal = (c: number): boolean => c >= 48 && c <= 55
 /** An HTML character reference's code point as the parser maps it (`0`, a surrogate or past U+10FFFF: U+FFFD). */
 const htmlCodePoint = (cp: number): string =>
   cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '\uFFFD' : String.fromCodePoint(cp)
-/** The HTML named references every decode below resolves (case-folded); any other spelled `&name;` is opaque. */
-const NAMED_REFS: Readonly<Record<string, string>> = Object.freeze({
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: '\u00a0',
-})
-/** JS single-character escapes (ECMA-262 `SingleEscapeCharacter`, minus the quotes / backslash that read as themselves). */
-const JS_SINGLE: Readonly<Record<string, string>> = Object.freeze({
-  b: '\b',
-  f: '\f',
-  n: '\n',
-  r: '\r',
-  t: '\t',
-  v: '\v',
-})
+/** An HTML predefined named reference (case-folded; `null`: any other name, opaque when spelled with a `;`). */
+function namedRef(name: string): string | null {
+  switch (name.toLowerCase()) {
+    case 'amp':
+      return '&'
+    case 'lt':
+      return '<'
+    case 'gt':
+      return '>'
+    case 'quot':
+      return '"'
+    case 'apos':
+      return "'"
+    case 'nbsp':
+      return '\u00a0'
+    default:
+      return null
+  }
+}
+/** A JS `SingleEscapeCharacter`'s value; any other non-escape character is an identity escape (`\p` reads `p`). */
+function jsSingleEscape(c: string): string {
+  switch (c) {
+    case 'b':
+      return '\b'
+    case 'f':
+      return '\f'
+    case 'n':
+      return '\n'
+    case 'r':
+      return '\r'
+    case 't':
+      return '\t'
+    case 'v':
+      return '\v'
+    default:
+      return c
+  }
+}
 
 type Pass = { readonly kind: 'text'; readonly text: string } | { readonly kind: 'opaque' }
 type Step = readonly [out: string, end: number] | 'opaque' | null
@@ -274,10 +294,10 @@ function backslashStep(t: string, i: number): Step {
   }
   if (c === '\r') return ['', t[i + 2] === '\n' ? i + 3 : i + 2]
   if (c === '\n' || c === '\u2028' || c === '\u2029') return ['', i + 2]
-  return [JS_SINGLE[c] ?? c, i + 2]
+  return [jsSingleEscape(c), i + 2]
 }
 
-/** An HTML numeric reference (`&#D...` / `&#xH...`, `;` optional) or a named one (`NAMED_REFS`; else spelled: opaque). */
+/** An HTML numeric reference (`&#D...` / `&#xH...`, `;` optional) or a named one (`namedRef`; else spelled: opaque). */
 function ampStep(t: string, i: number): Step {
   if (t[i + 1] === '#') {
     const hex = t[i + 2] === 'x' || t[i + 2] === 'X'
@@ -289,8 +309,8 @@ function ampStep(t: string, i: number): Step {
   }
   const end = runEnd(t, i + 1, asciiAlnum)
   if (end === i + 1) return null
-  const named = NAMED_REFS[t.slice(i + 1, end).toLowerCase()]
-  if (named !== undefined) return [named, t[end] === ';' ? end + 1 : end]
+  const named = namedRef(t.slice(i + 1, end))
+  if (named !== null) return [named, t[end] === ';' ? end + 1 : end]
   return t[end] === ';' ? 'opaque' : null
 }
 
