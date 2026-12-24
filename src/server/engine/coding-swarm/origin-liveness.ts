@@ -210,7 +210,9 @@ export class OriginLivenessMonitor {
     const state = this.runLost
       ? ORIGIN_LIVENESS_LOST_STOP_REASON
       : 'origin_restart_suspected (retry once it answers)'
-    const hint = `${state}: ${renderOriginLivenessLoss(loss)}; was ${was}`
+    const infra = `${state}: ${renderOriginLivenessLoss(loss)}; was ${was}`
+    // The round's own diagnosis stays readable under the infra relabel.
+    const hint = outcome.hint === undefined ? infra : `${infra}\n${outcome.hint}`
     return { ...outcome, reasonCode: INFRA_UNAVAILABLE_REASON_CODE, hint }
   }
 }

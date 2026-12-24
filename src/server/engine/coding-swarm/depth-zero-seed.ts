@@ -2,12 +2,13 @@
  * The depth-0 landing browser / bundle seed of one run (c90 M5-B), bound to a scratch: every landing visit is archived
  * like an agent's explore round (`exchanges/seed<N>-e<M>.*`, HAR, wire index and page bundles on the run-shared plane).
  * Agentic mode starts it on the Root's scratch beside Turn 0; `--no-llm` awaits it on its own (`runFloorOnlySeed`).
+ * Both modes run its rounds through the run's ledgers (`LedgeredSwarmRuntime`), like any agent round.
  */
 import { join } from 'node:path'
 import { openEngineScratch } from './engine-scratch.ts'
 import { boardFloorConfirmations } from './host-confirmation-boarding.ts'
 import { RoundProjections } from './round-projections.ts'
-import { sharedWireIndexFile, WorkerScratch } from './run-artifacts.ts'
+import { sharedWireIndexFile, WorkerScratch, type RunSharedPlane } from './run-artifacts.ts'
 import type { RunStopGate } from './run-stop-gate.ts'
 import { countWireIndexFrames } from './shared-plane-surface.ts'
 import type { SwarmBoard } from './swarm-board.ts'
@@ -16,11 +17,11 @@ import {
   swarmFloorPersonasOf,
   type SeedVisitArchive,
 } from './swarm-floor.ts'
-import type { MinimalSwarmRuntime, SwarmRunLedger } from './worker-loop.ts'
+import type { LedgeredSwarmRuntime } from './run-round-ledger.ts'
+import type { SwarmRunLedger } from './worker-loop.ts'
 
-/** What the depth-0 seed needs from the run (the engine's runtime, board, ledger and stop gate). */
+/** What the depth-0 seed needs from the run (the engine's board, ledger and stop gate). */
 export interface DepthZeroSeedRun {
-  readonly srt: MinimalSwarmRuntime
   readonly target: string
   readonly board: SwarmBoard
   readonly ledger: SwarmRunLedger
@@ -49,10 +50,14 @@ export function seedVisitArchiveOf(
  * Start the seed once the custody preflight passed. The returned promise never rejects: kernel-settled confirmations
  * land on the board; an unrecognized throw fails the run closed.
  */
-export function launchDepthZeroSeed(r: DepthZeroSeedRun, scratch: WorkerScratch): Promise<void> {
+export function launchDepthZeroSeed(
+  r: DepthZeroSeedRun,
+  rt: LedgeredSwarmRuntime,
+  scratch: WorkerScratch,
+): Promise<void> {
   return runDepthZeroBrowserBootstrap({
-    rt: r.srt,
-    personas: swarmFloorPersonasOf(r.srt.personas),
+    rt,
+    personas: swarmFloorPersonasOf(rt.personas),
     target: r.target,
     gate: r.gate,
     archive: seedVisitArchiveOf(scratch, r.counter),
@@ -68,11 +73,16 @@ export function launchDepthZeroSeed(r: DepthZeroSeedRun, scratch: WorkerScratch)
 }
 
 /** `--no-llm`: the awaited seed on its own engine scratch; returns the wire-index frames its visits appended. */
-export async function runFloorOnlySeed(r: DepthZeroSeedRun, engineId: string): Promise<number> {
-  const scratch = await openEngineScratch(engineId, r.srt.runScratchDir ?? null)
+export async function runFloorOnlySeed(
+  r: DepthZeroSeedRun,
+  at: { readonly engineId: string; readonly runScratchDir: string | null },
+  runtimeOn: (plane: RunSharedPlane) => LedgeredSwarmRuntime,
+): Promise<number> {
+  const scratch = await openEngineScratch(at.engineId, at.runScratchDir)
   try {
     const dir = join(scratch.root, r.floorId)
-    await launchDepthZeroSeed(r, new WorkerScratch(dir, undefined, scratch.hostPlane))
+    const rt = runtimeOn(scratch.hostPlane)
+    await launchDepthZeroSeed(r, rt, new WorkerScratch(dir, undefined, scratch.hostPlane))
     return await countWireIndexFrames([sharedWireIndexFile(scratch.hostPlane)])
   } finally {
     await scratch.release()

@@ -44,7 +44,7 @@ const verdict = (o: Partial<ProofScriptOutcome>): ProofScriptOutcome => ({
   round: 1,
   ...o,
 })
-const ATTEMPT = { input: { oracle: ORACLE }, workerId: 'w1' }
+const ATTEMPT = { oracle: ORACLE }
 const dryRun = (reasonCode: string) => verdict({ failedStage: PROVE_DRY_RUN_STAGE, reasonCode })
 
 describe('(a) a verdict no kernel round produced is never an obligation attempt', () => {
@@ -104,10 +104,10 @@ describe('(b) ProveRejectTally', () => {
   it('lists only codes more than one prove ended on, most frequent first; confirmations tally nothing', () => {
     const tally = new ProveRejectTally()
     for (const code of ['a_code', 'b_code', 'b_code', 'c_code', 'c_code', 'c_code'])
-      tally.settle(verdict({ reasonCode: code }), ATTEMPT)
-    tally.settle(verdict({ errorClass: 'script_error' }), ATTEMPT)
-    tally.settle(verdict({ errorClass: 'script_error' }), ATTEMPT)
-    tally.settle({ ...verdict({ reasonCode: 'c_code' }), confirmed: true, receiptId: 'r' }, ATTEMPT)
+      tally.settle(ATTEMPT, verdict({ reasonCode: code }))
+    tally.settle(ATTEMPT, verdict({ errorClass: 'script_error' }))
+    tally.settle(ATTEMPT, verdict({ errorClass: 'script_error' }))
+    tally.settle(ATTEMPT, { ...verdict({ reasonCode: 'c_code' }), confirmed: true, receiptId: 'r' })
     assert.deepEqual(tally.repeated(), [
       { code: 'c_code', count: 3 },
       { code: 'b_code', count: 2 },

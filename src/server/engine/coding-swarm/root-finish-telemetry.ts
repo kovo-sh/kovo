@@ -86,15 +86,9 @@ export interface ProveRejectFacts {
   readonly split: RejectSplit
 }
 
-/** The prove a verdict answered: its oracle / operation and the worker that ran it. */
-export interface ProveRejectAttempt {
-  readonly input: Pick<ProofScriptInput, 'oracle' | 'opId'>
-  readonly workerId: string
-}
-
 /**
- * Every non-confirmed, non-dry-run prove: its machine reject code (`classifyProveSettlement`) keyed by code, its
- * and its disposition split.
+ * Every non-confirmed, non-dry-run prove: its machine reject code (`classifyProveSettlement`) keyed by code, and its
+ * disposition split.
  */
 export class ProveRejectTally {
   private readonly counts = new Map<string, number>()
@@ -106,9 +100,9 @@ export class ProveRejectTally {
     transient: 0,
   }
 
-  settle(outcome: ProofScriptOutcome, attempt: ProveRejectAttempt): void {
+  settle(input: Pick<ProofScriptInput, 'oracle' | 'opId'>, outcome: ProofScriptOutcome): void {
     if (outcome.confirmed) return
-    const disposition = proveDispositionOf(attempt.input, outcome)
+    const disposition = proveDispositionOf(input, outcome)
     const { reasonCode } = disposition
     if (reasonCode !== null) this.counts.set(reasonCode, (this.counts.get(reasonCode) ?? 0) + 1)
     switch (disposition.kind) {
