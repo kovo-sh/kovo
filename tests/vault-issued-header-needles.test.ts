@@ -156,7 +156,11 @@ test('recorded values without a session are heuristic needles, and survive the n
   assert.ok(!lab.needles().includes('acme'), 'never the primary tier, which takes four characters')
 
   const written = writePersonaSessionFile(path, cookieSession())
-  assert.equal(written.headerCustody, undefined, 'an unqualified value is never retired as a credential')
+  assert.equal(
+    written.headerCustody,
+    undefined,
+    'an unqualified value is never retired as a credential',
+  )
   assert.ok(lab.needles().includes('Q2xhZGFiblY4cQ=='))
   assert.ok(!lab.needles().includes('acme'))
 })

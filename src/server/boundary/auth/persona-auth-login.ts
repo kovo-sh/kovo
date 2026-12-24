@@ -505,10 +505,13 @@ export async function browserLoginStrategy(
     }
     // An operator-declared header keeps its declared value.
     const declared = new Set(Object.keys(ext.headers ?? {}).map(name => name.toLowerCase()))
-    const minted: Record<string, readonly string[]> = {}
+    const minted = new Map<string, readonly string[]>()
     for (const [origin, headers] of issuedHeaders) {
       const added = [...headers].filter(([name]) => !declared.has(name.toLowerCase()))
-      if (added.length > 0) minted[origin] = added.map(([name]) => name)
+      if (added.length > 0) minted.set(
+          origin,
+          added.map(([name]) => name),
+        )
       headersByOrigin.set(origin, {
         ...headersByOrigin.get(origin),
         ...Object.fromEntries(added),
@@ -601,8 +604,12 @@ export async function browserLoginStrategy(
     )
     session.custodyManifest = captureCustodyManifest(capture)
     if (candidateHeaders.size > 0) session.issuedHeaders = observedHeaders
-    if (Object.keys(minted).length > 0)
-      session.headerCustody = { minted, companions: {}, retired: [] }
+    if (minted.size > 0)
+      session.headerCustody = {
+        minted: Object.fromEntries(minted),
+        companions: {},
+        retired: [],
+      }
     deps.finishSession(persona.sessionPath, session, persist)
     if (afterSignIn.kind === 'use_page') {
       deps.killSwitch.assertAllowed(tenantId ?? null)
