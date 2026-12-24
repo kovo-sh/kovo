@@ -32,7 +32,6 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/causal/anon-read-entitlement.ts': 2,
   'src/server/kernel/fact-graph/builder.ts': 1,
   'src/server/kernel/fact-graph/predicates.ts': 1,
-  'src/server/kernel/invariants/baseline-disclosure.ts': 1,
   'src/server/kernel/invariants/credential-provenance.ts': 1,
   'src/server/kernel/invariants/crypto-forgery.ts': 1,
   'src/server/kernel/invariants/impact-step-binding.ts': 1,
@@ -65,7 +64,6 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
 const BODY_FIELD_DEBT: Readonly<Record<string, number>> = {
   // c60-6de1f3a4fb: helper-mediated re-parses the hardened scan surfaced (`decodedPlaneSpellings`, `parseJsonOrBody`).
   'src/server/kernel/causal/anon-read-entitlement.ts': 2,
-  'src/server/kernel/invariants/baseline-disclosure.ts': 1,
   'src/server/kernel/oracles/effect-typing.ts': 2,
 }
 /** Wire body fields of an impact step / transcript exchange. */
