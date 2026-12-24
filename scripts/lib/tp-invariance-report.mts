@@ -1,7 +1,7 @@
 /**
  * Summary + ranked FN Death-Map for the TP-invariance fuzzer (`scripts/kernel-tp-invariance-fuzzer.mts`): every TP drop
  * (`confirmed -> rejected`) grouped by transform, oracle family and reject reason, single / combo / stack survival, and
- * the mirror-decoy FP count (must be 0).
+ * the mirror-decoy FP + FP identity-miss counts (must be 0).
  */
 import type { BaselineDiff, CellResult, FuzzRun, IdentityMiss } from './tp-invariance-engine.mts'
 
@@ -30,6 +30,8 @@ export interface TpInvarianceReport {
   readonly schema: 'kovo.tp-invariance-report/v1'
   readonly fixtures: FuzzRun['fixtures']
   readonly identityMisses: readonly IdentityMiss[]
+  /** Untransformed clean twins that confirm: must be 0 (never baselined). */
+  readonly fpIdentityMisses: number
   readonly transforms: number
   readonly comboPairs: number
   readonly stacks: number
@@ -113,6 +115,7 @@ export function buildReport(run: FuzzRun, diff: BaselineDiff): TpInvarianceRepor
     schema: 'kovo.tp-invariance-report/v1',
     fixtures: run.fixtures,
     identityMisses: run.identityMisses,
+    fpIdentityMisses: run.identityMisses.filter(m => m.side === 'fp' && m.confirmed).length,
     transforms: run.transforms,
     comboPairs: run.comboPairs,
     stacks: run.stacks,
@@ -151,7 +154,8 @@ export function renderDeathMap(r: TpInvarianceReport, topN: number): string {
   return [
     '# TP-Invariance FN Death-Map',
     '',
-    `Fixtures: ${r.fixtures.tp} TP + ${r.fixtures.fp} mirror decoys (identity misses: ${r.identityMisses.length}); ` +
+    `Fixtures: ${r.fixtures.tp} TP + ${r.fixtures.fp} mirror decoys (identity misses: ${r.identityMisses.length}, ` +
+      `confirming clean twins: ${r.fpIdentityMisses}); ` +
       `${r.transforms} single transforms, ${r.comboPairs} pairwise combos (${r.inapplicablePairs.length} inapplicable), ` +
       `${r.stacks} empirical stacks. ` +
       `**mirrorDecoyFp = ${r.mirrorDecoyFp}**`,

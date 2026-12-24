@@ -2,76 +2,42 @@
  * Offline kernel replay of `tests/parity/corpus/*.json` cases for the TP-invariance fuzzer
  * (`scripts/kernel-tp-invariance-fuzzer.mts`).
  *
- * Mirrors the two generic replay paths of `tests/kernel-parity-pin.test.ts`: host-signed transcript + `CompositeProofReceipt`
+ * Runs the two generic replay paths of `tests/kernel-parity-pin.test.ts` over the shared corpus entry builder
+ * (`corpus-entry-builder.mts`): host-signed transcript + `CompositeProofReceipt`
  * through `verifyCompositeReceipt` (composite cases) and the offline `verifyReceipt` replay (proof-receipt cases). Cases the
  * pin routes through its pin tables (tenancy / intra-tenant RBAC / field-scope) or that need host-minted oracle inputs are
- * not replayable here; the fuzzer's identity gate (untransformed replay must reproduce `expected.confirmed`) drops any case
- * whose verdict this replay cannot reproduce, so a harness divergence is reported, never fuzzed.
+ * not replayable here; the fuzzer's identity gate (untransformed replay must reproduce `expected.confirmed`) never fuzzes a
+ * case whose verdict this replay cannot reproduce: a dropped TP is reported and a confirming clean twin fails the run.
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
-  signHostRecord,
   verifyCompositeReceipt,
   type CompositeProofReceipt,
-  type HostTranscriptEntry,
 } from '../../src/server/composite-receipt.ts'
-import type { ImpactStep, RoleName } from '../../src/server/oracle-invariants.ts'
 import {
   verifyReceipt,
   type ProofReceipt,
   type ReceiptOobEvent,
-  type ReceiptTranscriptEntry,
 } from '../../src/server/proof-receipt.ts'
 import '../../src/server/terminal-oracle-registry.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../../src/server/verify/replay/composite-grant-helpers.ts'
+import {
+  BASE_TS,
+  compositeEntries,
+  proofReceiptEntries,
+  REPLAY_ORIGIN,
+  type CorpusExchange,
+  type CorpusPersona,
+} from './corpus-entry-builder.mts'
+
+export { REPLAY_ORIGIN, type CorpusExchange, type CorpusPersona }
 
 export const CORPUS_REL = 'tests/parity/corpus'
 const SIGNING_KEY = 'mk-tp-invariance-signing-key-13579'
-export const REPLAY_ORIGIN = 'http://127.0.0.1:4410'
-const BASE_TS = 1_700_000_000_000
 
-export interface CorpusPersona {
-  handle: string
-  roleLabel: string
-  role: RoleName
-  tenant: string
-  auth: string
-  headerName: string
-  headerValue: string
-}
 type HopOverride = { origin?: string; method?: string; pathAndQuery?: string }
-export interface CorpusExchange {
-  id: string
-  arm: 'control' | 'probe' | 'setup' | 'cleanup'
-  method: string
-  pathAndQuery: string
-  persona: string | null
-  status: number
-  mediaType?: string
-  responseHeaders: Record<string, string>
-  body?: string
-  requestJson?: unknown
-  requestHeaders?: Record<string, string>
-  originOverride?: string
-  actorRoleLabel?: string
-  startedAtOffsetMs?: number
-  endedAtOffsetMs?: number
-  emittedCapabilities?: string[]
-  consumedCapabilities?: string[]
-  cryptoAttestations?: HostTranscriptEntry['cryptoAttestations']
-  replayAttempt?: HostTranscriptEntry['replayAttempt']
-  wireCredentialProvenance?: ReceiptTranscriptEntry['wireCredentialProvenance']
-  /** Request values the host recorded injecting (sha256 hex; a consumed capability's minted value). */
-  injectedRequestDigests?: string[]
-  /**
-   * The host-stamped persona: `null` is a persona-less send whose principal the host tracks only through the capability
-   * it consumed (the live `actorPersona` of a capability-derived probe); absent = the persona or capability-ref fold.
-   */
-  actorPersona?: null
-  hostSeq?: number
-}
 export interface CorpusComposite {
   causalEdges?: CompositeProofReceipt['causalEdges']
   chainId: string
@@ -142,19 +108,10 @@ export interface CorpusCase {
   routeRefs?: Record<string, string>
 }
 
-/** Kernel verdict of one replay: `reason` is the stable rejection signature (`stage/rejecter` or `proof_receipt/rule:code`). */
+/** Kernel verdict of one replay: `reason` is the stable rejection signature (`stage/rejecter` or `proof_receipt/rule:code[:reasonCode]`). */
 export interface ReplayVerdict {
   readonly confirmed: boolean
   readonly reason: string
-}
-
-const parseJson = (b: string | undefined): unknown => {
-  if (b === undefined) return undefined
-  try {
-    return JSON.parse(b) as unknown
-  } catch {
-    return undefined // a non-JSON wire body carries no `json` plane (same as the parity pin)
-  }
 }
 
 function grantFor(
@@ -180,81 +137,6 @@ function grantFor(
       ]),
     ),
   }
-}
-
-function impactStep(
-  ex: CorpusExchange,
-  p: CorpusPersona | undefined,
-  capActor: string | null,
-): ImpactStep {
-  const json = parseJson(ex.body)
-  return {
-    id: ex.id,
-    arm: ex.arm,
-    method: ex.method,
-    route: ex.pathAndQuery.split('?')[0] ?? '/',
-    pathAndQuery: ex.pathAndQuery,
-    status: ex.status,
-    actor: {
-      handle: p?.handle ?? capActor,
-      role: p?.role ?? null,
-      tenant: p?.tenant ?? null,
-      auth: (p?.auth ?? (capActor ? 'bearer' : 'unknown')) as ImpactStep['actor']['auth'],
-      sameSite: null,
-    },
-    ...(json !== undefined ? { json } : {}),
-    body: ex.body,
-    ...(ex.requestJson !== undefined ? { requestJson: ex.requestJson } : {}),
-    requestHeaders: {
-      ...(p ? { [p.headerName]: p.headerValue } : {}),
-      ...(ex.requestHeaders ?? {}),
-    },
-    responseHeaders: ex.responseHeaders,
-  }
-}
-
-function compositeEntries(
-  c: CorpusCase,
-  comp: CorpusComposite,
-  capHandle: string | null,
-): HostTranscriptEntry[] {
-  const byHandle = new Map(c.personas.map(p => [p.handle, p]))
-  let ts = BASE_TS
-  return c.exchanges.map((ex, i) => {
-    ts = comp.hostClocks ? BASE_TS + (ex.startedAtOffsetMs ?? 0) : ts + 250
-    const clock = comp.hostClocks
-      ? { startedAt: ts, endedAt: BASE_TS + (ex.endedAtOffsetMs ?? 0) }
-      : {}
-    const p = ex.persona ? byHandle.get(ex.persona) : undefined
-    const emitted =
-      ex.emittedCapabilities ?? (capHandle && ex.id === 'hop1_ex' ? [capHandle] : undefined)
-    const consumed =
-      ex.consumedCapabilities ?? (capHandle && ex.id === 'hop2_prb' ? [capHandle] : undefined)
-    const capActor = !p && consumed?.length ? consumed[0]! : null
-    const base: HostTranscriptEntry = {
-      exchangeId: ex.id,
-      step: impactStep(ex, p, capActor),
-      seq: i + 1,
-      origin: ex.originOverride ?? REPLAY_ORIGIN,
-      timestampMs: ts,
-      actorPersona: ex.actorPersona === null ? null : (p?.handle ?? capActor),
-      actorRoleLabel:
-        ex.actorRoleLabel !== undefined ? ex.actorRoleLabel || null : (p?.roleLabel ?? null),
-      cleanSession: true,
-      ...(emitted?.length ? { emittedCapabilities: emitted } : {}),
-      ...(consumed?.length ? { consumedCapabilities: consumed } : {}),
-      ...(ex.cryptoAttestations ? { cryptoAttestations: ex.cryptoAttestations } : {}),
-      ...(ex.replayAttempt ? { replayAttempt: ex.replayAttempt } : {}),
-      ...(ex.wireCredentialProvenance
-        ? { wireCredentialProvenance: ex.wireCredentialProvenance }
-        : {}),
-      ...(ex.injectedRequestDigests?.length
-        ? { injectedRequestDigests: ex.injectedRequestDigests }
-        : {}),
-      ...clock,
-    }
-    return { ...base, hostSignature: signHostRecord(base, SIGNING_KEY) }
-  })
 }
 
 type Hop = CompositeProofReceipt['hops'][number]
@@ -386,7 +268,7 @@ function compositeVerdict(c: CorpusCase, comp: CorpusComposite): ReplayVerdict {
   const hostOpts = buildCompositeVerifyOptionsFromGrant(grantFor(c.personas))
   const res = verifyCompositeReceipt(
     receipt,
-    { entries: compositeEntries(c, comp, capHandle) },
+    { entries: compositeEntries(c, comp.hostClocks ?? false, capHandle, SIGNING_KEY) },
     {
       ...(hostOpts?.accountAliases ? hostOpts : {}),
       signingKey: SIGNING_KEY,
@@ -418,17 +300,7 @@ function receiptOobEvents(events: readonly CorpusOobEvent[]): ReceiptOobEvent[] 
 }
 
 function proofReceiptVerdict(c: CorpusCase, pr: CorpusProofReceipt): ReplayVerdict {
-  const byHandle = new Map(c.personas.map(p => [p.handle, p]))
-  const entries: ReceiptTranscriptEntry[] = c.exchanges.map((ex, idx) => ({
-    exchangeId: ex.id,
-    seq: ex.hostSeq ?? idx + 1,
-    origin: ex.originOverride ?? REPLAY_ORIGIN,
-    timestampMs: BASE_TS + idx * 100,
-    ...(ex.wireCredentialProvenance
-      ? { wireCredentialProvenance: ex.wireCredentialProvenance }
-      : {}),
-    step: impactStep(ex, ex.persona ? byHandle.get(ex.persona) : undefined, null),
-  }))
+  const entries = proofReceiptEntries(c)
   const probeEx = c.exchanges.find(e => e.arm === 'probe') ?? c.exchanges.at(-1)
   if (!probeEx) return { confirmed: false, reason: 'replay/empty_transcript' }
   const receipt: ProofReceipt = {
@@ -445,12 +317,11 @@ function proofReceiptVerdict(c: CorpusCase, pr: CorpusProofReceipt): ReplayVerdi
   }
   const oobEvents = receiptOobEvents(pr.oobEvents ?? [])
   const res = verifyReceipt(receipt, { entries, ...(oobEvents.length > 0 ? { oobEvents } : {}) })
-  return {
-    confirmed: res.confirmed,
-    reason: res.confirmed
-      ? 'confirmed'
-      : `proof_receipt/${res.rule ?? '-'}:${res.failureCode ?? '-'}`,
-  }
+  if (res.confirmed) return { confirmed: true, reason: 'confirmed' }
+  // Host-emitted structured reason codes (`<snake_code>: ...`) refine the coarse failure code, as in the pinned signature.
+  const reasonCode = /^([a-z][a-z0-9]*(?:_[a-z0-9]+)+):/.exec(res.reason)?.[1]
+  const code = `${res.failureCode ?? '-'}${reasonCode ? `:${reasonCode}` : ''}`
+  return { confirmed: false, reason: `proof_receipt/${res.rule ?? '-'}:${code}` }
 }
 
 /** Needs host-minted oracle inputs (boolean pair, timing, redirect canary, browser trace, conserved balance): not replayable. */

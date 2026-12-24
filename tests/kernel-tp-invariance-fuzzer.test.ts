@@ -10,6 +10,9 @@
  *   mirror-decoy FP, zero baseline regressions, < 5s) and prints the ranked FN death-map; usage errors exit 2.
  * - Fail closed: a synthetic evaluator that confirms a transformed clean twin yields a mirror-decoy FP (clean twins are
  *   never baselined); a TP cell recorded as surviving that drops is a regression the baseline refuses to record.
+ * - FP identity miss: an untransformed clean twin that confirms is reported whatever its transformed replays do, and the
+ *   real CLI exits 1 on it.
+ * - Shared entry builder: broker wire facts reach the kernel verbatim and the replay reproduces the parity pin signatures.
  * - `--cassettes`: the CLI fuzzes a real-process Proof-GT cassette pair (confirmed RBAC TP + rejecting clean twin) through
  *   the write-back view at `mirrorDecoyFp === 0`; unreadable cassettes / `--update-baseline` exit 2.
  */
@@ -27,6 +30,8 @@ import {
   applyToFixture,
   BASELINE_SCHEMA,
   diffBaseline,
+  discoverFixtures,
+  kernelEvaluate,
   nextBaseline,
   parseBaseline,
   runFuzz,
@@ -41,7 +46,14 @@ import {
   renderDeathMap,
   type TpInvarianceReport,
 } from '../scripts/lib/tp-invariance-report.mts'
-import type { CorpusCase, CorpusExchange } from '../scripts/lib/tp-invariance-replay.mts'
+import { proofReceiptEntries } from '../scripts/lib/corpus-entry-builder.mts'
+import {
+  loadCorpus,
+  replayCase,
+  replayRoute,
+  type CorpusCase,
+  type CorpusExchange,
+} from '../scripts/lib/tp-invariance-replay.mts'
 import { STACK_MIN_EFFECTIVE, TOP_STACKS } from '../scripts/lib/tp-invariance-stacks.mts'
 import {
   empiricalTransform,
@@ -106,7 +118,10 @@ test('real process: corpus replay exits 0 with zero new mirror-decoy FP, zero re
   const md = join(tmp, 'death-map.md')
   const res = runCli(['--json', json, '--death-map', md])
   assert.equal(res.status, 0, res.stderr)
-  assert.match(res.stderr, /mirrorDecoyFp=0 /)
+  assert.match(
+    res.stderr,
+    /mirrorDecoyFp=0 regressions=0 healed=0 unbaselined=0 fpIdentityMisses=0 /,
+  )
   const report = JSON.parse(readFileSync(json, 'utf8')) as TpInvarianceReport & {
     elapsedMs: number
     cpuMs: number
@@ -116,6 +131,8 @@ test('real process: corpus replay exits 0 with zero new mirror-decoy FP, zero re
     report.single.mirrorDecoyFp + report.combo.mirrorDecoyFp + report.stack.mirrorDecoyFp,
     0,
   )
+  assert.deepEqual(report.identityMisses, [], 'every fixture replays to its corpus label')
+  assert.equal(report.fpIdentityMisses, 0)
   assert.deepEqual(report.baseline.regressions, [])
   // `<5s` compute budget: whole-process CPU time (wall time is reported); asserted only in the perf lane.
   checkPerfBudget({
@@ -249,6 +266,91 @@ test('synthetic FP injection: a confirming transformed clean twin fails closed a
   const clean = runFuzz([fixtureOf(tp), fixtureOf(fp)], sound, { combos: true, exhaustive: false })
   assert.equal(buildReport(clean, diffBaseline(clean, empty)).mirrorDecoyFp, 0)
   assert.deepEqual(clean.identityMisses, [])
+})
+
+// ---------------------------------------------------------------- FP identity misses (fail closed)
+test('FP identity miss: a confirming untransformed clean twin is reported even when every transformed replay rejects', () => {
+  const tp = syntheticCase('synthetic-tp', 'tp')
+  const fp = syntheticCase('synthetic-fp', 'fp')
+  const original = JSON.stringify(fp)
+  const run = runFuzz(
+    [fixtureOf(tp), fixtureOf(fp)],
+    c => ({ confirmed: c.side === 'tp' || JSON.stringify(c) === original, reason: 'synthetic' }),
+    { combos: false, exhaustive: false },
+  )
+  assert.deepEqual(run.identityMisses, [
+    { id: 'synthetic-fp', side: 'fp', confirmed: true, reason: 'synthetic' },
+  ])
+  assert.ok(run.cells.length > 0 && run.cells.every(c => c.side === 'tp'), 'a miss is never fuzzed')
+  const report = buildReport(run, diffBaseline(run, null))
+  assert.deepEqual([report.fpIdentityMisses, report.mirrorDecoyFp], [1, 0])
+})
+
+test('real process: a confirming untransformed clean twin exits 1 with FP_IDENTITY_MISS', () => {
+  const path = join(tmp, 'identity-miss.jsonl')
+  const records = [
+    cassette('rbac-tp', false, OWNER_FP),
+    cassette('rbac-twin', true, MEMBER_FP),
+    cassette('rbac-confirming-twin', true, OWNER_FP),
+  ]
+  writeFileSync(path, `${records.map(r => JSON.stringify(r)).join('\n')}\n`)
+  const res = runCli(['--cassettes', path])
+  assert.equal(res.status, 1, res.stderr)
+  assert.match(res.stderr, /^FP_IDENTITY_MISS .*"rbac-confirming-twin"/m)
+  assert.match(res.stderr, / mirrorDecoyFp=0 .* fpIdentityMisses=1 /)
+  // With no other fixture the run is also vacuous: the false positive still decides the exit code.
+  writeFileSync(path, `${JSON.stringify(records[2])}\n`)
+  assert.equal(runCli(['--cassettes', path]).status, 1)
+})
+
+// ---------------------------------------------------------------- shared corpus entry builder
+const WIRE_FACTS = ['wireAuthCustody', 'csrfWireBinding', 'binaryUploadCanariesCarried'] as const
+
+test('entry builder: broker wire facts reach the kernel verbatim and replay reproduces the pinned signatures', () => {
+  const carriers = loadCorpus(ROOT).filter(
+    c =>
+      replayRoute(c) === 'proof_receipt' &&
+      c.side !== 'retest' &&
+      c.exchanges.some(ex => WIRE_FACTS.some(k => ex[k] !== undefined)),
+  )
+  const seen = new Set<string>()
+  let pinned = 0
+  for (const c of carriers) {
+    for (const [i, entry] of proofReceiptEntries(c).entries()) {
+      const ex = c.exchanges[i]!
+      for (const k of WIRE_FACTS) {
+        assert.deepEqual(entry[k], ex[k], `${c.id}/${ex.id}: ${k}`)
+        if (ex[k] !== undefined) seen.add(k)
+      }
+      if (ex.wireAuthCustody)
+        assert.deepEqual(entry.step.requestHeaders, ex.requestHeaders ?? {}, `${c.id}/${ex.id}`)
+    }
+    const v = replayCase(c)
+    assert.equal(v.confirmed, c.expected.confirmed, `${c.id}: ${v.reason}`)
+    if (c.side !== 'fp') continue
+    const pin = JSON.parse(
+      readFileSync(join(ROOT, 'tests/parity/pin-signatures', `${c.id}.json`), 'utf8'),
+    ) as { signature: string }
+    // A case the parity pin replays through a specialized oracle table is pinned to that oracle's signature.
+    if (!pin.signature.startsWith('proof_receipt/')) continue
+    assert.equal(v.reason, pin.signature, c.id)
+    pinned++
+  }
+  assert.ok(pinned > 0, 'no pinned signature compared')
+  assert.deepEqual([...seen].sort(), [...WIRE_FACTS].sort(), 'a wire fact no replayed case carries')
+})
+
+test('entry builder: dropping broker custody turns a rejecting corpus twin into a detected FP identity miss', () => {
+  const twin = discoverFixtures(loadCorpus(ROOT)).find(
+    f => f.id === 'r305-abn-r8-live-atoms-only-no-setcookie-fp',
+  )!
+  const opts = { combos: false, exhaustive: false }
+  assert.deepEqual(runFuzz([twin], kernelEvaluate, opts).identityMisses, [])
+  const stripped = structuredClone(twin.source)
+  for (const ex of stripped.exchanges) delete ex.wireAuthCustody
+  assert.deepEqual(runFuzz([fixtureOf(stripped)], kernelEvaluate, opts).identityMisses, [
+    { id: twin.id, side: 'fp', confirmed: true, reason: 'confirmed' },
+  ])
 })
 
 // ---------------------------------------------------------------- empirical transforms on a rich synthetic case
@@ -392,6 +494,31 @@ test('empirical transforms: documented wire shapes (denial grammars, slashless L
   const t22 = exOf(apply(empiricalTransform('T22')), 'prb')
   assert.equal(header(t22.responseHeaders, 'content-type'), 'image/webp')
   assert.equal(t22.body, exOf(richCase(), 'prb').body, 'T22 keeps the body bytes')
+})
+
+test('T17 method override: a target follows the request it names, so a verb kept by a JSON probe is kept in the target', () => {
+  const { composite, ...rest } = syntheticCase('override', 'tp')
+  const write = (id: string, arm: CorpusExchange['arm'], requestJson: unknown): CorpusExchange =>
+    rx({ id, arm, method: 'PATCH', requestJson })
+  const target = { targetMethod: 'PATCH', targetPathAndQuery: '/items/4242' }
+  const receipt = (probeBody: unknown): CorpusCase => ({
+    ...rest,
+    paths: { proofReceipt: true },
+    proofReceipt: { ...target },
+    exchanges: [write('ctl', 'control', 'title=x'), write('prb', 'probe', probeBody)],
+  })
+  const t17 = empiricalTransform('T17')
+  const json = applyToFixture(fixtureOf(receipt({ title: 'x' })), [t17])!
+  assert.deepEqual([exOf(json, 'ctl').method, exOf(json, 'prb').method], ['POST', 'PATCH'])
+  assert.deepEqual(json.proofReceipt, target)
+  const form = applyToFixture(fixtureOf(receipt('title=x')), [t17])!
+  assert.deepEqual(form.proofReceipt, { ...target, targetMethod: 'POST' })
+  const hop: CorpusCase = {
+    ...receipt('title=x'),
+    composite: { ...composite!, hop1TargetOverride: { method: 'PATCH' } },
+  }
+  const out = applyToFixture(fixtureOf(hop), [t17])!
+  assert.equal(out.composite!.hop1TargetOverride!.method, 'POST')
 })
 
 test('noise transforms T23-T26 add exactly one canary-free exchange and leave every recorded exchange untouched', () => {
@@ -585,6 +712,24 @@ test('multi-cookie-header extends a recorded cookie line and never invents one o
   }
   assert.equal(
     applyToFixture(fixtureOf(scrubbed), [transformById('session_status.multi-cookie-header')]),
+    null,
+  )
+  // Broker custody scrubs the persona line per exchange, even when the vault value is known.
+  const held: CorpusCase = {
+    ...scrubbed,
+    personas: [persona('a', 'sid=a1'), persona('b', 'sid=b2')],
+    exchanges: scrubbed.exchanges.map(e => ({
+      ...e,
+      wireAuthCustody: {
+        wireCredentialAtoms: [],
+        setCookieTransitions: [],
+        livenessAblatedAtomHmac: null,
+        hostPersonaBinding: { kind: 'unbound' },
+      },
+    })),
+  }
+  assert.equal(
+    applyToFixture(fixtureOf(held), [transformById('session_status.multi-cookie-header')]),
     null,
   )
   const recorded: CorpusCase = {
