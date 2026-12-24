@@ -18,8 +18,7 @@ import {
   censusReportOf,
   decodeCensusManifest,
 } from '../scripts/eval-unified-3tier-census.mts'
-import { DEFAULT_MODEL } from '../scripts/flash-dx-eval.mts'
-import {
+import probeSpec, {
   ARM_IDS,
   briefOf,
   dryRun,
@@ -29,6 +28,7 @@ import {
   type StratifiedReport,
   type Trial,
 } from '../scripts/flash-dx-evals/unified-tier2-stratified-fp.mts'
+import { DEFAULT_PROVIDER } from '../src/domain/provider.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
@@ -193,7 +193,7 @@ async function seedDataDir(dir: string, endpoint: string): Promise<void> {
       {
         name: 'loopback',
         endpoint,
-        model: DEFAULT_MODEL,
+        model: DEFAULT_PROVIDER.model,
         protocol: 'responses',
         key: 'sk-synthetic-loopback-key',
         priority: 100,
@@ -300,6 +300,37 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
     assert.ok(enumArm!.includes('restrictionBasis'))
     assert.ok(!freeArm!.includes('restrictionBasis'))
     assert.ok(freeArm!.includes('executedBranchPolicy'), 'only the basis enum is ablated')
+  })
+
+  test('single-turn probe spec: each arm grades its own verdict shape with the production decoder', () => {
+    const cases = loadScreenCases(null).filter(c => c.noReadback)
+    const violation = cases.find(c => c.item.expected === 'violation')!.item.id
+    const open = cases.find(c => c.item.expected === 'open')!.item.id
+    const free = {
+      violationCase: 'v',
+      steelmanDefense: 's',
+      platformGlobalAuthority: 'none',
+      executedBranchData: 'tenant_private_or_state_change',
+      executedBranchPolicy: 'restricted_or_bypassed',
+      label: 'EXPLICIT_RESTRICTION_VIOLATED',
+      citations: [],
+    }
+    const withBasis = { ...free, restrictionBasis: 'same_entity_read_restricted' }
+    const classOf = (armId: string, scenarioId: string, reply: unknown): string => {
+      const code = typeof reply === 'string' ? reply : JSON.stringify(reply)
+      const graded = probeSpec.grader({ armId, scenarioId, text: code, code })
+      return graded.pass ? 'pass' : graded.failureClass
+    }
+    assert.equal(classOf('basis_enum', violation, withBasis), 'pass')
+    assert.equal(classOf('enum_free', violation, free), 'pass')
+    assert.equal(classOf('basis_enum', violation, free), 'rejected_verdict')
+    assert.equal(classOf('enum_free', violation, withBasis), 'malformed_verdict')
+    assert.equal(classOf('enum_free', open, free), 'clean_twin_fp')
+    assert.equal(classOf('enum_free', open, 'not json'), 'reply_not_json')
+    const acquittal = { ...free, label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' }
+    assert.equal(classOf('enum_free', open, acquittal), 'pass')
+    assert.equal(classOf('enum_free', violation, acquittal), 'recall_miss')
+    assert.ok(!JSON.stringify(probeSpec.arms[1]).includes('"restrictionBasis'))
   })
 
   test('screen report: bounds, gate-on counts, lift, and incomplete strata fail closed', () => {

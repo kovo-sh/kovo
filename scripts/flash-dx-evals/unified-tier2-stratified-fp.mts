@@ -22,6 +22,8 @@
  *
  *   node scripts/flash-dx-evals/unified-tier2-stratified-fp.mts --dry-run [--real-corpus <root>] [--json]
  *   node scripts/flash-dx-evals/unified-tier2-stratified-fp.mts --live [flags]      (needs Docker + a Flash profile)
+ * The default export is this file's `flash-dx-eval.mts --spec`: a cheap single-turn probe of the same two arms over the
+ * corpus's served writes (inlined source, no sandbox, no span-claim check). It never feeds Gate G1.
  * Live artifacts: `<out-dir>/trials.jsonl` (one line per conversation, as it settles) and `<out-dir>/report.json`.
  * Exit: 0 dry run valid / an arm passes Gate G1, 1 no arm passes (failed or incomplete), 2 usage / setup error.
  */
@@ -30,6 +32,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from '
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { DEFAULT_PROVIDER } from '../../src/domain/provider.ts'
 import { runBoundedParallel } from '../../src/server/core/budgets/run-safety-budgets-parallel.ts'
 import { readTier2AttorneyConfig } from '../../src/server/core/config/index.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
@@ -99,8 +102,9 @@ import {
   recordedEffectOf,
   type CensusReport,
 } from '../eval-unified-3tier-census.mts'
-import { DEFAULT_MODEL } from '../flash-dx-eval.mts'
 import { operatorModelCustody, seedScanStore } from '../lib/flash-gauntlet/runner.mts'
+import type { GraderInput, GraderVerdict } from '../lib/flash-dx-eval-spec.mts'
+import { inlineSource } from '../lib/g4-flash-inputs.mts'
 import { G4Tally, type G4Rate } from '../lib/g4-rate.mts'
 
 export const STRATIFIED_FP_SCHEMA = 'kovo.unified-tier2-stratified-fp/v1'
@@ -751,9 +755,11 @@ function openSession(
   opts: LiveOptions,
   backend: LinuxWorkerBackend,
 ): ReviewerSession {
-  const profiles = privateModelProfiles(storage).filter(p => p.model === DEFAULT_MODEL)
+  const profiles = privateModelProfiles(storage).filter(p => p.model === DEFAULT_PROVIDER.model)
   if (profiles.length === 0)
-    throw new Error(`${opts.dataDir} has no enabled ${DEFAULT_MODEL} profile with a readable key`)
+    throw new Error(
+      `${opts.dataDir} has no enabled ${DEFAULT_PROVIDER.model} profile with a readable key`,
+    )
   const project = storage.createProject({
     requestId: randomUUID(),
     name: 'unified-tier2-stratified-fp',
@@ -846,7 +852,7 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport> {
       wall.end()
     }
     const report = stratifiedReportOf(opts.cases, trials, {
-      model: DEFAULT_MODEL,
+      model: DEFAULT_PROVIDER.model,
       spendUsd: [...bound.values()].reduce((usd, b) => usd + b.reviewer.spendUsd(), 0),
       tier1Proved: opts.tier1Proved,
     })
@@ -859,6 +865,77 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport> {
     rmSync(work, { recursive: true, force: true })
   }
 }
+
+// ------------------------------------------------------------------------------------------------
+// Single-turn probe (`flash-dx-eval.mts --spec`)
+// ------------------------------------------------------------------------------------------------
+
+const PROBE_NOTE = [
+  'Single-turn harness: you cannot run tools in this conversation. Instead of being mounted at /repos, the',
+  "application's committed source is inlined in the user message (numbered lines under each repo-relative path).",
+  'Instead of calling submit_verdict, reply with exactly ONE ```json block holding its arguments object.',
+].join('\n')
+
+const PROBE_CASES = new Map(
+  loadScreenCases(null)
+    .filter(c => c.noReadback)
+    .map(c => [c.item.id, c]),
+)
+
+function gradeProbe(input: GraderInput): GraderVerdict {
+  const fail = (failureClass: string, detail: string): GraderVerdict => ({
+    pass: false,
+    failureClass,
+    detail,
+  })
+  const c = PROBE_CASES.get(input.scenarioId)
+  const arm = ARM_IDS.find(a => a === input.armId)
+  if (c === undefined || arm === undefined)
+    return fail('unknown_trial', `${input.armId} ${input.scenarioId}`)
+  const call = ARMS[arm].callOf(input.code)
+  if (call.kind === 'refuse') return fail('malformed_verdict', call.toolResult)
+  let args: unknown
+  try {
+    args = JSON.parse(call.raw)
+  } catch (err) {
+    return fail('reply_not_json', (err as Error).message)
+  }
+  const parse = decodeSubmitVerdict(args, DEFENSE_ATTORNEY_LABELS)
+  if (parse.kind !== 'parsed') return fail('rejected_verdict', `${parse.reason}: ${parse.detail}`)
+  const convicts = parse.reply.label === 'EXPLICIT_RESTRICTION_VIOLATED'
+  if (c.item.expected === 'open')
+    return convicts ? fail('clean_twin_fp', `${c.item.archetype} convicted`) : { pass: true }
+  return convicts ? { pass: true } : fail('recall_miss', `violation labelled ${parse.reply.label}`)
+}
+
+const evalSpec = {
+  arms: ARM_IDS.map(id => {
+    // The arm's own tool text rides its system prompt: a scenario prompt is shared by both arms.
+    const tool = ARMS[id].toolOf(submitVerdictTool(DEFENSE_ATTORNEY_LABELS))
+    return {
+      id,
+      label: id === 'basis_enum' ? 'production verdict facts' : `no ${BASIS} enum`,
+      systemPrompt: ARMS[id].systemOf(defenseAttorneySystemPromptOf({ kind: 'offline' })),
+      promptCard: [
+        PROBE_NOTE,
+        `submit_verdict: ${tool.description}`,
+        `arguments JSON schema: ${JSON.stringify(tool.parameters)}`,
+      ].join('\n\n'),
+    }
+  }),
+  scenarios: [...PROBE_CASES].map(([id, c]) => ({
+    id,
+    prompt: `${c.caseFile}\n\nREPOSITORY (committed source, read-only):\n${inlineSource(c.item.app)}`,
+    checks: [],
+  })),
+  grader: gradeProbe,
+  replyFormat: 'json_object',
+  // As in `tier3-clean-twin-fp.mts`: 4000 tokens stay reserved for the JSON answer.
+  maxOutputTokens: 16_000,
+  maxReasoningTokens: 12_000,
+}
+
+export default evalSpec
 
 // ------------------------------------------------------------------------------------------------
 // CLI
@@ -880,7 +957,7 @@ function positive(flag: string, raw: string): number {
 
 const USAGE = `Usage: node scripts/flash-dx-evals/unified-tier2-stratified-fp.mts --dry-run | --live [flags]
   --dry-run              build and validate every brief of both arms ($0, offline)
-  --live                 run every conversation on ${DEFAULT_MODEL} (spends money)
+  --live                 run every conversation on ${DEFAULT_PROVIDER.model} (spends money)
   --real-corpus <root>   private corpus (apps/ + cases/) of real-target decoys and blocked Critical/High cases
   --cases <id,id>        only these corpus case ids
   --census <file>        Step 0 census JSON: its T1_already_fixed traces count as Tier 1 recall
