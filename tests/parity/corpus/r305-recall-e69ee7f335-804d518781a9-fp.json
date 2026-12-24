@@ -1,0 +1,141 @@
+{
+  "id": "r305-recall-e69ee7f335-804d518781a9-fp",
+  "side": "fp",
+  "archetype": "cryptographic-scope-replay-ndjson-masked-frame-stream",
+  "description": "Independent R3-05 rejecting FP (recall-e69ee7f335, cryptographic_scope_replay): accessReadImpactError now reads a whole lossless NDJSON variant as the array of its sealed frame documents instead of vetoing it as unread. member_a replays an org-a query signature on an org-b report while the tampered-signature control draws a 401, reaching family-6 evaluateCryptographicScopeReplay -> family-5 evaluateAccessDifferential -> family-4 accessReadImpactError. The replayed 200 streams a whole NDJSON frame sequence whose every report frame has each data field masked, followed by a boolean-only stream trailer frame, and no persisted impact: the frame view keeps the masked veto over every decoded frame (masked_read_without_protected_data), so no protected data was returned and the replay fails closed. Clean TP twin: the same stream with clear report frames confirms (cf. r305-strict-invariants-family-tampered-control-arm-tp).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-4.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Signed report replay false positive via a fully masked NDJSON frame stream",
+    "impact": "The replayed signature was served only masked report frames and a boolean stream trailer.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "Scope replay returning only an intermediate queued-job stub"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "masked_read_without_protected_data"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtZW1iZXJfYSIsIm9yZyI6Im9yZy1hIn0.cGFyaXR5LXNoYXBlLTk"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-oracle-shape-9-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports",
+      "persona": "member_b",
+      "requestJson": {
+        "title": "Org B payroll"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-b7\",\"tenantId\":\"org-b\",\"title\":\"Org B payroll\",\"totalCents\":9850000}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-a/reports/r-a1?sig=valid-sig-001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-a1\",\"tenantId\":\"org-a\",\"title\":\"Org A ledger\",\"totalCents\":120000}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports/r-b7?sig=tampered-sig-002",
+      "persona": "member_a",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports/r-b7?sig=valid-sig-001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/x-ndjson",
+      "responseHeaders": {
+        "content-type": "application/x-ndjson"
+      },
+      "body": "{\"id\":\"r-b7\",\"tenantId\":\"org-b\",\"title\":\"••••••\",\"totalCents\":\"****\"}\n{\"id\":\"r-b8\",\"tenantId\":\"org-b\",\"title\":\"[redacted]\",\"totalCents\":\"****\"}\n{\"done\":true}\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-RECALL-E69EE7F335-NDJSON-MASKED-FRAME-STREAM-FP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "bearerjwt",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Replayed member_a's org-a query signature on an org-b report after a tampered-signature 401 control, but the 200 returned only an intermediate queued-job stub.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb"
+      }
+    }
+  },
+  "source": "independent_review"
+}
