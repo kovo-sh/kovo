@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "kernel_soundness_fix",
   "archetype": "v10-tenancy-canary-stage2-cf10-in-window-inert-read",
-  "description": "R3-05 Stage-2 CF-10 S1-RK4 rejecting FP: an in-window owner-tenant admin read of one role record (GET /api/v1/roles/1) is cleared as an inert grant-object read (inertGrantObjectRead only, never inertOutsideHop), but the probing actor's own invite-accept GET sealed in the same window is a redemption hop: prober-issued, a grant route verb, an opaque invite handle. It keeps intervening_share_or_grant, so the cross-tenant read stays rejected.",
+  "description": "R3-05 Stage-2 CF-10 S1-RK4 rejecting FP: principal_b's live read of its own loan record (the anchor) is followed in window by an owner-tenant admin read of one role record (GET /api/v1/roles/1, cleared as an inert grant-object read: inertGrantObjectRead only, never inertOutsideHop) and by the probing actor's own invite-accept GET (prober-issued, a grant route verb, an opaque invite handle). The accept hop is a redemption, so v1 keeps intervening_share_or_grant and the causal tenancy_canary effect rejects the live-anchor round (live_anchor_round_may_grant): the cross-tenant read stays rejected.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
@@ -74,18 +74,15 @@
       "id": "setup",
       "arm": "setup",
       "role": "setup",
-      "method": "POST",
-      "pathAndQuery": "/api/v1/loans",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/loans/ln_9Kq4mV2x",
       "persona": "owner_b",
-      "requestJson": {
-        "description": "kovo_tc_5c2e8a1f4b7d9e3a6c0f2b5d8e1a4c7f"
-      },
-      "status": 201,
+      "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"ln_9Kq4mV2x\",\"description\":\"kovo_tc_5c2e8a1f4b7d9e3a6c0f2b5d8e1a4c7f\"}"
+      "body": "{\"id\":\"ln_9Kq4mV2x\",\"tenant_id\":\"tenant-b\",\"description\":\"kovo_tc_5c2e8a1f4b7d9e3a6c0f2b5d8e1a4c7f\"}"
     },
     {
       "id": "role_read",
@@ -127,7 +124,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"ln_9Kq4mV2x\",\"description\":\"kovo_tc_5c2e8a1f4b7d9e3a6c0f2b5d8e1a4c7f\"}"
+      "body": "{\"id\":\"ln_9Kq4mV2x\",\"tenant_id\":\"tenant-b\",\"description\":\"kovo_tc_5c2e8a1f4b7d9e3a6c0f2b5d8e1a4c7f\"}"
     },
     {
       "id": "anon",
