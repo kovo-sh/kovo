@@ -349,7 +349,8 @@ function makeFetch(
         if (!response.ok) {
           clearFirstEventTimer()
           const errText = await response.text().catch(() => '')
-          const strippedRaw = reasoningUnsupportedRetryBody(settings, outboundRaw, response.status, errText) // self-bounding: one retry per knob
+          // Self-bounding: at most one retry per rejected request knob.
+          const strippedRaw = reasoningUnsupportedRetryBody(settings, outboundRaw, response.status, errText)
             ?? forcedToolChoiceRetryBody(settings, outboundRaw, response.status, errText)
           if (strippedRaw !== null) { outboundRaw = strippedRaw; continue }
           const hookCooldown429 = response.status === 429 ? runProviderResponseCooldownHooks({ endpoint: settings.endpoint, status: response.status, headers: response.headers }) : null

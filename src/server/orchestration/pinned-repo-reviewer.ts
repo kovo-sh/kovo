@@ -505,8 +505,7 @@ export function bindPinnedRepoReviewer(
             messages.push({ role: 'user', content: LENGTH_CONTINUATION_NOTICE })
             continue
           }
-          if (textOnlyNoticed)
-            return { end: submissions.unfinished(), postRun: live.exchanges() }
+          if (textOnlyNoticed) return { end: submissions.unfinished(), postRun: live.exchanges() }
           messages.push({
             role: 'user',
             content: reviewTextOnlyNoticeOf(bashTool.function.name, verdictTool.name),

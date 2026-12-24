@@ -194,10 +194,7 @@ test('F14: a consistent report that names a contradiction verifies nothing', asy
   const naming = (claim: string) => [{ claim, evidence: 'line 2 checks a role' }]
   const decode = (contradictions: unknown, verdict: string): string =>
     decodeSpanClaimReport(JSON.stringify({ contradictions, verdict })).kind
-  assert.equal(
-    decode(naming('line 2 checks tenancy'), 'consistent'),
-    'unverifiable',
-  )
+  assert.equal(decode(naming('line 2 checks tenancy'), 'consistent'), 'unverifiable')
   assert.equal(decode([], 'consistent'), 'consistent')
   assert.equal(decode('', 'consistent'), 'unverifiable', 'free text is not a report')
   assert.equal(decode(naming('line 2'), 'contradicted'), 'contradicted')

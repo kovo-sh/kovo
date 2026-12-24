@@ -192,7 +192,11 @@ type WireBody = {
   readonly tool_choice?: unknown
   readonly input: readonly { readonly role?: string; readonly content?: unknown }[]
 }
-type Reply = { readonly text?: string; readonly call?: string; readonly fault?: Parameters<typeof writeSseReply>[2] }
+type Reply = {
+  readonly text?: string
+  readonly call?: string
+  readonly fault?: Parameters<typeof writeSseReply>[2]
+}
 type Answer = (body: WireBody, call: number, res: ServerResponse) => Reply | 'answered'
 
 /** The real reviewer over a pinned repo, its model scripted behind a loopback `/v1/responses` server. */

@@ -11,7 +11,7 @@
  */
 import type { ProviderProtocol, ProviderSettings } from '../../../domain.ts'
 import { assertNever } from '../../run-status.ts'
-import { MAX_REASONING_CAPABILITY_ENTRIES } from './reasoning-capability.ts'
+import { capabilityKey, MAX_REASONING_CAPABILITY_ENTRIES } from './reasoning-capability.ts'
 
 type CapabilitySettings = Pick<ProviderSettings, 'endpoint' | 'model'>
 
@@ -24,9 +24,7 @@ const TOOL_CHOICE_FIELD = 'tool_choice'
 export function toolChoiceOptionOf(
   protocol: ProviderProtocol,
   choice: TurnToolChoice,
-):
-  | { readonly toolChoice?: 'none' | 'required' }
-  | { readonly toolChoice: 'any' } {
+): { readonly toolChoice?: 'none' | 'required' } | { readonly toolChoice: 'any' } {
   switch (choice) {
     case 'auto':
       return {}
@@ -42,9 +40,6 @@ export function toolChoiceOptionOf(
 /** Pairs that refused a forced choice; shares the reasoning-capability cache bound (oldest evicted on overflow). */
 const refusingPairs = new Set<string>()
 
-const pairKey = (s: CapabilitySettings): string =>
-  `${s.endpoint.trim().replace(/\/+$/, '').toLowerCase()}\u0000${s.model.trim()}`
-
 /** The body without its forced `tool_choice`, or `null` when it forces nothing. */
 function withoutForcedChoice(rawBody: string): string | null {
   if (!rawBody.includes(`"${TOOL_CHOICE_FIELD}"`)) return null
@@ -56,8 +51,11 @@ function withoutForcedChoice(rawBody: string): string | null {
 }
 
 /** Pre-egress: drop the forced choice for a pair that already refused one. */
-export function withForcedToolChoiceCapability(settings: CapabilitySettings, rawBody: string): string {
-  if (!refusingPairs.has(pairKey(settings))) return rawBody
+export function withForcedToolChoiceCapability(
+  settings: CapabilitySettings,
+  rawBody: string,
+): string {
+  if (!refusingPairs.has(capabilityKey(settings))) return rawBody
   return withoutForcedChoice(rawBody) ?? rawBody
 }
 
@@ -76,6 +74,6 @@ export function forcedToolChoiceRetryBody(
     if (oldest.done) break
     refusingPairs.delete(oldest.value)
   }
-  refusingPairs.add(pairKey(settings))
+  refusingPairs.add(capabilityKey(settings))
   return stripped
 }

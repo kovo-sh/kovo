@@ -15,7 +15,11 @@
  * line-leading `#[` line, tagged `ATTRIBUTE_OR_COMMENT_MARK`, so the span-claim check can see a guard attribute.
  */
 import { extname } from 'node:path'
-import { ATTRIBUTE_OR_COMMENT_MARK, MASKED_SOURCE_MARK, type SourceLiveness } from './span-attestor.ts'
+import {
+  ATTRIBUTE_OR_COMMENT_MARK,
+  MASKED_SOURCE_MARK,
+  type SourceLiveness,
+} from './span-attestor.ts'
 
 /** Prose document formats: every line is text for humans, never code the app executes. */
 // @syntactic-regex: wire-grammar IANA media-type file extensions of prose document formats — never authz / role / tenancy vocabulary

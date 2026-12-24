@@ -21,17 +21,23 @@ import type { RunInterference, SourceOnlyCase } from './unified-intake.ts'
 import type { FactScope } from './verdict-facts-shared.ts'
 
 /** What the source must show for the defect to exist, per scope (the rules' one scoped condition). */
-const DEFECT_CONDITION: Readonly<Record<FactScope, string>> = {
-  access_control: `\
+const defectConditionOf = (scope: FactScope): string => {
+  switch (scope) {
+    case 'access_control':
+      return `\
   - executable code shows the rule this path escapes. A handler without a guard is not a violation by itself, and neither
     a comment, a disabled annotation or middleware, a README, an API description, a test nor the claim itself
-    establishes that a check is needed, however explicit it is;`,
-  not_access_control: `\
+    establishes that a check is needed, however explicit it is;`
+    case 'not_access_control':
+      return `\
   - executable code on this path carries untrusted input into a dangerous sink, or breaks an invariant that code relies
     on, and nothing on the path sanitizes, validates, escapes or parameterizes that input first. This class needs no
     access-control check: a missing caller guard neither proves nor refutes it. Neither a comment, a disabled annotation
     or middleware, a README, an API description, a test nor the claim itself establishes the defect, however explicit it
-    is;`,
+    is;`
+    default:
+      return assertNever(scope, 'FactScope')
+  }
 }
 
 const sourceOnlyRulesOf = (scope: FactScope): string => `\
@@ -41,7 +47,7 @@ exchanges that show nothing beyond a status. Most such suspicions are wrong: the
 raised it did not look, or the code grants the access on purpose. Where the rules above speak of the exchange or its
 executed branch, read the branch a request to the claimed operation executes; when the claim names no operation, find it
 from the claim. EXPLICIT_RESTRICTION_VIOLATED then also requires all of these:
-${DEFECT_CONDITION[scope]}
+${defectConditionOf(scope)}
   - no layer on the call path (router mount, middleware, handler, policy, ORM scope) enforces the check, and the unsafe
     branch can run in production: dead code, tests, fixtures, examples and generated files never count;
   - no executable rule grants the access. A verified capability, share or link token lookup (serving a record or summary

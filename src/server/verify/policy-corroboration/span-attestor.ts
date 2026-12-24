@@ -116,22 +116,28 @@ const sha256Hex = (data: string | Buffer): string => createHash('sha256').update
 const git = (repo: PinnedRepo, args: readonly string[]): Buffer =>
   gitRun(['--git-dir', repo.gitDir, ...args])
 
-/** The mount and working-directory prefixes `rg` prints for a file under the reviewer's `/repos`. */
-const CITED_PATH_PREFIXES = ['/repos/', './'] as const
-
-/** `path` without its ONE leading mount prefix; whatever remains still passes every check of `jailedPath`. */
+/**
+ * `path` without the ONE leading prefix `rg` prints for a file under the reviewer's `/repos` (the mount itself, or `./`
+ * from inside it); whatever remains still passes every check of `jailedPath`.
+ */
 function repoRelativeOf(path: string): string {
-  const prefix = CITED_PATH_PREFIXES.find(p => path.startsWith(p))
-  return prefix === undefined ? path : path.slice(prefix.length)
+  if (path.startsWith('/repos/')) return path.slice('/repos/'.length)
+  return path.startsWith('./') ? path.slice('./'.length) : path
 }
 
 /** The lexical jail: a normalized repo-relative POSIX path, else `null` (escape / secret / malformed). */
 function jailedPath(path: string): string | null {
   const relative = repoRelativeOf(path)
-  if (relative === '' || relative.includes('\0') || relative.includes('\\') || posix.isAbsolute(relative))
+  if (
+    relative === '' ||
+    relative.includes('\0') ||
+    relative.includes('\\') ||
+    posix.isAbsolute(relative)
+  )
     return null
   const normalized = posix.normalize(relative)
-  if (normalized !== relative || normalized === '.' || normalized.split('/').includes('..')) return null
+  if (normalized !== relative || normalized === '.' || normalized.split('/').includes('..'))
+    return null
   return isSecretWorkspacePath(normalized) ? null : normalized
 }
 

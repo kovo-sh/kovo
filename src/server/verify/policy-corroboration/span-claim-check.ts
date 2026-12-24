@@ -143,7 +143,6 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
 export const SPAN_CLAIM_TOOL_NAME = 'report_span_check'
 const VERDICTS = ['consistent', 'contradicted'] as const
 const REPORT_KEYS: readonly string[] = ['contradictions', 'verdict']
-const CONTRADICTION_KEYS: readonly string[] = ['claim', 'evidence']
 
 /** Provider-neutral tool schema (the `{ name, description, parameters }` shape the attorney's tools use). */
 export const SPAN_CLAIM_TOOL = Object.freeze({
@@ -160,7 +159,7 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
         items: {
           type: 'object',
           properties: { claim: { type: 'string' }, evidence: { type: 'string' } },
-          required: [...CONTRADICTION_KEYS],
+          required: ['claim', 'evidence'],
           additionalProperties: false,
         },
       },
@@ -172,13 +171,19 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
 })
 
 /** What an `executable_production_code` requirement needs from the cited spans, per scope (the prompt's one scoped clause). */
-const REQUIREMENT_CLAUSE: Readonly<Record<FactScope, string>> = {
-  access_control: `when requirementBasis is
-executable_production_code yet no cited span holds executable code that establishes the check;`,
-  not_access_control: `when requirementBasis is
+const requirementClauseOf = (scope: FactScope): string => {
+  switch (scope) {
+    case 'access_control':
+      return `when requirementBasis is
+executable_production_code yet no cited span holds executable code that establishes the check;`
+    case 'not_access_control':
+      return `when requirementBasis is
 executable_production_code yet no cited span holds executable code that carries the untrusted input into the sink or
 breaks the invariant violationCase names, or a cited line sanitizes, validates or parameterizes that input before it
-(no caller check is needed for this class: its absence is not a contradiction);`,
+(no caller check is needed for this class: its absence is not a contradiction);`
+    default:
+      return assertNever(scope, 'FactScope')
+  }
 }
 
 /** The check's system prompt for one scope (fresh context: no case file, no label, no attorney conversation). */
@@ -220,7 +225,7 @@ static defaults or metadata; when restrictionBasis is same_entity_read_restricte
 different entity or only writes; when restrictionBasis is same_entity_same_operation_restricted yet the PROBE is a read, or
 every cited restriction guards a different entity, only reads, a write that covers more fields or actions than the
 unguarded_path lines change (this route is then a narrower dedicated one), or another kind of operation (an update,
-delete or decision guard cited against a create, including a create inside a container); ${REQUIREMENT_CLAUSE[scope]} \
+delete or decision guard cited against a create, including a create inside a container); ${requirementClauseOf(scope)} \
 when it calls a lower or unknown refusedRank an equal-or-higher-ranked refusal; or
 when it rests a restriction or denial at probe time on a POST-RUN request, or presents one as recorded by the scan (a
 claim that only mentions a POST-RUN request as a later observation is not contradicted).
@@ -302,9 +307,10 @@ function contradictionLinesOf(raw: unknown): readonly string[] | null {
   if (!Array.isArray(raw)) return null
   const lines: string[] = []
   for (const entry of raw as readonly unknown[]) {
-    if (!isRecord(entry) || Object.keys(entry).some(k => !CONTRADICTION_KEYS.includes(k))) return null
-    const { claim, evidence } = entry
+    if (!isRecord(entry)) return null
+    const { claim, evidence, ...unexpected } = entry
     if (typeof claim !== 'string' || typeof evidence !== 'string') return null
+    if (Object.keys(unexpected).length > 0) return null
     lines.push(`${claim.trim()} -> ${evidence.trim()}`)
   }
   return lines

@@ -198,7 +198,8 @@ const sourceVerdict = (
   })
 const spanReport = (evidence = ''): MockReply =>
   call('report_span_check', {
-    contradictions: evidence === '' ? [] : [{ claim: 'The cited lines carry the claim.', evidence }],
+    contradictions:
+      evidence === '' ? [] : [{ claim: 'The cited lines carry the claim.', evidence }],
     verdict: evidence === '' ? 'consistent' : 'contradicted',
   })
 const openVerdict = (): MockReply =>
