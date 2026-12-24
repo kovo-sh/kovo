@@ -26,7 +26,10 @@ import {
   type ImpactStep,
 } from '../../oracle-invariants.ts'
 import { uncitedBooleanPairRound } from '../../proof-kernel/boolean-differential.ts'
-import { crossTenantReadBindsVictimRecord } from '../../proof-kernel/publicness.ts'
+import {
+  crossTenantReadBindsVictimRecord,
+  probeOwnsServedRecord,
+} from '../../proof-kernel/publicness.ts'
 import { evaluateOriginParity } from '../../v8-oracle-families.ts'
 import { isCrossTenantClass } from '../support/conversion-guards.ts'
 import { deriveImpactRemediationCode } from '../../retry-governor.ts'
@@ -442,7 +445,13 @@ export function verifyReceipt(
     impactClass: impactClass!,
     steps: citedEntries.map(winStep),
     allTranscriptSteps,
-    requiredRole: deriveHostObservedRequiredRole(steps, impactClass, mutatingProbe, routeOf),
+    requiredRole: deriveHostObservedRequiredRole(
+      steps,
+      impactClass,
+      mutatingProbe,
+      routeOf,
+      probeOwnsServedRecord,
+    ),
     // BH48: a deletion's victim tenant comes only from foreign-tenant reads of the deleted object itself
     // (`exactResourceKey`): a pre-delete 2xx and a post-delete 404/410. A 404 on the id after reading an
     // unrelated record is tenant isolation, and it must never set crossTenant for the caller's own delete.

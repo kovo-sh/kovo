@@ -8,6 +8,7 @@ import { describe, it } from 'node:test'
 import { collectCitedReceiptExchanges } from '../src/server/composite-terminal.ts'
 import type { CompositeProofReceipt, HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { deriveHostObservedRequiredRole } from '../src/server/evidence-provenance.ts'
+import { probeOwnsServedRecord } from '../src/server/proof-kernel/publicness.ts'
 import {
   boundReadbackPair,
   sameImpactTarget,
@@ -68,7 +69,7 @@ describe('required role is derived only from a control bound to the disclosing r
 
   it('rejects an admin read of another object on the same query-string route', () => {
     const steps = [probe, control('/api/tokens?user_id=7')]
-    assert.equal(deriveHostObservedRequiredRole(steps, 'disclosure', undefined, routeOf), null)
+    assert.equal(deriveHostObservedRequiredRole(steps, 'disclosure', undefined, routeOf, probeOwnsServedRecord), null)
   })
 
   it('rejects an admin control that is another GraphQL operation on the shared endpoint', () => {
@@ -80,12 +81,12 @@ describe('required role is derived only from a control bound to the disclosing r
       ...gql('{ myTokens { token } }'),
     }
     const c = control('/graphql', { method: 'POST', ...gql('{ tokenPolicy { masked } }') })
-    assert.equal(deriveHostObservedRequiredRole([p, c], 'disclosure', undefined, routeOf), null)
+    assert.equal(deriveHostObservedRequiredRole([p, c], 'disclosure', undefined, routeOf, probeOwnsServedRecord), null)
   })
 
   it('clean twin: an admin read of the same object still yields the required role', () => {
     const steps = [probe, control('/api/tokens?user_id=42')]
-    assert.equal(deriveHostObservedRequiredRole(steps, 'disclosure', undefined, routeOf), 'admin')
+    assert.equal(deriveHostObservedRequiredRole(steps, 'disclosure', undefined, routeOf, probeOwnsServedRecord), 'admin')
   })
 })
 

@@ -24,7 +24,6 @@ import {
   type ImpactStep,
   type RoleName,
 } from './oracle-invariants.ts'
-import { probeOwnsServedRecord } from './proof-kernel/publicness.ts'
 import type {
   ProofReceipt,
   ReceiptBrowserTrace,
@@ -495,13 +494,15 @@ export function deriveHostObservedDeletionTenant(
  * Host-derived required role strictly from host-recorded transcript steps (zero worker `requiredRole` scalars). C-BIND-2C:
  * the higher-role 2xx control must be bound to the disclosing probe's exact object and operation (`bindEvidence`), never
  * merely share its route template (another object or another GraphQL operation on the same path is no role witness).
- * A probe reading its own host-attested record (`probeOwnsServedRecord`) never derives one.
+ * A probe reading its own host-attested record (the caller's `probeOwnsServedRecord`, proof-kernel publicness) never
+ * derives one.
  */
 export function deriveHostObservedRequiredRole(
   steps: readonly ImpactStep[],
   impactClass: ImpactClass | undefined,
   mutatingProbe: ImpactStep | undefined,
   routeOfStep: (step: ImpactStep) => string,
+  probeOwnsServedRecord: (probe: ImpactStep, steps: readonly ImpactStep[]) => boolean,
 ): RoleName | null {
   if (impactClass === 'disclosure' && !mutatingProbe) {
     const okProbes = steps.filter(
