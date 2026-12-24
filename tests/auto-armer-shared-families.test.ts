@@ -115,6 +115,7 @@ const claim = (over: Partial<TenancyRejectionClaim> = {}): TenancyRejectionClaim
   victimSetup: CREATE,
   beforeRead: undefined,
   afterRead: undefined,
+  probeJarReplay: { kind: 'ineligible', reason: 'no_peer_baseline' },
   mutationMint: undefined,
   victimTenant: 't-a',
   citations: undefined,
@@ -394,13 +395,45 @@ describe('tenancy family: rejection routing', () => {
   })
 
   test('any other rejection keeps the round verdict untouched', async () => {
-    for (const rejectedBy of [null, 'missing_attacker_baseline_control']) {
+    for (const rejectedBy of [null, 'probe_target_object_mismatch']) {
       const { ports, counters, replays, calls } = fakePorts({})
       assert.deepEqual(await autoArmTenancyRejection(claim({ rejectedBy }), ENABLED, ports), {
         kind: 'kept',
         note: '',
       })
       assert.deepEqual([counters, replays, calls.reanchor, calls.witness], [[], [], 0, 0])
+    }
+  })
+
+  test('an unbound peer baseline re-settles once on the probe replayed under its jar, else keeps the round', async () => {
+    const unbound = { rejectedBy: 'missing_attacker_baseline_control' }
+    const prefix = 'coding_prove.tenancy.jar_replay'
+    const none = fakePorts({})
+    const ineligible = claim({
+      ...unbound,
+      probeJarReplay: { kind: 'ineligible', reason: 'not_jar_only_drift' },
+    })
+    assert.deepEqual(await autoArmTenancyRejection(ineligible, ENABLED, none.ports), {
+      kind: 'kept',
+      note: '',
+    })
+    assert.deepEqual(
+      [none.counters, none.calls.resettle],
+      [[`${prefix}.ineligible.not_jar_only_drift`], 0],
+    )
+    const replayed = claim({ ...unbound, probeJarReplay: { kind: 'replayed', exchange: PROBE } })
+    for (const [confirmed, outcome] of [
+      [true, 'recovered'],
+      [false, 'still_rejected'],
+    ] as const) {
+      const r = result(confirmed, confirmed ? 'confirmed' : 'missing_attacker_baseline_control')
+      const { ports, counters, calls } = fakePorts({ resettled: r })
+      const armed = await autoArmTenancyRejection(replayed, ENABLED, ports)
+      assert.deepEqual(
+        armed,
+        confirmed ? { kind: 'settled', result: r } : { kind: 'kept', note: '' },
+      )
+      assert.deepEqual([counters, calls.resettle], [[`${prefix}.${outcome}`], 1])
     }
   })
 

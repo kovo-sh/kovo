@@ -44,6 +44,7 @@ import {
   type SettledAfterRead,
   type SettlementProbeSelection,
 } from './support/settlement-probe.ts'
+import { replayProbeOnBaselineJar, type JarReplayOutcome } from './prove-jar-snapshot-replay.ts'
 import { missingOwnerCanaryDiagnostic } from './prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 import { TENANCY_ANCHOR_DIAG_COUNTERS, tenancyAnchorFactsNote } from './prove-request-targets.ts'
@@ -169,7 +170,9 @@ export async function settleTenancy(
     const probes = state.exchanges.filter(e => e.roleTag === 'probe')
     return probes.length === 1 ? probes[0]! : null
   }
-  if (read && state.dbRowSnapshots.read !== null) {
+  // A jar-replayed re-settlement re-judges the HTTP canary claim only: its first settlement already ran the DB legs.
+  const firstSettlement = settledAfterRead.kind === 'recorded'
+  if (read && firstSettlement && state.dbRowSnapshots.read !== null) {
     core.onCounter?.('coding_prove.db_row_read.settled_open_first')
     const open = await settleOpenDbRowRead({
       core,
@@ -181,7 +184,7 @@ export async function settleTenancy(
     if (open.kind === 'confirmed') return open.result
   }
   const result = await settleTenancyCanary(plan, core, state, input, reanchor, settledAfterRead)
-  if (!read || result.confirmed) return result
+  if (!read || !firstSettlement || result.confirmed) return result
   const db = await settleBracketedDbRowRead({
     core,
     plan,
@@ -320,7 +323,9 @@ async function settleTenancyCanary(
     return withRejectFacts(rejected, mode === 'read' ? custody : null)
   }
   if (selected.kind !== 'probe') return rejectProbe(selected)
-  const probe = selected.probe
+  // A peer read re-settled on the host's replay of its probe under the baseline jar judges that replay.
+  const probe =
+    settledAfterRead.kind === 'probe_jar_replayed' ? settledAfterRead.exchange : selected.probe
   const victimSetup =
     baseline?.anchor ?? state.exchanges.find(e => e.exchangeId === ownerMint?.mintedInExchangeId)
   const mutationMint = bindMutationCanary(state.canaries, probe, {
@@ -355,6 +360,15 @@ async function settleTenancyCanary(
   // Same-object anon control (owner id kept verbatim; never a self-vetoing replay of an anonymous read probe).
   // A jar-replayed re-settlement judges the arms its first settlement already sent: it sends none of its own.
   const armsDue = settledAfterRead.kind === 'recorded'
+  // recall-d35ee7d47c: a peer read whose baseline and probe drift on jar cookies alone gets its probe re-sent under the
+  // baseline jar right after the probe, ahead of every post-probe arm (the armer re-settles on it, never before).
+  const probeJarReplay: JarReplayOutcome = armsDue
+    ? await replayProbeOnBaselineJar(core, state, {
+        mode,
+        attackerBaseline: state.exchanges.find(e => e.roleTag === 'attackerBaseline'),
+        probe,
+      })
+    : { kind: 'ineligible', reason: 'resettlement' }
   if (armsDue)
     await armPlannedNegControls(core, state, {
       family: 'tenancy_canary',
@@ -388,7 +402,9 @@ async function settleTenancyCanary(
   const afterRead =
     settledAfterRead.kind === 'jar_replayed'
       ? settledAfterRead.exchange
-      : ((await sendArms()).afterRead ?? readbacks.afterRead)
+      : armsDue
+        ? ((await sendArms()).afterRead ?? readbacks.afterRead)
+        : readbacks.afterRead
   // The bound round facts -> the kernel's input (the one assembly seam: `prove-tenancy-kernel-input.ts`).
   const bound = {
     mode,
@@ -458,6 +474,7 @@ async function settleTenancyCanary(
     victimSetup,
     beforeRead,
     afterRead,
+    probeJarReplay,
     mutationMint,
     victimTenant: ownerTenant,
     citations: verdict.citations,
