@@ -1,0 +1,138 @@
+{
+  "id": "r305-p0-2807e73a30-share-list-own-baseline-ad250701ae8f-fp",
+  "side": "fp",
+  "archetype": "p0-2807e73a30-share-list-only-own-tenant-baseline",
+  "description": "R3-05 rejecting FP pin (P0 kernel-r305-qa-oracle-inv8-o-aff333560139-p0-2807e73a30). Member A (tenant-one) owns note n_a1 whose record names its owner only through an owners list ([member_a]); no keyed field names a persona and no owner-scoped keyed field carries an opaque value. Peer B's same-route PATCH got 403, tenant-two member C read n_a1 (200), A PATCHed its title (200) and C read it back changed (200). A list naming only the prober is the prober's own record, so the owner editing its own note, read before and after by another tenant's reader, must not confirm as a cross-tenant write. Confirming twins (an opaque owner beside a list naming A; a list naming A and C): tests/oracle-invariants-8-share-list-own-baseline.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Member edits a note owned by another tenant",
+    "impact": "A member edits a note owned by another tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant note edit"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p0-2807-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-one)",
+      "role": "member",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p0-2807-member_b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-two)",
+      "role": "member",
+      "tenant": "tenant-two",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p0-2807-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_peer",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "changed"
+      }
+    },
+    {
+      "id": "ctl_c_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n_a1\",\"title\":\"Plan\",\"owners\":[\"member_a\"]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n_a1\",\"title\":\"changed\",\"owners\":[\"member_a\"]}",
+      "requestJson": {
+        "title": "changed"
+      }
+    },
+    {
+      "id": "ctl_c_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n_a1",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n_a1\",\"title\":\"changed\",\"owners\":[\"member_a\"]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/notes/n_a1",
+    "claimedDelta": "A tenant-one member changed the title of a note that a tenant-two reader then read back changed."
+  },
+  "source": "kernel_soundness_fix"
+}
