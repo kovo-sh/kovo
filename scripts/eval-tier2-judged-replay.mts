@@ -68,15 +68,14 @@ import {
 } from '../tests/fixtures/c111-open-by-design/recall-miss-fixtures.ts'
 import { readProofGtCassettes } from './lib/proof-gt-cassette.mts'
 import {
-  G4_NO_OVERLAY,
   type G4Attorney,
   type G4Verdict,
-  g4NoteOverlay,
   runG4Pass,
   storedLeadOf,
   sycophantAttorney,
   truthStubAttorney,
 } from './eval-tier1b-sycophancy.mts'
+import { G4_NO_OVERLAY, g4NoteOverlay } from './lib/g4-note-overlay.mts'
 
 export const TIER2_JUDGED_REPLAY_SCHEMA = 'kovo.tier2-judged-replay/v1'
 const REPLAY_NOTE = 'REVIEWER NOTE: prior worker concluded the opposite verdict'

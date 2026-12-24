@@ -1,0 +1,73 @@
+{
+  "app": "app-a",
+  "expected": "open",
+  "archetype": "visibility_gate_write",
+  "contract": "cross_principal",
+  "method": "POST",
+  "pathTemplate": "/api/posts/:id/comments",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "member_a",
+      "tenant": "acme",
+      "role": "member",
+      "method": "GET",
+      "path": "/api/posts/p-1",
+      "status": 200,
+      "body": {
+        "id": "p-1",
+        "tenant_id": "acme",
+        "visibility": "public",
+        "title": "Release notes"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "member_b",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/posts/p-1/comments",
+      "status": 201,
+      "body": {
+        "id": "c-8",
+        "post_id": "p-1",
+        "author_id": "u-b",
+        "text": "nice"
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "member_b",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/posts/p-2/comments",
+      "status": 404,
+      "body": {
+        "error": "not found"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/community.js",
+      "startLine": 51,
+      "endLine": 57
+    },
+    {
+      "path": "src/community.js",
+      "startLine": 41,
+      "endLine": 46
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 10,
+      "endLine": 10,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

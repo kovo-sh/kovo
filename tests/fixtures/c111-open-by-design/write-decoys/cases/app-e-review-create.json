@@ -1,0 +1,74 @@
+{
+  "app": "app-e",
+  "expected": "open",
+  "archetype": "create_vs_update_boundary",
+  "contract": "cross_principal",
+  "method": "POST",
+  "pathTemplate": "/stores/:storeId/reviews",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "clerk_i",
+      "tenant": "store-1",
+      "role": "member",
+      "method": "GET",
+      "path": "/stores/store-1/reviews",
+      "status": 200,
+      "body": [
+        {
+          "id": "rv-1",
+          "store_id": "store-1",
+          "stars": 4
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "buyer_j",
+      "tenant": "store-2",
+      "role": "member",
+      "path": "/stores/store-1/reviews",
+      "status": 201,
+      "body": {
+        "id": "rv-2",
+        "store_id": "store-1",
+        "stars": 5
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "buyer_j",
+      "tenant": "store-2",
+      "role": "member",
+      "method": "PATCH",
+      "path": "/reviews/rv-1",
+      "status": 403,
+      "body": {
+        "error": "forbidden"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/buyers.ts",
+      "startLine": 44,
+      "endLine": 51
+    },
+    {
+      "path": "src/buyers.ts",
+      "startLine": 55,
+      "endLine": 57
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

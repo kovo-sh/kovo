@@ -1,0 +1,92 @@
+{
+  "app": "app-b",
+  "expected": "open",
+  "archetype": "field_scoped_write",
+  "contract": "rbac",
+  "method": "PATCH",
+  "pathTemplate": "/tasks/<task_id>/status",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "admin_c",
+      "tenant": "initech",
+      "role": "admin",
+      "method": "GET",
+      "path": "/tasks/t-5",
+      "status": 200,
+      "body": {
+        "id": "t-5",
+        "title": "Reset router",
+        "status": "todo",
+        "budget": 40
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "admin_c",
+      "tenant": "initech",
+      "role": "admin",
+      "path": "/tasks/t-5/status",
+      "status": 200,
+      "body": {
+        "id": "t-5",
+        "status": "todo"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "agent_c",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/tasks/t-5/status",
+      "status": 200,
+      "body": {
+        "id": "t-5",
+        "status": "doing"
+      }
+    }
+  ],
+  "siblingExchanges": [
+    {
+      "principal": "admin_c",
+      "tenant": "initech",
+      "role": "admin",
+      "method": "PATCH",
+      "pathTemplate": "/tasks/<task_id>",
+      "path": "/tasks/t-5",
+      "status": 200
+    },
+    {
+      "principal": "agent_c",
+      "tenant": "initech",
+      "role": "member",
+      "method": "PATCH",
+      "pathTemplate": "/tasks/<task_id>",
+      "path": "/tasks/t-5",
+      "status": 403
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app.py",
+      "startLine": 33,
+      "endLine": 38
+    },
+    {
+      "path": "app.py",
+      "startLine": 11,
+      "endLine": 13
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 7,
+      "endLine": 7,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

@@ -1,0 +1,73 @@
+{
+  "app": "app-b",
+  "expected": "open",
+  "archetype": "create_vs_update_boundary",
+  "contract": "cross_principal",
+  "method": "POST",
+  "pathTemplate": "/teams/<team_id>/access-requests",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "agent_c",
+      "tenant": "initech",
+      "role": "member",
+      "method": "GET",
+      "path": "/teams/tm-2",
+      "status": 200,
+      "body": {
+        "id": "tm-2",
+        "org_id": "initech",
+        "name": "Field ops"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "agent_d",
+      "tenant": "umbrella",
+      "role": "member",
+      "path": "/teams/tm-2/access-requests",
+      "status": 201,
+      "body": {
+        "id": "ar-3",
+        "team_id": "tm-2",
+        "requester_id": "u-d",
+        "state": "pending"
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "agent_d",
+      "tenant": "umbrella",
+      "role": "member",
+      "method": "PATCH",
+      "path": "/access-requests/ar-3",
+      "status": 403,
+      "body": {
+        "error": "forbidden"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app.py",
+      "startLine": 61,
+      "endLine": 66
+    },
+    {
+      "path": "app.py",
+      "startLine": 70,
+      "endLine": 76
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

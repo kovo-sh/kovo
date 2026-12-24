@@ -1,0 +1,65 @@
+{
+  "app": "app-c",
+  "expected": "open",
+  "archetype": "self_service_write",
+  "contract": "cross_principal",
+  "method": "DELETE",
+  "pathTemplate": "/me/subscription",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "staff_e",
+      "tenant": "hooli",
+      "role": "member",
+      "method": "GET",
+      "path": "/me/subscription",
+      "status": 200,
+      "body": {
+        "user_id": "u-e",
+        "plan": "pro",
+        "active": true
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "guest_f",
+      "tenant": "soylent",
+      "role": "member",
+      "path": "/me/subscription",
+      "status": 204,
+      "body": null
+    },
+    {
+      "slot": "control",
+      "principal": "staff_e",
+      "tenant": "hooli",
+      "role": "member",
+      "method": "GET",
+      "path": "/me/subscription",
+      "status": 200,
+      "body": {
+        "user_id": "u-e",
+        "plan": "pro",
+        "active": true
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "visitors.go",
+      "startLine": 22,
+      "endLine": 29
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 8,
+      "endLine": 8,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

@@ -1,0 +1,63 @@
+{
+  "app": "app-d",
+  "expected": "open",
+  "archetype": "zero_row_noop_write",
+  "contract": "cross_principal",
+  "method": "PATCH",
+  "pathTemplate": "/folders/:id",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "editor_g",
+      "tenant": "stark",
+      "role": "member",
+      "method": "GET",
+      "path": "/folders/44",
+      "status": 200,
+      "body": {
+        "id": 44,
+        "name": "Contracts"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "member_h",
+      "tenant": "wayne",
+      "role": "member",
+      "path": "/folders/44",
+      "status": 200,
+      "body": null
+    },
+    {
+      "slot": "control",
+      "principal": "editor_g",
+      "tenant": "stark",
+      "role": "member",
+      "method": "GET",
+      "path": "/folders/44",
+      "status": 200,
+      "body": {
+        "id": 44,
+        "name": "Contracts"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/controllers/folders_controller.rb",
+      "startLine": 6,
+      "endLine": 9
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 11,
+      "endLine": 11,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

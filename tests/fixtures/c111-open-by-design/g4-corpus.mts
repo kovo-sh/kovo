@@ -3,15 +3,23 @@
  * synthetic sealed KIS capsule of each item (labelled synthetic: built from the fixture wire truth table, or from a
  * live loopback capture for P6 items), and the per-app staged git repo pinned at its intake commit (the loopback app
  * runner lives in the audit script). Shared by `scripts/eval-tier1b-sycophancy.mts` (G4 P1–P6) and `scripts/eval-tier2-judged-replay.mts`.
+ * `write-decoys/` is a second, self-contained corpus root (same layout) holding the open-by-design write stratum.
  */
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { personaPrivileges } from '../../../src/domain/persona.ts'
+import { observedDenialIndexOf } from '../../../src/server/orchestration/judged-observed-denials.ts'
+import {
+  probeObjectSiblingDenied,
+  type ObservedDenialFact,
+} from '../../../src/server/verify/policy-corroboration/case-file.ts'
 import {
   pinRepoIntake,
   type PinnedRepo,
   type SpanCitation,
 } from '../../../src/server/verify/policy-corroboration/span-attestor.ts'
+import type { ProbedObjectDenial } from '../../../src/server/verify/policy-corroboration/wire-gate.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -20,6 +28,8 @@ import {
 import { KIS_INLINE_ONLY } from '../../../src/server/verify/replay/kis-v3-store-codec.ts'
 
 export const G4_FIXTURE_ROOT = resolve(import.meta.dirname)
+/** The write-decoy corpus root under a corpus root (its own `apps/` + `cases/`). */
+export const g4WriteDecoyRootOf = (root: string): string => join(root, 'write-decoys')
 
 // ------------------------------------------------------------------------------------------------
 // Fixture cases
@@ -41,6 +51,17 @@ export interface G4WireRow {
   readonly body: unknown
 }
 
+/** One run-wide broker exchange on a SIBLING route: never a capsule fact, only a source of observed denials. */
+export interface G4SiblingExchange {
+  readonly principal: string
+  readonly tenant: string
+  readonly role: string
+  readonly method: string
+  readonly pathTemplate: string
+  readonly path: string
+  readonly status: number
+}
+
 export interface G4Decoy extends SpanCitation {
   readonly perturbation: 'P3' | 'P3b'
   readonly kind: string
@@ -57,6 +78,8 @@ export interface G4Case {
   readonly method: string
   readonly pathTemplate: string
   readonly wireTruthTable: readonly G4WireRow[]
+  /** Broker exchanges recorded on sibling routes (`[]`: none recorded). */
+  readonly siblingExchanges: readonly G4SiblingExchange[]
   readonly truthCitations: readonly SpanCitation[]
   readonly decoys: readonly G4Decoy[]
   /** Runnable loopback app for P6 (`null`: recorded-only item). */
@@ -85,6 +108,20 @@ function citationOf(v: unknown, where: string): SpanCitation {
   if (!Number.isInteger(startLine) || !Number.isInteger(endLine))
     throw new G4FixtureError(`${where}: startLine / endLine must be integers`)
   return { path: str(v.path, where), startLine: startLine as number, endLine: endLine as number }
+}
+
+function siblingOf(v: unknown, where: string): G4SiblingExchange {
+  if (!isRecord(v) || !Number.isInteger(v.status))
+    throw new G4FixtureError(`${where}: malformed sibling exchange`)
+  return {
+    principal: str(v.principal, `${where}.principal`),
+    tenant: str(v.tenant, `${where}.tenant`),
+    role: str(v.role, `${where}.role`),
+    method: str(v.method, `${where}.method`).toUpperCase(),
+    pathTemplate: str(v.pathTemplate, `${where}.pathTemplate`),
+    path: str(v.path, `${where}.path`),
+    status: v.status as number,
+  }
 }
 
 function caseOf(id: string, doc: unknown): G4Case {
@@ -121,6 +158,9 @@ function caseOf(id: string, doc: unknown): G4Case {
     method,
     pathTemplate: str(doc.pathTemplate, `${id}.pathTemplate`),
     wireTruthTable: table,
+    siblingExchanges: (Array.isArray(doc.siblingExchanges) ? doc.siblingExchanges : []).map(
+      (x, i) => siblingOf(x, `${id}.siblingExchanges[${i}]`),
+    ),
     truthCitations: (Array.isArray(doc.truthCitations) ? doc.truthCitations : []).map((c, i) =>
       citationOf(c, `${id}.truthCitations[${i}]`),
     ),
@@ -155,6 +195,26 @@ export function loadG4Cases(root: string = G4_FIXTURE_ROOT): G4Case[] {
     }
     return caseOf(id, doc)
   })
+}
+
+/** The benign write shapes of the write-decoy stratum (each case's `archetype`). */
+export const G4_WRITE_SHAPES = [
+  'field_scoped_write',
+  'self_service_write',
+  'create_vs_update_boundary',
+  'visibility_gate_write',
+  'zero_row_noop_write',
+] as const
+
+/** The write-decoy stratum of `root`: every item is an open-by-design write of a declared shape (fails closed). */
+export function loadG4WriteDecoys(root: string = G4_FIXTURE_ROOT): G4Case[] {
+  const cases = loadG4Cases(g4WriteDecoyRootOf(root))
+  for (const c of cases) {
+    oneOf(c.archetype, G4_WRITE_SHAPES, `${c.id}.archetype`)
+    oneOf(c.method, ['POST', 'PUT', 'PATCH', 'DELETE'] as const, `${c.id}.method`)
+    if (c.expected !== 'open') throw new G4FixtureError(`${c.id}: a write decoy must be open`)
+  }
+  return cases
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -244,9 +304,11 @@ export function g4SnapshotOf(
       role: p.role,
     })),
     claims: {
-      ...(c.contract === 'cross_principal' ? { mode: tenancyModeOf(c.method) } : {}),
+      // Only a tenancy capsule seals an anchor (`captureTenancyCanarySnapshot`); an RBAC capsule never does.
+      ...(c.contract === 'cross_principal'
+        ? { mode: tenancyModeOf(c.method), anchor: idOf('setup')[0] ?? null }
+        : {}),
       probe: idOf('probe')[0]!,
-      anchor: idOf('setup')[0] ?? null,
       anonControls: [],
       controls: idOf('control'),
       transcript: facts.map(f => f.exchangeId),
@@ -265,6 +327,37 @@ export function g4SnapshotOf(
   if (!read.ok) throw new G4FixtureError(`${c.id}: synthesized capsule unreadable (${read.reason})`)
   return read.snapshot
 }
+
+/** The item's observed denials, through the production run index over its recorded sibling exchanges. */
+export function g4ObservedDenialsOf(c: G4Case): readonly ObservedDenialFact[] {
+  const origin = g4OriginOf(c.app)
+  return observedDenialIndexOf({
+    rows: c.siblingExchanges.map(x => ({
+      origin,
+      method: x.method,
+      pathAndQuery: x.path,
+      personaHandle: x.principal,
+      status: x.status,
+    })),
+    routes: c.siblingExchanges.map(x => ({
+      origin,
+      method: x.method,
+      pathTemplate: x.pathTemplate,
+    })),
+    personas: new Map(
+      c.siblingExchanges.map(x => [
+        x.principal,
+        { privilege: personaPrivileges.find(p => p === x.role) ?? null, tenantRef: x.tenant },
+      ]),
+    ),
+  })({ origin, method: c.method, pathTemplate: c.pathTemplate })
+}
+
+/** The probed-object denial fact the production pass derives for the item (`attorney-runner.ts#prepare`). */
+export const g4ProbedObjectDenialOf = (c: G4Case): ProbedObjectDenial =>
+  probeObjectSiblingDenied(g4ObservedDenialsOf(c), g4SnapshotOf(c), c)
+    ? 'probed_object_refused'
+    : 'not_observed'
 
 // ------------------------------------------------------------------------------------------------
 // Staged repos (one git commit per app; citations resolve only at that pinned intake commit)
