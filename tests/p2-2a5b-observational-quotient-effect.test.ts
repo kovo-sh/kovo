@@ -3,7 +3,8 @@
  * P2-2A-5b: the zero-hub `observational_quotient` causal effect leaf. Two repeated baselines then two nested ABBA
  * true / false pairs confirm on the HTTP plane (`base ≈ true ≠ false`) and the per-arm `(pre, post)` snapshot plane
  * (row delta homomorphism; the `db_wire_ast_diff` multiset plane is deleted: C2 M2 `sql-containment-effect.ts`); every
- * ported query-differential guard, a missing origin quiescence, a non-2xx arm and an `ambiguous` (volatile) relation reject with a typed miss.
+ * ported query-differential guard, a missing origin quiescence, a non-2xx arm and an `ambiguous` (volatile) relation
+ * reject with a typed miss.
  * All fixtures are synthetic (a generic `app-a` item search; per-arm snapshot rows are host-reset between arms).
  */
 import assert from 'node:assert/strict'

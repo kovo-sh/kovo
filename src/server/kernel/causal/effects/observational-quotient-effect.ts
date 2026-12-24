@@ -8,7 +8,8 @@
  *  - `http_abba`: the response (status + Unicode tokens) modulo repeat drift `Noise = Drift(base_1, base_2) ∪
  *    Drift(t1, t2) ∪ Drift(f1, f2)` (`httpQuotient`); confirms `base ≈ true ≠ false` across both pairs only on a
  *    true / false difference outside Noise (every difference inside Noise is `ambiguous`). Its boolean-pair operands
- *    are numeric (they must fit a 64-bit integer), so the 127-bit canary floor binds the snapshot plane only; the HTTP operands stay pairwise-fresh host-minted, token-symmetric and ABBA-ordered
+ *    are numeric (they must fit a 64-bit integer), so the 127-bit canary floor binds the snapshot plane only; the
+ *    HTTP operands stay pairwise-fresh host-minted, token-symmetric and ABBA-ordered
  *    (`OperandRule`);
  *  - `db_snapshot_diff`: the per-arm host-signed `(pre, post)` read pair bracketing that arm alone under broker origin
  *    quiescence; confirms the row delta homomorphism `Delta(base) = Delta(true) ≠ Delta(false)` strictly;
