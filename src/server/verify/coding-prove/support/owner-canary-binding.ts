@@ -164,6 +164,7 @@ function bindMintToExchange(mint: ProveCanaryMint, ex: RecordedProveExchange): v
   mint.ownerRole = ex.actorRole
   mint.mintedInExchangeId = ex.exchangeId
   mint.mintedSeq = ex.seq
+  delete mint.mintSettle // an explicit owner binding is final
 }
 
 /**

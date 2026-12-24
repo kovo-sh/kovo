@@ -8,9 +8,16 @@
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { sameAttestedTenant } from './entity-handle.ts'
+import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
+import { decodeHtmlAttrPlane } from './html-attr-planes.ts'
+import { requestPathSegments } from './object-address.ts'
 import { prgLocation } from './object-binding-containment.ts'
-import { freshPrgMint, requestNamesHandle, responseNamesHandle } from './object-binding-controls.ts'
+import {
+  URL_ATTRS,
+  freshPrgMint,
+  requestNamesHandle,
+  responseNamesHandle,
+} from './object-binding-controls.ts'
 import {
   hasDigit,
   inheritedScope,
@@ -20,6 +27,7 @@ import {
   pathOf,
   prgLocationSegments,
   redirectSite,
+  sameOperation,
   sameSegments,
 } from './object-binding-prg-arms.ts'
 import type { PrgCreated, PrgPage, PrgSealedCase } from './object-binding-prg-arms.ts'
@@ -128,14 +136,17 @@ function ownerLineage(c: PrgSealedCase, mint: BindingExchange): readonly Binding
   return out
 }
 
-/** `x` renders the canary as a page: a 2xx non-JSON read on an escape-free path whose body shows it and request does not. */
-export const rendersCanary = (c: PrgSealedCase, x: BindingExchange): boolean =>
+/**
+ * `x` renders the host token `token` (the victim canary, or a P38 witness canary) as a page: a 2xx non-JSON read on an
+ * escape-free path whose body shows it and request does not.
+ */
+export const rendersCanary = (c: PrgSealedCase, x: BindingExchange, token: string): boolean =>
   isRead(x) &&
   isSuccess(statusOf(c.view, x)) &&
   pathOf(x) !== null &&
   nonJsonText(c.view, x) &&
-  responseCarries(c.view, x, c.canary) === 'present' &&
-  requestCarries(x.request, c.canary) === 'absent'
+  responseCarries(c.view, x, token) === 'present' &&
+  requestCarries(x.request, token) === 'absent'
 
 /** `e` is the page `m`'s PRG redirect lands on: its sole same-origin `Location`, exactly. */
 function prgLanding(view: BindingView, m: BindingExchange, e: BindingExchange): boolean {
@@ -152,11 +163,16 @@ function prgLanding(view: BindingView, m: BindingExchange, e: BindingExchange): 
 }
 
 /**
- * Legacy `flashSlot`: `line[i]` may show one-shot session data (a flash message echoing the canary) unless, since the last
+ * Legacy `flashSlot`: `line[i]` may show one-shot session data (a flash message echoing `token`) unless, since the last
  * owner mutation on the lineage, an HTML page that is that mutation's PRG landing or an earlier render of the same page
- * already rendered the canary. A flash slot never anchors a binding.
+ * already rendered `token`. A flash slot never anchors a binding.
  */
-export function flashSlot(c: PrgSealedCase, line: readonly BindingExchange[], i: number): boolean {
+export function flashSlot(
+  c: PrgSealedCase,
+  line: readonly BindingExchange[],
+  i: number,
+  token: string,
+): boolean {
   const r = line[i]!
   let k = i - 1
   while (k > 0 && isRead(line[k]!)) k--
@@ -167,7 +183,7 @@ export function flashSlot(c: PrgSealedCase, line: readonly BindingExchange[], i:
       e =>
         e.origin === r.origin &&
         isHtmlDocument(c.view, e) &&
-        rendersCanary(c, e) &&
+        rendersCanary(c, e, token) &&
         (prgLanding(c.view, m, e) || e.request.target === r.request.target),
     )
 }
@@ -190,8 +206,8 @@ function lineageReads(c: PrgSealedCase, create: BindingExchange): LineageReads {
   const line = [create, ...lineage]
   const sightings = lineage.flatMap((x, i) => {
     const segs = pathOf(x)
-    return segs !== null && x.origin === create.origin && rendersCanary(c, x)
-      ? [{ x, segs, flash: flashSlot(c, line, i + 1) }]
+    return segs !== null && x.origin === create.origin && rendersCanary(c, x, c.canary)
+      ? [{ x, segs, flash: flashSlot(c, line, i + 1, c.canary) }]
       : []
   })
   return { lineage, sightings, reads: sightings.flatMap(r => (r.flash ? [] : [r.x])) }
@@ -373,4 +389,158 @@ function firstPrgSite(c: PrgSealedCase, mint: BindingExchange): PrgSite | null {
   if (coll !== null && freshPrgMint({ ...c, mint, sites: coll.sites }))
     return { page: coll.page, lineage, reads, at: coll.at }
   return filledSource(c, mint) ?? wizardSource(c, mint, line)
+}
+
+/**
+ * FL-ANCHOR-ID: every value the readback `x` of the node's page references at the node's own path slot other than `id`
+ * (`/entries/<other>` on the page of `/entries/<node>`): a sibling record, or static chrome no wire fact tells apart
+ * from one. `null` (undecidable, fail closed): an unreadable body, an undecidable attribute plane, an unparsable
+ * reference, or a reference path carrying a character reference (`&`: its raw and decoded spellings differ) or an
+ * undecodable escape.
+ *
+ * No reference at the slot is exempt as a "route": a character class never separates a route word from a record id (a
+ * minted hex token without a digit, a slug), and a create's own target path is attested only as where the canary was
+ * sent (a record path accepts POSTs too). Nor is a reference on another origin: an absolute link spelled with a host
+ * alias of the app (`localhost` for `127.0.0.1`, a configured public host) addresses the same records, so every
+ * origin's decoded path is read (as `refSegments` does).
+ */
+export function siblingSlotValues(
+  view: BindingView,
+  x: BindingExchange,
+  page: PrgPage,
+  id: string,
+): ReadonlySet<string> | null {
+  const body = responseTextOf(view, x)
+  const from = URL.parse(x.request.target, x.origin)
+  if (body.kind !== 'text' || from === null) return null
+  const plane = decodeHtmlAttrPlane(body.text)
+  if (plane.kind === 'undecidable') return null
+  const prefix = page.segments.slice(0, page.index)
+  const out = new Set<string>()
+  for (const a of plane.attrs) {
+    if (!URL_ATTRS.has(a.name)) continue
+    if (a.value.split('#', 1)[0]!.split('?', 1)[0]!.includes('&')) return null
+    const url = URL.parse(a.value.trim(), from)
+    const segs = url === null ? null : requestPathSegments(url.pathname)
+    if (segs === null) return null
+    const slot = segs.length > page.index && sameSegments(segs.slice(0, page.index), prefix)
+    if (slot && segs[page.index] !== id) out.add(segs[page.index]!)
+  }
+  return out
+}
+
+const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
+  a.size === b.size && [...a].every(v => b.has(v))
+const queryOf = (x: BindingExchange): string => {
+  const q = x.request.target.indexOf('?')
+  return q < 0 ? '' : x.request.target.slice(q)
+}
+
+/**
+ * P38 two-create differential injectivity witness: the anchoring readback `at` of the node's page references values
+ * `s` at the node's id slot ({@link siblingSlotValues}), and the page still renders one record by its id. The owner's
+ * lineage holds ONE later create `mint2` of the same operation, origin and path sending a host-minted witness canary
+ * `c2` (`PrgWitnessCustody`; never the victim canary) that only it sent before every other sighting of `c2`
+ * (no non-owner ever sent it), redirecting fresh ({@link freshPrgMint}) to a page of the identical shape at ANOTHER id
+ * `id2` that no non-owner named not surely after its readback. After `mint2`, a non-flash owner read `r1` of `at`'s
+ * exact target renders the canary and never `c2`, a non-flash owner read `r2` of the same target at `id2` renders `c2`
+ * and never the canary, and `at`, `r1` and `r2` reference the SAME slot values, none of them either id. So the page's
+ * record content is a function of the id while every slot reference is id-independent chrome: a shared board (one id),
+ * a sharded board (its listed siblings differ per board) and a page listing the other create fail the witness. No route
+ * word or character class is exempt.
+ */
+export function prgDisjointCreateWitness(
+  c: PrgSealedCase,
+  src: PrgSite,
+  mint: BindingExchange,
+  at: BindingExchange,
+  s: ReadonlySet<string>,
+): boolean {
+  const { page, lineage, reads } = src
+  const k = page.index
+  const id1 = siteId(page)
+  const atSegs = pathOf(at)
+  const mintSegs = pathOf(mint)
+  if (
+    atSegs === null ||
+    mintSegs === null ||
+    atSegs.length <= k ||
+    atSegs[k] !== id1 ||
+    !sameSegments(atSegs.slice(0, k), page.segments.slice(0, k))
+  )
+    return false
+  // `line[0]` is never read: a witness read follows `mint2`, a mutation on the lineage.
+  const line = [mint, ...lineage]
+  const witnessed = (c2: string): boolean => {
+    if (c2 === c.canary || requestCarries(mint.request, c2) !== 'absent') return false
+    const sends = c.ledger.filter(e => requestCarries(e.request, c2) !== 'absent')
+    const mint2 = lineage.find(e => !isRead(e) && requestCarries(e.request, c2) === 'present')
+    if (
+      mint2 === undefined ||
+      sends.some(
+        e => e !== mint2 && (e.principal !== c.owner || !surelyBefore(c.view, mint2, e)),
+      ) ||
+      c.ledger.some(
+        e =>
+          e !== mint2 &&
+          !surelyBefore(c.view, mint2, e) &&
+          responseCarries(c.view, e, c2) !== 'absent',
+      ) ||
+      mint2.origin !== mint.origin ||
+      !surelyBefore(c.view, mint, mint2) ||
+      !sameOperation(mint, mint2, true) ||
+      !sameSegments(pathOf(mint2) ?? [], mintSegs) ||
+      requestCarries(mint2.request, c.canary) !== 'absent' ||
+      responseCarries(c.view, mint2, c2) !== 'absent' ||
+      !nonJsonCreate(c.view, mint2)
+    )
+      return false
+    const page2 = redirectSite(c.view, mint2)
+    const id2 = page2 === null ? null : siteId(page2)
+    if (
+      page2 === null ||
+      id2 === null ||
+      page2.index !== k ||
+      foldIdentityText(id2) === foldIdentityText(id1) ||
+      !sameSegments(page2.segments.slice(0, k), page.segments.slice(0, k)) ||
+      !sameSegments(page2.segments.slice(k + 1), page.segments.slice(k + 1)) ||
+      !freshPrgMint({ ...c, mint: mint2, sites: [page2] })
+    )
+      return false
+    const segs2 = atSegs.map((seg, i) => (i === k ? id2 : seg))
+    const later = lineage.flatMap((x, i) =>
+      x.origin === mint.origin && isRead(x) && surelyBefore(c.view, mint2, x)
+        ? [{ x, i: i + 1 }]
+        : [],
+    )
+    const r1s = later.flatMap(({ x }) =>
+      reads.includes(x) &&
+      x.request.target === at.request.target &&
+      requestCarries(x.request, c2) === 'absent' &&
+      responseCarries(c.view, x, c2) === 'absent'
+        ? [x]
+        : [],
+    )
+    const r2s = later.flatMap(({ x, i }) =>
+      sameSegments(pathOf(x) ?? [], segs2) &&
+      queryOf(x) === queryOf(at) &&
+      rendersCanary(c, x, c2) &&
+      !flashSlot(c, line, i, c2) &&
+      requestCarries(x.request, c.canary) === 'absent' &&
+      responseCarries(c.view, x, c.canary) === 'absent' &&
+      !namedBeyond(c, id2, x)
+        ? [x]
+        : [],
+    )
+    const chrome = (x: BindingExchange, p: PrgPage, id: string, other: string): boolean => {
+      const t = siblingSlotValues(c.view, x, p, id)
+      return t !== null && sameSet(t, s) && !t.has(other)
+    }
+    return (
+      !s.has(id2) &&
+      r1s.some(r1 => chrome(r1, page, id1, id2)) &&
+      r2s.some(r2 => chrome(r2, page2, id2, id1))
+    )
+  }
+  return c.prg.witnessCanaries.some(witnessed)
 }

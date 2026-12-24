@@ -291,14 +291,15 @@ function effectOf(pin: GraphPin, ref: (id: string) => AttestedExchangeRef): Effe
 /** The pin's PRG claim: its effect over sealed rows (a pin records no owner before-read or attacker baseline). */
 function prgClaimOf(pin: GraphPin, row: (id: string) => BindingExchange): PrgClaim {
   const e = pin.effect
-  if (e === undefined) return { kind: 'read', baseline: null }
+  if (e === undefined) return { kind: 'read', baseline: null, witnessCanaries: [] }
   return e.kind === 'delete'
-    ? { kind: 'delete', ownerBefore: null }
+    ? { kind: 'delete', ownerBefore: null, witnessCanaries: [] }
     : {
         kind: 'write',
         ownerBefore: null,
         ownerAfter: row(e.ownerAfter),
         mutationCanary: e.mutationCanary,
+        witnessCanaries: [],
       }
 }
 

@@ -31,6 +31,8 @@ export interface TenancyPin {
   controls?: readonly string[]
   victimCanary?: string
   mutationCanary?: string
+  /** P38: further host-minted `victim_seed` canaries of the anchor's owner persona (the PRG two-create witness tokens). */
+  witnessSeeds?: readonly string[]
   /** C-7: the ledger also lists the victim canary as a mint for the probe (requesting) persona, after the victim record. */
   requesterOwnedMint?: 'victim_seed' | 'attacker_mutation'
   /** C-7 R3-05: record the requester-owned mint under the victim (anchor) tenant, e.g. a multi-org requester persona. */
@@ -195,6 +197,7 @@ const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
   controls: 'stringArray',
   victimCanary: 'string',
   mutationCanary: 'string',
+  witnessSeeds: 'stringArray',
   requesterOwnedMint: 'requesterOwnedMint',
   requesterMintInVictimTenant: 'boolean',
   priorRunGrants: 'stringArray',

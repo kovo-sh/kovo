@@ -29,6 +29,7 @@ import type { PlantedRowRef } from '../prove-db-plant-binding.ts'
 import type { CodingProvePersonaInfo } from '../prove-host-core.ts'
 import { formattedDrawOf, type ProveCanaryFormat } from '../prove-mint-formats.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
+import { isRedirectStatus } from '../../../boundary/egress/gateway-headers.ts'
 import { decodedRequestOf, isHttp2xx } from '../prove-request-targets.ts'
 
 /**
@@ -51,6 +52,11 @@ export interface ProveCanaryMint {
   ownerRole?: string | null
   mintedInExchangeId?: string
   mintedSeq?: number
+  /**
+   * `redirect`: {@link attributeCanaryMints} bound the mint provisionally to a 3xx (PRG) send, which a later accepted
+   * (2xx) send of the same owner canary supersedes; absent once an accepted send or an explicit `kovo.bind` owns it.
+   */
+  mintSettle?: 'redirect'
   /** A grant seed's host-attested DB-plant row (`PlantedSeedMarker.origin` custody); the kernel's last-resort object id. */
   plantedRow?: PlantedRowRef
 }
@@ -68,8 +74,11 @@ export const carriesMutationCanary = (
 }
 
 /**
- * Provisionally bind owner canaries to authenticated non-probe senders whose exchange the target accepted (2xx): a
- * rejected setup write never owns a mint. Mutation mints wait for settlement's selected cross-tenant probe, so an
+ * Provisionally bind owner canaries to authenticated non-probe senders whose exchange the target accepted (2xx) or
+ * settled by a redirect (a server-rendered Post-Redirect-Get create answers `302` / `303`): a rejected (4xx / 5xx)
+ * setup write never owns a mint. A redirect-settled binding stays provisional (`mintSettle: 'redirect'`): a later
+ * accepted send of the canary supersedes it, so a bounced first attempt never anchors a retried create. The kernel
+ * still judges every bound mint on the wire. Mutation mints wait for settlement's selected cross-tenant probe, so an
  * earlier setup send cannot claim them.
  */
 export function attributeCanaryMints(
@@ -88,15 +97,19 @@ export function attributeCanaryMints(
 ): void {
   const owner = toAuthenticatedPersona(sender.persona)
   if (!sender.authenticated || owner === null || !isNamedTenant(sender.tenant)) return
-  if (sender.status !== undefined && !isHttp2xx(sender.status)) return
+  const accepted = sender.status === undefined || isHttp2xx(sender.status)
+  if (!accepted && !isRedirectStatus(sender.status!)) return
   const used = new Set(usedHandles)
   for (const canary of canaries) {
-    if (!used.has(canary.handle) || canary.mintedInExchangeId) continue
+    const supersedes = accepted && canary.mintSettle === 'redirect'
+    if (!used.has(canary.handle) || (canary.mintedInExchangeId && !supersedes)) continue
     if (canary.kind === 'mutationCanary' || sender.roleTag === 'probe') continue
     canary.ownerPersona = owner
     canary.ownerTenant = sender.tenant
     canary.mintedInExchangeId = sender.exchangeId
     canary.mintedSeq = sender.seq
+    if (accepted) delete canary.mintSettle
+    else canary.mintSettle = 'redirect'
   }
 }
 
