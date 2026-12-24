@@ -162,15 +162,9 @@ test('a repeated username is one account and is not signed in again', async t =>
 test('usernames compare exactly, emails in any case, and one user id joins two usernames', () => {
   assert.deepEqual(duplicates([byUsername('a', 'ada'), byUsername('b', 'ada')]), [['a', 'b']])
   assert.deepEqual(duplicates([byUsername('a', 'ada'), byUsername('b', 'Ada')]), [])
-  const emails = [
-    login('a', { email: 'ada@app-a.test' }),
-    login('b', { email: 'ADA@app-a.test ' }),
-  ]
+  const emails = [login('a', { email: 'ada@app-a.test' }), login('b', { email: 'ADA@app-a.test ' })]
   assert.deepEqual(duplicates(emails), [['a', 'b']])
-  const oneUser = [
-    byUsername('a', 'ada', signedInAs('7')),
-    byUsername('b', 'Ada', signedInAs('7')),
-  ]
+  const oneUser = [byUsername('a', 'ada', signedInAs('7')), byUsername('b', 'Ada', signedInAs('7'))]
   assert.deepEqual(duplicates(oneUser), [['a', 'b']])
 })
 
