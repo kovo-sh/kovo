@@ -2,9 +2,9 @@
  * What a request line names beyond `METHOD /path`: the front-controller action its query dispatches on, and the verb a
  * method-override carrier turns a `POST` into. Structural only (no parameter-name or action-word table).
  */
-import { detectMethodOverride } from '../../core/scope/policy-method-override.ts'
-import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
-import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
+import { detectMethodOverride } from '../scope/policy-method-override.ts'
+import { canonicalMethod, isStateChangingMethod } from './method-semantics.ts'
+import { normalizeRouteTemplate } from '../url/route-template.ts'
 import { redact } from '../../redact.ts'
 
 /** Whether a query pair names a fixed action: URL-literal text the route normalizer folds no id or opaque token out of. */

@@ -85,7 +85,7 @@ import {
   fileBoundaryOracleCapability,
 } from './projector/builders/file-boundary.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
-import { protocolOpOf } from './prove-request-targets.ts'
+import { dispatchIdentityOf, protocolOpOf } from './prove-request-targets.ts'
 import { receiptExchangeIdsOf, receiptProbeExchangeIdOf } from './prove-receipt-probe.ts'
 import { settledRoundTwo, settleRound, verdictOracleOf } from './prove-host-settlement.ts'
 import { withExploreAutoMatrixRows } from './prove-explore-auto-matrix.ts'
@@ -771,6 +771,8 @@ export class CodingProveHost {
     decisive.probe = receiptProbeExchangeIdOf(attempt2.exchanges, r2.receipt)
     const receiptProbe = attempt2.exchanges.find(e => e.exchangeId === decisive.probe)
     const resolvedPath = r2.pathTemplate ?? r1.pathTemplate
+    // The hop tap's identity of the same sent request: the route ledger settles the operation it sighted.
+    const identity = receiptProbe === undefined ? null : dispatchIdentityOf(receiptProbe)
     const receiptExchangeIds = [r1.receipt, r2.receipt].flatMap(r => [...receiptExchangeIdsOf(r)])
     const confirmed = withAutoRefusedThenDoneRows<ProofScriptOutcome>(
       {
@@ -778,7 +780,8 @@ export class CodingProveHost {
         oracle: verdictOracleOf(input.oracle, r2),
         round: 2,
         ...(resolvedPath !== undefined ? { pathTemplate: resolvedPath } : {}),
-        probeMethod: receiptProbe?.method ?? null,
+        probeMethod: identity?.method ?? null,
+        probeDispatch: identity?.dispatch ?? null,
         probeProtocolOp: receiptProbe === undefined ? null : protocolOpOf(receiptProbe),
         reasonCode: r2.reasonCode,
         // Same id scheme as the adapter's exchange-evidence `prove` receipts: `<runId>:<exchangeIds>`.

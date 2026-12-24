@@ -1,6 +1,6 @@
 /** Reads of the run's append-only browser `wire-index.jsonl`: the unread tail and one line's request facts. */
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
-import { effectiveMethodOf } from './route-dispatch-identity.ts'
+import { effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
 
 const recordOf = (v: unknown): Readonly<Record<string, unknown>> =>
   typeof v === 'object' && v !== null ? (v as Readonly<Record<string, unknown>>) : {}

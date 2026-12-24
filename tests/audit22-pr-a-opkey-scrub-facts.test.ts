@@ -129,6 +129,7 @@ describe('(a) direct decisive.probe on a rejected proof', () => {
       wireRoute: '/api/x/9',
       persona: 'bob',
       protocolOp: null,
+      dispatch: '',
     } as const
     assert.equal(keyOf({ ...probe, probeAnchor: 'adjudicated' }), `DELETE /api/x/:id ${ORACLE}`)
     assert.equal(keyOf({ ...probe, probeAnchor: 'none' }), null)
