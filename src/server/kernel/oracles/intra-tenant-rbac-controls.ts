@@ -181,7 +181,10 @@ function sealedAnonDenied(
   // same-operation and same-target `2xx` references' (none stating one: `''`): an HTML edge challenge mismatches, as do
   // references that disagree, and a typed denial with no reference fails closed. An untyped denial (`am === ''`, e.g. a
   // `303` sign-in bounce) states no media type to compare and stays on the legacy reading.
-  if ((wireForbiddenOrNotFound || (bodyless && am !== '')) && (am === null || pm === null || am !== pm))
+  if (
+    (wireForbiddenOrNotFound || (bodyless && am !== '')) &&
+    (am === null || pm === null || am !== pm)
+  )
     return false
   return true
 }
