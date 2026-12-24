@@ -197,7 +197,7 @@ export async function browserLoginStrategy(
     onNavigationOrigin: undefined,
   })
   const blocks = createSignInBlockRecorder()
-  const activity = new SignInPageActivity()
+  const activity = new SignInPageActivity(deps.signInTimers)
 
   const otpVisible = async (p: PlaywrightFormPage): Promise<boolean> =>
     (await p.locator(OTP_INPUT).first().count()) > 0

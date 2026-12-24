@@ -23,7 +23,7 @@ import type {
 import type { PersonaLoginAdapter } from '../../../domain.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { SignInObservation } from './sign-in-observation.ts'
-import type { SignInResponse } from './sign-in-page-activity.ts'
+import type { SignInResponse, SignInTimers } from './sign-in-page-activity.ts'
 import type { PlaywrightCdpSession } from '../browser/launch.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
@@ -354,6 +354,7 @@ export type PersonaAuthStore = IsolatedPersonaTarget['storage']
 export interface PersonaAuthStrategyDeps {
   readonly killSwitch: GlobalKillSwitch
   readonly timeoutMs: number
+  readonly signInTimers: SignInTimers
   readonly resolveHost: (hostname: string) => Promise<string[]>
   readonly launchBrowser: (
     pinnedHosts?: ReadonlyMap<string, readonly string[]>,

@@ -3,6 +3,7 @@
  * went out, or that nothing more is coming. It admits and refuses nothing (`form-login-write-guard.ts` does).
  */
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
+import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { PlaywrightFormContext, PlaywrightFormPage } from './persona-auth-types.ts'
 
@@ -43,7 +44,11 @@ function opensNoDocument(response: SignInResponse): boolean {
   return disposition.split(';')[0]?.trim().toLowerCase() === 'attachment'
 }
 
+/** The timer source of a sign-in's quiet window. */
+export type SignInTimers = Pick<HostRuntime, 'schedule'>
+
 export class SignInPageActivity {
+  readonly #timers: SignInTimers
   readonly #inFlight = new Set<object>()
   #page: PlaywrightFormPage | null = null
   /** The page's own navigation, until its document has loaded: a script yet to run may still send something. */
@@ -51,6 +56,10 @@ export class SignInPageActivity {
   #typed: string | null = null
   #submitted = false
   #changed: () => void = () => undefined
+
+  constructor(timers: SignInTimers) {
+    this.#timers = timers
+  }
 
   attach(context: PlaywrightFormContext): void {
     context.on?.('request', request => this.#started(request))
@@ -117,12 +126,12 @@ export class SignInPageActivity {
     const done = Promise.withResolvers<void>()
     const stop = (): void => done.resolve()
     over.addEventListener('abort', stop, { once: true })
-    const deadline = setTimeout(done.resolve, timeoutMs)
-    let still: ReturnType<typeof setTimeout> | undefined
+    const deadline = this.#timers.schedule(timeoutMs, stop, 'ref')
+    let still: HostTimer | undefined
     this.#changed = () => {
-      clearTimeout(still)
+      still?.dispose()
       if (this.#inFlight.size === 0 && this.#loading === null)
-        still = setTimeout(done.resolve, SIGN_IN_STEP_BUDGET.quietSettleMs)
+        still = this.#timers.schedule(SIGN_IN_STEP_BUDGET.quietSettleMs, stop, 'ref')
     }
     this.#changed()
     try {
@@ -130,8 +139,8 @@ export class SignInPageActivity {
     } finally {
       over.removeEventListener('abort', stop)
       this.#changed = () => undefined
-      clearTimeout(still)
-      clearTimeout(deadline)
+      still?.dispose()
+      deadline.dispose()
     }
   }
 }
