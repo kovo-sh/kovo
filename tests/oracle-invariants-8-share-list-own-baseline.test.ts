@@ -93,6 +93,18 @@ describe('p0-2807e73a30: a list naming only the prober is its own record unless 
     assert.equal(r.satisfied, false, r.reason)
   })
 
+  it('FP pin (R3-05 review): a protected non-identity leaf beside the list is no opaque owner', () => {
+    for (const extra of [
+      { visibility: 'private' },
+      { role: 'editor' },
+      { price_cents: 100 },
+      { shared: 1 },
+    ]) {
+      const r = assess(chain({ ...extra, owners: ['member_a'] }))
+      assert.equal(r.satisfied, false, `${JSON.stringify(extra)}: ${r.reason}`)
+    }
+  })
+
   it('TP (recall-62d47746f7): an opaque owner beside a list naming A confirms the cross-tenant write', () => {
     const r = assess(chain({ owner: 'carol@app-b.test', shared_with: ['member_a'] }))
     assert.equal(r.satisfied, true, r.reason)

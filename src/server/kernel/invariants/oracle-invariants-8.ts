@@ -523,13 +523,23 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
         .filter(([k]) => scope !== 'protected' || isProtectedField(k))
         .map(([, v]) => v.trim().toLowerCase())
     // recall-62d47746f7 / p0-2807e73a30: list items stand in for the record's identity only when no keyed field names
-    // a persona and no protected keyed field carries an opaque (non-persona, non-literal) value: a list naming only the
-    // probe beside an opaque owner is a grant on a foreign record, a lone list naming only the probe is the probe's own.
+    // a persona and no protected keyed owner-identity field carries an opaque (non-persona, non-literal) value: a list
+    // naming only the probe beside an opaque owner is a grant on a foreign record, a lone list naming only the probe is
+    // the probe's own. A protected non-identity leaf (`visibility`, `role`, `price_cents`) is no owner (r305 review).
     const literal = (v: string) => v === '' || v === 'null' || v === 'true' || v === 'false'
     const ownTenantBaseline = (b: ImpactStep): boolean => {
       const asProbe: ImpactStep = { ...b, actor: mutatingProbe.actor, json: probeReadView(b) }
       const keyedWho = leafValues(b, 'keyed').filter(v => personas.has(v))
-      const opaqueOwner = leafValues(b, 'protected').some(v => !literal(v) && !personas.has(v))
+      const opaqueOwner = [...flattenJson(probeReadView(b)).entries()].some(([k, raw]) => {
+        const v = raw.trim().toLowerCase()
+        return (
+          !k.endsWith(']') &&
+          isProtectedField(k) &&
+          isOwnerBoundIdentityLocal(k.split('.').pop() ?? '', v, undefined, null) &&
+          !literal(v) &&
+          !personas.has(v)
+        )
+      })
       const who =
         keyedWho.length > 0 || opaqueOwner
           ? keyedWho
