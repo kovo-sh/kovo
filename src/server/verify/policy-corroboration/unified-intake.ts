@@ -432,7 +432,9 @@ type PostGroup = readonly [BoardLeadPost, ...BoardLeadPost[]]
 function boardSubjectOf(
   { approvedOrigins, routes }: SourceReviewFactsOfRun,
   post: BoardLeadPost,
-): SourceReviewSubject | Extract<SourceReviewExclusion, 'unrouted_board_lead' | 'no_approved_origin'> {
+):
+  | SourceReviewSubject
+  | Extract<SourceReviewExclusion, 'unrouted_board_lead' | 'no_approved_origin'> {
   const [primary] = approvedOrigins
   const { method, path } = splitLeadOperationKey(post.route ?? '')
   if (!isExactOperation(method, path)) return 'unrouted_board_lead'

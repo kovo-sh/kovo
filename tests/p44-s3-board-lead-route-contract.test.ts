@@ -8,7 +8,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-import { KOVO_BOARD_USAGE, runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
+import {
+  KOVO_BOARD_USAGE,
+  runKovoBoardCommand,
+} from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { SOURCE_ROUTES_FILE } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
@@ -70,7 +73,10 @@ describe('kovo-board lead requires one exact --route', () => {
     for (const argv of refused) {
       const out = h.run(...argv)
       assert.equal(out.exitCode, 2, argv.join(' '))
-      assert.match(out.text, /name the exact HTTP verb and path of the vulnerable endpoint before the text/)
+      assert.match(
+        out.text,
+        /name the exact HTTP verb and path of the vulnerable endpoint before the text/,
+      )
       assert.match(out.text, /--route 'DELETE \/api\/items\/:id'; nothing was posted$/)
     }
     for (const route of ['*', 'GET', 'GET *', '/api/items'])
@@ -82,7 +88,14 @@ describe('kovo-board lead requires one exact --route', () => {
     const h = harness(t)
     const spellings = ['<int:id>', '{id}', '[id]', ':id', '<int:id>?full=1']
     for (const [i, id] of spellings.entries()) {
-      const out = h.run('lead', '--route', `GET /api/items/${id}`, '--at', 'src/a.ts:10', `flaw ${i}`)
+      const out = h.run(
+        'lead',
+        '--route',
+        `GET /api/items/${id}`,
+        '--at',
+        'src/a.ts:10',
+        `flaw ${i}`,
+      )
       assert.equal(out.exitCode, 0, out.text)
       assert.doesNotMatch(out.text, /not registered/)
     }
@@ -128,6 +141,8 @@ describe('Tier 3 intake', () => {
         [{ kind: 'excluded', sourceLeadRef: 'post-1', reason: 'unrouted_board_lead' }],
         String(route),
       )
+    // A stored route declared without its leading slash still names one endpoint.
+    assert.equal(intakeOf('GET api/items')[0]?.kind, 'source_review')
     const [routed] = intakeOf('GET /api/items/:id')
     assert.ok(routed?.kind === 'source_review')
     const { method, pathTemplate } = routed.case.subject

@@ -104,7 +104,9 @@ describe('coding-swarm source leads persist at emission time', () => {
         await new Promise(r => setImmediate(r))
         if (id === 'w1') {
           if (turn === 0) {
-            return reply('', [bash(`kovo-board lead src/orders --route 'GET /orders/:id' "${LEAD_TEXT}"`)])
+            return reply('', [
+              bash(`kovo-board lead src/orders --route 'GET /orders/:id' "${LEAD_TEXT}"`),
+            ])
           }
           return reply(FINAL_TEXT)
         }

@@ -18,6 +18,6 @@ export const canonicalParamsOf = (path: string): string =>
 /** Whether `method` is one upper-case HTTP method token (never `*` or `ANY`). */
 export const isHttpMethod = (method: string): boolean => METHODS.includes(method)
 
-/** Whether `method path` names one endpoint: a real HTTP method and a rooted path without a `*` wildcard segment. */
+/** Whether `method path` names one endpoint: a real HTTP method and a path (rooted or not) without a `*` segment. */
 export const isExactOperation = (method: string, path: string): boolean =>
-  isHttpMethod(method) && path.startsWith('/') && !path.split('/').some(s => s.startsWith('*'))
+  isHttpMethod(method) && path !== '' && !path.split('/').some(s => s.startsWith('*'))
