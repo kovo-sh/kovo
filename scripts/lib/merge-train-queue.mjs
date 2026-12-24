@@ -44,7 +44,7 @@
  *   named by `<state>/merge-train-host.json` (merge-train-host.mts): elsewhere the CLI forwards over ssh, in-process
  *   callers get a typed refusal, and a missing record refuses.
  */
-import { execFile, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -60,7 +60,6 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
-import { promisify } from 'node:util'
 import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { signalDrainerWake } from './drainer-wake.mts'
 import { processCodeFreshness } from './merge-train-code-freshness.mts'
@@ -88,6 +87,7 @@ import * as reslice from './merge-train-reslice.mts'
 import { enqueueRefusalOf, settleEnqueueRefusal } from './merge-train-enqueue-refusal.mts'
 import { DEFAULT_LANDING, ticketLanding } from './merge-batch-ticket-landing.mts'
 import { remergeFacts } from './merge-train-remerge-facts.mts'
+import { runOnceDrain } from './merge-train-once-kick.mts'
 import { runEnqueueKernelLane } from './merge-train-enqueue-kernel-lane.mts'
 import {
   migrateLegacyDerivedLeases,
@@ -164,7 +164,6 @@ const LOCK_WAIT_SEC = 15
 export const QUEUE_LOCK_BUSY = 'EMERGEQUEUELOCKBUSY'
 const SHA_RE = /^[0-9a-f]{40}$/
 const PLACEHOLDER_REVIEWERS = new Set(['', 'self', 'tbd', 'none', 'claude', 'opus', 'unknown'])
-const runFile = promisify(execFile)
 const COALESCE_MS = 50
 /** CLI verbs that read / write the queue: run only on the merge-train host (merge-train-host.mts routeTrainCli). */
 const TRAIN_HOST_COMMANDS = new Set([
@@ -1123,20 +1122,8 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
           '--queued-only',
           '--json',
         ]
-        let output
-        try {
-          output = await runFile(process.execPath, args, { cwd: repo, env })
-        } catch (err) {
-          if (!err.stdout)
-            return { status: 'CYCLE_FAILED', error: err.stderr?.trim() || err.message }
-          output = err
-        }
-        if (output.stderr) say(output.stderr.trimEnd())
-        try {
-          return JSON.parse(output.stdout)
-        } catch (err) {
-          return { status: 'CYCLE_FAILED', error: `unparseable sweep summary: ${err.message}` }
-        }
+        // Streamed, never buffered: an unbounded drain log never kills the drain (merge-train-once-kick.mts).
+        return runOnceDrain(process.execPath, args, { cwd: repo, env, say })
       })
       .finally(() => {
         tick = undefined
