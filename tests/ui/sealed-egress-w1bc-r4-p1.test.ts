@@ -1,6 +1,7 @@
 /**
  * UI tier (real Chromium): a form login in a page that writes in the background, over a real loopback app, the real
- * sign-in driver and its egress proxy. Only the sign-in itself reaches the app; what reached it is read off the app.
+ * sign-in driver and its egress proxy. Once the host types, only the sign-in itself reaches the app; what its scripts sent
+ * before that is nobody's. What reached the app is read off the app.
  * The proxy and the judge without a browser: `tests/sealed-egress-w1bc-r4-p1.test.ts`.
  */
 import assert from 'node:assert/strict'
@@ -11,6 +12,7 @@ import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.
 import {
   chattyLoginApp,
   codeLoginApp,
+  POLL,
   PRESENCE,
   steppedLoginApp,
   type SteppedLoginOptions,
@@ -68,15 +70,16 @@ describe('a form login in a page that writes in the background', () => {
     ["the page's own script", SCRIPTED],
     ['a script that reads before it posts', READ_FIRST],
   ] as const) {
-    test(`signs in by ${kind}, and nothing else the page writes reaches the app`, async t => {
+    test(`signs in by ${kind}, and nothing the page writes after the host typed reaches the app`, async t => {
       const app = await chattyLoginApp(t, extra)
       const { storage, projectId, personaId } = loopbackLoginProject(t, app.origin)
       const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'] })
       const result = await manager.authenticatePersona(storage, projectId, personaId)
       assert.match(result.session?.value ?? '', /sid=loopback_session_/)
-      assert.deepEqual(beyondTyping(app.writes), ['POST /login'])
+      // Its scripts' first writes are nobody's. The form that polls into a frame never leaves.
+      assert.deepEqual(beyondTyping(app.writes), [`POST ${POLL}`, 'POST /login'])
       assert.equal(app.writes.at(-1), 'POST /login', 'nothing follows it')
-      assert.deepEqual(app.seen, ['refused,refused'], 'the page did try')
+      assert.deepEqual(app.seen, ['sent,sent'])
     })
   }
 
@@ -88,7 +91,7 @@ describe('a form login in a page that writes in the background', () => {
     assert.match(result.session?.value ?? '', /sid=loopback_session_/)
     // One write that is not the sign-in leaves in a step: the note that somebody is typing, or this beacon.
     assert.equal(app.writes.at(-1), 'POST /login')
-    assert.equal(app.writes.length, 2)
+    assert.equal(app.writes.length, 4, 'and the two the page sent as it loaded')
     assert.ok(app.seen.includes('beacon=true'), 'the page did send it')
   })
 })

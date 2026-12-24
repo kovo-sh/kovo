@@ -1,13 +1,13 @@
 /**
  * What a failed browser sign-in saw, for the operator (`kovo persona test`): the step it was on, the page it was on,
  * the sign-in page's HTTP status, which sign-in inputs the page rendered, the error answers the app or its identity
- * provider gave to what the browser typed (`login-observation.ts`) and every request Kovo's own egress proxy refused
+ * provider gave to what the browser typed (`login-observation.ts`) and every request Kovo itself refused
  * (`sign-in-blocked-requests.ts`). Secret-free by construction: `origin + pathname`
  * only (never query, fragment, userinfo, headers, body or any typed value).
  */
 import type { SignInErrorResponse } from './login-observation.ts'
 import type { PlaywrightFormPage } from './persona-auth-types.ts'
-import type { SignInBlockedRequest } from './sign-in-blocked-requests.ts'
+import { canStopSignIn, type SignInBlockedRequest } from './sign-in-blocked-requests.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 
 /**
@@ -42,7 +42,7 @@ export interface SignInObservation {
   readonly inputs: SignInInputs | null
   /** HTTP error answers to requests that carried a typed sign-in value, in wire order (empty when there were none). */
   readonly errorResponses: readonly SignInErrorResponse[]
-  /** Requests of the sign-in browser that Kovo's egress proxy refused, in order (empty when there were none). */
+  /** Requests of the sign-in browser that Kovo itself refused (empty when there were none). */
   readonly blockedRequests: readonly SignInBlockedRequest[]
   /**
    * After a refused password form: the origin of the lab's sign-in provider when another control of that page leads there
@@ -108,4 +108,21 @@ export async function observeSignInPage(
     blockedRequests,
     providerControl: await providerControl(),
   }
+}
+
+/**
+ * What a sign-in that found no control on its page says first when Kovo refused requests of that page: the page may have
+ * been waiting for them. Empty when the page showed a sign-in input, could not be read, or lost nothing it may need.
+ */
+export function refusedBeforeControl(seen: SignInObservation): string {
+  const { step, inputs, blockedRequests } = seen
+  if (step !== 'open_sign_in' && step !== 'provider_control') return ''
+  if (inputs === null || Object.values(inputs).some(Boolean)) return ''
+  const refused = blockedRequests.filter(
+    ({ refusedBy, resourceType }) =>
+      refusedBy === 'kovo' && resourceType !== null && canStopSignIn(resourceType),
+  ).length
+  if (refused === 0) return ''
+  const requests = refused === 1 ? '1 request' : `${refused} requests`
+  return `Kovo's sign-in browser refused ${requests} the page sent before it showed a sign-in control. `
 }

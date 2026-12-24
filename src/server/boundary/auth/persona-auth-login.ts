@@ -82,7 +82,12 @@ import { blockedSignInReason, createSignInBlockRecorder } from './sign-in-blocke
 import type { SignInStepHandle, SignInStepIntent } from './form-login-write-guard.ts'
 import { SignInPageActivity } from './sign-in-page-activity.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
-import { navigationStatus, observeSignInPage, type SignInStep } from './sign-in-observation.ts'
+import {
+  navigationStatus,
+  observeSignInPage,
+  refusedBeforeControl,
+  type SignInStep,
+} from './sign-in-observation.ts'
 import { signInFactorCode, type SignInFactorRun } from './factor-custody.ts'
 import {
   awaitMailedSecret,
@@ -241,6 +246,7 @@ export async function browserLoginStrategy(
   // Every value typed into the page, so the observation can name the app's or IdP's error answer to it.
   const typed: string[] = []
   const fill = async (field: PlaywrightFormLocator, value: string): Promise<void> => {
+    writes.beforeTyping()
     typed.push(value)
     await field.fill(value, { timeout: 5_000 })
   }
@@ -317,10 +323,8 @@ export async function browserLoginStrategy(
   let mailed: MailedSecret | null = null
   const refusedCode = viaProvider || mail !== null ? 'AUTH_FAILED' : 'INVALID_CREDENTIALS'
   const providerSearch = {
-    loginUrl: validatedLoginUrl,
+    ...{ loginUrl: validatedLoginUrl, timeoutMs: deps.timeoutMs, blocks },
     signIn: signInThrough(labSignIn, provider),
-    timeoutMs: deps.timeoutMs,
-    blocks,
     assertLive: () => {
       deps.killSwitch.assertAllowed(tenantId)
       signal?.throwIfAborted()
@@ -362,8 +366,7 @@ export async function browserLoginStrategy(
         operator: asRawCallerHeaders(ext.headers ?? {}),
         lab: labSignIn.publicHeaders,
       },
-      onRefusedWrite: blocks.onDenied,
-      onRefusedHop: blocks.onRefusedHop,
+      ...{ onRefusedWrite: blocks.onRefusedWrite, onRefusedHop: blocks.onRefusedHop },
     })
 
     page = await context.newPage()
@@ -589,12 +592,11 @@ export async function browserLoginStrategy(
       throw new PersonaRateLimitedError(limited.message, limited.retryAfterSec)
     // Structural completion check (vendor-agnostic): still on the login origin with the sign-in form rendered means
     // the login did not complete — rejected credentials, or any interactive challenge (CAPTCHA, anti-bot) blocking it.
-    const finalUrl = page.url()
     if (mailed !== null && (await asksToSignInAgain(page))) {
       await assertNoDroppedSecureCookie()
       throw new PersonaAuthError('AUTH_FAILED', refusedMailMessage(email, mailed.kind))
     }
-    if (new URL(finalUrl).origin === loginTarget.url.origin && (await signInFormRendered(page))) {
+    if (new URL(page.url()).origin === loginTarget.url.origin && (await signInFormRendered(page))) {
       await assertNoDroppedSecureCookie()
       throw new PersonaAuthError(
         refusedCode,
@@ -750,7 +752,7 @@ export async function browserLoginStrategy(
       blockedRequests,
       async () => (formRefused ? await otherWayIn(failedPage, providerSearch) : null),
     )
-    const lead = blocked === null ? '' : `${blocked} `
+    const lead = blocked === null ? refusedBeforeControl(observation) : `${blocked} `
     // The throttled sign-in request itself stays rate limiting, whatever else was refused beside it.
     if (error instanceof PersonaRateLimitedError)
       throw new PersonaRateLimitedError(`${lead}${error.message}`, error.retryAfterSec, observation)

@@ -211,6 +211,7 @@ async function routed(allowlist: string[], asked: { url: string; type: string; b
       route: async (_url: string, handler: typeof onRoute) => void (onRoute = handler),
       browser: () => ({ newBrowserCDPSession: async () => cdp }),
       newCDPSession: async () => cdp,
+      cookies: async () => [],
     } as unknown as PlaywrightFormContext,
     {
       ...{ policy, pinnedHosts: new Map() },
@@ -220,7 +221,7 @@ async function routed(allowlist: string[], asked: { url: string; type: string; b
       }),
       vendor: { routes: { kind: 'none' }, session: new LabVendorSession(), secrets: [] },
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
-      ...{ onRefusedWrite: blocks.onDenied, onRefusedHop: blocks.onRefusedHop },
+      ...{ onRefusedWrite: blocks.onRefusedWrite, onRefusedHop: blocks.onRefusedHop },
     },
   )
   const told: string[] = []

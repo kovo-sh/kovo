@@ -7,6 +7,9 @@
  * before them on the way in. A session per page would have to be attached to each new target in a race with its first
  * request. Proxy credentials stay Playwright's (`handleAuthRequests: false`).
  *
+ * The gate reads the cookie jar once, before the first page opens: only an empty one lets the page write before the host
+ * does anything. Every request refused here is told to `onRefusedWrite` with its reason, whether or not it cost the sign-in.
+ *
  * The browser target tells no `Set-Cookie`, so the sign-in page's own `Network` session does. An answer whose cookies
  * nobody told (a popup's, an out-of-process frame's) counts as one that set some.
  *
@@ -81,7 +84,7 @@ export interface SignInCdpGateConfig {
     request: { method: string; url: string },
     headers: LosslessHeaderList,
   ) => void
-  readonly onRefusedWrite: SignInBlockRecorder['onDenied']
+  readonly onRefusedWrite: SignInBlockRecorder['onRefusedWrite']
 }
 
 /** `unavailable`: the driver has no CDP. Nothing judges a write then, so none may leave. */
@@ -220,14 +223,11 @@ export async function attachSignInCdpGate(
     reply(requestId, session.send('Fetch.failRequest', { requestId, errorReason }))
 
   const refused = (
-    request: SignInRequest,
+    url: URL,
     code: 'scope_denied' | 'redirect_blocked',
-    why: string,
-  ) =>
-    config.onRefusedWrite({
-      ...{ url: request.url.href, origin: request.url.origin, code },
-      reason: why,
-    })
+    reason: string,
+    lostSignIn: boolean,
+  ) => config.onRefusedWrite({ url: url.href, origin: url.origin, code, reason, lostSignIn })
 
   const beforeRequest = async (hop: PausedHop): Promise<void> => {
     const { requestId, networkId } = hop
@@ -241,8 +241,10 @@ export async function attachSignInCdpGate(
     if (
       fetchDest.kind === 'unique' &&
       (fetchDest.value === 'sharedworker' || fetchDest.value === 'serviceworker')
-    )
+    ) {
+      refused(url, 'scope_denied', 'a sign-in page may run no shared or service worker', false)
       return await fail(requestId, 'BlockedByClient')
+    }
     const ownPage = pageFrame !== null && hop.frameId === pageFrame
     const request = await readSignInRequest({
       ...{ id: requestId, method, url, destination: config.destinationOf(url) },
@@ -253,7 +255,7 @@ export async function attachSignInCdpGate(
     if (hop.redirectedRequestId !== undefined) {
       const why = await config.refusesHop({ url, method, document })
       if (why !== null) {
-        refused(request, 'scope_denied', why)
+        refused(url, 'scope_denied', why, true)
         return await fail(requestId, 'BlockedByClient')
       }
     }
@@ -269,8 +271,8 @@ export async function attachSignInCdpGate(
           { method, url: url.href },
           toLosslessHeaderList(hop.request.headers),
         )
-      if (ruling.lostSignIn !== null)
-        refused(request, 'scope_denied', `${ruling.lostSignIn}, so the ${method} was not sent`)
+      const why = `${ruling.reason}, so the ${method} was not sent`
+      refused(url, 'scope_denied', why, ruling.lostSignIn !== null)
       return await fail(requestId, 'Aborted')
     }
     sent.set(requestId, request)
@@ -357,7 +359,7 @@ export async function attachSignInCdpGate(
         ),
       )
       if (ruling.kind === 'veto') {
-        refused(request, 'redirect_blocked', ruling.reason)
+        refused(request.url, 'redirect_blocked', ruling.reason, true)
         return await fail(requestId, 'Aborted')
       }
     }
@@ -370,6 +372,8 @@ export async function attachSignInCdpGate(
     judging.catch(async (err: unknown) => {
       reportFailure(err)
       lose(hop.requestId)
+      const url = URL.parse(hop.request.url)
+      if (url !== null) refused(url, 'scope_denied', 'Kovo could not judge it', false)
       await fail(hop.requestId, 'BlockedByClient')
     })
   })
@@ -380,6 +384,8 @@ export async function attachSignInCdpGate(
       { urlPattern: '*', requestStage: 'Response' },
     ],
   })
+
+  if ((await context.cookies()).length === 0) writes.beginAnonymous()
 
   const newPageSession = context.newCDPSession.bind(context)
   const attachPage = async (page: PlaywrightFormPage): Promise<void> => {

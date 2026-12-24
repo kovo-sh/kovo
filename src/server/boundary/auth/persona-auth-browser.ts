@@ -156,8 +156,8 @@ export interface FormLoginRouteGuard {
     readonly secrets: readonly string[]
   }
   readonly declaredHeaders: DeclaredSignInHeaders
-  /** A refused write that may have been the sign-in itself, or a redirect that would have repeated one. */
-  readonly onRefusedWrite: SignInBlockRecorder['onDenied']
+  /** Every refused write, and a redirect that would have repeated one. */
+  readonly onRefusedWrite: SignInBlockRecorder['onRefusedWrite']
   /** A request the policy or the DNS pins stopped here, before the proxy could report it. */
   readonly onRefusedHop: SignInBlockRecorder['onRefusedHop']
 }
@@ -300,11 +300,11 @@ export async function installFormLoginRouteGuard(
         asked = await readRouted(request, method, parsed, 'idp')
         const asking = await writes.onBeforeRequest(asked)
         if (asking.kind === 'refuse') {
-          if (asking.lostSignIn !== null)
-            guard.onRefusedWrite({
-              ...{ url: parsed.href, origin: parsed.origin, code: 'scope_denied' },
-              reason: `${asking.lostSignIn}, so the ${method} was not sent`,
-            })
+          guard.onRefusedWrite({
+            ...{ url: parsed.href, origin: parsed.origin, code: 'scope_denied' },
+            reason: `${asking.reason}, so the ${method} was not sent`,
+            lostSignIn: asking.lostSignIn !== null,
+          })
           await abort('aborted')
           return
         }
@@ -330,6 +330,7 @@ export async function installFormLoginRouteGuard(
             const { href, origin } = parsed
             guard.onRefusedWrite({
               ...{ url: href, origin, code: 'redirect_blocked', reason: ruling.reason },
+              lostSignIn: true,
             })
             await abort('aborted')
           },
@@ -355,6 +356,7 @@ export async function installFormLoginRouteGuard(
         guard.onRefusedWrite({
           ...{ url: reqUrl, origin: parsed.origin, code: 'scope_denied' },
           reason: `this browser lets nobody judge its writes, so the ${method} was not sent`,
+          lostSignIn: true,
         })
       if (why !== null) {
         const asked = await readRouted(route.request(), method, parsed, destinationOf(parsed))

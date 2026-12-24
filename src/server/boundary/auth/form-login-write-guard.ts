@@ -4,12 +4,22 @@
  * everything itself; `sign-in-cdp-gate.ts` asks here before each request leaves and before each answer reaches the page.
  *
  * The gate never asks what a cookie or a token looks like. It follows cause and effect:
- * - The browser starts empty, so nothing the page writes before a typed secret or an identity provider's answer leaves can
- *   be the persona's: telemetry, rotating cookies and CSRF reads pass (`anonymous`).
+ * - A browser whose cookie jar is seen to be empty holds nothing of the persona's (`anonymous`), so what its page writes is
+ *   nobody's: the sign-in configuration or session state it asks for by POST, telemetry, rotating cookies and CSRF reads
+ *   pass, without a count. That ends for good when the host types its first value or starts its first step, or when the
+ *   page writes or goes to an identity provider, whichever is first: between two steps the page may be signed in by a login
+ *   nobody recognised, so there only reads pass. A credential header or a value a provider gave is refused before that too.
+ * - Only what the page's scripts send is anonymous, never a navigation: a form that submits itself before the host pressed
+ *   anything (a hidden sign-out or consent form) would take the browser off the page it is to sign in on.
+ * - Why the page may not write whenever it likes: a run signs in while its target is sealed, and a long-polling fallback or
+ *   an API call of a signed-in page would act for the persona there. A browser that was not seen to be empty, as one that
+ *   may still hold a session, is therefore never `anonymous`: before its first step only reads pass.
  * - A write that COMMITS the sign-in carries what the host typed in this step, is the navigation the host's own press
  *   started, or is the one hand-off of what an identity provider gave. Chromium reads the cookie jar when a request gets
  *   its connection, not when it is let go, so a commit first waits until every write let go before it has been answered,
- *   and while it is under way every other write to the app is held. Its answer ends the step before the page gets it, unless it is an error or leads to an identity provider.
+ *   and while it is under way every other write to the app is held. That goes for anonymous writes too, so one the app
+ *   leaves without any answer for as long as the step lasts costs the sign-in, and is said as the reason. The commit's
+ *   answer ends the step before the page gets it, unless it is an error or leads to an identity provider.
  * - Opening the link the app mailed the account is the host's own navigation and commits the sign-in like a pressed form
  *   does, although it is a read: that exact URL, once. Its step lets no write leave.
  * - Any other write may be a sign-in the gate cannot recognise, so a step lets ONE of them leave. It is refused as well
@@ -20,8 +30,8 @@
  *   (`domain/lab-gateway.ts`), and the typed account as RFC 7617 `Basic`. `readSignInRequest` leaves the first two out.
  *
  * What still passes:
- * 1. After a login the gate cannot recognise (SRP, a client-side hash) in one step, which upgrades a cookie the browser
- *    already had and says so in no answer: one write of the next step.
+ * 1. After a login the gate cannot recognise (SRP, a client-side hash) in one step, which upgrades a cookie or a token the
+ *    browser already had and says so in no answer: one write of the next step.
  * 2. After an identity provider that gave nothing the gate saw, the first write to the app is taken for the hand-off,
  *    whatever it is: one write per visit to the provider.
  */
@@ -67,11 +77,12 @@ export type SignInAnswer =
     }
 
 /**
- * `lostSignIn`: why the refused write may have been the sign-in itself, or null when it was not. `evidence`: the page sent
- * it after a secret left, so its headers may hold the session.
+ * `reason`: why it may not leave. `lostSignIn`: the same when the refused write may have been the sign-in itself, or null
+ * when it was not. `evidence`: the page sent it after a secret left, so its headers may hold the session.
  */
 interface SignInRefusal {
   readonly kind: 'refuse'
+  readonly reason: string
   readonly lostSignIn: string | null
   readonly evidence: boolean
 }
@@ -83,6 +94,10 @@ export type SignInAnswerRuling =
 
 const CONTINUE = { kind: 'continue' } as const
 const STILL_WAITING = 'an earlier write was still under way when the step ended'
+const STEP_OVER = 'the sign-in step was already over'
+const NO_STEP = 'no sign-in step was under way'
+const FROM_IDP = 'its headers carried a value an identity provider had given'
+const signedWith = (name: string): string => `it was signed with a credential header ("${name}")`
 
 /** Whose authority the browser may hold; it only ever grows. */
 type AuthCausalEpoch = 'anonymous' | 'idp_active' | 'secret_committed'
@@ -105,6 +120,8 @@ type CommitBy = 'typed_value' | 'host_navigation' | 'idp_handoff'
 type RequestRole =
   | { readonly kind: 'commit'; readonly by: CommitBy }
   | { readonly kind: 'uncommitted' }
+  /** Sent by a script while the browser held nothing of the persona's. */
+  | { readonly kind: 'anonymous' }
   | { readonly kind: 'identity_provider'; readonly spends: boolean }
 
 interface Dispatched {
@@ -137,6 +154,10 @@ interface HostStep {
 }
 
 type SignInPhase =
+  /** Nothing has happened, and nobody said that the browser is empty: reads only. */
+  | { readonly kind: 'unattested' }
+  /** Nothing was typed, no step has started and no identity provider was visited, in a browser seen to be empty. */
+  | { readonly kind: 'anonymous' }
   /** No step is under way: reads only. `lostSignIn`: what ended the last one, if that may have cost this page its sign-in. */
   | { readonly kind: 'idle'; readonly lostSignIn: string | null }
   | HostStep
@@ -180,7 +201,7 @@ function isTypedBasic(value: string, intent: SignInStepIntent): boolean {
 /** The writes of ONE scripted sign-in: its driver says what it does, the CDP gate and the proxy ask. */
 export class SignInCustodyGate {
   readonly #policy: { readonly allowLocalLab: boolean }
-  #phase: SignInPhase = { kind: 'idle', lostSignIn: null }
+  #phase: SignInPhase = { kind: 'unattested' }
   #epoch: AuthCausalEpoch = 'anonymous'
   #handoff: IdpHandoff = { kind: 'none' }
   /** The sign-in's page is on an origin that is not the app's. */
@@ -223,7 +244,7 @@ export class SignInCustodyGate {
       await this.#drain(step, drainMs)
       return result
     } finally {
-      this.#end(step, step.wrote ? null : 'the sign-in step was already over')
+      this.#end(step, step.wrote ? null : STEP_OVER)
     }
   }
 
@@ -263,9 +284,30 @@ export class SignInCustodyGate {
     this.#phase = { kind: 'operator_step' }
   }
 
+  /** The browser's cookie jar was read and is empty, before its first page opened: what the page writes is nobody's yet. */
+  beginAnonymous(): void {
+    if (this.#phase.kind !== 'unattested')
+      throw new Error(`A sign-in is anonymous only before it starts, not "${this.#phase.kind}".`)
+    this.#phase = { kind: 'anonymous' }
+  }
+
+  /** Called before the host types a value into the page, whose script may send it at once. */
+  beforeTyping(): void {
+    this.#endAnonymous()
+  }
+
+  #endAnonymous(): void {
+    const { kind } = this.#phase
+    if (kind === 'unattested' || kind === 'anonymous')
+      this.#phase = { kind: 'idle', lostSignIn: null }
+  }
+
   /** The proxy sees a plaintext write's method and URL only: it forwards one while some write may leave at all. */
   allowsPlaintextWriteNow(): boolean {
-    return this.#phase.kind === 'submitting' || this.#phase.kind === 'operator_step'
+    const { kind } = this.#phase
+    // An anonymous write that was let go may reach the proxy only after the host started typing.
+    if (kind === 'idle') return this.#underWay().includes('anonymous')
+    return kind !== 'unattested' && kind !== 'signed_in'
   }
 
   /** The page's URL, read as it navigates: an implicit grant puts the token behind the `#`. */
@@ -298,6 +340,7 @@ export class SignInCustodyGate {
 
   #reach(epoch: AuthCausalEpoch): void {
     if (EPOCHS.indexOf(epoch) > EPOCHS.indexOf(this.#epoch)) this.#epoch = epoch
+    this.#endAnonymous()
   }
 
   #index(into: Set<string>, values: readonly string[]): void {
@@ -407,12 +450,16 @@ export class SignInCustodyGate {
       const phase = this.#phase
       // Nothing attests a frame's or a popup's navigation to be the page's own.
       if (request.method === '' || request.target === 'foreign_navigation')
-        return this.#refuse(null)
+        return this.#refuse(null, 'nothing shows that the sign-in page itself sent it')
       switch (phase.kind) {
+        case 'anonymous':
+          return this.#writeAnonymously(request)
+        case 'unattested':
+          return this.#refuse(waiting)
         case 'idle':
           return this.#refuse(waiting ?? phase.lostSignIn)
         case 'signed_in':
-          return this.#refuse(null)
+          return this.#refuse(null, 'the sign-in was over')
         case 'operator_step':
           return CONTINUE
         case 'submitting':
@@ -421,7 +468,7 @@ export class SignInCustodyGate {
           return assertNever(phase)
       }
       if (phase.closing)
-        return this.#refuse(waiting ?? (phase.wrote ? null : 'the sign-in step was already over'))
+        return this.#refuse(waiting ?? (phase.wrote ? null : STEP_OVER), waiting ?? STEP_OVER)
       const ruled = this.#judge(request, phase)
       if (ruled.kind === 'refuse') return ruled
       const before = this.#underWay()
@@ -439,9 +486,25 @@ export class SignInCustodyGate {
     }
   }
 
-  #refuse(lostSignIn: string | null): SignInRefusal {
+  /** Nobody's write, unless it is signed. What its answer gives is nobody's either, like what a read gives. */
+  #writeAnonymously(request: SignInRequest): SignInRequestRuling {
+    if (request.target !== 'subresource')
+      return this.#refuse(null, 'the page submitted a form that Kovo had not pressed')
+    const [signed] = credentialHeaderLines(request)
+    if (signed !== undefined) return this.#refuse(null, signedWith(signed[0]))
+    if (this.#headersCarry(request, this.#fromIdp)) return this.#refuse(null, FROM_IDP)
+    return this.#dispatch(request, null, { kind: 'anonymous' })
+  }
+
+  #headersCarry(request: SignInRequest, given: ReadonlySet<string>): boolean {
+    return headerCarriedValues(request)
+      .flatMap(carriedForms)
+      .some(value => given.has(value))
+  }
+
+  #refuse(lostSignIn: string | null, reason = lostSignIn ?? NO_STEP): SignInRefusal {
     const evidence = this.#epoch !== 'anonymous' || this.#fromApp.size > 0
-    return { kind: 'refuse', lostSignIn, evidence }
+    return { kind: 'refuse', reason, lostSignIn, evidence }
   }
 
   /** What `request` is to the step as things stand, or why it may not leave. */
@@ -450,18 +513,17 @@ export class SignInCustodyGate {
     step: HostStep,
   ): Extract<RequestRole, { kind: 'commit' | 'uncommitted' }> | SignInRefusal {
     // The link signs in, and no write of the page it is opened from does.
-    if (step.intent.kind === 'mailed_link') return this.#refuse(null)
+    if (step.intent.kind === 'mailed_link')
+      return this.#refuse(null, 'only the mailed link signs this account in')
     const typed = this.#carriesTyped(request, step)
     const signed = credentialHeaderLines(request).find(
       ([, value]) => !(typed && isTypedBasic(value, step.intent)),
     )
-    if (signed) return this.#refuse(`it was signed with a credential header ("${signed[0]}")`)
+    if (signed) return this.#refuse(signedWith(signed[0]))
     // The secret itself says more than any other value beside it.
     if (typed) return { kind: 'commit', by: 'typed_value' }
-    const inHeaders = headerCarriedValues(request).flatMap(carriedForms)
-    if (inHeaders.some(value => this.#fromIdp.has(value)))
-      return this.#refuse('its headers carried a value an identity provider had given')
-    if (inHeaders.some(value => this.#fromApp.has(value)))
+    if (this.#headersCarry(request, this.#fromIdp)) return this.#refuse(FROM_IDP)
+    if (this.#headersCarry(request, this.#fromApp))
       return this.#refuse('its headers carried a value an earlier answer had given')
     if (step.press === 'pressed' && request.target === 'page_navigation')
       return { kind: 'commit', by: 'host_navigation' }
@@ -552,6 +614,8 @@ export class SignInCustodyGate {
             ...{ kind: 'refuse_all', reason: "an identity provider's answer could not be read" },
           }
         if (role.spends && step !== null && status < 400) step.spent = true
+        return
+      case 'anonymous':
         return
       case 'uncommitted':
         // A step that is over takes no more notice, and an error signs nobody in.

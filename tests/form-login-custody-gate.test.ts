@@ -177,7 +177,8 @@ describe('the phases of a scripted sign-in', () => {
   test('a write after a step that sent none is told apart from background noise', async () => {
     const gate = open()
     const noise = await refusal(gate, await request('/poll'))
-    assert.deepEqual(noise, { kind: 'refuse', lostSignIn: null, evidence: false })
+    const reason = 'no sign-in step was under way'
+    assert.deepEqual(noise, { kind: 'refuse', reason, lostSignIn: null, evidence: false })
     await step(gate, SECRET, async () => undefined)
     assert.match((await refusal(gate, await login())).lostSignIn ?? '', /already over/)
     await gate.onBeforeRequest(await request('/', { method: 'GET', target: 'page_navigation' }))
