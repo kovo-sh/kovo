@@ -118,7 +118,10 @@ test('real process: corpus replay exits 0 with zero new mirror-decoy FP, zero re
   const md = join(tmp, 'death-map.md')
   const res = runCli(['--json', json, '--death-map', md])
   assert.equal(res.status, 0, res.stderr)
-  assert.match(res.stderr, /mirrorDecoyFp=0 fpIdentityMisses=0 regressions=0 healed=0 unbaselined=0 /)
+  assert.match(
+    res.stderr,
+    /mirrorDecoyFp=0 regressions=0 healed=0 unbaselined=0 fpIdentityMisses=0 /,
+  )
   const report = JSON.parse(readFileSync(json, 'utf8')) as TpInvarianceReport & {
     elapsedMs: number
     cpuMs: number
@@ -294,7 +297,7 @@ test('real process: a confirming untransformed clean twin exits 1 with FP_IDENTI
   const res = runCli(['--cassettes', path])
   assert.equal(res.status, 1, res.stderr)
   assert.match(res.stderr, /^FP_IDENTITY_MISS .*"rbac-confirming-twin"/m)
-  assert.match(res.stderr, / mirrorDecoyFp=0 fpIdentityMisses=1 /)
+  assert.match(res.stderr, / mirrorDecoyFp=0 .* fpIdentityMisses=1 /)
   // With no other fixture the run is also vacuous: the false positive still decides the exit code.
   writeFileSync(path, `${JSON.stringify(records[2])}\n`)
   assert.equal(runCli(['--cassettes', path]).status, 1)

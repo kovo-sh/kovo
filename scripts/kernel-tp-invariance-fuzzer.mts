@@ -119,9 +119,8 @@ function summaryLine(r: TpInvarianceReport, ms: number): string {
     `stacks=${r.stacks} single_survival=${r.single.tpSurvived}/${r.single.tpEvaluated} ` +
     `combo_survival=${r.combo.tpSurvived}/${r.combo.tpEvaluated} stack_survival=${r.stack.tpSurvived}/${r.stack.tpEvaluated} ` +
     `decoys=${r.single.fpEvaluated + r.combo.fpEvaluated + r.stack.fpEvaluated} mirrorDecoyFp=${r.mirrorDecoyFp} ` +
-    `fpIdentityMisses=${r.fpIdentityMisses} ` +
     `regressions=${r.baseline.regressions.length} healed=${r.baseline.healed.length} ` +
-    `unbaselined=${r.baseline.unbaselined.length} elapsedMs=${ms}`
+    `unbaselined=${r.baseline.unbaselined.length} fpIdentityMisses=${r.fpIdentityMisses} elapsedMs=${ms}`
   )
 }
 

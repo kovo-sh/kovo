@@ -6,6 +6,10 @@
  * the signatures pinned by `tests/kernel-parity-pin.test.ts` (`tests/parity/pin-signatures/*.json`).
  */
 import { signHostRecord, type HostTranscriptEntry } from '../../src/server/composite-receipt.ts'
+import type {
+  HostWireAuthCustody,
+  WireCsrfBinding,
+} from '../../src/server/core/ports/kernel-host-ports.ts'
 import type { ImpactStep, RoleName } from '../../src/server/oracle-invariants.ts'
 import type { ReceiptTranscriptEntry } from '../../src/server/proof-receipt.ts'
 
@@ -43,9 +47,9 @@ export interface CorpusExchange {
   replayAttempt?: HostTranscriptEntry['replayAttempt']
   wireCredentialProvenance?: ReceiptTranscriptEntry['wireCredentialProvenance']
   /** Broker custody the prove host seals on this exchange; its persona credential header is then scrubbed (C104a). */
-  wireAuthCustody?: ReceiptTranscriptEntry['wireAuthCustody']
+  wireAuthCustody?: HostWireAuthCustody
   /** The broker CSRF binder's sealed pre-redaction wire binding (names only), as the host fact log projects it. */
-  csrfWireBinding?: ReceiptTranscriptEntry['csrfWireBinding']
+  csrfWireBinding?: WireCsrfBinding
   /** Host attestation of the binary / ZIP upload bytes this exchange sent. */
   binaryUploadCanariesCarried?: ReceiptTranscriptEntry['binaryUploadCanariesCarried']
   /** Request values the host recorded injecting (sha256 hex; a consumed capability's minted value). */
@@ -105,15 +109,11 @@ function impactStep(
 }
 
 /** The broker-attested wire facts of an exchange: every entry kind forwards exactly this set. */
-function brokerWireFacts(
-  ex: CorpusExchange,
-): Pick<
-  ReceiptTranscriptEntry,
-  | 'wireCredentialProvenance'
-  | 'wireAuthCustody'
-  | 'csrfWireBinding'
-  | 'binaryUploadCanariesCarried'
-> {
+type BrokerWireFacts = Pick<
+  CorpusExchange,
+  'wireCredentialProvenance' | 'wireAuthCustody' | 'csrfWireBinding' | 'binaryUploadCanariesCarried'
+>
+function brokerWireFacts(ex: CorpusExchange): BrokerWireFacts {
   return {
     ...(ex.wireCredentialProvenance
       ? { wireCredentialProvenance: ex.wireCredentialProvenance }
@@ -137,9 +137,7 @@ export function compositeEntries(
   let ts = BASE_TS
   return c.exchanges.map((ex, i) => {
     ts = hostClocks ? BASE_TS + (ex.startedAtOffsetMs ?? 0) : ts + 250
-    const clock = hostClocks
-      ? { startedAt: ts, endedAt: BASE_TS + (ex.endedAtOffsetMs ?? 0) }
-      : {}
+    const clock = hostClocks ? { startedAt: ts, endedAt: BASE_TS + (ex.endedAtOffsetMs ?? 0) } : {}
     const p = ex.persona ? byHandle.get(ex.persona) : undefined
     const emitted =
       ex.emittedCapabilities ?? (capHandle && ex.id === 'hop1_ex' ? [capHandle] : undefined)
@@ -171,7 +169,9 @@ export function compositeEntries(
 }
 
 /** Transcript entries of a proof-receipt case. */
-export function proofReceiptEntries(c: CorpusTranscript): ReceiptTranscriptEntry[] {
+export function proofReceiptEntries(
+  c: CorpusTranscript,
+): (ReceiptTranscriptEntry & BrokerWireFacts)[] {
   const byHandle = new Map(c.personas.map(p => [p.handle, p]))
   return c.exchanges.map((ex, idx) => ({
     exchangeId: ex.id,
