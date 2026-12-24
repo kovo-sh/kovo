@@ -63,14 +63,20 @@ describe('P40-S4 registered round timeout and kovo-run --timeout-ms', () => {
     const count = (n: string) => void counters.push(n)
     const now = () => 1_000_000
     assert.deepEqual(kovoRunTimeoutInput(parsed([]), undefined, now, count), {})
-    assert.deepEqual(kovoRunTimeoutInput(parsed(['--timeout-ms', '90000']), undefined, now, count), {
-      timeoutMs: 90_000,
-    })
+    assert.deepEqual(
+      kovoRunTimeoutInput(parsed(['--timeout-ms', '90000']), undefined, now, count),
+      {
+        timeoutMs: 90_000,
+      },
+    )
     assert.deepEqual(counters, [])
     const huge = parsed(['--timeout-ms', String(MAX_PROVE_ROUND_TIMEOUT_MS * 4)])
-    assert.deepEqual(kovoRunTimeoutInput(huge, () => null, now, count), {
-      timeoutMs: MAX_PROVE_ROUND_TIMEOUT_MS,
-    })
+    assert.deepEqual(
+      kovoRunTimeoutInput(huge, () => null, now, count),
+      {
+        timeoutMs: MAX_PROVE_ROUND_TIMEOUT_MS,
+      },
+    )
     const wall = kovoRunTimeoutInput(parsed(['--timeout-ms', '90000']), () => 1_012_500, now, count)
     assert.deepEqual(wall, { timeoutMs: 12_500 })
     assert.deepEqual(counters, [
@@ -78,7 +84,10 @@ describe('P40-S4 registered round timeout and kovo-run --timeout-ms', () => {
       'kovo_run.timeout_ms_clamped.run_wall',
     ])
     assert.deepEqual(resolveProveRoundTimeoutMs(5_000, -10), { timeoutMs: 1, bound: 'run_wall' })
-    assert.deepEqual(resolveProveRoundTimeoutMs(5_000, null), { timeoutMs: 5_000, bound: 'requested' })
+    assert.deepEqual(resolveProveRoundTimeoutMs(5_000, null), {
+      timeoutMs: 5_000,
+      bound: 'requested',
+    })
   })
 })
 

@@ -139,7 +139,10 @@ export {
   disableConcurrentV8Recompilation,
 } from './prove-host-helpers.ts'
 
-import { DEFAULT_PROVE_ROUND_TIMEOUT_MS, MAX_PROVE_ROUND_TIMEOUT_MS } from '../../run-safety-budgets.ts'
+import {
+  DEFAULT_PROVE_ROUND_TIMEOUT_MS,
+  MAX_PROVE_ROUND_TIMEOUT_MS,
+} from '../../run-safety-budgets.ts'
 export { DEFAULT_PROVE_ROUND_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 
 export type { CodingProveRejection, CodingProveHostOptions, CodingProvePersonaInfo }

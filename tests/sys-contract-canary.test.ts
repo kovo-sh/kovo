@@ -326,7 +326,10 @@ test('rendered prompts, docs and tool schemas only reference mounted paths and v
       if (rest.startsWith(' --prove call ')) continue
       const syntax = rest.split(/\n|`| {2,}| \| | \(| \[?<<| prints /, 1)[0]!
       const argv = splitCommandLine(
-        syntax.replace(/\[(--[^\]]+)\]/g, '$1').replaceAll("'<json>'", "'{}'"),
+        syntax
+          .replace(/\[(--[^\]]+)\]/g, '$1')
+          .replaceAll("'<json>'", "'{}'")
+          .replaceAll('<ms>', '60000'),
       )
       assert.ok(argv, syntax)
       // The worker dispatches help before the script parser. Substitute a registry name for the help placeholder.
