@@ -12,15 +12,58 @@ import type { RunScopeDrainReport } from '../core/ports/run-graph.ts'
 import type { RunForkSource } from '../engine/live-bootstrap.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import type { LabRunAttachScope } from '../runtime/lab/lab-attach-fork.ts'
-import type { LabForkPort } from '../runtime/lab/lab-fork-router.ts'
+import type { DbConnection } from '../runtime/lab/db-plant.ts'
+import type { LabForkOutcome, LabForkPort, LabForkUniverse } from '../runtime/lab/lab-fork-router.ts'
 import { noLabForkPort } from '../runtime/lab/lab-no-lab-fork-port.ts'
-import type { ProveForkUniversePort } from '../verify/coding-prove/prove-host-ports.ts'
+import type {
+  ProveDbSnapshotPort,
+  ProveForkUniversePort,
+} from '../verify/coding-prove/prove-host-ports.ts'
 import type { RunSession, TurnSource } from './run-session.ts'
 
 /** The run's fork universe as the session holds it: the prove-host port plus the lab router's `forkability` and standby `prewarm`. */
 type RunForkUniverse =
-  | { readonly kind: 'bound'; readonly port: LabForkPort }
+  | { readonly kind: 'bound'; readonly port: DbBoundForkPort }
   | Exclude<ProveForkUniversePort, { readonly kind: 'bound' }>
+
+/** Binds the snapshot port over one fork's own databases, live until `lifetime` (the fork's teardown) aborts. */
+export type ForkDbSnapshotBinder = (
+  connections: readonly DbConnection[],
+  lifetime: AbortSignal,
+) => ProveDbSnapshotPort
+
+/** A lab fork as the prove host checks it out: the lab's universe plus the snapshot port over its own databases. */
+type DbBoundFork = LabForkUniverse & { readonly dbSnapshots: ProveDbSnapshotPort }
+
+/** The lab's fork port whose every checkout carries its fork-bound snapshot port (CF-01: never the live DB's). */
+type DbBoundForkPort = Omit<LabForkPort, 'fork'> & {
+  fork(
+    signal: AbortSignal,
+  ): Promise<
+    | { readonly kind: 'forked'; readonly fork: DbBoundFork }
+    | Exclude<LabForkOutcome, { readonly kind: 'forked' }>
+  >
+}
+
+/** `port` with each checked-out fork bound to its own databases; the binding's read sessions end with the fork. */
+function forkDbBound(port: LabForkPort, bind: ForkDbSnapshotBinder): DbBoundForkPort {
+  return {
+    forkability: signal => port.forkability(signal),
+    prewarm: signal => port.prewarm(signal),
+    fork: async signal => {
+      const out = await port.fork(signal)
+      if (out.kind !== 'forked') return out
+      const { fork } = out
+      const lifetime = new AbortController()
+      const dispose = async (): Promise<void> => {
+        lifetime.abort()
+        await fork.dispose()
+      }
+      const dbSnapshots = bind(fork.connections, lifetime.signal)
+      return { kind: 'forked', fork: { ...fork, dbSnapshots, dispose } }
+    },
+  }
+}
 
 /** The run's fork source: its embedder's port, else this process's LabRunner (`null`: none, so nothing forks). */
 export function runForkSourceOf(
@@ -45,13 +88,14 @@ export function runForkUniverseBinding(
   source: Pick<LabRunner, 'forkPortFor'> | null,
   runId: string,
   scope: LabRunAttachScope,
+  forkDb: ForkDbSnapshotBinder,
 ): RunForkUniverse {
   if (source === null) {
     const reason = 'run_no_lab_runner'
     if (scope.kind !== 'no_lab') return { kind: 'unavailable', reason }
     return { kind: 'no_lab', reason, forkability: noLabForkPort().forkability }
   }
-  return { kind: 'bound', port: source.forkPortFor(runId, scope) }
+  return { kind: 'bound', port: forkDbBound(source.forkPortFor(runId, scope), forkDb) }
 }
 
 export interface RunForkPrewarmHandle {

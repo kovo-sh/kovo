@@ -80,7 +80,10 @@ import {
   discoverKovoLabDbConnections,
   type KovoLabDbScope,
 } from '../runtime/lab/lab-db-scope-kovo.ts'
-import { bindLabDbSnapshotPort } from '../runtime/lab/lab-db-snapshot-binding.ts'
+import {
+  bindForkDbSnapshotPort,
+  bindLabDbSnapshotPort,
+} from '../runtime/lab/lab-db-snapshot-binding.ts'
 import { isAttachableOrigin } from '../runtime/lab/target-log-reader.ts'
 import { OOB_DIRECT_TARGET, type OobTargetScope } from '../verify/coding-prove/oob-round-drain.ts'
 import { backfillRoleDenialLedgerFromPhase0 } from '../verify/coding-prove/live-role-denial-backfill.ts'
@@ -333,7 +336,9 @@ export function openRunSession(
     primaryOrigin,
   )
   const forkSource = runForkSourceOf(graph.config.forkSource, labRunner ?? null)
-  const forkUniverse = runForkUniverseBinding(forkSource, run.id, forkScope)
+  const forkUniverse = runForkUniverseBinding(forkSource, run.id, forkScope, (conns, lifetime) =>
+    bindForkDbSnapshotPort(runtimeConfigEnv(), conns, lifetime),
+  )
   // W0-C: the run's signing key + lab physical sensors (lab / attach + a bound ext host only; else typed absence).
   const labSensors = bindRunLabSensors(graph, labRunner, {
     runId: run.id,

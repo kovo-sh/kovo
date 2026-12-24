@@ -19,6 +19,9 @@ import {
 } from '../src/server/orchestration/run-fork-prewarm.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
+import { boundForkUniverse } from './helpers/fork-db-ports.ts'
+import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
+const noForkDb = () => NO_FORK_DB
 
 test('newRoundExecLedgers builds no hard-wired detached port', () => {
   const ledgers = newRoundExecLedgers() as unknown as Record<string, unknown>
@@ -50,16 +53,13 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
   assert.doesNotMatch(dts, /raceFork/)
   const fork = newRoundExecLedgers().fork
   assert.deepEqual(Object.keys(fork).sort(), [
-    'active',
-    'entered',
     'explore',
-    'phase',
     'probeSends',
     'scopes',
     'sentinels',
-    'used',
+    'universe',
   ])
-  assert.equal(fork.active.kind, 'canonical')
+  assert.deepEqual(fork.universe, { kind: 'uncommitted', life: 'open' })
   // A ledger, never a port: the round's planted FS sentinel trees and the universe their drop listings read.
   assert.deepEqual(fork.sentinels, { universe: { kind: 'live' }, planted: [] })
   // pmr-7c16aefc05ef: the bound fork port's depth-1 standby prewarm is started (never hollow) on the run signal by
@@ -74,8 +74,8 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
     },
     fork: async () => ({ kind: 'unavailable', reason: 'no_lab_db' }),
   }
-  const bound = runForkUniverseBinding({ forkPortFor: () => port }, 'run-1', { kind: 'lab' })
-  assert.equal(bound.kind === 'bound' && bound.port, port)
+  const bound = runForkUniverseBinding({ forkPortFor: () => port }, 'run-1', { kind: 'lab' }, noForkDb)
+  assert.equal(bound.kind, 'bound')
   assert.equal(prewarmed.length, 0, 'binding alone never prewarms (post-seed only)')
   const run = new AbortController()
   const events: { kind: string; detail: Record<string, unknown> | undefined }[] = []
@@ -110,7 +110,7 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
   const unavailable: typeof events = []
   await startRunForkPrewarm({
     runId: 'run-1',
-    forkUniverse: { kind: 'bound', port: unreachable },
+    forkUniverse: boundForkUniverse(unreachable),
     sourceKind: 'llm',
     runSignal: new AbortController().signal,
     now: () => 0,
@@ -126,7 +126,7 @@ test('the kovo SDK surface advertises kovo.fork / kovo.prove({ twins }) only ove
   const attested = detailOf(unavailable, 'lab.fork.s0_forkability_attested')
   assert.equal(attested?.forkability, 'forkable')
   assert.equal(attested?.trial_container_spawns, 0)
-  assert.deepEqual(runForkUniverseBinding(null, 'run-1', { kind: 'lab' }), {
+  assert.deepEqual(runForkUniverseBinding(null, 'run-1', { kind: 'lab' }, noForkDb), {
     kind: 'unavailable',
     reason: 'run_no_lab_runner',
   })

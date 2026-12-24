@@ -1,0 +1,122 @@
+/**
+ * Which lab DB snapshot port a round's DB brackets read (`layer: verify`; Seam Edge `E12` consumer side). CF-01 fork
+ * isolation: a round's brackets read ONLY the universe its wire is committed to (`roundDbUniverseOf`): the run's live
+ * lab DB for a canonical round, the probe fork's OWN databases (`ProveForkUniverse.dbSnapshots`, bound over the fork's
+ * connections) for a `kovo.fork` proof round from its scope through its settlement, and nothing for any other fork
+ * (explore, twins, ablation siblings, a released fork): no read ever pairs a fork's wire with the live DB, or one
+ * fork's wire with another fork's rows. A fork bracket opening with no fork port is counted and opens nothing.
+ */
+import { assertNever } from '../../../shared/run-status.ts'
+import type { DbRowDiffOriginQuiesce } from '../../kernel/causal/db-row-diff-types.ts'
+import {
+  changedTablesOf,
+  type DbMutationDeltaInput,
+} from '../../runtime/lab/lab-db-mutation-delta.ts'
+import { roundDbUniverseOf, roundUniverseUseOf, type HopDial } from './prove-fork-round-ledger.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import type { DbBracketPhase, RoundState } from './prove-round-state.ts'
+
+type BracketPortCore = Pick<ProveHostCore, 'dbSnapshots' | 'onCounter'>
+const boundOf = (port: ProveHostCore['dbSnapshots']) => (port.kind === 'bound' ? port : null)
+
+/**
+ * The bound snapshot port of the universe the round's wire is committed to (`null`: none, nothing is bracketed): the
+ * run's live lab DB for a canonical round, the probe fork's OWN databases for a `kovo.fork` proof round (CF-01: a fork
+ * round never reads the live DB), none for any other fork. Every bracket read resolves its port here.
+ */
+export function boundSnapshotPort(core: Pick<ProveHostCore, 'dbSnapshots'>, state: Pick<RoundState, 'fork'>) {
+  const db = roundDbUniverseOf(state.fork)
+  switch (db.kind) {
+    case 'canonical':
+      return boundOf(core.dbSnapshots)
+    case 'probe_fork':
+      return boundOf(db.port)
+    case 'none':
+      return null
+    default:
+      return assertNever(db, 'RoundDbUniverse')
+  }
+}
+
+/** A fork round's bracket opening found no fork DB port to read (counted; it never falls back to the live DB). */
+function forkUnbracketed(core: BracketPortCore): null {
+  core.onCounter?.('coding_prove.db_bracket.fork_unbracketed')
+  return null
+}
+
+/**
+ * The snapshot port a bracket opened on a hop dialing `dial` reads (`null`: open no bracket): a canonical hop of a live
+ * round reads the live DB; a probe-fork hop reads that fork's own port (only while it is the round's probe fork);
+ * every other fork hop (explore, twins, ablation siblings) opens none. Every bracket opening reads its port here.
+ */
+export function snapshotPortOn(core: BracketPortCore, state: Pick<RoundState, 'fork'>, dial: HopDial) {
+  const db = roundDbUniverseOf(state.fork)
+  switch (dial.kind) {
+    case 'canonical':
+      return db.kind === 'canonical' ? boundOf(core.dbSnapshots) : null
+    case 'fork': {
+      const own = db.kind === 'probe_fork' && dial.role === 'probe' && db.forkId === dial.fork.forkId
+      return (own ? boundOf(db.port) : null) ?? forkUnbracketed(core)
+    }
+    default:
+      return assertNever(dial, 'HopDial')
+  }
+}
+
+/** {@link snapshotPortOn} for a bracket a round opens at settlement, whose hops ride the round's own universe. */
+export function snapshotPortOfRound(core: BracketPortCore, state: Pick<RoundState, 'fork'>) {
+  const port = boundSnapshotPort(core, state)
+  return port === null && roundUniverseUseOf(state.fork) === 'fork' ? forkUnbracketed(core) : port
+}
+
+/**
+ * Council 2 M6 (Seam Edge `E12`): seal the probe's `(s1PreProbe, s2PostProbe)` row delta as the run's
+ * `HostDbMutationWitness` (`core.dbMutationWitnesses`, read-only for Council 1), in the universe the bracket read. A
+ * probe fork is always a fresh zero-traffic checkout and its sole client (`clean_s0_heap`, `sole_client_fork`); the
+ * canonical lab's app heap served the whole run, so its delta is never `clean_s0_heap`, and it is sealed only when
+ * the broker attests the origin quiesced over the bracket. A window whose reads are not whole seals nothing.
+ */
+export function sealRoundMutationWitness(
+  core: Pick<ProveHostCore, 'dbMutationWitnesses' | 'onCounter'>,
+  state: Pick<RoundState, 'fork' | 'dbRowSnapshots'>,
+  probeExchangeId: string,
+  originQuiesce: DbRowDiffOriginQuiesce,
+): void {
+  const fact = (phase: DbBracketPhase) =>
+    state.dbRowSnapshots.snapshots.find(s => s.phase === phase)?.fact
+  const [s0, pre, post] = (['s0PreControl', 's1PreProbe', 's2PostProbe'] as const).map(fact)
+  const ambientTables = s0 === undefined || pre === undefined ? null : changedTablesOf(s0, pre)
+  const db = roundDbUniverseOf(state.fork)
+  const count = (outcome: string) => core.onCounter?.(`coding_prove.db_mutation_witness.${outcome}`)
+  if (pre === undefined || post === undefined || ambientTables === null) return count('unsealed')
+  const sealed = sealedUniverseOf(db, originQuiesce)
+  if (typeof sealed === 'string') return count(sealed)
+  core.dbMutationWitnesses.seal({ probeExchangeId, ...sealed, pre, post, ambientTables })
+  count('sealed')
+}
+
+/** Which universe a witness is sealed in, and its isolation and attribution (a string: why none is sealed). */
+function sealedUniverseOf(
+  db: ReturnType<typeof roundDbUniverseOf>,
+  originQuiesce: DbRowDiffOriginQuiesce,
+): Pick<DbMutationDeltaInput, 'universe' | 'stateIsolation' | 'attribution'> | string {
+  switch (db.kind) {
+    case 'canonical':
+      if (originQuiesce.kind !== 'broker_origin_quiesced') return 'unquiesced'
+      return {
+        universe: { kind: 'canonical' },
+        stateIsolation: 'db_reset_dirty_heap',
+        attribution: 'quiesced_canonical',
+      }
+    case 'probe_fork':
+      return {
+        universe: { kind: 'fork', forkId: db.forkId },
+        stateIsolation: 'clean_s0_heap',
+        attribution: 'sole_client_fork',
+      }
+    case 'none':
+      return 'unsealed'
+    default:
+      return assertNever(db, 'RoundDbUniverse')
+  }
+}

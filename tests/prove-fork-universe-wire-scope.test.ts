@@ -31,6 +31,8 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { boundForkUniverse } from './helpers/fork-db-ports.ts'
+import { activeDialOf, roundUniverseUseOf } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 const ORIGIN = 'http://127.0.0.1:4329'
 const SECOND = 'http://127.0.0.1:4330'
@@ -73,7 +75,7 @@ function harness(round: 0 | 1 = 1) {
   const recording = bindRecordedEvidence(factLog, send)
   const core = buildProveHostCore({
     ...proveHostTestPorts(recording.evidence),
-    forkUniverse: { kind: 'bound', port },
+    forkUniverse: boundForkUniverse(port),
     runId: 'p5c-scope',
     targetOrigin: ORIGIN,
     allowedOrigins: [ORIGIN, SECOND],
@@ -102,7 +104,7 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
     await inFork(h, async () => {
       const outcome = await acquireSurfaceCsrfPreWindow(h.core, h.state, {
         ...hop,
-        dial: h.state.fork.active,
+        dial: activeDialOf(h.state.fork),
       })
       assert.ok(outcome !== null)
     })
@@ -143,9 +145,9 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
 
   it('an explore auto-fork commits the round to `fork`, and its release keeps the commitment', async () => {
     const h = harness(0)
-    assert.equal(h.state.fork.used, 'none')
+    assert.equal(roundUniverseUseOf(h.state.fork), 'none')
     await dispatchExchange(h.core, h.state, 'alice', { url: '/x' })
-    assert.equal(h.state.fork.used, 'fork')
+    assert.equal(roundUniverseUseOf(h.state.fork), 'fork')
     assert.equal(h.sends[0]?.forkDial?.forkId, h.forks[0])
     // A page refusal keeps naming the explore split, and a fork entry checks nothing out.
     assert.throws(() => assertCanonicalUniverse(h.state, 'kovo.ws'), /disposable fork/)
@@ -155,8 +157,8 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
     )
 
     await releaseExploreFork(h.state, h.core)
-    assert.deepEqual(h.state.fork.active, { kind: 'canonical' })
-    assert.equal(h.state.fork.used, 'fork')
+    assert.deepEqual(activeDialOf(h.state.fork), { kind: 'canonical' })
+    assert.equal(roundUniverseUseOf(h.state.fork), 'fork')
     assert.throws(() => livePageDialOf(h.state), /fork_scope_unsupported/)
     for (const [url, refusal] of [
       ['/late', /fork_unavailable — the explore round already released/],

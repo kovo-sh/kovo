@@ -29,6 +29,7 @@ import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/pr
 import { createShellExecRunner } from '../worker/shell-exec.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
+import { NO_FORK_DB } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4021'
 const PERSONAS = attestedPersonas([
@@ -68,7 +69,7 @@ function lab(t: TestContext) {
         const dispose = async () => void forks.disposed.push(forkId)
         return {
           kind: 'forked',
-          fork: { forkId, origin, fsSentinel: { kind: 'not_mounted' }, dispose },
+          fork: { forkId, origin, fsSentinel: { kind: 'not_mounted' }, dbSnapshots: NO_FORK_DB, dispose },
         }
       },
     },

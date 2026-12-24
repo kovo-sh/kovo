@@ -36,6 +36,8 @@ import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+const LIVE_ROUND = { fork: newSharedRoundForkLedger() }
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -125,7 +127,7 @@ function peerRowFor(file: string) {
     ...{ targets: [target], ownership: { personas: PLANE } },
     plant: { kind: 'by_tables' } as const,
   }
-  const found = discoverPeerRow(core, { target, slot: 'target' }, scope, 'alice', signal())
+  const found = discoverPeerRow(core, LIVE_ROUND, { target, slot: 'target' }, scope, 'alice', signal())
   return found.then(row => ({ row, counters }))
 }
 

@@ -50,6 +50,7 @@ import {
   type DbSnapshotReadOutcome,
   type OwnedRowKeys,
 } from './db-row-snapshot.ts'
+import { createLabDbExecutor } from './db-plant-read-session.ts'
 import { expandServerSiblingDatabases } from './lab-db-server-siblings.ts'
 import { sharedWork } from './until-aborted.ts'
 
@@ -302,4 +303,22 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       }
     },
   }
+}
+
+/**
+ * Council 2 M6 (CF-01): the snapshot port over ONE checked-out fork universe's own databases (`LabForkUniverse
+ * .connections`, the fork's clones index-aligned with the live DBs they redirect), never the live lab's: the same
+ * binding as the run's port, so the fork's catalog, ownership plane and refusals read exactly like the live ones.
+ * `lifetime` ends with the fork (its persistent read sessions are reaped at its teardown); discovery is never
+ * prewarmed, so a fork no round brackets is never read.
+ */
+export function bindForkDbSnapshotPort(
+  env: NodeJS.ProcessEnv,
+  connections: readonly DbConnection[],
+  lifetime: AbortSignal,
+): DbSnapshotPort {
+  return bindLabDbSnapshotPort({
+    exec: createLabDbExecutor(env, lifetime),
+    connections: async () => connections,
+  })
 }

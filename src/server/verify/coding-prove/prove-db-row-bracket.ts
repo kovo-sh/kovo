@@ -52,7 +52,6 @@ import { peerControlArm } from './prove-control-first-arms.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
   actorUnresolved,
-  boundSnapshotPort,
   buildLiveDbBracketScope,
   dbBracketRequestOf,
   exchangesBetween,
@@ -63,9 +62,13 @@ import {
   openDbBracketCursor,
   signRoundDbRead,
   sealedRoundLedgerOf,
-  snapshotPortOn,
   swapTargetSlot,
 } from './prove-db-bracket-scope.ts'
+import {
+  boundSnapshotPort,
+  sealRoundMutationWitness,
+  snapshotPortOn,
+} from './prove-db-universe-port.ts'
 import {
   bracketPeerOf,
   captureOn,
@@ -261,7 +264,7 @@ export async function captureRoundDbSnapshot(
   phase: DbBracketPhase,
   signal: AbortSignal,
 ): Promise<HostDbRowSnapshotFact | null> {
-  const bound = boundSnapshotPort(core)
+  const bound = boundSnapshotPort(core, state)
   const ledger = state.dbRowSnapshots
   const scope = ledger.scope
   if (bound === null || scope === null) return null
@@ -375,7 +378,7 @@ export async function bracketDbRowPreWindow(
     state.explore ||
     intent.kind !== 'tenancy' ||
     isReplaySafeReadMethod(hop.method) ||
-    snapshotPortOn(core, dial) === null
+    snapshotPortOn(core, state, dial) === null
       ? 'blocked'
       : supersededScopeOf(state, opener)
   const eligible = opener !== null && open !== 'blocked'
@@ -406,7 +409,7 @@ export async function bracketDbRowPreWindow(
   const peerRow =
     planted === null || address === null || createdInRound
       ? null
-      : await discoverPeerRow(core, address, planted, hop.persona, signal)
+      : await discoverPeerRow(core, state, address, planted, hop.persona, signal)
   // Re-read after the awaits (locate, pre-seeded target and peer row discovery): a concurrent hop may have opened or replaced the bracket.
   const now = opener === null || address === null ? 'blocked' : supersededScopeOf(state, opener)
   if (
@@ -649,6 +652,7 @@ export async function armDbRowDiffRequest(
   const sealed = sealedRoundLedgerOf(core, state, scope.cursor)
   if (sealed.kind === 'unarmed') return sealed
   if (sealed.raced) core.onCounter?.('coding_prove.db_row_bracket.quiesce_raced')
+  sealRoundMutationWitness(core, state, probe.exchangeId, sealed.originQuiesce)
   const bracket: DbRowDiffBracketArgs = {
     probeId: probe.exchangeId,
     controlIds: controls.map(e => e.exchangeId),
