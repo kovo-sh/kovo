@@ -61,7 +61,12 @@ function seededBinding() {
   binding.seedFromProjection(
     { dir, sourceModules: null },
     {
-      templates: TEMPLATES.map(t => ({ ...t, origin: ORIGIN, sources: ['captured' as const], personas2xx: [] })),
+      templates: TEMPLATES.map(t => ({
+        ...t,
+        origin: ORIGIN,
+        sources: ['captured' as const],
+        personas2xx: [],
+      })),
     },
   )
   return { binding, counters, dir }
