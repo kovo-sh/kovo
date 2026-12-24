@@ -176,7 +176,9 @@ function declOf(id: ts.Identifier): ts.Node | null {
 /** The `asJson(x)` argument of a last-wins codec call, else `null`. */
 function codecArg(call: ts.CallExpression): ts.Expression | null {
   const callee = unwrapExpression(call.expression)
-  return ts.isIdentifier(callee) && callee.text === LAST_WINS_CODEC ? (call.arguments[0] ?? null) : null
+  return ts.isIdentifier(callee) && callee.text === LAST_WINS_CODEC
+    ? (call.arguments[0] ?? null)
+    : null
 }
 
 /** `n` sits inside the arguments of a `readStepJson(...)` call (the sealed gate of an `asJson(body)` fold). */
@@ -237,7 +239,8 @@ function readsBodyField(arg: ts.Expression | undefined, b: Bindings): boolean {
   }
   if (ts.isConditionalExpression(e))
     return readsBodyField(e.whenTrue, b) || readsBodyField(e.whenFalse, b)
-  if (ts.isTemplateExpression(e)) return e.templateSpans.some(sp => readsBodyField(sp.expression, b))
+  if (ts.isTemplateExpression(e))
+    return e.templateSpans.some(sp => readsBodyField(sp.expression, b))
   if (!ts.isCallExpression(e)) return false
   const callee = unwrapExpression(e.expression)
   if (ts.isIdentifier(callee)) return callee.text === 'String' && readsBodyField(e.arguments[0], b)
@@ -273,7 +276,9 @@ const LOCAL_BINDINGS = new WeakMap<ts.SourceFile, Bindings>()
 function bindingsOf(sf: ts.SourceFile, imported: ReadonlyMap<string, number>): Bindings {
   let local = LOCAL_BINDINGS.get(sf)
   if (!local) LOCAL_BINDINGS.set(sf, (local = localBindingsOf(sf)))
-  return imported.size === 0 ? local : { ...local, helpers: new Map([...imported, ...local.helpers]) }
+  return imported.size === 0
+    ? local
+    : { ...local, helpers: new Map([...imported, ...local.helpers]) }
 }
 function localBindingsOf(sf: ts.SourceFile): Bindings {
   const b: Bindings = { aliases: new Set(), bodyDecls: new Set(), helpers: new Map() }
@@ -360,7 +365,9 @@ function exportedNames(st: ts.Statement): string[] {
   if (!exported) return []
   if (ts.isFunctionDeclaration(st) && st.name) return [st.name.text]
   if (!ts.isVariableStatement(st)) return []
-  return st.declarationList.declarations.flatMap(d => (ts.isIdentifier(d.name) ? [d.name.text] : []))
+  return st.declarationList.declarations.flatMap(d =>
+    ts.isIdentifier(d.name) ? [d.name.text] : [],
+  )
 }
 
 /** Local name -> (resolved kernel file, exported name) of every named value import / re-export of `rel`. */
@@ -377,7 +384,9 @@ function namedImports(
     if (!spec || !ts.isStringLiteral(spec)) return null
     const hit = resolved.get(spec.text)
     if (hit !== undefined) return hit
-    return spec.text.startsWith('.') ? posix.normalize(posix.join(posix.dirname(rel), spec.text)) : null
+    return spec.text.startsWith('.')
+      ? posix.normalize(posix.join(posix.dirname(rel), spec.text))
+      : null
   }
   const out: Array<{ local: string; from: string; name: string }> = []
   for (const st of sf.statements) {
@@ -433,7 +442,8 @@ function exportedHelperIndex(ctx: RepoInvariantContext, files: readonly string[]
     return out
   }
   const kernel = new Set(files)
-  return (rel: string): ReadonlyMap<string, number> => (kernel.has(rel) ? importedOf(rel) : new Map())
+  return (rel: string): ReadonlyMap<string, number> =>
+    kernel.has(rel) ? importedOf(rel) : new Map()
 }
 
 function check(ctx: RepoInvariantContext): string[] {

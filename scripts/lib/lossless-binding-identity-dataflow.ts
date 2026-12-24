@@ -316,7 +316,8 @@ const isJsonDecode: Seed = e => {
 const BODY_FIELDS: ReadonlySet<string> = new Set(['body', 'requestBody', 'responseBody'])
 /** A last-wins codec fold (`asJson`) of a body field (`asJson(b.body)`): a repeated key reads as its last copy. */
 const isLastWinsJsonRead: Seed = e => {
-  if (!ts.isCallExpression(e) || calleeName(e) !== 'asJson' || e.arguments[0] === undefined) return false
+  if (!ts.isCallExpression(e) || calleeName(e) !== 'asJson' || e.arguments[0] === undefined)
+    return false
   const arg = unwrap(e.arguments[0])
   return ts.isPropertyAccessExpression(arg) && BODY_FIELDS.has(arg.name.text)
 }
@@ -328,7 +329,11 @@ const EXACT_NUMERAL_READS: ReadonlySet<string> = new Set([
   'isSafeInteger',
 ])
 /** A repeated-key gate, or the sealed three-state reading that is `unread` on one. */
-const REPEAT_GUARDS: ReadonlySet<string> = new Set(['repeatsJsonKey', 'readStepJson', 'readBodyJson'])
+const REPEAT_GUARDS: ReadonlySet<string> = new Set([
+  'repeatsJsonKey',
+  'readStepJson',
+  'readBodyJson',
+])
 /** Prefilters: a scope naming no decode has nothing to taint. */
 const JSON_DECODE_NAMES: ReadonlySet<string> = new Set([
   'parse',

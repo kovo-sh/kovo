@@ -246,7 +246,9 @@ function stepNames(sf: ts.SourceFile): ReadonlySet<string> {
 /** `step.json` / `x.step.json` / `st.json` over a step-bound name (and the `['json']` spellings): the folded JSON. */
 function isStepJsonRead(n: ts.Node, steps: ReadonlySet<string>): boolean {
   if (memberName(n) !== 'json' || isWriteTarget(n)) return false
-  const recv = unwrapExpression((n as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression)
+  const recv = unwrapExpression(
+    (n as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression,
+  )
   return (ts.isIdentifier(recv) && steps.has(recv.text)) || readsStepMember(recv)
 }
 
