@@ -14,7 +14,7 @@ import type {
 import { finiteNum } from './hydrated-entry-primitives.ts'
 import { asJson } from './json-leaves.ts'
 import { foldSealedOutcome } from './typed-outcome.ts'
-import { multiplexedEnvelopeHasPartialData } from './typed-outcome-control.ts'
+import { multiplexedEnvelopeHasPartialData } from '../../protocol/wire-outcome-control.ts'
 
 /** Host-minted canary / minted-artifact / forged-artifact entropy floor. */
 export const MIN_WITNESS_CHARS = 12

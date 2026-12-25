@@ -138,8 +138,7 @@
         "value:src/server/oracle-invariants.ts"
       ],
       "src/server/kernel/evidence-view/custody-view.ts": [
-        "typeOnly:src/server/kernel/fact-graph/types.ts",
-        "value:src/server/kernel/support/typed-outcome.ts"
+        "typeOnly:src/server/kernel/fact-graph/types.ts"
       ],
       "src/server/kernel/evidence-view/seal.ts": [
         "typeOnly:src/server/kernel/fact-graph/types.ts",
@@ -151,7 +150,6 @@
         "value:src/server/kernel/support/observed-operation.ts",
         "value:src/server/kernel/support/request-credentials.ts",
         "value:src/server/kernel/support/resource-identity.ts",
-        "value:src/server/kernel/support/typed-outcome.ts",
         "value:src/server/kernel/support/v8-family-evidence.ts"
       ],
       "src/server/kernel/evidence-view/types.ts": [

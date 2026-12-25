@@ -30,7 +30,7 @@ import {
   timed,
 } from './protocol-state-fresh-state.ts'
 import { foldStatus } from './typed-outcome.ts'
-import { multiplexedEnvelopeHasPartialData } from './typed-outcome-control.ts'
+import { multiplexedEnvelopeHasPartialData } from '../../protocol/wire-outcome-control.ts'
 
 type Path = readonly string[]
 type Scalar = string | number | boolean

@@ -306,7 +306,6 @@
     "src/server/kernel/support/browser-page-route.ts",
     "src/server/kernel/support/browser-stack-custody.ts",
     "src/server/kernel/support/canary-bytes.ts",
-    "src/server/kernel/support/canonical-path-redirect.ts",
     "src/server/kernel/support/canonical-refusal.ts",
     "src/server/kernel/support/capability-lattice.ts",
     "src/server/kernel/support/carries-token.ts",
@@ -485,7 +484,6 @@
     "src/server/kernel/support/transcript-host-view.ts",
     "src/server/kernel/support/typed-baseline.ts",
     "src/server/kernel/support/typed-envelope-denial.ts",
-    "src/server/kernel/support/typed-outcome-control.ts",
     "src/server/kernel/support/typed-outcome.ts",
     "src/server/kernel/support/unauth-denial-parity.ts",
     "src/server/kernel/support/uniform-span-bits.ts",
@@ -4734,14 +4732,6 @@
       ]
     },
     {
-      "file": "src/server/kernel/support/canonical-path-redirect.ts",
-      "reasons": [
-        "kernel_directory"
-      ],
-      "matchedExports": [],
-      "reachableFrom": []
-    },
-    {
       "file": "src/server/kernel/support/canonical-refusal.ts",
       "reasons": [
         "call_graph_reachable"
@@ -7134,14 +7124,6 @@
       ]
     },
     {
-      "file": "src/server/kernel/support/typed-outcome-control.ts",
-      "reasons": [
-        "kernel_directory"
-      ],
-      "matchedExports": [],
-      "reachableFrom": []
-    },
-    {
       "file": "src/server/kernel/support/typed-outcome.ts",
       "reasons": [
         "call_graph_reachable",
@@ -7151,16 +7133,11 @@
         "assessBoundDenialControl"
       ],
       "reachableFrom": [
-        "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
-        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]

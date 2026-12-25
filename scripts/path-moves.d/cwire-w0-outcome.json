@@ -6,16 +6,14 @@
       "to": "src/server/core/http/canonical-path-redirect.ts",
       "wave": "W5",
       "shimExpiresWave": "W5",
-      "kind": "split",
-      "liveShimUntil": "cwire-w2-k-cleanup"
+      "kind": "split"
     },
     {
       "from": "src/server/kernel/support/typed-outcome-control.ts",
       "to": "src/server/protocol/wire-outcome-control.ts",
       "wave": "W5",
       "shimExpiresWave": "W5",
-      "kind": "split",
-      "liveShimUntil": "cwire-w2-k-cleanup"
+      "kind": "split"
     }
   ]
 }

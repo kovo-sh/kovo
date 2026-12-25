@@ -71,8 +71,8 @@ import {
   type RecordedHeaders,
 } from '../support/browser-stack-custody.ts'
 import { compareSchemefulSite } from '../support/schemeful-site.ts'
-import { normRedirectPath } from '../support/canonical-path-redirect.ts'
-import { foldOutcome, foldStatus, outcomeIsClientRejection } from '../support/typed-outcome.ts'
+import { normRedirectPath } from '../../core/http/canonical-path-redirect.ts'
+import { foldOutcome, foldStatus, outcomeIsClientRejection } from '../../protocol/wire-outcome.ts'
 
 /** One host-brokered request and its lossless response. */
 export interface SsoExchange {

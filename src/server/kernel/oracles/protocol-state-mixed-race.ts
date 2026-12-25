@@ -23,7 +23,7 @@ import {
   type FreshStateSetup as FreshStateSetupOf,
 } from '../support/protocol-state-fresh-state.ts'
 import { foldSealedOutcome, foldStatus, type TypedOutcomeKind } from '../support/typed-outcome.ts'
-import { multiplexedEnvelopeHasPartialData } from '../support/typed-outcome-control.ts'
+import { multiplexedEnvelopeHasPartialData } from '../../protocol/wire-outcome-control.ts'
 import { extractWireLeafSet, sealedBodyText, type WireLeafExtraction } from '../wire-leaves.ts'
 import * as H from './protocol-state-helpers.ts'
 import { armOperation, OPERATION_REJECTS, readbackPayloadOf } from './protocol-state-readback.ts'

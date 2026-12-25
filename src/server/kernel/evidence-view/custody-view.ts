@@ -9,10 +9,10 @@
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import type { RecordedRequest } from '../ir/transcript-entry.ts'
-import { readRequestWireBody, requestWireJson } from '../support/typed-outcome.ts'
 import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
 import { sealLiveEvidenceView } from './seal.ts'
 import type { EvidenceView } from './types.ts'
+import { readRequestWireBody, requestWireJson } from './wire-completeness.ts'
 
 /**
  * A request body as the sealed view shows it: raw wire text (`json` = its JSON decode, `undefined` when not JSON), no

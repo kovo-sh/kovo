@@ -522,3 +522,75 @@ export function walkPayload(root: unknown, needle: WireScalar): PayloadWalk {
 export function isUnnarrowedArgs(value: unknown): boolean {
   return value !== null && (typeof value === 'object' || typeof value === 'function')
 }
+
+/**
+ * C60-S3B: a recorded request body, read losslessly. Raw wire text is authoritative whenever the host recorded it: its
+ * JSON decodes only through the raw-wire `DecodedValue<T>` codec, and a pre-parsed `requestJson` beside it is never
+ * read (a pre-parsed record can disagree with, or fold, what the wire carried). A body kept only pre-parsed is
+ * `pre_parsed_lossy`: it is the sole record of that request, so it still reaches the codec, tagged as lossy.
+ * R3-05 review: wire text that is not one JSON document (form, multipart, multi-frame WS, an empty carrier) keeps the
+ * host's pre-parsed record as `undecodedRecord`; `requestWireJson` reads it only when the raw decode failed, so a
+ * non-JSON wire never silently erases the grant / object-id facts that record carries (veto polarity).
+ */
+export type RequestWireBody =
+  | {
+      readonly kind: 'raw_wire'
+      readonly text: string
+      readonly decoded: DecodedValue<unknown>
+      readonly undecodedRecord: unknown
+    }
+  | { readonly kind: 'pre_parsed_lossy'; readonly json: unknown }
+  | { readonly kind: 'absent' }
+
+/** Reads the request body of one recorded exchange: raw wire text first, never a `requestJson ?? requestBody` fold. */
+export function readRequestWireBody(
+  requestBody: string | null | undefined,
+  requestJson: unknown,
+): RequestWireBody {
+  if (typeof requestBody === 'string') {
+    const decoded = decodeRawWireJson({
+      kind: 'raw_wire',
+      text: requestBody,
+      wireBytes: new TextEncoder().encode(requestBody).length,
+      declaredBytes: null,
+      captureTruncated: false,
+    })
+    return { kind: 'raw_wire', text: requestBody, decoded, undecodedRecord: requestJson }
+  }
+  if (requestJson !== undefined) return { kind: 'pre_parsed_lossy', json: requestJson }
+  return { kind: 'absent' }
+}
+
+/** The body the protocol codec decodes: the raw wire text (the codec keeps `bodyText`), else the lossy record. */
+export function codecRequestBody(body: RequestWireBody): unknown {
+  switch (body.kind) {
+    case 'raw_wire':
+      return body.text
+    case 'pre_parsed_lossy':
+      return body.json
+    case 'absent':
+      return undefined
+    default:
+      return assertNever(body)
+  }
+}
+
+/**
+ * The request JSON a fact reads: the raw-wire decode when it decoded within `decodeCeilingChars` (the caller's kernel
+ * wire-leaf codec ceiling), else the host's (lossy) pre-parsed record. Wire text past the ceiling stays undecoded, so a
+ * leaf walk fails closed on it instead of proving a principal absent from a body the wire codec never reads whole.
+ */
+export function requestWireJson(body: RequestWireBody, decodeCeilingChars: number): unknown {
+  switch (body.kind) {
+    case 'raw_wire':
+      return body.decoded.ok && body.text.length <= decodeCeilingChars
+        ? body.decoded.value
+        : body.undecodedRecord
+    case 'pre_parsed_lossy':
+      return body.json
+    case 'absent':
+      return undefined
+    default:
+      return assertNever(body)
+  }
+}

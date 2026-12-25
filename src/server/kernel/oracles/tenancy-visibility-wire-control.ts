@@ -44,7 +44,7 @@ import {
   outcomeIsOk,
   projectFactEvidence,
 } from '../support/typed-outcome.ts'
-import { multiplexedEnvelopeServesNoData } from '../support/typed-outcome-control.ts'
+import { multiplexedEnvelopeServesNoData } from '../../protocol/wire-outcome-control.ts'
 import { isBrowserAmbientHeader } from '../support/viewer-planes.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import {
