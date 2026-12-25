@@ -1,5 +1,4 @@
-import { detectSessionExpiry } from '../auth/persona-auth.ts'
-import { calibrationForRequest } from '../auth/session-liveness.ts'
+import { calibrationForRequest, detectSessionExpiry } from '../auth/session-liveness.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { RawHttpResponse } from './broker-types.ts'
 import type { WireRequest } from './spi.ts'

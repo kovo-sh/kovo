@@ -18,9 +18,12 @@
  */
 import type { LiveNavCustody } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import {
-  liveExecWitnessOf,
-  type LiveExecWitnessSnapshot,
-  type LiveScriptTaint,
+  routedWithinDocument,
+  type DocumentNavigationFact,
+} from '../../boundary/browser/browser-session-hydration.ts'
+import type {
+  LiveExecWitnessSnapshot,
+  LiveScriptTaint,
 } from '../../boundary/browser/scoped-browser-live-attest.ts'
 import { assertNever } from '../../run-status.ts'
 import { armedVisitFactsOf } from './prove-browser.ts'
@@ -108,6 +111,23 @@ const taintLabel = (t: LiveScriptTaint): string => {
   }
 }
 
+/**
+ * The document the execution is judged on: the last one the server had answered when the attesting callback fired, so a
+ * page that later moved on is never paired with the twin of its last document. Nothing attested = the last document.
+ */
+function judgedDocumentOf(
+  { attestation, documents }: LiveExecWitnessSnapshot,
+  emitCounter: (name: string) => void,
+): DocumentNavigationFact | null {
+  const callback = attestation.callbacks.find(c => c.runtimeOrigin !== null)
+  if (callback === undefined) return documents.at(-1) ?? null
+  const ran = documents.findLast(d => d.respondedAtMs <= callback.attestedAtMs) ?? null
+  // Counted, never re-homed: the kernel rejects a frame routed off its wire document (`executing_frame_off_page`).
+  if (ran !== null && routedWithinDocument(ran, callback.frameUrl))
+    emitCounter('coding_prove.browser_live_witness.executed_on_same_document_route')
+  return ran
+}
+
 /** The live lease as a host-attested navigation record of `slot` (its host C-8 facts, never script-supplied). */
 function liveRecordOf(
   state: RoundState,
@@ -119,12 +139,13 @@ function liveRecordOf(
   const urls = snap.committedUrls.length > 0 ? snap.committedUrls : [snap.finalUrl ?? '']
   const [first, ...rest] = urls
   if (first === undefined || !URL.canParse(first)) return null
+  const document = judgedDocumentOf(snap, emitCounter)
   const facts = armedVisitFactsOf(
     {
       c8Attested: snap.attestation.verified,
       c8Attestation: snap.attestation,
       domHtml: snap.domHtml ?? '',
-      ...(snap.documentLoad === null ? {} : { documentLoad: snap.documentLoad }),
+      ...(document === null ? {} : { documentLoad: document.wire }),
       // A live page is driven by the script, never an isolated visit: it has no hydration outcome.
       hydration: null,
     },
@@ -164,7 +185,7 @@ export async function liveWitnessNavigationsOf(
   const pages = PAGES_OF_ROUND.get(state) ?? []
   const executing: LiveCandidate[] = []
   for (const [index, page] of pages.entries()) {
-    const witness = liveExecWitnessOf(page.custody)
+    const witness = page.custody.execWitness()
     if (witness.kind === 'unarmed') {
       host.emitCounter(`coding_prove.browser_live_witness.unarmed.${witness.reason}`)
       continue

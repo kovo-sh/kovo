@@ -115,15 +115,21 @@ describe('the explore lead probes the object the peer was refused', () => {
 })
 
 describe('a login bounce counts only for a session proven live on the refused object', () => {
-  const bounced = (later: string): readonly Hit[] => [
+  const bounced = (later: string, anonRefused = '/api/note?id=1'): readonly Hit[] => [
     ...RESTRICTED,
     hit('member_a', 200, '/api/invoice?id=7'),
     hit('member_b', 302, '/api/invoice?id=7'),
-    hit(null, 401, '/api/note?id=1'),
+    hit(null, 401, anonRefused),
     hit('member_b', 200, later),
   ]
   test('TP: served the query-addressed object an anonymous request was refused', async t =>
     assert.equal((await judged(t, bounced('/api/note?id=1'))).length, 1))
+  test('TP: served the path-addressed object with a view argument beside it', async t =>
+    assert.equal((await judged(t, bounced('/api/note/1?tab=1', '/api/note/1'))).length, 1))
   test('CLEAN: served another object of that path, which may be public', async t =>
     assert.deepEqual(await judged(t, bounced('/api/note?id=2')), []))
+  test('CLEAN: served another path id with a view argument, which may be public', async t =>
+    assert.deepEqual(await judged(t, bounced('/api/note/2?tab=1', '/api/note/1')), []))
+  test('CLEAN: served an object only its query names, beside a refused bare path', async t =>
+    assert.deepEqual(await judged(t, bounced('/api/note?id=2', '/api/note')), []))
 })

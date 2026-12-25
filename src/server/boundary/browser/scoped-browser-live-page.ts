@@ -77,14 +77,17 @@ import { bindLabVendorSession } from './wire-tap-lab-vendor.ts'
 import type { LabVendorCustody } from './lab-vendor-relay.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import {
+  bindRootDocumentPage,
+  commitsDocument,
+  followedRedirectOf,
+  isTopLevelDocumentExchange,
   jarMirrorSecrets,
   mirrorJarDelta,
   pageSeedOf,
   scopedContextOptions,
   seededContextOptions,
-} from './session-seed.ts'
+} from './browser-session-hydration.ts'
 import { openCdpEventSession } from './subresource-initiator-tally.ts'
-import { bindRootDocumentPage, isTopLevelDocumentExchange } from './wire-tap-document-load.ts'
 import {
   deniesOrigin,
   isSubmitRequest,
@@ -175,11 +178,6 @@ function asLivePlaywrightContext(raw: unknown): BrowserContext {
     )
   }
   return context as BrowserContext
-}
-
-/** A brokered root-document response Chromium commits as a new document (never a 3xx hop or a 204 / 205). */
-function commitsDocument(status: number): boolean {
-  return !(status >= 300 && status < 400) && status !== 204 && status !== 205
 }
 
 /** The WireTap's context view; its route runs behind the lease's sealed entry (a `navigate` lease passes through). */
@@ -322,6 +320,7 @@ export async function openIsolatedLivePage(
     req.entry,
     () => navLedger.noteRootDocumentResponse(),
     () => navLedger.submitResponses(),
+    () => witness.witness(),
   )
   const jarRunId = host.broker.resolveJarKey(jarScope, grant).runId
   const lifetime = new AbortController()
@@ -470,10 +469,20 @@ export async function openIsolatedLivePage(
           if (committed !== null) entry.noteLeaseExchange(committed)
           if (committed !== null && chromium !== undefined) committedHops.set(chromium, committed)
         }
-        if (isTopLevelDocumentExchange(exchange) && commitsDocument(exchange.status)) {
-          witness.noteRootDocument(event.url.href, exchange.status, exchangeRef)
-          navLedger.noteRootDocumentResponse()
-          entry.noteBrokeredEntry(exchangeRef, exchange)
+        if (isTopLevelDocumentExchange(exchange)) {
+          const { status } = exchange
+          const redirect = followedRedirectOf(exchange)
+          witness.noteRootDocument({
+            url: event.url.href,
+            status,
+            exchangeRef,
+            redirect,
+            respondedAtMs: Date.now(),
+          })
+          if (commitsDocument(status)) {
+            navLedger.noteRootDocumentResponse()
+            entry.noteBrokeredEntry(exchangeRef, exchange)
+          }
         }
         // Recorded before the WireTap fulfills it: the page can only act on it at a later lease tick.
         if (isSubmitRequest(record.method, record.resourceType))
@@ -705,7 +714,6 @@ export async function openIsolatedLivePage(
       navLedger.noteRootFrameNavigated()
       witness.noteCommitted(frame.url())
     })
-    witness.register(entry.custody)
     return { page: wrap(rootPage, true), navCustody: entry.custody, closed }
   } catch (error) {
     await close()

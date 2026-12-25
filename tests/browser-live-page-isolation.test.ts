@@ -24,6 +24,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, test } from 'node:test'
+import { NO_LIVE_LEASE } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
 import type { PlaywrightLiveRoute as Route } from '../src/server/boundary/browser/launch.ts'
 
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
@@ -368,6 +369,7 @@ describe('W0-B WireTap live-page isolation foundations', () => {
       { kind: 'navigate' },
       () => undefined,
       NO_SUBMITS,
+      () => NO_LIVE_LEASE,
     ).custody
     const port = createBrowserPort({
       openBrowser: async () => ({
@@ -449,6 +451,7 @@ describe('Gap 2B W1 live arm lease custody (sealed entry + refused-request recor
       { kind: 'sealed', document: SEALED },
       () => notes++,
       NO_SUBMITS,
+      () => NO_LIVE_LEASE,
     )
     const doc = { url: `${APP}/continue?next=x`, resourceType: 'document' }
     // A subresource, a child-frame document and a POST to the URL never are the entry.
@@ -479,6 +482,7 @@ describe('Gap 2B W1 live arm lease custody (sealed entry + refused-request recor
       { kind: 'navigate' },
       () => assert.fail('no entry'),
       NO_SUBMITS,
+      () => NO_LIVE_LEASE,
     )
     const out = await routeThrough(lease, {
       url: `${APP}/continue?next=x`,
@@ -491,7 +495,13 @@ describe('Gap 2B W1 live arm lease custody (sealed entry + refused-request recor
   test('W1: custody keeps every refused request with ledger stamps; only root attempts reach the run sink', async () => {
     const base = ledgerSite(() => 'ok')
     const { ledger, attempts } = base
-    const lease = openLiveEntryCustody('lp_c', { kind: 'navigate' }, () => undefined, NO_SUBMITS)
+    const lease = openLiveEntryCustody(
+      'lp_c',
+      { kind: 'navigate' },
+      () => undefined,
+      NO_SUBMITS,
+      () => NO_LIVE_LEASE,
+    )
     const custody: LiveNavCustody = lease.custody
     // The live page's own `onDenied` order: stamp into custody first, then count the denial on the ledger.
     const site: WireTapSite = {

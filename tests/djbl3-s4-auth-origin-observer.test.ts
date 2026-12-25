@@ -135,10 +135,8 @@ describe('variant_arm: every auth profile admits its in-scope origins and captur
         `${profile} keeps the target cookie domain and drops the public suffix`,
       )
     }
-    // Approved IdP token endpoints accept POST in the browser profiles.
-    assert.deepEqual(egress(policyFor('headless_refresh'), 'POST', `${IDP}/oauth/token`), {
-      allowed: true,
-    })
+    // An IdP POST: the operator-driven capture sends it; the unattended refresher needs a captured minter tuple.
+    assert.equal(egress(policyFor('headless_refresh'), 'POST', `${IDP}/oauth/token`).allowed, false)
     assert.deepEqual(egress(policyFor('interactive_capture'), 'POST', `${IDP}/oauth/token`), {
       allowed: true,
     })

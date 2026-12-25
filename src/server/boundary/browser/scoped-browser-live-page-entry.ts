@@ -19,6 +19,7 @@ import type {
   LivePageEntry,
   SealedEntryDocument,
 } from './scoped-browser-live-page-types.ts'
+import type { LiveExecWitness } from './scoped-browser-live-attest.ts'
 import type { WireTapRoute } from './wire-tap.ts'
 import { tappedNavigationOf } from './wire-tap-document-load.ts'
 import { wireHref } from './cdp-nav-request-listener.ts'
@@ -83,6 +84,7 @@ export function openLiveEntryCustody(
   entry: LivePageEntry,
   onEntryServed: () => void,
   submitResponses: () => readonly SubmitResponseFact[],
+  execWitness: () => LiveExecWitness,
 ): LiveEntryCustody {
   const attempts: RootNavAttempt[] = []
   const actions: string[] = []
@@ -101,6 +103,7 @@ export function openLiveEntryCustody(
     submitResponses: () => Object.freeze([...submitResponses()]),
     actions: () => Object.freeze([...actions]),
     recordAction: (action: string) => void actions.push(action),
+    execWitness,
   })
   return {
     custody,

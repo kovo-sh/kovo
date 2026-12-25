@@ -23,6 +23,9 @@ import type {
   PlaywrightPage,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 
+import { bindDocumentNavigation } from '../src/server/boundary/browser/browser-session-hydration.ts'
+import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
+
 const PREVIEW_CHARS = BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS.maxSourceChars
 const ORIGIN = 'https://app.fixture.test'
 const UNTRUSTED = 'https://untrusted-origin.invalid'
@@ -222,5 +225,54 @@ describe('assembleProbeVisitResult postMessage verdict', () => {
     assert.equal(result.postMessageListeners.canaryHandledWithoutOriginCheck, true)
     assert.equal(result.postMessageListeners.handlers[0]?.previewTruncated, true)
     assert.equal(result.postMessageListeners.handlers[0]?.sourceChars, 4_000)
+  })
+})
+
+describe('assembleProbeVisitResult redirect summary', () => {
+  /** The visit of `/inbox`, answered by `hops` and ending with the page at `finalPath`. */
+  const visited = (
+    finalPath: string,
+    hops: readonly { path: string; status: number; to: string | null }[],
+  ) => {
+    const exchanges = hops.map(({ path, status, to }) => {
+      const exchange = {
+        method: 'GET',
+        origin: ORIGIN,
+        pathAndQuery: path,
+        status,
+        redirectOrigins: [ORIGIN],
+      } as unknown as BrokerExchangeResult
+      const redirect = to === null ? null : new URL(to, ORIGIN)
+      bindDocumentNavigation(
+        exchange,
+        { kind: 'top_level_document', method: 'GET' },
+        new URL(path, ORIGIN),
+        redirect,
+      )
+      return exchange
+    })
+    const input = resultInput(snapshotWith([], null))
+    const page = { url: () => `${ORIGIN}${finalPath}`, title: async () => 'Inbox' }
+    return assembleProbeVisitResult({
+      ...input,
+      exchanges,
+      page: page as unknown as PlaywrightPage,
+    })
+  }
+
+  test('a pushState route is a final URL, never a redirect', async () => {
+    const result = await visited('/inbox/7', [{ path: '/inbox', status: 200, to: null }])
+    assert.equal(result.redirectSummary?.finalUrl, `${ORIGIN}/inbox/7`)
+    assert.equal(result.redirectSummary?.redirected, false)
+    assert.equal(result.documentLoad?.finalUrl, `${ORIGIN}/inbox`)
+  })
+
+  test('a server 302 is a redirect even when script routes the page back to its start URL', async () => {
+    const result = await visited('/inbox', [
+      { path: '/inbox', status: 302, to: '/login' },
+      { path: '/login', status: 200, to: null },
+    ])
+    assert.equal(result.redirectSummary?.redirected, true)
+    assert.equal(result.documentLoad?.finalUrl, `${ORIGIN}/login`)
   })
 })

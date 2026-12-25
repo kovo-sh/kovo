@@ -41,15 +41,6 @@
         ]
       }
     ],
-    "src/server/boundary/auth/persona-auth-probe.ts": [
-      {
-        "symbol": "lowercaseHeaders",
-        "binding": "out",
-        "uses": [
-          "out[k.toLowerCase()] ="
-        ]
-      }
-    ],
     "src/server/boundary/browser/har-scratch-sink.ts": [
       {
         "symbol": "scrubHeaders",

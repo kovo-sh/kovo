@@ -458,7 +458,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         this.observeExchangeResponse(s, req, grant)
       },
       'session-refresh': async ctx => {
-        // Session-expiry auto-refresh (401, pre-redirect 3xx login redirect, 403 session-expired, Clerk signed-out):
+        // Session-expiry auto-refresh (401, pre-redirect 3xx login redirect, 403 invalid_token challenge):
         // invoke the rate-limited persona re-auth callback once, then retry with fresh Vault credentials.
         const refreshed = await this.refreshExchangePersona(
           ctx,

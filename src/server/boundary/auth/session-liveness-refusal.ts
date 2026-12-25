@@ -96,11 +96,6 @@ function describeVerdict(err: SessionLivenessError): string {
   switch (err.verdict.status) {
     case 'dead':
       return `Session expired — re-capture this browser session.${evidence ? landedClause(evidence) : ''}`
-    case 'blocked':
-      return (
-        `Sign-in blocked by the app (${err.verdict.reason}). ` +
-        `Resolve the account block, then re-capture this browser session.${evidence ? landedClause(evidence) : ''}`
-      )
     case 'inconclusive':
       return describeInconclusive(err, evidence)
   }
@@ -117,9 +112,7 @@ export function isSessionLivenessError(err: unknown): err is SessionLivenessErro
   const verdict = candidate.verdict as { status?: unknown; reason?: unknown } | null | undefined
   return (
     candidate.name === 'SessionLivenessError' &&
-    (candidate.code === 'SESSION_DEAD' ||
-      candidate.code === 'SESSION_BLOCKED' ||
-      candidate.code === 'SESSION_INCONCLUSIVE') &&
+    (candidate.code === 'SESSION_DEAD' || candidate.code === 'SESSION_INCONCLUSIVE') &&
     typeof verdict?.status === 'string' &&
     typeof verdict.reason === 'string'
   )
