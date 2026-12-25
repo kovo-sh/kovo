@@ -18,10 +18,6 @@ import {
   refusedWriteLeadSink,
 } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import {
-  UNTRACKED_COVERAGE_FACTS,
-  withRefusedWriteFrontier,
-} from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
-import {
   callerWorkerIdOf,
   roundCancelOf,
   withRootIdentity,
@@ -52,6 +48,7 @@ import {
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../src/server/run-safety-budgets.ts'
 import { noHostSummary } from './helpers/host-summary.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const FORKABLE = { kind: 'fork_available' } as const
 
@@ -90,14 +87,7 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({ tier0Open: [] }),
-    sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    routeCoverage: () => ({
-      sentRoutes: [],
-      discoveredRoutes: [],
-      untouchedDirs: [],
-      liveRoutes: [],
-    }),
+    ...emptySurfaceHost(),
     spendUsd: () => 0.25,
     elapsedSec: () => 30,
     counter: name => void counters.push(name),
@@ -293,6 +283,7 @@ describe('SwarmBoard scoped deltas and canonical areas', () => {
       oracle: 'idor',
       receiptId: 'r1',
       operationKey: 'GET /x',
+      origin: null,
     })
     board.recordWorkerLifecycle('w2', { phase: 'stopped', reason: 'done' })
     board.recordWorkerLifecycle('w3', { phase: 'stopped', reason: 'done' })
@@ -366,11 +357,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       'shared_recon_destructive_refused',
     )
     recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/12', FORKABLE)
-    const open = withRefusedWriteFrontier(UNTRACKED_COVERAGE_FACTS, frontier).openFrontier()
-    assert.deepEqual(
-      open.tier0Open.map(l => l.key),
-      ['refused_write:DELETE /api/items/{id}'],
-    )
+    assert.deepEqual(frontier.rows(), [{ method: 'DELETE', pathTemplate: '/api/items/{id}' }])
     const leads = boardLeadRows(board.readDeltaSince(0).events)
     assert.deepEqual(
       leads.map(l => [l.workerId, l.targetArea, l.route]),
@@ -421,7 +408,6 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       },
       board,
       refusedWrites: new RefusedWriteFrontier(),
-      coverage: UNTRACKED_COVERAGE_FACTS,
       ledger: createSwarmRunLedger(),
       target: 'http://127.0.0.1:9/',
       sessionPrefix: 'w5-5',
@@ -455,11 +441,11 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     }
   })
 
-  it('the KV-cached session prompts stay at the exact token budget (2457/2016)', () => {
+  it('the KV-cached session prompts stay at the exact pinned token budget', () => {
     const r = spawnSync(process.execPath, ['scripts/lib/session-prompt-token-budget.mts'], {
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":2457,"child_verify":2016/)
+    assert.match(r.stdout, /"root":2450,"child_verify":2015/)
   })
 })

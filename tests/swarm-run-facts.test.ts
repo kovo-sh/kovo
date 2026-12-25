@@ -84,6 +84,7 @@ describe('SwarmBoard', () => {
       oracle: 'bola',
       receiptId: 'r1',
       operationKey: 'GET /a/:id',
+      origin: null,
     })
     assert.ok(a)
     // Same receipt under another oracle alias: one evidence set scores once.
@@ -94,6 +95,7 @@ describe('SwarmBoard', () => {
         oracle: 'idor',
         receiptId: 'r1',
         operationKey: null,
+        origin: null,
       }),
       null,
     )
@@ -105,6 +107,7 @@ describe('SwarmBoard', () => {
         oracle: 'bola',
         receiptId: 'r2',
         operationKey: 'GET /a/:id',
+        origin: null,
       }),
       null,
     )
@@ -116,6 +119,7 @@ describe('SwarmBoard', () => {
         oracle: 'bola',
         receiptId: 'r3',
         operationKey: 'GET /a/:id/b',
+        origin: null,
       }),
     )
     assert.ok(
@@ -125,6 +129,7 @@ describe('SwarmBoard', () => {
         oracle: 'idor',
         receiptId: 'r4',
         operationKey: 'GET /a/:id',
+        origin: null,
       }),
     )
     assert.throws(
@@ -135,6 +140,7 @@ describe('SwarmBoard', () => {
           oracle: 'x',
           receiptId: '',
           operationKey: null,
+          origin: null,
         }),
       /receipt id is required/,
     )
@@ -172,6 +178,7 @@ describe('PassiveRunFactsLedger', () => {
       oracle: 'bola',
       receiptId: 'r1',
       operationKey: null,
+      origin: null,
     })
     board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
     assert.deepEqual(calls, ['script', 'script'])
@@ -182,7 +189,8 @@ describe('PassiveRunFactsLedger', () => {
       terminal: {
         provesAuthz: 0,
         provesNonAuthz: 0,
-        tier0Open: 0,
+        refusedWritesOpen: 0,
+        unsentOperations: 0,
         personaAuthDegradedActive: 0,
         wireIndexFrames: 0,
       },
@@ -217,6 +225,7 @@ describe('PassiveRunFactsLedger', () => {
       oracle: 'bola',
       receiptId: 'r1',
       operationKey: null,
+      origin: null,
     })
     board.recordWorkerLifecycle('ghost', { phase: 'stopped', reason: 'finished' })
     const tel = telemetry()
@@ -226,7 +235,8 @@ describe('PassiveRunFactsLedger', () => {
       terminal: {
         provesAuthz: 0,
         provesNonAuthz: 0,
-        tier0Open: 0,
+        refusedWritesOpen: 0,
+        unsentOperations: 0,
         personaAuthDegradedActive: 0,
         wireIndexFrames: 0,
       },

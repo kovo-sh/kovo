@@ -2,6 +2,9 @@
  * Observed live mount / context-path prefixes of a deployed app (`/app-ctx` in `/app-ctx/api/v1/items`), inferred from
  * wire facts only: live same-origin path shapes, attested persona auth pathnames, and the same-origin landing path of
  * the root `GET /` redirect. Pure literal-segment arithmetic: no regex, no framework vocabulary, no config parser.
+ *
+ * Residual Heuristic (Debt; delete with `RUNTIME_DECLARED_SPEC_PATH_TABLE`): the dominance thresholds only pick where the
+ * served-spec probe looks (`inferSpecProbeMountPrefixes`, `expandMountPrefixAncestors`); no operation is re-keyed by one.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeRouteShape, type NumericMount } from '../coverage/obligation-priority.ts'

@@ -4,14 +4,9 @@
  * (`helpers/two-role-verifier-fixture.ts`).
  */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { after, before, describe, it } from 'node:test'
-import { sourceDirOf, untouchedDirsOf } from '../src/server/core/coverage/coverage-summary.ts'
-import { HostCoverageLedger } from '../src/server/core/coverage/host-coverage-ledger.ts'
 import type { SealedDbEffectFact } from '../src/server/core/ports/sealed-effect-witness.ts'
 import { canonicalLeadOperationKey } from '../src/server/core/url/lead-operation-key.ts'
-import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import type { SwarmLlmResponse } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { briefOfCase } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
@@ -59,7 +54,6 @@ import {
   type ScriptedReviewer,
   type Universe,
 } from './helpers/two-role-verifier-fixture.ts'
-import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 import { leadWitness } from './helpers/lead-witness.ts'
 
@@ -346,86 +340,6 @@ describe('(b) a noisy lead is acquitted from source', () => {
     assert.deepEqual(hopsOn(fx.live, '/api'), [])
     assert.deepEqual([fx.forks.length, run.capsules().length], [0, 0])
     assert.deepEqual(run.tiers(), NO_ROWS)
-  })
-})
-
-describe('(c) unread directories are raw facts', () => {
-  it('names exactly the directories no read touched, as bare paths', t => {
-    const files = Object.keys(VULNERABLE)
-    const read = ['src/app.mjs', READ, 'src/catalog/read.mjs']
-    const unread = untouchedDirsOf(files, read.map(sourceDirOf))
-    assert.deepEqual(unread, [
-      'src/directory/',
-      'src/exports/',
-      'src/middleware/',
-      'src/receipts/',
-      'src/teams/',
-    ])
-    assert.deepEqual(untouchedDirsOf(files, files.map(sourceDirOf)), [])
-  })
-
-  it('an Explorer reads them in its turns as bare paths, behind an unchanged message prefix', async () => {
-    const files = Object.keys(VULNERABLE)
-    const coverage = new HostCoverageLedger({
-      actors: [{ role: 'member', authenticated: true }],
-      oracleFamiliesFor: () => ['cross_tenant_read'],
-      whiteBox: true,
-    })
-    coverage.seedSourceModules(files.map(rel => ({ rel, ext: '.mjs' })))
-    const turns: string[][] = []
-    const reply = (name: string, args: object): SwarmLlmResponse => ({
-      text: '',
-      toolCalls: [
-        {
-          id: randomUUID(),
-          type: 'function',
-          function: { name, arguments: JSON.stringify(args) },
-        },
-      ],
-      finishReason: 'tool_calls',
-      model: 'fixture',
-      usage: { inputTokens: 100, cachedInputTokens: 0, outputTokens: 10, costUsd: 0 },
-    })
-    const { rt } = chaosRuntime({
-      runId: 'two-role-unread-dirs',
-      target: 'http://app-a.test',
-      getCoverageSummary: () => coverage.exportSummary(),
-      llm: {
-        ...{ model: 'fixture', contextWindow: 200_000, calls: () => 0, spendUsd: () => 0 },
-        complete: async req => {
-          const { id, turn } = req.conversation!
-          if (id !== 'w1')
-            return turn === 0
-              ? reply('spawn_worker', { area: 'src', brief: 'sweep' })
-              : turn === 1
-                ? reply('wait_for_workers', {})
-                : reply('finish_scan', { disposition: 'inconclusive', summary: 'done' })
-          turns.push(req.messages.map(m => JSON.stringify(m)))
-          if (turn > 1)
-            return { ...reply('bash', {}), toolCalls: [], text: 'covered', finishReason: 'stop' }
-          if (turn === 1) coverage.recordSourceInspection(READ)
-          return reply('bash', { command: `kovo-board note turn ${turn}` })
-        },
-      },
-    })
-    await codingSwarmEngine.run(rt, {
-      target: 'http://app-a.test',
-      budgetUsd: 50,
-      concurrencyTopology: { explicitOverride: 2 },
-      signal: AbortSignal.timeout(10_000),
-    })
-    const text = (turns.at(-1) ?? []).map(m => String(JSON.parse(m).content ?? '')).join('\n')
-    const dirs = untouchedDirsOf(files, [])
-    const total = dirs.length
-    assert.deepEqual(
-      [...text.matchAll(/ · (unread_dirs=.*)$/gm)].map(m => m[1]),
-      [
-        `unread_dirs=${total}/${total}: ${dirs.join(', ')}`,
-        `unread_dirs=${total - 1}/${total} (read since: src/billing/)`,
-      ],
-    )
-    assert.ok(turns.length >= 3)
-    for (const messages of turns) assert.deepEqual(messages.slice(0, 2), turns[0]!.slice(0, 2))
   })
 })
 

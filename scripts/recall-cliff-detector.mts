@@ -94,7 +94,7 @@ const UNJUDGED_CLASSES: ReadonlySet<string> = new Set(['glue', 'integrity', 'inc
 /** Owning shared primitive per rankable stage: the lease an enqueued recall row hands to its worker. */
 const STAGE_OWNER: Readonly<Record<Exclude<LostStage, 'sealed_oracle_withheld'>, string>> = {
   seeder_refused: 'scripts/recall-factory.mjs',
-  unreachable: 'src/server/core/coverage/host-coverage-ledger.ts',
+  unreachable: 'src/server/core/coverage/run-surface-ledger.ts',
   never_requested: 'src/server/core/coverage/obligation-priority.ts',
   requested_never_proved: 'src/server/verify/coding-prove/prove-host.ts',
   wrong_oracle: 'src/server/verify/coding-prove/oracle-spec-registry.ts',

@@ -52,7 +52,7 @@ export const WORKER_TOOL_DOCS = `\
 Worker tools (Root and sub-workers):
 - bash: rg / jq / sed -n / ls / find over /repos (source), /kovo-scratch (spills/HARs) and read-only /kovo-shared;
   white-box: kovo-graph overview|callers|decorated|subclasses (/kovo-shared/code-graph.md).
-- kovo-board route: register each route you read in source; route-coverage.json lists it under discoveredRoutes.`
+- kovo-board route: register each route you read in source; route-coverage.json lists it under operations.`
 
 /**
  * Which universe each round's sends reach (`prove-fork-universe.ts`): a run-constant `Run facts` line, conditional on

@@ -7,6 +7,7 @@
  *   (c) `uncollected_reports` is a raw Root footer fact;
  *   (d) the `duplicate_of_confirmed` fact carries no coaching.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -24,11 +25,13 @@ import {
   type RootFooterFacts,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { duplicateOfConfirmedFact } from '../src/server/engine/coding-swarm/seam-confirmed-duplicates.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { exploreWirePathOf } from '../src/server/verify/coding-prove/prove-explore-path.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { liveRoutes } from './helpers/route-coverage.ts'
+import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
 
 const TC = 'kovo_tc_0123456789abcdef0123456789abcdef'
 const RB = 'kovo_rb_fedcba9876543210fedcba9876543210'
@@ -151,7 +154,8 @@ describe('(b) explore paths carry no canary and no handle', () => {
     const { host, sent, origin } = await loopbackHost(t, 200)
     const plane = mkdtempSync(join(tmpdir(), 'audit22-'))
     t.after(() => rmSync(plane, { recursive: true, force: true }))
-    const ledger = new SwarmRouteLedger({
+    const ledger = new RunSurfaceAdapter({
+      ledger: new RunSurfaceLedger(),
       target: origin,
       counter: () => {},
       personas: [
@@ -176,7 +180,7 @@ describe('(b) explore paths carry no canary and no handle', () => {
     assert.equal(new Set(sent).size, 2, 'each round sent its own minted plaintext')
     assert.deepEqual([...paths], ['/api/rows/:id/tags/:id?q=:id'])
     assert.deepEqual(
-      ledger.coverage().liveRoutes.map(r => r.op),
+      liveRoutes(ledger).map(r => r.op),
       ['GET /api/rows/:id/tags/:id'],
     )
   })
@@ -213,10 +217,9 @@ describe('(c) uncollected_reports footer fact', () => {
     authenticatedSends: [],
     surfaceCollapse: '',
     boardLeads: 0,
-    tier0Open: 0,
-    sourceModules: { inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 },
-    routeLedger: null,
-    liveRoutes: 0,
+    refusedWrites: 0,
+    anchoredDirs: 0,
+    surface: EMPTY_TALLY,
     routeCoverageFile: null,
   })
 

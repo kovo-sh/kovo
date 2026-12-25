@@ -2,6 +2,7 @@
  * The board lead lifecycle behind `kovo-board leads` / `claim` / `acquit` (Rung 1): the real emitter, board, source
  * sink, route ledger and SQLite store; only the target's answers are synthetic.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -14,7 +15,7 @@ import {
   SourceLeadEmitter,
 } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
   type CodingSwarmToolHandlers,
   dispatchCodingSwarmToolCall,
@@ -79,7 +80,8 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
   } as unknown as MinimalSwarmRuntime
   const sourceRoutes = new SourceRouteSink()
   const sink = { rt, board, workerId: 'host', area: 'whole-target', sources: sourceRoutes }
-  const routeLedger = new SwarmRouteLedger({
+  const routeLedger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: 'http://app-a.test',
     counter: () => {},
     personas: [
@@ -98,7 +100,7 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
         board,
         workerId,
         area: 'src',
-        role: { kind: 'subworker', brief: 'verify leads', coverage: null },
+        role: { kind: 'subworker', brief: 'verify leads' },
         ledger: { sourceRoutes },
         plane: hostPlane,
       })
@@ -230,6 +232,7 @@ describe('claim is one compare-and-swap', () => {
       workerId: 'w3',
       oracle: 'bola',
       operationKey: ROUTE,
+      origin: null,
       receiptId: 'rcpt-1',
     })
     h.refused('w4', /already settled: confirmed bola \(receipt rcpt-1\)/, 'claim', '1')
@@ -312,6 +315,7 @@ describe('acquit on source', () => {
         {
           workerId: 'w2',
           roundId: 'r1',
+          origin: 'http://app-a.test',
           op: 'DELETE /api/projects/:id',
           persona: 'p2',
           status: 403,

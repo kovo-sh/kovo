@@ -8,7 +8,7 @@
  *   - `observe`: the race stop (`--timeout-sec` / SIGTERM partial result), the `[cell-tick]` / `[LIVE_CONFIRMED]`
  *     heartbeat, ECONNREFUSED counting, and the role-cost / LLM-latency meters wrap the ONE seam runtime;
  *   - `onLiveCountersReady`: the bridge's live counters back the tick, the stop and the per-cell counter report;
- *   - `surfaceOutDir` / `seedTemplates` / `fsSentinel`: the `/surface/` projection seeds the coverage ledger.
+ *   - `surfaceOutDir` / `seedTemplates` / `fsSentinel`: the cell's `/surface/` projection and session routes.
  *
  * Declared personas (`loadArenaPersonaConfigs`) come from the SAME resolution as `loadArenaPersonas`
  * (`resolveArenaPersonaEntries`), keeping each warm-farm entry's auth kind, secret custody and attested privilege tier
@@ -475,7 +475,7 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
     const observe = (rt: CellRuntime): CellRuntime => {
       // `runCell` hands `observe` the seam bridge runtime only (`seamRuntimeOf` fails closed otherwise).
       const seamRt = rt as CellRuntime &
-        Pick<SeamCodingSwarmRuntime, 'allowedOrigins' | 'getCoverageSummary'>
+        Pick<SeamCodingSwarmRuntime, 'allowedOrigins' | 'surfaceLedger'>
       // `--timeout-sec` / SIGTERM: host-attested partial result from the live bridge counters.
       const runMetrics = (): LiveCellCounters['metrics'] =>
         readLive?.().metrics ?? { kind: 'unavailable', reason: 'run_cell_live_counters_unbound' }

@@ -27,7 +27,11 @@ import {
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
-import { createTestCodingSwarmSeam, seamFieldsFor } from './helpers/seam-test-factory.ts'
+import {
+  NO_FRONTIER_STORE,
+  createTestCodingSwarmSeam,
+  seamFieldsFor,
+} from './helpers/seam-test-factory.ts'
 import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
 import { openPrimedStore, STORE_DB_FILE } from './helpers/store-template.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
@@ -209,6 +213,7 @@ function liveSeam(recordEvent: (kind: string, detail: unknown) => void): {
     workerMaxTurns: 1,
   })
   const seam: V9Option7ExecutionSeam = {
+    frontierStore: NO_FRONTIER_STORE,
     hostRuntime: liveHostRuntime,
     ...seamFieldsFor(createTestCodingSwarmSeam()),
     storage,

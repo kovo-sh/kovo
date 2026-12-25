@@ -22,7 +22,6 @@ import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtim
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
-import { UNTRACKED_COVERAGE_FACTS } from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import {
@@ -46,6 +45,7 @@ import {
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 
@@ -237,6 +237,7 @@ async function fileBoundarySeam(
     {
       runId: 'run-esa',
       seam: {
+        frontierStore: NO_FRONTIER_STORE,
         hostRuntime: liveHostRuntime,
         browser: null,
         v9CrossOriginRead: null,
@@ -423,7 +424,6 @@ async function poolHarness(t: TestContext, openWorkspace: MinimalSwarmRuntime['o
     },
     board,
     refusedWrites: new RefusedWriteFrontier(),
-    coverage: UNTRACKED_COVERAGE_FACTS,
     ledger: createSwarmRunLedger(),
     target: 'http://127.0.0.1:9/',
     sessionPrefix: 'esa',

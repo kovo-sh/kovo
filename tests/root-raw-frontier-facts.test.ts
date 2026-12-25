@@ -3,19 +3,19 @@
  *
  *   (a) every Root `[host progress]` footer splits `proves_run` and `confirmed` into
  *       `N (authz=A non_authz=B)` by the shared non-AuthZ oracle classifier (engine wiring + orchestrator render);
- *   (b) C87 M2: the one-shot reflection is deleted; the footer carries `tier0_open=<n>` and `finish-facts.json` EVERY
- *       open tier-0 row (zero `(+N more)`, no `_truncated` counter), in neutral wording (no exit nudge);
+ *   (b) C87 M2: the one-shot reflection is deleted; the footer carries `refused_writes=<n>` / `unsent_operations=<n>` and `finish-facts.json` EVERY
+ *       open refused write (zero `(+N more)`, no `_truncated` counter), in neutral wording (no exit nudge);
  *   (c) call #1 of `finish_scan` is accepted on every state (the former `no_proves` / `no_confirmed` matrix);
  *   (d) the footer stays append-only: every Root request is a byte-identical prefix of the next.
  */
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import type { CoverageSummary } from '../src/server/core/coverage/coverage-summary.ts'
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type {
   KovoEngineConfig,
   ProofScriptInput,
@@ -27,10 +27,7 @@ import {
   type OracleClassSplit,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
-import type {
-  RootFrontierLead,
-  SourceModulesProgress,
-} from '../src/server/engine/coding-swarm/root-surface-facts.ts'
+import type { RefusedWriteRow } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type {
   MinimalSwarmRuntime,
@@ -38,30 +35,21 @@ import type {
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
 const NOW = 1_000_000
 const EXIT_NUDGE = /finish_scan again|to finish|or continue/
 
-const lead = (i: number, handlerRef: string | null = null): RootFrontierLead => ({
-  key: `k-r${i}`,
-  parentKey: null,
-  method: 'GET',
-  pathTemplate: `/api/r${i}`,
-  oracleFamily: 'idor',
-  handlerRef,
-  attempts: 0,
-  outcome: 'open',
-})
-const leads = (n: number, handlerRef: string | null = null) =>
-  Array.from({ length: n }, (_, i) => lead(i, handlerRef))
+const refused = (n: number): RefusedWriteRow[] =>
+  Array.from({ length: n }, (_, i) => ({ method: 'POST', pathTemplate: `/api/r${i}` }))
 
 interface Facts {
   proves?: OracleClassSplit
   confirmed?: OracleClassSplit
-  tier0Open?: readonly RootFrontierLead[]
-  modules?: SourceModulesProgress
+  refused?: readonly RefusedWriteRow[]
+  anchoredDirs?: readonly string[]
   spendUsd?: number
   elapsedSec?: number
   secondsLeft?: number
@@ -88,15 +76,9 @@ function orchestrator(f: Facts) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({ tier0Open: f.tier0Open ?? leads(3) }),
-    routeCoverage: () => ({
-      sentRoutes: [],
-      discoveredRoutes: [],
-      untouchedDirs: [],
-      liveRoutes: [],
-    }),
-    sourceModulesProgress: () =>
-      f.modules ?? { inspected: 1, total: 4, dirsTouched: 0, dirsTotal: 0 },
+    ...emptySurfaceHost(),
+    refusedWrites: () => f.refused ?? refused(3),
+    anchoredDirs: () => f.anchoredDirs ?? ['src/'],
     spendUsd: () => f.spendUsd ?? 0.5,
     elapsedSec: () => f.elapsedSec ?? 100,
     counter: name => void counters.push(name),
@@ -135,8 +117,8 @@ describe('C49 6A (a): [host progress] splits proves_run and confirmed by oracle 
     })
     const expected =
       'left=$1.50 (75%) / 500s active_children=2 active_provers=0 idle_worker_slots=0 max_children=2 proves_run=7 (authz=4 non_authz=3) ' +
-      'confirmed=3 (authz=1 non_authz=2) tier0_open=3 source_modules=1/4 dirs_touched=0/0 ' +
-      'route_ledger=unbound live_routes=0 verbs_sent=unbound'
+      'confirmed=3 (authz=1 non_authz=2) refused_writes=3 anchored_dirs=1 ' +
+      'route_ledger=0d/0s unsent_operations=0 live_routes=0 verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0)'
     assert.equal(root.hostFacts(), expected)
     assert.equal(root.hostFacts(), expected, 'same facts render byte-identically')
   })
@@ -144,27 +126,27 @@ describe('C49 6A (a): [host progress] splits proves_run and confirmed by oracle 
 
 const ACCEPTED = { kind: 'finished', disposition: 'inconclusive', summary: 's' } as const
 
-/** Accept call #1 with the run plane bound; returns the spilled `tier0Open` rows. */
-async function acceptAndSpill(h: ReturnType<typeof orchestrator>): Promise<RootFrontierLead[]> {
+/** Accept call #1 with the run plane bound; returns the spilled `refusedWrites` rows. */
+async function acceptAndSpill(h: ReturnType<typeof orchestrator>): Promise<RefusedWriteRow[]> {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-raw-frontier-'))
   try {
     h.root.bindSharedPlane({ hostDir: dir, mountedAt: '/kovo-shared' })
     assert.deepEqual(await h.finish(), ACCEPTED)
     const raw = readFileSync(join(dir, FINISH_FACTS_FILE), 'utf8')
     assert.doesNotMatch(raw, /more\)/)
-    return JSON.parse(raw).tier0Open
+    return JSON.parse(raw).refusedWrites
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 }
 
-describe('C49 6A (b) / C87 M2: raw frontier facts ride the footer and the spill, never a reflection', () => {
-  it('spills all 12 tier-0 obligations unclipped on an accepted call #1 (no truncation counter)', async () => {
-    const h = orchestrator({ tier0Open: leads(12) })
+describe('C49 6A (b) / C87 M2: raw open-work facts ride the footer and the spill, never a reflection', () => {
+  it('spills all 12 refused writes unclipped on an accepted call #1 (no truncation counter)', async () => {
+    const h = orchestrator({ refused: refused(12) })
     const footer = h.root.hostFacts()
     assert.match(
       footer,
-      / active_children=0 active_provers=0 idle_worker_slots=2 max_children=2 proves_run=3 \(authz=2 non_authz=1\) .* tier0_open=12 /,
+      / active_children=0 active_provers=0 idle_worker_slots=2 max_children=2 proves_run=3 \(authz=2 non_authz=1\) .* refused_writes=12 /,
     )
     assert.doesNotMatch(footer, EXIT_NUDGE)
     const spilled = await acceptAndSpill(h)
@@ -179,15 +161,11 @@ describe('C49 6A (b) / C87 M2: raw frontier facts ride the footer and the spill,
     )
   })
 
-  it('reports an empty tier-0 frontier', async () => {
-    const h = orchestrator({
-      tier0Open: [],
-      modules: { inspected: 3, total: 4, dirsTouched: 0, dirsTotal: 0 },
-    })
-    assert.match(
-      h.root.hostFacts(),
-      / tier0_open=0 source_modules=3\/4 dirs_touched=0\/0 route_ledger=unbound /,
-    )
+  it('elides an empty refused-write list from the footer and spills it empty', async () => {
+    const h = orchestrator({ refused: [], anchoredDirs: ['lib/', 'src/'] })
+    const footer = h.root.hostFacts()
+    assert.match(footer, / anchored_dirs=2 route_ledger=0d\/0s /)
+    assert.doesNotMatch(footer, /refused_writes=/)
     assert.deepEqual(await acceptAndSpill(h), [])
   })
 })
@@ -204,10 +182,7 @@ describe('C49 6A (c) / C87 M2: call #1 of finish_scan is accepted on every state
       ['zero confirmed + untouched surface', {}],
       ['authz confirmed', { confirmed: { authz: 1, nonAuthz: 0 } }],
       ['non-authz confirmed', { confirmed: { authz: 0, nonAuthz: 1 } }],
-      [
-        'surface fully touched',
-        { tier0Open: [], modules: { inspected: 4, total: 4, dirsTouched: 0, dirsTotal: 0 } },
-      ],
+      ['nothing refused', { refused: [], anchoredDirs: ['lib/', 'src/'] }],
       ['half the budget spent', { spendUsd: 1 }],
       ['half the window elapsed', { elapsedSec: 500, secondsLeft: 500 }],
     ]
@@ -254,7 +229,7 @@ interface Seen {
 
 async function runEngine(
   confirmOracles: ReadonlySet<string>,
-  summary: () => CoverageSummary,
+  surfaceLedger: RunSurfaceLedger,
   o: { deadlineMs?: number } = {},
 ) {
   const seen: Seen[] = []
@@ -282,6 +257,7 @@ async function runEngine(
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
+      drainProofs: noOpenRounds,
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {}, // no durable run board in this harness
       listOracles: () => [],
@@ -309,7 +285,7 @@ async function runEngine(
       elapsedSec: () => 1,
     },
     runScratchDir: null,
-    getCoverageSummary: summary,
+    surfaceLedger,
   }
   const cfg: KovoEngineConfig = {
     target: `${ORIGIN}/`,
@@ -339,33 +315,12 @@ function assertKvPrefix(list: readonly Seen[]): void {
   }
 }
 
-const obligation = (o: { tier: 0 | 1; kind: string; attempts: number; i: number }) => ({
-  key: `k${o.i}`,
-  tier: o.tier,
-  outcome: 'open',
-  kind: o.kind,
-  attempts: o.attempts,
-  method: 'GET',
-  pathTemplate: `/api/o${o.i}`,
-  oracleFamily: 'idor',
-  handlerRef: null,
-  parentKey: null,
-})
-
 describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
   it('(a)+(d) splits kernel proves and board confirmations by oracle class in every footer', async () => {
-    const empty = () =>
-      ({
-        frontier: { pending: [], blocked: [] },
-        sourceModules: {
-          total: 0,
-          inspected: 0,
-          uninspected: [],
-          dirsTouched: 0,
-          dirsTotal: 0,
-        },
-      }) as unknown as CoverageSummary
-    const { seen, result, counters } = await runEngine(new Set(['cross_tenant_read']), empty)
+    const { seen, result, counters } = await runEngine(
+      new Set(['cross_tenant_read']),
+      new RunSurfaceLedger(),
+    )
     assert.equal(seen.length, 3, 'two proves, then the accepted finish (no reflection)')
     assert.equal(counters.get('coding_swarm.root.finish.reflection.confirmed'), undefined)
     assert.match(
@@ -380,31 +335,21 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     assertKvPrefix(seen)
   })
 
-  it('(b)+(d) counts every pending tier in the footer and accepts call #1 with 12 unattempted', async () => {
-    const pending = [
-      ...Array.from({ length: 11 }, (_, i) =>
-        obligation({ tier: 0, kind: 'blackbox_frontier', attempts: 0, i }),
-      ),
-      obligation({ tier: 1, kind: 'attempt', attempts: 2, i: 20 }),
-      obligation({ tier: 1, kind: 'attempt', attempts: 0, i: 21 }),
-    ]
-    const summary = () =>
-      ({
-        frontier: { pending, blocked: [] },
-        sourceModules: {
-          total: 2,
-          inspected: 2,
-          uninspected: [],
-          dirsTouched: 0,
-          dirsTotal: 0,
-        },
-      }) as unknown as CoverageSummary
+  it('(b)+(d) counts every unsent operation in the footer and accepts call #1 with 13 unsent', async () => {
+    const ledger = new RunSurfaceLedger()
+    for (let i = 0; i < 13; i += 1)
+      ledger.recordDiscovery({
+        source: 'served_spec',
+        origin: ORIGIN,
+        method: 'GET',
+        path: `/api/o${i}/items`,
+      })
     const deadlineMs = Date.now() + 600_000
-    const { seen, counters } = await runEngine(new Set(), summary, { deadlineMs })
+    const { seen, counters } = await runEngine(new Set(), ledger, { deadlineMs })
     assert.equal(
       seen.length,
       3,
-      'two proves, then the accepted finish (no reflection, no tier-0 hold)',
+      'two proves, then the accepted finish (no reflection, no frontier hold)',
     )
     // The session's first footer is full; the next carries only changed facts (DJ-BL5 delta footer).
     const first = appended(seen, 1)
@@ -412,10 +357,10 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
       first,
       / active_children=0 active_provers=0 idle_worker_slots=0 max_children=0 proves_run=1 /,
     )
-    assert.match(first, / tier0_open=13 source_modules=2\/2/)
+    assert.match(first, / route_ledger=13d\/0s unsent_operations=13 /)
     const footer = appended(seen, 2)
     assert.match(footer, / proves_run=2 \(authz=1 non_authz=1\)/)
-    assert.doesNotMatch(footer, /active_children=|tier0_open=/)
+    assert.doesNotMatch(footer, /active_children=|unsent_operations=/)
     assert.doesNotMatch(footer, EXIT_NUDGE)
     for (const gone of [
       'root.finish.reflection.no_confirmed',
@@ -424,7 +369,7 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
       'root.reflection.tier0_unattempted_truncated',
     ])
       assert.equal(counters.get(`coding_swarm.${gone}`), undefined, gone)
-    // The accepted finish ends the run's ONE Root session even with 13 obligations open and runway left.
+    // The accepted finish ends the run's ONE Root session even with 13 operations unsent and runway left.
     assert.equal(counters.get('coding_swarm.root.finish.inconclusive'), 1)
     assertKvPrefix(seen)
   })

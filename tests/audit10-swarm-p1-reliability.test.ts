@@ -34,7 +34,6 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
-import { UNTRACKED_COVERAGE_FACTS } from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
 import { SharedReceiptCapsules } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
 import {
   CONFIRMED_FINDINGS_FILE,
@@ -131,7 +130,6 @@ function poolOf(o: {
     llm,
     board,
     refusedWrites: new RefusedWriteFrontier(),
-    coverage: UNTRACKED_COVERAGE_FACTS,
     ledger: createSwarmRunLedger(),
     target: `${TARGET}/`,
     sessionPrefix: 'audit10',
@@ -172,7 +170,7 @@ const parked = (req: SwarmLlmRequest): Promise<SwarmLlmResponse> =>
   )
 
 const confirmation = (workerId: string, receiptId: string, operationKey: string, oracle = 'bola') =>
-  ({ kind: 'floor', workerId, oracle, receiptId, operationKey }) as const
+  ({ kind: 'floor', workerId, oracle, receiptId, operationKey, origin: null }) as const
 
 describe('A10-06: the receipt plane is a projection of the board', () => {
   it('boards a confirmation whose capsule the disk refuses, and writes it on the next one', t => {
@@ -216,7 +214,7 @@ describe('A10-06: the receipt plane is a projection of the board', () => {
 describe('A10-07: an attempt cancels only siblings whose lead it settled', () => {
   it('keeps every sibling running on an unrelated confirmation; the matching one stops the anchored ones', async () => {
     const f = poolOf({ complete: parked })
-    const lead = { route: operationKey('GET /api/items/:id'), oracle: 'bola' }
+    const lead = { origin: null, route: operationKey('GET /api/items/:id'), oracle: 'bola' }
     for (const id of ['w1', 'w2', 'w3']) f.launch(id, lead, 'g1')
     f.launch('w4', UNANCHORED_LEAD, 'g1')
     const stopping = (): (number | undefined)[] => [

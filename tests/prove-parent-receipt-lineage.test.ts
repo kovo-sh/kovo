@@ -78,7 +78,7 @@ function escalationPort() {
   const port = createConfirmedEscalation({
     bump: name => counters.set(name, (counters.get(name) ?? 0) + 1),
     roleDenials: () => [],
-    obligations: () => [],
+    operations: () => [],
     runway: () => ({ spendUsd: 0, budgetUsd: null, elapsedSec: 0, remainingSec: null }),
     responseBodyOf: () => null,
   })

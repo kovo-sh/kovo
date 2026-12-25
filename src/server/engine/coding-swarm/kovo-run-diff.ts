@@ -1,6 +1,6 @@
 /**
  * C98 M1a: raw renderings of an explore round's run-wide facts, appended to the round's host `notes` (never the
- * exchange table): the route ledger's in-round / cross-round / cross-worker differentials (`SwarmRouteLedger`) and a one-line
+ * exchange table): the route ledger's in-round / cross-round / cross-worker differentials (`RunSurfaceAdapter`) and a one-line
  * round footer of the round's personas and their host-attested role tags. Raw facts only (Harness
  * Law 3): counts and wire values, no directive.
  */
@@ -12,10 +12,11 @@ import { assertNever } from './seam-contracts.ts'
 import { callerWorkerIdOf } from './seam-worker-identity.ts'
 import type { RouteUniverse } from './swarm-hop-tap.ts'
 import type { SwarmFloorPersona } from './swarm-floor.ts'
-import type { RouteLedgerDelta, RouteSighting, SwarmRouteLedger } from './swarm-route-ledger.ts'
-import type { RouteLedgerFactKind } from './swarm-route-ledger-types.ts'
+import type { SurfaceAnswer } from '../../core/coverage/surface-ledger-types.ts'
+import type { RouteLedgerDelta, RunSurfaceAdapter } from './seam-surface-adapter.ts'
+import type { RouteLedgerFactKind } from './seam-surface-anomaly.ts'
 
-const sightingOf = (s: RouteSighting): string =>
+const sightingOf = (s: SurfaceAnswer): string =>
   `${s.persona} ${s.status}${s.locationTemplate === null ? '' : ` -> ${s.locationTemplate}`} ${s.workerId}:${s.roundId}`
 
 function factLabelOf(kind: RouteLedgerFactKind): string {
@@ -36,7 +37,7 @@ export function renderRouteLedgerDiff(delta: RouteLedgerDelta): string | null {
   if (delta.facts.length === 0) return null
   return delta.facts
     .map(f => {
-      return `${f.method} ${f.pathTemplate}: ${factLabelOf(f.kind)} (${f.sightings.map(sightingOf).join(', ')})`
+      return `${f.route}: ${factLabelOf(f.kind)} (${f.sightings.map(sightingOf).join(', ')})`
     })
     .join('; ')
 }
@@ -64,7 +65,7 @@ export function renderRoundRawFacts(f: RoundRawFacts): string {
  * A round without a host archive binding has no round id or run plane: counted, returned unchanged.
  */
 export function foldExploreRound(o: {
-  readonly ledger: SwarmRouteLedger
+  readonly ledger: RunSurfaceAdapter
   readonly input: ExploreScriptInput
   readonly outcome: ExploreScriptOutcome
   readonly personas: readonly SwarmFloorPersona[]

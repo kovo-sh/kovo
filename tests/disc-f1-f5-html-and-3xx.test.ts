@@ -100,7 +100,7 @@ await kovo.http('bob', { method: 'POST', url: '/notes/7/title' })`
     assert.match(seen, /"redirectLocationTemplate":"\/login"/)
     assert.match(
       seen,
-      /"op": "POST \/notes\/:id\/title",\s*"sightings": \[[^\]]*"locationTemplate": "\/login"/,
+      /"op": "POST \/notes\/:id\/title",[^{]*"authEvidence": \[[^\]]*"locationTemplate": "\/login"/,
     )
   })
 })

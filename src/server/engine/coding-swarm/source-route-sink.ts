@@ -8,13 +8,17 @@
  *     the evidenced-lead queue.
  *   - `readAnchor` verifies one anchor and returns its repo-relative `path:line`.
  *   - `followLead` keeps a posted lead's anchor; `leadPacket` reads the lines around it for the worker spawned on it.
+ *   - `anchoredDirs` lists the source directories a verified anchor of the run names (`anchored_dirs`).
  *   - `areaOfRoute` names the handler file of a registered route, which scopes a wire-fact lead's delivery.
  *
  * Like the board's planes it starts unbound and refuses until the coordinator binds the run (`dispose` unbinds it).
  */
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
+import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import { isHttpMethod } from '../../core/url/exact-operation.ts'
 import {
+  operationPartsOf,
+  parseCanonicalOperationKey,
   parseSourceOperationKey,
   splitLeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
@@ -23,9 +27,8 @@ import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-f
 import { redact } from '../../redact.ts'
 import { loadJailedSourceLines, type JailedSourceLines } from '../source-tools.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
-import { operationShapeKeyOf, routeShapeKeyOf } from './route-ledger-operation.ts'
 import { SOURCE_ROUTES_FILE } from './shared-plane-readme.ts'
-import type { SwarmRouteLedger } from './swarm-route-ledger.ts'
+import type { RunSurfaceAdapter } from './seam-surface-adapter.ts'
 import { freezeAppPrelude, type AppPreludeFreeze } from './worker-prelude.ts'
 
 /** Lines of context read on each side of a followed lead's anchor. */
@@ -79,7 +82,7 @@ interface SourceRouteRow {
 interface SourceRouteRun {
   readonly repoRoot: string | null
   readonly plane: RunSharedPlane
-  readonly routeLedger: SwarmRouteLedger
+  readonly routeLedger: RunSurfaceAdapter
 }
 
 type SinkState =
@@ -87,6 +90,24 @@ type SinkState =
   | { readonly kind: 'bound'; readonly run: SourceRouteRun }
 
 type SourceLoader = (path: RepoRelativePath) => JailedSourceLines
+
+/**
+ * `METHOD /shape` of one operation, every id placeholder syntax folded to `{id}`; `exact` keeps the dispatch query and
+ * protocol op multiplexed on the transport. `null`: not a `METHOD /path` text.
+ */
+function shapeKeyOf(op: string, naming: 'exact' | 'transport'): string | null {
+  const key = parseCanonicalOperationKey(op)
+  if (key === null) return null
+  const { method, template, dispatch, opId } = operationPartsOf(key)
+  const shape = `${method} ${normalizeRouteShape(template)}`
+  return naming === 'transport' ? shape : JSON.stringify([shape, dispatch, opId])
+}
+
+/** The repo-relative directory holding `path` (`./`: the repo root). */
+const dirOf = (path: string): string => {
+  const dir = posix.dirname(path)
+  return dir === '.' ? './' : `${dir}/`
+}
 
 const UNBOUND = 'no run is bound to the source-route sink'
 
@@ -141,10 +162,12 @@ export class SourceRouteSink {
   private state: SinkState = { kind: 'unbound' }
   /** Every registered row, as its worker-independent JSON. */
   private readonly rows = new Set<string>()
-  /** Operation shape (`operationShapeKeyOf`) -> the handler file its first registration named. */
+  /** Exact operation shape (`shapeKeyOf`) -> the handler file its first registration named. */
   private readonly handlers = new Map<string, string>()
   /** Board lead seq -> its verified anchor. */
   private readonly leadAnchors = new Map<number, SourceAnchorPacket>()
+  /** Directories of every kept anchor: the registered handlers and the followed leads. */
+  private readonly dirs = new Set<string>()
 
   /** Bind the run once its shared plane exists; a second binding is a caller bug. */
   bind(run: SourceRouteRun): void {
@@ -157,6 +180,7 @@ export class SourceRouteSink {
     this.rows.clear()
     this.handlers.clear()
     this.leadAnchors.clear()
+    this.dirs.clear()
   }
 
   /** Verify one `file:line` against the checkout. */
@@ -191,8 +215,10 @@ export class SourceRouteSink {
     }
     for (const [key, r] of fresh) {
       this.rows.add(key)
-      const shape = operationShapeKeyOf(`${r.method} ${r.pathTemplate}`)
-      if (!this.handlers.has(shape)) this.handlers.set(shape, r.at.slice(0, r.at.lastIndexOf(':')))
+      const file = r.at.slice(0, r.at.lastIndexOf(':'))
+      this.dirs.add(dirOf(file))
+      const shape = shapeKeyOf(`${r.method} ${r.pathTemplate}`, 'exact')
+      if (shape !== null && !this.handlers.has(shape)) this.handlers.set(shape, file)
     }
     const { discovered, wireSent } = routeLedger.tally()
     return {
@@ -207,13 +233,23 @@ export class SourceRouteSink {
   /** The handler file registered for a route's exact operation, else for its bare URL (`null`: none), as a lead's area. */
   areaOfRoute(route: string | null): string | null {
     if (route === null) return null
-    const { handlers } = this
-    return handlers.get(operationShapeKeyOf(route)) ?? handlers.get(routeShapeKeyOf(route)) ?? null
+    const exact = shapeKeyOf(route, 'exact')
+    const transport = shapeKeyOf(route, 'transport')
+    if (exact === null || transport === null) return null
+    // A route registered without a dispatch query or protocol op names the bare URL.
+    const bare = JSON.stringify([transport, '', ''])
+    return this.handlers.get(exact) ?? this.handlers.get(bare) ?? null
   }
 
   /** Keep a posted lead's verified anchor for the worker that follows it up. */
   followLead(leadSeq: number, anchor: SourceAnchorPacket): void {
     this.leadAnchors.set(leadSeq, anchor)
+    this.dirs.add(dirOf(anchor.path))
+  }
+
+  /** The directories verified anchors name, sorted: where the run has shown it read, not a list of what is left. */
+  anchoredDirs(): readonly string[] {
+    return [...this.dirs].sort()
   }
 
   /** Read the source lines around a posted lead's anchor. */

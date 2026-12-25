@@ -361,16 +361,6 @@
         ]
       }
     ],
-    "src/server/core/coverage/source-map-frontier.ts": [
-      {
-        "symbol": "indexSourceModules",
-        "binding": "languages",
-        "uses": [
-          "languages[file.ext]",
-          "languages[file.ext] ="
-        ]
-      }
-    ],
     "src/server/core/ports/lifecycle.ts": [
       {
         "symbol": "transitionTable",

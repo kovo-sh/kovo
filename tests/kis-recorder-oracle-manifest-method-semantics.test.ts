@@ -7,7 +7,6 @@ import {
   CANONICAL_PROVE_ORACLES,
   describeOracles,
   resolveOracleRoute,
-  tenancyRouteForMethod,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
   hydrateIntraTenantRbacInput,
@@ -64,14 +63,6 @@ test('describeOracles: one manifest row per canonical route, every alias and cat
   const catalog = DEFAULT_PROVE_DIALECTS_CATALOG.dialects.map(x => x.id).sort()
   assert.deepEqual(joined, catalog, 'every catalog dialect lands on exactly one routable oracle')
   assert.equal(resolveOracleRoute('not_an_oracle'), null)
-})
-
-test('tenancyRouteForMethod: method safety picks the read vs write tenancy route', () => {
-  assert.equal(tenancyRouteForMethod('GET').canonical, 'cross_tenant_read')
-  assert.equal(tenancyRouteForMethod('options').canonical, 'cross_tenant_read')
-  assert.equal(tenancyRouteForMethod('POST').canonical, 'cross_tenant_write')
-  assert.equal(tenancyRouteForMethod('DELETE').canonical, 'cross_tenant_write')
-  assert.equal(tenancyRouteForMethod('EVENT').canonical, 'cross_tenant_write')
 })
 
 // ---- KernelCallRecorder ---------------------------------------------------------------------------------------

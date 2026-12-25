@@ -180,7 +180,6 @@ export interface ChaosRuntimeOptions {
   /** Every non-builtin Root `bash` command (stdout); default: a one-line source read. */
   readonly execBash?: (command: string) => Promise<string>
   readonly spendUsd?: () => number
-  readonly getCoverageSummary?: KovoScanRuntime['getCoverageSummary']
 }
 
 /** The in-memory host runtime around the engine; `c(name)` reads a `coding_swarm.<name>` counter. */
@@ -189,7 +188,6 @@ export function chaosRuntime(o: ChaosRuntimeOptions) {
   const inert = inertScanRuntimePorts()
   const rt: MinimalSwarmRuntime = {
     ...inert,
-    ...(o.getCoverageSummary ? { getCoverageSummary: o.getCoverageSummary } : {}),
     runId: o.runId,
     allowedOrigins: [o.target],
     llm: o.llm,

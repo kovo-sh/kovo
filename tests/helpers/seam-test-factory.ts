@@ -19,6 +19,12 @@ import { assertNever } from '../../src/server/engine/coding-swarm/seam-contracts
 import type { SeamBridgeState } from '../../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import type { V9Option7ExecutionSeam, V9Option7StorageSeam } from '../../src/server/engine/index.ts'
 
+/** The `frontierStore` member of a seam whose test reads no checkpoint. */
+export const NO_FRONTIER_STORE: V9Option7ExecutionSeam['frontierStore'] = {
+  kind: 'unbound',
+  reason: 'unit_test',
+}
+
 export const TEST_LIVE_BASE_URL = 'http://127.0.0.1:9'
 
 export interface TestCodingSwarmSeam extends CodingSwarmSeamContract {
@@ -88,6 +94,7 @@ export function createTestExecutionSeam(
   const defaults: V9Option7ExecutionSeam = {
     storage: INERT_TEST_SEAM_STORAGE,
     hostRuntime: liveHostRuntime,
+    frontierStore: NO_FRONTIER_STORE,
     browser: null,
     v9CrossOriginRead: null,
     v9CrossSiteOrigin: null,

@@ -94,6 +94,11 @@ export interface V9ProveRoundBroker {
 /** The run broker's HTTP egress: every hop carries its seam-stamped `hopCustody` (`createSeamSend`). */
 export type V9BrokerHttpTransport = (req: V9EngineHttpRequest) => Promise<EngineHttpResponse>
 
+/** Where the seam's surface checkpoint is read and written. */
+export type FrontierStoreBinding =
+  | { readonly kind: 'bound'; readonly options: AssetFrontierStoreOptions }
+  | { readonly kind: 'unbound'; readonly reason: string }
+
 export interface V9Option7ExecutionSeam {
   readonly storage: V9Option7StorageSeam
   /** The run's ONE clock + timer source (`RunGraph.runtime`). */
@@ -113,7 +118,8 @@ export interface V9Option7ExecutionSeam {
   /** The same run browser's Mode 2 virtual cross-site origin opener (`bindLiveSeamCrossSiteOrigin`). */
   readonly v9CrossSiteOrigin: CrossSiteOriginOpener | null
   readonly wireCatalog?: WireTemplateCatalog | null
-  readonly frontierStore?: AssetFrontierStoreOptions
+  /** The run's durable `frontier_items` store, or why this seam has none (its ledger then lives in memory only). */
+  readonly frontierStore: FrontierStoreBinding
   readonly onEvent?: (kind: string, message: string, detail: Record<string, unknown>) => void
   readonly v9RepoDir?: string | null
   readonly routes?: readonly GridRoute[]

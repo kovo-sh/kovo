@@ -10,12 +10,11 @@ import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 
 import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { renderRootWorkerBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
-import { UNTRACKED_COVERAGE_FACTS } from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   buildWorkerSystemPrompt,
@@ -53,7 +52,7 @@ test('the Root prompt carries progress facts (no solo probe workflow); a sub-wor
     ),
   )
   assert.ok(prompt.includes(renderRootProgressLegend()))
-  assert.ok(prompt.includes('source_modules: <inspected>/<total>'))
+  assert.ok(prompt.includes('unsent_operations: discovered operations'))
   for (const kind of ['child_verify'] as const) {
     const child = buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', kind)
     assert.equal(child.includes(renderRootProgressLegend()), false, kind)
@@ -124,7 +123,6 @@ test(
       llm,
       board,
       refusedWrites: new RefusedWriteFrontier(),
-      coverage: UNTRACKED_COVERAGE_FACTS,
       ledger: createSwarmRunLedger(),
       target: 'http://127.0.0.1:9/',
       sessionPrefix: 'c44-test',
@@ -243,6 +241,7 @@ test(
         factLogCount: () => 0,
       },
       kernel: {
+        drainProofs: noOpenRounds,
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: () => {}, // no durable run board in this harness
         listOracles: () => ['cross_tenant_read'],
@@ -295,7 +294,6 @@ test(
       llm,
       board,
       refusedWrites: new RefusedWriteFrontier(),
-      coverage: UNTRACKED_COVERAGE_FACTS,
       ledger: createSwarmRunLedger(),
       target: `${ORIGIN}/`,
       sessionPrefix: 'run-p27-counters',
@@ -333,6 +331,7 @@ test(
         oracle: 'cross_tenant_read',
         receiptId: 'r1',
         operationKey: 'GET /x',
+        origin: null,
       })
       board.markConfirmed({
         kind: 'floor',
@@ -340,6 +339,7 @@ test(
         oracle: 'cross_tenant_read',
         receiptId: 'r2',
         operationKey: 'GET /y',
+        origin: null,
       })
       const live = JSON.parse((await pool.waitForWorkers(0.01, noHostSummary)).text) as {
         workers: Facts[]

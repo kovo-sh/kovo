@@ -3,16 +3,15 @@
  * route ledger renders it; `verticalCanaryHitsOf` selects exactly those hits; an outranking same-tenant admin reading
  * a subordinate's seed raises zero hits and zero ledger alerts (clean twin).
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  SwarmRouteLedger,
-  type WireAnomaly,
-} from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { type WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import {
   foreignCanaryHitsOf,
   ownedPlantedCanariesOf,
@@ -46,7 +45,8 @@ function ledgerAlerts(actor: string, hits: readonly ForeignCanaryHit[]): WireAno
   const dir = mkdtempSync(join(tmpdir(), 'dj2-s6-r2-'))
   dirs.push(dir)
   const board: WireAnomaly[] = []
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: 'http://app-a.test',
     counter: () => undefined,
     personas: [],

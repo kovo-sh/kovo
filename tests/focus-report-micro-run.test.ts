@@ -34,7 +34,7 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
@@ -166,6 +166,7 @@ function harness() {
       factLogCount: () => 0,
     },
     kernel: {
+      drainProofs: noOpenRounds,
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {},
       listOracles: () => ['cross_tenant_read'],

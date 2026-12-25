@@ -1,7 +1,8 @@
 /**
- * One run's surface as raw facts: which operations something named, which the wire answered, and where mounts were seen.
- * Every spelling of an operation joins on its `ScopedOperationKey`. Re-observing a fact changes nothing, and a malformed
- * observation is refused and counted, never guessed.
+ * One run's surface as raw facts: which operations something named, which the wire answered, how the kernel settled the
+ * proves on them, and where mounts were seen. Every spelling of an operation joins on its `ScopedOperationKey`.
+ * Re-observing a fact changes nothing (a repeated prove verdict only counts its round), and a malformed observation is
+ * refused and counted, never guessed. A resumed run reads its prior run's facts back (`restore`), none of them `live`.
  */
 import { toCanonicalOrigin } from '../ports/floor-and-load.ts'
 import {
@@ -18,6 +19,11 @@ import type {
   SurfaceDiscovery,
   SurfaceDiscoverySource,
   SurfaceExchange,
+  SurfaceExchangeResult,
+  SurfaceOperationRecord,
+  SurfacePhase,
+  SurfaceProof,
+  SurfaceProve,
   SurfaceRecordResult,
   SurfaceRejection,
 } from './surface-ledger-types.ts'
@@ -25,9 +31,30 @@ import type {
 interface OperationEntry {
   readonly identity: OperationIdentity
   readonly sources: Set<SurfaceDiscoverySource>
-  /** First answer per `(persona, status)`. */
+  /** First answer per `answerSlot`. */
   readonly answers: Map<string, SurfaceAnswer>
+  /** One row per `proofSlot`. */
+  readonly proofs: Map<string, SurfaceProof>
+  liveExemplar: string | null
 }
+
+/** Facts read back from a checkpoint: an earlier session's, unless they were already another run's. */
+const restoredPhaseOf = (phase: SurfacePhase): SurfacePhase =>
+  phase === 'prior_run' ? 'prior_run' : 'resumed'
+
+/** A resumed answer never fills the slot of a live one: only this run's exchanges can be replayed. */
+const answerSlot = (a: SurfaceAnswer): string =>
+  JSON.stringify([a.phase, a.persona, a.status, a.locationTemplate])
+const proofSlot = (p: SurfaceProof): string =>
+  JSON.stringify([p.phase, p.oracle, p.persona, p.outcome, p.reasonCode, p.receiptId])
+
+const recordOf = (e: OperationEntry): SurfaceOperationRecord => ({
+  identity: e.identity,
+  sources: [...e.sources],
+  answers: [...e.answers.values()],
+  proofs: [...e.proofs.values()],
+  liveExemplar: e.liveExemplar,
+})
 
 export class RunSurfaceLedger {
   private readonly operations = new Map<ScopedOperationKey, OperationEntry>()
@@ -46,14 +73,31 @@ export class RunSurfaceLedger {
     return { kind: 'recorded', key: result.identity.key }
   }
 
-  recordExchange(exchange: SurfaceExchange): SurfaceRecordResult {
-    const { exchangeId, persona, status } = exchange
-    if (exchangeId.trim() === '') return this.reject('unbound_exchange')
+  recordExchange(exchange: SurfaceExchange): SurfaceExchangeResult {
+    const { origin: _o, method: _m, path: _p, liveExemplar, ...sighting } = exchange
+    if (sighting.exchangeId.trim() === '') return this.reject('unbound_exchange')
     const result = operationIdentityOf(exchange)
     if (result.kind === 'rejected') return this.reject(result.reason)
-    const { answers } = this.entryOf(result.identity)
-    const slot = JSON.stringify([persona, status])
-    if (!answers.has(slot)) answers.set(slot, { exchangeId, persona, status })
+    const entry = this.entryOf(result.identity)
+    entry.liveExemplar ??= liveExemplar
+    const answer: SurfaceAnswer = { phase: 'live', ...sighting }
+    const slot = answerSlot(answer)
+    const fresh = !entry.answers.has(slot)
+    if (fresh) entry.answers.set(slot, answer)
+    return { kind: 'recorded', key: result.identity.key, fresh }
+  }
+
+  /** One settled kernel round. A `confirmed` outcome without its host receipt (or the reverse) is a caller bug. */
+  recordProve(prove: SurfaceProve): SurfaceRecordResult {
+    const { origin: _o, method: _m, path: _p, ...verdict } = prove
+    if ((verdict.outcome === 'confirmed') !== (verdict.receiptId !== null))
+      throw new Error('surface ledger: confirmed proves, and only those, carry a host receipt id')
+    const result = operationIdentityOf(prove)
+    if (result.kind === 'rejected') return this.reject(result.reason)
+    const { proofs } = this.entryOf(result.identity)
+    const row: SurfaceProof = { phase: 'live', ...verdict, attempts: 1 }
+    const slot = proofSlot(row)
+    proofs.set(slot, { ...row, attempts: (proofs.get(slot)?.attempts ?? 0) + 1 })
     return { kind: 'recorded', key: result.identity.key }
   }
 
@@ -69,23 +113,57 @@ export class RunSurfaceLedger {
     return { kind: 'recorded', fact }
   }
 
+  /** Read checkpointed facts back (`restoredPhaseOf`); their concrete paths are not carried over. */
+  restore(prior: Pick<RunSurfaceSnapshot, 'operations' | 'mounts'>): void {
+    for (const { identity, sources, answers, proofs } of prior.operations) {
+      const entry = this.entryOf(identity)
+      for (const s of sources) entry.sources.add(s)
+      for (const a of answers) {
+        const answer: SurfaceAnswer = { ...a, phase: restoredPhaseOf(a.phase) }
+        const slot = answerSlot(answer)
+        if (!entry.answers.has(slot)) entry.answers.set(slot, answer)
+      }
+      for (const p of proofs) {
+        const proof: SurfaceProof = { ...p, phase: restoredPhaseOf(p.phase) }
+        const slot = proofSlot(proof)
+        const attempts = (entry.proofs.get(slot)?.attempts ?? 0) + p.attempts
+        entry.proofs.set(slot, { ...proof, attempts })
+      }
+    }
+    for (const m of prior.mounts) this.mounts.set(JSON.stringify([m.kind, m.origin, m.path]), m)
+  }
+
+  /** One operation as recorded so far (`null`: nothing named or answered it). */
+  operation(key: ScopedOperationKey): SurfaceOperationRecord | null {
+    const entry = this.operations.get(key)
+    return entry === undefined ? null : recordOf(entry)
+  }
+
   /** Everything recorded so far, detached from later recording. */
   snapshot(): RunSurfaceSnapshot {
     return {
-      operations: [...this.operations.values()].map(({ identity, sources, answers }) => ({
-        identity,
-        sources: [...sources],
-        answers: [...answers.values()],
-      })),
+      operations: [...this.operations.values()].map(recordOf),
       mounts: [...this.mounts.values()],
       rejected: { ...this.rejected },
     }
   }
 
+  /** Drop every recorded fact (the run is over). */
+  dispose(): void {
+    this.operations.clear()
+    this.mounts.clear()
+  }
+
   private entryOf(identity: OperationIdentity): OperationEntry {
     const known = this.operations.get(identity.key)
     if (known !== undefined) return known
-    const entry: OperationEntry = { identity, sources: new Set(), answers: new Map() }
+    const entry: OperationEntry = {
+      identity,
+      sources: new Set(),
+      answers: new Map(),
+      proofs: new Map(),
+      liveExemplar: null,
+    }
     this.operations.set(identity.key, entry)
     return entry
   }

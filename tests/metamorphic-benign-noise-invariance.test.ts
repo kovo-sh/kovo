@@ -10,6 +10,7 @@
  * Entry points: the live prove host over 127.0.0.1 apps (broker -> fact log -> settlement -> kernel), `adoptedOwnerBinding`,
  * `settleCausalProofRequest`, `SourceRouteSink`, `verifyCitedSpans` over a pinned commit, and `thinWireEffectOf`.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -19,7 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it, type TestContext } from 'node:test'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { settleCausalProofRequest } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
@@ -657,7 +658,8 @@ await kovo.prove({ probe: () => kovo.user('dan').fetch('${AUDIT}/settings', { me
       const { dir, root } = checkout(t)
       const sink = new SourceRouteSink()
       t.after(() => sink.dispose())
-      const routeLedger = new SwarmRouteLedger({
+      const routeLedger = new RunSurfaceAdapter({
+        ledger: new RunSurfaceLedger(),
         target: 'http://app-a.test',
         counter: () => {},
         personas: [],

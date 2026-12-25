@@ -6,6 +6,7 @@
  *   F-16  an unauthenticated-vs-authenticated split never consumes the split between principals;
  *   F-24  a reply cut at the output ceiling is joined with its continuation, or kept when none arrives.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -26,10 +27,8 @@ import {
   operationMatchesLeadRoute,
   SwarmBoard,
 } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import {
-  SwarmRouteLedger,
-  type WireAnomaly,
-} from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { type WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import type {
   SwarmLlmPort,
   SwarmLlmResponse,
@@ -68,7 +67,8 @@ function routeLedger() {
   const posted: WireAnomaly[] = []
   const counters: Record<string, number> = {}
   const member = (id: string, role: string) => ({ id, authenticated: true, tenant: 't1', role })
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: TARGET,
     counter: (n, d = 1) => void (counters[n] = (counters[n] ?? 0) + d),
     personas: [
@@ -99,7 +99,7 @@ function boardHarness(t: TestContext, postSourceLead: (l: RuntimeSourceLead) => 
     board,
     workerId: 'w1',
     area: 'src',
-    role: { kind: 'subworker', brief: 'read handlers', coverage: null },
+    role: { kind: 'subworker', brief: 'read handlers' },
     plane: hostOnlyPlaneOf(tmpdir()),
     ledger: { sourceRoutes },
   })
@@ -216,7 +216,7 @@ async function childSession(
   const board = new SwarmBoard(() => {})
   const dir = tempDir(t)
   const result = await runMinimalCodingWorker({
-    role: { kind: 'subworker', brief: '', coverage: null },
+    role: { kind: 'subworker', brief: '' },
     rt: runtime({
       kernel: testKernelPort({ postSourceLead: l => void durable.push(l.text), ...kernel }),
     }),
@@ -293,11 +293,13 @@ describe('F-15: one operation key from the prover to the board', () => {
       .readDeltaSince(0)
       .events.flatMap(e => (e.kind === 'note' && e.audience === 'lead' ? [e.route] : []))
     assert.deepEqual(routes, [OP_A, OP_B, ACTION_A, ACTION_B])
-    assert.equal(operationMatchesLeadRoute(OP_A, OP_A), true)
-    assert.equal(operationMatchesLeadRoute(OP_A, OP_B), false)
-    assert.equal(operationMatchesLeadRoute(ACTION_A, ACTION_B), false)
-    assert.equal(operationMatchesLeadRoute('POST /graphql', OP_B), true, 'a bare URL lead')
-    assert.equal(operationMatchesLeadRoute(OP_A, 'POST /graphql'), false)
+    const names = (route: string, operationKey: string): boolean =>
+      operationMatchesLeadRoute({ origin: null, route }, { origin: null, operationKey })
+    assert.equal(names(OP_A, OP_A), true)
+    assert.equal(names(OP_A, OP_B), false)
+    assert.equal(names(ACTION_A, ACTION_B), false)
+    assert.equal(names('POST /graphql', OP_B), true, 'a bare URL lead')
+    assert.equal(names(OP_A, 'POST /graphql'), false)
   })
 
   it('the source review places an operation lead on the origin serving its URL', () => {
@@ -348,7 +350,10 @@ describe('F-22: source routes keep their dispatched operation', () => {
       'GET /items/:id',
     ]
     assert.deepEqual(h.rows(), ops)
-    assert.deepEqual(discoveredOps(h.ledger), ops)
+    assert.deepEqual(
+      discoveredOps(h.ledger),
+      ops.map(op => op.replace(':orgId', ':id')),
+    )
     assert.equal(h.sourceRoutes.areaOfRoute(OP_A), 'a.ts')
     assert.equal(h.sourceRoutes.areaOfRoute(OP_B), 'b.ts')
     assert.equal(h.sourceRoutes.areaOfRoute(ACTION_B), 'b.ts')

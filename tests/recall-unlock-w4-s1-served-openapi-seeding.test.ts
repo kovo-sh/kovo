@@ -10,6 +10,7 @@
  *     `openapi-routes.jsonl` through `createSeamSurface().seedSharedPlane` before turn 1, black-box included, and a
  *     parameterized op the repo spec repeats dedupes on the repo walk's exact `opKey` (never a second `:id` row).
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -24,12 +25,12 @@ import {
   type OpenapiRouteRow,
 } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { projectSpecOpenapiRowsOf } from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type { ProveExploreExchange } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { discoveredOps } from './helpers/route-coverage.ts'
+import { discoveredOps, discoveredRoutes, placedOps } from './helpers/route-coverage.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 
 const TARGET = 'http://127.0.0.1:9'
@@ -49,7 +50,8 @@ function harness() {
   const plane = join(root, 'shared')
   mkdirSync(exchangesDir, { recursive: true })
   const counts = new Map<string, number>()
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: TARGET,
     counter: (n, d = 1) => void counts.set(n, (counts.get(n) ?? 0) + d),
     personas: [{ id: 'owner', authenticated: true }],
@@ -113,16 +115,16 @@ describe('foldServedSpecs: mount projection + out-of-scope server origin rebind'
     assert.ok(rows.every(r => !r.opKey.includes('placeholder.invalid')))
   })
 
-  it('a mounted served spec and the mount-less repo spec stay two spellings, told apart by origin', () => {
+  it('a mounted served spec and the mount-less repo spec stay two spellings, told apart by path', () => {
     const h = harness()
     const ops = ['x', 'y', 'z']
     h.ledger.seedDeclaredRoutes(ops.map(s => ({ method: 'GET', pathTemplate: `/api/${s}/{id}` })))
     const paths = Object.fromEntries(ops.map(s => [`/api/${s}/{id}`, { get: {} }]))
     const body = JSON.stringify({ ...JSON.parse(specWithServer('/ctx')), paths })
     h.fold([h.ex(TARGET, '/openapi.json', body)])
-    assert.deepEqual(h.ledger.coverage().discoveredRoutes, [
-      ...ops.map(s => ({ op: `GET /api/${s}/{id}`, origin: 'declared_spec' })),
-      ...ops.map(s => ({ op: `GET /ctx/api/${s}/:id`, origin: 'served_spec' })),
+    assert.deepEqual(discoveredRoutes(h.ledger), [
+      ...ops.map(s => ({ op: `GET /api/${s}/:id`, sources: ['declared_spec'] })),
+      ...ops.map(s => ({ op: `GET /ctx/api/${s}/:id`, sources: ['served_spec'] })),
     ])
   })
 
@@ -130,9 +132,9 @@ describe('foldServedSpecs: mount projection + out-of-scope server origin rebind'
     const h = harness()
     const other = 'http://127.0.0.2:8080'
     h.fold([h.ex(other, '/openapi.json', specWithServer(`${other}/api`))])
-    assert.deepEqual(discoveredOps(h.ledger), [
-      `DELETE ${other}/api/items/:id`,
-      `GET ${other}/api/items/:id`,
+    assert.deepEqual(placedOps(h.ledger), [
+      [other, 'DELETE /api/items/:id'],
+      [other, 'GET /api/items/:id'],
     ])
     assert.equal(h.counts.get('route_ledger.served_spec_server_origin_rebound'), undefined)
   })
@@ -183,7 +185,8 @@ describe('a served document belongs to the origin that served it (real explore r
       'the host names no origin on the path',
     )
     const counts = new Map<string, number>()
-    const ledger = new SwarmRouteLedger({
+    const ledger = new RunSurfaceAdapter({
+      ledger: new RunSurfaceLedger(),
       target: at.app,
       counter: (n, d = 1) => void counts.set(n, (counts.get(n) ?? 0) + d),
       personas: [],
@@ -193,19 +196,21 @@ describe('a served document belongs to the origin that served it (real explore r
       ledger.recordHop(tappedHop({ url: urls[i]!, persona, status, exchangeId, round: 0 }))
     ledger.foldExplore({ workerId: 'w1', roundId: 'r1', exchanges, personaCount: 1, plane })
     ledger.foldServedSpecs({ exchanges, exchangesDir: join(scratchDir, 'exchanges'), plane })
-    const served = discoveredOps(ledger)
-    // A source route is mounted only under a base path the target itself serves.
+    const served = placedOps(ledger)
+    const mounts = ledger.coverage().mounts.map(m => [m.origin, m.path])
     ledger.declareSource([{ method: 'PUT', pathTemplate: '/notes' }])
     const source = discoveredOps(ledger).filter(op => op.startsWith('PUT '))
     const rebound = counts.get('route_ledger.served_spec_server_origin_rebound') ?? 0
     const published = planeOpenapiRoutesOf(plane).map(r => `${r.method} ${r.pathTemplate}`)
-    return { at, served, source, rebound, published }
+    return { at, served, mounts, source, rebound, published }
   }
   const itemOps = (base: string) => [`DELETE ${base}/items/:id`, `GET ${base}/items/:id`]
+  const placed = (origin: string, base: string) => itemOps(base).map(op => [origin, op])
 
   it('keeps a secondary-origin server on its origin and out of the target mounts', async t => {
     const r = await explored(t, ['api'], origin => `${origin}/v1`)
-    assert.deepEqual(r.served, itemOps(`${r.at.api}/v1`))
+    assert.deepEqual(r.served, placed(r.at.api, '/v1'))
+    assert.deepEqual(r.mounts, [], 'only a mount of the target is a mount fact')
     assert.deepEqual(r.published, itemOps(`${r.at.api}/v1`))
     assert.equal(r.rebound, 0)
     assert.deepEqual(r.source, ['PUT /notes'])
@@ -213,28 +218,31 @@ describe('a served document belongs to the origin that served it (real explore r
 
   it('attributes a relative or placeholder server to the serving origin', async t => {
     const relative = await explored(t, ['api'], () => '/v1')
-    assert.deepEqual(relative.served, itemOps(`${relative.at.api}/v1`))
+    assert.deepEqual(relative.served, placed(relative.at.api, '/v1'))
     assert.deepEqual(relative.source, ['PUT /notes'])
     const placeholder = await explored(t, ['api'], () => 'https://placeholder.invalid/v1')
-    assert.deepEqual(placeholder.served, itemOps(`${placeholder.at.api}/v1`))
+    assert.deepEqual(placeholder.served, placed(placeholder.at.api, '/v1'))
     assert.equal(placeholder.rebound, 1)
     assert.deepEqual(placeholder.source, ['PUT /notes'])
   })
 
   it('folds the same bytes once per serving origin', async t => {
     const r = await explored(t, ['app', 'api', 'api'], () => null)
-    assert.deepEqual(r.served, [...itemOps(''), ...itemOps(r.at.api)])
-    assert.deepEqual(r.published, r.served)
+    assert.deepEqual(r.served, [...placed(r.at.app, ''), ...placed(r.at.api, '')])
+    assert.deepEqual(r.published, [...itemOps(''), ...itemOps(r.at.api)])
   })
 
-  it('twin: the target own document still mounts source routes, placeholder origin rebound', async t => {
-    const own = await explored(t, ['app'], origin => `${origin}/v1`)
-    assert.deepEqual([own.served, own.source, own.rebound], [itemOps('/v1'), ['PUT /v1/notes'], 0])
-    const rebound = await explored(t, ['app'], () => 'https://placeholder.invalid/v1')
-    assert.deepEqual(
-      [rebound.served, rebound.source, rebound.rebound],
-      [itemOps('/v1'), ['PUT /v1/notes'], 1],
-    )
+  it('twin: the target own document records its base path; a source route keeps its spelling', async t => {
+    for (const [server, rebound] of [
+      [(origin: string) => `${origin}/v1`, 0],
+      [() => 'https://placeholder.invalid/v1', 1],
+    ] as const) {
+      const own = await explored(t, ['app'], server)
+      assert.deepEqual(own.served, placed(own.at.app, '/v1'))
+      assert.deepEqual(own.mounts, [[own.at.app, '/v1']])
+      assert.deepEqual(own.source, ['PUT /notes'])
+      assert.equal(own.rebound, rebound)
+    }
   })
 })
 
@@ -332,7 +340,7 @@ describe('project spec rows seed openapi-routes.jsonl before turn 1 (one declare
     assert.equal(counters['surface.openapi_routes.runtime_spec_rows'], 3)
     const h = harness()
     h.ledger.seedDeclaredRoutes(planeOpenapiRoutesOf(shared))
-    assert.ok(discoveredOps(h.ledger).includes('GET /api/v1/orders/:orderId'))
+    assert.ok(discoveredOps(h.ledger).includes('GET /api/v1/orders/:id'))
   })
 
   it('a white-box repo spec repeating a parameterized project spec op yields ONE row per op', async () => {
@@ -351,6 +359,6 @@ describe('project spec rows seed openapi-routes.jsonl before turn 1 (one declare
     assert.equal(counters['surface.openapi_routes.runtime_spec_rows'], 1)
     const h = harness()
     h.ledger.seedDeclaredRoutes(planeOpenapiRoutesOf(shared))
-    assert.ok(!discoveredOps(h.ledger).some(r => r.endsWith('/orders/:id')))
+    assert.equal(discoveredOps(h.ledger).filter(r => r.endsWith('/orders/:id')).length, 2)
   })
 })

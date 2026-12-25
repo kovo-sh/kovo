@@ -1,49 +1,32 @@
 /**
- * C39-E7: project the host runtime's earned-completion `CoverageSummary` (`rt.getCoverageSummary()`) onto the arena
- * fairness gate's `HostCoverageSummary`. Every field is read from the host-owned ledger, never engine self-report:
- *   - `tier0Total` / `tier0Open`: tier-0 obligations, and those not yet at a terminal outcome;
- *   - `uninspectedModules` (white-box): source modules the run never read, unranked;
- *   - `openAtStop`: pending + blocked obligations plus (white-box) those unread modules.
+ * C39-E7: one in-process arena cell's stop accounting, read from the host runtime at engine stop: the attested stop reason
+ * and the raw counts of the run's one surface ledger (`rt.surfaceLedger`), never engine self-report.
  */
-import {
-  isTerminalOutcome,
-  OBLIGATION_OUTCOMES,
-  type CoverageSummary,
-} from '../../src/server/core/coverage/coverage-summary.ts'
-import { stopReasonFromCounters, type HostCoverageSummary } from './arena-fairness.ts'
-
-function hostCoverageSummaryFromRuntime(s: CoverageSummary): HostCoverageSummary {
-  const tier0 = s.byTier[0]
-  const tier0Total = OBLIGATION_OUTCOMES.reduce((n, o) => n + tier0[o], 0)
-  const tier0Open = OBLIGATION_OUTCOMES.reduce(
-    (n, o) => n + (isTerminalOutcome(o) ? 0 : tier0[o]),
-    0,
-  )
-  const owed = s.frontier.pending.length + s.frontier.blocked.length
-  if (!s.whiteBox) return { mode: 'black_box', tier0Total, tier0Open, openAtStop: owed }
-  const uninspectedModules = s.sourceModules.uninspected.length
-  const openAtStop = owed + uninspectedModules
-  return { mode: 'white_box', tier0Total, tier0Open, openAtStop, uninspectedModules }
-}
+import type { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
+import { stopReasonFromCounters, type HostSurfaceCounts } from './arena-fairness.ts'
 
 /** Stop accounting of one in-process arena cell, read at engine stop (before the runtime is disposed). */
 export interface CellHostStop {
   readonly stopReason: string
   readonly budgetUsd: number
-  /** Absent on hosts that do not track coverage obligations (the legacy `confirmedCount === 0` rule applies). */
-  readonly coverageSummary?: HostCoverageSummary
+  readonly surface: HostSurfaceCounts
 }
 
-/** Attested engine stop reason (`*.stop.<reason>` counters) plus the host ledger's `rt.getCoverageSummary()`. */
+function surfaceCountsOf(ledger: RunSurfaceLedger): HostSurfaceCounts {
+  const { operations } = ledger.snapshot()
+  const unsent = operations.filter(o => o.answers.length === 0 && o.proofs.length === 0)
+  return { operations: operations.length, unsentOperations: unsent.length }
+}
+
+/** Attested engine stop reason (`*.stop.<reason>` counters) plus the host ledger's counts. */
 export function hostCellStop(
-  rt: { getCoverageSummary?: (() => CoverageSummary) | undefined },
+  rt: { readonly surfaceLedger: RunSurfaceLedger },
   counters: Readonly<Record<string, number>>,
   budgetUsd: number,
 ): CellHostStop {
-  const summary = rt.getCoverageSummary?.()
   return {
     stopReason: stopReasonFromCounters(counters),
     budgetUsd,
-    ...(summary === undefined ? {} : { coverageSummary: hostCoverageSummaryFromRuntime(summary) }),
+    surface: surfaceCountsOf(rt.surfaceLedger),
   }
 }

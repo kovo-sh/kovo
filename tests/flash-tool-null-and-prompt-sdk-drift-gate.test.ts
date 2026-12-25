@@ -40,6 +40,7 @@ import {
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 // ---------------------------------------------------------------------------------------------------------------
 // Check 1 — JSON null on optional tool arguments
@@ -110,14 +111,7 @@ function rootHarness() {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({ tier0Open: [] }),
-    sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    routeCoverage: () => ({
-      sentRoutes: [],
-      discoveredRoutes: [],
-      untouchedDirs: [],
-      liveRoutes: [],
-    }),
+    ...emptySurfaceHost(),
     spendUsd: () => 0,
     elapsedSec: () => 0,
     counter: () => {},

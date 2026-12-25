@@ -158,13 +158,16 @@ async function runToAbort(runScratchDir: string | null) {
 
 const coverageOf = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as RouteCoverageFacts
 
+const sentItems = (file: string): boolean =>
+  coverageOf(file).operations.some(o => o.op === 'GET /api/items/:id' && o.state === 'sent')
+
 describe('no-workspace runs', () => {
   test('no persistent scratch: only route-coverage.json survives, with every send', async () => {
     const r = await runToAbort(null)
-    assert.match(r.childRead, /"liveRoutes"/, 'the child read the Root plane by host path')
+    assert.match(r.childRead, /"operations"/, 'the child read the Root plane by host path')
     assert.ok(existsSync(r.coverageFile), 'the spill the footer names survives teardown')
     assert.deepEqual(filesUnder(r.root), ['shared/route-coverage.json'])
-    assert.ok(coverageOf(r.coverageFile).sentRoutes.some(s => s.op === 'GET /api/items/:id'))
+    assert.ok(sentItems(r.coverageFile))
     assert.equal(r.counters.get('coding_swarm.prove.projection_failed.route_coverage'), undefined)
   })
 
@@ -174,6 +177,6 @@ describe('no-workspace runs', () => {
     const files = filesUnder(runDir)
     assert.equal(files.filter(f => f.endsWith('/route-coverage.json')).length, 1, files.join('\n'))
     assert.ok(!files.some(f => f.includes('/w1/shared/') || f.includes('/coordinator/shared/')))
-    assert.ok(coverageOf(r.coverageFile).sentRoutes.some(s => s.op === 'GET /api/items/:id'))
+    assert.ok(sentItems(r.coverageFile))
   })
 })

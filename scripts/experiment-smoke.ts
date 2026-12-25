@@ -36,7 +36,7 @@
  * cell projects through `runCell`'s `surfaceOutDir` (mode follows the repo binding: `accelerated` with `--repo-dir`,
  * else `minimal`).
  *
- * `--coverage-dir <dir>` resumes each cell's earned-completion coverage ledger from `<dir>/<cell>.coverage.json` when
+ * `--coverage-dir <dir>` resumes each cell's surface ledger from `<dir>/<cell>.coverage.json` when
  * present (`coverageResume`) and writes the cell's `coverageSnapshot` back there after a non-aborted run.
  *
  * Personas (shared with `arena-race.ts` via `scripts/lib/arena-cell-runtime.ts`): `--personas-json` accepts legacy

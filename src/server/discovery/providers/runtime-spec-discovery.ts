@@ -54,6 +54,9 @@ import type {
 /**
  * Conventional runtime locations of a served OpenAPI / Swagger document (framework-default spec endpoints, not app
  * routes). Every location is read: a document at one never hides a document at another.
+ *
+ * Residual Heuristic (Debt; delete once the scan model finds these unaided): on blind runs it found `/openapi.json` 5/5,
+ * but `/v3/api-docs` 1/5 and `/swagger/v1/swagger.json` 0/5. Shrink-only: never add a path.
  */
 const RUNTIME_DECLARED_SPEC_PATH_TABLE: Readonly<Record<string, true>> = {
   '/openapi.json': true,
@@ -70,9 +73,6 @@ const RUNTIME_DECLARED_SPEC_PATH_TABLE: Readonly<Record<string, true>> = {
 
 /** Probe order is the table's insertion order (string, non-index keys keep declaration order). */
 const RUNTIME_DECLARED_SPEC_PATHS: readonly string[] = Object.keys(RUNTIME_DECLARED_SPEC_PATH_TABLE)
-
-/** Self-named spec documents under a mount prefix (`/app-ctx/app-ctx.json`): URL-segment arithmetic, no app names. */
-const SELF_NAMED_SPEC_EXTS: readonly string[] = ['.json', '.yaml']
 
 /**
  * The per-origin probe plan: spec documents first, then RFC 9727 API catalogs (root-only per RFC 8615) whose RFC 9264
@@ -93,8 +93,7 @@ function mountedPath(prefix: string, path: string): string | null {
 
 /**
  * The spec probe plan for observed mount prefixes: every ancestor of each prefix (shallowest first), then the origin
- * root. Per prefix `P`: each conventional spec location under `P`, the self-named `P/<leaf>.json|yaml` (`<leaf>` = the
- * last segment of `P`). Deduplicated in plan order. The RFC 9727 well-known API catalog is a root location only.
+ * root. Per prefix `P`: each conventional spec location under `P`. Deduplicated in plan order. The RFC 9727 well-known API catalog is a root location only.
  */
 export function buildMountedSpecProbePlan(prefixes: readonly string[]): MountedSpecProbePlan {
   const direct = new Set<string>()
@@ -102,10 +101,6 @@ export function buildMountedSpecProbePlan(prefixes: readonly string[]): MountedS
     for (const path of RUNTIME_DECLARED_SPEC_PATHS) {
       const mounted = mountedPath(prefix, path)
       if (mounted !== null) direct.add(mounted)
-    }
-    if (prefix !== '') {
-      const leaf = prefix.slice(prefix.lastIndexOf('/') + 1)
-      for (const ext of SELF_NAMED_SPEC_EXTS) direct.add(`${prefix}/${leaf}${ext}`)
     }
   }
   return { directPaths: [...direct], linksetPaths: [API_CATALOG_WELL_KNOWN_PATH] }

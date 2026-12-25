@@ -343,7 +343,14 @@ describe('(4) one disposition source', () => {
       unsatDiagnostic: { span: null },
     }
     const d = proveDispositionOf({ oracle: 'intra_tenant_rbac', opId: 'PATCH /notes/7' }, tagged)
-    assert.deepEqual(Object.keys(d).sort(), ['kind', 'operation', 'oracle', 'reasonCode', 'scope'])
+    assert.deepEqual(Object.keys(d).sort(), [
+      'kind',
+      'operation',
+      'oracle',
+      'origin',
+      'reasonCode',
+      'scope',
+    ])
     // @ts-expect-error `diagnosticClass` is deleted from `ProveDisposition`
     assert.equal(d.diagnosticClass, undefined)
   })

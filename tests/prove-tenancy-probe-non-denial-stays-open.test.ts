@@ -1,14 +1,15 @@
 /**
  * Rung-1 (<5s) pin: a tenancy round whose probe answered a `5xx`, a throttle, a validation refusal or a dead-session
- * `401` observed no access decision, so its obligation stays on the owed frontier; a `403` / `404` still settles
- * `enforced_control`. Real loopback rounds through the untouched kernel, fed to a real `HostCoverageLedger`. The status
+ * `401` observed no access decision, so the operation it probed stays unsettled; a `403` / `404` still settles
+ * `enforced_control`. Real loopback rounds through the untouched kernel, recorded by the production verdict recorder on a real `RunSurfaceLedger`. The status
  * table is shared with the RBAC settlement's (`resource-rbac-probe-non-denial-fail-open.test.ts`).
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
-import { HostCoverageLedger } from '../src/server/core/coverage/host-coverage-ledger.ts'
-import type { CoverageObligationSignature } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
+import { recordProveVerdict } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import type { HostExchangeFact, HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   PROBE_REFUSAL_DECIDES_NOTHING,
   PROBE_REFUSAL_IS_DENIAL,
@@ -56,42 +57,31 @@ async function settle(t: Pick<TestContext, 'after'>, probeStatus: number, script
   })
   const { host } = loopbackProveHost(t, origin, PERSONAS)
   const out = await host.runProofScript({ oracle: ORACLE, script })
-  const ledger = new HostCoverageLedger({
-    actors: PERSONAS.map(p => ({ role: p.handle, authenticated: true })),
-    oracleFamiliesFor: () => [ORACLE],
-    whiteBox: false,
-  })
-  t.after(() => ledger.dispose())
-  const signature: CoverageObligationSignature = {
-    origin,
-    method: 'GET',
-    pathTemplate: '/api/records/{id}',
-    actorRole: 'peer',
-    oracleFamily: ORACLE,
-    paramOrBodyShapeHash: 'shape-empty',
-  }
-  const settled = ledger.recordProveAttempt(signature, out)
+  const ledger = new RunSurfaceLedger()
+  const factLog = {
+    getExchange: () => ({ origin, actor: 'peer' }) as Partial<HostExchangeFact>,
+  } as unknown as Pick<HostFactLog, 'getExchange'>
+  recordProveVerdict({ ledger, factLog, bump: () => {} }, out, 'probe')
+  const proofs = ledger.snapshot().operations.flatMap(o => o.proofs)
   const dump = JSON.stringify(out)
   assert.equal(out.confirmed, false, dump)
   assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', dump)
-  return { out, outcome: settled?.outcome, owed: ledger.frontier().pending.length, dump }
+  return { out, outcome: proofs[0]?.outcome, dump }
 }
 
-describe('tenancy: a probe refusal retires the obligation only when it decided access', () => {
+describe('tenancy: a probe refusal settles the operation only when it decided access', () => {
   for (const status of PROBE_REFUSAL_DECIDES_NOTHING)
-    test(`a ${status} probe stays open and owed`, async t => {
-      const { out, outcome, owed, dump } = await settle(t, status)
+    test(`a ${status} probe stays open`, async t => {
+      const { out, outcome, dump } = await settle(t, status)
       assert.equal(out.decisive?.probe?.accessDecision, 'unobserved', dump)
       assert.equal(outcome, 'open', dump)
-      assert.equal(owed, 1, dump)
       assert.equal(proveDispositionOf({ oracle: ORACLE }, out).kind, 'kernel_open', dump)
     })
 
   for (const status of [...PROBE_REFUSAL_IS_DENIAL, 404])
     test(`a ${status} probe settles enforced_control`, async t => {
-      const { outcome, owed, dump } = await settle(t, status)
+      const { outcome, dump } = await settle(t, status)
       assert.equal(outcome, 'enforced_control', dump)
-      assert.equal(owed, 0, dump)
     })
 
   test('a 401 probe whose session is served a later read is a denial', async t => {

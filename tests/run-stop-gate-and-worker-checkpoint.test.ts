@@ -172,7 +172,7 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
         sessionId: 'run:w1',
         scratchDir,
         contextWindow,
-        role: { kind: 'subworker', brief: 'BRIEF', coverage: null },
+        role: { kind: 'subworker', brief: 'BRIEF' },
       },
       scratch,
       systemPrompt: 'SYSTEM',

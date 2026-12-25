@@ -16,17 +16,23 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { checkoutFailureReasonOf } from '../../verify/coding-prove/prove-fork-checkout.ts'
 import type { ProveForkUniversePort } from '../../verify/coding-prove/prove-host-ports.ts'
-import type { RootFrontierLead } from './root-surface-facts.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 
+/** One refused shared-explore write no isolated round has sent since. */
+export interface RefusedWriteRow {
+  readonly method: string
+  /** Its route shape (every object id `{id}`). */
+  readonly pathTemplate: string
+}
+
 /**
- * W3-2: the run's refused-write Tier-0 frontier. Each distinct refused `METHOD /routeShape` is one open obligation
- * (`oracleFamily: 'refused_write'`) in the Root's `tier0Open` until an isolated prove round (`kovo-run --prove` or
- * `kovo.fork()` on a forkable universe: never an explore hop) records a host-sent hop with that exact method on that exact route shape.
+ * W3-2: the run's open refused writes (the Root's `refused_writes`). Each distinct refused `METHOD /routeShape` stays
+ * open until an isolated prove round (`kovo-run --prove` or `kovo.fork()` on a forkable universe: never an explore hop)
+ * records a host-sent hop with that exact method on that exact route shape.
  */
 export class RefusedWriteFrontier {
-  private readonly open = new Map<string, RootFrontierLead>()
+  private readonly open = new Map<string, RefusedWriteRow>()
   private readonly sent = new Set<string>()
 
   /** Register one refusal (deduplicated; an op an isolated round already sent is never reopened). */
@@ -34,16 +40,7 @@ export class RefusedWriteFrontier {
     const m = canonicalMethod(method)
     const op = `${m} ${routeShape}`
     if (this.sent.has(op) || this.open.has(op)) return
-    this.open.set(op, {
-      key: `refused_write:${op}`,
-      parentKey: null,
-      method: m,
-      pathTemplate: routeShape,
-      oracleFamily: 'refused_write',
-      handlerRef: null,
-      attempts: 0,
-      outcome: 'open',
-    })
+    this.open.set(op, { method: m, pathTemplate: routeShape })
   }
 
   /** One settled isolated prove round's host-recorded hops: a method-exact hop on a refused shape retires it. */
@@ -56,8 +53,8 @@ export class RefusedWriteFrontier {
     }
   }
 
-  /** The still-open refused-write obligations, registration order. */
-  tier0Open(): readonly RootFrontierLead[] {
+  /** The still-open refused writes, registration order. */
+  rows(): readonly RefusedWriteRow[] {
     return [...this.open.values()]
   }
 }
@@ -139,7 +136,7 @@ export const refusedWriteLeadText = (
 /**
  * The worker's `refusedWrites` sink: one route-anchored board lead per refused write, targeted at the route shape's own
  * area (`board.refused_write_posted` / `_duplicate`; a refusal after the board's disposal is only counted), and one
- * `RefusedWriteFrontier` Tier-0 obligation.
+ * open `RefusedWriteFrontier` row.
  */
 export function refusedWriteLeadSink(
   board: SwarmBoard,
@@ -153,7 +150,7 @@ export function refusedWriteLeadSink(
       if (board.isDisposed()) return counter('board.refused_write_after_dispose')
       const route = parseCanonicalOperationKey(`${method} ${routeShape}`)
       if (route === null) throw new Error(`refused write '${routeShape}' is not a rooted path`)
-      const anchor = { route, oracle: null }
+      const anchor = { origin: null, route, oracle: null }
       const post = board.postLead(
         workerId,
         routeShape,

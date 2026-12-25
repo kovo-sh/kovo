@@ -1,7 +1,7 @@
 /**
  * Raw post-confirm escalation facts (C82 W1-F): a confirmed `kovo-run --prove` verdict carries ONE fixed-shape
  * `escalation` block built from host reads only — the FindingSink calibration (severity / CVSS / primitive), counts
- * of unconfirmed host-observed role denials and still-owed tier-0 frontier routes, the sibling receipt count, the run
+ * of unconfirmed host-observed role denials and operations no request reached, the sibling receipt count, the run
  * runway, JSON-pointer PATHS (never values) of binding-token response leaves, and the shared-plane / scratch pointers.
  * A clean twin (kernel rejection) carries no block and confirms nothing.
  */
@@ -15,6 +15,7 @@ import { KovoRunRecipeCards } from '../src/server/engine/coding-swarm/kovo-run-p
 import { renderProveRun } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { createConfirmedEscalation } from '../src/server/engine/coding-swarm/seam-confirmed-escalation.ts'
 import { proveReq } from './helpers/prove-render-req.ts'
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 
 const SECRET_ID = '4f9c2a1e-7b3d-4c8e-9a51-2d6f0b7e13c4'
 const SECRET_TOKEN = 'sk_live_Q8z3Xw9Lk2Pq7Rt5Vn1Bm4'
@@ -28,21 +29,31 @@ const BODIES: Readonly<Record<string, string>> = {
 
 function harness(verdict: (input: ProofScriptInput) => ProofScriptOutcome) {
   const counters = new Map<string, number>()
+  const ledger = new RunSurfaceLedger()
+  const at = (method: string, path: string) => ({ origin: 'http://app-a.test', method, path })
+  const verdictFacts = { oracle: 'bola', persona: 'bob', reasonCode: null }
+  ledger.recordProve({
+    ...at('GET', '/v1/items/77'),
+    ...verdictFacts,
+    outcome: 'confirmed',
+    receiptId: 'rc-1',
+  })
+  ledger.recordProve({
+    ...at('DELETE', '/v1/projects/12'),
+    ...verdictFacts,
+    outcome: 'enforced_control',
+    receiptId: null,
+  })
+  for (const path of ['/v1/orders', '/v1/roles/{id}'])
+    ledger.recordDiscovery({ ...at('POST', path), source: 'declared_spec' })
   const port = createConfirmedEscalation({
     bump: name => counters.set(name, (counters.get(name) ?? 0) + 1),
     roleDenials: () => [
-      { method: 'get', path: '/v1/items/77' }, // covered by the confirmed obligation below
+      { method: 'get', path: '/v1/items/77' }, // covered by the confirmed proof above
       { method: 'DELETE', path: '/v1/projects/12' },
       { method: 'PATCH', path: '/v1/users/9' },
     ],
-    obligations: () => [
-      { method: 'GET', pathTemplate: '/v1/items/:id', tier: 0, outcome: 'confirmed' },
-      { method: 'POST', pathTemplate: '/v1/orders', tier: 0, outcome: 'open' },
-      { method: 'POST', pathTemplate: '/v1/orders', tier: 0, outcome: 'transient_error' },
-      { method: 'PUT', pathTemplate: '/v1/roles/:id', tier: 0, outcome: 'open' },
-      { method: 'GET', pathTemplate: '/v1/audit', tier: 1, outcome: 'open' },
-      { method: 'GET', pathTemplate: '/v1/health', tier: 0, outcome: 'enforced_control' },
-    ],
+    operations: () => ledger.snapshot().operations,
     runway: () => ({ spendUsd: 1.25, budgetUsd: 10, elapsedSec: 300, remainingSec: 900 }),
     responseBodyOf: id => BODIES[id] ?? null,
   })
@@ -72,7 +83,7 @@ test('a Medium confirm renders the escalation block: calibration, counts, runway
   assert.deepEqual(out.escalation, {
     calibration: { severity: 'medium', cvssScore: 5.3, primitive: 'bola' },
     unconfirmedRoleDenials: 2,
-    tier0FrontierRoutes: 2,
+    unsentOperations: 2,
     siblingReceipts: 1,
     runway: { spendUsd: 1.25, budgetUsd: 10, elapsedSec: 300, remainingSec: 900 },
     bindingLeafPaths: ['ex_r1#/data/id', 'ex_r1#/data/a~1b', 'ex_r2#/0/token'],

@@ -2,6 +2,7 @@
  * The Root's raw progress facts, board acquittal soundness and served-mount source routes (Rung 1, `$0`, `<5s`): the real
  * engine, board, `kovo-board` / `kovo-run` builtins and route ledger; only the LLM and the kernel's answers are scripted.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,7 +10,6 @@ import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import type { SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
 import { PrefixMonitor } from '../scripts/lib/synth-llm/world-tracker.ts'
-import { HostCoverageLedger } from '../src/server/core/coverage/host-coverage-ledger.ts'
 import type { ProveOutcomeEvidence } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -17,14 +17,15 @@ import type { LeadWireRow } from '../src/server/engine/coding-swarm/board-lead-l
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type { SwarmLlmResponse } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
-import { discoveredOps } from './helpers/route-coverage.ts'
-import { tappedHop } from './helpers/route-hops.ts'
+import { discoveredRoutes } from './helpers/route-coverage.ts'
 import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 
 const TARGET = 'http://app-a.test'
+const ORIGIN = toCanonicalOrigin(TARGET)!
 const ROUTE = 'GET /api/bills/:id'
 
 function tmp(t: TestContext): string {
@@ -57,17 +58,14 @@ async function runEngine(o: {
   readonly runId: string
   readonly root: readonly Turn[]
   readonly child?: readonly Turn[]
-  readonly coverage?: HostCoverageLedger
   readonly kernel?: Partial<KovoScanRuntime['kernel']>
 }) {
   const monitor = new PrefixMonitor()
   let kvPrefixDriftCount = 0
   let rootMessages: readonly string[] = []
-  const { coverage } = o
   const { rt, c } = chaosRuntime({
     runId: o.runId,
     target: TARGET,
-    ...(coverage ? { getCoverageSummary: () => coverage.exportSummary() } : {}),
     ...(o.kernel ? { kernel: o.kernel } : {}),
     llm: {
       ...{ model: 'fixture', contextWindow: 200_000, calls: () => 0, spendUsd: () => 0 },
@@ -98,29 +96,13 @@ async function runEngine(o: {
 }
 
 describe('Root [host progress] raw facts', () => {
-  it('renders active_provers=0 and delta unread_dirs while a finder runs, append-only', async () => {
-    const coverage = new HostCoverageLedger({
-      actors: [{ role: 'member', authenticated: true }],
-      oracleFamiliesFor: () => ['cross_tenant_read'],
-      whiteBox: true,
-    })
-    coverage.seedSourceModules(
-      ['src/billing/pay.ts', 'src/exports/csv.ts', 'src/web/page.ts'].map(rel => ({
-        rel,
-        ext: '.ts',
-      })),
-    )
+  it('renders active_provers=0 and the finder coming and going, append-only', async () => {
     const finderHeld = Promise.withResolvers<void>()
-    const { c, rootText, kvPrefixDriftCount } = await runEngine({
+    const { rootText, kvPrefixDriftCount } = await runEngine({
       runId: 'p46-root-facts',
-      coverage,
       root: [
         () => reply(['spawn_worker', { area: 'src', brief: 'sweep' }]),
-        () => {
-          coverage.recordSourceInspection('src/billing/pay.ts')
-          return reply(bash('kovo-board note one'))
-        },
-        () => reply(bash('kovo-board note two')),
+        () => reply(bash('kovo-board note one')),
         () => {
           finderHeld.resolve()
           return reply(['wait_for_workers', {}])
@@ -129,20 +111,10 @@ describe('Root [host progress] raw facts', () => {
       child: [() => finderHeld.promise.then(() => reply()), () => reply()],
     })
     const lines = rootText.split('\n').filter(l => l.startsWith('[host progress]'))
-    assert.match(lines[0] ?? '', / active_provers=0 /)
+    assert.match(lines[0] ?? '', / active_provers=0 .* anchored_dirs=0 .* unsent_operations=0 /)
     const withFinder = lines.findIndex(l => l.includes(' active_finders=1 '))
-    const read = lines.findIndex(l => l.includes('unread_dirs=2/3 (read since: src/billing/)'))
     const finderGone = lines.findIndex(l => l.includes('active_finders=none'))
-    assert.ok(withFinder >= 0 && read >= withFinder && finderGone > read, lines.join('\n'))
-    assert.deepEqual(
-      lines.flatMap(l => / · (unread_dirs=.*)$/.exec(l)?.[1] ?? []),
-      [
-        'unread_dirs=3/3: src/billing/, src/exports/, src/web/',
-        'unread_dirs=2/3 (read since: src/billing/)',
-      ],
-      'an unchanged list is not repeated',
-    )
-    assert.equal(c('root.unread_dirs_injected'), 2)
+    assert.ok(withFinder >= 0 && finderGone > withFinder, lines.join('\n'))
     assert.equal(kvPrefixDriftCount, 0)
   })
 })
@@ -217,7 +189,8 @@ describe('board acquittals', () => {
     writeFileSync(join(repoRoot, FILE), 'if (bill.org !== user.org) throw forbidden()\n')
     const { board } = factBoundBoard()
     const sources = new SourceRouteSink()
-    const routeLedger = new SwarmRouteLedger({
+    const routeLedger = new RunSurfaceAdapter({
+      ledger: new RunSurfaceLedger(),
       target: TARGET,
       counter: () => {},
       personas: [],
@@ -235,7 +208,7 @@ describe('board acquittals', () => {
     const post = (text: string) =>
       run('w1', 'lead', 'src', '--route', ROUTE, '--oracle', 'cross_tenant_read', text)
     const answer = (workerId: string, roundId: string, status = 200) =>
-      rows.push({ workerId, roundId, op: ROUTE, persona: 'bob', status })
+      rows.push({ origin: ORIGIN, workerId, roundId, op: ROUTE, persona: 'bob', status })
     const wire = (workerId: string, seq: string, round: string) =>
       run(workerId, 'acquit', seq, '--basis', 'wire', '--round', round, 'empty list').exitCode
     const source = (seq: string) =>
@@ -295,10 +268,11 @@ describe('board acquittals', () => {
   })
 })
 
-describe('declareSource under the served base prefix', () => {
+describe('declareSource beside a served base path', () => {
   function harness(t: TestContext) {
     const dir = tmp(t)
-    const ledger = new SwarmRouteLedger({
+    const ledger = new RunSurfaceAdapter({
+      ledger: new RunSurfaceLedger(),
       target: TARGET,
       counter: () => {},
       personas: [{ id: 'alice', authenticated: true }],
@@ -344,46 +318,28 @@ describe('declareSource under the served base prefix', () => {
     return { ledger, serve, declare }
   }
 
-  it('mounts a source path, folds it onto the served operation and never doubles the prefix', t => {
+  it('keeps the source spelling, and lists the served base path as its own fact', t => {
     const { ledger, serve, declare } = harness(t)
     serve('/ctx/api', '/bills/{id}')
     declare('GET', '/bills/:id')
-    declare('DELETE', '/bills/:id')
     declare('POST', '/ctx/api/bills')
-    assert.deepEqual(ledger.coverage().discoveredRoutes, [
-      { op: 'GET /ctx/api/bills/:id', origin: 'served_spec' },
-      { op: 'DELETE /ctx/api/bills/:id', origin: 'source_attested' },
-      { op: 'POST /ctx/api/bills', origin: 'source_attested' },
+    assert.deepEqual(discoveredRoutes(ledger), [
+      { op: 'GET /ctx/api/bills/:id', sources: ['served_spec'] },
+      { op: 'GET /bills/:id', sources: ['source_attested'] },
+      { op: 'POST /ctx/api/bills', sources: ['source_attested'] },
+    ])
+    assert.deepEqual(ledger.coverage().mounts, [
+      { kind: 'served_spec', origin: ORIGIN, path: '/ctx/api' },
     ])
   })
 
-  it('reads the mount of a document Phase-0 already folded', t => {
-    const { ledger, declare } = harness(t)
+  it('lists the mount of a document Phase-0 already folded, and every mount two documents declare', t => {
+    const { ledger, serve } = harness(t)
     ledger.seedServedSpecDocuments([{ bodyDigest: 'digest-0', mount: '/ctx' }])
-    declare('GET', '/bills')
-    assert.deepEqual(discoveredOps(ledger), ['GET /ctx/bills'])
-  })
-
-  it('keeps the source spelling without one served mount, and of a path that answers live', t => {
-    const h = harness(t)
-    h.declare('GET', '/early')
-    h.serve('/ctx', '/bills')
-    const live = { exchangeId: 'x1', persona: 'alice', url: `${TARGET}/health`, status: 200 }
-    h.ledger.recordHop(tappedHop(live))
-    h.ledger.recordHop(
-      tappedHop({ ...live, exchangeId: 'x2', url: `${TARGET}/users`, status: 404 }),
+    serve('/other', '/orders')
+    assert.deepEqual(
+      ledger.coverage().mounts.map(m => m.path),
+      ['/ctx', '/other'],
     )
-    h.declare('GET', '/health')
-    h.declare('GET', '/users')
-    h.serve('/other', '/orders')
-    h.declare('GET', '/late')
-    assert.deepEqual(discoveredOps(h.ledger), [
-      'GET /early',
-      'GET /ctx/bills',
-      'GET /health',
-      'GET /ctx/users',
-      'GET /other/orders',
-      'GET /late',
-    ])
   })
 })

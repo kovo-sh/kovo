@@ -170,8 +170,6 @@ export type SeamProveSend = (
 export type SeamKernelPort = KovoScanRuntime['kernel'] & {
   /** Read-only live view of the bridge's counters (`kernel.*`, `llm.*`, `broker.*`, `coverage.*`) mid-run. */
   liveCounters(): Readonly<Record<string, number>>
-  /** Bridge close: refuse new rounds, then await every in-flight one, explore or proof (no confirm lands after the report). */
-  drainProofs(): Promise<void>
 }
 
 /** The bridge state the kernel port reads (run id, seam, counter sink). */
@@ -243,7 +241,7 @@ export function createSeamKernelPort(
   proveSend: SeamProveSend,
   allowedOrigins: readonly string[],
   personas: readonly CodingProvePersonaInfo[],
-  /** C39-E4: each proof-script verdict + its decisive probe exchange (the run's coverage ledger settles on it). */
+  /** Each proof-script verdict + its decisive probe exchange (the run's surface ledger records it). */
   onOutcome?: CodingProveHostOptions['onOutcome'],
 ): SeamKernelPort {
   // The run fact log the broker transport records every prove hop into; only ids it holds become terminal evidence.
@@ -334,7 +332,7 @@ export function createSeamKernelPort(
       kind: 'unavailable',
       reason: 'seam_oob_broker_absent',
     },
-    // No host-side `onOutcome`: the coverage tap fires on the FINAL verdict, after `FindingSink` persistence.
+    // No host-side `onOutcome`: the surface-ledger tap fires on the FINAL verdict, after `FindingSink` persistence.
   })
   return {
     liveCounters: () => Object.fromEntries(st.counters),
@@ -368,7 +366,7 @@ export function createSeamKernelPort(
 
   /** One tracked proof (an agent's `--prove`). */
   async function runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome> {
-    // Static dry run: no round, no verdict event, no coverage tap.
+    // Static dry run: no round, no verdict event, no ledger tap.
     if (input.dryRun === true) return proveHost.runProofScript(input, { dryRun: true })
     if (draining) {
       st.bump('kernel.proof_refused_after_close')
@@ -397,9 +395,11 @@ export function createSeamKernelPort(
     const { outcome, probeExchangeId } = decisive
     const unroutable =
       outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
-    const settled = unroutable
+    const verdict = unroutable
       ? settleUnroutableOracle(input, outcome)
       : settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
+    const probeOrigin = probeExchangeId ? factLog?.getExchange(probeExchangeId)?.origin : undefined
+    const settled = probeOrigin === undefined ? verdict : { ...verdict, probeOrigin }
     // The one round-close seam: the standing rejection is sealed before its verdict is linked below.
     if (decisive.hostGap !== null) kis.captureHostGap(decisive.hostGap)
     reportSeamVerdict(

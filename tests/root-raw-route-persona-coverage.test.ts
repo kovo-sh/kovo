@@ -1,11 +1,11 @@
 /**
  * Raw route coverage for the Root (Rung 1, hermetic, `$0`, < 5s):
  *
- *   - `SwarmRouteLedger.coverage()` lists live, sent and discovered routes as the wire and their origins gave them, with
- *     nothing joined, subtracted or retired;
+ *   - `RunSurfaceAdapter.coverage()` lists every named and sent operation once, with its raw answers; a prove retires none;
  *   - the footer and every `wait_for_workers` result carry the live route count and the `route-coverage.json` path;
  *   - `finish_scan` is accepted on the first call with every list open (zero forced continue, zero turn/phase gate).
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -22,9 +22,11 @@ import {
 import type { RootHostSummary } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
-  SwarmRouteLedger,
-  type LedgerPersona,
-} from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+  RunSurfaceAdapter,
+  type RunSurfaceAdapterOptions,
+} from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { emptySurfaceHost, EMPTY_TALLY, surfaceRow } from './helpers/root-surface-host.ts'
+import { discoveredRoutes, liveRoutes, sentRoutes } from './helpers/route-coverage.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const NOW = 1_000_000
@@ -38,7 +40,7 @@ const tmp = (): string => {
   return d
 }
 
-const PERSONAS: readonly LedgerPersona[] = [
+const PERSONAS: readonly RunSurfaceAdapterOptions['personas'][number][] = [
   { id: 'owner', authenticated: true },
   { id: 'peer', authenticated: true },
   { id: 'anon', authenticated: false },
@@ -64,9 +66,10 @@ const ex = (
 const confirm = (opId: string, oracle = 'cross_tenant_read') =>
   proveDispositionOf({ oracle, opId }, { confirmed: true, receiptId: 'rc' })
 
-describe('SwarmRouteLedger.coverage: raw route x persona facts', () => {
+describe('RunSurfaceAdapter.coverage: raw route x persona facts', () => {
   it('lists every discovered and sent route with its raw answers; a prove retires none', () => {
-    const ledger = new SwarmRouteLedger({
+    const ledger = new RunSurfaceAdapter({
+      ledger: new RunSurfaceLedger(),
       target: TARGET,
       counter: () => {},
       personas: PERSONAS,
@@ -98,28 +101,30 @@ describe('SwarmRouteLedger.coverage: raw route x persona facts', () => {
       ],
     })
     ledger.foldWireIndex(wireIndexFile)
-    const wire = (op: string) => ({ op, origin: 'wire_index' })
+    const wire = (op: string) => ({ op, sources: ['wire_index'] })
     const drew = (persona: string, status: number) => ({ persona, status, locationTemplate: null })
+    const seen = () => ({
+      live: liveRoutes(ledger),
+      sent: sentRoutes(ledger),
+      discovered: discoveredRoutes(ledger),
+    })
     const expected = {
-      liveRoutes: [
+      live: [
         { op: 'GET /api/beta', statuses: [200], liveExemplar: null },
         { op: 'GET /api/eps', statuses: [200], liveExemplar: null },
       ],
-      sentRoutes: [
+      sent: [
         { op: 'GET /api/beta', sightings: [drew('owner', 200)] },
         { op: 'GET /api/delta/:id', sightings: [drew('owner', 404), drew('peer', 404)] },
         { op: 'GET /api/eps', sightings: [drew('anon', 404), drew('owner', 200)] },
       ],
-      discoveredRoutes: [
-        wire('GET /api/alpha/:id'),
-        wire('GET /api/beta'),
-        wire('POST /api/gamma'),
-      ],
+      // One row per operation: `GET /api/beta` was sent first and named by the browser frame later.
+      discovered: [wire('GET /api/beta'), wire('GET /api/alpha/:id'), wire('POST /api/gamma')],
     }
-    assert.deepEqual(ledger.coverage(), expected)
+    assert.deepEqual(seen(), expected)
     ledger.settleProve(confirm('GET /api/beta'))
     ledger.settleProve(confirm('POST /api/gamma'))
-    assert.deepEqual(ledger.coverage(), expected)
+    assert.deepEqual(seen(), expected)
   })
 })
 
@@ -147,8 +152,8 @@ function rootOf(routes: RouteCoverageFacts) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({ tier0Open: [] }),
-    sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
+    ...emptySurfaceHost(),
+    surfaceTally: () => ({ ...EMPTY_TALLY, discovered: 1, wireSent: 1, unsent: 1, live: 1 }),
     routeCoverage: () => routes,
     spendUsd: () => 0.5,
     elapsedSec: () => 100,
@@ -173,15 +178,12 @@ function rootOf(routes: RouteCoverageFacts) {
 }
 
 const OPEN: RouteCoverageFacts = {
-  liveRoutes: [{ op: 'GET /api/delta/:id', statuses: [200], liveExemplar: '/api/delta/7' }],
-  sentRoutes: [
-    {
-      op: 'GET /api/delta/:id',
-      sightings: [{ persona: 'owner', status: 200, locationTemplate: null }],
-    },
+  operations: [
+    surfaceRow('GET /api/delta/:id', { state: 'sent', liveExemplar: '/api/delta/7' }),
+    surfaceRow('POST /api/gamma', { sources: ['declared_spec'] }),
   ],
-  discoveredRoutes: [{ op: 'POST /api/gamma', origin: 'declared_spec' }],
-  untouchedDirs: ['src/admin'],
+  mounts: [],
+  anchoredDirs: ['src/admin/'],
 }
 
 describe('Root dynamic observation: raw route summary, remaining wall time, free finish_scan', () => {
@@ -194,7 +196,7 @@ describe('Root dynamic observation: raw route summary, remaining wall time, free
     assert.match(footer, /^left=\$1\.50 \(75%\) \/ 480s /)
     assert.match(
       footer,
-      / live_routes=1 verbs_sent=unbound route_coverage=\/kovo-shared\/route-coverage\.json$/,
+      / unsent_operations=1 live_routes=1 verbs_sent\([^)]*\) route_coverage=\/kovo-shared\/route-coverage\.json$/,
     )
     assert.doesNotMatch(footer, /must|should|before finishing|continue/i, 'zero coaching prose')
 

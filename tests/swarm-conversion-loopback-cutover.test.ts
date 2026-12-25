@@ -77,7 +77,7 @@ function scriptedRoot() {
 }
 
 describe('coordinator engine cutover over the in-process seam (loopback)', () => {
-  it('the Root footer carries the ledger source_modules=<inspected>/<total>; no module gates', async () => {
+  it('the Root footer carries the raw surface facts; no module gates', async () => {
     const srv = createServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end('{}')
@@ -88,10 +88,6 @@ describe('coordinator engine cutover over the in-process seam (loopback)', () =>
     const target = `http://127.0.0.1:${addr.port}`
     const rt = await createSeamScanRuntime({ target, repoDir: makeRepo() })
     try {
-      assert.equal(rt.counters()['coding_swarm.source_modules.telemetry_bound'], undefined)
-      assert.ok(rt.repo)
-      await rt.repo.readSlice('src/server.js', 1, 1)
-
       const { port, seen } = scriptedRoot()
       const engineRt: SeamCodingSwarmRuntime = { ...rt, llm: port }
       await codingSwarmEngine.run(engineRt, {
@@ -103,13 +99,7 @@ describe('coordinator engine cutover over the in-process seam (loopback)', () =>
       assert.ok(rootTurns.length >= 2, `root turns=${rootTurns.length}`)
       const turn1 = rootTurns[1]!.req.messages.slice(rootTurns[0]!.req.messages.length)
       const footer = turn1.map(m => m.content ?? '').join('\n')
-      assert.match(footer, /source_modules=1\/2/, footer)
-
-      // The bind-time seed tracks both source modules; the read one is inspected, the other stays open.
-      assert.equal(rt.coverage.exportSnapshot().sourceModules.length, 2)
-      assert.equal(rt.coverage.getSummary().sourceModules.total, 2)
-      const open = rt.getCoverageSummary().sourceModules.uninspected.map(m => m.rel)
-      assert.deepEqual(open, ['src/routes.js'])
+      assert.match(footer, / anchored_dirs=0 route_ledger=0d\/0s unsent_operations=0 /, footer)
     } finally {
       await rt.dispose()
       srv.closeAllConnections()

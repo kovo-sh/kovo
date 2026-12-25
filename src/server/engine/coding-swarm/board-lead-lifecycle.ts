@@ -20,14 +20,15 @@ import {
   proveGapKindOf,
   type ProveOutcomeEvidence,
 } from '../../core/coverage/prove-outcome-classifier.ts'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../verify/policy-corroboration/lexical-liveness.ts'
 import { loadJailedSourceLines } from '../source-tools.ts'
 import type { SpawnFocus } from './root-spawn-focus.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
-import { operationMatchesLeadRoute, type SwarmBoardEvent } from './swarm-board.ts'
-import type { WireAnomalyKind } from './swarm-route-ledger-types.ts'
+import { operationMatchesLeadRoute, type LeadAnchor, type SwarmBoardEvent } from './swarm-board.ts'
+import type { WireAnomalyKind } from './seam-surface-anomaly.ts'
 import { confirmationSettlesLead } from './worker-prefix-fork.ts'
 
 /** Who a lead rests on: a worker's reading, or a host-recorded wire anomaly. */
@@ -39,6 +40,8 @@ type LeadOrigin =
 export interface LeadWireRow {
   readonly workerId: string
   readonly roundId: string
+  /** The origin that answered. */
+  readonly origin: CanonicalOrigin
   /** `METHOD /path[?dispatch][#protocol-op]`. */
   readonly op: string
   readonly persona: string
@@ -148,12 +151,28 @@ const open = (openRevision: number) => ({ kind: 'open', openRevision }) as const
 
 const refused = (reason: string) => ({ kind: 'refused', reason }) as const
 
-/** Whether two operations can be one: either names the other (a bare URL covers each operation multiplexed on it). */
-const routesMeet = (a: string, b: string): boolean =>
-  operationMatchesLeadRoute(a, b) || operationMatchesLeadRoute(b, a)
+/** The origin and route a lead names. */
+type LeadRoute = Pick<LeadAnchor, 'origin' | 'route'>
 
-const rowsOnRoute = (rows: readonly LeadWireRow[], route: string | null): LeadWireRow[] =>
-  route === null ? [] : rows.filter(r => operationMatchesLeadRoute(route, r.op))
+/**
+ * Whether two leads can name one operation: either route names the other (a bare URL covers each operation multiplexed on
+ * it). Two named origins must agree; a lead naming none may be on either.
+ */
+function routesMeet(a: LeadRoute, b: LeadRoute): boolean {
+  if (a.route === null || b.route === null) return false
+  if (a.origin !== null && b.origin !== null && a.origin !== b.origin) return false
+  const [x, y] = [a.route, b.route]
+  const covers = (route: string, operationKey: string): boolean =>
+    operationMatchesLeadRoute({ origin: null, route }, { origin: null, operationKey })
+  return covers(x, y) || covers(y, x)
+}
+
+function rowsOnRoute(rows: readonly LeadWireRow[], { origin, route }: LeadRoute): LeadWireRow[] {
+  if (route === null) return []
+  return rows.filter(r =>
+    operationMatchesLeadRoute({ origin, route }, { origin: r.origin, operationKey: r.op }),
+  )
+}
 
 /** A lead's state in one phrase (`kovo-board leads` rows and refusals). */
 export function leadStateLabel(s: BoardLeadState): string {
@@ -296,7 +315,7 @@ export class BoardLeadLifecycle {
         return assertNever(state, 'BoardLeadState')
     }
     const { rows, cursor } = host.readWire(0)
-    const wire = rowsOnRoute(rows, row.lead.route)
+    const wire = rowsOnRoute(rows, row.lead)
     if (state.kind === 'claimed') return { kind: 'claimed', row, wire }
     const claimed = this.move(row, { kind: 'claimed', workerId, wireCursor: cursor })
     this.count('board.lead_claimed')
@@ -323,7 +342,7 @@ export class BoardLeadLifecycle {
     const checked =
       offer.kind === 'source'
         ? this.sourceBasisOf(row, route, offer, sources, host)
-        : this.wireBasisOf(route, workerId, state.wireCursor, offer, host)
+        : this.wireBasisOf({ origin: lead.origin, route }, workerId, state.wireCursor, offer, host)
     if (checked.kind === 'refused') {
       this.count(`board.${offer.kind}_acquit_refused`)
       return checked
@@ -355,7 +374,7 @@ export class BoardLeadLifecycle {
     const onWire = 'send the probe with kovo-run, then acquit with --basis wire --round r<N>'
     const repoRoot = host.repoRoot()
     if (repoRoot === null) return refused(`this run has no source checkout: ${onWire}`)
-    const anomalies = this.standingAnomalies(row, route)
+    const anomalies = this.standingAnomalies(row)
     if (anomalies.length > 0)
       return refused(
         `the wire already answered anomalously on ${route} (lead ${anomalies.map(s => `#${s}`).join(' ')}), ` +
@@ -368,7 +387,7 @@ export class BoardLeadLifecycle {
   }
 
   private wireBasisOf(
-    route: CanonicalOperationKey,
+    at: LeadRoute,
     workerId: string,
     wireCursor: number,
     offer: Extract<AcquittalOffer, { readonly kind: 'wire' }>,
@@ -380,29 +399,27 @@ export class BoardLeadLifecycle {
         `the kernel judged the proof on round ${roundId} and left its claim open, so that round rules nothing out: ` +
           'send a negative control with kovo-run and cite its [r<N>]',
       )
-    const exchanges = rowsOnRoute(host.readWire(wireCursor).rows, route).filter(
+    const exchanges = rowsOnRoute(host.readWire(wireCursor).rows, at).filter(
       r => r.workerId === workerId && r.roundId === roundId,
     )
     if (exchanges.length === 0)
       return refused(
-        `the host recorded no exchange of your explore round ${roundId} on ${route} since you claimed the lead: ` +
+        `the host recorded no exchange of your explore round ${roundId} on ${at.route} since you claimed the lead: ` +
           'send the probe with kovo-run and cite its [r<N>]',
       )
     return { kind: 'checked', basis: { kind: 'wire', roundId, exchanges, summary } } as const
   }
 
   /**
-   * The host wire-fact leads no wire round has ruled out on `route` (the lead itself when it is one). A browser
+   * The host wire-fact leads no wire round has ruled out on the lead's route (the lead itself when it is one). A browser
    * `unexplored_template` is a coverage fact, so it stands only against its own lead.
    */
-  private standingAnomalies(row: BoardLeadRow, route: string): number[] {
+  private standingAnomalies(row: BoardLeadRow): number[] {
     return this.rows().flatMap(r => {
       if (r.origin.kind !== 'wire_fact' || r.state.kind === 'acquitted') return []
       if (r.lead.seq === row.lead.seq) return [r.lead.seq]
       const differential = r.origin.anomaly !== 'unexplored_template'
-      return differential && r.lead.route !== null && routesMeet(r.lead.route, route)
-        ? [r.lead.seq]
-        : []
+      return differential && routesMeet(r.lead, row.lead) ? [r.lead.seq] : []
     })
   }
 

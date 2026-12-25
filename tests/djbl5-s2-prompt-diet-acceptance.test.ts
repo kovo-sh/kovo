@@ -150,10 +150,9 @@ const fullFacts: RootFooterFacts = {
   authenticatedSends: [{ persona: 'alice', sends: 3, status401: 1 }],
   surfaceCollapse: ' target_surface_collapsed=2 after="POST /x" by=alice seq=4 paths=/a,/b',
   boardLeads: 2,
-  tier0Open: 3,
-  sourceModules: { inspected: 1, total: 4, dirsTouched: 1, dirsTotal: 2 },
-  routeLedger: { discovered: 3, wireSent: 2, verbsSent: { GET: 4, POST: 1 } },
-  liveRoutes: 5,
+  refusedWrites: 3,
+  anchoredDirs: 1,
+  surface: { discovered: 3, wireSent: 2, unsent: 1, live: 5, verbsSent: { GET: 4, POST: 1 } },
   routeCoverageFile: '/kovo-shared/route-coverage.json',
 }
 

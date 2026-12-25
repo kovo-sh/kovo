@@ -5,6 +5,7 @@
  * repo / telemetry implementations; an engine never reaches past these ports. `kernel.runProofScript` is the ONLY
  * path to `confirmed: true` — engines report counts from proven receipts, never self-assert a verdict.
  */
+import type { RunSurfaceLedger } from '../coverage/run-surface-ledger.ts'
 import type { HostRuntime } from '../fx/host-runtime.ts'
 import type { RuntimeConcreteGet } from './runtime-concrete-get.ts'
 import type {
@@ -101,14 +102,7 @@ export interface RuntimeTranscriptPort {
   flush(): Promise<void>
 }
 
-/**
- * Earned-completion coverage (C39). An obligation is one EXACT attempt signature; an outcome settled on one
- * signature never retires a sibling (a `GET` control never covers a `PUT` body-field or another actor role).
- * Coverage is reported as per-class counts plus the open frontier — never as a composite 0-100 score.
- */
-export type ObligationTier = 0 | 1 | 2
-
-/** Terminal (`confirmed` / `enforced_control` / `not_applicable`), parked, retryable, or still `open`. */
+/** How one kernel prove round settled: terminal (`confirmed` / `enforced_control` / `not_applicable`), parked, retryable or `open`. */
 export type ObligationOutcome =
   | 'confirmed'
   | 'enforced_control'
@@ -117,80 +111,11 @@ export type ObligationOutcome =
   | 'transient_error'
   | 'open'
 
-/** The exact attempt signature an obligation is keyed on (see `coverageObligationKey`). */
-export interface CoverageObligationSignature {
-  readonly origin: string
-  readonly method: string
-  readonly pathTemplate: string
-  readonly actorRole: string
-  readonly oracleFamily: string
-  /** Hash of the parameter / body-field shape the attempt exercised (never raw values). */
-  readonly paramOrBodyShapeHash: string
-}
-
-export interface CoverageObligation extends CoverageObligationSignature {
-  readonly key: string
-  readonly tier: ObligationTier
-  readonly outcome: ObligationOutcome
-  readonly attempts: number
-  /** Last host-minted reason code settled on this signature (`null` before the first attempt). */
-  readonly lastReasonCode: string | null
-  /** Host-minted receipt id; non-null only when `outcome === 'confirmed'`. */
-  readonly receiptId: string | null
-}
-
-export interface OpenFrontierSnapshot {
-  /** `open` and `transient_error` obligations, still owed an attempt. */
-  readonly pending: readonly CoverageObligation[]
-  /** `blocked_missing_prereq` obligations, parked until a host prerequisite appears. */
-  readonly blocked: readonly CoverageObligation[]
-}
-
-export interface RuntimeCoverageSummary {
-  readonly obligations: number
-  readonly byOutcome: Readonly<Record<ObligationOutcome, number>>
-  readonly byTier: Readonly<Record<ObligationTier, Readonly<Record<ObligationOutcome, number>>>>
-  readonly frontier: OpenFrontierSnapshot
-}
-
-/**
- * State a resumed (`--resume-run` / `budget_paused`) obligation carries over from its prior session: owed work stays
- * owed with its retry history, settled work stays settled (a `confirmed` witness keeps its host receipt id).
- */
-export type ResumedObligationState =
-  | {
-      readonly outcome: 'open' | 'transient_error' | 'blocked_missing_prereq'
-      readonly attempts: number
-    }
-  | { readonly outcome: 'enforced_control' | 'not_applicable'; readonly attempts: number }
-  | { readonly outcome: 'confirmed'; readonly attempts: number; readonly receiptId: string }
-
-export interface RuntimeCoveragePort {
-  /**
-   * Idempotent by exact signature key: re-registering returns the existing obligation. `resumed` seeds a NEWLY minted
-   * obligation with its prior session's outcome + attempt count (ignored when the key already exists).
-   */
-  register(
-    signature: CoverageObligationSignature,
-    tier: ObligationTier,
-    resumed?: ResumedObligationState,
-  ): CoverageObligation
-  /** Settle one classified attempt (`classifyProveOutcome`) against exactly one obligation key. */
-  settle(
-    key: string,
-    outcome: ObligationOutcome,
-    reasonCode: string | null,
-    receiptId: string | null,
-  ): CoverageObligation
-  frontier(): OpenFrontierSnapshot
-}
-
 export interface KovoScanRuntime {
   /** The run's ONE clock + timer source (`RunGraph.runtime`): every engine deadline, wait and stamp. */
   readonly hostRuntime: HostRuntime
-  /** Host-owned earned-completion ledger (C39); every host tracks coverage obligations. */
-  readonly coverage: RuntimeCoveragePort
-  getCoverageSummary(): RuntimeCoverageSummary
+  /** The run's ONE surface ledger: raw operations, answers, prove verdicts and mounts (never a rank or a verdict). */
+  readonly surfaceLedger: RunSurfaceLedger
   /** Approved in-scope origins (the host resolves the `[new URL(target).origin]` default). */
   readonly allowedOrigins: readonly string[]
   readonly broker: {
@@ -209,6 +134,8 @@ export interface KovoScanRuntime {
     postSourceLead(lead: RuntimeSourceLead): void
     /** `kovo-run --premise`: the intra_tenant_rbac premise cascade on a synthetic probe (zero requests, no lease). */
     queryRbacPremise(query: RbacPremiseQuery): RbacPremiseQueryResult
+    /** Refuse new rounds, then await every in-flight one, explore or proof: no verdict lands after it resolves. */
+    drainProofs(): Promise<void>
   }
   readonly vault: {
     listTemplates(limit?: number): readonly RuntimeWireTemplate[]

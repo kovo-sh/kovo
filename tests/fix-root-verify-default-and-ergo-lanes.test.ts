@@ -24,6 +24,7 @@ import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../src/server/run-safety-budgets.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const TABLES = { RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS }
 const NOW = 1_000_000
@@ -65,27 +66,7 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({
-      tier0Open: [
-        {
-          key: 'k-x',
-          parentKey: null,
-          method: 'GET',
-          pathTemplate: '/x',
-          oracleFamily: 'idor',
-          handlerRef: null,
-          attempts: 0,
-          outcome: 'open',
-        },
-      ],
-    }),
-    sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    routeCoverage: () => ({
-      sentRoutes: [],
-      discoveredRoutes: [],
-      untouchedDirs: [],
-      liveRoutes: [],
-    }),
+    ...emptySurfaceHost(),
     spendUsd: () => clock.spend,
     elapsedSec: () => clock.sec,
     counter: name => void counters.push(name),
@@ -138,7 +119,7 @@ describe('board leads ride the footer, never a finish hold', () => {
     board.postLead('w9', 'src/claimed', 'already picked up')
     board.recordWorkerLifecycle('w8', { phase: 'spawned', area: 'src/claimed/sub' })
     board.postLead('w9', 'src/open', 'unprobed write path on items')
-    assert.match(root.hostFacts(), / board_leads=2 tier0_open=1 /)
+    assert.match(root.hostFacts(), / board_leads=2 anchored_dirs=0 /)
     // `verified` at confirmed=0 with posted leads and an unattempted tier-0 row: an advisory label, accepted.
     const out = await root.dispatch(call('finish_scan', { disposition: 'verified', summary: 's' }))
     assert.deepEqual(out, { kind: 'finished', disposition: 'verified', summary: 's' })

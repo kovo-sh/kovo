@@ -1,32 +1,25 @@
 /**
  * PULSE26-5 W2 (Rung 1, hermetic, `$0`, synthetic `app-a` names only):
  *
- *   (a) live white-box scans populate `sourceModules` at bridge bind time (`bindSeamCoverage` -> the binding's
- *       `seedSourceModules`), idempotent per module path;
- *   (b) `route-coverage.json` carries real `untouchedDirs` before the Root's Turn 0, and the host sends nothing first;
- *   (c) an ATTACHED stack (no lab booted) records its health pathname from its container's declared exec-form
+ *   (a) `route-coverage.json` is on the plane before the Root's Turn 0, and the host sends nothing first;
+ *   (b) an ATTACHED stack (no lab booted) records its health pathname from its container's declared exec-form
  *       healthcheck (`Config.Healthcheck.Test`, read through the container-engine argv edge).
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { originBootFactsOf } from '../src/server/boundary/transport/origin-recovery-probe.ts'
 import { seedAttachBootFacts } from '../src/server/orchestration/run-attach-boot-facts.ts'
 import { deriveHealthPathFromHealthcheck } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import { createRuntimeCoverageBinding } from '../src/server/engine/runtime-coverage-binding.ts'
-import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
@@ -42,74 +35,6 @@ const tmp = (tag: string): string => {
   return d
 }
 
-/** A tiny synthetic repo: two source directories, three modules. */
-function syntheticRepo(): string {
-  const repo = tmp('repo')
-  mkdirSync(join(repo, 'src', 'routes'), { recursive: true })
-  mkdirSync(join(repo, 'src', 'lib'), { recursive: true })
-  writeFileSync(join(repo, 'src', 'routes', 'items.ts'), "app.get('/api/items/:id', h)\n")
-  writeFileSync(join(repo, 'src', 'routes', 'orders.ts'), "app.post('/api/orders', h)\n")
-  writeFileSync(join(repo, 'src', 'lib', 'db.ts'), 'export const db = 1\n')
-  return repo
-}
-
-const inertFactLog = {
-  size: 0,
-  orderedExchanges: () => [],
-  getExchange: () => undefined,
-} as unknown as HostFactLog
-
-describe('live source modules: seeded at bind time, idempotent with the projection seed', () => {
-  it('the seam bridge seeds sourceModules on a white-box live scan before any projection', () => {
-    const repo = syntheticRepo()
-    const seam = {
-      hostRuntime: liveHostRuntime,
-      v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-      storage: {
-        event: () => {},
-        listEndpoints: () => [],
-        run: (id: string) => ({ id, budgetUsd: 5, spentUsd: 0 }),
-      },
-      v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
-      v9Llm: null,
-      browser: null,
-      v9RepoDir: repo,
-      allowedOrigins: [TARGET],
-      swarmRuntime: { persistSwarmLead: () => {}, factLog: inertFactLog },
-      transcript: { directory: tmp('tx'), sessionId: 'session-1' },
-    } as unknown as V9Option7ExecutionSeam
-    const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-p26w2' })
-    after(() => bridge.close())
-    const summary = bridge.runtime.getCoverageSummary()
-    assert.ok('sourceModules' in summary, 'live summary carries source-module progress')
-    const { sourceModules } = summary as unknown as {
-      sourceModules: { total: number; untouchedDirs: readonly string[] }
-    }
-    assert.equal(sourceModules.total, 3)
-    assert.deepEqual(sourceModules.untouchedDirs, ['src/lib/', 'src/routes/'])
-    assert.equal(bridge.snapshot().counters['coverage.seeded.source_modules'], 3)
-  })
-
-  it('seeding the same modules twice never double-counts', () => {
-    const counters = new Map<string, number>()
-    const binding = createRuntimeCoverageBinding({
-      personas: [{ id: 'alice', authenticated: true }],
-      whiteBox: true,
-      factLog: inertFactLog,
-      bump: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
-    })
-    after(() => binding.dispose())
-    const mod = (rel: string) => ({ rel, ext: '.ts' })
-    const modules = [mod('src/routes/items.ts'), mod('src/lib/db.ts')]
-    binding.seedSourceModules(modules)
-    binding.seedSourceModules(modules)
-    const total = (binding.port.getSummary() as unknown as { sourceModules: { total: number } })
-      .sourceModules.total
-    assert.equal(total, 2)
-    assert.equal(counters.get('coverage.seeded.source_modules'), 2)
-  })
-})
-
 /** Every file named `name` under `root` (recursive). */
 const findAll = (root: string, name: string): string[] =>
   readdirSync(root, { recursive: true, encoding: 'utf8' })
@@ -119,17 +44,8 @@ const findAll = (root: string, name: string): string[] =>
 /** Run the coordinator until the Root's first LLM call, recording `order` (broker sends, `llm turn0`). */
 async function runToTurn0(order: string[]): Promise<unknown> {
   const runScratch = tmp('scratch')
-  const coverage = createRuntimeCoverageBinding({
-    personas: [{ id: 'alice', authenticated: true }],
-    whiteBox: true,
-    factLog: inertFactLog,
-    bump: () => {},
-  })
-  after(() => coverage.dispose())
-  const mod = (rel: string) => ({ rel, ext: '.ts' })
-  coverage.seedSourceModules([mod('src/routes/items.ts'), mod('src/lib/db.ts')])
   const ctl = new AbortController()
-  let untouchedDirs: unknown = null
+  let spilled: unknown = null
   const stop: SwarmLlmResponse = {
     text: 'stopping',
     toolCalls: [],
@@ -145,15 +61,13 @@ async function runToTurn0(order: string[]): Promise<unknown> {
     async complete() {
       order.push('llm turn0')
       const [cov] = findAll(runScratch, 'route-coverage.json')
-      untouchedDirs = cov ? JSON.parse(readFileSync(cov, 'utf8')).untouchedDirs : null
+      spilled = cov ? JSON.parse(readFileSync(cov, 'utf8')) : null
       ctl.abort()
       return stop
     },
   }
   const rt = {
     ...inertScanRuntimePorts(),
-    coverage: coverage.port,
-    getCoverageSummary: () => coverage.port.getSummary(),
     allowedOrigins: [TARGET],
     llm,
     runScratchDir: runScratch,
@@ -184,13 +98,13 @@ async function runToTurn0(order: string[]): Promise<unknown> {
   await codingSwarmEngine
     .run(rt, { target: `${TARGET}/`, budgetUsd: 5, signal: ctl.signal })
     .catch(() => null) // the stop's settlement is not under test; Turn 0's view is
-  return untouchedDirs
+  return spilled
 }
 
 describe('coordinator: what exists before the Root Turn 0', () => {
-  it('route-coverage.json names the untouched directories, and the host sent no request of its own', async () => {
+  it('route-coverage.json is already spilled, and the host sent no request of its own', async () => {
     const order: string[] = []
-    assert.deepEqual(await runToTurn0(order), ['src/lib/', 'src/routes/'])
+    assert.deepEqual(await runToTurn0(order), { operations: [], mounts: [], anchoredDirs: [] })
     assert.deepEqual(order, ['llm turn0'])
   })
 })

@@ -2,11 +2,12 @@
  * PULSE5-P0 stream 3 (Rung 1, hermetic, `$0`):
  *
  *   - live wire OpenAPI feedback: a `2xx` explore exchange whose archived JSON body is an OpenAPI 3.x (`servers[0].url`
- *     pathname mounted) or Swagger 2.x (`basePath` mounted) document seeds `SwarmRouteLedger` `discoveredRoutes` and
+ *     pathname mounted) or Swagger 2.x (`basePath` mounted) document seeds `RunSurfaceAdapter` `discoveredRoutes` and
  *     appends its rows to the published `openapi-routes.jsonl`; non-spec JSON, non-2xx and clipped bodies are ignored;
  *   - `renderRootFooterDelta` keeps the `left=` runway on every per-turn delta while unchanged non-`left` segments
  *     stay elided.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -19,7 +20,7 @@ import {
   type RootFooterSegment,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { OPENAPI_ROUTES_DOC } from '../src/server/engine/coding-swarm/seam-surface.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type { ProveExploreExchange } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { discoveredOps } from './helpers/route-coverage.ts'
 
@@ -37,7 +38,8 @@ function harness() {
   mkdirSync(exchangesDir, { recursive: true })
   mkdirSync(plane, { recursive: true })
   const counts = new Map<string, number>()
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: TARGET,
     counter: (n, d = 1) => void counts.set(n, (counts.get(n) ?? 0) + d),
     personas: [{ id: 'owner', authenticated: true }],
@@ -133,7 +135,7 @@ describe('live wire OpenAPI feedback', () => {
   it('a 2xx Swagger 2.x document seeds its basePath-mounted operations', () => {
     const h = harness()
     h.fold([h.ex('/v2/swagger.json', 201, SWAGGER2)])
-    assert.deepEqual(discoveredOps(h.ledger), ['PUT /v2/orders/:orderId'])
+    assert.deepEqual(discoveredOps(h.ledger), ['PUT /v2/orders/:id'])
   })
 
   it('non-spec JSON, non-2xx, non-JSON and clipped or unarchived bodies are ignored cleanly', () => {

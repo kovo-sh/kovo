@@ -8,6 +8,7 @@
  *       operations multiplexed on one URL keep their `#protocol-op` in every ledger key;
  *   (d) the Root footer's `reject_split(...)` and the per-worker `last_reject` fact.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -35,11 +36,12 @@ import {
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import {
   ROUTE_LEDGER_FILE,
-  SwarmRouteLedger,
-} from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+  RunSurfaceAdapter,
+} from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { answered2xxOps } from './helpers/route-coverage.ts'
+import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -72,7 +74,8 @@ const ex = (
 
 const harness = () => {
   const counters: Record<string, number> = {}
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: TARGET,
     counter: (name, delta = 1) => {
       counters[name] = (counters[name] ?? 0) + delta
@@ -83,7 +86,7 @@ const harness = () => {
   return { ledger, counters }
 }
 
-describe('(a) SwarmRouteLedger', () => {
+describe('(a) RunSurfaceAdapter', () => {
   it('surfaces a cross-round multi-persona 200-vs-200 write once and appends JSONL with O_APPEND', () => {
     const dir = plane()
     const file = join(dir, ROUTE_LEDGER_FILE)
@@ -131,7 +134,7 @@ describe('(a) SwarmRouteLedger', () => {
       bodyDigest: `sha256:${seq - 1}`,
       redirectLocationTemplate: null,
       // No seam send tapped these hand-built exchanges.
-      ...{ origin: null, fork: null, opId: null },
+      ...{ origin: TARGET, fork: null, opId: null },
     })
   })
 
@@ -295,6 +298,7 @@ describe('(c) proveDispositionOf', () => {
     assert.deepEqual(get, {
       kind: 'not_applicable',
       operation: 'GET /api/items/:id',
+      origin: null,
       oracle: 'intra_tenant_rbac',
       reasonCode: 'not_applicable',
       scope: { kind: 'operation' },
@@ -311,6 +315,7 @@ describe('(c) proveDispositionOf', () => {
     assert.deepEqual(transient, {
       kind: 'transient',
       operation: null,
+      origin: null,
       oracle: 'x',
       reasonCode: 'http_error',
       scope: { kind: 'operation' },
@@ -334,7 +339,8 @@ describe('(c2) what a verdict may retire', () => {
   /** A ledger two personas drew a live `2xx` on, per `[method, path, operationKey]`, off the real hop tap. */
   const live = (ops: readonly (readonly [string, string, string?])[]) => {
     const anomalies: string[] = []
-    const ledger = new SwarmRouteLedger({
+    const ledger = new RunSurfaceAdapter({
+      ledger: new RunSurfaceLedger(),
       target: TARGET,
       counter: () => {},
       personas: ['alice', 'bob'].map(id => ({
@@ -343,7 +349,7 @@ describe('(c2) what a verdict may retire', () => {
         tenant: `t-${id}`,
         role: 'member',
       })),
-      onAnomaly: a => void anomalies.push(`${a.kind} ${a.method} ${a.pathTemplate}`),
+      onAnomaly: a => void anomalies.push(`${a.kind} ${a.route}`),
     })
     for (const [method, path, operationKey] of ops)
       for (const persona of ['alice', 'bob'])
@@ -536,10 +542,9 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     authenticatedSends: [],
     surfaceCollapse: '',
     boardLeads: 0,
-    tier0Open: 0,
-    sourceModules: { inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 },
-    routeLedger: null,
-    liveRoutes: 0,
+    refusedWrites: 0,
+    anchoredDirs: 0,
+    surface: EMPTY_TALLY,
     routeCoverageFile: null,
   })
 
@@ -560,7 +565,7 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     })
     assert.match(
       renderRootFooter(footer(facts.split)),
-      / confirmed=0 \(authz=0 non_authz=0\) reject_split\(not_applicable=1 no_round=0 host_unarmed=1 kernel_open=0 transient=1\) tier0_open=0/,
+      / confirmed=0 \(authz=0 non_authz=0\) reject_split\(not_applicable=1 no_round=0 host_unarmed=1 kernel_open=0 transient=1\) anchored_dirs=0 /,
     )
     assert.doesNotMatch(
       renderRootFooter(

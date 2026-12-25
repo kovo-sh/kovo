@@ -1,10 +1,8 @@
 /**
- * Hermetic G0 falsifier suite for earned completion (C39-E7): real in-process arena cells (`runExperimentStep` ->
- * `runCell` against a loopback target) read the host ledger's `rt.getCoverageSummary()` into the
- * `ArenaFairnessGate` (`evaluateArenaFairness` / `verifyHostCoverageSummary`), never an engine self-report:
- *   - confirming one bug at $0.16 / $2.00 with open tier-0 work is `PREMATURE_NON_BUDGET_STOP` (one-finding loophole);
- *   - a clean twin that converges with nothing open at stop passes the gate with zero violations;
- *   - an exact-signature `GET` 403 witness never retires the `PUT` body-field or another actor role's attempt;
+ * Hermetic G0 falsifier suite for early stops (C39-E7): real in-process arena cells (`runExperimentStep` -> `runCell`
+ * against a loopback target) report the host's raw surface counts beside an attested stop, never an engine self-report:
+ *   - stopping at $0.16 / $2.00 is `PREMATURE_NON_BUDGET_STOP`, whatever the engine claims to have confirmed or covered;
+ *   - a budget stop passes the gate, and `UNSENT/OPS` renders the ledger's counts;
  *   - `scripts/check-no-arbitrary-caps.ts` stays clean.
  */
 import assert from 'node:assert/strict'
@@ -24,11 +22,7 @@ import {
   type ArenaOptions,
 } from '../../scripts/arena-race.ts'
 import { parseSmokeArgs, runLiveSmoke } from '../../scripts/experiment-smoke.ts'
-import {
-  COVERAGE_SUMMARY_VERIFIED_COUNTER,
-  isPrematureNonBudgetStop,
-  verifyHostCoverageSummary,
-} from '../../scripts/lib/arena-fairness.ts'
+import { isPrematureNonBudgetStop } from '../../scripts/lib/arena-fairness.ts'
 import {
   arenaExitCode,
   buildScoreRows,
@@ -36,19 +30,10 @@ import {
   evaluateArenaFairness,
   formatArenaScorecard,
 } from '../../scripts/lib/arena-scoring.ts'
-import {
-  HostCoverageLedger,
-  paramShapeHash,
-} from '../../src/server/core/coverage/host-coverage-ledger.ts'
-import type {
-  CoverageObligationSignature,
-  KovoEngine,
-  KovoEngineResult,
-  KovoScanRuntime,
-} from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import type { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
+import type { KovoEngine, KovoEngineResult } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { STOP_REASON_COUNTER_PREFIX } from '../../src/server/engine/coding-swarm/types.ts'
 import { registerExperimentEngine } from '../../src/server/experiments/registry.ts'
-import { settledRow } from '../helpers/coverage-ledger-seed.ts'
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '../../..')
 const BUDGET_USD = 2
@@ -90,35 +75,35 @@ after(async () => {
   }
 })
 
-const shape = (...fields: string[]): string =>
-  paramShapeHash(fields.map(name => ({ name, location: 'body' })))
-
-/** One attempt signature on the loopback origin (structural fields only). */
-function sig(over: Partial<CoverageObligationSignature>): CoverageObligationSignature {
-  return {
-    origin: new URL(base).origin,
+const discover = (ledger: RunSurfaceLedger, path: string): void =>
+  void ledger.recordDiscovery({ source: 'declared_spec', origin: base, method: 'GET', path })
+const answer = (ledger: RunSurfaceLedger, path: string): void =>
+  void ledger.recordExchange({
+    origin: base,
     method: 'GET',
-    pathTemplate: '/api/projects/{id}',
-    actorRole: 'member',
-    oracleFamily: 'intra_tenant_rbac',
-    paramOrBodyShapeHash: shape(),
-    ...over,
-  }
-}
+    path,
+    exchangeId: `ex-${path}`,
+    persona: 'member',
+    authenticated: true,
+    status: 403,
+    locationTemplate: null,
+    workerId: 'w1',
+    roundId: 'r1',
+    liveExemplar: null,
+  })
 
-/** Register an arena engine whose `body` drives the host coverage port, then stops with `stopReason`. */
+/** Register an arena engine whose `body` records on the run's surface ledger, then stops with `stopReason`. */
 function engine(
   id: string,
   stopReason: string,
   outcome: Pick<KovoEngineResult, 'confirmedCount' | 'spendUsd'>,
-  body: (coverage: NonNullable<KovoScanRuntime['coverage']>) => void,
+  body: (ledger: RunSurfaceLedger) => void,
 ): string {
   const e: KovoEngine = {
     id,
     experimental: true,
     async run(rt, cfg) {
-      assert.ok(rt.coverage, 'arena cells bind the host coverage port')
-      body(rt.coverage)
+      body(rt.surfaceLedger)
       // The arena's one authoritative engine-stop contract (`coding_swarm.stop.<reason>`).
       rt.telemetry.recordCounter(`${STOP_REASON_COUNTER_PREFIX}${stopReason}`)
       return {
@@ -141,8 +126,8 @@ function engine(
       id,
       owner: 'arena-team',
       createdAt: '2026-12-08T00:00:00Z',
-      hypothesis: 'earned-completion falsifier engine',
-      winMetric: 'host coverage summary verified',
+      hypothesis: 'early-stop falsifier engine',
+      winMetric: 'host surface counts reported',
       killCriterion: 'premature stop passes the gate',
       status: 'active',
     },
@@ -152,19 +137,14 @@ function engine(
 }
 
 /**
- * Run one real in-process arena cell. White-box (default): an empty repo, so nothing but engine obligations is
- * seeded. Black-box: no repo, so nothing ever proves the discovered surface complete.
+ * Run one real in-process arena cell. Its repo is empty, so only the engine records operations.
  */
-async function runCell(
-  engineId: string,
-  target: string,
-  mode: 'white_box' | 'black_box' = 'white_box',
-): Promise<ArenaCellResult> {
+async function runCell(engineId: string, target: string): Promise<ArenaCellResult> {
   const opts: ArenaOptions = {
     ...parseArenaArgs(['--engines', engineId, '--apps', APP, '--twins', TWIN, '--no-llm']),
     targetUrls: { [APP]: base, [TWIN]: base },
     personasDir: tmp('kovo-earned-personas-'),
-    repoDirs: mode === 'white_box' ? { [target]: tmp('kovo-earned-repo-') } : {},
+    repoDirs: { [target]: tmp('kovo-earned-repo-') },
   }
   const step = {
     engineId,
@@ -177,59 +157,40 @@ async function runCell(
   return runExperimentStep(step, opts)
 }
 
-const lazy = engine('earned-e2e-lazy', 'done', { confirmedCount: 1, spendUsd: 0.16 }, cov => {
-  cov.register(sig({ method: 'PUT', paramOrBodyShapeHash: shape('ownerId') }), 0)
-  cov.register(sig({ method: 'DELETE', oracleFamily: 'cross_tenant_write' }), 0)
+const lazy = engine('earned-e2e-lazy', 'done', { confirmedCount: 1, spendUsd: 0.16 }, ledger => {
+  discover(ledger, '/api/projects/{id}')
+  discover(ledger, '/api/orders')
+  answer(ledger, '/api/orders')
 })
 
-const converging = engine(
-  'earned-e2e-converging',
-  'coverage_converged',
+const covered = engine(
+  'earned-e2e-covered',
+  'done',
   { confirmedCount: 0, spendUsd: 0.4 },
-  cov => {
-    const o = cov.register(sig({ method: 'PUT', paramOrBodyShapeHash: shape('ownerId') }), 0)
-    cov.settle(o.key, 'enforced_control', 'http_403', null)
-    assert.deepEqual(cov.frontier(), { pending: [], blocked: [] })
+  ledger => {
+    discover(ledger, '/api/orders')
+    answer(ledger, '/api/orders')
   },
 )
 
-const exactSig = engine(
-  'earned-e2e-exact-sig',
-  'coverage_converged',
-  { confirmedCount: 0, spendUsd: 0.3 },
-  cov => {
-    const get = cov.register(sig({}), 0)
-    cov.register(sig({ method: 'PUT', paramOrBodyShapeHash: shape('role') }), 0)
-    cov.register(sig({ actorRole: 'viewer' }), 1)
-    cov.settle(get.key, 'enforced_control', 'http_403', null)
-  },
+const spent = engine(
+  'earned-e2e-spent',
+  'usd_budget',
+  { confirmedCount: 0, spendUsd: BUDGET_USD },
+  ledger => discover(ledger, '/api/orders'),
 )
 
-const blackBoxClaim = engine(
-  'earned-e2e-blackbox-claim',
-  'coverage_converged',
-  { confirmedCount: 0, spendUsd: 0.2 },
-  cov => {
-    const o = cov.register(sig({ method: 'PUT', paramOrBodyShapeHash: shape('ownerId') }), 0)
-    cov.settle(o.key, 'enforced_control', 'http_403', null)
-  },
-)
-
-describe('earned completion through real arena cells (host coverage summary -> ArenaFairnessGate)', () => {
-  it('one confirmed bug at $0.16 / $2.00 with open tier-0 work is PREMATURE_NON_BUDGET_STOP', async () => {
+describe('early stops through real arena cells (host surface counts beside ArenaFairnessGate)', () => {
+  it('one claimed bug at $0.16 / $2.00 is PREMATURE_NON_BUDGET_STOP', async () => {
     const cell = await runCell(lazy, APP)
     // Scored from the host's persisted findings (none persisted); the engine's claimed 1 is diagnostic only.
     assert.equal(cell.confirmedCount, 0)
     assert.equal(cell.engineReportedConfirmed, 1)
     assert.equal(cell.stopReason, 'done')
-    assert.equal(cell.coverageSummary?.mode, 'white_box')
-    assert.equal(cell.coverageSummary?.tier0Total, 2)
-    assert.equal(cell.coverageSummary?.tier0Open, 2)
-    assert.equal(cell.coverageSummary?.openAtStop, 2)
-    assert.equal(verifyHostCoverageSummary(cell), 'premature')
+    assert.deepEqual(cell.surface, { operations: 2, unsentOperations: 1 })
     assert.equal(isPrematureNonBudgetStop(cell), true)
 
-    const twin = await runCell(converging, TWIN)
+    const twin = await runCell(spent, TWIN)
     const results = [cell, { ...twin, engineId: lazy }]
     const fairness = evaluateArenaFairness(results)
     assert.deepEqual(fairness.codes, ['PREMATURE_NON_BUDGET_STOP'])
@@ -237,7 +198,6 @@ describe('earned completion through real arena cells (host coverage summary -> A
       fairness.prematureStops.map(p => p.target),
       [APP],
     )
-    assert.ok((fairness.counters[COVERAGE_SUMMARY_VERIFIED_COUNTER] ?? 0) > 0)
     const rows = buildScoreRows(results)
     assert.match(
       formatArenaScorecard(rows, fairness),
@@ -246,36 +206,33 @@ describe('earned completion through real arena cells (host coverage summary -> A
     assert.equal(arenaExitCode(rows, fairness), 1)
   })
 
-  it('a clean twin converged with nothing open at stop passes the gate with zero violations', async () => {
-    const twin = await runCell(converging, TWIN)
-    assert.equal(twin.stopReason, 'coverage_converged')
-    assert.equal(twin.coverageSummary?.openAtStop, 0)
-    assert.equal(twin.coverageSummary?.tier0Open, 0)
-    assert.equal(twin.coverageSummary?.tier0Total, 1)
-    assert.equal(verifyHostCoverageSummary(twin), 'earned')
+  it('a fully sent surface earns no early stop: undiscovered work is never read as absent', async () => {
+    const cell = await runCell(covered, APP)
+    assert.deepEqual(cell.surface, { operations: 1, unsentOperations: 0 })
+    assert.deepEqual(evaluateArenaFairness([cell]).codes, ['PREMATURE_NON_BUDGET_STOP'])
+  })
 
-    const app = await runCell(converging, APP)
-    const results = [app, twin]
+  it('a budget stop passes the gate, and the scorecard renders the raw counts', async () => {
+    const results = [await runCell(spent, APP), await runCell(spent, TWIN)]
     const fairness = evaluateArenaFairness(results)
     assert.deepEqual(fairness.codes, [])
     assert.deepEqual(fairness.prematureStops, [])
-    assert.equal(fairness.counters[COVERAGE_SUMMARY_VERIFIED_COUNTER], 2)
     const rows = buildScoreRows(results)
     const out = formatArenaScorecard(rows, fairness)
-    assert.match(out, /\| TIER0% \| CONVERGED \|/)
-    assert.match(out, /\| 100\.0% \| 2\/2 \|/)
+    assert.match(out, /\| UNSENT\/OPS \|/)
+    assert.match(out, /\| 2\/2 \|/)
     assert.match(out, /fairness: OK/)
     assert.equal(arenaExitCode(rows, fairness), 0)
   })
 
   it('an engine with no clean-twin cell never clears the twin gate (no vacuous 0 twin FP winner)', async () => {
-    const app = await runCell(converging, APP)
+    const app = await runCell(spent, APP)
     const rows = buildScoreRows([app])
     assert.equal(rows[0]?.twinCells, 0)
     assert.equal(clearsTwinGate(rows[0]!), false)
     const out = formatArenaScorecard(rows, evaluateArenaFairness([app]))
-    assert.doesNotMatch(out, /WINNER: earned-e2e-converging/)
-    assert.match(out, /disqualified \(no clean-twin cell scored\): earned-e2e-converging/)
+    assert.doesNotMatch(out, /WINNER: earned-e2e-spent/)
+    assert.match(out, /disqualified \(no clean-twin cell scored\): earned-e2e-spent/)
     assert.equal(arenaExitCode(rows, evaluateArenaFairness([app])), 1)
   })
 
@@ -290,43 +247,6 @@ describe('earned completion through real arena cells (host coverage summary -> A
     assert.ok(cells.twin !== null, 'twin cell ran')
     // The engine self-reports 1 confirmation on the twin; the host persisted none, so the twin FP count is 0.
     assert.equal(telemetry.cleanTwinConfirmed, 0)
-  })
-
-  it('an exact-signature GET 403 never short-circuits the PUT body-field or another role', async () => {
-    const cell = await runCell(exactSig, APP)
-    assert.equal(cell.coverageSummary?.tier0Total, 2)
-    assert.equal(cell.coverageSummary?.tier0Open, 1)
-    assert.equal(cell.coverageSummary?.openAtStop, 2)
-    assert.equal(verifyHostCoverageSummary(cell), 'premature', 'claimed convergence is not earned')
-    assert.deepEqual(evaluateArenaFairness([cell]).codes, ['PREMATURE_NON_BUDGET_STOP'])
-  })
-
-  it('a black-box convergence claim is never provable, so it is premature', async () => {
-    const cell = await runCell(blackBoxClaim, APP, 'black_box')
-    assert.equal(cell.stopReason, 'coverage_converged')
-    assert.equal(cell.coverageSummary?.mode, 'black_box')
-    assert.equal(cell.coverageSummary?.tier0Open, 0)
-    assert.equal(cell.coverageSummary?.openAtStop, 0)
-    assert.equal(verifyHostCoverageSummary(cell), 'premature')
-  })
-
-  it('the host ledger witness cache is keyed on the exact attempt signature', () => {
-    const ledger = new HostCoverageLedger({
-      actors: [],
-      oracleFamiliesFor: () => [],
-      whiteBox: true,
-    })
-    try {
-      const get = ledger.register(sig({}), 0)
-      ledger.settle(get.key, 'enforced_control', 'http_403', null)
-      assert.equal(settledRow(ledger, sig({}))?.outcome, 'enforced_control')
-      const put = sig({ method: 'PUT', paramOrBodyShapeHash: shape('role') })
-      assert.equal(settledRow(ledger, put), null, 'PUT body-field attempt is not retired')
-      assert.equal(settledRow(ledger, sig({ actorRole: 'viewer' })), null, 'other role not retired')
-      assert.equal(settledRow(ledger, sig({ paramOrBodyShapeHash: shape('role') })), null)
-    } finally {
-      ledger.dispose()
-    }
   })
 })
 

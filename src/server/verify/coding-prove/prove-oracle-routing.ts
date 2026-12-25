@@ -10,7 +10,6 @@
  * list, alias lookup) is derived from it, and a catalog dialect naming an unroutable oracle fails closed at load.
  */
 import { lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
-import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
   isOobLabel,
   labelToOracle,
@@ -265,14 +264,6 @@ export function tenancyRouteForOperation(op: {
   readonly isReadOperation: boolean
 }): ProveOracleDescriptor {
   return op.isReadOperation ? TENANCY_READ_ROUTE : TENANCY_WRITE_ROUTE
-}
-
-/**
- * Object-level tenancy route of a bare method (a surface with no decoded request): state-changing ->
- * `cross_tenant_write`, else read. A recorded exchange routes through {@link tenancyRouteForOperation}.
- */
-export function tenancyRouteForMethod(method: unknown): ProveOracleDescriptor {
-  return tenancyRouteForOperation({ isReadOperation: !isStateChangingMethod(method) })
 }
 
 /**

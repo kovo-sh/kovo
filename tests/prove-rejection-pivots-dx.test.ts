@@ -85,6 +85,7 @@ function rejectedView(fact: RoundRejectFacts, reasonCode: string): ProveTextView
   } as unknown as ProofScriptOutcome
   return {
     disposition: {
+      origin: null,
       kind: 'not_applicable',
       reasonCode,
       operation: null,

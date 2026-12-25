@@ -24,7 +24,6 @@ import type {
   RuntimeTranscriptPort,
   RuntimeTranscriptTurn,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import type { ResponseExchange } from '../../discovery/blackbox/response-frontier-extractor.ts'
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import { declaredParentTenantOf } from '../../../domain.ts'
 import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
@@ -54,7 +53,6 @@ import {
   type V9DurableTranscriptWriter,
 } from '../live-transcript-writer.ts'
 import { readTurnUsage } from '../../core/usage/turn-usage.ts'
-import type { RuntimeCoverageBinding } from '../runtime-coverage-binding.ts'
 import { recordSharedReconRefusal, SeamBrokerRefusal } from './broker-refusal.ts'
 import { forkFactOf } from './refused-write-lead.ts'
 import {
@@ -273,7 +271,7 @@ function resolveSendPersona(
 export function createSeamSend(
   st: SeamBridgeState,
   personaIds: ReadonlySet<string>,
-  observe: (exchange: ResponseExchange, hop: RouteHop | null) => void,
+  observe: (hop: RouteHop) => void,
   transport: V9BrokerHttpTransport,
 ): { send: SeamSend; proveSend: SeamProveSend } {
   const recoveryFor = resolveOriginRecoveryPolicies(st.runId, st.seam.hostRuntime)
@@ -373,14 +371,13 @@ export function createSeamSend(
       throw err
     }
     st.visited.add(url.origin.toLowerCase())
-    const { status, headers = {}, bodyText = '' } = res
-    const request = { method: wire.method, headers: wire.headers, body: req.body ?? null }
+    const { status, headers = {} } = res
     const { exchangeId } = res
     const operationKeyOf = (id: string): string | null =>
       st.seam.swarmRuntime?.factLog?.getExchange(id)?.operation.operationKey ?? null
     const answered = { persona, req, proveHop, status, responseHeaders: headers, exchangeId }
     const hop = routeHopOf({ ...answered, operationKeyOf }, st.bump)
-    observe({ url: url.href, request, status, headers, body: bodyText }, hop)
+    if (hop !== null) observe(hop)
     return toRuntimeResponse(st, res)
   }
   return {
@@ -595,21 +592,14 @@ export interface SeamWorkspaceFields {
   readonly openWorkspace?: MinimalSwarmRuntime['openWorkspace']
 }
 
-/** The run sandbox + per-worker `openWorkspace`, every shell read observed by the coverage ledger. */
-export function seamWorkspaceFields(
-  binding: SeamWorkspaceBinding,
-  coverage: Pick<RuntimeCoverageBinding, 'observeSandbox'>,
-): SeamWorkspaceFields {
+/** The run sandbox + per-worker `openWorkspace`. */
+export function seamWorkspaceFields(binding: SeamWorkspaceBinding): SeamWorkspaceFields {
   switch (binding.kind) {
     case 'docker_pool': {
       const { sandbox } = binding
       return {
-        sandbox: coverage.observeSandbox(sandbox.port),
-        openWorkspace: async (workerId, signal) => {
-          const ws = await sandbox.openWorkspace(workerId, signal)
-          // Workspace shell reads feed coverage exactly like run-sandbox reads.
-          return { ...ws, sandbox: coverage.observeSandbox(ws.sandbox) }
-        },
+        sandbox: sandbox.port,
+        openWorkspace: (workerId, signal) => sandbox.openWorkspace(workerId, signal),
       }
     }
     case 'unavailable':

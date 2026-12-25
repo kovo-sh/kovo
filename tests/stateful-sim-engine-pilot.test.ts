@@ -8,9 +8,8 @@
  *   - restart recovery        `sendThroughOriginRecovery` (`seam-circuit-recovery.ts`): breaker opens (unsent / sent),
  *                             timeout quarantine, connect refusals during a restart, mid-flight `ECONNRESET`, target
  *                             recovery inside the grace window, and run abort;
- *   - tier-0 attempt ledger   `createRuntimeCoverageBinding` (the ledger `seam-coverage-frontier.ts` mirrors): kernel
- *                             rejections / confirmations, `dry_run_ready` / `dry_run_contract_gaps`, transport outages
- *                             (the Root's raw `tier0_open` fact; C87 M2 deleted the `finish_scan` runway hold it gated).
+ *   - prove attempt ledger    `recordProveVerdict` over the run's `RunSurfaceLedger`: kernel rejections / confirmations,
+ *                             `dry_run_ready` / `dry_run_contract_gaps`, transport outages.
  *
  * Planted-bug meta-tests prove each check can fail, shrinks, and replays from its printed `ksim1_` token.
  */
@@ -21,23 +20,15 @@ import { BrokerOriginQuiesce } from '../src/server/boundary/transport/broker-ori
 import type { OriginQuiesceLeaseSnapshot } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import { BrokerCircuitOpen } from '../src/server/boundary/transport/broker-types.ts'
 import { HostQuarantinedError } from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { paramShapeHash } from '../src/server/core/coverage/coverage-summary.ts'
 import { errorCodeOf } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import {
   PROVE_DRY_RUN_STAGE,
   type ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
-  createRuntimeCoverageBinding,
-  type RuntimeCoverageBinding,
-} from '../src/server/engine/runtime-coverage-binding.ts'
-import {
   sendThroughOriginRecovery,
   type OriginRecoveryPolicy,
 } from '../src/server/engine/coding-swarm/seam-circuit-recovery.ts'
-import type { HostExchangeFact, HostFactLog } from '../src/server/host-fact-log.ts'
-import { stampOperation } from '../src/server/protocol/operation-stamp.ts'
-import { resolveOracleRoute } from '../src/server/verify/coding-prove/index.ts'
 import {
   check,
   crc32c,
@@ -53,6 +44,7 @@ import {
   type StepContext,
 } from './sim/stateful-sim.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { verdictRecorder } from './helpers/verdict-recorder.ts'
 
 type PilotPlant = 'dry_run_counts_attempt' | 'shared_default_owner' | 'reset_misread_as_refusal'
 
@@ -60,7 +52,7 @@ const LEASE_ORIGINS = ['http://127.0.0.1:4101', 'http://127.0.0.1:4102'] as cons
 const COVERAGE_ORIGIN = 'http://127.0.0.1:4100'
 const ACTOR = 'alice'
 const ORACLE = 'cross_tenant_read'
-const TIER0_OBLIGATIONS = 4
+const PROBED_OPERATIONS = 4
 const BLANK_OWNERS = ['', '   ', '\t'] as const
 
 /** Per-search tallies proving the randomized search actually exercised every seam branch. */
@@ -107,7 +99,7 @@ interface PilotWorld {
   readonly exclusiveLive: Map<string, number>
   /** `shared_default_owner` plant only: the lease cache keyed by a coarse shared owner. */
   readonly sharedOwnerLeases: Map<string, OwnedLease>
-  readonly binding: RuntimeCoverageBinding
+  readonly verdicts: ReturnType<typeof verdictRecorder>
   readonly policy: OriginRecoveryPolicy
   clock: number
 }
@@ -120,46 +112,6 @@ const holdersOf = (w: PilotWorld, origin: string): Set<string> => {
 }
 
 function setupWorld(plants: ReadonlySet<PilotPlant>, stats: PilotStats): PilotWorld {
-  const facts = new Map<string, Partial<HostExchangeFact>>()
-  for (let i = 0; i < TIER0_OBLIGATIONS; i += 1)
-    facts.set(`ex-${i}`, {
-      url: `${COVERAGE_ORIGIN}/api/o${i}`,
-      origin: COVERAGE_ORIGIN,
-      method: 'GET',
-      requestHeaders: {},
-      rawRequestBody: null,
-      actor: ACTOR,
-      operation: stampOperation({
-        origin: COVERAGE_ORIGIN,
-        method: 'GET',
-        pathAndQuery: `/api/o${i}`,
-        requestHeaders: {},
-        rawRequestBody: null,
-      }),
-    })
-  const factLog = {
-    getExchange: (id: string) => facts.get(id),
-    orderedExchanges: () => [],
-  } as unknown as HostFactLog
-  const binding = createRuntimeCoverageBinding({
-    personas: [{ id: ACTOR, authenticated: true }],
-    whiteBox: true,
-    factLog,
-    bump: () => undefined,
-  })
-  const oracleFamily = resolveOracleRoute(ORACLE)!.canonical
-  for (let i = 0; i < TIER0_OBLIGATIONS; i += 1)
-    binding.port.register(
-      {
-        origin: COVERAGE_ORIGIN,
-        method: 'GET',
-        pathTemplate: `/api/o${i}`,
-        actorRole: ACTOR,
-        oracleFamily,
-        paramOrBodyShapeHash: paramShapeHash([]),
-      },
-      0,
-    )
   const world: PilotWorld = {
     plants,
     stats,
@@ -172,7 +124,7 @@ function setupWorld(plants: ReadonlySet<PilotPlant>, stats: PilotStats): PilotWo
     siblingsEntered: new Map(),
     exclusiveLive: new Map(),
     sharedOwnerLeases: new Map(),
-    binding,
+    verdicts: verdictRecorder({ origin: COVERAGE_ORIGIN, actor: ACTOR, n: PROBED_OPERATIONS }),
     // A fake clock ticking once per recovery decision: the grace window admits exactly two waits.
     policy: { graceMs: 2, pollMs: 0, now: () => world.clock++ },
     clock: 0,
@@ -323,66 +275,41 @@ async function leaseBatch(w: PilotWorld, ctx: StepContext): Promise<void> {
   await ctx.concurrently(tasks)
 }
 
-// ---- tier-0 ledger ----------------------------------------------------------------------------------------------
+// ---- prove attempt ledger -----------------------------------------------------------------------------------------
 
-interface LedgerView {
-  readonly attempts: ReadonlyMap<string, number>
-  readonly unattempted: number
-}
-
-const tier0Unattempted = (w: PilotWorld): number =>
-  w.binding.port.frontier().pending.filter(o => o.tier === 0 && o.attempts === 0).length
-
-const viewLedger = (w: PilotWorld): LedgerView => ({
-  attempts: new Map(w.binding.port.exportSnapshot().obligations.map(o => [o.key, o.attempts])),
-  unattempted: tier0Unattempted(w),
-})
-
-/** Tap one verdict through the coverage seam (`observeProofScript`); the dry-run plant drops the dry-run stage. */
+/** Tap one verdict through the production recorder (`recordProveVerdict`); the dry-run plant drops the dry-run stage. */
 function tapVerdict(w: PilotWorld, index: number, outcome: ProofScriptOutcome): void {
   if (w.plants.has('dry_run_counts_attempt') && outcome.failedStage === PROVE_DRY_RUN_STAGE) {
     const { failedStage: _dropped, ...stageless } = outcome
-    return w.binding.observeProofScript(stageless, `ex-${index}`)
+    return w.verdicts.record(stageless, index)
   }
-  w.binding.observeProofScript(outcome, `ex-${index}`)
+  w.verdicts.record(outcome, index)
 }
 
 type VerdictKind = 'kernel_round' | 'dry_run' | 'transport_outage'
 
-/** Record one verdict and check the attempt / tier-0 invariants across it. */
+/** Record one verdict and check the attempt invariants across it. */
 function settleVerdict(
   w: PilotWorld,
   index: number,
   kind: VerdictKind,
   outcome: ProofScriptOutcome,
 ): void {
-  const before = viewLedger(w)
+  const before = w.verdicts.attempts()
   tapVerdict(w, index, outcome)
-  const after = viewLedger(w)
-  const key = [...before.attempts.keys()][index]!
-  if (kind === 'kernel_round') {
-    check(
-      after.attempts.get(key) === before.attempts.get(key)! + 1,
-      'inv:kernel_round_counts_attempt',
-      () => `ex-${index}: attempts ${before.attempts.get(key)} -> ${after.attempts.get(key)}`,
-    )
-    return
-  }
+  const after = w.verdicts.attempts()
   const id =
-    kind === 'dry_run'
-      ? 'inv:dry_run_never_drains_tier0'
-      : 'inv:transport_outage_never_drains_tier0'
-  for (const [k, n] of before.attempts)
+    kind === 'kernel_round'
+      ? 'inv:kernel_round_counts_attempt'
+      : kind === 'dry_run'
+        ? 'inv:dry_run_never_counts_attempt'
+        : 'inv:transport_outage_never_counts_attempt'
+  for (const [i, n] of before.entries())
     check(
-      after.attempts.get(k) === n,
+      after[i] === n + (kind === 'kernel_round' && i === index ? 1 : 0),
       id,
-      () => `${outcome.reasonCode}: attempts ${n} -> ${after.attempts.get(k)}`,
+      () => `ex-${i} ${outcome.reasonCode}: attempts ${n} -> ${after[i]}`,
     )
-  check(
-    after.unattempted >= before.unattempted,
-    id,
-    () => `tier0Unattempted ${before.unattempted} -> ${after.unattempted}`,
-  )
 }
 
 const KERNEL_VERDICTS: readonly Omit<ProofScriptOutcome, 'oracle' | 'round'>[] = [
@@ -456,7 +383,7 @@ const SCENARIOS: readonly TransportScenario[] = [
 
 async function proveThroughTransport(w: PilotWorld, ctx: StepContext): Promise<void> {
   const [index, scenario, k] = [
-    ctx.draw(TIER0_OBLIGATIONS),
+    ctx.draw(PROBED_OPERATIONS),
     SCENARIOS[ctx.draw(SCENARIOS.length)]!,
     ctx.draw(3),
   ]
@@ -521,7 +448,7 @@ function pilotModel(
         run: (w, ctx) => {
           w.stats.dryRuns += 1
           const reasonCode = ctx.draw(2) === 0 ? 'dry_run_contract_gaps' : 'dry_run_ready'
-          settleVerdict(w, ctx.draw(TIER0_OBLIGATIONS), 'dry_run', {
+          settleVerdict(w, ctx.draw(PROBED_OPERATIONS), 'dry_run', {
             ...{ confirmed: false, oracle: ORACLE, round: 1 },
             ...{ failedStage: PROVE_DRY_RUN_STAGE, reasonCode },
           })
@@ -532,7 +459,7 @@ function pilotModel(
         name: 'prove_kernel_round',
         run: (w, ctx) => {
           w.stats.kernelRounds += 1
-          const index = ctx.draw(TIER0_OBLIGATIONS)
+          const index = ctx.draw(PROBED_OPERATIONS)
           settleVerdict(w, index, 'kernel_round', kernelVerdict(ctx.draw(KERNEL_VERDICTS.length)))
         },
       },
@@ -541,7 +468,6 @@ function pilotModel(
     teardown: w => {
       w.runAbort.abort()
       w.quiesce.disposeRun(w.runKey)
-      w.binding.dispose()
     },
     invariants: w => {
       for (const [origin, holders] of w.holders)
@@ -593,7 +519,7 @@ describe('stateful sim: engine-seam pilot over real lease / recovery / ledger co
         trials: 0,
       })
       assert.equal(report.kind, 'failed')
-      assert.equal(report.kind === 'failed' && report.origin.id, 'inv:dry_run_never_drains_tier0')
+      assert.equal(report.kind === 'failed' && report.origin.id, 'inv:dry_run_never_counts_attempt')
     } finally {
       if (prior === undefined) delete process.env.KOVO_SIM_REPLAY
       else process.env.KOVO_SIM_REPLAY = prior
@@ -609,7 +535,7 @@ describe('stateful sim: planted bugs are caught, shrunk and replayed', () => {
     })
     assert.equal(report.kind, 'failed')
     if (report.kind !== 'failed') return
-    assert.equal(report.origin.id, 'inv:dry_run_never_drains_tier0', report.rendered)
+    assert.equal(report.origin.id, 'inv:dry_run_never_counts_attempt', report.rendered)
     assert.ok(report.trace.steps.length <= 3, report.rendered)
     assert.match(report.token, /^ksim1_[A-Za-z0-9_-]+$/)
     assert.deepEqual(decodeReplayToken(report.token), report.trace)

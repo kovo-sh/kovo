@@ -28,8 +28,8 @@ export interface ProofConfirmEscalation {
   readonly calibration: ProofConfirmCalibration | null
   /** Host-observed role denials whose route no confirmed receipt of this run covers. */
   readonly unconfirmedRoleDenials: number
-  /** Distinct `METHOD pathTemplate` routes of still-owed tier-0 coverage obligations. */
-  readonly tier0FrontierRoutes: number
+  /** Operations something named and no request of the run has reached. */
+  readonly unsentOperations: number
   /** Other confirmed receipts of this run. */
   readonly siblingReceipts: number
   readonly runway: ProofConfirmRunway

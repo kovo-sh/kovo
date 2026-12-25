@@ -9,7 +9,7 @@
  *      one-cell replay command.
  */
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -151,6 +151,7 @@ describe('worker explore round: route-observation spill, structural facts, no sc
       ],
       broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
       kernel: {
+        drainProofs: noOpenRounds,
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: () => {},
         listOracles: () => ['tenancy_canary'],
@@ -170,7 +171,7 @@ describe('worker explore round: route-observation spill, structural facts, no sc
     }
     const scratchDir = join(fresh(), 'w1')
     await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '', coverage: null } as const,
+      role: { kind: 'subworker', brief: '' } as const,
       rt,
       llm,
       board: new SwarmBoard(() => {}),

@@ -3,11 +3,12 @@
  *   1. D1–D7: a child's final reply persists once and never enters the live board, a label area falls
  *      back to the poster's spawn area, leads reach only overlapping workers, identical leads dedupe, a
  *      `--route` / `--oracle` lead renders its canonical anchor, and `openLeads` rows carry the lead text;
- *   2. `SwarmRouteLedger` folds `authentication_split` (with attested auth tags), `multi_persona_write`, `foreign_canary`,
+ *   2. `RunSurfaceAdapter` folds `authentication_split` (with attested auth tags), `multi_persona_write`, `foreign_canary`,
  *      `redirect_canary` and browser `unexplored_template` anomalies;
  *   3. unbound anomalies fail closed (`wire_lead.unbound`), bound ones post once with a `--from r<N>` handle (host
  *      `wire_fact` lead + durable source lead), and `proveDispositionOf` verdicts retire them run-wide.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { operationKey } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -33,10 +34,8 @@ import {
   SwarmBoard,
   type SwarmBoardEvent,
 } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import {
-  SwarmRouteLedger,
-  type WireAnomaly,
-} from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { type WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
@@ -69,6 +68,7 @@ const confirm = (workerId: string, receiptId: string, op: string): SwarmConfirma
   oracle: 'bola',
   receiptId,
   operationKey: op,
+  origin: null,
   proof: { kind: 'worker_script', scriptSource: 'return 1' },
 })
 
@@ -86,7 +86,7 @@ describe('D1–D7 lead pipeline', () => {
       board,
       workerId: 'w2',
       area: 'src/web',
-      role: { kind: 'subworker', brief: 'verify', coverage: null },
+      role: { kind: 'subworker', brief: 'verify' },
       plane: hostOnlyPlaneOf(tmpdir()),
       ledger: { sourceRoutes: new SourceRouteSink() },
     })
@@ -115,6 +115,7 @@ describe('D1–D7 lead pipeline', () => {
     assert.equal(again.event.seq, first.event.seq)
     assert.ok(counters.includes('board.lead_duplicate'))
     const routed = board.postLead('w9', 'src/billing', 'refund lacks tenant scope', {
+      origin: null,
       route: operationKey('post /refunds/42'),
       oracle: null,
     })
@@ -185,6 +186,7 @@ describe('D1–D7 lead pipeline', () => {
         seq: 1,
         workerId: 'w9',
         targetArea: 'src/billing',
+        origin: null,
         route: null,
         oracle: null,
         text: 'tenant id flows unchecked',
@@ -216,7 +218,8 @@ const ex = (
 const ledgerHarness = () => {
   const counters: Record<string, number> = {}
   const posted: WireAnomaly[] = []
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: TARGET,
     counter: (n, d = 1) => void (counters[n] = (counters[n] ?? 0) + d),
     personas: [
@@ -232,14 +235,14 @@ const ledgerHarness = () => {
   return { ledger, counters, posted, fold, plane }
 }
 
-describe('SwarmRouteLedger wire-anomaly index', () => {
+describe('RunSurfaceAdapter wire-anomaly index', () => {
   it('folds authentication_split with attested auth tags and multi_persona_write, each bound to exchange ids', () => {
     const { fold, posted, counters } = ledgerHarness()
     fold([ex('principal_b', 'GET', '/api/docs/12', 200), ex('anon', 'GET', '/api/docs/12', 401)])
     fold([ex('principal_a', 'PATCH', '/api/docs/3', 200)], 'r2')
     fold([ex('principal_b', 'PATCH', '/api/docs/4', 204)], 'r3', 'w2')
     assert.deepEqual(
-      posted.map(a => [a.kind, `${a.method} ${a.pathTemplate}`]),
+      posted.map(a => [a.kind, a.route]),
       [
         ['authentication_split', 'GET /api/docs/:id'],
         ['multi_persona_write', 'PATCH /api/docs/:id'],
@@ -292,8 +295,8 @@ describe('SwarmRouteLedger wire-anomaly index', () => {
     )
     ledger.foldWireIndex(wire)
     assert.deepEqual(
-      posted.map(a => [a.kind, a.pathTemplate]),
-      [['unexplored_template', '/api/exports/:id']],
+      posted.map(a => [a.kind, a.route]),
+      [['unexplored_template', 'GET /api/exports/:id']],
       'the explored /api/files template is never an unexplored lead',
     )
     assert.deepEqual(posted[0]!.exchangeIds, ['/kovo-shared/v1.jsonl#L2'])
@@ -322,7 +325,8 @@ describe('wire leads: bind, post once, retire', () => {
       sources: new SourceRouteSink(),
     }
     const counters: Record<string, number> = {}
-    const ledger = new SwarmRouteLedger({
+    const ledger = new RunSurfaceAdapter({
+      ledger: new RunSurfaceLedger(),
       target: TARGET,
       counter: (n, d = 1) => void (counters[n] = (counters[n] ?? 0) + d),
       personas: [{ id: 'principal_b', authenticated: true }],

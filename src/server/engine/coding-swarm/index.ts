@@ -5,9 +5,8 @@
  * durable transcript and worker shell pool; this module owns the lifecycle and the Layer 1/2 event contract:
  *
  *   - resources close BEFORE completion is reported (durable transcript flushed + closed, sandbox turns aborted, the
- *     seam's worker shell pool + repo bash closed) and the run's `rt.coverage` ledger is mirrored onto its durable frontier, so
- *     `closeRunSession` persists it in `reports.body.coverageSummary` (open rows = the `--resume-run` snapshot the
- *     next bridge re-owes);
+ *     seam's worker shell pool + repo bash closed) and the run's `rt.surfaceLedger` is checkpointed onto its durable frontier, so
+ *     `closeRunSession` summarizes it in `reports.body.coverageSummary` and a resumed run's bridge reads it back;
  *   - `v9.option7.completed` (+ `seam.onComplete`) or `v9.option7.failed` (+ `seam.onError`, carrying the typed
  *     `settlement` of `run-failure-settlement.ts`) is emitted once; a failed run still reports the bridge's measured
  *     `brokerRefusals` / `engineCounters` (snapshotted before close);

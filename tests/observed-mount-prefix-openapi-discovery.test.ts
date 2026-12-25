@@ -1,7 +1,7 @@
 /**
  * Observed-mount-prefix served OpenAPI discovery: a context-mounted app whose root `/openapi.json` is a 404 but whose
  * auth URL / root redirect / live wire paths reveal `/app-ctx/...` gets its spec probed under the mount (conventional
- * locations, self-named `/app-ctx/app-ctx.json`, RFC 8288 `Link: rel="service-desc"` targets followed to the spec).
+ * locations, RFC 8288 `Link: rel="service-desc"` targets followed to the spec).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -63,14 +63,9 @@ describe('core mount-prefix inference', () => {
 })
 
 describe('mounted spec probe plan', () => {
-  it('probes conventional and self-named locations under every ancestor, then the root', () => {
+  it('probes the conventional locations under every ancestor, then the root', () => {
     const plan = buildMountedSpecProbePlan(['/app-ctx/api/v1'])
-    for (const p of [
-      '/app-ctx/api-docs',
-      '/app-ctx/app-ctx.json',
-      '/app-ctx/api/openapi.json',
-      '/openapi.json',
-    ])
+    for (const p of ['/app-ctx/api-docs', '/app-ctx/api/openapi.json', '/openapi.json'])
       assert.ok(plan.directPaths.includes(p), p)
     assert.ok(
       !plan.directPaths.includes('/app-ctx/api/api/openapi.json'),
@@ -79,6 +74,7 @@ describe('mounted spec probe plan', () => {
     assert.ok(
       plan.directPaths.indexOf('/app-ctx/api-docs') < plan.directPaths.indexOf('/openapi.json'),
     )
+    assert.ok(!plan.directPaths.includes('/app-ctx/app-ctx.json'), 'no spec named after its mount')
     assert.ok(!plan.directPaths.some(p => p.includes('swagger-ui')), 'no Swagger-UI page guesses')
     assert.deepEqual(
       plan.linksetPaths,

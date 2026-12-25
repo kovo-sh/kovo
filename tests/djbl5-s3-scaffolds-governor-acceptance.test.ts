@@ -31,6 +31,7 @@ import {
 } from '../src/server/engine/run-provider-circuit.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { PROTOCOL_FRAMING_HEADERS } from '../src/server/protocol/operation-ir.ts'
+import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
 
 function sharedRouter() {
   const clock = { t: 1_000_000 }
@@ -129,6 +130,7 @@ function seamHarness(onComplete: (result: unknown) => void): V9Option7ExecutionS
       event: () => undefined,
       run: (id: string) => ({ id, approvedPersonaIds: ['victim'], budgetUsd: 5, spentUsd: 0 }),
     },
+    frontierStore: NO_FRONTIER_STORE,
     v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
     allowedOrigins: ['http://app.test:8080'],
     principals: [

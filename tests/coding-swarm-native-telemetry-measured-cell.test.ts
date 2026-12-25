@@ -7,7 +7,7 @@
  *       loop emits `tool_batch.*`;
  *   (c) terminal metrics are `measured` (with the seam's numbers) or explicitly `unavailable`, never a silent `0`.
  */
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -17,7 +17,6 @@ import { after, describe, it } from 'node:test'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { snapshotTerminalMetrics } from '../src/server/app/run-cell.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
-import { UNTRACKED_COVERAGE_FACTS } from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import { runToolCallBatch } from '../src/server/engine/coding-swarm/tool-surface.ts'
@@ -115,6 +114,7 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
         factLogCount: () => 0,
       },
       kernel: {
+        drainProofs: noOpenRounds,
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: () => {}, // no durable run board in this harness
         listOracles: () => ['cross_tenant_read'],
@@ -175,7 +175,6 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
       llm,
       board,
       refusedWrites: new RefusedWriteFrontier(),
-      coverage: UNTRACKED_COVERAGE_FACTS,
       ledger,
       target: `${ORIGIN}/`,
       sessionPrefix: 'run-c46-s4a',

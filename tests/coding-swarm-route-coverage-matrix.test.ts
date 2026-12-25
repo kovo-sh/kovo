@@ -4,9 +4,10 @@
  *   - the Root spills `/kovo-shared/route-coverage.json` atomically and appends the live route count + path to the
  *     `[host progress]` footer tail, never gating `finish_scan`;
  *   - `seedDeclaredRoutes` lists the plane's declared-spec `openapi-routes.jsonl` rows (`planeOpenapiRoutesOf`, file
- *     order) as `discoveredRoutes` with zero `wire-index.jsonl` frames;
- *   - a declared route stays spelled as its spec spells it beside the mounted paths the wire answered.
+ *     order) as `declared_spec` operations with zero `wire-index.jsonl` frames;
+ *   - a declared route keeps its own path beside the mounted paths the wire answered.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -29,10 +30,11 @@ import {
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
-  SwarmRouteLedger,
-  type LedgerPersona,
-} from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
-import { discoveredOps } from './helpers/route-coverage.ts'
+  RunSurfaceAdapter,
+  type RunSurfaceAdapterOptions,
+} from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { discoveredOps, liveRoutes } from './helpers/route-coverage.ts'
+import { emptySurfaceHost, EMPTY_TALLY, surfaceRow } from './helpers/root-surface-host.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const NOW = 1_000_000
@@ -47,7 +49,7 @@ const tmp = (): string => {
 }
 
 /** Owner and peer in two tenants, a lower role in the owner's tenant, an intermediate role in the peer's tenant. */
-const PERSONAS: readonly LedgerPersona[] = [
+const PERSONAS: readonly RunSurfaceAdapterOptions['personas'][number][] = [
   { id: 'owner', authenticated: true },
   { id: 'peer', authenticated: true },
   { id: 'lower', authenticated: true },
@@ -83,10 +85,11 @@ const specRow = (method: string, pathTemplate: string): OpenapiRouteRow => ({
   paramSlots: [],
 })
 
-describe('SwarmRouteLedger declared-spec seeding', () => {
+describe('RunSurfaceAdapter declared-spec seeding', () => {
   it('lists the plane openapi-routes.jsonl rows as discovered with zero wire-index frames', () => {
     const counts = new Map<string, number>()
-    const ledger = new SwarmRouteLedger({
+    const ledger = new RunSurfaceAdapter({
+      ledger: new RunSurfaceLedger(),
       target: TARGET,
       counter: (n, d = 1) => void counts.set(n, (counts.get(n) ?? 0) + d),
       personas: PERSONAS,
@@ -107,16 +110,17 @@ describe('SwarmRouteLedger declared-spec seeding', () => {
     assert.deepEqual(planeOpenapiRoutesOf(plane), rows, 'the published rows read back verbatim')
     ledger.seedDeclaredRoutes(planeOpenapiRoutesOf(plane))
     assert.deepEqual(discoveredOps(ledger), [
-      'DELETE /api/docs/{docId}',
+      'DELETE /api/docs/:id',
       'POST /api/docs',
       'GET /api/docs',
-      'GET /api/docs/{docId}',
+      'GET /api/docs/:id',
     ])
     assert.equal(counts.get('route_ledger.declared_routes_seeded'), 4)
   })
 
-  it('a mounted probe leaves every declared spelling verbatim', () => {
-    const ledger = new SwarmRouteLedger({
+  it('a mounted probe leaves every declared path alone', () => {
+    const ledger = new RunSurfaceAdapter({
+      ledger: new RunSurfaceLedger(),
       target: TARGET,
       counter: () => {},
       personas: PERSONAS,
@@ -141,13 +145,13 @@ describe('SwarmRouteLedger declared-spec seeding', () => {
     })
     assert.deepEqual(discoveredOps(ledger), [
       'GET /api/v1/items/:id',
-      'GET /users/{userId}',
-      'GET /admin/users/{userId}',
-      'GET /{slug}',
+      'GET /users/:id',
+      'GET /admin/users/:id',
+      'GET /:id',
     ])
     assert.deepEqual(
-      ledger.coverage().liveRoutes.map(r => r.op),
-      ['GET /app-context/api/v1/items/:id', 'GET /admin/users/:id', 'GET /app-context/:id'],
+      liveRoutes(ledger).map(r => r.op),
+      ['GET /admin/users/:id', 'GET /app-context/api/v1/items/:id', 'GET /app-context/:id'],
     )
   })
 })
@@ -172,8 +176,9 @@ function rootOf(routes: RouteCoverageFacts) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({ tier0Open: [] }),
-    sourceModulesProgress: () => ({ inspected: 1, total: 4, dirsTouched: 1, dirsTotal: 3 }),
+    ...emptySurfaceHost(),
+    anchoredDirs: () => routes.anchoredDirs,
+    surfaceTally: () => ({ ...EMPTY_TALLY, wireSent: 1, live: 1 }),
     routeCoverage: () => routes,
     spendUsd: () => 0.25,
     elapsedSec: () => 30,
@@ -192,10 +197,9 @@ function rootOf(routes: RouteCoverageFacts) {
 }
 
 const FACTS: RouteCoverageFacts = {
-  sentRoutes: [],
-  discoveredRoutes: [],
-  untouchedDirs: ['lib', 'src/admin'],
-  liveRoutes: [{ op: 'GET /api/docs/:id', statuses: [200], liveExemplar: '/api/docs/7' }],
+  operations: [surfaceRow('GET /api/docs/:id', { state: 'sent', liveExemplar: '/api/docs/7' })],
+  mounts: [],
+  anchoredDirs: ['lib/', 'src/admin/'],
 }
 
 describe('Root route-coverage spill and footer', () => {
@@ -210,7 +214,7 @@ describe('Root route-coverage spill and footer', () => {
     const before = root.hostFacts()
     assert.match(
       before,
-      / dirs_touched=1\/3 route_ledger=unbound live_routes=1 verbs_sent=unbound$/,
+      / anchored_dirs=2 route_ledger=0d\/1s unsent_operations=0 live_routes=1 verbs_sent\([^)]*\)$/,
       'no path cited before a spill',
     )
     const hostDir = tmp()

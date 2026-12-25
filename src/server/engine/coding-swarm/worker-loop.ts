@@ -11,7 +11,12 @@
 import { SWARM_ROOT_EMPTY_RESPONSE_RESETS } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import { settleDeadlineMs } from '../../core/budgets/run-safety-budgets-deadline.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../../verify/coding-prove/kovo-run-grammar.ts'
-import { confirmedSubjectOf, settledOracleOf } from './prove-rejection-disposition.ts'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import {
+  attestedOriginOf,
+  confirmedSubjectOf,
+  settledOracleOf,
+} from './prove-rejection-disposition.ts'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
@@ -145,6 +150,8 @@ export function createSwarmRunLedger(): SwarmRunLedger {
 export interface MinimalConfirmation {
   readonly oracle: string
   readonly subject: string | null
+  /** The origin the host recorded its probe on (`null`: none attested). */
+  readonly origin: CanonicalOrigin | null
   readonly receiptId: string
 }
 
@@ -725,7 +732,9 @@ class MinimalCodingWorker {
       // A universal proof (bare `--prove`) boards the one oracle its set settlement confirmed.
       const settled = settledOracleOf(oracle, outcome)
       const subject = confirmedSubjectOf(outcome, args.op ?? undefined)
-      this.boardConfirmation({ oracle: settled, subject, receiptId: outcome.receiptId }, script)
+      const origin = attestedOriginOf(outcome)
+      const { receiptId } = outcome
+      this.boardConfirmation({ oracle: settled, subject, origin, receiptId }, script)
     }
     if (r.confirmed && outcome.escalation)
       rt.telemetry.recordCounter('coding_prove.confirm_escalation_rendered')

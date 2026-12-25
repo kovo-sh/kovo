@@ -7,10 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  tenancyRouteForMethod,
-  tenancyRouteForOperation,
-} from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { tenancyRouteForOperation } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import {
@@ -70,14 +67,12 @@ describe('b) reads are classified by the shared protocol decoder, never by metho
     assert.equal(decodedRequestOf(gql(2, GQL_WRITE)).isReadOperation, false)
   })
 
-  it('the tenancy route follows the decoded operation; a bare method keeps the method rule', () => {
+  it('the tenancy route follows the decoded operation', () => {
     assert.equal(tenancyRouteForOperation({ isReadOperation: true }).canonical, 'cross_tenant_read')
     assert.equal(
       tenancyRouteForOperation({ isReadOperation: false }).canonical,
       'cross_tenant_write',
     )
-    assert.equal(tenancyRouteForMethod('POST').canonical, 'cross_tenant_write')
-    assert.equal(tenancyRouteForMethod('GET').canonical, 'cross_tenant_read')
   })
 })
 

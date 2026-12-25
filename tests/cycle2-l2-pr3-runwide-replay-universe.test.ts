@@ -6,6 +6,7 @@
  *   2. a wire lead cites the qualified id, so the reader of another worker's lead never replays its own `r<N>`;
  *   3. the round footer states the tapped `universe=fork|canonical` and nothing when a send was not tapped.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -22,10 +23,8 @@ import {
 import { RunReplayStore } from '../src/server/engine/coding-swarm/run-replay-store.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
-import {
-  renderWireAnomaly,
-  SwarmRouteLedger,
-} from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { renderWireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import {
   createSwarmRunLedger,
   type MinimalSwarmRuntime,
@@ -41,6 +40,8 @@ import {
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import { operationKey } from './helpers/branded-seams.ts'
 
 const PERSONAS = { alice: { headers: { 'x-persona': 'alice' }, tenant: 't1', role: 'member' } }
 const dir = mkdtempSync(join(tmpdir(), 'kovo-c2l2-pr3-'))
@@ -107,7 +108,7 @@ describe('run-wide <worker>:r<N> replay', () => {
       },
     }
     await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '', coverage: null },
+      role: { kind: 'subworker', brief: '' },
       ...{ rt, llm, ledger, workerId },
       board: new SwarmBoard(() => {}),
       area: 'whole-target',
@@ -187,7 +188,8 @@ describe('run-wide <worker>:r<N> replay', () => {
 
   it('a wire lead cites the qualified id', () => {
     const lead = renderWireAnomaly({
-      ...{ kind: 'principal_split', method: 'GET', pathTemplate: '/api/a', detail: 'd' },
+      ...{ kind: 'principal_split', route: operationKey('GET /api/a'), detail: 'd' },
+      servedBy: { origin: toCanonicalOrigin('http://app-a.test')!, target: true },
       exchangeIds: ['x1'],
       origin: { kind: 'round', workerId: 'w1', roundId: 'r3' },
     })
@@ -198,7 +200,8 @@ describe('run-wide <worker>:r<N> replay', () => {
 describe('raw universe footer', () => {
   async function footerOf(roundId: string, forkUniverse?: ProveForkUniversePort, tapped = true) {
     const rt = await seam(forkUniverse)
-    const ledger = new SwarmRouteLedger({
+    const ledger = new RunSurfaceAdapter({
+      ledger: new RunSurfaceLedger(),
       target: live.origin,
       counter: () => {},
       personas: [{ id: 'alice', authenticated: true }],

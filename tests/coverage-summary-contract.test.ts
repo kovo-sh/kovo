@@ -87,9 +87,8 @@ test('the live producer always satisfies the reader', () => {
     ],
     moduleRoutes: [{ method: 'GET', pathTemplate: '/b', sourceFile: 'openapi.json' }],
     observed: [{ ...route, pathAndQuery: '/a', count: 2 }],
-    obligations: [],
+    operations: [],
     stopReason: 'completed',
-    secrets: [],
   })
   assert.deepEqual(readRunCoverageSummary(persisted(built)), { kind: 'valid', summary: built })
 })

@@ -20,6 +20,7 @@ import {
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import type { SwarmConfirmationInput } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const newBoard = () => new SwarmBoard(() => assert.fail('no truncation expected'))
 const agentic = (workerId: string, receiptId: string, op: string): SwarmConfirmationInput => ({
@@ -28,6 +29,7 @@ const agentic = (workerId: string, receiptId: string, op: string): SwarmConfirma
   oracle: 'bola',
   receiptId,
   operationKey: op,
+  origin: null,
   proof: { kind: 'worker_script', scriptSource: 'return 1' },
 })
 
@@ -68,13 +70,14 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
   it('lists every lead note in board order without its kind / audience tags; other notes never appear', () => {
     const board = newBoard()
     board.postLead('w9', 'src/billing', 'lead', {
+      origin: null,
       route: operationKey('GET /billing'),
       oracle: null,
     })
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src' })
     board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
     board.markConfirmed(agentic('w2', 'r1', 'GET /billing'))
-    board.postLead('w1', 'src', 'second', { route: null, oracle: 'bola' })
+    board.postLead('w1', 'src', 'second', { origin: null, route: null, oracle: 'bola' })
     const rows = boardLeadRows(board.readDeltaSince(0).events)
     assert.deepEqual(
       rows.map(({ seq: _seq, ...row }) => row),
@@ -82,11 +85,19 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
         {
           workerId: 'w9',
           targetArea: 'src/billing',
+          origin: null,
           route: operationKey('GET /billing'),
           oracle: null,
           text: 'lead',
         },
-        { workerId: 'w1', targetArea: 'src', route: null, oracle: 'bola', text: 'second' },
+        {
+          workerId: 'w1',
+          targetArea: 'src',
+          origin: null,
+          route: null,
+          oracle: 'bola',
+          text: 'second',
+        },
       ],
     )
     assert.ok(rows[0]!.seq < rows[1]!.seq)
@@ -114,14 +125,7 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
       forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
       authenticatedPersonaSends: () => [],
       personaExchanges: () => [],
-      openFrontier: () => ({ tier0Open: [] }),
-      sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-      routeCoverage: () => ({
-        sentRoutes: [],
-        discoveredRoutes: [],
-        untouchedDirs: [],
-        liveRoutes: [],
-      }),
+      ...emptySurfaceHost(),
       spendUsd: () => 0,
       elapsedSec: () => 1,
       counter: n => void counters.push(n),
@@ -135,7 +139,11 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
       leadPacket: () => null,
       now: () => 0,
     })
-    board.postLead('w9', 'src', 'lead', { route: operationKey('GET /api'), oracle: 'bola' })
+    board.postLead('w9', 'src', 'lead', {
+      origin: null,
+      route: operationKey('GET /api'),
+      oracle: 'bola',
+    })
     assert.match(root.hostFacts(), / board_leads=1 /)
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src/api' })
     board.markConfirmed(agentic('w1', 'r1', 'GET /api'))

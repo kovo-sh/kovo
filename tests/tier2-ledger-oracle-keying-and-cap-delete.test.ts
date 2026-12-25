@@ -8,6 +8,7 @@
  *   3. the selector persists every admissible lead and every distinct-object alternate witness (no pre-persistence cap);
  *   4. route-ledger settlement is keyed by oracle: one oracle's verdict never retires (nor pre-empts) a `foreign_canary`.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -15,10 +16,8 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
-import {
-  SwarmRouteLedger,
-  type WireAnomaly,
-} from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { type WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
   createHostVerifiedExchangeWitness,
@@ -487,7 +486,8 @@ const FOREIGN = {
 function routeLedger() {
   const counters: Record<string, number> = {}
   const posted: WireAnomaly[] = []
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: ORIGIN,
     counter: (n, d = 1) => void (counters[n] = (counters[n] ?? 0) + d),
     personas: [
@@ -502,7 +502,7 @@ function routeLedger() {
     ledger.foldExplore({ workerId: 'w1', roundId, exchanges, personaCount: 2, plane })
   return { ledger, counters, posted, fold }
 }
-const settle = (ledger: SwarmRouteLedger, oracle: string, opId: string, confirmed: boolean) =>
+const settle = (ledger: RunSurfaceAdapter, oracle: string, opId: string, confirmed: boolean) =>
   ledger.settleProve(
     proveDispositionOf(
       { oracle, opId },
@@ -525,7 +525,7 @@ describe('oracle-keyed swarm route settlement', () => {
     settle(ledger, 'access_control', 'GET /api/b/1', true)
     fold([sighting('principal_b', 'GET', '/api/b/2', 200, { foreignCanaryHits: [FOREIGN] })], 'r2')
     assert.deepEqual(
-      posted.map(a => `${a.kind} ${a.method} ${a.pathTemplate}`),
+      posted.map(a => `${a.kind} ${a.route}`),
       ['foreign_canary GET /api/a/:id', 'foreign_canary GET /api/b/:id'],
     )
     assert.equal(counters['wire_lead.settled_before_post'], undefined)

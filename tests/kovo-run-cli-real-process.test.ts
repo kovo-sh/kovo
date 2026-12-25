@@ -100,7 +100,7 @@ async function realBashWorkspace(t: TestContext): Promise<SwarmWorkspace> {
 async function runCommands(
   t: TestContext,
   commands: readonly string[],
-  role: SwarmSessionRole = { kind: 'subworker', brief: '', coverage: null },
+  role: SwarmSessionRole = { kind: 'subworker', brief: '' },
 ) {
   const proofs: ProofScriptInput[] = []
   const explores: ExploreScriptInput[] = []
@@ -269,14 +269,6 @@ test('each command kind takes its one host path through the shim', async t => {
   )
 })
 
-test('an unbounded session appends its role facts, and no line at all without any', async t => {
-  const coverage = {
-    untouchedDirs: () => ['src/admin', 'src/billing'],
-    sourceModulesProgress: () => ({ inspected: 1, total: 9, dirsTouched: 1, dirsTotal: 3 }),
-  }
-  const explorer = { kind: 'subworker', brief: '', coverage } as const
-  const facts = await runCommands(t, ['true', 'true'], explorer)
-  assert.equal(facts.progress.length, 1, 'the unchanged facts are never repeated')
-  assert.match(facts.progress[0]!, /unbounded.* · unread_dirs=2\/3: src\/admin, src\/billing$/)
+test('a sub-worker without a bound appends no progress line', async t => {
   assert.deepEqual((await runCommands(t, ['true', 'true'])).progress, [])
 })

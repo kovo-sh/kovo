@@ -28,6 +28,7 @@ import type {
   ProofScriptOutcome,
   ProofScriptTimelineExchange,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { RejectReasonCode } from '../../core/ports/reject-reason-codes.ts'
 import {
   operationPartsOf,
@@ -58,6 +59,8 @@ export interface ProveDisposition {
   readonly kind: ProveDispositionKind
   /** The settled `METHOD /path/template[?dispatch][#protocol-op]`; `null` when the prove named no method-exact one. */
   readonly operation: CanonicalOperationKey | null
+  /** The origin the host recorded the decisive probe on; `null` when it attests none. */
+  readonly origin: CanonicalOrigin | null
   /** The oracle the verdict settled through (`settledOracleOf`). */
   readonly oracle: string
   /** The machine reason the verdict recorded (`classifyProveSettlement`), `null` when none. */
@@ -138,7 +141,7 @@ export function settledOracleOf(
 /** The settled verdict's host-attested facts the operation key reads before any `--op` the prove named. */
 type AttestedOperation = Pick<
   ProofScriptOutcome,
-  'probeMethod' | 'probeDispatch' | 'probeProtocolOp' | 'pathTemplate' | 'decisive'
+  'probeMethod' | 'probeDispatch' | 'probeProtocolOp' | 'probeOrigin' | 'pathTemplate' | 'decisive'
 > &
   Partial<Pick<ProofScriptOutcome, 'oracle'>>
 
@@ -183,8 +186,14 @@ export const confirmedSubjectOf = (
 ): CanonicalOperationKey | null =>
   receiptOperationOf(outcome) ?? (op === undefined ? null : parseCanonicalOperationKey(op))
 
+/** The origin the host recorded the decisive probe on (`null`: none attested). */
+export const attestedOriginOf = (
+  outcome: Pick<ProofScriptOutcome, 'probeOrigin'>,
+): CanonicalOrigin | null =>
+  outcome.probeOrigin === undefined ? null : toCanonicalOrigin(outcome.probeOrigin)
+
 /** The operation the verdict's own host record attests: the confirmed receipt's probe, else the rejection's decisive one. */
-function attestedOperationOf(outcome: AttestedOperation): CanonicalOperationKey | null {
+export function attestedOperationOf(outcome: AttestedOperation): CanonicalOperationKey | null {
   const receipt = receiptOperationOf(outcome)
   if (receipt !== null) return receipt
   const probe = outcome.decisive?.probe ?? null
@@ -253,5 +262,6 @@ export function proveDispositionOf(
       ? { kind: 'actor', persona: probingActorOf(outcome) }
       : { kind: 'operation' }
   })()
-  return { kind, operation, oracle, reasonCode: settlement.reasonCode, scope }
+  const origin = attestedOriginOf(outcome)
+  return { kind, operation, origin, oracle, reasonCode: settlement.reasonCode, scope }
 }

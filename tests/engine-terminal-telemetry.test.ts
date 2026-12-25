@@ -38,6 +38,7 @@ import type {
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -52,7 +53,8 @@ const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const ZERO_TERMINAL = {
   provesAuthz: 0,
   provesNonAuthz: 0,
-  tier0Open: 0,
+  refusedWritesOpen: 0,
+  unsentOperations: 0,
   personaAuthDegradedActive: 0,
   wireIndexFrames: 0,
 }
@@ -128,6 +130,7 @@ describe('seam bridge: checkpoints + structured stop reason', () => {
     const seam = {
       hostRuntime: liveHostRuntime,
       v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
+      frontierStore: NO_FRONTIER_STORE,
       storage: {
         event: (
           _r: string | null,
@@ -259,7 +262,8 @@ describe('coordinator host summary survives every exit', () => {
     for (const name of [
       'proves.authz',
       'proves.non_authz',
-      'frontier.tier0_open',
+      'refused_writes_open',
+      'surface.unsent_operations',
       'persona_auth.degraded_active',
       'wire_index_frames',
       'workers_stopped',

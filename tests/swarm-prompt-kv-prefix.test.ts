@@ -160,7 +160,7 @@ describe('Root system prompt: shared Script API, progress fields and runway guid
     )
     assert.match(
       head,
-      /left: \$<usd> \(<pct>%\) \/ <sec>s.*confirmed: .*tier0_open: .*source_modules: /s,
+      /left: \$<usd> \(<pct>%\) \/ <sec>s.*confirmed: .*anchored_dirs: .*unsent_operations: /s,
     )
     assert.ok(head.includes(ROOT_RUNWAY_FRAMING), 'static runway framing sits in the Root head')
     assert.equal(staticHead(child).includes(ROOT_RUNWAY_FRAMING), false, 'children get no framing')

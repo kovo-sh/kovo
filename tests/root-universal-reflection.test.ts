@@ -14,6 +14,7 @@ import {
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const NOW = 1_000_000
 const EXIT_NUDGE = /finish_scan again|to finish|or continue|stop now|wrap up/
@@ -45,27 +46,7 @@ function orchestrator(f: Facts) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({
-      tier0Open: [
-        {
-          key: 'k-a',
-          parentKey: null,
-          method: 'GET',
-          pathTemplate: '/api/a',
-          oracleFamily: 'idor',
-          handlerRef: null,
-          attempts: 0,
-          outcome: 'open',
-        },
-      ],
-    }),
-    sourceModulesProgress: () => ({ inspected: 4, total: 4, dirsTouched: 0, dirsTotal: 0 }),
-    routeCoverage: () => ({
-      sentRoutes: [],
-      discoveredRoutes: [],
-      untouchedDirs: [],
-      liveRoutes: [],
-    }),
+    ...emptySurfaceHost(),
     spendUsd: () => f.spendUsd ?? 1.44,
     elapsedSec: () => 310,
     counter: name => void counters.push(name),
@@ -140,8 +121,8 @@ describe('C49 6B (c): [host progress] reports the explicit remaining runway', ()
     assert.equal(
       root.hostFacts(),
       'left=$4.56 (76%) / 890s active_children=0 active_provers=0 idle_worker_slots=0 max_children=0 proves_run=5 (authz=3 non_authz=2) ' +
-        'confirmed=1 (authz=1 non_authz=0) tier0_open=1 source_modules=4/4 dirs_touched=0/0 ' +
-        'route_ledger=unbound live_routes=0 verbs_sent=unbound',
+        'confirmed=1 (authz=1 non_authz=0) anchored_dirs=0 ' +
+        'route_ledger=0d/0s unsent_operations=0 live_routes=0 verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0)',
     )
   })
 

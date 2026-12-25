@@ -75,8 +75,11 @@ test('one engine run delivers the live route count and the file holding the path
     waited,
     /"unassignedLeads": 0,\s*"liveRoutes": 4,\s*"routeCoverageFile": "[^"]*route-coverage\.json"/,
   )
-  const coverage = texts.find(c => c.includes('"liveRoutes": ['))
+  const coverage = texts.find(c => c.includes('"operations": ['))
   assert.ok(coverage, 'the file the summary names reads back')
   assert.match(coverage, /"liveExemplar": "\/ctx\/api\/items\/7"/)
-  assert.match(coverage, /"op": "POST \/ctx\/api\/items\/:id\/share",\s*"origin": "served_spec"/)
+  assert.match(
+    coverage,
+    /"op": "POST \/ctx\/api\/items\/:id\/share",\s*"origin": "[^"]+",\s*"state": "\w+",\s*"sources": \[\s*"served_spec"/,
+  )
 })

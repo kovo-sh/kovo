@@ -7,6 +7,7 @@
  *   - `verbs_sent` counts each answered send once, whether or not the hop tap saw it;
  *   - the scoring objective is unchanged and the Root's opening carries no stay-solo cue.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -29,7 +30,7 @@ import {
   SESSION_OPENING_TAIL,
   type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,
@@ -37,6 +38,7 @@ import type {
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { tappedHop } from './helpers/route-hops.ts'
+import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -182,10 +184,9 @@ const ZERO: RootFooterFacts = {
   authenticatedSends: [],
   surfaceCollapse: '',
   boardLeads: 0,
-  tier0Open: 0,
-  sourceModules: { inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 },
-  routeLedger: { discovered: 0, wireSent: 0, verbsSent: {} },
-  liveRoutes: 0,
+  refusedWrites: 0,
+  anchoredDirs: 0,
+  surface: EMPTY_TALLY,
   routeCoverageFile: '/kovo-shared/route-coverage.json',
 }
 
@@ -194,7 +195,9 @@ describe('footer segments', () => {
     const footer = renderRootFooter(ZERO)
     for (const seg of [
       'proves_run=0 (authz=0 non_authz=0)',
-      'dirs_touched=0/0',
+      'anchored_dirs=0',
+      'route_ledger=0d/0s',
+      'unsent_operations=0',
       'live_routes=0',
       'verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0)',
       'route_coverage=/kovo-shared/route-coverage.json',
@@ -207,19 +210,19 @@ describe('footer segments', () => {
     )
   })
 
-  test('verbs_sent lists the standard methods, then any other; an unbound ledger says so', () => {
+  test('verbs_sent lists the standard methods, then any other', () => {
     const verbsSent = { REPORT: 1, DELETE: 2, GET: 41 }
     const footer = renderRootFooter({
       ...ZERO,
-      routeLedger: { discovered: 0, wireSent: 3, verbsSent },
+      surface: { ...EMPTY_TALLY, wireSent: 3, verbsSent },
     })
     assert.ok(footer.includes(' verbs_sent(GET=41 POST=0 PUT=0 PATCH=0 DELETE=2 REPORT=1)'), footer)
-    assert.match(renderRootFooter({ ...ZERO, routeLedger: null }), / verbs_sent=unbound/)
   })
 })
 
 test('verbs_sent counts every answered send once: tapped, repeated, and untapped', () => {
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: TARGET,
     counter: () => {},
     personas: [{ id: 'alice', authenticated: true }],

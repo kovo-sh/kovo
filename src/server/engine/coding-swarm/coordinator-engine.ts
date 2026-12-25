@@ -42,15 +42,8 @@ import { reconcileBoardLedger } from './host-confirmation-boarding.ts'
 import { absorbRootProviderOutages } from './root-provider-outage.ts'
 import { RoundProjections } from './round-projections.ts'
 import { RunRoundLedger } from './run-round-ledger.ts'
-import { SwarmRouteLedger } from './swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from './seam-surface-adapter.ts'
 import { postWireFactLead } from './source-leads.ts'
-import {
-  coverageFactsOf,
-  UNTRACKED_COVERAGE_FACTS,
-  untrackedCoverageFacts,
-  withRefusedWriteFrontier,
-  type CoverageFacts,
-} from './root-coverage-frontier.ts'
 import { RefusedWriteFrontier, refusedWriteLeadSink } from './refused-write-lead.ts'
 import { withRootIdentity } from './seam-worker-identity.ts'
 import { planeOpenapiRoutesOf } from './seam-surface.ts'
@@ -137,8 +130,8 @@ interface AgenticContext {
   /** The run's one board (Root, sub-workers). */
   readonly board: SwarmBoard
   readonly ledger: SwarmRunLedger
-  /** The run's one route ledger, fed by the hop tap since the run opened. */
-  readonly routeLedger: SwarmRouteLedger
+  /** The run's one surface-ledger adapter, fed by the hop tap since the run opened. */
+  readonly routeLedger: RunSurfaceAdapter
   readonly gate: RunStopGate
   readonly failures: unknown[]
   /** The target origin's broker-fed liveness: relabels unconfirmed proves `infra_unavailable` once lost. */
@@ -147,9 +140,7 @@ interface AgenticContext {
   readonly now: () => number
   /** Every non-dry-run kernel prove of the Root or a sub-worker, split by oracle class. */
   readonly provesRun: { authz: number; nonAuthz: number }
-  /** The host coverage ledger's frontier facts; `null` when the runtime tracks none. */
-  readonly coverageFacts: CoverageFacts | null
-  /** Refused shared-explore writes still owed an isolated round (Tier-0 rows appended to the coverage frontier). */
+  /** Refused shared-explore writes no isolated round has sent since. */
   readonly refusedWrites: RefusedWriteFrontier
   /** Settlement facts the agentic phase measures before its scratch is released (read by the host summary). */
   readonly settlement: { wireIndexFrames: number }
@@ -233,18 +224,17 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       withinBudget: () => gate.open(),
       onTurnBudget: () => gate.stop('turn_budget'),
     })
-    const tracked = ctx.coverageFacts ?? untrackedCoverageFacts(counter)
-    const coverage = withRefusedWriteFrontier(tracked, ctx.refusedWrites)
-    const { routeLedger } = ctx
+    const { routeLedger, refusedWrites } = ctx
+    const { sourceRoutes } = ctx.ledger
     const rounds = new RunRoundLedger({
       srt,
       liveness: ctx.liveness,
       routeLedger,
       receiptCapsules: ctx.receiptCapsules,
-      refusedWrites: ctx.refusedWrites,
+      refusedWrites,
       provesRun: ctx.provesRun,
       counter,
-      untouchedDirs: () => coverage.untouchedDirs(),
+      anchoredDirs: () => sourceRoutes.anchoredDirs(),
       wireIndexFile: () => wireIndexFile,
       spillRouteCoverage: () => orchestrator.spillRouteCoverage(),
     })
@@ -254,8 +244,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       rt: art,
       llm,
       board: ctx.board,
-      refusedWrites: ctx.refusedWrites,
-      coverage,
+      refusedWrites,
       ledger: ctx.ledger,
       target: cfg.target,
       sessionPrefix: srt.runId ?? CODING_SWARM_COORDINATOR_ID,
@@ -278,7 +267,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       board: ctx.board,
       rootId: ROOT_ID,
       hostMemory: srt.hostMemory(),
-      leadPacket: leadPacketReader(ctx.ledger.sourceRoutes, toolOutputMaxBytes, counter),
+      leadPacket: leadPacketReader(sourceRoutes, toolOutputMaxBytes, counter),
       now: ctx.now,
       host: {
         launch: spec => p.launch(spec),
@@ -298,14 +287,15 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         authenticatedPersonaSends: () =>
           authenticatedPersonaSends(ctx.ledger.sendsByPersona, srt.personas),
         personaExchanges: () => personaExchangeCounts(ctx.ledger.sendsByPersona, srt.personas),
-        ...coverage,
+        refusedWrites: () => refusedWrites.rows(),
+        anchoredDirs: () => sourceRoutes.anchoredDirs(),
+        surfaceTally: () => routeLedger.tally(),
         routeCoverage: () => rounds.routeCoverage(),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),
         counter,
       },
     })
-    orchestrator.bindRouteLedger(() => routeLedger.tally())
     const { maxChildren, source } = orchestrator.topology
     counter(`root.topology.${source}`)
     counter('root.max_children', maxChildren)
@@ -324,12 +314,12 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     ctx.factMirror.bindPlane(scratch.shared)
     ctx.receiptCapsules.bindPlane(scratch.shared)
     const repoRoot = srt.repo?.rootDir ?? null
-    ctx.ledger.sourceRoutes.bind({ repoRoot, plane: scratch.shared, routeLedger })
+    sourceRoutes.bind({ repoRoot, plane: scratch.shared, routeLedger })
     orchestrator.bindSharedPlane(scratch.shared) // `finish_scan` spills `/kovo-shared/finish-facts.json`
     spillFinalCoverage = () => orchestrator.spillRouteCoverage()
     routeLedger.seedDeclaredRoutes(planeOpenapiRoutesOf(scratch.shared.hostDir)) // raw coverage only
     routeLedger.seedServedSpecDocuments(srt.phase0SpecDocuments)
-    // `route-coverage.json` carries `untouchedDirs` and the declared-spec ops from turn 0.
+    // `route-coverage.json` carries the declared-spec operations from turn 0.
     orchestrator.spillRouteCoverage()
     const brief = renderRootBriefFor({ ctx, scratch, maxChildren })
     let rootExit: MinimalWorkerStopReason | null = null
@@ -340,7 +330,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       ws: SwarmWorkspace | undefined,
       dir: string,
     ) => {
-      const refused = refusedWriteLeadSink(ctx.board, ctx.refusedWrites, workerId, counter)
+      const refused = refusedWriteLeadSink(ctx.board, refusedWrites, workerId, counter)
       const root = await runMinimalCodingWorker({
         rt: withRootIdentity(art, workerId, refused),
         // A soft provider outage is slept through within the run horizon; anything else still throws (`root_failed`).
@@ -393,6 +383,8 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     try {
       await pool?.drain()
       pool?.dispose()
+      // A round an abandoned child left behind still settles on the ledgers, the board and the scratch below.
+      await settleOpenRounds(ctx)
       // The run's last coverage totals: the drained proves are in.
       new RoundProjections('prove', counter).run('route_coverage', undefined, spillFinalCoverage)
       // The run-shared wire index after every scout round (read before the scratch / workspace is released).
@@ -405,19 +397,32 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
   }
 }
 
-/** The engine's terminal facts for the host summary (a frontier read failure propagates to the summary's guard). */
+/**
+ * Refuse new kernel rounds and join the ones still in flight, before anything they settle on is read or released. A
+ * failed drain fails the run closed, but never costs the teardown behind it.
+ */
+async function settleOpenRounds({ srt, failures, counter }: AgenticContext): Promise<void> {
+  try {
+    await srt.kernel.drainProofs()
+  } catch (err) {
+    counter('kernel.drain_failed')
+    failures.push(err)
+  }
+}
+
+/** The engine's terminal facts for the host summary (a ledger read failure propagates to the summary's guard). */
 function terminalFacts(
   provesRun: { readonly authz: number; readonly nonAuthz: number },
-  coverage: CoverageFacts | null,
+  routeLedger: RunSurfaceAdapter,
   refused: RefusedWriteFrontier,
   authNotes: PersonaAuthNotesBinding,
   settlement: { readonly wireIndexFrames: number },
 ): HostRunTerminalFacts {
-  const facts = withRefusedWriteFrontier(coverage ?? UNTRACKED_COVERAGE_FACTS, refused)
   return {
     provesAuthz: provesRun.authz,
     provesNonAuthz: provesRun.nonAuthz,
-    tier0Open: facts.openFrontier().tier0Open.length,
+    refusedWritesOpen: refused.rows().length,
+    unsentOperations: routeLedger.tally().unsent,
     personaAuthDegradedActive: authNotes.degradedActive(),
     wireIndexFrames: settlement.wireIndexFrames,
   }
@@ -475,12 +480,13 @@ async function runCodingSwarmCoordinator(
   facts.observeBoard(board)
   const authNotes = bindPersonaAuthNotes(srt, board, counter)
   const ledger = createSwarmRunLedger()
-  // C98 M1a + Flash W1: every hop and explore round of the run lands in ONE route ledger / anomaly index; each bound,
+  // C98 M1a + Flash W1: every hop and explore round of the run lands in the run's ONE surface ledger; each bound,
   // unretired anomaly is posted once as a host `wire_fact` lead the Root reads on its board.
   const sources = ledger.sourceRoutes
   const wireLeads = { rt: srt, board, workerId: HOST_ID, area: ROOT_AREA, sources }
-  const routeLedger = new SwarmRouteLedger({
+  const routeLedger = new RunSurfaceAdapter({
     target: cfg.target,
+    ledger: srt.surfaceLedger,
     counter,
     personas: srt.personas ?? [],
     onAnomaly: a => postWireFactLead(wireLeads, a),
@@ -500,7 +506,6 @@ async function runCodingSwarmCoordinator(
   if (cfg.signal?.aborted) upstreamAbort()
   else cfg.signal?.addEventListener('abort', upstreamAbort, { once: true })
   const provesRun = { authz: 0, nonAuthz: 0 }
-  const coverageFacts = coverageFactsOf(srt)
   const refusedWrites = new RefusedWriteFrontier()
   const settlement = { wireIndexFrames: 0 }
   let bodyCompleted = false
@@ -523,7 +528,7 @@ async function runCodingSwarmCoordinator(
         receiptCapsules,
         refusedWrites,
       }
-      agentic = await runAgentic({ ...shared, ...live, provesRun, coverageFacts, settlement })
+      agentic = await runAgentic({ ...shared, ...live, provesRun, settlement })
     }
     failures.push(...reconcileBoardLedger(board, ledger))
     // `INFRA-GUARD: a`: zero / near-zero worker shell success fails the run closed (`infra_dead_shell`).
@@ -550,7 +555,7 @@ async function runCodingSwarmCoordinator(
     gate.dispose() // teardown, never a trip (no `stop_gate.run_end`)
     // The host summary runs BEFORE the transcript flush, so a flush error never skips it (or the cleanup below).
     try {
-      const terminal = terminalFacts(provesRun, coverageFacts, refusedWrites, authNotes, settlement)
+      const terminal = terminalFacts(provesRun, routeLedger, refusedWrites, authNotes, settlement)
       facts.emitHostSummary(hostRt.telemetry, {
         distinct2xxOps: ledger.ok2xxOps.size,
         stopReason,

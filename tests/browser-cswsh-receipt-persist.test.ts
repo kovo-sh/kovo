@@ -41,6 +41,7 @@ import { loopbackBrokerSend, loopbackPersonaInfos } from './helpers/universal-pr
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
 
 const RUN_ID = 'cswsh-receipt-persist'
 const SESSION = 'principal-a-session-0123456789abcdef'
@@ -194,6 +195,7 @@ async function proveAndPersist(t: TestContext, policy: OriginPolicy) {
     {
       runId: RUN_ID,
       seam: {
+        frontierStore: NO_FRONTIER_STORE,
         hostRuntime: liveHostRuntime,
         browser: bindLiveSeamBrowser(browser, grant, [origin], () => {
           throw new Error('unused: the script opens no same-origin page')

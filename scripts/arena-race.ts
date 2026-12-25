@@ -24,7 +24,7 @@
  * `--target-urls` base URL, then `engine.run(rt, cfg)` executes. Per-target errors are caught and reported without
  * aborting the remaining cells in the race.
  *
- * Scorecard: `ENGINE | CONFIRMED | NON_AUTHZ | TWIN_FP | … | TIER0% | CONVERGED` with a strict clean-twin
+ * Scorecard: `ENGINE | CONFIRMED | NON_AUTHZ | TWIN_FP | … | UNSENT/OPS` with a strict clean-twin
  * veto — any engine with >= 1 confirmed finding on a clean twin is disqualified, whatever its recall. `--dry-run`
  * prints the full JSON race plan (placement matrix, resolved engines, budget, smoke preflight) and runs nothing.
  * First-Contact Liveness preflight (FIX-SPIKE-QUALITY a): before a live race burns the matrix, every experiment
@@ -37,7 +37,7 @@
  * Graceful stop (`lib/arena-graceful-stop.ts`): `--timeout-sec` (per cell) / SIGTERM / SIGINT stop the running cell
  * with a host-attested partial result (`stopReason: wall_clock | signal`); `--out` is written before the first cell.
  * Fairness gate (ARENA-FAIRNESS-GATE a): every cell records `stopReason` + `budgetUsd` (in-process cells also the host
- * `rt.getCoverageSummary()`, read before dispose: C39-E7); the target is probed before and after every cell
+ * `rt.surfaceLedger`, read before dispose: C39-E7); the target is probed before and after every cell
  * (any non-5xx answer = alive) and a target that dies is `target_died` (excluded from scoring, never scored as 0). `PREMATURE_NON_BUDGET_STOP`, `TARGET_LIVENESS_LOST`, `COHORT_ASYMMETRY`, or
  * `TWIN_CELL_FAILED` turn the `WINNER:` line into `INCONCLUSIVE (FAIRNESS_VIOLATION: ...)`. `PERSONA_AUTH_DEAD`
  * (`lib/arena-persona-liveness.ts`, `--auth-check-path`) fails a cell before any LLM call.

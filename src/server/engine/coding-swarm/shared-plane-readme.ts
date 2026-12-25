@@ -143,21 +143,23 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     path: S('route-ledger.jsonl'),
     writer: 'every explore round of every worker, one appended line per exchange',
     schema:
-      '{workerId, roundId, method, pathTemplate, persona, status, bytes, bodyDigest, redirectLocationTemplate, ' +
-      'origin, fork, opId}',
-    oneLiner: `jq -r '[.method, .pathTemplate, .persona, .status] | @tsv' ${S('route-ledger.jsonl')} | sort -u`,
+      '{workerId, roundId, origin, method, pathTemplate, persona, status, bytes, bodyDigest, ' +
+      'redirectLocationTemplate, fork, opId}',
+    oneLiner: `jq -r '[.origin, .method, .pathTemplate, .persona, .status] | @tsv' ${S('route-ledger.jsonl')} | sort -u`,
   },
   {
     path: S('route-coverage.json'),
     writer:
-      'the host at boot, after every explore round and at finish_scan (rewritten whole; raw facts, never a gate). ' +
-      'discoveredRoutes keep the spelling of their spec or source (a source route registered once a served spec names ' +
-      'one base path is listed under it); liveRoutes shows the paths the deployment answers on',
+      'the host at boot, after every round and at finish_scan (rewritten whole; raw facts, never a gate). One ' +
+      'operations row per operation and origin, parameters and ids as :id. A source route stays as the source spells ' +
+      'it: when the app serves it under a base path, mounts names the path seen and the sent row shows the mounted one. ' +
+      'phase resumed: seen by an earlier session of this run; prior_run: by the run this one resumed',
     schema:
-      '{liveRoutes: [{op, statuses, liveExemplar}], sentRoutes: [{op, sightings: [{persona, status, ' +
-      "locationTemplate}]}], discoveredRoutes: [{op, origin: 'declared_spec'|'served_spec'|'wire_index'|" +
-      "'source_attested'}], untouchedDirs}",
-    oneLiner: `jq -r '.liveRoutes[] | [.op, .liveExemplar] | @tsv' ${S('route-coverage.json')}`,
+      "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
+      "'source_attested'], authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
+      'locationTemplate, workerId, roundId, exchangeId}], proofs: [{phase, oracle, persona, outcome, reasonCode, ' +
+      'receiptId, attempts}], liveExemplar}], mounts: [{kind, origin, path}], anchoredDirs}',
+    oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,
   },
   {
     path: S(SEED_MANIFEST_FILE),

@@ -35,6 +35,7 @@
 import { createHash } from 'node:crypto'
 import type { Finding } from '../../../domain.ts'
 import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../../core/budgets/run-safety-budgets-swarm.ts'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
 import {
   operationPartsOf,
@@ -106,12 +107,14 @@ export type SwarmNoteAudience =
  * whose `operationKey` is that operation (and whose oracle matches a non-null `oracle`) settles the lead.
  */
 export interface LeadAnchor {
+  /** The origin serving `route`; `null`: the poster named none (a bare `METHOD /path`), so the route alone decides. */
+  readonly origin: CanonicalOrigin | null
   readonly route: CanonicalOperationKey | null
   readonly oracle: string | null
 }
 
 /** A lead naming no exact operation (a free-text hand-off): never settled by a confirmation. */
-export const UNANCHORED_LEAD: LeadAnchor = { route: null, oracle: null }
+export const UNANCHORED_LEAD: LeadAnchor = { origin: null, route: null, oracle: null }
 
 /** `postLead` result: the appended lead, or the earlier identical lead (same area, route, posted path and text hash). */
 export type LeadPost =
@@ -122,11 +125,16 @@ export type LeadPost =
  * Whether a confirmation's `operationKey` is the lead's exact route: method-exact, and the same path template (or one
  * template matching the other's concrete path). A lead naming a dispatch query or protocol op takes only that operation;
  * one naming the bare URL takes any operation on it. A key that is not `METHOD /path` (an oracle name, a bare path, an
- * absolute URL) never matches: an unrelated confirmation never settles a lead.
+ * absolute URL) never matches: an unrelated confirmation never settles a lead. A lead that names its origin takes only
+ * an operation attested on that origin (one attesting none, `null`, is no proof about it).
  */
-export function operationMatchesLeadRoute(route: string, operationKey: string): boolean {
-  const lead = parseCanonicalOperationKey(route)
-  const confirmed = parseCanonicalOperationKey(operationKey)
+export function operationMatchesLeadRoute(
+  anchor: { readonly origin: string | null; readonly route: string },
+  operation: { readonly origin: string | null; readonly operationKey: string },
+): boolean {
+  if (anchor.origin !== null && anchor.origin !== operation.origin) return false
+  const lead = parseCanonicalOperationKey(anchor.route)
+  const confirmed = parseCanonicalOperationKey(operation.operationKey)
   if (lead === null || confirmed === null) return false
   const a = operationPartsOf(lead)
   const b = operationPartsOf(confirmed)
@@ -170,6 +178,8 @@ export type SwarmBoardEvent =
       readonly receiptId: string
       /** The confirmed operation; `null` when the proof names none that is method-exact. */
       readonly operationKey: CanonicalOperationKey | null
+      /** The origin the host recorded its probe on (`null`: none attested). */
+      readonly origin: CanonicalOrigin | null
       /** The row's scrubbed receipt capsule (`withheld` names why none was written). */
       readonly capsule: ConfirmedCapsule
     }
@@ -274,7 +284,8 @@ function anchorTagOf(a: LeadAnchor): string {
 }
 
 /** A {@link LeadAnchor} with its free-text oracle trimmed (blank: `null`); its route was parsed when it was minted. */
-const trimmedAnchorOf = ({ route, oracle }: LeadAnchor): LeadAnchor => ({
+const trimmedAnchorOf = ({ origin, route, oracle }: LeadAnchor): LeadAnchor => ({
+  origin,
   route,
   oracle: oracle?.trim() || null,
 })
@@ -520,11 +531,11 @@ export class SwarmBoard {
     this.assertLive()
     const raw = targetArea.trim()
     if (raw.length === 0) throw new Error('SwarmBoard.postLead: target area is required')
-    const { route, oracle } = trimmedAnchorOf(anchor)
+    const { origin, route, oracle } = trimmedAnchorOf(anchor)
     const area = this.leadAreaOf(workerId, raw)
     const body = boundBoardEntryText(text, this.onTruncated)
     if (body.length === 0) throw new Error('SwarmBoard.postLead: text must be non-empty')
-    const key = `${area}\u0000${route ?? ''}\u0000${routePath ?? ''}\u0000${oracle ?? ''}\u0000${leadTextHash(text)}`
+    const key = `${area}\u0000${origin ?? ''}\u0000${route ?? ''}\u0000${routePath ?? ''}\u0000${oracle ?? ''}\u0000${leadTextHash(text)}`
     const prior = this.leadKeys.get(key)
     if (prior !== undefined) {
       this.count('board.lead_duplicate')
@@ -537,6 +548,7 @@ export class SwarmBoard {
       audience: 'lead',
       targetArea: area,
       routePath,
+      origin,
       route,
       oracle,
     })
@@ -590,7 +602,7 @@ export class SwarmBoard {
     const scope = trimmedAnchorOf(anchor)
     const body = boundBoardEntryText(plane.scrubber.scrub(text), this.onTruncated)
     if (body.length === 0) throw new Error('SwarmBoard.postFact: text must be non-empty')
-    const key = `${scope.route ?? ''}\u0000${scope.oracle ?? ''}\u0000${body}`
+    const key = `${scope.origin ?? ''}\u0000${scope.route ?? ''}\u0000${scope.oracle ?? ''}\u0000${body}`
     if (this.factTexts.has(key)) {
       plane.count('board.fact_duplicate')
       return null
@@ -622,8 +634,8 @@ export class SwarmBoard {
   }
 
   /**
-   * Record a kernel-settled confirmation (floor or agentic); `null` when its receipt id (or its `oracle` +
-   * `operationKey`) is already on the board, so one evidence set never scores twice. A NEW row writes its capsule
+   * Record a kernel-settled confirmation (floor or agentic); `null` when its receipt id (or its `oracle`,
+   * `origin` + `operationKey`) is already on the board, so one evidence set never scores twice. A NEW row writes its capsule
    * through the receipt plane first; a write the disk refuses is `withheld` on the row, never a lost confirmation.
    */
   markConfirmed(c: SwarmConfirmationInput): SwarmBoardEvent | null {
@@ -631,7 +643,8 @@ export class SwarmBoard {
     if (c.receiptId.length === 0)
       throw new Error('SwarmBoard.markConfirmed: a kernel receipt id is required')
     const operationKey = c.operationKey === null ? null : parseCanonicalOperationKey(c.operationKey)
-    const op = operationKey === null ? null : `${c.oracle}\u0000${operationKey}`
+    const op =
+      operationKey === null ? null : `${c.oracle}\u0000${c.origin ?? ''}\u0000${operationKey}`
     if (this.receipts.has(c.receiptId) || (op !== null && this.operations.has(op))) return null
     const capsule: ConfirmedCapsule =
       this.receiptPlane.kind === 'bound'
@@ -640,13 +653,14 @@ export class SwarmBoard {
     this.receipts.add(c.receiptId)
     if (op !== null) this.operations.add(op)
     this.bySeverity[confirmationSeverityOf(c) ?? 'uncalibrated'] += 1
-    const { workerId, oracle, receiptId } = c
+    const { workerId, oracle, receiptId, origin } = c
     const event = this.append({
       kind: 'confirmed',
       workerId,
       oracle,
       receiptId,
       operationKey,
+      origin,
       capsule,
     })
     this.postAttemptGroupConfirmed(event)

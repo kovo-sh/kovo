@@ -34,6 +34,7 @@ import {
   recordPhase0TransportDead,
   transportDeadOrigins,
 } from '../src/server/orchestration/planner/exec-recon-planner-state.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const NOW = 1_000_000
 const PERSONAS = [
@@ -69,25 +70,7 @@ function harness(ledger: Ledger, o: { proves?: number } = {}) {
     forbiddenShare: () => ({ forbidden: ledger.sends403, sends: ledger.sends }),
     authenticatedPersonaSends: () => authenticatedPersonaSends(ledger.sendsByPersona, PERSONAS),
     personaExchanges: () => [],
-    openFrontier: () => ({
-      tier0Open: Array.from({ length: 4 }, (_, i) => ({
-        key: `k${i}`,
-        parentKey: null,
-        method: 'GET',
-        pathTemplate: `/api/o${i}`,
-        oracleFamily: 'idor',
-        handlerRef: null,
-        attempts: 0,
-        outcome: 'open' as const,
-      })),
-    }),
-    sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    routeCoverage: () => ({
-      sentRoutes: [],
-      discoveredRoutes: [],
-      untouchedDirs: [],
-      liveRoutes: [],
-    }),
+    ...emptySurfaceHost(),
     spendUsd: () => state.spend,
     elapsedSec: () => 120,
     counter: name => void counters.push(name),
@@ -153,11 +136,10 @@ describe('(3) no runway hold: the first finish_scan is accepted on any seeded-se
     }
   })
 
-  it('a measured run with dead sessions and open tier-0 rows is accepted on call #1 too', async () => {
+  it('a measured run with dead sessions is accepted on call #1 too', async () => {
     const ledger = createSwarmRunLedger()
     sends(ledger, 'alice', [401])
     const h = harness(ledger, { proves: 2 })
-    assert.match(h.root.hostFacts(), / tier0_open=4 /)
     assert.deepEqual(await h.finish(), ACCEPTED)
     noCage(h.counters)
   })

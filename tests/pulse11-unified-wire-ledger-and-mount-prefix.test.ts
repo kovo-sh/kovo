@@ -1,19 +1,26 @@
 /**
- * PULSE11-P0 Stream 3 (Rung 1, hermetic, `$0`, < 5s), over the REAL `SwarmRouteLedger`:
+ * PULSE11-P0 Stream 3 (Rung 1, hermetic, `$0`, < 5s), over the REAL `RunSurfaceAdapter`:
  *
  *   (a) `recordHop` sights a prove round's tapped hops (a `GET / -> 302 -> GET /signin -> 200` redirect chain
  *       included) as plain sightings, one per distinct answer;
  *   (b) declared-spec routes stay spelled as the spec spells them, whatever mount the wire shows: the live paths and each
  *       route's origin carry the facts a reader joins them with.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import type { RouteHop } from '../src/server/engine/coding-swarm/swarm-hop-tap.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { tappedHop } from './helpers/route-hops.ts'
+import {
+  discoveredOps,
+  discoveredRoutes,
+  liveRoutes,
+  sentRoutes,
+} from './helpers/route-coverage.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -24,7 +31,8 @@ const route = (method: string, pathTemplate: string) => ({ method, pathTemplate 
 
 function ledgerOf() {
   const counters = new Map<string, number>()
-  const ledger = new SwarmRouteLedger({
+  const ledger = new RunSurfaceAdapter({
+    ledger: new RunSurfaceLedger(),
     target: 'http://app-a.test',
     counter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
     personas: [
@@ -38,7 +46,7 @@ function ledgerOf() {
 }
 
 /** Seed the browser wire-index spellings of `ops` (`METHOD /path`) as discovered, never explored. */
-function foldWireIndex(ledger: SwarmRouteLedger, ops: readonly string[]): void {
+function foldWireIndex(ledger: RunSurfaceAdapter, ops: readonly string[]): void {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-pulse11-'))
   dirs.push(dir)
   const file = join(dir, 'wire-index.jsonl')
@@ -70,7 +78,7 @@ describe('recordHop: prove hops are sightings, never settlements', () => {
     const { ledger } = ledgerOf()
     ledger.recordHop(hop('x1', 'anon', 'GET', '/', 302))
     ledger.recordHop(hop('x2', 'anon', 'GET', '/signin', 200))
-    assert.deepEqual(ledger.coverage().liveRoutes, [
+    assert.deepEqual(liveRoutes(ledger), [
       { op: 'GET /', statuses: [302], liveExemplar: null },
       { op: 'GET /signin', statuses: [200], liveExemplar: '/signin' },
     ])
@@ -80,7 +88,7 @@ describe('recordHop: prove hops are sightings, never settlements', () => {
     const { ledger } = ledgerOf()
     ledger.recordHop(hop('x1', 'anon', 'GET', '/signin', 200))
     ledger.recordHop(hop('x2', 'anon', 'GET', '/signin', 200))
-    const signin = ledger.coverage().sentRoutes.find(r => r.op === 'GET /signin')
+    const signin = sentRoutes(ledger).find(r => r.op === 'GET /signin')
     assert.equal(signin?.sightings.length, 1)
   })
 })
@@ -93,7 +101,9 @@ const MAP = [
   'POST /api/v1/users',
 ]
 
-describe('declared-spec routes stay verbatim beside the live mount', () => {
+const MAPPED = MAP.map(op => op.replace('{id}', ':id'))
+
+describe('declared-spec routes keep their own path beside the live mount', () => {
   const seeded = () => {
     const h = ledgerOf()
     h.ledger.seedDeclaredRoutes(MAP.map(op => route(...(op.split(' ') as [string, string]))))
@@ -104,21 +114,17 @@ describe('declared-spec routes stay verbatim beside the live mount', () => {
     const { ledger } = seeded()
     const wire = ['GET /ctx/api/v1/items', 'GET /ctx/api/v1/items/:id', 'GET /ctx/api/v1/users']
     foldWireIndex(ledger, wire)
-    assert.deepEqual(ledger.coverage().discoveredRoutes, [
-      ...MAP.map(op => ({ op, origin: 'declared_spec' })),
-      ...wire.map(op => ({ op, origin: 'wire_index' })),
+    assert.deepEqual(discoveredRoutes(ledger), [
+      ...MAPPED.map(op => ({ op, sources: ['declared_spec'] })),
+      ...wire.map(op => ({ op, sources: ['wire_index'] })),
     ])
   })
 
   test('a live mounted read is listed with its concrete path', () => {
     const { ledger } = seeded()
     ledger.recordHop(hop('x1', 'alice', 'GET', '/ctx/api/v1/items/9', 200))
-    const coverage = ledger.coverage()
-    assert.deepEqual(
-      coverage.discoveredRoutes.map(r => r.op),
-      MAP,
-    )
-    assert.deepEqual(coverage.liveRoutes, [
+    assert.deepEqual(discoveredOps(ledger), MAPPED)
+    assert.deepEqual(liveRoutes(ledger), [
       { op: 'GET /ctx/api/v1/items/:id', statuses: [200], liveExemplar: '/ctx/api/v1/items/9' },
     ])
   })

@@ -45,12 +45,13 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
-import { paramShapeHash } from '../src/server/core/coverage/host-coverage-ledger.ts'
-import { hydrateResumeRunFrontier } from '../src/server/engine/live-bootstrap.ts'
+import { readSurfaceCheckpoint } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
+import { resumeRunFrontierOnOpen } from '../src/server/orchestration/run-coverage-summary.ts'
 import { buildRunCoverageSummary } from '../src/server/orchestration/run-coverage-summary.ts'
 import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
+import type { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 
 /** A persona hop carries the broker's credential attestation, exactly as live egress forwards it. */
 const withBrokerAttestation = (
@@ -235,7 +236,9 @@ function harness(opts: HarnessOptions = {}): Harness {
       ...(opts.pool ? { workerShellPool: opts.pool } : {}),
       closeWorkerShellPool: async () => void h.order.push('closeWorkerShellPool'),
     },
-    ...(opts.frontierStore ? { frontierStore: opts.frontierStore } : {}),
+    frontierStore: opts.frontierStore
+      ? { kind: 'bound', options: opts.frontierStore }
+      : { kind: 'unbound', reason: 'unit_test' },
     transcript: { directory: dir, sessionId: 'session-1' },
     onTurn: (record: { turnsExecuted: number }) => void h.turns.push(record.turnsExecuted),
     getMetrics: () => ({
@@ -1450,191 +1453,120 @@ describe('coding swarm seam bridge: in-process exact-scrub needles', () => {
   })
 })
 
-describe('coding swarm seam bridge: earned-completion coverage port', () => {
-  const signature = (pathTemplate: string) => ({
-    origin: ORIGIN,
-    method: 'GET',
-    pathTemplate,
-    actorRole: 'peer',
-    oracleFamily: 'cross_tenant_read',
-    paramOrBodyShapeHash: paramShapeHash([]),
-  })
+describe('coding swarm seam bridge: the one surface ledger', () => {
   const frontierDb = (): string => {
-    const dir = mkdtempSync(join(tmpdir(), 'seam-coverage-'))
+    const dir = mkdtempSync(join(tmpdir(), 'seam-surface-'))
     dirs.push(dir)
     return join(dir, 'frontier.sqlite')
   }
   const summaryOf = (db: string, runId: string) => {
-    const store = new FrontierStore({ db, runId })
-    try {
-      return buildRunCoverageSummary({
-        routes: [],
-        moduleRoutes: [],
-        observed: [],
-        obligations: [...store.scan({ lane: 'lead' })],
-        stopReason: 'completed',
-        secrets: [],
-      })
-    } finally {
-      store.close()
-    }
-  }
-
-  it('exposes rt.coverage + rt.getCoverageSummary fed by broker hops and proof-script verdicts', async () => {
-    const store = recordStoreTransport()
-    const h = harness({
-      transport: async (req, n) =>
-        req.path === '/'
-          ? {
-              status: 200,
-              exchangeId: `ex-${n}`,
-              headers: {
-                'content-type': 'text/html',
-                link: '</api/orders>; rel="a", </api/invoices>; rel="b"',
-              },
-              bodyText: '<html></html>',
-            }
-          : store(req, n),
+    const saved = readSurfaceCheckpoint({ db, runId })
+    assert.equal(saved.kind, 'loaded')
+    return buildRunCoverageSummary({
+      routes: [],
+      moduleRoutes: [],
+      observed: [],
+      operations: saved.kind === 'loaded' ? saved.surface.operations : [],
+      stopReason: 'completed',
     })
+  }
+  const outcomesOf = (rt: { readonly surfaceLedger: RunSurfaceLedger }) =>
+    rt.surfaceLedger.snapshot().operations.flatMap(o => o.proofs.map(p => p.outcome))
+
+  it('records each FINAL verdict on the operation and origin its probe attests', async () => {
+    const h = harness({ transport: recordStoreTransport() })
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
     const rt = bridge.runtime
-    assert.equal(rt.getCoverageSummary().obligations, 0)
-    await rt.broker.send('victim', {
-      method: 'GET',
-      url: `${ORIGIN}/`,
-      round: { kind: 'no_round', reason: 'test' },
-    })
-    assert.ok((bridge.snapshot().counters['coverage.blackbox.discovery_edges'] ?? 0) > 0)
+    assert.deepEqual(rt.surfaceLedger.snapshot().operations, [])
     const ok = await rt.kernel.runProofScript(recordRead)
     assert.equal(ok.confirmed, true, JSON.stringify(ok))
+    assert.equal(ok.probeOrigin, ORIGIN)
     assert.equal(h.sunk.length, 1, 'the confirmation persisted through the run FindingSink')
-    const summary = rt.getCoverageSummary()
-    assert.equal(summary.byOutcome.confirmed, 1)
-    assert.equal(bridge.snapshot().counters['coverage.prove_outcomes_classified'], 1)
-    const registered = rt.coverage.register(signature('/api/never-linked'), 1)
-    assert.equal(registered.outcome, 'open')
-    assert.ok(rt.coverage.frontier().pending.some(o => o.key === registered.key))
-    assert.equal(bridge.snapshot().counters['coverage.frontier_unbound'], 1)
+    const [row, ...others] = rt.surfaceLedger.snapshot().operations
+    assert.deepEqual(others, [])
+    assert.equal(row?.identity.origin, ORIGIN)
+    assert.deepEqual(
+      row?.proofs.map(p => [p.outcome, p.receiptId, p.attempts]),
+      [['confirmed', ok.receiptId, 1]],
+    )
+    const { counters } = bridge.snapshot()
+    assert.equal(counters['surface.prove_outcome.confirmed'], 1)
+    assert.equal(counters['surface.checkpoint_unbound'], 1)
     const snap = await bridge.close()
-    assert.equal(snap.coverage.byOutcome.confirmed, 1)
-    assert.equal(snap.coverage.obligations, summary.obligations + 1)
+    assert.deepEqual(snap.coverage, { operations: 1, unsent: 0 })
   })
 
-  it('taps coverage on the FINAL settled proof-script verdict: a FindingSink rejection never counts confirmed', async () => {
+  it('a FindingSink rejection never records a confirmation', async () => {
     const unbound = harness({ transport: recordStoreTransport(), bindSink: false })
     const refused = buildCodingSwarmRuntimeFromSeam(unbound.seam, { id: 'run-1' })
     const rejected = await refused.runtime.kernel.runProofScript(recordRead)
     assert.equal(rejected.failedStage, 'finding_sink_settlement', JSON.stringify(rejected))
     assert.equal(rejected.reasonCode, 'host_receipt_sink_unbound')
-    assert.equal(
-      refused.snapshot().counters['coding_prove.confirmed'],
-      1,
-      'the host confirmed both rounds',
-    )
-    assert.equal(refused.runtime.getCoverageSummary().byOutcome.confirmed, 0)
-    assert.equal(refused.snapshot().counters['coverage.prove_outcomes_classified'], 1)
+    const { counters } = refused.snapshot()
+    assert.equal(counters['coding_prove.confirmed'], 1, 'the host confirmed both rounds')
+    assert.ok(!outcomesOf(refused.runtime).includes('confirmed'))
     await refused.close()
-    const h = harness({ transport: recordStoreTransport() })
-    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-2' })
-    const ok = await bridge.runtime.kernel.runProofScript(recordRead)
-    assert.equal(ok.confirmed, true, JSON.stringify(ok))
-    assert.equal(bridge.runtime.getCoverageSummary().byOutcome.confirmed, 1)
-    await bridge.close()
   })
 
-  it('mirrors the ledger onto the durable frontier the run report summarizes, and resumes its open rows', async () => {
+  it('checkpoints the ledger the run report summarizes, and a resumed run reads it back', async () => {
     const db = frontierDb()
     const h1 = harness({ transport: recordStoreTransport(), frontierStore: { db, runId: 'run-1' } })
     const first = buildCodingSwarmRuntimeFromSeam(h1.seam, { id: 'run-1' })
     await first.runtime.kernel.runProofScript(recordRead)
-    const open = first.runtime.coverage.register(signature('/api/never-linked'), 2)
-    const ledger = first.runtime.getCoverageSummary()
-    assert.equal(ledger.byOutcome.confirmed, 1)
+    const discovery = { source: 'served_spec', origin: ORIGIN, method: 'GET' } as const
+    first.runtime.surfaceLedger.recordDiscovery({ ...discovery, path: '/api/never-sent' })
     const closed = await first.close()
-    assert.equal(closed.counters['coverage.frontier_mirrored'], ledger.obligations)
+    assert.equal(closed.counters['surface.checkpoint_saved'], 1)
 
-    // `closeRunSession` builds `reports.body.coverageSummary` from exactly these frontier rows.
     const persisted = summaryOf(db, 'run-1')
-    assert.deepEqual(persisted.outcomes, ledger.byOutcome)
-    assert.equal(persisted.settledByTier.unattributed, 0)
-    assert.equal(persisted.openFrontierSnapshot?.length, ledger.byOutcome.open)
-    assert.ok(persisted.openFrontierSnapshot?.some(o => o.itemKey === `coverage:${open.key}`))
+    assert.equal(persisted.outcomes.confirmed, 1)
+    assert.deepEqual(persisted.settledByTier, { tier0: 0, tier1: 0, tier2: 1, unattributed: 0 })
 
-    // `--resume-run run-1`: the saved open snapshot hydrates the next run's frontier before its bridge opens.
-    const next = new FrontierStore({ db, runId: 'run-2' })
-    try {
-      hydrateResumeRunFrontier(next, persisted.openFrontierSnapshot ?? [])
-      const row = { lane: 'lead' as const, origin: ORIGIN, classSig: 'x', status: 'open' }
-      const base = { ...row, tieKey: 't', features: {}, attempts: 0 }
-      next.put({ ...base, itemKey: 'coverage:forged', payload: { tier: 1 } })
-      next.put({ ...base, itemKey: 'other-lead', payload: null })
-    } finally {
-      next.close()
-    }
+    // `--resume-run run-1`: the prior row is copied into run-2's own store before its bridge opens.
+    const events: string[] = []
+    const graph = {
+      frontierStore: { db, runId: 'run-2' },
+      storage: { event: (_id: string, kind: string) => void events.push(kind) },
+      trace: { count: () => {} },
+    } as unknown as Parameters<typeof resumeRunFrontierOnOpen>[0]
+    assert.deepEqual(resumeRunFrontierOnOpen(graph, 'run-2', 'run-1'), { operations: 2 })
+    assert.equal(resumeRunFrontierOnOpen(graph, 'run-2', 'run-1'), null, 'a held row is kept')
+    assert.deepEqual(events, ['seam.frontier.resumed'])
+
     const h2 = harness({ frontierStore: { db, runId: 'run-2' } })
     const resumed = buildCodingSwarmRuntimeFromSeam(h2.seam, { id: 'run-2' })
-    const pending = resumed.runtime.coverage.frontier().pending
-    assert.equal(pending.length, ledger.byOutcome.open)
-    assert.ok(pending.every(o => o.outcome === 'open'))
+    const { operations } = resumed.runtime.surfaceLedger.snapshot()
     assert.deepEqual(
-      pending.filter(o => o.key === open.key).map(o => [o.tier, o.pathTemplate]),
-      [[2, '/api/never-linked']],
+      operations.map(o => [o.identity.operation.key, o.sources, o.proofs.map(p => p.phase)]),
+      [
+        [operations[0]?.identity.operation.key, [], ['prior_run']],
+        ['GET /api/never-sent', ['served_spec'], []],
+      ],
     )
-    const counters = resumed.snapshot().counters
-    assert.equal(counters['coverage.frontier_resumed'], ledger.byOutcome.open)
-    assert.equal(counters['coverage.frontier_resume_rejected'], 1)
+    assert.equal(resumed.snapshot().counters['surface.checkpoint_operations_resumed'], 2)
     await resumed.close()
   })
 
-  it('resumes transient_error + blocked_missing_prereq rows with their attempts and never counts them settled', async () => {
+  it('a corrupt checkpoint resumes nothing and says so', async () => {
     const db = frontierDb()
-    const first = buildCodingSwarmRuntimeFromSeam(
-      harness({ frontierStore: { db, runId: 'run-1' } }).seam,
-      { id: 'run-1' },
-    )
-    const cov = first.runtime.coverage
-    const flaky = cov.register(signature('/api/flaky'), 1)
-    cov.settle(flaky.key, 'transient_error', 'upstream_timeout', null)
-    cov.settle(flaky.key, 'transient_error', 'upstream_timeout', null)
-    const parked = cov.register(signature('/api/parked'), 2)
-    cov.settle(parked.key, 'blocked_missing_prereq', 'missing_fixture', null)
-    const done = cov.register(signature('/api/done'), 0)
-    cov.settle(done.key, 'not_applicable', 'no_surface', null)
-    await first.close()
-
-    const persisted = summaryOf(db, 'run-1')
-    assert.equal(persisted.outcomes.transient_error, 1)
-    assert.equal(persisted.outcomes.blocked_missing_prereq, 1)
-    assert.deepEqual(persisted.settledByTier, { tier0: 1, tier1: 0, tier2: 0, unattributed: 0 })
-    assert.deepEqual(
-      persisted.openFrontierSnapshot?.map(o => [o.itemKey, o.status, o.attempts]).sort(),
-      [
-        [`coverage:${flaky.key}`, 'transient_error', 2],
-        [`coverage:${parked.key}`, 'blocked_missing_prereq', 1],
-      ],
-    )
-
-    const next = new FrontierStore({ db, runId: 'run-2' })
-    try {
-      hydrateResumeRunFrontier(next, persisted.openFrontierSnapshot ?? [])
-    } finally {
-      next.close()
-    }
-    const resumed = buildCodingSwarmRuntimeFromSeam(
-      harness({ frontierStore: { db, runId: 'run-2' } }).seam,
-      { id: 'run-2' },
-    )
-    const frontier = resumed.runtime.coverage.frontier()
-    assert.deepEqual(
-      frontier.pending.map(o => [o.key, o.outcome, o.attempts, o.tier]),
-      [[flaky.key, 'transient_error', 2, 1]],
-    )
-    assert.deepEqual(
-      frontier.blocked.map(o => [o.key, o.outcome, o.attempts, o.tier]),
-      [[parked.key, 'blocked_missing_prereq', 1, 2]],
-    )
-    assert.equal(resumed.snapshot().counters['coverage.frontier_resumed'], 2)
-    await resumed.close()
+    const store = new FrontierStore({ db, runId: 'run-1' })
+    store.put({
+      itemKey: 'surface-checkpoint',
+      lane: 'meta',
+      origin: '',
+      classSig: 'surface-checkpoint',
+      status: 'saved',
+      tieKey: 'surface-checkpoint',
+      features: {},
+      payload: { version: 2, operations: [{ op: 'GET /a' }], mounts: [] },
+      attempts: 0,
+    })
+    store.close()
+    const h = harness({ frontierStore: { db, runId: 'run-1' } })
+    const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
+    assert.deepEqual(bridge.runtime.surfaceLedger.snapshot().operations, [])
+    assert.equal(bridge.snapshot().counters['surface.checkpoint_invalid'], 1)
+    await bridge.close()
   })
 
   it('reports ledger counts on v9.option7.completed and persists them before seam.onComplete', async () => {
@@ -1646,7 +1578,12 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
       {
         id: 'coverage-engine',
         async run(rt, cfg) {
-          rt.coverage!.register(signature('/api/orders'), 1)
+          rt.surfaceLedger.recordDiscovery({
+            source: 'declared_spec',
+            origin: ORIGIN,
+            method: 'GET',
+            path: '/api/orders',
+          })
           return {
             engineId: 'coverage-engine',
             target: cfg.target,
@@ -1664,8 +1601,8 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
     )
     assert.equal(ok, true)
     const completed = h.events.find(e => e.kind === 'v9.option7.completed')!
-    const coverage = completed.detail['coverage'] as { obligations: number }
-    assert.equal(coverage.obligations, 1)
-    assert.equal(summaryOf(db, 'run-1').outcomes.open, 1)
+    assert.deepEqual(completed.detail['coverage'], { operations: 1, unsent: 1 })
+    const saved = readSurfaceCheckpoint({ db, runId: 'run-1' })
+    assert.equal(saved.kind === 'loaded' && saved.surface.operations.length, 1)
   })
 })

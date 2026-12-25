@@ -66,7 +66,6 @@ import {
 import {
   rootFooterFactsOf,
   rootHostSummaryOf,
-  type RootFrontierLead,
   type RootHostSummary,
   type RootSurface,
   type RootSurfaceHost,
@@ -96,10 +95,8 @@ import {
   spawnFocusFacts,
   type SpawnFocus,
 } from './root-spawn-focus.ts'
-import type { SourceDirCoverage } from './root-session.ts'
 import { readLedgerRows } from './source-leads.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
-import type { RouteLedgerTally } from './swarm-route-ledger.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
 import { forkBranchFactor } from './worker-prefix-fork.ts'
 import type { WorkerMode } from './worker-mode.ts'
@@ -222,8 +219,6 @@ export class RootOrchestrator {
   private unread: UnreadDelivery = NOTHING_UNREAD
   /** The run-shared plane `finish-facts.json` is spilled into (`null` until `bindSharedPlane`). */
   private plane: RunSharedPlane | null = null
-  /** Live route-ledger counts (`null` until `bindRouteLedger`). */
-  private routeLedger: (() => RouteLedgerTally) | null = null
   /** Path of the latest `route-coverage.json` spill (`null` until the first one). */
   private routeCoverageFile: string | null = null
 
@@ -259,11 +254,6 @@ export class RootOrchestrator {
   /** Bind the run-shared plane (known once the Root's workspace opens) every later `finish_scan` spills into. */
   bindSharedPlane(plane: RunSharedPlane): void {
     this.plane = plane
-  }
-
-  /** Bind the run's route ledger: the footer's `route_ledger` reads it live every turn. */
-  bindRouteLedger(tally: () => RouteLedgerTally): void {
-    this.routeLedger = tally
   }
 
   /** One non-control tool result (`bash`) was appended to the Root's current turn: unread until its next turn. */
@@ -322,15 +312,6 @@ export class RootOrchestrator {
     return rootFooterSegments(this.liveFooterFacts())
   }
 
-  /** The run-wide source directories no session has read a module in, finders running or not. */
-  unreadDirCoverage(): SourceDirCoverage {
-    const { host } = this.o
-    return {
-      untouchedDirs: () => host.routeCoverage().untouchedDirs,
-      sourceModulesProgress: () => host.sourceModulesProgress(),
-    }
-  }
-
   private liveFooterFacts(): RootFooterFacts {
     this.burnMeter.sample()
     return this.footerFacts(this.o.board.readDeltaSince(0).events)
@@ -378,7 +359,7 @@ export class RootOrchestrator {
   }
 
   private footerFacts(events: readonly SwarmBoardEvent[]): RootFooterFacts {
-    return rootFooterFactsOf(this.surface(), events, this.routeLedger?.() ?? null)
+    return rootFooterFactsOf(this.surface(), events)
   }
 
   private spawn(args: ToolArgs): string {
@@ -406,7 +387,7 @@ export class RootOrchestrator {
       const lead: LeadAnchor =
         focus.lead === null
           ? UNANCHORED_LEAD
-          : { route: focus.lead.route, oracle: focus.lead.oracle }
+          : { origin: focus.lead.origin, route: focus.lead.route, oracle: focus.lead.oracle }
       const { mode } = focus
       const opening = focusedWorkerBrief(focus, lease, brief)
       const lines = [opening, ...verifierBoardLines(focus, claim)]
@@ -537,7 +518,7 @@ export class RootOrchestrator {
   /** Write `finish-facts.json` (full lists); `null` (counted) while no run plane is bound. */
   private spillFinishFacts(
     disposition: TerminalDisposition,
-    status: FinishFacts<RootFrontierLead>['status'],
+    status: FinishFacts['status'],
   ): string | null {
     const { host, board } = this.o
     if (this.plane === null) {
@@ -555,7 +536,7 @@ export class RootOrchestrator {
       elapsedSec: host.elapsedSec(),
       repeatedRejectClasses: host.repeatedRejectClasses(),
       boardLeads: boardLeadRows(events),
-      tier0Open: host.openFrontier().tier0Open,
+      refusedWrites: host.refusedWrites(),
     })
     host.counter('root.finish.facts_spilled')
     return path

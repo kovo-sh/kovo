@@ -1,67 +1,20 @@
 /**
- * C39 clean-twin settlement: real `CodingProveHost` kernel rejections settle their exact obligation (terminal
- * `enforced_control` / `not_applicable`), and non-terminal attempts stay owed on their own row.
+ * C39 clean-twin settlement: real `CodingProveHost` kernel rejections classify as terminal `enforced_control` /
+ * `not_applicable`, and script or transport defects never do.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import {
-  HostCoverageLedger,
-  paramShapeHash,
-  type CoverageActor,
-} from '../src/server/core/coverage/host-coverage-ledger.ts'
-import {
   classifyProveOutcome,
   type ProveOutcomeEvidence,
 } from '../src/server/core/coverage/prove-outcome-classifier.ts'
-import type {
-  CoverageObligation,
-  CoverageObligationSignature,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { discoveryEdge, settledRow } from './helpers/coverage-ledger-seed.ts'
-
-const ORIGIN = 'https://clean-twin.test'
-const MEMBER: CoverageActor = { role: 'member', authenticated: true }
-const OWNER: CoverageActor = { role: 'owner', authenticated: true }
 
 /** Shape of a `CodingProveHost` kernel rejection: `failedStage` and `reasonCode` both carry `rejectedBy`. */
 const kernelReject = (code: string): ProveOutcomeEvidence => ({
   confirmed: false,
   failedStage: code,
   reasonCode: code,
-})
-
-const newLedger = () =>
-  new HostCoverageLedger({
-    actors: [MEMBER, OWNER],
-    oracleFamiliesFor: () => ['authz'],
-    whiteBox: true,
-  })
-
-const explored = (n: number, actorRole = 'member'): CoverageObligationSignature => ({
-  origin: ORIGIN,
-  method: 'PATCH',
-  pathTemplate: '/items/:id',
-  actorRole,
-  oracleFamily: 'authz',
-  paramOrBodyShapeHash: paramShapeHash([{ name: `field${n}`, location: 'body' }]),
-})
-
-const seeded = (ledger: HostCoverageLedger) => {
-  ledger.observeDiscoveryEdges([
-    discoveryEdge(ORIGIN, 'GET', '/items/:id'),
-    discoveryEdge(ORIGIN, 'PUT', '/items/:id'),
-  ])
-  return ledger
-}
-
-const sigOf = (o: CoverageObligation): CoverageObligationSignature => ({
-  origin: o.origin,
-  method: o.method,
-  pathTemplate: o.pathTemplate,
-  actorRole: o.actorRole,
-  oracleFamily: o.oracleFamily,
-  paramOrBodyShapeHash: o.paramOrBodyShapeHash,
 })
 
 describe('prove outcome classifier: CodingProveHost kernel rejections', () => {
@@ -134,60 +87,5 @@ describe('prove outcome classifier: CodingProveHost kernel rejections', () => {
     ]) {
       assert.equal(classifyProveOutcome(kernelReject(code)), 'open', code)
     }
-  })
-})
-
-describe('clean-twin settlement through the ledger frontier', () => {
-  test('real kernel enforcement rejections close every obligation', () => {
-    const ledger = seeded(newLedger())
-    const codes = [
-      'probe_not_ok_or_empty_data',
-      'not_applicable',
-      'missing_role_restriction_premise',
-      'probe_not_ok',
-    ]
-    const rows = ledger.frontier().pending
-    assert.equal(rows.length, 4, '2 routes x 2 actors')
-    for (const [i, row] of rows.entries()) {
-      const settled = ledger.recordProveAttempt(sigOf(row), kernelReject(codes[i]!))
-      assert.ok(
-        settled && (settled.outcome === 'enforced_control' || settled.outcome === 'not_applicable'),
-      )
-      // The worker also explores an unseeded body shape; the kernel refutes it on the probe.
-      ledger.recordProveAttempt(explored(i % 2), kernelReject('probe_not_ok_or_empty_data'))
-    }
-    const summary = ledger.exportSummary()
-    assert.deepEqual(summary.frontier, { pending: [], blocked: [] })
-    assert.equal(
-      summary.byOutcome.enforced_control + summary.byOutcome.not_applicable,
-      summary.obligations,
-    )
-    ledger.dispose()
-  })
-
-  test('script defects and transport errors stay owed with their attempt counts', () => {
-    const ledger = seeded(newLedger())
-    const rows = ledger.frontier().pending
-    for (const [i, row] of rows.entries()) {
-      ledger.recordProveAttempt(explored(i), {
-        confirmed: false,
-        failedStage: 'sandbox_api_misuse',
-        reasonCode: 'sandbox_api_misuse',
-        errorClass: 'script_error',
-      })
-      ledger.recordProveAttempt(sigOf(row), {
-        confirmed: false,
-        reasonCode: 'http_error',
-        errorClass: 'http_error',
-      })
-    }
-    assert.equal(settledRow(ledger, explored(1)), null, 'a misuse is not a terminal witness')
-    const { byOutcome, frontier } = ledger.exportSummary()
-    assert.equal(byOutcome.open, rows.length)
-    assert.equal(byOutcome.transient_error, rows.length)
-    assert.equal(byOutcome.enforced_control + byOutcome.not_applicable, 0)
-    assert.equal(frontier.pending.length, rows.length * 2)
-    assert.ok(frontier.pending.every(o => o.attempts === 1))
-    ledger.dispose()
   })
 })

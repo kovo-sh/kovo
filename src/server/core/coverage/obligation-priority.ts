@@ -1,11 +1,9 @@
 /**
- * Structural operation identity for the host coverage ledger and the swarm surfaces: route family, route shape, API
+ * Structural operation identity for the swarm surfaces: route family, route shape, API
  * namespace and operation protocol.
  *
  * Everything here is structural over the operation (path segment shapes, protocol opIds), never target names, semantic
- * words, or numeric caps, and nothing here ranks work: the model decides what to investigate. Static build-asset
- * exclusion is not decided here: every coverage caller routes through the shared structural classifier
- * (`core/discovery/harvest-route-class.ts`).
+ * words, or numeric caps, and nothing here ranks work: the model decides what to investigate.
  *
  * Pure, synchronous, zero I/O, zero module-level mutable state.
  */

@@ -16,20 +16,17 @@
  *   - `onLiveCountersReady` hands a read-only reader of the cell's REAL live host counters (cell + bridge counters + seam
  *     metrics) once the bridge is bound; it freezes on the terminal read once the engine settles;
  *   - `surfaceOutDir` projects the secret-free `/surface/` directory through the shared projector before the engine runs;
- *   - `coverageResume` re-owes a prior `coverageSnapshot`'s non-terminal obligations on the bridge's ledger (parsed
- *     fail-closed before any run exists); every result carries the ledger's `coverageSnapshot` read at engine settle.
+ *   - `coverageResume` restores a prior `coverageSnapshot` into the bridge's surface ledger (parsed fail-closed before
+ *     any run exists); every result carries the ledger's `coverageSnapshot` read at engine settle.
  */
 import {
-  isTerminalOutcome,
-  parseCoverageLedgerSnapshot,
-  resumedObligationState,
-} from '../core/coverage/coverage-summary.ts'
-import type { CoverageLedgerSnapshot } from '../core/coverage/coverage-summary.ts'
-import type {
-  KovoEngine,
-  KovoEngineResult,
-  RuntimeCoverageSummary,
-} from '../core/ports/kovo-scan-runtime.ts'
+  asPriorRun,
+  parseSurfaceCheckpoint,
+  surfaceCheckpointOf,
+  type RestorableSurface,
+  type SurfaceCheckpointV2,
+} from '../engine/coding-swarm/seam-surface-checkpoint.ts'
+import type { KovoEngine, KovoEngineResult } from '../core/ports/kovo-scan-runtime.ts'
 import { runCodingSwarmOnSeam } from '../engine/coding-swarm/index.ts'
 import type { SwarmLlmPort } from '../engine/coding-swarm/worker-loop.ts'
 import {
@@ -89,7 +86,7 @@ export interface RunCellOptions extends InProcessExecutionSeamOptions {
   readonly onLiveCountersReady?: (readCounters: () => LiveCellCounters) => void
   /** Project the secret-free `/surface/` directory here before the engine runs (white-box `accelerated`). */
   readonly surfaceOutDir?: string
-  /** Prior `RunCellResult.coverageSnapshot` (untrusted JSON): its non-terminal obligations are owed again. */
+  /** Prior `RunCellResult.coverageSnapshot` (untrusted JSON): its facts open the cell's surface ledger. */
   readonly coverageResume?: unknown
 }
 
@@ -136,21 +133,16 @@ export interface RunCellResult {
    */
   readonly tokenTelemetry: RunTelemetryLookup
   /**
-   * The host earned-completion ledger's summary, read the moment the engine settled (before the bridge disposes the
-   * ledger); `null` when the engine never ran or the bound runtime carries no coverage ledger.
-   */
-  readonly coverageSummary: RuntimeCoverageSummary | null
-  /**
    * The run's terminal engine report (measured per-role LLM cost, broker refusals, durable transcript), decoded from
    * its ONE `v9.option7.completed` / `v9.option7.failed` event; `unavailable` (with the reason) never reads as zero.
    */
   readonly terminal: RunCellTerminalReport
   readonly surface: RunCellSurface
   /**
-   * The bridge ledger's versioned snapshot read at engine settle (pass back as `coverageResume`); `null` when the engine
-   * never ran.
+   * The surface ledger's versioned checkpoint read at engine settle (pass back as `coverageResume`); `null` when the
+   * engine never ran.
    */
-  readonly coverageSnapshot: CoverageLedgerSnapshot | null
+  readonly coverageSnapshot: SurfaceCheckpointV2 | null
 }
 
 /** Where the seam's durable transcript lives (`<directory>/agent-sessions/<sessionId>.sqlite`) and what committed. */
@@ -322,46 +314,21 @@ function bindCellLlm(rt: CellRuntime, binding: RunLlmBinding): CellRuntime {
 }
 
 /** The runtime `runCodingSwarmOnSeam` hands the engine: always the seam bridge's (fail closed otherwise). */
-type SeamCellRuntime = CellRuntime &
-  Pick<SeamCodingSwarmRuntime, 'kernel' | 'coverage' | 'seedCoverageFromProjection'>
+type SeamCellRuntime = CellRuntime & Pick<SeamCodingSwarmRuntime, 'kernel' | 'surfaceLedger'>
 
 function seamRuntimeOf(rt: CellRuntime): SeamCellRuntime {
-  const { kernel, coverage, seedCoverageFromProjection } = rt as Partial<SeamCellRuntime>
-  if (
-    typeof kernel?.liveCounters !== 'function' ||
-    typeof coverage?.exportSnapshot !== 'function' ||
-    typeof seedCoverageFromProjection !== 'function'
-  )
+  const { kernel } = rt as Partial<SeamCellRuntime>
+  if (typeof kernel?.liveCounters !== 'function')
     throw new Error('runCell: the engine runtime is not the seam bridge runtime')
   return rt as SeamCellRuntime
 }
 
-/**
- * Re-register EVERY obligation of a parsed snapshot on the bridge ledger before any `/surface/` seed
- * (`seam-coverage-frontier.ts` resume parity): owed rows keep outcome + attempts, settled rows stay settled so the
- * seed never re-owes them. Returns the owed rows re-registered.
- */
-function resumeCellCoverage(
-  coverage: SeamCellRuntime['coverage'],
-  snapshot: CoverageLedgerSnapshot,
-): number {
-  let resumed = 0
-  for (const o of snapshot.obligations) {
-    const state = resumedObligationState(o.outcome, o.attempts, o.receiptId)
-    if (state === null) throw new Error('runCell: coverage resume snapshot row is not resumable')
-    const { origin, method, pathTemplate, actorRole, oracleFamily, paramOrBodyShapeHash } = o
-    const signature = {
-      origin,
-      method,
-      pathTemplate,
-      actorRole,
-      oracleFamily,
-      paramOrBodyShapeHash,
-    }
-    coverage.register(signature, o.tier, state)
-    if (!isTerminalOutcome(state.outcome)) resumed += 1
-  }
-  return resumed
+/** A prior cell's checkpoint, or a throw naming why it cannot be resumed. */
+function resumeSurfaceOf(snapshot: unknown): RestorableSurface {
+  const read = parseSurfaceCheckpoint(snapshot)
+  if (read.kind === 'invalid')
+    throw new Error(`runCell: the coverage resume snapshot is invalid (${read.reason})`)
+  return asPriorRun(read.surface)
 }
 
 /** Project `/surface/` through the shared projector over the cell's live vault, role denials and repo mount. */
@@ -404,15 +371,12 @@ const surfaceCounters = (surface: RunCellSurface): Record<string, number> =>
 export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
   const startedAt = Date.now()
   // Parsed before any run exists: a malformed resume snapshot fails the cell fast (never a silently fresh ledger).
-  const resume =
-    opts.coverageResume === undefined ? null : parseCoverageLedgerSnapshot(opts.coverageResume)
+  const resume = opts.coverageResume === undefined ? null : resumeSurfaceOf(opts.coverageResume)
   const cell = await createInProcessExecutionSeam(opts)
   let engineResult: KovoEngineResult | null = null
   let failure: { err: unknown } | null = null
   let engineCounters: Record<string, number> = {}
-  let coverageSummary: RuntimeCoverageSummary | null = null
-  let coverageSnapshot: CoverageLedgerSnapshot | null = null
-  let coverageResumed = 0
+  let coverageSnapshot: SurfaceCheckpointV2 | null = null
   let surface: RunCellSurface = { kind: 'not_requested' }
   let terminal: RunCellTerminalReport = {
     kind: 'unavailable',
@@ -432,13 +396,10 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
         engine: seamRt.kernel.liveCounters(),
         metrics: snapshotTerminalMetrics(base),
       })
-      if (resume) coverageResumed = resumeCellCoverage(seamRt.coverage, resume)
+      if (resume) seamRt.surfaceLedger.restore(resume)
       opts.onLiveCountersReady?.(() => settled ?? read('running'))
       if (opts.surfaceOutDir !== undefined) {
-        // Adapter parity (`projectSurface`): the projected static layers + wire templates seed the coverage ledger.
-        const projection = seamRt.seedCoverageFromProjection(
-          await projectCellSurface(opts.surfaceOutDir, opts, cell, rt),
-        )
+        const projection = await projectCellSurface(opts.surfaceOutDir, opts, cell, rt)
         surface = { kind: 'projected', projection }
       }
       const bound = bindCellLlm(rt, opts.llm)
@@ -446,8 +407,7 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
         return (engineResult = await engine.run(opts.observe ? opts.observe(bound) : bound, cfg))
       } finally {
         // `runCodingSwarmOnSeam` closes the bridge (disposing the ledger) right after this returns: read it now.
-        coverageSummary = rt.getCoverageSummary()
-        coverageSnapshot = seamRt.coverage.exportSnapshot()
+        coverageSnapshot = surfaceCheckpointOf(seamRt.surfaceLedger.snapshot())
         settled = read('settled')
       }
     },
@@ -499,14 +459,13 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
       [`cell.metrics_${terminalMetrics.kind}`]: 1,
       [`run_cell.terminal_${terminal.kind}`]: 1,
       ...(opts.llm.kind === 'cassette' ? { [`run_cell.llm_cassette_${opts.llm.mode}`]: 1 } : {}),
-      ...(resume ? { 'run_cell.coverage_resumed': coverageResumed } : {}),
+      ...(resume ? { 'run_cell.coverage_resumed': resume.operations.length } : {}),
       ...surfaceCounters(surface),
     },
     engineCounters,
     tokenTelemetry,
-    coverageSummary: coverageSummary as RuntimeCoverageSummary | null,
     terminal,
     surface,
-    coverageSnapshot: coverageSnapshot as CoverageLedgerSnapshot | null,
+    coverageSnapshot: coverageSnapshot as SurfaceCheckpointV2 | null,
   }
 }

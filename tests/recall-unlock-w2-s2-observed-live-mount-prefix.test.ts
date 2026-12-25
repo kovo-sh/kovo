@@ -5,9 +5,10 @@
  *   (a) `inferObservedLiveMountPrefixes`: a pure literal-segment prefix tree: the dominant leading literal run of the
  *       live shapes (`>= 3` distinct shapes and `>= 60%`) and each auth pathname's directory with `>= 2` literal
  *       segments before its leaf (`/ctx/api/v1/auth` -> `/ctx/api/v1`);
- *   (b) `SwarmRouteLedger.coverage` (`route-coverage.json`) lists the live and the `404`-only routes as sent, with no
+ *   (b) `RunSurfaceAdapter.coverage` (`route-coverage.json`) lists the live and the `404`-only routes as sent, with no
  *       inferred prefix.
  */
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,7 +17,8 @@ import { after, describe, test } from 'node:test'
 
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { inferObservedLiveMountPrefixes } from '../src/server/core/url/mount-prefix.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { liveRoutes, sentRoutes } from './helpers/route-coverage.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -70,7 +72,8 @@ describe('inferObservedLiveMountPrefixes: literal-segment prefix tree', () => {
 
 describe('dynamic surfacing', () => {
   test('route-coverage lists live and 404-only routes as sent, never an inferred prefix', () => {
-    const ledger = new SwarmRouteLedger({
+    const ledger = new RunSurfaceAdapter({
+      ledger: new RunSurfaceLedger(),
       target: 'http://app-a.test',
       counter: () => {},
       personas: [{ id: 'alice', authenticated: true }],
@@ -93,16 +96,17 @@ describe('dynamic surfacing', () => {
       ledger.foldExplore({ workerId: 'w1', roundId, exchanges, personaCount: 1, plane })
     fold([ex('/ctx/api/v1/items', 200), ex('/api/v1/orders', 404)], 'r1')
     fold([ex('/ctx/api/v1/users', 403), ex('/ctx/api/v1/orders', 302), ex('/api/v1/x', 404)], 'r2')
-    const cov = ledger.coverage()
     // A folded exchange no hop tap saw proves no concrete path; a refusal is no live route.
-    assert.deepEqual(cov.liveRoutes, [
+    assert.deepEqual(liveRoutes(ledger), [
       { op: 'GET /ctx/api/v1/items', statuses: [200], liveExemplar: null },
       { op: 'GET /ctx/api/v1/orders', statuses: [302], liveExemplar: null },
     ])
     assert.deepEqual(
-      cov.sentRoutes.filter(r => r.sightings.every(s => s.status === 404)).map(r => r.op),
+      sentRoutes(ledger)
+        .filter(r => r.sightings.every(s => s.status === 404))
+        .map(r => r.op),
       ['GET /api/v1/orders', 'GET /api/v1/x'],
     )
-    assert.deepEqual(Object.keys(cov).sort(), ['discoveredRoutes', 'liveRoutes', 'sentRoutes'])
+    assert.deepEqual(Object.keys(ledger.coverage()), ['operations', 'mounts'])
   })
 })

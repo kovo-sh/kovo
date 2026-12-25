@@ -93,15 +93,15 @@ export interface ServedSpecFold {
   readonly plane: string
 }
 
-/** The run-scoped state `servedSpecOpsOf` reads and grows (owned and disposed by the run's route ledger). */
+/** The run-scoped state `servedSpecOpsOf` reads and grows (owned by the run's `RunSurfaceAdapter`). */
 export interface ServedSpecScan {
   readonly target: string
   /** Origins in scope for `servers[0].url`: the target plus every archived exchange's origin (scope-checked egress). */
   readonly wireOrigins: Set<string>
   /** `servedDocumentKey`s already folded (one read per distinct document and serving origin). */
   readonly digests: Set<string>
-  /** Every distinct mount the target's served documents declare (`ServedSpecRoutes.mount`). */
-  readonly mounts: Set<string>
+  /** Records a mount one of the target's served documents declares (`ServedSpecRoutes.mount`). */
+  readonly recordMount: (path: string) => void
   readonly counter: (name: string, delta?: number) => void
 }
 
@@ -166,7 +166,7 @@ function admitServedSpec(
     s.counter('route_ledger.served_spec_unresolved_path_refs', spec.unresolvedPathRefs)
   if (spec.rows.length === 0) return []
   s.digests.add(key)
-  if (spec.mount !== null) s.mounts.add(spec.mount)
+  if (spec.mount !== null) s.recordMount(spec.mount)
   s.counter('route_ledger.served_spec_documents')
   if (spec.rebound) s.counter('route_ledger.served_spec_server_origin_rebound')
   return [...spec.rows]

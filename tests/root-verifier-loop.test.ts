@@ -1,11 +1,9 @@
 /**
- * The two-role loop through the real engine, board and coverage ledger (`<5s`, `$0`; only the LLM is scripted):
- *   (a) a Verifier holds the claim on its spawn lead, pulls the next open lead itself, and gives both back when it stops;
- *   (b) an Explorer's turns carry the raw unread source directories, append-only, and a Verifier's never do.
+ * The two-role loop through the real engine and board (`<5s`, `$0`; only the LLM is scripted): a Verifier holds the claim
+ * on its spawn lead, pulls the next open lead itself, and gives both back when it stops.
  */
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
-import { HostCoverageLedger } from '../src/server/core/coverage/host-coverage-ledger.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import type {
   SwarmLlmRequest,
@@ -34,27 +32,12 @@ const reply = (text: string, calls: readonly Call[] = []): SwarmLlmResponse => (
   usage: { inputTokens: 100, cachedInputTokens: 0, outputTokens: 10, costUsd: 0 },
 })
 
-it('Verifiers pull board leads and give them back; Explorers read the raw unread directories', async () => {
-  const coverage = new HostCoverageLedger({
-    actors: [{ role: 'member', authenticated: true }],
-    oracleFamiliesFor: () => ['cross_tenant_read'],
-    whiteBox: true,
-  })
-  coverage.seedSourceModules(
-    ['src/billing/pay.ts', 'src/exports/csv.ts', 'src/web/page.ts'].map(rel => ({
-      rel,
-      ext: '.ts',
-    })),
-  )
-
+it('Verifiers pull board leads and give them back', async () => {
   const last = new Map<string, SwarmLlmRequest>()
   const guard = createKvPrefixGuard({ prefixMessages: 2 })
   const explorer: readonly (() => SwarmLlmResponse)[] = [
     () => reply('', [postLead('GET /api/bills/:id'), postLead('GET /api/exports/:id')]),
-    () => {
-      coverage.recordSourceInspection('src/billing/pay.ts')
-      return reply('', [bash('kovo-board note read billing')])
-    },
+    () => reply('', [bash('kovo-board note read billing')]),
     () => reply('', [bash('kovo-board note nothing new read')]),
     () => reply('', [bash('kovo-board note still nothing new')]),
     () => reply('covered'),
@@ -84,7 +67,6 @@ it('Verifiers pull board leads and give them back; Explorers read the raw unread
   const { rt, c } = chaosRuntime({
     runId: 'root-verifier-loop',
     target: TARGET,
-    getCoverageSummary: () => coverage.exportSummary(),
     llm: {
       ...{ model: 'fixture', contextWindow: 200_000, calls: () => 0, spendUsd: () => 0 },
       complete: async req => {
@@ -121,13 +103,6 @@ it('Verifiers pull board leads and give them back; Explorers read the raw unread
   assert.equal(c('board.lead_claim_released'), 2, 'both claims reopen when the holder settles')
   assert.match(textOf('coordinator'), / unassigned_leads=2\b/)
 
-  const facts = [...explorerText.matchAll(/ · (unread_dirs=.*)$/gm)].map(m => m[1])
-  assert.deepEqual(facts, [
-    'unread_dirs=3/3: src/billing/, src/exports/, src/web/',
-    'unread_dirs=2/3 (read since: src/billing/)',
-  ])
-  assert.equal(c('explorer.unread_dirs_injected'), 2)
-  assert.doesNotMatch(verifierText, /unread_dirs/)
   assert.doesNotMatch(explorerText, /\n\[board\] /)
   const kv = guard.telemetry()
   assert.deepEqual([kv.kvPrefixMutations, kv.conversationPrefixInvalidations], [0, 0])

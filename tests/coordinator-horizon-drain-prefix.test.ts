@@ -15,7 +15,7 @@
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
-import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
@@ -46,6 +46,8 @@ import type {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = COORDINATOR_BOARD_ID
@@ -66,6 +68,7 @@ function horizonSeam(horizon: ReturnType<typeof createStallCreditedRunTimeHorizo
   const seam = {
     hostRuntime: liveHostRuntime,
     v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
+    frontierStore: NO_FRONTIER_STORE,
     storage: {
       event: () => undefined,
       listEndpoints: () => [],
@@ -104,14 +107,7 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    openFrontier: () => ({ tier0Open: [] }),
-    sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
-    routeCoverage: () => ({
-      sentRoutes: [],
-      discoveredRoutes: [],
-      untouchedDirs: [],
-      liveRoutes: [],
-    }),
+    ...emptySurfaceHost(),
     spendUsd: () => 0,
     elapsedSec: () => 0,
     counter: () => undefined,
@@ -270,6 +266,7 @@ function runtime(llm: SwarmLlmPort, patch: Partial<MinimalSwarmRuntime> = {}) {
       factLogCount: () => 0,
     },
     kernel: {
+      drainProofs: noOpenRounds,
       listOracles: () => ['cross_tenant_read'],
       runProofScript: async input => ({ confirmed: false, oracle: input.oracle, round: 1 }),
       runExploreScript: async () => ({

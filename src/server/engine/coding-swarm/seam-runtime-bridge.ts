@@ -27,28 +27,24 @@
  *   - `surface`          -> `seam-surface.ts`: live wire templates + role denials, and (white-box) the `$0` repo topology
  *                           digest seeded into the read-only run-shared `/kovo-shared` plane (the app projector's
  *                           SAME walker + writer).
- *   - `coverage`         -> the ONE earned-completion binding
- *                           (`runtime-coverage-binding.ts`), fed passively by every broker hop, proof-script
- *                           verdict, `repo.readSlice` and workspace shell read; resumed from the run's
- *                           open mirrored frontier rows and mirrored back onto it at `close()` (`seam-coverage-frontier.ts`).
+ *   - `surfaceLedger`    -> the run's ONE `RunSurfaceLedger`: the engine's `RunSurfaceAdapter` records operations and
+ *                           answers, this bridge every settled proof verdict; restored from the run's checkpoint row at
+ *                           open and saved back at `close()` (`seam-surface-checkpoint.ts`).
  *
  * Every per-run map / set / timer is released by `close()` (idempotent); while the run is live its counters and
  * refusals are checkpointed to run events (`seam-counters-checkpoint.ts`) so a killed run keeps them.
  */
-import type { CoverageSummary } from '../../core/coverage/coverage-summary.ts'
 import { wireTemplateIdentity } from '../../core/coverage/obligation-priority.ts'
-import { indexSourceModules } from '../../core/coverage/source-map-frontier.ts'
+import { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
 import type {
   KovoEngineConfig,
   KovoScanRuntime,
   RuntimeTranscriptPort,
   RuntimeTemplateProvenance,
   RuntimeWireTemplate,
-  RuntimeCoverageSummary,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { type CapturedWireFrame, isSeamCounter } from '../../core/ports/run-graph.ts'
 import type { RuntimeConcreteGet } from '../../core/ports/runtime-concrete-get.ts'
-import { buildRepoSourceIndex } from '../../discovery/repo-walk.ts'
 import { TURN_ERROR_REASON_MAX_CHARS } from '../../run-safety-budgets.ts'
 import {
   lookupRunTokenTelemetry,
@@ -56,12 +52,6 @@ import {
 } from '../../runtime/llm/token-telemetry.ts'
 import type { V9Option7ExecutionSeam, V9Option7RunRef } from '../index.ts'
 import type { TranscriptDurability } from '../live-transcript-writer.ts'
-import {
-  createRuntimeCoverageBinding,
-  type CoverageWireSeed,
-  type HostedRuntimeCoveragePort,
-  type RuntimeCoverageBinding,
-} from '../runtime-coverage-binding.ts'
 import {
   COUNTERS_CHECKPOINT_EVENT,
   COUNTERS_CHECKPOINT_INTERVAL_MS,
@@ -73,14 +63,15 @@ import { createSeamRepoPort } from './seam-repo-port.ts'
 import { createSeamSurface, publishPlanePersonas } from './seam-surface.ts'
 import { createSeamLlmPort } from './seam-llm-port.ts'
 import type { SeamBrokerRefusalCode } from './broker-refusal.ts'
-import { mirrorCoverageToFrontier, resumeCoverageFromFrontier } from './seam-coverage-frontier.ts'
+import { readSurfaceCheckpoint, writeSurfaceCheckpoint } from './seam-surface-checkpoint.ts'
+import { recordProveVerdict } from './seam-surface-adapter.ts'
 import {
+  assertNever,
   horizonEngineBounds,
   resolveCodingSwarmSeamContract,
   resolveRunWorkspacePort,
   seamContractCounters,
   targetModeRepoRoot,
-  type CodingSwarmSeamContract,
   type RunTimeHorizon,
 } from './seam-contracts.ts'
 import type { MinimalSwarmRuntime, SwarmLlmPort } from './worker-loop.ts'
@@ -112,14 +103,6 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime, SwarmHostFacts 
   /** The run's live turn driver as the swarm LLM port (`null`: the engine fails the run closed). */
   readonly llm: SwarmLlmPort | null
   readonly kernel: SeamKernelPort
-  /** The run's earned-completion ledger + completion barrier (`runtime-coverage-binding.ts`). */
-  readonly coverage: HostedRuntimeCoveragePort
-  getCoverageSummary(): CoverageSummary
-  /**
-   * Seed the ledger from a host-projected `/surface/` (static layers + this runtime's live wire templates), the seam
-   * counterpart of the hosted adapter's `projectSurface` seeding; returns the projection unchanged.
-   */
-  seedCoverageFromProjection<R>(projection: R): R
   readonly repo:
     | (NonNullable<KovoScanRuntime['repo']> & {
         listFiles(prefix?: string): Promise<readonly string[]>
@@ -143,8 +126,8 @@ export interface SeamBridgeSnapshot {
   readonly originsUncovered: readonly string[]
   readonly brokerRefusals: Readonly<Record<string, number>>
   readonly counters: Readonly<Record<string, number>>
-  /** Ledger outcome counts at snapshot time (the full summary rides the durable frontier into the run report). */
-  readonly coverage: Pick<RuntimeCoverageSummary, 'obligations' | 'byOutcome'>
+  /** Surface-ledger counts at snapshot time (the full ledger rides the checkpoint row into the run report). */
+  readonly coverage: { readonly operations: number; readonly unsent: number }
 }
 
 export interface SeamRuntimeBridge {
@@ -176,62 +159,27 @@ function strongestByKey<T extends RuntimeWireTemplate>(
   return [...out.values()]
 }
 
-/**
- * Host-held operations with their serving origin and provenance (broker-captured catalog first, then `routes`),
- * de-duplicated per origin by `wireTemplateIdentity`: the coverage seed keys each one on the origin its attempts are
- * recorded under.
- */
-function seamWireOperations(
-  catalog: V9Option7ExecutionSeam['wireCatalog'],
-  allowedOrigins: readonly string[],
-  routes: NonNullable<V9Option7ExecutionSeam['routes']>,
-): CoverageWireSeed[] {
-  const captured = catalog ? catalog.topTemplates(catalog.size, allowedOrigins) : []
-  const rows: CoverageWireSeed[] = [
-    ...captured.map(t => ({
-      origin: t.origin,
-      method: t.method,
-      pathTemplate: t.pathTemplate,
-      ...(t.operationKey ? { opId: t.operationKey } : {}),
-      provenance: 'captured' as const,
-    })),
-    ...routes.map(r => ({
-      origin: r.origin,
-      method: r.method,
-      pathTemplate: r.pathTemplate,
-      provenance: r.provenance,
-    })),
-  ]
-  return strongestByKey(rows, t => `${t.origin} ${wireTemplateIdentity(t)}`)
-}
-
 /** Host-held templates (catalog first, then `routes`), de-duplicated by `wireTemplateIdentity`, strongest provenance. */
 function seamTemplates(
   catalog: V9Option7ExecutionSeam['wireCatalog'],
   allowedOrigins: readonly string[],
   routes: NonNullable<V9Option7ExecutionSeam['routes']>,
 ): RuntimeWireTemplate[] {
-  const templates = seamWireOperations(catalog, allowedOrigins, routes).map(
-    (op): RuntimeWireTemplate => ({
-      method: op.method,
-      pathTemplate: op.pathTemplate,
-      ...(op.opId !== undefined ? { opId: op.opId } : {}),
-      provenance: op.provenance,
-    }),
-  )
-  return strongestByKey(templates, wireTemplateIdentity)
-}
-
-/**
- * The wire operations owed coverage: the broker-captured catalog plus `captured` session routes. Declared spec /
- * catalog rows and host placeholders are owed nothing unless the catalog really captured them (`GridRoute.provenance`).
- */
-export function owedTemplates(
-  seam: Pick<V9Option7ExecutionSeam, 'wireCatalog' | 'routes'>,
-  allowedOrigins: readonly string[],
-): CoverageWireSeed[] {
-  const routes = (seam.routes ?? []).filter(r => r.provenance === 'captured')
-  return seamWireOperations(seam.wireCatalog, allowedOrigins, routes)
+  const captured = catalog ? catalog.topTemplates(catalog.size, allowedOrigins) : []
+  const rows: RuntimeWireTemplate[] = [
+    ...captured.map(t => ({
+      method: t.method,
+      pathTemplate: t.pathTemplate,
+      ...(t.operationKey ? { opId: t.operationKey } : {}),
+      provenance: 'captured' as const,
+    })),
+    ...routes.map(r => ({
+      method: r.method,
+      pathTemplate: r.pathTemplate,
+      provenance: r.provenance,
+    })),
+  ]
+  return strongestByKey(rows, wireTemplateIdentity)
 }
 
 function createSeamVaultPort(
@@ -375,56 +323,46 @@ function assertSeamCapabilities(seam: V9Option7ExecutionSeam, runId: string): vo
 }
 
 /**
- * The run's coverage binding (white-box when the seam resolved a repo). A resumed run (`--resume-run`, or a
- * `budget_paused` run re-opened) re-owes the OPEN obligations its durable frontier carries; a seam without a frontier
- * store tracks coverage in memory only and says so (`coverage.frontier_unbound`).
+ * The run's one surface ledger. A resumed run (`--resume-run`, or a `budget_paused` run re-opened) reads its checkpoint
+ * back; one that fails validation is counted and leaves the ledger empty, and a seam without a store says so.
  */
-function bindSeamCoverage(
-  st: SeamBridgeState,
-  contract: CodingSwarmSeamContract,
-  personas: readonly SeamSwarmPersona[],
-): RuntimeCoverageBinding {
-  const { seam } = st
-  const coverage = createRuntimeCoverageBinding({
-    personas,
-    whiteBox: targetModeRepoRoot(contract.targetMode) !== null,
-    factLog: seam.swarmRuntime!.factLog!,
-    bump: st.bump,
-  })
-  // White-box: the live scan's source-module frontier (Root `untouchedDirs`), seeded at bind time so Turn 0 sees it.
-  const repoRoot = targetModeRepoRoot(contract.targetMode)
-  if (repoRoot !== null)
-    coverage.seedSourceModules(indexSourceModules(repoRoot, buildRepoSourceIndex).modules)
-  if (!seam.frontierStore) {
-    st.bump('coverage.frontier_unbound')
-    return coverage
+function openSurfaceLedger({ seam, bump }: SeamBridgeState): RunSurfaceLedger {
+  const ledger = new RunSurfaceLedger()
+  const { frontierStore } = seam
+  if (frontierStore.kind === 'unbound') {
+    bump('surface.checkpoint_unbound')
+    return ledger
   }
-  const { resumed, settled, rejected } = resumeCoverageFromFrontier(
-    seam.frontierStore,
-    coverage.port,
-  )
-  if (resumed > 0) st.bump('coverage.frontier_resumed', resumed)
-  if (settled > 0) st.bump('coverage.frontier_resumed_settled', settled)
-  if (rejected > 0) st.bump('coverage.frontier_resume_rejected', rejected)
-  return coverage
+  const prior = readSurfaceCheckpoint(frontierStore.options)
+  switch (prior.kind) {
+    case 'absent':
+      return ledger
+    case 'invalid':
+      bump('surface.checkpoint_invalid')
+      return ledger
+    case 'loaded':
+      ledger.restore(prior.surface)
+      bump('surface.checkpoint_operations_resumed', prior.surface.operations.length)
+      return ledger
+    default:
+      return assertNever(prior, 'SurfaceCheckpointRead')
+  }
 }
 
-/** Close-time hand-off: every ledger obligation onto the run's durable frontier, BEFORE `closeRunSession` reads it. */
-function mirrorSeamCoverage(st: SeamBridgeState, coverage: RuntimeCoverageBinding): void {
-  if (!st.seam.frontierStore) return
+/** Close-time hand-off: the ledger onto the run's durable store, BEFORE `closeRunSession` reads it. */
+function saveSurfaceCheckpoint(st: SeamBridgeState, ledger: RunSurfaceLedger): void {
+  const { frontierStore } = st.seam
+  if (frontierStore.kind === 'unbound') return
   try {
-    const obligations = coverage.port.exportSnapshot().obligations
-    st.bump(
-      'coverage.frontier_mirrored',
-      mirrorCoverageToFrontier(st.seam.frontierStore, obligations),
-    )
+    writeSurfaceCheckpoint(frontierStore.options, ledger.snapshot())
+    st.bump('surface.checkpoint_saved')
   } catch (err) {
-    // Surfaced, never silent: the report then summarizes the frontier without this run's ledger rows.
-    st.bump('coverage.frontier_mirror_failed')
+    // Surfaced, never silent: the report then summarizes the run without this session's ledger.
+    st.bump('surface.checkpoint_failed')
     st.seam.storage.event(
       st.runId,
-      'v9.option7.coverage_mirror_failed',
-      `Coverage ledger could not be persisted: ${seamFailureMessage(err)}`,
+      'v9.option7.surface_checkpoint_failed',
+      `Surface ledger could not be persisted: ${seamFailureMessage(err)}`,
       { errorName: err instanceof Error ? err.name : typeof err },
     )
   }
@@ -473,16 +411,13 @@ export function buildCodingSwarmRuntimeFromSeam(
   st.bump(`coding_swarm.horizon.${seam.horizon ? 'stall_credit_bound' : 'stall_credit_unbound'}`)
   const personas = resolvePersonas(seam)
   const transcript = createSeamTranscript(st, openSeamTranscriptWriter(seam, run.id))
-  const coverage = bindSeamCoverage(st, contract, personas.summaries)
+  const surfaceLedger = openSurfaceLedger(st)
   const personaIds = new Set(personas.prove.map(p => p.id))
   const hopTap = createRouteHopTap(st.bump)
   const { send, proveSend } = createSeamSend(
     st,
     personaIds,
-    (exchange, hop) => {
-      coverage.observeExchange(exchange)
-      if (hop !== null) hopTap.record(hop)
-    },
+    hop => hopTap.record(hop),
     seam.v9Transport!,
   )
   const runScratchDir = seam.swarmRuntime?.runScratchDir ?? null
@@ -514,7 +449,7 @@ export function buildCodingSwarmRuntimeFromSeam(
   const escalation = createConfirmedEscalation({
     bump: st.bump,
     roleDenials: () => surface.port.read()?.roleDenials ?? [],
-    obligations: () => coverage.port.exportSnapshot().obligations,
+    operations: () => surfaceLedger.snapshot().operations,
     runway: () => {
       const { deadlineMs } = config
       return {
@@ -543,18 +478,20 @@ export function buildCodingSwarmRuntimeFromSeam(
           proveSend,
           allowedOrigins,
           personas.prove,
-          coverage.observeProofScript,
+          (outcome, probeExchangeId) =>
+            recordProveVerdict(
+              { ledger: surfaceLedger, factLog, bump: st.bump },
+              outcome,
+              probeExchangeId,
+            ),
         ),
       ),
     ),
-    coverage: coverage.port,
-    getCoverageSummary: () => coverage.port.getSummary(),
-    seedCoverageFromProjection: projection =>
-      coverage.seedFromProjection(projection, { templates: owedTemplates(seam, allowedOrigins) }),
+    surfaceLedger,
     vault,
     surface: surface.port,
-    repo: createSeamRepoPort(repoRoot, coverage.observeSourceRead),
-    ...seamWorkspaceFields(workspace, coverage),
+    repo: createSeamRepoPort(repoRoot),
+    ...seamWorkspaceFields(workspace),
     ...seamHostFactsOf(seam, contract.targetMode.liveBaseUrl),
     runScratchDir,
     llm: seam.v9Llm ? createSeamLlmPort(seam.v9Llm, st.bump) : null,
@@ -577,7 +514,8 @@ export function buildCodingSwarmRuntimeFromSeam(
   const snapshot = (): SeamBridgeSnapshot => {
     const visited = [...st.visited].sort()
     const breaker = seam.swarmRuntime?.hostBreaker ?? null
-    const { obligations, byOutcome } = coverage.port.getSummary()
+    const { operations } = surfaceLedger.snapshot()
+    const unsent = operations.filter(o => o.answers.length === 0 && o.proofs.length === 0).length
     const transcriptDurability = transcript.durability()
     return {
       turnsExecuted: transcript.turnsExecuted(),
@@ -588,14 +526,14 @@ export function buildCodingSwarmRuntimeFromSeam(
       originsUncovered: allowedOrigins.filter(o => !st.visited.has(o)),
       brokerRefusals: Object.fromEntries(st.refusals),
       counters: Object.fromEntries([...counters].sort(([a], [b]) => a.localeCompare(b))),
-      coverage: { obligations, byOutcome },
+      coverage: { operations: operations.length, unsent },
     }
   }
   let closing: Promise<SeamBridgeSnapshot> | null = null
   checkpoint.start()
   const close = (): Promise<SeamBridgeSnapshot> =>
     (closing ??= (async () => {
-      // In-flight proofs settle (FindingSink confirm, verdict + coverage taps) BEFORE the final snapshot / report.
+      // In-flight proofs settle (FindingSink confirm, verdict + ledger taps) BEFORE the final snapshot / report.
       await runtime.kernel.drainProofs()
       checkpoint.dispose() // the terminal event reports the final counters; no timer outlives the bridge
       // Transcript first: pending turns are committed before a slow container shutdown can hit the SIGTERM deadline.
@@ -603,13 +541,13 @@ export function buildCodingSwarmRuntimeFromSeam(
         await transcript.close()
       } finally {
         // Durable run facts before any teardown join: a slow join (or a SIGTERM during it) never costs them.
-        mirrorSeamCoverage(st, coverage)
+        saveSurfaceCheckpoint(st, surfaceLedger)
         flushLlmTelemetry(st)
         await surface.drainCodeGraph() // aborts, then joins: no code-graph build writes into a plane being cleaned
         await disposeSeamWorkspace(workspace)
       }
       const final = snapshot()
-      coverage.dispose()
+      surfaceLedger.dispose()
       duplicates.dispose()
       escalation.dispose()
       counters.clear()
