@@ -132,7 +132,13 @@ describe('c60 H0a lossless wire views', () => {
     assert.deepEqual(kernelOrderOf({ kind: 'round_tick', state }, 'x8'), unstamped)
     assert.deepEqual(shifted('x7'), { sentOrder: 8, doneOrder: 14 })
     assert.deepEqual(shifted('x8'), unstamped)
-    const stamps = { seq: 100, factLogSeq: 100, sentOrder: 399, doneOrder: 400 }
+    const stamps = {
+      seq: 100,
+      factLogSeq: 100,
+      sentOrder: 399,
+      doneOrder: 400,
+      stateUniverse: { kind: 'unattested' },
+    } as const
     assert.deepEqual(kernelOrderOf({ kind: 'run_axis', stamps }, 'x7'), stamps)
     // @ts-expect-error a run-wide stamp never enters a single-round fact view
     const roundAxis: RoundOrderAxis = { kind: 'run_axis', stamps }

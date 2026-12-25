@@ -75,7 +75,8 @@ describe('a) host fact-log stamps ride run-wide prior grants and round exchanges
     const evidence = runLog()
     const probe = { exchangeId: 'r2-probe', method: 'post', origin: ORIGIN, path: '/api/notes/1' }
     const tick = { sentOrder: 1, doneOrder: 2 }
-    const unstamped = { sentOrder: null, doneOrder: null }
+    const unattested = { stateUniverse: { kind: 'unattested' } }
+    const unstamped = { sentOrder: null, doneOrder: null, ...unattested }
     assert.equal(roundRunAxisStamps(evidence, probe, tick).factLogSeq, 3)
     assert.deepEqual(
       roundRunAxisStamps(evidence, { ...probe, path: '/api/notes/2' }, tick),
@@ -85,7 +86,10 @@ describe('a) host fact-log stamps ride run-wide prior grants and round exchanges
       roundRunAxisStamps(evidence, { ...probe, exchangeId: 'forged' }, tick),
       unstamped,
     )
-    assert.deepEqual(roundRunAxisStamps({ kind: 'unbound', reason: 'unit' }, probe, tick), tick)
+    assert.deepEqual(roundRunAxisStamps({ kind: 'unbound', reason: 'unit' }, probe, tick), {
+      ...tick,
+      ...unattested,
+    })
   })
 })
 

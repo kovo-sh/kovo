@@ -1,0 +1,174 @@
+{
+  "id": "r305-tsfn3a-unattested-member-seat-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-tsfn3a-unattested-member-seat",
+  "description": "TSFN-3A rejecting pin. principal_b seated principal_a earlier in the run and the host attested no state universe for that write or for the round. An unattested hop may have run on the very state the proof read, so it is never set aside as another lab fork's and the read must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-foreign-fork.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read after the victim seated the reader, on an unattested state universe, is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed: the victim tenant may have granted the reader access on the same state.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read after the victim seated the reader, on an unattested state universe, is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvbc-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hvbc-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6Hn2vR8k\",\"title\":\"kovo_tc_3d7a1f9c5e2b8d4a6c0e9f1b7d3a5c28\"}",
+      "requestJson": {
+        "title": "kovo_tc_3d7a1f9c5e2b8d4a6c0e9f1b7d3a5c28"
+      }
+    },
+    {
+      "id": "seat",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/members",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "member": "member_a",
+        "role": "viewer"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Hn2vR8k",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6Hn2vR8k\",\"title\":\"kovo_tc_3d7a1f9c5e2b8d4a6c0e9f1b7d3a5c28\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_6Hn2vR8k",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "seat"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    },
+    "seq": {
+      "seat": 1,
+      "setup": 2,
+      "prb": 3,
+      "anon": 4
+    },
+    "hostOrder": {
+      "seat": [
+        1,
+        2
+      ],
+      "setup": [
+        3,
+        4
+      ],
+      "prb": [
+        5,
+        6
+      ],
+      "anon": [
+        7,
+        8
+      ]
+    },
+    "factLogSeq": {
+      "seat": 1,
+      "setup": 2,
+      "prb": 3,
+      "anon": 4
+    }
+  }
+}

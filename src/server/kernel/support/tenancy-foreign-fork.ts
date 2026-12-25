@@ -8,7 +8,6 @@
  */
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { decodeRecordedBody } from '../../core/http/body-observation.ts'
-import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import { decodeMultipartEnvelope } from '../../protocol/multipart-envelope.ts'
 import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
@@ -16,29 +15,55 @@ import type { KernelHandleUniverse } from '../primitives/obligation-types.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
 
 /**
- * P46: the state universe the host's dispatch ledger attests a hop reached (the live target or one lab fork). Absent =
- * unattested: the hop may have touched any universe, so nothing is isolated (fail closed).
+ * P46: the state universe the host's dispatch ledger attests a hop reached (the live target or one lab fork), or an
+ * explicit `unattested`: the hop may have touched any universe, so nothing is isolated (fail closed). Every host producer
+ * and the replay hydrator must state it; leaving it out is a compile error.
  */
 export interface HostUniverseStamp {
-  readonly stateUniverse?: EgressUniverse
+  readonly stateUniverse: KernelHandleUniverse
 }
-type Stamped = OracleExchangeLike & HostUniverseStamp
+/** A kernel input hop: `TenancyCanaryExchange` does not declare the stamp, so {@link handleUniverseOf} is its one reader. */
+type KernelHop = OracleExchangeLike & Partial<HostUniverseStamp>
 
-/** Telemetry reading of a hop's universe stamp. */
-export const handleUniverseOf = (x: Stamped | undefined): KernelHandleUniverse =>
+/** The universe a hop reached; a hop no producer stamped (or a missing hop) is `unattested`, never isolated. */
+export const handleUniverseOf = (x: KernelHop | undefined): KernelHandleUniverse =>
   x?.stateUniverse ?? { kind: 'unattested' }
+
+function assertNeverUniverse(u: never): never {
+  throw new Error(`unhandled state universe: ${JSON.stringify(u)}`)
+}
+
+/** `u` is host-attested and is not the lab fork `forkId`. */
+function attestedOffFork(u: KernelHandleUniverse, forkId: string): boolean {
+  switch (u.kind) {
+    case 'canonical':
+      return true
+    case 'fork':
+      return u.forkId !== '' && u.forkId !== forkId
+    case 'unattested':
+      return false
+    default:
+      return assertNeverUniverse(u)
+  }
+}
 
 /**
  * P46: `g` ran on a lab fork while EVERY `round` hop ran on other host-attested universes. State only: a value `g`
  * displayed still travels between forks. A live-target `g` (a later fork may copy its state) or any unattested hop
  * isolates nothing.
  */
-export function onForeignFork(g: Stamped, round: readonly Stamped[]): boolean {
-  const at = g.stateUniverse
-  if (at?.kind !== 'fork' || at.forkId === '' || round.length === 0) return false
-  return round.every(({ stateUniverse: u }) =>
-    u === undefined ? false : u.kind === 'canonical' || (u.forkId !== '' && u.forkId !== at.forkId),
-  )
+export function onForeignFork(g: KernelHop, round: readonly KernelHop[]): boolean {
+  const at = handleUniverseOf(g)
+  switch (at.kind) {
+    case 'canonical':
+    case 'unattested':
+      return false
+    case 'fork':
+      if (at.forkId === '' || round.length === 0) return false
+      return round.every(x => attestedOffFork(handleUniverseOf(x), at.forkId))
+    default:
+      return assertNeverUniverse(at)
+  }
 }
 
 /** The response sets no session or credential the host's jars could carry on unseen (a malformed plane may). */

@@ -134,7 +134,7 @@ describe('C10V16-P0-3 prior-run grants share the round view run-wide host order'
       roundHop('r_probe', 2, 'member_a', 'GET', '/api/docs/d-1'),
     ]
     const toKernel = roundKernelView(recorded(log), freshRound(), () => {})
-    const [setup, probe] = round.map(toKernel) as [TenancyCanaryExchange, TenancyCanaryExchange]
+    const [setup, probe] = [toKernel(round[0]!), toKernel(round[1]!)]
     const { priorRunGrants } = provePriorRunGrantsWithCustody(recorded(log), round, dir)
     const grant = (id: string) => priorRunGrants.find(g => g.exchangeId === id)!
 
@@ -172,7 +172,7 @@ describe('C10V16-P0-3 prior-run grants share the round view run-wide host order'
       roundHop('r_probe', 2, 'member_a', 'GET', '/api/docs/d-1'),
     ]
     const toKernel = roundKernelView(recorded(log), freshRound(), () => {})
-    const [setup, probe] = round.map(toKernel) as [TenancyCanaryExchange, TenancyCanaryExchange]
+    const [setup, probe] = [toKernel(round[0]!), toKernel(round[1]!)]
     const g = provePriorRunGrantsWithCustody(recorded(log), round, dir).priorRunGrants[0]!
     assert.equal(g.exchangeId, 'sib_pre')
     assert.equal(precedes(armOf(g), armOf(setup)), false)
@@ -203,6 +203,7 @@ describe('C10V16-P0-3 prior-run grants share the round view run-wide host order'
     assert.deepEqual(roundRunAxisStamps(recorded(log), forged, { sentOrder: 3, doneOrder: 5 }), {
       sentOrder: null,
       doneOrder: null,
+      stateUniverse: { kind: 'unattested' },
     })
     const forgedView = roundKernelView(recorded(log), freshRound(), () => {})(forged)
     assert.equal(forgedView.seq, 4, 'keeps its round seq')
@@ -212,6 +213,7 @@ describe('C10V16-P0-3 prior-run grants share the round view run-wide host order'
     assert.deepEqual(roundRunAxisStamps(unbound, forged, { sentOrder: 3, doneOrder: 5 }), {
       sentOrder: 3,
       doneOrder: 5,
+      stateUniverse: { kind: 'unattested' },
     })
     assert.deepEqual(provePriorRunGrantsWithCustody(unbound, [], dir).priorRunGrants, [])
   })

@@ -9,6 +9,7 @@ import type { HostExchangeFact } from '../../host-fact-log.ts'
 import type { IntraTenantRbacExchange, TenancyCanaryExchange } from '../../kernel/index.ts'
 import type { ProtocolReadArm } from '../../kernel/oracles/protocol-state.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
+import type { HostUniverseStamp } from '../../kernel/support/tenancy-third-party-reach.ts'
 import type { OutcomeExchange } from '../../kernel/support/typed-outcome.ts'
 import type { OracleModeSpec } from './oracle-spec-compile.ts'
 import {
@@ -138,7 +139,7 @@ export const kernelWireCoreOf = (ex: RecordedRoundExchange, source: KernelBodySo
  */
 export type KernelOrderAxis =
   | RoundOrderAxis
-  | { readonly kind: 'run_axis'; readonly stamps: RunAxisOrder }
+  | { readonly kind: 'run_axis'; readonly stamps: RunAxisStamps }
 
 /** The axes a single-round view may ride: the run-wide axis is a compile error there. */
 export type RoundOrderAxis =
@@ -147,9 +148,15 @@ export type RoundOrderAxis =
   | { readonly kind: 'host_ns'; readonly span: HostOrderFields }
 
 type RunAxisOrder = Partial<Pick<TenancyCanaryExchange, 'seq' | 'factLogSeq'> & HostOrderFields>
+/** The run-wide stamps also state the hop's universe, so the tenancy view can never drop it. */
+type RunAxisStamps = RunAxisOrder & HostUniverseStamp
 
 /** The kernel order fields of one hop on its axis (an undispatched hop stays unstamped on every axis). */
 export function kernelOrderOf(axis: RoundOrderAxis, exchangeId: string): HostOrderFields
+export function kernelOrderOf(
+  axis: Extract<KernelOrderAxis, { kind: 'run_axis' }>,
+  exchangeId: string,
+): RunAxisStamps
 export function kernelOrderOf(axis: KernelOrderAxis, exchangeId: string): RunAxisOrder
 export function kernelOrderOf(axis: KernelOrderAxis, exchangeId: string): RunAxisOrder {
   switch (axis.kind) {
