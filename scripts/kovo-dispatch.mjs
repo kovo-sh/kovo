@@ -198,14 +198,14 @@ export const USAGE_EXIT_CODE = 2
 
 export const MODEL_MAP = Object.freeze({
   opus: Object.freeze({ alias: 'opus', expectedModel: 'claude-opus-5-5' }),
-  // OPUS56-NONCYBER-PHASE-IN: default of a non-kernel implement job (defaultsToOpus56); never a kernel/review lane.
+  // OPUS56-NONCYBER-PHASE-IN: default of a non-kernel implement job (defaultsToOpus56); may review, never authors kernel.
   [OPUS56_MODEL]: Object.freeze({ alias: OPUS56_MODEL, expectedModel: 'claude-opus-5-6' }),
   fable: Object.freeze({ alias: 'fable', expectedModel: 'claude-fable-5-2' }),
   // Tier 1.5: dispatch-worker `--model opus-cyber|fable-cyber` loads the cyber env file on the node
   // (KOVO_CYBER_OPUS_MODEL / KOVO_CYBER_FABLE_MODEL pin it); plain opus / fable never read that file.
   [OPUS_CYBER_MODEL]: Object.freeze({ alias: OPUS_CYBER_MODEL, expectedModel: 'claude-opus-5-5', workerModel: OPUS_CYBER_MODEL }),
   [FABLE_CYBER_MODEL]: Object.freeze({ alias: FABLE_CYBER_MODEL, expectedModel: 'claude-fable-5-2', workerModel: FABLE_CYBER_MODEL }),
-  // OPUS56-REDTEAM-SEAT: research-only claude-opus-5-6 seat (opusCyber56SeatRefusal); never an escalation/review hop.
+  // OPUS56-REDTEAM-SEAT: research-only claude-opus-5-6 seat (opusCyber56SeatRefusal); never a job's escalation hop.
   [OPUS_CYBER_56_MODEL]: Object.freeze({ alias: OPUS_CYBER_56_MODEL, expectedModel: 'claude-opus-5-6', workerModel: OPUS_CYBER_56_MODEL }),
 })
 /** Explicit `--model opus` and every kernel / review / research job; a non-kernel implement job defaults to opus-56. */
@@ -298,8 +298,8 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --stream <name>        Stream name ([A-Za-z0-9._-], max 64). implement writes branch agents/<name>.
   --prompt-file <path>   UTF-8 brief (max ${MAX_PROMPT_BYTES} bytes).
   --model opus|${OPUS56_MODEL}|fable  opus -> claude-opus-5-5 (default for kernel / review / research / ops); ${OPUS56_MODEL} ->
-                         claude-opus-5-6 (default for a non-kernel implement job; never --allow-kernel / --kernel-review /
-                         --sync-kernel-review / --mode review: OPUS56_LANE_REFUSED; escalates to opus on exit 42 / quota);
+                         claude-opus-5-6 (default for a non-kernel implement job; allowed with --mode review; else never
+                         --allow-kernel / --kernel-review / --sync-kernel-review: OPUS56_LANE_REFUSED; escalates to opus on exit 42 / quota);
                          fable -> claude-fable-5-2; ${OPENCODE_TIER}: Tier-5 implement fallback;
                          ${OPUS_CYBER_MODEL} / ${FABLE_CYBER_MODEL}: Tier-1.5 cyber-verified Opus / Fable proxy (the node's
                          anthropic-cyber.env custody file). ${OPUS_CYBER_56_MODEL} -> claude-opus-5-6: research-only red-team
@@ -412,9 +412,9 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          Default (R305-POST-MERGE-POLICY a): after the clean-twin fuzz pre-check the host stamps
                          "Post-review: pending <id>" (check-kernel-review.ts --base main must pass) and enqueues at
                          once; every deterministic gate still blocks; post-land-orchestrator runs the independent
-                         claude-opus-5-5 review after landing; flips/releases stay blocked until it closes.
+                         claude-opus-5-6 review after landing; flips/releases stay blocked until it closes.
                          Per job: "kernelReview": true|false.
-  --sync-kernel-review   With --kernel-review: run the fresh claude-opus-5-5 R3-05 review on agents/<stream> BEFORE
+  --sync-kernel-review   With --kernel-review: run the fresh claude-opus-5-6 R3-05 review on agents/<stream> BEFORE
                          enqueue (check-kernel-review.ts --base main and --fail-on-pending must pass, else the job
                          fails closed and never merges). Per job: "syncKernelReview": true|false. Needs a reason:
   --sync-kernel-review-reason <text>  Required with --sync-kernel-review (>= 8 chars, e.g. the human approval or
@@ -425,7 +425,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          logged as DAG_PARALLELISM_OVERRIDE. Manifest object: "allowDeepDagReason". Else exits ${USAGE_EXIT_CODE}.
   --review-effort <level> ${CLAUDE_EFFORT_LEVELS.join('|')} effort for that Opus reviewer (model stays pinned; omitted: the
                          reviewer's default). Per job: "reviewEffort" wins over the CLI default.
-  --review-model ${REVIEW_MODEL_CHOICES.join('|')}  R3-05 reviewer (default ${DEFAULT_REVIEW_MODEL}: claude-opus-5-5). Kernel reviews
+  --review-model ${REVIEW_MODEL_CHOICES.join('|')}  R3-05 reviewer (default ${DEFAULT_REVIEW_MODEL}: claude-opus-5-6). Kernel reviews
                          are Opus-only: auto/neon are rejected (exit 2); never routed to Gemini.
                          Per job: "reviewModel" wins over the CLI default.
   --allow-kernel         implement jobs may touch scripts/kernel-manifest.json / src/server/kernel/** files. Without it

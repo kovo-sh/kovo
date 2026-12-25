@@ -14,7 +14,7 @@ test('pre-merge kernel review always selects regular Opus, never Gemini Neon', (
   for (const override of [undefined, 'opus']) {
     const r = selectKernelReviewer(override)
     assert.equal(r.kind, 'opus')
-    assert.equal(r.model, 'claude-opus-5-5')
+    assert.equal(r.model, 'claude-opus-5-6')
     assert.equal(r.node, null)
   }
   assert.throws(() => selectKernelReviewer('neon'), /Opus-only/)

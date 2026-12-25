@@ -2,7 +2,8 @@
  * OPUS56-REDTEAM-SEAT: `--model opus-cyber-56` (claude-opus-5-6) is a research-only red-team seat. Every job asking
  * for it (a lone 1-job dispatch and a DAG node alike) is refused pre-spawn unless it runs `--mode research` with an
  * explicit proactive-cyber opt-in and no kernel / R3-05 lane, while plain `opus`, the exit-42 Tier-1.5 hop and its
- * custody default stay pinned to claude-opus-5-5.
+ * custody default stay pinned to claude-opus-5-5. Only a session pinned to claude-opus-5-6 (the code reviewer's hop)
+ * resolves to its custody tier (`cyberTierPinning`).
  *
  * Real chain: the shipped parseDispatchArgs / dispatch-cyber-env custody parser in process, plus the real
  * scripts/kovo-dispatch.mjs spawned end to end (`--dry-run` admits nothing past the plan).
@@ -19,6 +20,7 @@ import {
   OPUS_CYBER_MODEL,
   cyberHopTier,
   cyberTierFor,
+  cyberTierPinning,
   loadCyberEnv,
 } from '../scripts/lib/dispatch-cyber-env.mts'
 import { OPUS_CYBER_56_SEAT_REFUSED } from '../scripts/lib/dispatch-proactive-cyber.mts'
@@ -64,6 +66,10 @@ describe('opus-cyber-56 research-only seat', () => {
     assert.ok(CYBER_MODELS.includes(OPUS_CYBER_56_MODEL))
     for (const m of ['opus', 'fable', OPUS_CYBER_MODEL, OPUS_CYBER_56_MODEL, 'claude-opus-5-6'])
       assert.notEqual(cyberTierFor(m), OPUS_CYBER_56_MODEL)
+    // Only the pinned expected model picks the seat's custody tier (the 5-6 code reviewer's hop); 5-5 callers never do.
+    assert.equal(cyberTierPinning(OPUS_CYBER_MODEL, 'claude-opus-5-5'), OPUS_CYBER_MODEL)
+    assert.equal(cyberTierPinning(OPUS_CYBER_MODEL, 'claude-opus-5-6'), OPUS_CYBER_56_MODEL)
+    assert.equal(cyberTierPinning(OPUS_CYBER_MODEL, 'claude-sonnet-5-5'), OPUS_CYBER_MODEL)
     const ready = () => true
     assert.equal(
       nextEscalationModel(OPUS_CYBER_56_MODEL, 'genuine-safety-stop', {

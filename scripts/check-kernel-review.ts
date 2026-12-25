@@ -18,10 +18,10 @@
  * implicit `expedited-<sha12>` post-review that `--fail-on-pending` keeps open until independently closed):
  *   1. Requires a `Reviewed-by: <reviewer-model-id> <case-id>` trailer.
  *   2. Verifies `<reviewer-model-id>` is a CONCRETE non-placeholder model identifier (known or
- *      routed family token plus a version digit, e.g. `claude-opus-5-5`; bare family aliases like
+ *      routed family token plus a version digit, e.g. `claude-opus-5-6`; bare family aliases like
  *      `claude`/`opus`, template placeholders like `<reviewer-model-id>`, and `self`/`tbd` fail).
  *      Operator policy (Opus-first): an independent FRESH-SESSION reviewer of the SAME model family
- *      as the author (e.g. `claude-opus-5-5` reviewing `claude-opus-5-5`) is accepted; a
+ *      as the author (e.g. `claude-opus-5-6` reviewing `claude-opus-5-5`) is accepted; a
  *      different-family reviewer is optional. `Author-model:` trailers are still parsed and the
  *      PASS report flags same-family reviews for audit.
  *   3. Verifies `<case-id>` resolves to a rejecting FP corpus case
@@ -539,7 +539,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
   for (const review of reviewedByTrailers) {
     if (review.reviewerFamily === 'invalid' || !isConcreteReviewerModelId(review.reviewerModelId)) {
       candidateErrors.push(
-        `Reviewed-by reviewer model "${review.reviewerModelId}" is invalid, a placeholder, or not a concrete versioned model ID; specify the concrete reviewer model ID (e.g. claude-opus-5-5, gemini-4-neon-high).`,
+        `Reviewed-by reviewer model "${review.reviewerModelId}" is invalid, a placeholder, or not a concrete versioned model ID; specify the concrete reviewer model ID (e.g. claude-opus-5-6, gemini-4-neon-high).`,
       )
       continue
     }

@@ -175,7 +175,7 @@ export function buildAuthorPrompt({
     '  regression test for each finding: the contract-violating shape must still confirm and the counterexample clean-twin shape must reject.',
     `- Validate on the pool: targeted \`${poolTestCommand(['<touched tests>'])}\` and \`${poolTestCommand([fuzzTest])}\` only. The host verifies the typecheck`,
     '  and the full preflight on a pool node after the review; do not run them on this host.',
-    '- Commit with an `Author-model: claude-opus-5-5` trailer. NEVER add a `Reviewed-by:` trailer and never edit',
+    '- Commit with an `Author-model: claude-opus-5-6` trailer. NEVER add a `Reviewed-by:` trailer and never edit',
     `  ${CORPUS_DIR}/ cases authored by the reviewer: a fresh independent reviewer re-audits \`git diff ${base}..HEAD\` next.`,
   ].join('\n')
 }

@@ -5,7 +5,7 @@
  *      and the manifest itself. Missing or invalid manifests fail closed. An empty lane or format-equivalence
  *      proven for every file against main's pinned oxfmt and strict AST logs `KERNEL_REVIEW_SKIP`, as does an
  *      AST-verified pure `Kernel-move: <ticket>` (the checker's verdict: 0 behavioral diffs, 0 demotions).
- *   2. A fresh independent Opus 5.5 reviewer session (`--review-model opus`; kernel reviews are Opus-only) reviews the raw diff and oracle spec, commits a rejecting FP pin, and emits
+ *   2. A fresh independent Opus 5.6 reviewer session (`--review-model opus`; kernel reviews are Opus-only) reviews the raw diff and oracle spec, commits a rejecting FP pin, and emits
  *      `KERNEL_REVIEW_VERDICT {...}`. Opus permits one `opus-cyber` hop on a genuine pre-commit exit-42 stop. Pool placement returns commits and stdout. On pass, the host validates the pin and
  *      handles `Reviewed-by:` and any branch-local `Closes-post-review:` trailers.
  *   3. Both `check-kernel-review.ts --base main` and `--fail-on-pending --base main --range-only` must pass on the pulled head.
@@ -92,6 +92,7 @@ import {
 } from './kernel-reviewer-sessions.mts'
 import { LOCAL_NODE } from './agy-node-registry.mts'
 import { HANDOFF_EXIT_CODE } from './worker-registry.mjs'
+import { DEFAULT_EXPECTED_MODEL } from '../dispatch-worker.mjs'
 import { persistReviewReject, reviewRejectsDir } from './kernel-review-reject-log.mts'
 import { cleanTwinFuzzPrecheck } from './kernel-clean-twin-precheck.mts'
 import { preReviewReceiptLines, R305_PROMPT_CACHE_TTL } from './r305-review-receipt.mts'
@@ -108,6 +109,8 @@ export { KERNEL_DIR_PREFIX, KERNEL_MANIFEST_REL, isTrainSpecialPath, kernelLaneF
 export { KERNEL_REVIEW_MODEL, KERNEL_REVIEW_NEON_MODEL }
 /** Every reviewer ID an R3-05 reviewer commit may attest (`Author-model:`); one per commit / session. */
 export const KERNEL_REVIEWER_MODELS = Object.freeze([KERNEL_REVIEW_MODEL, KERNEL_REVIEW_NEON_MODEL])
+/** The `buildReviewerArgv` pin of a session that writes the fix instead of reviewing it. */
+export const AUTHOR_SESSION_PIN = Object.freeze({ expectedModel: DEFAULT_EXPECTED_MODEL })
 export const REVIEW_MODEL_CHOICES = Object.freeze(['opus'])
 export const DEFAULT_REVIEW_MODEL = 'opus'
 export const KERNEL_REVIEW_BASE = 'main'
@@ -297,8 +300,9 @@ export function buildKernelReviewPrompt({
 
 /**
  * dispatch-worker argv for the reviewer: pinned Opus, implement mode (it commits the pin), no fallback. The author
- * revision session reuses it (a separate session; the preflight self-repair precedent). `model: opus-cyber` (the one
- * exit-42 hop) keeps `--expected-model`: dispatch-worker pins a cyber tier's model from its custody env file and
+ * revision and the preflight self-repair reuse it as separate sessions on `AUTHOR_SESSION_PIN` (authoring stays on
+ * the coding default, never the reviewer model). `model: opus-cyber` (the one exit-42 hop) runs on the cyber tier of
+ * the reviewer model and keeps `--expected-model`: dispatch-worker pins that tier's model from its custody env file and
  * refuses `proxy-model-mismatch` (a typed Cyber outage, never a verdict) when that pin names another model.
  * `effort` (DAG "reviewEffort" / `--review-effort`) only sets `--effort`; the model pin above never changes.
  * `reviewer.kind === 'neon'`: the AgY review CLI (dispatch-agy.mts, agy `--mode auto`) pinned to the neon reviewer ID.
@@ -309,13 +313,14 @@ export function buildReviewerArgv({
   model = null,
   effort = null,
   reviewer = null,
+  expectedModel = KERNEL_REVIEW_MODEL,
 }) {
   if (reviewer?.kind === 'neon') {
     const pinNeon = ['--model', 'neon', '--expected-model', KERNEL_REVIEW_NEON_MODEL]
     const at = ['--worktree', worktree, '--prompt-file', promptFile]
     return ['scripts/lib/dispatch-agy.mts', 'review', ...pinNeon, ...at]
   }
-  const pin = workerModelPinArgv(KERNEL_REVIEW_MODEL, model === OPUS_CYBER_MODEL ? model : null)
+  const pin = workerModelPinArgv(expectedModel, model === OPUS_CYBER_MODEL ? model : null)
   return [
     'scripts/dispatch-worker.mjs',
     '--tier',
@@ -790,7 +795,7 @@ function runAuthorRevision(job, prompt, passDeps, scope, expectedHead) {
   const dirty = () => scope && kernelRepairWorktreeProblem(job.localWorktree, passDeps)
   const beforeProblem = dirty()
   if (beforeProblem) return { problem: beforeProblem }
-  const rev = runPlacedSession(job, prompt, 'kovo-kernel-revise-', passDeps)
+  const rev = runPlacedSession(job, prompt, 'kovo-kernel-revise-', passDeps, AUTHOR_SESSION_PIN)
   if (rev.status !== 0)
     return { problem: `author revision exit=${rev.status ?? 'signal'}: ${tail(rev)}` }
   const after = branchHeadSha(repoRoot, job.branch, spawnSync)

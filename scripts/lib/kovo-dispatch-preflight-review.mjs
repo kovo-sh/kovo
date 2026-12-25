@@ -25,7 +25,11 @@ import { writeGeneratedBrief } from './log-redact.mts'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { REVIEW_MODEL } from '../opus-diff-review.mjs'
-import { buildReviewerArgv, runKernelReviewChain } from './kovo-dispatch-kernel-review.mjs'
+import {
+  AUTHOR_SESSION_PIN,
+  buildReviewerArgv,
+  runKernelReviewChain,
+} from './kovo-dispatch-kernel-review.mjs'
 import { kernelLaneChain, kernelReviewModeFor } from './kernel-async-post-review.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { PREMERGE_NOTES_REF, formatPremergeReviewNote } from './merge-train-queue.mjs'
@@ -434,18 +438,19 @@ function defaultRunners(job, deps) {
         return { gate: settleGate(g, p, gr), review: reviewResult(r) }
       }),
     runRepair: ({ worktree, prompt }) => {
+      const repairArgv = at => buildReviewerArgv({ ...at, ...AUTHOR_SESSION_PIN })
       const runLocal = () => {
         const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-preflight-repair-'))
         try {
           const promptFile = join(tmp, 'repair.md')
           writeGeneratedBrief(promptFile, prompt)
-          const argv = buildReviewerArgv({ worktree, promptFile })
+          const argv = repairArgv({ worktree, promptFile })
           return spawnSync(process.execPath, argv, { ...opts, cwd: deps.repoRoot })
         } finally {
           rmSync(tmp, { recursive: true, force: true })
         }
       }
-      const r = runPostJobSession(job, { prompt, argv: buildReviewerArgv, runLocal }, post)
+      const r = runPostJobSession(job, { prompt, argv: repairArgv, runLocal }, post)
       return { ...runVerdict(r, 'self-repair session'), exit: r.status }
     },
   }

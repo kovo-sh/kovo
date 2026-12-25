@@ -17,7 +17,7 @@ import {
   readFreshHandoff,
 } from './dispatch-outcome.mts'
 
-/** The reviewer's plain tier (`--expected-model claude-opus-5-5`) on the shared ladder. */
+/** The reviewer's plain tier (`--expected-model claude-opus-5-6`) on the shared ladder. */
 const REVIEWER_TIER = 'opus'
 
 export type ReviewerCyberHop =
