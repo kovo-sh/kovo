@@ -51,7 +51,6 @@ const exchange = (
   query: {},
   requestHeaders: { ...JSON_CT, ...(who ? { authorization: `Bearer ${who[0]}` } : {}) },
   requestBody: JSON.stringify(request),
-  requestJson: request,
   status,
   responseHeaders: JSON_CT,
   responseBody: JSON.stringify(body),
