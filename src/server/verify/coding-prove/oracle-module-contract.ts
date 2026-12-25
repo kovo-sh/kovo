@@ -11,8 +11,8 @@
  * Every resolved settlement arm (`auto-armer/types.ts` `SettlementArm`, a route row's settlement kind) settles one way.
  * Its host preparation `preparations/<name>.ts` (`export const prepare: ArmPrepare`) sends whatever the round still needs,
  * then its custody builder `projector/builders/<name>.ts` (`export const settle: ProjectorSettle`; `<name>` is
- * `[a-z][a-z0-9_-]*`, its arm key is `<name>` with `-` -> `_`), pure and synchronous, settles through the family's
- * `projector/builders/<name>.ts` (`GENERATED_PROJECTOR_SETTLEMENTS`). Either may sit beside `oracles/<name>.variant.ts` and a
+ * `[a-z][a-z0-9_-]*`, its arm key is `<name>` with `-` -> `_`), pure and synchronous, judges on the kernel through
+ * `projector/kernel-kis-judge.ts` (`GENERATED_PROJECTOR_SETTLEMENTS`). Either may sit beside `oracles/<name>.variant.ts` and a
  * companion helper directory `oracles/<name>/{*.obligation.ts,*.variant.ts,owner-binding.ts,reject-notes.ts}`. No arm has an
  * async `oracles/<name>.settle.ts` ({@link RouteSettle}, `GENERATED_ROUTE_SETTLEMENTS`) any more: the
  * `no-async-oracle-adapters` invariant rejects one. A
