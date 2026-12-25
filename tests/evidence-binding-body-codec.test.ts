@@ -105,6 +105,31 @@ describe('sameTargetExceptValue: the body plane reads through its declared codec
       true,
     )
   })
+
+  it('V6C-N2: only the CSRF relations read multipart fields, each side under its own declared boundary', () => {
+    const CANARY = 'cnryMultipart7Q2m'
+    const other = 'zz9Lp1'
+    const unauth = {
+      kind: 'denied_control',
+      principal: 'credential_free',
+      body: { kind: 'canary_leaves', canary: CANARY, replayOf: null },
+    } as const
+    const probe = planes(MULTIPART, multipart({ bio: CANARY, org: 'org-a' }))
+    const control = (org: string, contentType: string): SealedRequestPlanes => ({
+      ...planes(contentType, multipart({ bio: 'anon', org }).replaceAll(BOUNDARY, other)),
+      headers: { requestHeaders: { 'content-type': contentType }, attestedAuthHeaders: [] },
+    })
+    const declared = `multipart/form-data; boundary=${other}`
+    assert.equal(sameTargetExceptValue(probe, control('org-a', declared), unauth), true)
+    assert.equal(sameTargetExceptValue(probe, control('org-b', declared), unauth), false)
+    assert.equal(
+      sameTargetExceptValue(probe, control('org-a', 'multipart/form-data'), unauth),
+      false,
+    )
+    assert.equal(sameTargetExceptValue(probe, control('org-a', FORM), unauth), false)
+    const equal = { ...unauth, body: { kind: 'equal' } } as const
+    assert.equal(sameTargetExceptValue(probe, control('org-a', declared), equal), false)
+  })
 })
 
 // ===== 2. OOB direct-internal refusal twin over a multipart body (host fact log -> kernel) =====
