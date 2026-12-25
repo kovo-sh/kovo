@@ -198,20 +198,14 @@ function pairChain(chain: Chain): {
 }
 
 /**
- * Loads that may never report an end once answered: Chromium finishes a `fetch` only when the page reads its body to
- * the end, and an event stream or media element may stay open for good.
+ * Answered, and its body may still arrive or never will: Chromium finishes a `fetch` only when the page reads its body
+ * to the end, and an event stream or media element may stay open for good (CDP `Network.ResourceType`).
  */
-const OPEN_ENDED = new Set(['fetch', 'eventsource', 'media'])
-
-/** Answered, and its body may still arrive or never will. */
-const openEnded = (chain: Chain): boolean => {
+function openEnded(chain: Chain): boolean {
   const last = chain.hops.at(-1)
-  return (
-    chain.end === 'open' &&
-    last !== undefined &&
-    last.answer !== null &&
-    OPEN_ENDED.has(last.resourceType)
-  )
+  if (chain.end !== 'open' || last === undefined || last.answer === null) return false
+  const type = last.resourceType
+  return type === 'fetch' || type === 'eventsource' || type === 'media'
 }
 
 /** Nothing more is expected for the chain. */

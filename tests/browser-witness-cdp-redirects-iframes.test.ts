@@ -34,8 +34,8 @@ import {
   judgeCrossSiteSso3B,
   type SsoPageRef,
 } from '../src/server/verify/coding-prove/prove-cross-site-sso.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 
 const CANARY = 'https://kovo-xs-0123456789abcdef.invalid'
 const TARGET = 'https://app-a.example'
@@ -454,7 +454,7 @@ describe('readers of a wire log with a hole', () => {
     ])
     const judge = (log: CrossSiteWireLog) =>
       judgeCrossSiteSso3B(
-        { targetOrigin: TARGET, personaMap: new Map() } as unknown as ProveHostCore,
+        testProveHostCore({ targetOrigin: TARGET, personas: [] }),
         {
           ...{ session: 's', exchanges: [] },
           canaries: [{ kind: 'victimCanary', plaintext: secret }],
