@@ -30,7 +30,7 @@ import {
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
-import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET, pooledLaunch } from './helpers/fork-db-ports.ts'
+import { testStandbyDepth, FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET, pooledLaunch } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
@@ -260,7 +260,7 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
       exec,
       survey: async () => ({ kind: 'forkable' }),
       keyOf: () => ({ id: 'template' }),
-      forkMemoryBytes: () => 1024 ** 3,
+      standbyDepth: testStandbyDepth(),
       launch: async runId => {
         const at = ++count.launches
         if (at === 1) await gate.promise

@@ -87,6 +87,7 @@ import { publishHostConfirmedProof, type HostReceiptRef } from './shared-plane-r
 import { roundCancelOf } from './seam-worker-identity.ts'
 import { createSeamRoundCustody } from './seam-round-custody.ts'
 import { seamLogsPort } from './seam-logs-port.ts'
+import { ForkBootMeter } from './fork-boot-meter.ts'
 import { recordingForkUniverse } from './refused-write-lead.ts'
 import { persistSourceLead, recordSeamEvent } from './seam-run-events.ts'
 import { refusedExploreOutcome } from '../../verify/coding-prove/prove-explore-refused.ts'
@@ -277,6 +278,7 @@ export function createSeamKernelPort(
     inFlight.add(round)
     return round.finally(() => inFlight.delete(round))
   }
+  const forkBoots = new ForkBootMeter(st.seam.hostRuntime)
   const proveHost = createCodingProveHost({
     runId: st.runId,
     runtime: rounds.runtime,
@@ -306,7 +308,9 @@ export function createSeamKernelPort(
     ),
     // Every checkout outcome is recorded against the universe: a refused explore write's lead reads it (`forkFactOf`).
     forkUniverse: recordingForkUniverse(
-      declaredSeamPort('fork_universe', st.seam.v9ForkUniverse, n => st.bump(n)),
+      forkBoots.metered(
+        declaredSeamPort('fork_universe', st.seam.v9ForkUniverse, n => st.bump(n)),
+      ),
       reason =>
         recordSeamEvent(st, 'fork_checkout.unavailable', 'Fork universe checkout unavailable.', {
           reason,
@@ -350,6 +354,7 @@ export function createSeamKernelPort(
     postSourceLead: lead => persistSourceLead(st, lead),
     // Zero-send premise query: no round, lease, verdict event or tap.
     queryRbacPremise: query => proveHost.queryRbacPremise(query),
+    observedForkBootMs: () => forkBoots.latestMs(),
     async drainProofs() {
       const first = !draining
       draining = true

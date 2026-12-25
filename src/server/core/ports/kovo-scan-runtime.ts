@@ -134,6 +134,8 @@ export interface KovoScanRuntime {
     postSourceLead(lead: RuntimeSourceLead): void
     /** `kovo-run --premise`: the intra_tenant_rbac premise cascade on a synthetic probe (zero requests, no lease). */
     queryRbacPremise(query: RbacPremiseQuery): RbacPremiseQueryResult
+    /** How long the run's latest fork checkout waited (`null`: none delivered yet); sizes the deadline settle grace. */
+    observedForkBootMs(): number | null
     /** Refuse new rounds, then await every in-flight one, explore or proof: no verdict lands after it resolves. */
     drainProofs(): Promise<void>
   }

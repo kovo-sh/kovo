@@ -46,7 +46,7 @@ import {
   kovoUserApi,
   type KovoUsers,
 } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
-import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noForkBoot, noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
@@ -163,6 +163,7 @@ async function runScriptedWorker(
     broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
     kernel: {
       drainProofs: noOpenRounds,
+      observedForkBootMs: noForkBoot,
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {},
       listOracles: () => ['tenancy_canary'],

@@ -43,7 +43,7 @@ import {
 } from '../src/server/run-safety-budgets.ts'
 import { createShellExecRunner } from '../worker/shell-exec.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
-import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noForkBoot, noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 
 const TARGET = 'http://app-a.test'
 const VIEW = 'app/views/preview.py'
@@ -187,6 +187,7 @@ function runEngine(t: TestContext) {
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
       drainProofs: noOpenRounds,
+      observedForkBootMs: noForkBoot,
       listOracles: () => [],
       runProofScript: async () => assert.fail('no proof round expected'),
       runExploreScript: async () => assert.fail('no explore round expected'),

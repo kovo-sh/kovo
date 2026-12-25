@@ -151,10 +151,12 @@ test('measured RSS sizes standby depth instead of the cgroup limit, and falls ba
 
   const ledger = new LabForkRssLedger()
   const none = { kind: 'none' } as const
+  const host = { readyStandbys: 0, hostAvailableBytes: 16 * GIB }
+  const load = { observedBootMs: null, demand: 3, ...host }
   const estimate = ledger.forkMemoryBytes('run-1', '4g', none)
   assert.equal(estimate, 4 * GIB) // limit-only until a fork set is measured
   assert.equal(
-    resolveLabForkStandbyDepth({ observedBootMs: null, demand: 3, forkMemoryBytes: estimate }),
+    resolveLabForkStandbyDepth({ ...load, forkMemoryBytes: estimate }).depth,
     2,
   )
 
@@ -166,7 +168,7 @@ test('measured RSS sizes standby depth instead of the cgroup limit, and falls ba
   const measured = ledger.forkMemoryBytes('run-1', '4g', none)
   assert.equal(measured, 400 * 1024 ** 2) // the run's peak, never the lighter later sample
   assert.equal(
-    resolveLabForkStandbyDepth({ observedBootMs: null, demand: 3, forkMemoryBytes: measured }),
+    resolveLabForkStandbyDepth({ ...load, forkMemoryBytes: measured }).depth,
     3,
   )
   assertSandboxRuleArgv(docker.calls[0] ?? [], 'lab')

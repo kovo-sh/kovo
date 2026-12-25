@@ -3,6 +3,7 @@
  * its OWN databases. A fake fork with no database of its own carries {@link NO_FORK_DB}; a lab `LabForkPort` reaches
  * the prove host through the production run binding ({@link boundForkUniverse}), exactly as a live run session's does.
  */
+import { resolveLabForkStandbyDepth } from '../../src/server/run-safety-budgets.ts'
 import { runForkUniverseBinding } from '../../src/server/orchestration/run-fork-prewarm.ts'
 import type { ForkDbSnapshotBinder } from '../../src/server/orchestration/run-fork-prewarm.ts'
 import type {
@@ -15,6 +16,7 @@ import type {
   ForkLease,
   ForkVitality,
   PoolLaunchOutcome,
+  StandbyDemand,
 } from '../../src/server/runtime/lab/lab-fork-pool-types.ts'
 import type { WarmPodResetPort } from '../../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import type { ProveDbSnapshotPort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -30,6 +32,18 @@ export const NO_WARM_RESET: WarmPodResetPort = Object.freeze({
   kind: 'unbound',
   reason: 'test_fork_reset_unbound',
 })
+
+const GIB = 1024 ** 3
+
+/** A scripted pool engine's standby sizing: forks of `forkBytes` on a host with `available()` memory left. */
+export const testStandbyDepth =
+  (forkBytes = GIB, available: () => number = () => 64 * GIB) =>
+  (_runId: string, _started: unknown, _key: unknown, demand: StandbyDemand): number =>
+    resolveLabForkStandbyDepth({
+      ...demand,
+      forkMemoryBytes: forkBytes,
+      hostAvailableBytes: available(),
+    }).depth
 
 /** A fake fork's vitality: its containers never die on their own. */
 export const FORK_ALIVE = async (): Promise<ForkVitality> => ({ kind: 'alive' })

@@ -15,7 +15,7 @@
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
-import { noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+import { noForkBoot, noOpenRounds, unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
@@ -267,6 +267,7 @@ function runtime(llm: SwarmLlmPort, patch: Partial<MinimalSwarmRuntime> = {}) {
     },
     kernel: {
       drainProofs: noOpenRounds,
+      observedForkBootMs: noForkBoot,
       listOracles: () => ['cross_tenant_read'],
       runProofScript: async input => ({ confirmed: false, oracle: input.oracle, round: 1 }),
       runExploreScript: async () => ({
