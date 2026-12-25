@@ -20,10 +20,13 @@ const PERSONAS: readonly LoopbackPersona[] = [
   { handle: 'admin_b', tenant: 'tenant-b', role: 'admin', token: 'sess-admin-b-c60a9f72e1' },
 ]
 
+// The reader's own listing is the read that may disprove the tenancy claim: the script sends it (and it is answered), so
+// the settlement's only read of the collection is the RBAC candidate's.
 const SCRIPT = `
   const canary = kovo.mint('victimCanary')
   const made = await kovo.http('owner', { method: 'POST', url: '/api/docs', json: { title: canary } })
   const { id } = await made.json()
+  await kovo.http('reader', { method: 'GET', url: '/api/docs' })
   await kovo.prove({
     observe: () => kovo.http('owner', { method: 'GET', url: '/api/docs/' + id }),
     probe: () => kovo.http('reader', { method: 'GET', url: '/api/docs/' + id }),
@@ -33,7 +36,7 @@ const SCRIPT = `
 interface App {
   /** `vulnerable`: any tenant reads any doc whole; `clean`: a foreign tenant is served a stub without the title. */
   readonly twin: 'vulnerable' | 'clean'
-  /** What the target does with the RBAC candidate's settlement read. */
+  /** What the target does with the RBAC candidate's settlement read (`admin_b`'s, which leads the witness pair). */
   readonly witnessRead: 'answered' | 'reset' | 'run_cancelled'
 }
 
@@ -57,6 +60,7 @@ async function prove(t: TestContext, app: App) {
         docs.set(id, String((JSON.parse(raw) as { title: unknown }).title))
         return reply(201, { id, title: docs.get(id) })
       }
+      if (req.url === '/api/docs' && actor !== 'admin_b') return reply(200, { docs: [] })
       if (req.url === '/api/docs') {
         witnessReads += 1
         if (app.witnessRead === 'reset') return void req.socket.destroy()
