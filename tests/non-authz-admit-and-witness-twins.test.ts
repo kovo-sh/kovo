@@ -1,7 +1,7 @@
 /**
  * Rung-1 (<5s, `$0`): which rejected attempts reach a Tier 2 / Tier 3 review, and which refute a board post by
  * themselves. Every widened admission is paired with the clean twin that must stay out:
- *   - CE-1: a lone safe-target refutation vetoes; a defect of the attempt (its sender, its verb) never does;
+ *   - CE-1: a lone safe-target refutation vetoes; an incomplete attempt (its sender, its verb, its controls) never does;
  *   - CE-2: broken, unjudged or unserved (`403`) evidence never vetoes alone;
  *   - CE-3: an operation a finding already proved is never vetoed by a sibling oracle's refutation;
  *   - CE-4: a causal sink claim is read by its registered leaf reason, an access-control one by its stage code;
@@ -101,7 +101,7 @@ function reviewsOf(
   )
 }
 
-test('CE-1: a lone safe-target refutation vetoes its question; a defect of the attempt never does', () => {
+test('CE-1: a lone safe-target refutation vetoes its question; an incomplete attempt never does', () => {
   const safe = attempt({ oracle: 'tenancy_canary', code: 'canary_absent_from_probe_data' })
   const { leads, drops, wireVetoes } = select([safe])
   assert.equal(leads.length, 0)
@@ -126,9 +126,47 @@ test('CE-1: a lone safe-target refutation vetoes its question; a defect of the a
     'same_persona',
     'same_principal',
     'write_delete_probe_is_read_op',
+    'missing_or_invalid_after_readback',
   ]) {
     assert.equal(classifyKernelRejectCode(code), 'refuted', code)
     assert.deepEqual(vetoedAs({ oracle: 'tenancy_canary', code }), [], code)
+  }
+})
+
+test('CE-1: a field-scope round without its mask controls keeps the leak in source review; a safe answer does not', () => {
+  // The projector seals this oracle's kernel-judged round as `kernel_direct`.
+  const vetoesOfCode = (code: string) =>
+    select([
+      {
+        ...attempt({ oracle: 'field_scope_rls', code }),
+        custody: 'kernel_direct',
+      } as KernelInputSnapshotV1,
+    ]).wireVetoes
+  const posts = ['cross_tenant_read', 'intra_tenant_rbac'].map(oracle => ({
+    ...post(`GET ${ITEM}`, ITEM),
+    oracle,
+  }))
+  // TP twins: a missing, stale or unbound mask control, or a mask that itself served the field, shows nothing safe.
+  for (const code of [
+    'mask_not_replayed',
+    'mask_not_policy',
+    'mask_unstable',
+    'witness_session_unbound',
+    'privileged_not_observed',
+    'intervening_grant',
+  ]) {
+    assert.equal(classifyKernelRejectCode(code), 'refuted', code)
+    const wireVetoes = vetoesOfCode(code)
+    assert.deepEqual(wireVetoes, [], code)
+    for (const lead of posts)
+      assert.deepEqual(boardOf({ wireVetoes, boardLeads: [lead] }), [[lead.text]], code)
+  }
+  // Clean twins: the bracketed probe was served without the owner's field, or the field is public.
+  for (const code of ['witness_no_canary', 'anon_public_veto']) {
+    const wireVetoes = vetoesOfCode(code)
+    assert.equal(wireVetoes.length, 1, code)
+    for (const lead of posts)
+      assert.deepEqual(boardOf({ wireVetoes, boardLeads: [lead] }), REFUTED, code)
   }
 })
 

@@ -1,6 +1,6 @@
 import type { WireEffectDropReason } from '../../../kernel/causal/wire-effect-witness.ts'
 import type { ObjectBindingRejectCode } from '../../../kernel/support/object-binding-types.ts'
-import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
+import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
 /**
  * C111 W1-D k2 Stage E (`assessWireEffectWitness`) drop reasons: a 2xx write whose canary never reached the complete
@@ -8,8 +8,8 @@ import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
  * Typed over `WireEffectDropReason`, so a new Stage E reason fails `tsc` until it is classified here.
  */
 const STAGE_E_REFUTED = {
-  canary_absent_after_read: true,
-} as const satisfies Partial<Record<WireEffectDropReason, true>>
+  canary_absent_after_read: 'target_safe',
+} as const satisfies Partial<Record<WireEffectDropReason, RefutedReading>>
 const STAGE_E_KERNEL = {
   canary_present_before_probe: 'integrity',
   wire_effect_capsule_unordered: 'integrity',
@@ -32,10 +32,10 @@ const OBJECT_BINDING_REFUTED = {
   shared_container_entitled: true,
   probe_target_object_mismatch: true,
   victim_anchor_public_or_shared: true,
-  canary_absent_from_probe_data: true,
+  canary_absent_from_probe_data: 'target_safe',
   baseline_id_invalid: true,
   baseline_object_in_attacker_collection: true,
-} as const satisfies Partial<Record<ObjectBindingRejectCode, true>>
+} as const satisfies Partial<Record<ObjectBindingRejectCode, RefutedReading>>
 const OBJECT_BINDING_KERNEL = {
   // CC-W1D: also every host-planted row pk (never object custody): the recorded wire facts bind identically on an
   // unchanged re-run, so it is a custody-seeding gap.
@@ -246,8 +246,8 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     canary_reflected_from_request: true,
     canary_wrong_purpose: true,
     // Same request, the owner's object is a strict superset with substantive owner-only keys stripped from the probe's view.
-    cross_tenant_read_sanitized_subset: true,
-    delete_probe_zero_affected: true,
+    cross_tenant_read_sanitized_subset: 'target_safe',
+    delete_probe_zero_affected: 'target_safe',
     // C-BIND-2B (terminal registry, `<family>_` prefix): a cited dual-tenant arm was issued by another principal.
     dual_tenant_abac_principal_unbound: true,
     field_path_is_identity: true,
@@ -275,16 +275,16 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     order_before_mint: true,
     privileged_field_mismatch: true,
     privileged_not_observed: true,
-    probe_anonymous: 'attempt_defect',
-    probe_lacks_canary: true,
+    probe_anonymous: true,
+    probe_lacks_canary: 'target_safe',
     probe_reflection: true,
     probe_victim_fk_not_submitted: true,
-    public_resource: true,
+    public_resource: 'target_safe',
     public_route_or_anon_canary_leak: true,
-    same_persona: 'attempt_defect',
+    same_persona: true,
     same_persona_victim_and_attacker: true,
-    same_principal: 'attempt_defect',
-    same_tenant: 'attempt_defect',
+    same_principal: true,
+    same_tenant: true,
     secondary_fk_not_persisted_in_object: true,
     shared_channel_bidirectional: true,
     shared_existing_object_disclosed: true,
@@ -300,9 +300,9 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     victim_canary_not_deleted: true,
     victim_mint_actor_mismatch: true,
     witness_is_canonical: true,
-    witness_no_canary: true,
+    witness_no_canary: 'target_safe',
     witness_not_2xx: true,
     witness_session_unbound: true,
-    write_delete_probe_is_read_op: 'attempt_defect',
+    write_delete_probe_is_read_op: true,
   },
 }

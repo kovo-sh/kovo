@@ -63,7 +63,7 @@ export const QUERY_DIFFERENTIAL_REJECT_CODES: OracleRejectCodes = {
     baseline_error: true,
     error_only_evidence: true,
     false_arm_error: true,
-    false_arm_not_differs: true,
+    false_arm_not_differs: 'target_safe',
     intentional_query_dsl_slot: true,
     same_request_arms: true,
     true_arm_error: true,
