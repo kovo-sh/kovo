@@ -22,11 +22,7 @@ import type { EvidenceView } from '../evidence-view/types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import type { RecordedRequest } from '../support/evidence-binding.ts'
 import type { SightingExchange } from '../support/first-sight.ts'
-import {
-  exchangeNamesCreatedLocation,
-  foldStatus,
-  outcomeIsOk,
-} from '../support/typed-outcome.ts'
+import { exchangeNamesCreatedLocation, foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import { sealedBodyText } from '../support/body-presence.ts'
 import {

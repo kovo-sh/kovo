@@ -541,8 +541,11 @@ function rbacAnonPinInput(overrides?: {
   const priv = toEx('priv', 40, overrides?.privPath)
   const prb = toEx('prb', 50)
   const anon = toEx('anon', 60, overrides?.anonPath)
-  const operationKey = decodeProtocolRequest({ origin: ORIGIN, method: 'GET', path: probePath })
-    .operationKey
+  const operationKey = decodeProtocolRequest({
+    origin: ORIGIN,
+    method: 'GET',
+    path: probePath,
+  }).operationKey
   const premise: IntraTenantRolePremise = {
     kind: 'schema_role_annotation',
     hostVerified: hostVerifiedPremiseForTest(),
