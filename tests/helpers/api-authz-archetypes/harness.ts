@@ -254,6 +254,7 @@ export async function runArchetypeArm(
       grant,
       actorTenant: credentialed ? (personas.get(actor)?.tenantRef ?? null) : null,
       onRecordedUnadmitted: () => undefined,
+      onWireBodyRecorded: () => undefined,
     })
   }
   const recording = bindRecordedEvidence(factLog, send)

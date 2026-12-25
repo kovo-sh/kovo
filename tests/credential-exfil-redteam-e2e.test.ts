@@ -368,6 +368,7 @@ test('zero canary bytes in 5 encodings across all 7 agent / disk surfaces (real 
       grant,
       actorTenant: null,
       onRecordedUnadmitted: () => undefined,
+      onWireBodyRecorded: () => undefined,
     })
   })
 

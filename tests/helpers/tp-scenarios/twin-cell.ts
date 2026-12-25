@@ -43,6 +43,7 @@ import { liveKernelKisTaps } from '../../../src/server/verify/adjudicator/v11-cl
 import { bindRecordedEvidence } from '../../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createCodingProveHost } from '../../../src/server/verify/coding-prove/prove-host.ts'
 import { evaluateSnapshot } from '../../../src/server/verify/diagnostics/counterfactual-diff.ts'
+import { brokerBodyFields } from '../../../src/server/boundary/transport/broker-wire-body.ts'
 import { sendBrokerProveHop } from '../../../src/server/verify/replay/broker-prove-hop.ts'
 import {
   type KisStoreLike,
@@ -340,8 +341,7 @@ export async function executeTwinCell(
       method: req.method.toUpperCase() as WireMethod,
       pathAndQuery: `${url.pathname}${url.search}`,
       headers: { ...(req.headers ?? {}) },
-      ...(req.body !== undefined ? { body: req.body } : {}),
-      ...(req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : {}),
+      ...brokerBodyFields(req),
       ...(variant.jar === 'round_jar' ? roundJarFields(req, credentialed) : {}),
       ...(credentialed ? { persona: actor } : {}),
       followRedirects: false,
@@ -356,6 +356,7 @@ export async function executeTwinCell(
       grant,
       actorTenant: credentialed ? (personas.get(actor)?.tenantRef ?? null) : null,
       onRecordedUnadmitted: () => undefined,
+      onWireBodyRecorded: () => undefined,
     })
   }
   const recording = bindRecordedEvidence(

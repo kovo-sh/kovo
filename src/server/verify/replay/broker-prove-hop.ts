@@ -12,6 +12,10 @@
  * longer `[redacted:csrf:…]` marker, so the broker's redacted projection never matches the wire `Content-Length`; the
  * seal read every such page as a cut capture, vetoing later binds fail-closed. A hop without a capture keeps the
  * broker's redacted projection on both planes.
+ *
+ * Request-byte parity with the live seam (`broker-wire-body.ts`): a multipart or raw binary request is recorded as the
+ * envelope the broker framed (its boundary, text parts verbatim, binary bytes as a content digest) plus the host
+ * attestation of the round canaries those bytes carry, so a retest settles an upload on the facts it was confirmed on.
  */
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import {
@@ -34,17 +38,26 @@ import {
 } from '../../boundary/transport/broker-captured-body.ts'
 import { octetFaithfulResponseBody } from '../../boundary/transport/broker-octet-text.ts'
 import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
+import {
+  recordedRequestBody,
+  requestBinaryPayloads,
+} from '../../boundary/transport/broker-wire-body.ts'
 import { hostWireAuthCustodyOf } from '../../boundary/transport/wire-auth-atoms.ts'
+import { personaHopWireProvenance } from '../../core/ports/kernel-host-ports.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { originDispatchLedgerOf } from '../coding-prove/prove-origin-dispatch-ledger.ts'
 import { bodyTruncatedMark } from '../coding-prove/prove-web-response.ts'
+import { attestBinaryUpload } from '../coding-prove/support/binary-upload-attestation.ts'
 import {
   credentialCustodySnapshotOf,
   recordFactCredentialCustody,
 } from '../fact-credential-custody.ts'
 
 const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
+
+/** Activation signal: a retest hop's multipart / raw binary request was sent and recorded (`onWireBodyRecorded`). */
+export const RETEST_WIRE_BODY_RECORDED = 'retest.prove_hop.wire_body_recorded'
 
 /** `req` armed with the raw-capture hook, plus the capture the broker delivered (`null` when it delivered none). */
 function armRawCapture(req: BrokerHttpRequest): {
@@ -97,6 +110,8 @@ export async function sendBrokerProveHop(hop: {
   /** The recorded exchange id of the broker's result (read after the send). */
   readonly exchangeIdOf: (res: BrokerExchangeResult) => string
   readonly onRecordedUnadmitted: (fact: Readonly<HostExchangeFact>) => void
+  /** The hop sent a multipart / raw binary body and its fact recorded it ({@link RETEST_WIRE_BODY_RECORDED}). */
+  readonly onWireBodyRecorded: (fact: Readonly<HostExchangeFact>) => void
 }): Promise<RuntimeHttpResponse> {
   const { brokerRequest } = hop
   const dispatch = originDispatchLedgerOf(hop.factLog).dispatch(
@@ -119,10 +134,28 @@ export async function sendBrokerProveHop(hop: {
       startedAt,
     })
     if (dispatch.recorded(fact) === 'recorded_unadmitted') hop.onRecordedUnadmitted(fact)
+    if (carriesWireBody(brokerRequest)) hop.onWireBodyRecorded(fact)
     return view
   } finally {
     dispatch.settle()
   }
+}
+
+const carriesWireBody = (req: BrokerHttpRequest): boolean =>
+  req.bodyBase64 !== undefined || (req.multipartParts?.length ?? 0) > 0
+
+/**
+ * The fact's request headers: the caller's under the broker's outbound ones. The broker owns a multipart boundary, so
+ * no spelling of a caller `content-type` stays beside the one that frames the recorded envelope.
+ */
+function recordedRequestHeaders(
+  req: BrokerHttpRequest,
+  outbound: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const caller = Object.entries(req.headers ?? {}).filter(
+    ([k]) => !req.multipartParts?.length || k.toLowerCase() !== 'content-type',
+  )
+  return { ...Object.fromEntries(caller), ...outbound }
 }
 
 /** Record one brokered retest hop (truncation-marked) under `exchangeId`: its fact and the script's response view. */
@@ -156,28 +189,55 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
             },
           }),
         )
-  const fact = hop.factLog.recordBrokerExchange(
-    hop.exchangeId,
-    hop.brokerRequest,
-    { ...res, respHeaders: factHeaders, body: factBody },
-    {
-      actorTenant: hop.actorTenant,
-      startedAt: hop.startedAt,
-      // C104a W1: the hop's broker wire-auth custody, persona-bound by the broker's own provenance.
-      ...(res.wireAuth
-        ? {
-            wireAuthCustody: hostWireAuthCustodyOf(
-              res.wireAuth,
-              res.wireCredentialProvenance ?? null,
-            ),
-          }
-        : {}),
-      // ABN R7: the binder's names-only CSRF wire binding (Verify-Fix retest and Gate-6 hops keep it).
-      ...(res.csrfWireBinding ? { csrfWireBinding: res.csrfWireBinding } : {}),
-      // COUNCIL-ARM-IDENTITY W1 (E1): the broker's egress arm identity (one stamp rule with the live seam).
-      ...(res.armIdentity ? { armIdentity: res.armIdentity } : {}),
-    },
+  const req = hop.brokerRequest
+  // The fact keeps binary bytes as a digest only: attest their carried canaries while the sent bytes are in hand.
+  const binaryUploadCanariesCarried = attestBinaryUpload(
+    requestBinaryPayloads(hop.scriptRequest),
+    hop.scriptRequest.roundMints ?? [],
   )
+  const provenance = personaHopWireProvenance(Boolean(req.persona), res.wireCredentialProvenance)
+  const fact = hop.factLog.recordExchange({
+    exchangeId: hop.exchangeId,
+    op: 'http',
+    method: res.method || req.method,
+    origin: res.origin || req.origin,
+    pathAndQuery: res.pathAndQuery || req.pathAndQuery,
+    status: res.status,
+    requestHeaders: recordedRequestHeaders(req, res.reqHeaders),
+    rawRequestBody: recordedRequestBody(hop.scriptRequest, res.reqHeaders) ?? null,
+    ...(binaryUploadCanariesCarried ? { binaryUploadCanariesCarried } : {}),
+    responseHeaders: factHeaders,
+    rawResponseBody: factBody,
+    actor: res.personaHandle ?? req.persona ?? null,
+    actorTenant: hop.actorTenant,
+    durationMs: res.durationMs,
+    startedAt: hop.startedAt,
+    endedAt: hop.startedAt + res.durationMs,
+    timestampMs: hop.startedAt,
+    ...(req.session ? { sessionId: req.session } : {}),
+    // ABN R8: one stamp rule with the live seam: a persona hop's provenance only.
+    ...(provenance ? { wireCredentialProvenance: provenance } : {}),
+    ...(res.secretMatches?.length
+      ? { secretMatches: res.secretMatches.map(m => m.sha256Prefix) }
+      : {}),
+    ...(res.jarLineage ? { jarLineage: res.jarLineage } : {}),
+    ...(res.responseSetCookieHeaderTruncated === true
+      ? { responseSetCookieHeaderTruncated: true }
+      : {}),
+    // C104a W1: the hop's broker wire-auth custody, persona-bound by the broker's own provenance.
+    ...(res.wireAuth
+      ? {
+          wireAuthCustody: hostWireAuthCustodyOf(
+            res.wireAuth,
+            res.wireCredentialProvenance ?? null,
+          ),
+        }
+      : {}),
+    // ABN R7: the binder's names-only CSRF wire binding (Verify-Fix retest and Gate-6 hops keep it).
+    ...(res.csrfWireBinding ? { csrfWireBinding: res.csrfWireBinding } : {}),
+    // COUNCIL-ARM-IDENTITY W1 (E1): the broker's egress arm identity (one stamp rule with the live seam).
+    ...(res.armIdentity ? { armIdentity: res.armIdentity } : {}),
+  })
   // EP-PROBE-ISO P0-2: the hop's immutable exchange-time credential custody (the identity `priorRunGrants` read).
   recordFactCredentialCustody(fact, credentialCustodySnapshotOf(res))
   const scriptView: RuntimeHttpResponse = {

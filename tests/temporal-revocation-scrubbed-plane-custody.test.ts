@@ -160,6 +160,7 @@ describe('the brokered retest hop tail records broker wire-auth custody', () => 
       grant,
       actorTenant: null,
       onRecordedUnadmitted: () => undefined,
+      onWireBodyRecorded: () => undefined,
     })
     const recorded = factLog.getExchange('retest:rt:c1')?.wireAuthCustody
     assert.ok(recorded, 'the retest hop dropped the broker wire-auth custody')
@@ -195,6 +196,7 @@ describe('the brokered retest hop tail records broker wire-auth custody', () => 
       grant,
       actorTenant: null,
       onRecordedUnadmitted: () => undefined,
+      onWireBodyRecorded: () => undefined,
     })
     assert.equal(factLog.getExchange('retest:rt:c2')?.wireAuthCustody, undefined)
   })

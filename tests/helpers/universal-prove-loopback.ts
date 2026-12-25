@@ -200,6 +200,7 @@ export function loopbackBrokerSend(
       grant,
       actorTenant: personas.find(p => p.handle === actor)?.tenant ?? null,
       onRecordedUnadmitted: () => undefined,
+      onWireBodyRecorded: () => undefined,
     })
   }
 }

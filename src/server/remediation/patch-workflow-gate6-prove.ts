@@ -15,6 +15,7 @@
 import type { HttpMethod } from '../../domain.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../boundary/transport/broker-types.ts'
+import { brokerBodyFields } from '../boundary/transport/broker-wire-body.ts'
 import { brokerRoundIdOf, roundSessionBrokerHandle } from '../broker-session-isolation.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../core/ports/kovo-scan-runtime.ts'
@@ -34,7 +35,7 @@ import {
   brokerRetestWebsocketPort,
   type RetestProveScriptDeps,
 } from '../verify/coding-prove/retest-prove-script.ts'
-import { sendBrokerProveHop } from '../verify/replay/broker-prove-hop.ts'
+import { RETEST_WIRE_BODY_RECORDED, sendBrokerProveHop } from '../verify/replay/broker-prove-hop.ts'
 import { provePersonasOfGrant, retestFactLogOf } from '../verify/replay/replay-prove-retest.ts'
 
 /** The finding's stored prove artifact (`null` for findings confirmed without one); a malformed row throws. */
@@ -61,7 +62,7 @@ function brokerProveSend(
   onCounter: ((name: string) => void) | undefined,
 ): RetestProveScriptDeps['send'] {
   let seq = 0
-  return async (
+  const send = async (
     persona: string,
     req: RuntimeHttpRequest,
     signal: AbortSignal,
@@ -73,8 +74,7 @@ function brokerProveSend(
       method: req.method.toUpperCase() as HttpMethod,
       pathAndQuery: `${url.pathname}${url.search}`,
       ...(req.headers ? { headers: { ...req.headers } } : {}),
-      ...(req.body !== undefined ? { body: req.body } : {}),
-      ...(req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : {}),
+      ...brokerBodyFields(req),
       ...(anonymous ? {} : { persona }),
       ...(req.session ? { session: roundSessionBrokerHandle(req.session) } : {}),
       ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
@@ -94,8 +94,11 @@ function brokerProveSend(
       execute: armed => broker.executeHttp(armed, grant, signal),
       exchangeIdOf: () => `${scope.runId}:g6:x${++seq}`,
       onRecordedUnadmitted: () => onCounter?.(GATE6_DISPATCH_UNADMITTED_COUNTER),
+      onWireBodyRecorded: () => onCounter?.(RETEST_WIRE_BODY_RECORDED),
     })
   }
+  // The broker carries `multipartParts` / `bodyBase64` as raw bytes (the prove host's byte-body capability).
+  return Object.assign(send, { byteBodies: true as const })
 }
 
 /** A Gate-6 retest fact closed a dispatch the origin quiesce barrier never admitted (send-time mark kept). */

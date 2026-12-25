@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { stageBrokerRequestBody } from '../src/server/boundary/transport/broker-request-body.ts'
-import { brokerBodyFields } from '../src/server/engine/live-wire-body.ts'
+import { brokerBodyFields } from '../src/server/boundary/transport/broker-wire-body.ts'
 import {
   buildMultipartBody,
   buildMultipartParts,
