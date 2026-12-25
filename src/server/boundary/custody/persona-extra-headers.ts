@@ -13,15 +13,14 @@
  * Validation errors name the offending header only — never its value.
  */
 import { chmodSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import { admitSessionSnapshot } from './persona-session-snapshot-budget.ts'
 import { custodyHeaderMap } from './vault-bundle.ts'
 import type { CustodyHeaderMap } from './vault-bundle.ts'
 import type { PersonaCredentialFrame, ResolvedPersona } from './vault.ts'
 
 const PERSONA_EXTRA_HEADERS_SUFFIX = '.headers'
-const MAX_PERSONA_EXTRA_HEADERS = 32
-const MAX_PERSONA_EXTRA_HEADER_VALUE = 8_192
-const extraHeaderNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/
 
 /** `Authorization` value of a `basic` persona: `user:pass` is base64-encoded, a `Basic ...` / bare token passes. */
 export function basicAuthorizationValue(secret: string): string {
@@ -65,9 +64,6 @@ export function normalizePersonaExtraHeaders(
     throw new Error('Persona "headers" must be an object mapping header names to string values.')
   }
   const entries = Object.entries(input as Record<string, unknown>)
-  if (entries.length > MAX_PERSONA_EXTRA_HEADERS) {
-    throw new Error(`Persona "headers" may declare at most ${MAX_PERSONA_EXTRA_HEADERS} headers.`)
-  }
   // Login personas resolve primary-credential collisions at frame time (vault-login-headers.ts), not here.
   const primaryNames = primaryCredentialHeaderNames(primary.authKind, primary.headerName)
   const out: Record<string, string> = {}
@@ -75,7 +71,7 @@ export function normalizePersonaExtraHeaders(
   for (const [rawName, rawValue] of entries) {
     const name = rawName.trim()
     const lower = name.toLowerCase()
-    if (!extraHeaderNamePattern.test(name)) {
+    if (!isHttpToken(name)) {
       throw new Error(`Persona header name ${JSON.stringify(name.slice(0, 64))} is not a valid HTTP header name.`)
     }
     if (Object.hasOwn(FORBIDDEN_EXTRA_HEADERS, lower)) throw new Error(`Persona header "${name}" is not allowed.`)
@@ -86,13 +82,13 @@ export function normalizePersonaExtraHeaders(
     if (typeof rawValue !== 'string' || !rawValue.trim()) {
       throw new Error(`Persona header "${name}" must have a non-empty string value.`)
     }
-    if (rawValue.length > MAX_PERSONA_EXTRA_HEADER_VALUE || /[\r\n\0]/.test(rawValue)) {
-      throw new Error(`Persona header "${name}" has an invalid value (too long or contains control characters).`)
+    if (hasFieldValueCtl(rawValue)) {
+      throw new Error(`Persona header "${name}" has an invalid value (contains control characters).`)
     }
     seen.add(lower)
     out[name] = rawValue.trim()
   }
-  return custodyHeaderMap(out)
+  return admitSessionSnapshot('extra_headers', custodyHeaderMap(out))
 }
 
 /** Persist the extra-header sidecar (owner-only). No-op for an empty map. */
@@ -116,7 +112,7 @@ export function readPersonaExtraHeadersFile(credentialPath: string): CustodyHead
   if ((stat.mode & 0o077) !== 0) throw new Error('Persona extra-header file must have owner-only permissions.')
   if (!stat.isFile() || stat.size === 0) return undefined
   const parsed = JSON.parse(readFileSync(path, 'utf8')) as { headers?: unknown }
-  // Primary-header collisions are rejected at write time; re-validate shape/size here only.
+  // Primary-header collisions are rejected at write time; re-validate shape and size here only.
   const headers = normalizePersonaExtraHeaders(parsed.headers, { authKind: 'none' })
   return Object.keys(headers).length > 0 ? headers : undefined
 }

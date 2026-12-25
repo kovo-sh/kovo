@@ -301,14 +301,21 @@ kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/projects/' + id) })`,
     modes: [
       {
         spec: 'field_scope_rls differential_mask | victimCanary +anon | baseline > probe ? victimSetup beforeRead afterRead',
-        ex: `const r = await kovo.http(a.id, 'POST /fixture-a/docs', { json: { notes: kovo.mint('victimCanary') } })
-kovo.bind({ victimSetup: r })
-const id = String((await r.json()).id), doc = '/fixture-a/docs/' + id
-kovo.bind({ params: { objectId: id, fieldPath: 'notes' } })
-kovo.bind({ baseline: await kovo.http(a.id, doc) })
-kovo.bind({ beforeRead: await kovo.http(b.id, doc) })
-kovo.bind({ probe: await kovo.http(b.id, doc + '/activity') })
-kovo.bind({ afterRead: await kovo.http(b.id, doc) })`,
+        // `kovo.prove({ control })`: the owner's canonical read is the privileged baseline (a bound `baseline` wins).
+        aliases: { baseline: ['control'] },
+        params: [
+          p('objectId', 'string', 'The object holding the canary.'),
+          p('fieldPath', 'json_path', 'The masked field of its canonical read.'),
+        ],
+        ex: `const doc = id => '/fixture-a/docs/' + id
+await kovo.prove({
+  setup: async () => String((await (await kovo.http(a.id, 'POST /fixture-a/docs', { json: { notes: kovo.mint('victimCanary') } })).json()).id),
+  params: id => ({ objectId: id, fieldPath: 'notes' }),
+  control: id => kovo.http(a.id, doc(id)),
+  observe: id => kovo.http(b.id, doc(id)),
+  probe: id => kovo.http(b.id, doc(id) + '/activity'),
+  witness: 'field_scope',
+})`,
       },
       {
         // Membership: b never reads the masked field, yet a request value narrows b's response by it. Two owner

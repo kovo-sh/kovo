@@ -27,9 +27,10 @@ import {
   providerPool,
 } from '../src/server/runtime/llm/provider.ts'
 import {
+  decodeSseDeltas,
   prepareDeltas,
   SseResponseSignalTracker,
-  type Frame,
+  type DecodedSseFrame,
 } from '../src/server/runtime/llm/provider-stream-inbound.ts'
 import {
   disposeRunTokenTelemetry,
@@ -304,7 +305,13 @@ describe('c60 inbound tool-call argument fragments', () => {
     field: string,
     secrets: NamedSecret[] = [],
   ) => {
-    const frames: Frame[] = owners.map(owner => ({ lines: [], data: owner }))
+    const frames: DecodedSseFrame[] = owners.map(data => ({
+      kind: 'event',
+      lines: [],
+      data,
+      deltas: decodeSseDeltas(data),
+      terminal: false,
+    }))
     return { prepared: prepareDeltas(frames, 'provider-key', secrets), frames }
   }
   const malformed = ['{"url":"https://app-a.test/x","bo', 'dy":{"a":1}']

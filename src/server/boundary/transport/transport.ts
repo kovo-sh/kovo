@@ -7,31 +7,32 @@
  * reach an origin the broker did not already authorize.
  *
  * Capabilities, all opt-in:
- *   - HTTP/2 (h2 / h2c) with per-(origin, pinned-address) connection pooling and an HTTP/1.1
- *     fallback when the peer cannot speak h2.
+ *   - HTTP/2 (h2 / h2c) with per-(origin, pinned-address, TLS verification) connection pooling and an
+ *     HTTP/1.1 fallback when the peer cannot speak h2. The fallback is decided before the request is
+ *     submitted: a request that reached the wire is never sent a second time.
  *   - Egress through a corporate HTTP(S) CONNECT proxy or a SOCKS5 proxy, mTLS client
  *     certificates, and an authorized User-Agent/header profile.
  *   - A turn-aware WebSocket session helper (awaited frames, continuation reassembly, cookies).
  */
-import { Agent as HttpAgent, request as httpRequest } from 'node:http'
-import type { IncomingMessage } from 'node:http'
-import { Agent as HttpsAgent, request as httpsRequest } from 'node:https'
+import { request as httpRequest } from 'node:http'
 import { connect as http2Connect } from 'node:http2'
-import type { ClientHttp2Session } from 'node:http2'
+import type { ClientHttp2Session, ClientHttp2Stream } from 'node:http2'
 import type { Socket as NetSocket } from 'node:net'
 import { TLSSocket } from 'node:tls'
 import type { DetailedPeerCertificate } from 'node:tls'
-import type { Duplex } from 'node:stream'
 import type { PublicAddress, RawHttpResponse, TlsMetadata, Transport } from './broker.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { TARGET_LOAD_POLICY_DEFAULTS } from '../../target-load-policy.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
+import { stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
 import { socketEgressIp } from '../egress/gateway.ts'
+import { globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import {
   applyHeaderProfile,
   crlf,
+  finalizeRequestHead,
   loadMtls,
   normalizeHeaderProfile,
   normalizeProxy,
@@ -39,28 +40,29 @@ import {
   parseHeaderProfileFile,
   TransportConfigError,
 } from './transport-config.ts'
-import type { HeaderProfile, TransportConfig } from './transport-config.ts'
-import { openStream } from './transport-socket.ts'
+import type { EgressProxy, HeaderProfile, TransportConfig } from './transport-config.ts'
 import {
   awaitH2Connect,
-  buildH2RequestHeaders,
   closeAllSessions,
   collectH2Body,
   evictOldestSessions,
   h2Headers,
   H2UnavailableError,
-  hasStartedH2,
   isH2ProtocolFailure,
   normalizeH2ResponseHeaders,
-  wireAbortReason,
 } from './transport-h2.ts'
-import type { Http2PoolEntry, WirePhase } from './transport-h2.ts'
-import { buildProxyHttp1Headers, openProxyHttp1Route, readProxiedHttp1Response } from './transport-proxy-h1.ts'
-import type { ProxyHttp1Route } from './transport-proxy-h1.ts'
-import { rawHeaderCustody, rawWirePathOf } from '../egress/gateway-http1.ts'
+import type { Http2PoolEntry } from './transport-h2.ts'
+import { exchangeHttp1, rawHeaderCustody, rawWirePathOf, urlDialPort } from '../egress/gateway-http1.ts'
 import type { ResponseWireCustody } from '../egress/gateway-types.ts'
-import { dialPinnedStream } from './transport-websocket.ts'
-import type { MtlsMaterial } from './transport-config.ts'
+import {
+  connectTcp,
+  openPinnedWireStream,
+  stampWireFailure,
+  wireAbortReason,
+  wireFailureOf,
+  withEgressFloor,
+} from '../egress/wire-stream.ts'
+import type { WirePhase } from '../egress/wire-stream.ts'
 import { attachRefCountedWaiter } from '../../core/async/ref-counted-flight.ts'
 import type { RefCountedFlight, RefCountedWaiterPolicy } from '../../core/async/ref-counted-flight.ts'
 
@@ -205,43 +207,52 @@ export type HttpTransportOptions = {
   wholeBodyMaxBytes?: number
   readBody?: boolean
   rejectUnauthorized?: boolean
-  /** Internal: force the HTTP/1.1 path (used after an h2 downgrade). */
-  forceHttp1?: boolean
   /** H-2: Tenant namespace for per-tenant kill-switch checks. */
   tenantId?: string | null
   /** H-2: Optional kill-switch instance. */
   killSwitch?: GlobalKillSwitch
 }
 
-export type HttpTransport = Transport & {
-  close: () => void
-  mode: 'http2' | 'http1'
-  isHttp2Enabled: () => boolean
-}
+export type HttpTransport = Transport & { close: () => void }
 
-const defaultMaxBodyBytes = 1024 * 1024
-/** The registered broker body ceiling: every Layer-1 route captures up to the same size. */
-const hardMaxBodyBytes = BROKER_RESPONSE_BODY_HARD_MAX_BYTES
-
-/** Direct (no proxy) mTLS HTTP/1.1 route: a pinned TLS stream that presents the configured client certificate. */
-async function openMtlsHttp1Route(
-  url: URL,
-  address: PublicAddress,
-  signal: AbortSignal,
-  tlsAuth: { rejectUnauthorized: boolean; mtls: MtlsMaterial },
-  headers: Record<string, string>,
-): Promise<ProxyHttp1Route> {
-  const egress = { proxy: null, mtls: tlsAuth.mtls }
-  const socket = await dialPinnedStream(url, address, egress, tlsAuth.rejectUnauthorized, signal)
-  headers.host = url.host
-  const requestPath = rawWirePathOf(url) ?? `${url.pathname}${url.search}`
-  return { socket, requestHost: url.hostname, requestPort: url.port ? Number(url.port) : 443, requestPath, extraHeaders: {} }
-}
+/** How one HTTP/1.1 request leaves the host. */
+export type Http1Route =
+  /** No proxy and no client certificate to present: the pinned direct dial. */
+  | { readonly kind: 'direct' }
+  /** Plain HTTP through an `http:` proxy: an absolute-form request on the proxy connection itself. */
+  | { readonly kind: 'forward_proxy'; readonly proxy: EgressProxy; readonly requestPath: string }
+  /** Over an opened wire: a proxy tunnel, or a direct TLS stream presenting the client certificate. */
+  | { readonly kind: 'wire_stream'; readonly requestPath: string }
 
 /**
- * Origins that recently failed to speak h2. The downgrade is a wait, not a verdict: once it lapses, the next idempotent
- * request probes h2 again. A non-idempotent one stays on HTTP/1.1, since a failed probe could not be replayed.
+ * A configured proxy or (for TLS targets) mTLS client certificate must ride every HTTP/1.1 request: the cert-less,
+ * proxy-less direct dial would silently downgrade either one, so a combination no route carries throws instead.
  */
+export function http1RouteOf(
+  url: URL,
+  address: Pick<PublicAddress, 'address'>,
+  config: Pick<TransportConfig, 'proxy' | 'mtls'>,
+): Http1Route {
+  const { proxy } = config
+  const isHttps = url.protocol === 'https:'
+  const originForm = rawWirePathOf(url) ?? `${url.pathname}${url.search}`
+  if (proxy === undefined && !(config.mtls && isHttps)) return { kind: 'direct' }
+  if (proxy === undefined || isHttps || proxy.protocol === 'socks5:') {
+    return { kind: 'wire_stream', requestPath: originForm }
+  }
+  if (proxy.protocol === 'https:') {
+    throw new TransportConfigError(
+      `egress proxy ${proxy.protocol} cannot transport ${url.protocol} targets`,
+    )
+  }
+  // Absolute form naming the PINNED IP (B5: the proxy never re-resolves the hostname); the name rides `Host`.
+  const bare = stripBracketsAndZone(address.address)
+  const port = urlDialPort(url)
+  const pinnedOrigin = `http://${bare.includes(':') ? `[${bare}]` : bare}${port === 80 ? '' : `:${port}`}`
+  return { kind: 'forward_proxy', proxy, requestPath: `${pinnedOrigin}${originForm}` }
+}
+
+/** Origins that recently failed to speak h2. The downgrade is a wait, not a verdict: once it lapses, h2 is probed again. */
 class H2DowngradeWaits {
   readonly #runtime: HostRuntime
   readonly #until = new Map<string, number>()
@@ -250,18 +261,18 @@ class H2DowngradeWaits {
     this.#runtime = runtime
   }
 
-  mark(key: string): void {
+  /** Note a failed h2 attempt: a protocol failure sends the origin's next requests over HTTP/1.1. */
+  noteFailure(key: string, err: unknown): void {
+    if (!isH2ProtocolFailure(err)) return
     this.#until.set(key, this.#runtime.monotonicNow() + TARGET_LOAD_POLICY_DEFAULTS.circuitBackoffMaxMs)
   }
 
-  admitsH2(key: string, idempotent: boolean): boolean {
+  admitsH2(key: string): boolean {
     const until = this.#until.get(key)
-    return until === undefined || (idempotent && this.#runtime.monotonicNow() >= until)
-  }
-
-  /** The origin answered over h2: only now may non-idempotent requests ride it again. */
-  restore(key: string): void {
+    if (until === undefined) return true
+    if (this.#runtime.monotonicNow() < until) return false
     this.#until.delete(key)
+    return true
   }
 
   clear(): void {
@@ -269,19 +280,88 @@ class H2DowngradeWaits {
   }
 }
 
+const downgradeKeyOf = (url: URL, address: PublicAddress): string => `${url.origin}\0${address.address}`
+
+/** The registered broker body ceiling, on every Layer-1 route. */
+const bodyCapOf = (options: HttpTransportOptions): number =>
+  Math.min(options.maxBodyBytes ?? BROKER_RESPONSE_BODY_HARD_MAX_BYTES, BROKER_RESPONSE_BODY_HARD_MAX_BYTES)
+
+/** Write the request body on an opened h2 `stream` and settle its response. */
+function exchangeH2(
+  url: URL,
+  method: string,
+  signal: AbortSignal,
+  options: HttpTransportOptions,
+  { session, stream }: { session: ClientHttp2Session; stream: ClientHttp2Stream },
+): Promise<RawHttpResponse> {
+  return new Promise<RawHttpResponse & ResponseWireCustody>((resolve, reject) => {
+    let settled = false
+    let phase: WirePhase = 'headers'
+    const tls = session.socket instanceof TLSSocket ? extractTlsMetadata(session.socket, url.hostname) : undefined
+    const egressIp = socketEgressIp(session.socket), egress = egressIp ? { egressIp } : {} // real socket, never a fallback
+    const finish = () => {
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+    }
+    const fail = (err: unknown) => {
+      if (settled) return
+      finish()
+      reject(err)
+    }
+    const onAbort = () => {
+      stream.close(8 /* NGHTTP2_CANCEL */)
+      fail(wireAbortReason(signal, phase))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+
+    stream.once('response', (rawHeaders, _flags, rawPairs) => {
+      if (settled) return
+      try {
+        phase = 'body'
+        const status = Number(rawHeaders[':status'] ?? 0)
+        const headers = normalizeH2ResponseHeaders(rawHeaders)
+        const custody = { ...rawHeaderCustody(rawPairs, headers), tls, ...egress }
+        if (!(options.readBody ?? false)) {
+          finish()
+          resolve({ status, headers, body: '', rawBytes: Buffer.alloc(0), bodyBytes: 0, bodyTruncated: false, ...custody })
+          stream.close(8 /* NGHTTP2_CANCEL */)
+          return
+        }
+        collectH2Body(stream, { method, status }, headers, bodyCapOf(options), options.wholeBodyMaxBytes ?? null).then(read => {
+          if (settled) return
+          finish()
+          resolve({ status, ...read, ...custody }) // every field forwarded: H2 matches H1
+        }, fail)
+      } catch (err) {
+        fail(err)
+      }
+    })
+    // Stays attached: a late stream error after settlement must never escape as an uncaught 'error'.
+    stream.on('error', fail)
+    // A clean RST_STREAM(NO_ERROR) or GOAWAY closes the stream without any error; past the headers the reader owns it.
+    stream.once('close', () => {
+      if (phase === 'headers') {
+        const message = 'HTTP/2 stream closed before its response headers.'
+        fail(stampWireFailure(new Error(message), 'h2_stream_closed_before_headers'))
+      }
+    })
+
+    if (signal.aborted) return onAbort() // between the submission and this listener
+    if (options.body !== undefined && options.body !== '') stream.write(options.body)
+    stream.end()
+  })
+}
+
 /**
- * Build the broker's default transport: HTTP/2 when enabled, with a transparent fallback to the
- * supplied HTTP/1.1 implementation. Scope/approval/redaction all happen in the broker *before*
- * this function is called, so both paths share the exact same preflight.
+ * Build the broker's default transport: HTTP/2 when enabled, falling back to HTTP/1.1 (the supplied direct dial, or the
+ * proxy / mTLS wire) for a peer that cannot speak it. Scope/approval/redaction all happen in the broker *before* this
+ * function is called, so every route shares the exact same preflight; the egress floor is enforced here for all of them.
  */
 export function createHttpTransport(config: TransportConfig, fallback: Transport, runtime: HostRuntime): HttpTransport {
   const sessions = new Map<string, Http2PoolEntry>()
   const unavailable = new H2DowngradeWaits(runtime)
   const maxSessions = Math.max(1, Math.min(config.http2MaxSessions ?? 8, 64))
-
-  const profileAgent = (headers: HeaderBag) => applyHeaderProfile(config, headers)
-
-  const evict = () => evictOldestSessions(sessions, maxSessions)
+  const wireRoute = { proxy: config.proxy ?? null, mtls: config.mtls ?? null }
 
   const pendingSessions = new Map<string, RefCountedFlight<ClientHttp2Session>>()
   const sessionWaiterPolicy: RefCountedWaiterPolicy = {
@@ -296,36 +376,35 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
     rejectUnauthorized: boolean,
     key: string,
   ): Promise<ClientHttp2Session> => {
-    const socket = await openStream(url, address, signal, {
-      rejectUnauthorized,
-      ...(config.proxy ? { proxy: config.proxy } : {}),
-      ...(config.mtls ? { mtls: config.mtls } : {}),
-      ...(url.protocol === 'https:' ? { alpn: ['h2', 'http/1.1'] } : {}),
-    })
-
+    const alpn = url.protocol === 'https:' ? ['h2', 'http/1.1'] : null
+    const socket = await openPinnedWireStream(url, address, signal, { ...wireRoute, rejectUnauthorized, alpn })
+    if (alpn && !(socket instanceof TLSSocket && socket.alpnProtocol === 'h2')) {
+      socket.destroy()
+      throw new H2UnavailableError('peer did not negotiate h2 via ALPN')
+    }
     const session = http2Connect(url.origin, {
       createConnection: () => socket as NetSocket,
       settings: { enablePush: false },
     })
     const entry: Http2PoolEntry = { session, key, authority: url.origin, lastUsed: Date.now(), socket }
-    sessions.set(key, entry)
-    evict()
-
     const forget = () => {
       if (sessions.get(key) === entry) sessions.delete(key)
     }
     session.once('close', forget)
-    session.once('error', forget)
+    session.on('error', forget) // stays attached: an idle pooled session may fail more than once
     session.once('goaway', forget)
-
     try {
       await awaitH2Connect(session, signal)
+      if (signal.aborted) throw wireAbortReason(signal, 'connect')
     } catch (err) {
-      // Abort/handshake failure: never leave a half-open session or raw socket in the pool.
-      forget()
       session.destroy()
       socket.destroy()
       throw err
+    }
+    // Pooled only once usable: until then every caller joins the one pending flight, whose abort rules protect them.
+    if (!session.closed && !session.destroyed) {
+      sessions.set(key, entry)
+      evictOldestSessions(sessions, maxSessions)
     }
     return session
   }
@@ -336,7 +415,9 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
     signal: AbortSignal,
     rejectUnauthorized: boolean,
   ): Promise<ClientHttp2Session> => {
-    const key = `${url.origin}\0${address.address}\0${config.proxy ? config.proxy.protocol + config.proxy.host + config.proxy.port : ''}`
+    // Proxy and client certificate are fixed per transport; certificate verification is per request, and a session
+    // opened without it must never serve a request that asked for it.
+    const key = `${url.origin}\0${address.address}\0${rejectUnauthorized ? 'verified' : 'unverified'}`
     const existing = sessions.get(key)
     if (existing && !existing.session.closed && !existing.session.destroyed) {
       existing.lastUsed = Date.now()
@@ -360,209 +441,97 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
     return attachRefCountedWaiter(flight, signal, sessionWaiterPolicy)
   }
 
-  const sendH2 = async (
+  /** The request submitted on an h2 stream, or `null` when h2 is not to be had here and nothing was sent. */
+  const submitH2 = async (
     url: URL,
     address: PublicAddress,
+    method: string,
     signal: AbortSignal,
     options: HttpTransportOptions,
-  ): Promise<RawHttpResponse> => {
-    const methodName = (options.method ?? 'GET').toUpperCase()
-    const session = await getSession(url, address, signal, options.rejectUnauthorized ?? true)
-    const headers = buildH2RequestHeaders(config, options)
-
-    const requestHeaders = h2Headers(url, methodName, headers)
-
-    if (signal.aborted) throw wireAbortReason(signal, 'headers')
-
-    return new Promise<RawHttpResponse & ResponseWireCustody>((resolve, reject) => {
-      let settled = false
-      let phase: WirePhase = 'headers'
-      const stream = session.request(requestHeaders, { endStream: false })
-      const tls = session.socket instanceof TLSSocket ? extractTlsMetadata(session.socket, url.hostname) : undefined
-      const egressIp = socketEgressIp(session.socket), egress = egressIp ? { egressIp } : {} // real socket, never a fallback
-      const fail = (err: Error) => {
-        if (settled) return
-        settled = true
-        signal.removeEventListener('abort', onAbort)
-        reject(err)
-      }
-      const onAbort = () => {
-        try { stream.close(8) } catch { /* ignore */ }
-        fail(wireAbortReason(signal, phase) as Error)
-      }
-      signal.addEventListener('abort', onAbort, { once: true })
-
-      stream.once('response', (rawHeaders, _flags, rawPairs) => {
-        try {
-          const status = Number(rawHeaders[':status'] ?? 0)
-          const responseHeaders = normalizeH2ResponseHeaders(rawHeaders)
-          const headerCustody = rawHeaderCustody(rawPairs, responseHeaders)
-          const cap = Math.min(options.maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes)
-          if (!(options.readBody ?? false) || methodName === 'HEAD') {
-            settled = true
-            signal.removeEventListener('abort', onAbort)
-            resolve({
-              status, headers: responseHeaders, body: '', rawBytes: Buffer.alloc(0), bodyBytes: 0, bodyTruncated: false,
-              ...headerCustody, tls, ...egress,
-            })
-            try { stream.close(8) } catch { /* ignore */ }
-            return
-          }
-          phase = 'body'
-          collectH2Body(stream, { method: methodName, status }, responseHeaders, cap, options.wholeBodyMaxBytes ?? null).then(result => {
-            if (settled) return
-            settled = true
-            signal.removeEventListener('abort', onAbort)
-            resolve({ status, ...result, ...headerCustody, tls, ...egress }) // every field forwarded: H2 matches H1
-          }).catch(fail)
-        } catch (err) {
-          fail(err instanceof Error ? err : new Error(String(err)))
-        }
-      })
-
-      stream.once('error', err => fail(err))
-      stream.once('aborted', () => fail(new Error('HTTP/2 stream aborted')))
-
-      if (options.body !== undefined && options.body !== '') {
-        stream.write(options.body)
-        stream.end()
-      } else {
-        stream.end()
-      }
-    })
+  ): Promise<{ session: ClientHttp2Session; stream: ClientHttp2Stream } | null> => {
+    const key = downgradeKeyOf(url, address)
+    // An http: proxy carries plain-HTTP targets in absolute form, which has no h2 equivalent.
+    if (!config.http2 || (config.proxy && url.protocol === 'http:') || !unavailable.admitsH2(key)) return null
+    const headers = h2Headers(url, method, finalizeRequestHead(config, options.headers))
+    try {
+      const session = await getSession(url, address, signal, options.rejectUnauthorized ?? true)
+      if (signal.aborted) throw wireAbortReason(signal, 'headers')
+      return { session, stream: session.request(headers, { endStream: false }) }
+    } catch (err) {
+      // An abort (this caller's, or `close()` ending the shared dial) is an answer, not a missing protocol.
+      if (signal.aborted || wireFailureOf(err) === 'deadline_abort') throw err
+      unavailable.noteFailure(key, err)
+      return null
+    }
   }
 
-  /** HTTP/1.1 over a Layer-1 wire route: the egress proxy tunnel, or a direct TLS stream carrying the mTLS cert. */
-  const wireHttp1 = async (
+  const sendHttp1 = async (
     url: URL,
     address: PublicAddress,
+    method: string,
     signal: AbortSignal,
     options: HttpTransportOptions,
-    route: { readonly proxy: NonNullable<TransportConfig['proxy']> } | { readonly mtls: MtlsMaterial },
   ): Promise<RawHttpResponse> => {
-    const methodName = (options.method ?? 'GET').toUpperCase()
-    const headers = buildProxyHttp1Headers(config, options)
+    const route = http1RouteOf(url, address, config)
+    if (route.kind === 'direct') {
+      return fallback(url, address, signal, { ...options, headers: applyHeaderProfile(config, options.headers) })
+    }
+    const headers = finalizeRequestHead(config, options.headers)
+    headers.host = url.host
+    if (options.body !== undefined) headers['content-length'] = String(Buffer.byteLength(options.body))
+    if (route.kind === 'forward_proxy' && route.proxy.authorization) {
+      headers['proxy-authorization'] = route.proxy.authorization
+    }
     const rejectUnauthorized = options.rejectUnauthorized ?? true
-    const { socket, requestHost, requestPort, requestPath, extraHeaders } = 'proxy' in route
-      ? await openProxyHttp1Route(url, address, signal, route.proxy, { rejectUnauthorized, mtls: config.mtls }, headers)
-      : await openMtlsHttp1Route(url, address, signal, { rejectUnauthorized, mtls: route.mtls }, headers)
-
-    const useTls = socket instanceof TLSSocket
-    const agent = socket
-      ? useTls
-        ? new HttpsAgent({ keepAlive: false })
-        : new HttpAgent({ keepAlive: false })
-      : undefined
-    if (agent && socket) {
-      // Route the single request over the pre-established tunnel.
-      ;(agent as unknown as { createConnection: () => NetSocket }).createConnection = () => socket
-    }
-
-    const requestOptions = {
-      host: requestHost,
-      port: requestPort,
-      path: requestPath,
-      method: methodName,
-      headers: { ...headers, ...extraHeaders },
+    const socket = route.kind === 'forward_proxy'
+      ? await connectTcp(route.proxy.host, route.proxy.port, signal)
+      : await openPinnedWireStream(url, address, signal, { ...wireRoute, rejectUnauthorized, alpn: null })
+    if (signal.aborted) socket.destroy() // the exchange rejects before it takes the socket over
+    return exchangeHttp1<TlsMetadata>({
+      open: onResponse =>
+        httpRequest({ createConnection: () => socket, path: route.requestPath, method, headers, signal }, onResponse),
+      method,
+      body: options.body,
       signal,
-      ...(agent ? { agent } : {}),
-    }
-
-    return new Promise<RawHttpResponse>((resolve, reject) => {
-      // Reject an already-aborted signal before `http.request` exists (no unlistened async AbortError).
-      if (signal.aborted) {
-        socket?.destroy()
-        reject(wireAbortReason(signal, 'headers'))
-        return
-      }
-      let done = false
-      let phase: WirePhase = 'headers'
-      let activeDecomp: Duplex | undefined
-      let activeRes: IncomingMessage | undefined
-      const cleanup = () => {
-        signal.removeEventListener('abort', onAbort)
-      }
-      const fail = (err: unknown) => {
-        if (done) return
-        done = true
-        cleanup()
-        try { activeDecomp?.destroy() } catch { /* ignore */ }
-        try { activeRes?.destroy() } catch { /* ignore */ }
-        try { req.destroy() } catch { /* ignore */ }
-        reject(err)
-      }
-      const onResponse = (res: IncomingMessage) => {
-        try {
-          activeRes = res
-          phase = 'body'
-          const tls = res.socket instanceof TLSSocket ? extractTlsMetadata(res.socket, url.hostname) : undefined, egressIp = socketEgressIp(res.socket)
-          const cap = Math.min(options.maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes)
-          readProxiedHttp1Response(res, {
-            methodName, readBody: options.readBody, cap, wholeBodyMaxBytes: options.wholeBodyMaxBytes ?? null, tls, egressIp, resolve, fail,
-            isDone: () => done,
-            markDone: () => { done = true; cleanup() },
-            trackDecomp: stream => { activeDecomp = stream },
-          })
-        } catch (err) {
-          fail(err)
-        }
-      }
-      const req = useTls
-        ? httpsRequest(requestOptions as never, onResponse)
-        : httpRequest(requestOptions as never, onResponse)
-      // `on` + attached before any abort/destroy path: fail() is idempotent, so no 'error' can escape.
-      req.on('error', err => fail(err))
-      const onAbort = () => fail(wireAbortReason(signal, phase))
-      if (signal.aborted) {
-        onAbort()
-        return
-      }
-      signal.addEventListener('abort', onAbort, { once: true })
-      if (options.body !== undefined) req.write(options.body)
-      req.end()
+      abortReason: wireAbortReason,
+      read: (options.readBody ?? false)
+        ? { kind: 'capture', cap: bodyCapOf(options), wholeBodyMaxBytes: options.wholeBodyMaxBytes ?? null }
+        : { kind: 'skip' },
+      tlsOf: tlsSocket => extractTlsMetadata(tlsSocket, url.hostname),
+      label: 'Proxied or mTLS HTTP/1.1 response',
     })
   }
 
-  // A configured proxy or (for TLS targets) mTLS client certificate must ride every HTTP/1.1 request: the
-  // cert-less, proxy-less `fallback` wire would silently downgrade either one.
-  const sendHttp1 = (url: URL, address: PublicAddress, signal: AbortSignal, options: HttpTransportOptions) => {
-    if (config.proxy) return wireHttp1(url, address, signal, options, { proxy: config.proxy })
-    if (config.mtls && url.protocol === 'https:') return wireHttp1(url, address, signal, options, { mtls: config.mtls })
-    return fallback(url, address, signal, { ...options, headers: profileAgent(options.headers) })
-  }
-
-  const transport = (async (
+  const transport = ((
     url: URL,
     address: PublicAddress,
-    signal: AbortSignal,
+    callerSignal: AbortSignal,
     options: HttpTransportOptions = {},
   ): Promise<RawHttpResponse> => {
-    const methodName = (options.method ?? 'GET').toUpperCase()
-    const idempotent = methodName === 'GET' || methodName === 'HEAD' || methodName === 'OPTIONS'
-    const key = `${url.origin}\0${address.address}`
-    const canUseH2 = config.http2 && options.forceHttp1 !== true && unavailable.admitsH2(key, idempotent) &&
-      !(config.proxy && url.protocol === 'http:')
-
-    if (canUseH2) {
-      try {
-        const response = await sendH2(url, address, signal, options)
-        unavailable.restore(key)
-        return response
-      } catch (err) {
-        const protocolFailure = isH2ProtocolFailure(err)
-        if (protocolFailure) unavailable.mark(key)
-        // Never replay a non-idempotent request whose bytes may already have reached the target.
-        const safe = err instanceof H2UnavailableError ? err.safeToRetry : (protocolFailure && (idempotent || !hasStartedH2(err as Error)))
-        if (!safe && !idempotent) throw err
-        return sendHttp1(url, address, signal, options)
-      }
+    const method = (options.method ?? 'GET').toUpperCase()
+    const floor = {
+      ks: options.killSwitch ?? globalKillSwitch,
+      tenantId: options.tenantId ?? null,
+      address: address.address,
+      signal: callerSignal,
     }
-
-    return sendHttp1(url, address, signal, options)
+    return withEgressFloor(floor, async signal => {
+      const submitted = await submitH2(url, address, method, signal, options)
+      if (submitted === null) return sendHttp1(url, address, method, signal, options)
+      try {
+        return await exchangeH2(url, method, signal, options, submitted)
+      } catch (err) {
+        // The request may have reached the target, so it is reported failed, never sent again over HTTP/1.1.
+        unavailable.noteFailure(downgradeKeyOf(url, address), err)
+        throw err
+      }
+    })
   }) as unknown as HttpTransport
 
-  transport.close = () => (unavailable.clear(), closeAllSessions(sessions))
-  transport.mode = config.http2 ? 'http2' : 'http1'
-  transport.isHttp2Enabled = () => config.http2
+  transport.close = () => {
+    unavailable.clear()
+    for (const { controller } of pendingSessions.values()) controller.abort(new Error('HTTP transport closed.'))
+    closeAllSessions(sessions)
+  }
   return transport
 }

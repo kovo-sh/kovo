@@ -4,6 +4,7 @@
  */
 import { CONFIGURE_PARAM_KINDS } from './prove-bind-param-kinds.ts'
 import { ARRAY_SLOTS } from './prove-explicit-bindings.ts'
+import { PROVE_OWN_SLOTS } from './prove-prove-roles.ts'
 import { PROVE_TWIN_KINDS, PROVE_WITNESS_KINDS } from './prove-sealed-round-facts.ts'
 import { AUTH_HANDSHAKE_FAILURE_REASONS, unionOf } from './sdk-surface-types.ts'
 import {
@@ -278,6 +279,10 @@ interface KovoDiffHostControlResult<S> {
 type KovoExchangeOrThunk = KovoExchangeRef | ((setup: any) => unknown)
 /** A physically distinct transducer or an irreducible clean-twin disambiguator (never needed for plain HTTP proofs). */
 interface KovoProveWitness { readonly kind: ${unionOf(PROVE_WITNESS_KINDS)} }
+/** The \`kovo.bind\` slots \`kovo.prove\` has no key of its own for. */
+type KovoProveRoles = {
+  readonly [K in Exclude<KovoBindSlot, ${unionOf(PROVE_OWN_SLOTS)}>]?: KovoExchangeRef
+}
 /** \`kovo.prove\`: host order \`control < before < probe < after\`; thunks run there, recorded arms must sit there. */
 interface KovoProveInput {
   readonly probe: KovoExchangeOrThunk
@@ -290,6 +295,10 @@ interface KovoProveInput {
   readonly before?: KovoExchangeOrThunk
   /** Owner readback right after the probe (a recorded one needs a recorded probe). */
   readonly after?: KovoExchangeOrThunk
+  /** Settlement params (\`kovo.bind({ params })\`), or a thunk the host calls with \`setup\`'s value before the control. */
+  readonly params?: KovoBindParams | ((setup: any) => KovoBindParams | Promise<KovoBindParams>)
+  /** Other settlement slots, each an already recorded response / exchange id (never a thunk). */
+  readonly roles?: KovoProveRoles
   readonly witness?: KovoProveWitness | KovoProveWitness['kind']
   /** Host twins on fresh target copies (thunks only; \`setup\`'s last request is each twin's fresh state); a plain
    * \`kovo.sync\` probe needs none. */

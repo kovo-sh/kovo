@@ -16,6 +16,7 @@ export type ExecutionContext = Pick<
   | 'broker'
   | 'browser'
   | 'ownsBrowser'
+  | 'ownsBroker'
   | 'canaryBroker'
   | 'backend'
   | 'personaAuth'

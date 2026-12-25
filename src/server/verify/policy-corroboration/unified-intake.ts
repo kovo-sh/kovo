@@ -10,10 +10,12 @@
  *     lead. Posts naming the same operation, contract and actors (`reviewedQuestionOf`) are one case carrying every
  *     claim text, so a same-tenant role claim and a cross-tenant one on one operation are two cases.
  *
- * Whether one review settles another is ONE relation everywhere, `answersQuestion`: the same contract about the same
- * actors. Never source-reviewed (counted): a question Tier 1 proved on the operation, or one an earlier close already
- * corroborated or source-reviewed there (a settled row that names no class settles every question of its operation); a
- * class the source review does not cover; a lead with an unreadable witness; a board lead that names no exact
+ * Whether a sealed review or a proof settles a claim is one relation, `answersQuestion`: the same contract about the same
+ * actors, an unscoped class meeting either. A source review argued only its own claims, so its stored row settles the
+ * identical question alone (`asksSameQuestion`). Never source-reviewed (counted): a question Tier 1 proved on the
+ * operation, or one an earlier close already corroborated or source-reviewed there (a settled row that names no class
+ * settles every question of its operation); a class the source review does not cover; a lead with an
+ * unreadable witness; a board lead that names no exact
  * `METHOD /path` operation; a board post whose question a sealed lead's own source review argues on its exact operation,
  * or on an operation whose live effect answers its question here (each post is
  * decided on its own class, and the ones left open are one case); a board post whose question the wire already refuted on

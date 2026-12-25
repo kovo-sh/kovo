@@ -1,6 +1,6 @@
 /**
- * `kovo.prove({ probe, control?, setup?, observe?, before?, after?, witness? })` (`layer: verify`): the universal proof
- * marker. The script names the ONE probe (and optionally its control, owner readbacks and typed witness) once; plain
+ * `kovo.prove({ probe, control?, setup?, observe?, before?, after?, params?, roles?, witness? })` (`layer: verify`):
+ * the universal proof marker. The script names the ONE probe (and optionally its control, owner readbacks and typed witness) once; plain
  * `kovo-run` routes a script calling it to the proof rounds (`kovo-run-unified-route.ts`: no `--prove` flag needed) and
  * settles them through the oracle its host-sealed facts admit (`prove-host-settlement.ts`), failing closed unless
  * exactly one oracle confirms. Never a verdict, never a forged or
@@ -25,6 +25,10 @@
  *     unbound preparation (exactly `kovo.diff`'s setup rule); the call record keeps it either way (with the control),
  *     so a candidate reads the marked arms from the sealed facts. A setup thunk records the ONE owner canary-planting
  *     write `kovo.diff` bound (`victimSetup`), else none: it needs a probe thunk and no recorded control / before.
+ *   - `params` / `roles` (`prove-prove-roles.ts`): the settlement params (an object, or a thunk of the setup thunk's
+ *     value the host calls right after setup) and the other slots of the proof, each an already recorded response, both
+ *     bound through the round's `kovo.bind`. Host twins re-run every phase, so a twins / race call takes neither
+ *     `roles` nor a `params` thunk (one twin's setup value never names another twin's object).
  *   - `witness`: `{ kind }` (or the bare kind string: no witness kind takes a structured field) of a physically
  *     distinct transducer or an irreducible clean-twin disambiguator (`PROVE_WITNESS_KINDS`); a witness-gated family
  *     is never a universal candidate without it. An unknown kind or any field beside `kind` fails closed.
@@ -55,6 +59,8 @@ import {
   PROVE_WITNESS_KINDS,
   type ProveCallRecord,
 } from './prove-sealed-round-facts.ts'
+import { proveParamsOf, proveRolesOf } from './prove-prove-roles.ts'
+import { unboxRealmValue } from './vm-rejection-scope.ts'
 import {
   runTwinProve,
   twinProveOptionsOf,
@@ -74,13 +80,14 @@ const PROVE_USAGE =
   'await kovo.prove({ probe: () => alice.fetch(url, init) | probeResponse, control?: () => owner.fetch(url, init) ' +
   '| controlResponse, observe?: () => owner.fetch(readUrl), setup?: () => owner.fetch(url, plantInit) | plantResponse, ' +
   'before?: () => owner.fetch(readUrl) | readResponse, after?: () => owner.fetch(readUrl) | readResponse, ' +
+  'params?: { .. } | setupValue => ({ .. }), roles?: { <slot>: recordedResponse }, ' +
   `witness?: { kind: '${PROVE_WITNESS_KINDS.join("' | '")}' } | '<kind>', ` +
   `twins?: '${PROVE_TWIN_KINDS.join("' | '")}' }); ` +
   'plain kovo-run runs the script as a proof (no --prove flag, no oracle name)'
 
 const PROVE_KEYS = [
   ...['probe', 'control', 'setup', 'observe', 'before', 'after', 'witness'],
-  ...['twins', 'prerequisite'],
+  ...['params', 'roles', 'twins', 'prerequisite'],
 ] as const
 
 const misuse = (problem: string): ProveSandboxApiMisuseError =>
@@ -190,8 +197,26 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
   return async raw => {
     const opts = primitiveOptions(raw, 'prove', PROVE_KEYS, PROVE_USAGE)
     const witness = witnessOf(opts['witness'])
+    const params = proveParamsOf(opts['params'])
+    const roles = proveRolesOf(opts['roles'], deps.exchanges(), misuse, PROVE_USAGE)
+    const bindStaticParams = (): void => {
+      if (params.kind === 'static') deps.twins.bind({ params: params.value })
+    }
+    const bindParamsThunk = async (setupValue: unknown): Promise<void> => {
+      if (params.kind !== 'thunk') return
+      const value = unboxRealmValue(await deps.diff.callScript(params.fn, [setupValue]))
+      deps.twins.bind({ params: value })
+    }
+    const refuseTwinned = (): void => {
+      if (Object.keys(roles).length > 0)
+        throw misuse('roles are recorded arms: a twins / kovo.sync call re-runs thunks only')
+      if (params.kind === 'thunk')
+        throw misuse('a params thunk names one setup value: a twins / kovo.sync call has one each')
+    }
     if (opts['twins'] !== undefined) {
       const twinOpts = twinProveOptionsOf(opts)
+      refuseTwinned()
+      bindStaticParams()
       countPrimitiveCall(deps.diff, 'prove')
       return proveTwins(deps, twinOpts, 'fork_scope', witness)
     }
@@ -261,6 +286,8 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
         throw misuse('after was recorded before the probe')
       if (control?.kind === 'recorded' && control.ex.exchangeId === probe.ex.exchangeId)
         throw misuse('control and probe are the same exchange')
+      bindStaticParams()
+      await bindParamsThunk(undefined)
       // An `after` thunk runs now, after the recorded probe; it is attributed (or refused) before any slot binds.
       if (after?.kind === 'thunk') await deps.diff.gate(() => deps.diff.afterProbe(probe.ex))
       const afterEx =
@@ -271,6 +298,7 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
             : await runDiffReadback(deps.diff, 'afterRead', after.fn)
       const beforeId = recordedId(before)
       deps.diff.bind({
+        ...roles,
         ...(victimSetup === null ? {} : { victimSetup }),
         ...(control?.kind === 'recorded' ? { control: control.ex.exchangeId } : {}),
         ...(beforeId === null ? {} : { beforeRead: beforeId }),
@@ -300,11 +328,24 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
       )
     // Recorded arms sent before the probe thunk bind first, so its pre-probe host arms read them.
     const preBound = {
+      ...roles,
       ...(victimSetup === null ? {} : { victimSetup }),
       ...(control?.kind === 'recorded' ? { control: control.ex.exchangeId } : {}),
       ...(before?.kind === 'recorded' ? { beforeRead: before.ex.exchangeId } : {}),
     }
+    bindStaticParams()
     if (Object.keys(preBound).length > 0) deps.diff.bind(preBound)
+    if (setupThunk === null) await bindParamsThunk(undefined)
+    // The setup phase ends once its value named the params, so the control and the probe's host arms read them.
+    let setupPending = setupThunk !== null
+    const callScript: KovoDiffDeps['callScript'] = async (fn, args) => {
+      const value = await deps.diff.callScript(fn, args)
+      if (setupPending) {
+        setupPending = false
+        await bindParamsThunk(value)
+      }
+      return value
+    }
     const calls: DiffCallRecord[] = []
     const thunkOf = (a: ProveArm | null): ScriptCallback | null =>
       a?.kind === 'thunk' ? a.fn : null
@@ -313,6 +354,7 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
       runDiffArms(
         {
           ...deps.diff,
+          callScript,
           record: c => {
             deps.diff.record(c)
             calls.push(c)
@@ -328,6 +370,7 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
       ),
     )
     if (watched.kind === 'race') {
+      refuseTwinned()
       const phases = { setup: setupThunk, control, before, after, observe: readback }
       return proveTwins(
         deps,

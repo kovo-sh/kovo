@@ -134,6 +134,7 @@ describe('role_slot_gap', () => {
       kind: 'role_slot_gap',
       origin: 'role_tag',
       missing: ['control', 'probe'],
+      ambiguous: [],
       present: ['baseline', 'alice', 'Alice', 'alice2'],
       personaCollisions: ['alice'],
     })

@@ -2,7 +2,9 @@ import { recordedCookieAdmitsHost, recordedCookieDomain } from '../../core/http/
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
+import { isIpLiteralHost } from '../../public-suffix.ts'
 import type { SignInHeaderCustody } from './custody-manifest-schema.ts'
+import { admitSessionSnapshot } from './persona-session-snapshot-budget.ts'
 import type { ObservedCustodyManifest } from './vault-types.ts'
 
 /**
@@ -128,8 +130,6 @@ export function isSessionExpired(
   }
   return session.expiresAt <= nowMs + Math.max(0, skewMs)
 }
-const MAX_BUNDLE_HEADERS = 32
-const MAX_COOKIE_VALUE = 8_192
 
 /** Headers a caller may never smuggle through a credential bundle. */
 const UNSAFE_BUNDLE_HEADERS: Readonly<Record<string, true>> = {
@@ -145,8 +145,6 @@ const UNSAFE_BUNDLE_HEADERS: Readonly<Record<string, true>> = {
   'proxy-connection': true,
 }
 
-const headerNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/
-
 // @syntactic-regex: rfc RFC 6265 §5.2 cookie-name: visible ASCII but `;` and `=`, so `app[session]` is a name
 const COOKIE_NAME_RE = /^[!-:<>-~]+$/
 
@@ -155,27 +153,48 @@ export function isCustodyCookieName(name: string): boolean {
   return COOKIE_NAME_RE.test(name)
 }
 
-/**
- * Whether custody keeps a cookie pair. It is kept whole or refused, never cut: a shortened token is an invalid one. A
- * value over `MAX_COOKIE_VALUE` (twice what browsers store) is refused with a warning that names the cookie only.
- */
-export function admitCustodyCookie(name: string, value: string): boolean {
-  if (!isCustodyCookieName(name) || hasFieldValueCtl(value) || value.includes(';')) return false
-  if (value.length <= MAX_COOKIE_VALUE) return true
+type EntryRejection = 'invalid_name' | 'invalid_value' | 'connection_header'
+
+/** Report an entry custody refuses. An off-grammar name may itself hold a pasted credential, so it is never logged. */
+function reportRejectedEntry(
+  kind: 'cookie' | 'header',
+  name: string,
+  reason: EntryRejection,
+): void {
   console.warn(
     JSON.stringify({
-      type: 'custody.cookie.oversized',
-      name,
-      chars: value.length,
-      maxChars: MAX_COOKIE_VALUE,
+      type: 'custody.entry.rejected',
+      kind,
+      reason,
+      ...(reason === 'invalid_name' ? {} : { name }),
     }),
   )
+}
+
+/**
+ * Whether custody keeps a cookie pair. It is kept whole at any length or, off the RFC 6265 grammar, refused with a
+ * warning that never carries the value. Size is bounded once, for the whole snapshot (`admitSessionSnapshot`).
+ */
+export function admitCustodyCookie(name: string, value: string): boolean {
+  const reason: EntryRejection | null = !isCustodyCookieName(name)
+    ? 'invalid_name'
+    : hasFieldValueCtl(value) || value.includes(';')
+      ? 'invalid_value'
+      : null
+  if (reason === null) return true
+  reportRejectedEntry('cookie', name, reason)
   return false
 }
 
 function cleanHostDomain(domain: string): string | null {
   const raw = domain.trim().toLowerCase().replace(/^\.+/, '')
   if (!raw || raw.length > 253) return null
+  if (raw.includes(':')) {
+    const address = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw
+    const url = `http://[${address}]`
+    // The bracketed, compressed form `URL.hostname` gives, so it compares equal to a request host.
+    return isIpLiteralHost(address) && URL.canParse(url) ? new URL(url).hostname : null
+  }
   if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(raw)) return null
   if (raw.includes('..')) return null
   return raw
@@ -256,16 +275,17 @@ export function custodyHeaderMap(headers: Readonly<Record<string, unknown>>): Cu
 export function sanitizeHeaders(input: unknown): CustodyHeaderMap {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return custodyHeaderMap({})
   const out: Record<string, string> = {}
-  let count = 0
   for (const [rawName, rawValue] of Object.entries(input as Record<string, unknown>)) {
-    if (count >= MAX_BUNDLE_HEADERS) break
     const name = rawName.trim()
-    if (!headerNamePattern.test(name) || Object.hasOwn(UNSAFE_BUNDLE_HEADERS, name.toLowerCase()))
-      continue
-    if (typeof rawValue !== 'string' || rawValue.length > MAX_COOKIE_VALUE) continue
-    if (hasFieldValueCtl(rawValue)) continue
-    out[name] = rawValue
-    count += 1
+    if (!isHttpToken(name)) {
+      reportRejectedEntry('header', name, 'invalid_name')
+    } else if (Object.hasOwn(UNSAFE_BUNDLE_HEADERS, name.toLowerCase())) {
+      reportRejectedEntry('header', name, 'connection_header')
+    } else if (typeof rawValue !== 'string' || hasFieldValueCtl(rawValue)) {
+      reportRejectedEntry('header', name, 'invalid_value')
+    } else {
+      out[name] = rawValue
+    }
   }
   return custodyHeaderMap(out)
 }
@@ -402,8 +422,16 @@ function matchingStorageByOrigin(
   return best
 }
 
-/** Normalize an untrusted bundle (operator import, persisted file, adapter output). */
+/**
+ * Normalize an untrusted bundle (operator import, persisted file, adapter output). Throws when the normalized bundle is
+ * over the snapshot budget.
+ */
 export function normalizePersonaBundle(input: unknown): PersonaCredentialBundle | undefined {
+  const bundle = sanitizePersonaBundle(input)
+  return bundle && admitSessionSnapshot('persona_bundle', bundle)
+}
+
+function sanitizePersonaBundle(input: unknown): PersonaCredentialBundle | undefined {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined
   const rec = input as PersonaCredentialBundle
   const cookies = sanitizeCookieRecords(rec.cookies)
@@ -529,7 +557,8 @@ export function frameForSessionOrigin(
   } catch {
     return null
   }
-  const bundle = session.bundle ? normalizePersonaBundle(session.bundle) : undefined
+  // Runs for every request; the snapshot budget was enforced when custody read or wrote the session.
+  const bundle = session.bundle ? sanitizePersonaBundle(session.bundle) : undefined
   if (!bundle) {
     if (!session.value) return null
     if (session.headerType === 'bearer')
@@ -545,9 +574,8 @@ export function frameForSessionOrigin(
 
   const attachment = matchingAttachment(bundle, parsedOrigin)
   const attachmentsDeclared = Boolean(bundle.attachments?.length)
-  const hasCatchAll = (bundle.attachments ?? []).some(rule => rule.origin.includes('*'))
-  if (attachmentsDeclared && !attachment && !hasCatchAll) {
-    // A mapped bundle never covers an unmapped sibling origin — even with legacy fallback value.
+  if (attachmentsDeclared && !attachment) {
+    // A mapped bundle never covers an unmapped sibling origin, whether its rules are exact or globs.
     return null
   }
 

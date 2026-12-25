@@ -344,6 +344,7 @@ describe('form keys named like Object.prototype members', () => {
 
   it('decodeFormBody keeps them as own fields and folds repeats in order', () => {
     const form = decodeFormBody('__proto__=p1&constructor=c&toString=t&__proto__=p2&n=1')
+    assert.ok(form)
     assert.equal(Object.getPrototypeOf(form), null)
     assert.deepEqual(Object.entries(form), [
       ['__proto__', ['p1', 'p2']],
@@ -352,7 +353,20 @@ describe('form keys named like Object.prototype members', () => {
       ['n', '1'],
     ])
     const plain = decodeFormBody('n=1')
+    assert.ok(plain)
     for (const k of ['__proto__', 'constructor', 'toString']) assert.equal(plain[k], undefined)
+  })
+
+  it('a malformed percent escape keeps its raw text, so two different bodies never twin', () => {
+    assert.equal(decodeFormBody('code=%E0'), null)
+    const t = raceTranscriptRecorder('run-malformed-form')
+    const identity = (body: string) => {
+      const arm = record(t, 'POST', { path: '/act', contentType: FORM, body }, 200, {}, 1, 1)
+      return raceReadbackTargetIdentity(t, arm.exchangeId, null)
+    }
+    assert.notEqual(identity('code=%E0'), identity('code=%E1'))
+    assert.equal(identity('code=%E0'), identity('code=%E0'))
+    assert.equal(identity('code=a+b'), identity('code=a%20b'), 'one decoded value, two spellings')
   })
 
   it('binds them into the arm request identity', () => {

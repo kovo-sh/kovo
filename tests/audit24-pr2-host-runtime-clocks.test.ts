@@ -3,7 +3,7 @@
  *   (1) disposable deadlines and aborted sleeps leave no timer behind (baseline delta, never an absolute count);
  *   (2) advancing one virtual clock wakes a parked `Retry-After` admission, a quiesce wait, a hold and a round clock;
  *   (3) a wall-clock jump neither expires nor extends a live proof round, its settlement phase or a hold;
- *   (4) an h2 downgrade lapses: the next idempotent request probes h2 again, a non-idempotent one never does;
+ *   (4) an h2 downgrade lapses: the next request, whatever its method, probes h2 again before it is sent;
  *   (5) `composeRun` hands the run its broker's runtime;
  *   (6) `scripts/sim-gate.sh` runs the `tests/stateful-sim-*` suites and fails with them (real process).
  */
@@ -201,7 +201,7 @@ describe('one virtual clock drives every host wait', () => {
   })
 })
 
-test('an h2 downgrade lapses on the clock; only an idempotent request re-probes h2', async t => {
+test('an h2 downgrade lapses on the clock; the next request, whatever its method, re-probes h2', async t => {
   // One loopback port whose peer first speaks HTTP/1.1 only, then h2c.
   const listener = await listenDisposable(t, (_req, res) => void res.end())
   const { server } = listener
@@ -240,10 +240,8 @@ test('an h2 downgrade lapses on the clock; only an idempotent request re-probes 
   assert.equal(await send('GET'), 299)
   assert.equal(h2Dials, 1, 'the downgrade still holds')
   await runtime.advance(1)
-  assert.equal(await send('POST'), 299)
-  assert.equal(h2Dials, 1, 'a request that could not be replayed never probes')
-  assert.equal(await send('GET'), 200)
-  assert.equal(await send('POST'), 200, 'the origin speaks h2 again')
+  assert.equal(await send('POST'), 200, 'the probe precedes the submission, so a POST is safe')
+  assert.equal(await send('GET'), 200, 'the origin speaks h2 again')
   assert.equal(h2Dials, 2)
 })
 

@@ -1,22 +1,163 @@
 /**
- * Proxy / mTLS socket plumbing for the RequestBroker Layer-1 transport (split from `transport.ts`):
- * TCP dialing, SOCKS5 and HTTP CONNECT tunnels, and TLS stream setup.
+ * The one way a Kovo wire is opened (`boundary/egress`): the pre-dial floor every route passes (kill switch, metadata /
+ * link-local refusal), the TCP dial, the proxy tunnel (CONNECT or SOCKS5, always to the pinned IP) and the TLS wrap with
+ * the mTLS client certificate. HTTP/1.1 (proxied or mTLS), HTTP/2 and WebSocket all ride the socket opened here; the
+ * exchanges read over it live in `gateway-http1.ts` and `wire-body-reader.ts`.
  */
 import { connect as netConnect, isIP } from 'node:net'
 import type { Socket as NetSocket } from 'node:net'
-import { connect as tlsConnect, TLSSocket } from 'node:tls'
-import type { ConnectionOptions as TlsConnectionOptions } from 'node:tls'
+import { connect as tlsConnect } from 'node:tls'
+import type { ConnectionOptions as TlsConnectionOptions, TLSSocket } from 'node:tls'
 import { parseStatusLine } from '../../core/http/field-syntax.ts'
 import { ipRangeOf, stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
-import type { PublicAddress } from './broker.ts'
-import { TransportConfigError } from './transport-config.ts'
-import type { EgressProxy, MtlsMaterial } from './transport-config.ts'
-import { H2UnavailableError, wireAbortReason } from './transport-h2.ts'
+import type { GlobalKillSwitch } from '../../kill-switch.ts'
+import { isMetadataOrLinkLocalAddress } from './gateway-address.ts'
+import { bindEgressKillSwitchSignal, killSwitchAwareEgressError } from './gateway-headers.ts'
+import { EgressDeniedError } from './gateway-types.ts'
 
 // ---------------------------------------------------------------------------
-// Proxy / mTLS socket plumbing
+// Egress route material
 // ---------------------------------------------------------------------------
 
+export class TransportConfigError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'TransportConfigError'
+  }
+}
+
+export type EgressProxy = {
+  /** Scheme of the proxy listener. `socks5h` is refused: it re-resolves the target name at the proxy (DNS rebind). */
+  protocol: 'http:' | 'https:' | 'socks5:'
+  host: string
+  port: number
+  /** Base64 `Proxy-Authorization` value for HTTP proxies. */
+  authorization?: string
+  username?: string
+  password?: string
+}
+
+export type MtlsMaterial = {
+  certPath: string
+  keyPath: string
+  caPath?: string
+  cert: string
+  key: string
+  ca?: string
+}
+
+// ---------------------------------------------------------------------------
+// Typed wire failures
+// ---------------------------------------------------------------------------
+
+/**
+ * Typed wire failure stamped by the transport producers (dial / read / deadline) and the ALPN seam. Consumers
+ * classify on this tag, `error.name`, and closed `error.code` sets only — never on message prose.
+ */
+export type WireFailureKind =
+  | 'connect_timeout'
+  | 'headers_timeout'
+  | 'body_timeout'
+  | 'deadline_abort'
+  | 'h2_unavailable'
+  | 'h2_stream_closed_before_headers'
+/** The wire phase an abort interrupted: the TCP/TLS/proxy dial, the wait for response headers, or the body read. */
+export type WirePhase = 'connect' | 'headers' | 'body'
+
+const WIRE_FAILURE_KINDS: readonly WireFailureKind[] = [
+  'connect_timeout',
+  'headers_timeout',
+  'body_timeout',
+  'deadline_abort',
+  'h2_unavailable',
+  'h2_stream_closed_before_headers',
+]
+const PHASE_TIMEOUT: Readonly<Record<WirePhase, WireFailureKind>> = {
+  connect: 'connect_timeout',
+  headers: 'headers_timeout',
+  body: 'body_timeout',
+}
+
+/** Stamp a non-enumerable `wireFailure` on an extensible error object (first stamp wins); returns `err` unchanged. */
+export function stampWireFailure<T>(err: T, kind: WireFailureKind): T {
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    Object.isExtensible(err) &&
+    !Object.hasOwn(err, 'wireFailure')
+  ) {
+    Object.defineProperty(err, 'wireFailure', {
+      value: kind,
+      enumerable: false,
+      configurable: true,
+      writable: false,
+    })
+  }
+  return err
+}
+
+/**
+ * The abort reason of `signal`, stamped for `phase`: a deadline clock (`AbortSignal.timeout` -> `TimeoutError`) is that
+ * phase's timeout; any other abort (caller / run cancel) is `deadline_abort`.
+ */
+export function wireAbortReason(signal: AbortSignal, phase: WirePhase): unknown {
+  const reason: unknown = signal.reason ?? new Error('aborted')
+  const name =
+    typeof reason === 'object' && reason !== null ? (reason as { name?: unknown }).name : undefined
+  return stampWireFailure(reason, name === 'TimeoutError' ? PHASE_TIMEOUT[phase] : 'deadline_abort')
+}
+
+/** The typed wire failure carried directly by `err` (no `cause` walk), or null when unstamped. */
+export function wireFailureOf(err: unknown): WireFailureKind | null {
+  if (typeof err !== 'object' || err === null) return null
+  const v = (err as { wireFailure?: unknown }).wireFailure
+  return WIRE_FAILURE_KINDS.find(k => k === v) ?? null
+}
+
+// ---------------------------------------------------------------------------
+// Pre-dial floor
+// ---------------------------------------------------------------------------
+
+function assertDialableAddress(address: string): void {
+  const pinnedIp = stripBracketsAndZone(address)
+  if (pinnedIp && !isMetadataOrLinkLocalAddress(pinnedIp)) return
+  throw new EgressDeniedError(
+    'metadata_blocked',
+    `Egress address "${address}" is a link-local/cloud-metadata endpoint; never permitted.`,
+  )
+}
+
+/**
+ * Run one dial under the floor every route shares: refused while the kill switch is tripped or when `address` is a
+ * metadata / link-local endpoint, aborted when the switch trips mid-flight, and a trip wins over the error it caused.
+ */
+export async function withEgressFloor<T>(
+  floor: {
+    readonly ks: GlobalKillSwitch
+    readonly tenantId: string | null
+    readonly address: string
+    readonly signal: AbortSignal | undefined
+  },
+  dial: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const { ks, tenantId } = floor
+  ks.assertAllowed(tenantId)
+  assertDialableAddress(floor.address)
+  const bound = bindEgressKillSwitchSignal(ks, floor.signal, tenantId)
+  try {
+    return await dial(bound.signal)
+  } catch (err) {
+    throw killSwitchAwareEgressError(ks, tenantId, bound.signal, err)
+  } finally {
+    bound.release()
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Sockets, tunnels and TLS
+// ---------------------------------------------------------------------------
+
+/** Buffered reads of a proxy or upgrade handshake, then a clean hand-off of the socket to its next consumer. */
 export class SocketReader {
   private buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0)
   private pending: (() => void) | undefined
@@ -112,12 +253,12 @@ export class SocketReader {
 
 export function connectTcp(host: string, port: number, signal: AbortSignal): Promise<NetSocket> {
   return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(wireAbortReason(signal, 'connect'))
     const socket = netConnect({ host, port })
     const onAbort = () => {
       socket.destroy()
       reject(wireAbortReason(signal, 'connect'))
     }
-    if (signal.aborted) return onAbort()
     signal.addEventListener('abort', onAbort, { once: true })
     socket.once('connect', () => {
       signal.removeEventListener('abort', onAbort)
@@ -131,7 +272,7 @@ export function connectTcp(host: string, port: number, signal: AbortSignal): Pro
 }
 
 /** Run a proxy handshake on `socket`; on any failure (refusal, 407, abort) destroy it so no fd leaks. */
-export async function destroyOnHandshakeFailure<T>(
+async function destroyOnHandshakeFailure<T>(
   socket: NetSocket,
   handshake: () => Promise<T>,
 ): Promise<T> {
@@ -252,85 +393,86 @@ function connectAuthorityHost(address: string): string {
   return ip.kind === 'ipv6' ? `[${bare}]` : bare
 }
 
-export function tlsOptions(
-  url: URL,
+/**
+ * TLS over an open `socket` to `hostname` (bracketed or bare). SNI only names a DNS host (an IP-literal servername is
+ * rejected by node:tls); `host` pins the identity the certificate is checked against, so a tunnelled IP-literal peer is
+ * never verified as the tunnel's own endpoint.
+ */
+function tlsOptions(
+  hostname: string,
+  socket: NetSocket,
   rejectUnauthorized: boolean,
-  mtls: MtlsMaterial | undefined,
-  socket?: NetSocket,
+  mtls: MtlsMaterial | null,
 ): TlsConnectionOptions {
-  // SNI only names a DNS host (an IP-literal servername is rejected by node:tls); `host` pins the identity the
-  // certificate is checked against, so a tunnelled IP-literal peer is never verified as the tunnel's own endpoint.
-  const bare = stripBracketsAndZone(url.hostname)
+  const bare = stripBracketsAndZone(hostname)
   return {
-    ...(socket
-      ? { socket, host: bare }
-      : { host: url.hostname, port: url.port ? Number(url.port) : 443 }),
-    ...(isIP(bare) === 0 ? { servername: url.hostname } : {}),
+    socket,
+    host: bare,
+    ...(isIP(bare) === 0 ? { servername: bare } : {}),
     rejectUnauthorized,
     ...(mtls ? { cert: mtls.cert, key: mtls.key, ...(mtls.ca ? { ca: mtls.ca } : {}) } : {}),
   }
 }
 
-/** Open a raw TCP/TLS stream to `address` (pinned) or through the configured egress proxy. */
-export async function openStream(
-  url: URL,
-  address: PublicAddress,
+/** CONNECT (http: / https: proxy) or SOCKS5 tunnel to the PINNED IP: the proxy never re-resolves the target name. */
+async function openProxyTunnel(
+  proxy: EgressProxy,
+  target: { address: string; port: number },
+  rejectUnauthorized: boolean,
   signal: AbortSignal,
-  opts: {
-    rejectUnauthorized: boolean
-    proxy?: EgressProxy
-    mtls?: MtlsMaterial
-    alpn?: string[]
-  },
-): Promise<NetSocket | TLSSocket> {
-  const isHttps = url.protocol === 'https:'
-  const port = url.port ? Number(url.port) : isHttps ? 443 : 80
-  const proxy = opts.proxy
-  let base: NetSocket
-
-  if (proxy && proxy.protocol === 'socks5:') {
-    base = await connectTcp(proxy.host, proxy.port, signal)
-    base = await socks5Tunnel(base, { port, address: address.address }, proxy, signal)
-  } else if (proxy && proxy.protocol === 'http:' && isHttps) {
-    base = await connectTcp(proxy.host, proxy.port, signal)
-    base = await httpProxyTunnel(base, { address: address.address, port }, proxy, signal)
-  } else if (proxy && proxy.protocol === 'https:' && isHttps) {
-    const raw = await connectTcp(proxy.host, proxy.port, signal)
-    // A failed proxy TLS handshake (or a synchronous tls.connect throw) must release the raw TCP socket too.
-    base = await destroyOnHandshakeFailure(raw, async () => {
-      const proxyTls = tlsConnect(
-        tlsOptions(new URL(`https://${proxy.host}`), opts.rejectUnauthorized, undefined, raw),
-      )
-      await waitForTls(proxyTls, signal)
-      return httpProxyTunnel(proxyTls, { address: address.address, port }, proxy, signal)
-    })
-  } else if (proxy) {
-    // Every configured proxy must carry the traffic; never silently bypass it.
-    throw new TransportConfigError(
-      `egress proxy ${proxy.protocol} cannot transport ${url.protocol}:// targets`,
-    )
-  } else {
-    base = await connectTcp(address.address, port, signal)
-  }
-
-  if (!isHttps) return base
-  const tlsSocket = await destroyOnHandshakeFailure(base, async () => {
-    const wrapped = tlsConnect({
-      ...tlsOptions(url, opts.rejectUnauthorized, opts.mtls, base),
-      ...(opts.alpn ? { ALPNProtocols: opts.alpn } : {}),
-    })
-    wrapped.setTimeout(0)
-    await waitForTls(wrapped, signal)
-    return wrapped
+): Promise<NetSocket> {
+  const raw = await connectTcp(proxy.host, proxy.port, signal)
+  if (proxy.protocol === 'socks5:') return socks5Tunnel(raw, target, proxy, signal)
+  if (proxy.protocol === 'http:') return httpProxyTunnel(raw, target, proxy, signal)
+  // The proxy hop itself is TLS, so Proxy-Authorization never crosses the wire in cleartext. A failed handshake (or a
+  // synchronous tls.connect throw) releases the raw TCP socket too.
+  return destroyOnHandshakeFailure(raw, async () => {
+    const proxyTls = tlsConnect(tlsOptions(proxy.host, raw, rejectUnauthorized, null))
+    await waitForTls(proxyTls, signal)
+    return httpProxyTunnel(proxyTls, target, proxy, signal)
   })
-  if (opts.alpn && tlsSocket.alpnProtocol !== 'h2') {
-    tlsSocket.destroy()
-    throw new H2UnavailableError('peer did not negotiate h2 via ALPN', true)
-  }
-  return tlsSocket
 }
 
-export function waitForTls(socket: TLSSocket, signal: AbortSignal): Promise<void> {
+/** How one wire is routed and secured. Every field is explicit: a forgotten proxy or certificate is a silent bypass. */
+export interface WireStreamRoute {
+  readonly rejectUnauthorized: boolean
+  readonly proxy: EgressProxy | null
+  readonly mtls: MtlsMaterial | null
+  /** Protocols to offer over TLS; the caller checks `alpnProtocol` on the stream it gets. */
+  readonly alpn: readonly string[] | null
+}
+
+/**
+ * Open the byte stream for `url`: through `route.proxy` when one is configured (any scheme: the bytes ride an opaque
+ * tunnel), else straight to the pinned `address`; an `https:` URL is wrapped in TLS presenting the `route.mtls` certificate.
+ */
+export async function openPinnedWireStream(
+  url: URL,
+  address: { readonly address: string },
+  signal: AbortSignal,
+  route: WireStreamRoute,
+): Promise<NetSocket | TLSSocket> {
+  assertDialableAddress(address.address)
+  const isHttps = url.protocol === 'https:'
+  const target = {
+    address: address.address,
+    port: url.port ? Number(url.port) : isHttps ? 443 : 80,
+  }
+  const base = route.proxy
+    ? await openProxyTunnel(route.proxy, target, route.rejectUnauthorized, signal)
+    : await connectTcp(target.address, target.port, signal)
+  if (!isHttps) return base
+  return destroyOnHandshakeFailure(base, async () => {
+    const tlsSocket = tlsConnect({
+      ...tlsOptions(url.hostname, base, route.rejectUnauthorized, route.mtls),
+      ...(route.alpn ? { ALPNProtocols: [...route.alpn] } : {}),
+    })
+    await waitForTls(tlsSocket, signal)
+    return tlsSocket
+  })
+}
+
+function waitForTls(socket: TLSSocket, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const onAbort = () => {
       socket.destroy()

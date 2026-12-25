@@ -4,7 +4,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto'
 import type { Socket as NetSocket } from 'node:net'
-import { connect as tlsConnect, type TLSSocket } from 'node:tls'
+import type { TLSSocket } from 'node:tls'
 import { assertNever } from '../../../shared/run-status.ts'
 import { STREAM_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { hasFieldValueCtl, parseStatusLine } from '../../core/http/field-syntax.ts'
@@ -15,15 +15,7 @@ import type { PublicAddress } from './broker.ts'
 import { isValidWebsocketSubprotocol } from './request-admission.ts'
 import { canonicalizeUniqueHeaders, TransportConfigError } from './transport-config.ts'
 import type { EgressProxy, MtlsMaterial } from './transport-config.ts'
-import {
-  connectTcp,
-  destroyOnHandshakeFailure,
-  httpProxyTunnel,
-  SocketReader,
-  socks5Tunnel,
-  tlsOptions,
-  waitForTls,
-} from './transport-socket.ts'
+import { openPinnedWireStream, SocketReader } from '../egress/wire-stream.ts'
 
 // ---------------------------------------------------------------------------
 // WebSocket turn-aware session
@@ -121,55 +113,14 @@ function encodeClientFrame(opcode: number, payload: Buffer, fin = true): Buffer 
   return Buffer.concat([header, mask, masked])
 }
 
-/** CONNECT (HTTP/HTTPS proxy) or SOCKS5 tunnel to the PINNED IP: the proxy never re-resolves the target name. */
-async function openProxyTunnel(
-  proxy: EgressProxy,
-  target: { address: string; port: number },
-  rejectUnauthorized: boolean,
-  deadline: AbortSignal,
-): Promise<NetSocket> {
-  const raw = await connectTcp(proxy.host, proxy.port, deadline)
-  if (proxy.protocol === 'socks5:') return socks5Tunnel(raw, target, proxy, deadline)
-  if (proxy.protocol === 'http:') return httpProxyTunnel(raw, target, proxy, deadline)
-  const proxyUrl = new URL(`https://${proxy.host}`)
-  return destroyOnHandshakeFailure(raw, async () => {
-    const proxyTls = tlsConnect(tlsOptions(proxyUrl, rejectUnauthorized, undefined, raw))
-    await waitForTls(proxyTls, deadline)
-    return httpProxyTunnel(proxyTls, target, proxy, deadline)
-  })
-}
-
-/**
- * Dial a pinned stream: through `egress.proxy` when one is configured (any scheme: the bytes ride an opaque
- * tunnel), else straight to the pinned IP; an `https:` URL wraps TLS presenting the `egress.mtls` certificate.
- * Shared by the WebSocket upgrade and the direct-mTLS HTTP/1.1 route (`transport.ts`).
- */
-export async function dialPinnedStream(
-  url: URL,
-  address: PublicAddress,
-  egress: WsEgress,
-  rejectUnauthorized: boolean,
-  deadline: AbortSignal,
-): Promise<NetSocket | TLSSocket> {
-  const isSecure = url.protocol === 'https:'
-  const port = url.port ? Number(url.port) : isSecure ? 443 : 80
-  const target = { address: address.address, port }
-  const base = egress.proxy
-    ? await openProxyTunnel(egress.proxy, target, rejectUnauthorized, deadline)
-    : await connectTcp(target.address, port, deadline)
-  if (!isSecure) return base
-  return destroyOnHandshakeFailure(base, async () => {
-    const tlsSocket = tlsConnect(
-      tlsOptions(url, rejectUnauthorized, egress.mtls ?? undefined, base),
-    )
-    await waitForTls(tlsSocket, deadline)
-    return tlsSocket
-  })
-}
-
 export class WebSocketSession {
   private readonly socket: NetSocket | TLSSocket
   private buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0)
+  /** Chunks not yet joined to `buffer`: a frame split over many chunks is joined once, when its last byte arrived. */
+  private chunks: Buffer[] = []
+  private chunkBytes = 0
+  /** Bytes the frame at the head of `buffer` needs before it can be taken (`0`: its header is not whole yet). */
+  private frameBytes = 0
   private queue: ParsedWsFrame[] = []
   private waiters: Array<() => void> = []
   private closed = false
@@ -210,7 +161,12 @@ export class WebSocketSession {
     this.maxBufferedBytes = maxBufferedBytes
     socket.on('data', (chunk: Buffer) => {
       if (this.failure) return
-      this.buffer = Buffer.concat([this.buffer, chunk])
+      this.chunks.push(chunk)
+      this.chunkBytes += chunk.length
+      if (this.buffer.length + this.chunkBytes < this.frameBytes) return
+      this.buffer = Buffer.concat([this.buffer, ...this.chunks])
+      this.chunks = []
+      this.chunkBytes = 0
       this.drain()
       this.wake()
     })
@@ -271,13 +227,11 @@ export class WebSocketSession {
     const timeout = AbortSignal.timeout(options.timeoutMs ?? 10_000)
     const deadline = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout
     if (deadline.aborted) throw deadline.reason ?? new Error('WebSocket connect aborted.')
-    const socket = await dialPinnedStream(
-      url,
-      address,
-      options.egress,
-      options.rejectUnauthorized ?? true,
-      deadline,
-    )
+    const socket = await openPinnedWireStream(url, address, deadline, {
+      ...options.egress,
+      rejectUnauthorized: options.rejectUnauthorized ?? true,
+      alpn: null,
+    })
 
     const requestLines = [
       `GET ${url.pathname}${url.search} HTTP/1.1`,
@@ -369,6 +323,8 @@ export class WebSocketSession {
     this.failure = err instanceof Error ? err : new WebSocketFrameError(String(err))
     this.closed = true
     this.buffer = Buffer.alloc(0)
+    this.chunks = []
+    this.chunkBytes = 0
     if (err instanceof WebSocketBudgetError) {
       // Release the over-budget bytes: they are reported in the error and counted, never delivered partially.
       this.releasedBytes = err.bufferedBytes
@@ -444,7 +400,8 @@ export class WebSocketSession {
       throw new WebSocketBudgetError(held + length, this.maxBufferedBytes)
     }
     const maskOffset = masked ? 4 : 0
-    if (this.buffer.length < offset + maskOffset + length) return undefined
+    this.frameBytes = offset + maskOffset + length
+    if (this.buffer.length < this.frameBytes) return undefined
     let payload = this.buffer.subarray(offset + maskOffset, offset + maskOffset + length)
     if (masked) {
       const mask = this.buffer.subarray(offset, offset + 4)
@@ -452,7 +409,8 @@ export class WebSocketSession {
       for (let i = 0; i < length; i += 1) unmasked[i] = payload[i]! ^ mask[i % 4]!
       payload = unmasked
     }
-    this.buffer = this.buffer.subarray(offset + maskOffset + length)
+    this.buffer = this.buffer.subarray(this.frameBytes)
+    this.frameBytes = 0
     return { fin, opcode, payload: Buffer.from(payload) }
   }
 

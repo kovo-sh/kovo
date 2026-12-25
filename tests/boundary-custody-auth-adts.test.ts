@@ -240,7 +240,7 @@ test('a flat Cookie header keeps long values and bracketed names whole through t
   assert.equal(frameForSessionOrigin(session, [APP], APP)?.headers.Cookie, value)
 })
 
-test('off-grammar cookies are refused and an oversized value is dropped by name, never cut', t => {
+test('off-grammar cookies are refused with a warning and a long value is kept whole', t => {
   const warn = t.mock.method(console, 'warn', () => {})
   const header = 'bad name=1; b\u0001d=1; ok=1; split=a\r\nb; nul=a\0b'
   assert.deepEqual(
@@ -255,13 +255,16 @@ test('off-grammar cookies are refused and an oversized value is dropped by name,
   })
   const refused = [cookie('a;b', '1'), cookie('a=b', '1'), cookie('', '1'), cookie('v', '1; x=2')]
   assert.equal(normalizePersonaBundle({ cookies: refused }), undefined)
-  assert.equal(warn.mock.callCount(), 0)
+  const warnings = warn.mock.calls.map(call => String(call.arguments[0]))
+  assert.ok(warnings.length >= refused.length)
+  assert.ok(warnings.every(line => line.includes('custody.entry.rejected')))
+  assert.ok(!warnings.some(line => line.includes('x=2')), 'the warning never carries the value')
   const big = 's'.repeat(8_193)
   assert.deepEqual(
-    cookieCodec.parseCookieHeader(`sid=${big}; ok=1`, APP).map(c => c.name),
-    ['ok'],
+    cookieCodec.parseCookieHeader(`sid=${big}; ok=1`, APP).map(c => [c.name, c.value]),
+    [
+      ['sid', big],
+      ['ok', '1'],
+    ],
   )
-  const message = String(warn.mock.calls[0]?.arguments[0])
-  assert.match(message, /custody\.cookie\.oversized.*"sid"/)
-  assert.ok(!message.includes('sss'), 'the warning never carries the value')
 })

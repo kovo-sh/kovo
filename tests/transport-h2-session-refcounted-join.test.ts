@@ -52,7 +52,7 @@ test('one joined caller aborting detaches alone; the shared H2 dial completes fo
   const b = new AbortController()
   const callA = transport(origin.url, LOOPBACK, a.signal, { method: 'POST' })
   const callB = transport(origin.url, LOOPBACK, b.signal, { method: 'POST' })
-  // Both callers joined synchronously; abort A while the shared dial is still in `openStream`.
+  // Both callers joined synchronously; abort A while the shared dial is still opening its socket.
   a.abort(new Error('caller A gave up'))
   await assert.rejects(callA, /caller A gave up/)
 
@@ -69,7 +69,7 @@ test('every joined caller aborting aborts the shared dial and evicts it so the n
   const b = new AbortController()
   const callA = transport(origin.url, LOOPBACK, a.signal, { method: 'POST' })
   const callB = transport(origin.url, LOOPBACK, b.signal, { method: 'POST' })
-  // Abort both joined callers while the shared dial is still in `openStream`: each rejects with its OWN reason.
+  // Abort both joined callers while the shared dial is still opening its socket: each rejects with its OWN reason.
   a.abort(new Error('caller A gave up'))
   b.abort(new Error('caller B gave up'))
   await assert.rejects(callA, /caller A gave up/)
