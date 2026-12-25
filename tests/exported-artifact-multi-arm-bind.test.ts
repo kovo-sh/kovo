@@ -67,7 +67,9 @@ function app(mode: AppMode) {
 }
 
 /** One round whose owner write `w` is bound by `bindPlant`. */
-const script = (bindPlant: string): string => `await kovo.http('outsider', 'POST /api/records/77/export')
+const script = (
+  bindPlant: string,
+): string => `await kovo.http('outsider', 'POST /api/records/77/export')
 const w = await kovo.http('owner', 'PUT ${REC}', { json: { notes: kovo.mint('victimCanary') } })
 ${bindPlant}
 kovo.bind({ sourceReadBefore: await kovo.http('owner', 'GET ${REC}') })

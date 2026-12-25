@@ -180,7 +180,13 @@ export function applyProveBindCall(
     const restated = held === undefined ? null : restatedSlotOf(held, named)
     const slot = restated ?? named
     const hostControl = slot === CONTROL_SLOT && held !== undefined && HOST_CONTROL_TAGS.has(held)
-    if (held !== undefined && held !== slot && restated === null && !hostControl && isExclusiveTag(held)) {
+    if (
+      held !== undefined &&
+      held !== slot &&
+      restated === null &&
+      !hostControl &&
+      isExclusiveTag(held)
+    ) {
       throw new ProveSandboxApiMisuseError(
         `${where}: ${ex.exchangeId} already holds slot "${held}": send a separate request for "${slot}"` +
           `${slotOrderHint(held, slot)}; no retry or fork lets one exchange fill both`,

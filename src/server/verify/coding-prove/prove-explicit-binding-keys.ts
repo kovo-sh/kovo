@@ -109,8 +109,7 @@ const SETUP_REFINEMENT = { generic: 'victimSetup', refined: 'plant' } as const
 /** The slot an exchange holding `held` keeps once `slot` restates it, or `null` when the two are separate requests. */
 export function restatedSlotOf(held: string, slot: string): string | null {
   const { generic, refined } = SETUP_REFINEMENT
-  const restates =
-    (held === generic && slot === refined) || (held === refined && slot === generic)
+  const restates = (held === generic && slot === refined) || (held === refined && slot === generic)
   return restates ? refined : null
 }
 
@@ -122,9 +121,7 @@ export function slotOrderHint(held: string, slot: string): string {
   const { generic, refined } = SETUP_REFINEMENT
   const pair = [held, slot].map(s => (s === generic ? refined : s))
   const orders = ORACLE_SPEC_REGISTRY.flatMap(spec => {
-    const mode = spec.modes.find(m =>
-      pair.every(s => m.chronologyGroups.some(g => g.includes(s))),
-    )
+    const mode = spec.modes.find(m => pair.every(s => m.chronologyGroups.some(g => g.includes(s))))
     return mode === undefined ? [] : [mode.chronologyGroups.map(g => g.join(' ')).join(' > ')]
   })
   return orders.length === 1 ? ` (host order: ${orders[0]})` : ''
