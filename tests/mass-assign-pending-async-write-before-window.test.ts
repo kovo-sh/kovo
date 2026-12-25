@@ -71,9 +71,9 @@ describe('windowMutation: unsettled writes by placement (@kernel)', () => {
 })
 
 describe('economic conservation: a pending write before a twin window (@kernel)', () => {
-  const c = load<Parameters<typeof universalImpactPinVerdict>[0] & { c23Pins: UniversalImpactPin[] }>(
-    'r305-c60202-econ-conservation-pending-write-before-window-fp',
-  )
+  const c = load<
+    Parameters<typeof universalImpactPinVerdict>[0] & { c23Pins: UniversalImpactPin[] }
+  >('r305-c60202-econ-conservation-pending-write-before-window-fp')
   it('every variant matches its pinned verdict and reject code', () => {
     assert.deepEqual([...new Set(c.c23Pins.map(p => p.side))].sort(), ['fp', 'tp'])
     assert.equal(universalImpactPinVerdict(c).confirmed, false)
