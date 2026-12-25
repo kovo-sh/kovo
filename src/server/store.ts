@@ -371,7 +371,7 @@ export class Store {
         // v15 post-commit half: unlink the duplicate model key files the committed migration retired.
         sweepRetiredModelCredentials(rawClient, directory)
         applyAdditiveStoreTables(sqliteMigrationContext(rawClient))
-        repairKnownSchemaDrift(rawClient, installConfirmationGuards)
+        repairKnownSchemaDrift(rawClient, directory, installConfirmationGuards)
         Store.verifySchema(rawClient)
         // v6.2 full-body FTS size guard: refuse to switch on an expensive index over a database that is
         // already large unless the operator explicitly forced it. Release the process lock so a
