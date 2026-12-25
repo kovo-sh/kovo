@@ -124,7 +124,11 @@ async function cmdServe(a: Record<string, string | boolean>): Promise<void> {
     resolveSeed(seed) // fail closed on a missing salt before any exposure write
     const { recordMatrixSeedExposure } = await import('../../scripts/lib/heldout-seed-exposure.ts')
     const { resolveGitState } = await import('../../scripts/bench-ledger.ts')
-    recordMatrixSeedExposure({ seeds: [seed] }, `realistic-bench-serve-${randomUUID()}`, resolveGitState().gitSha)
+    recordMatrixSeedExposure(
+      { seeds: [seed], certifying: false },
+      `realistic-bench-serve-${randomUUID()}`,
+      resolveGitState().gitSha,
+    )
   }
   const started = await startRealisticApp({ app, seed })
   const briefing = briefingFor(started, mode)
