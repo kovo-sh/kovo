@@ -13,6 +13,7 @@ import {
 } from '../scripts/lib/clean-twin-mutator.mts'
 import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
+import { priorRunGrantVeto } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type {
   TenancyCanaryExchange,
@@ -28,6 +29,9 @@ import {
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
 
 const PIN = 'r305-foreign-fork-prober-address-76ec363e13b5-fp'
+/** The same case with the address shown only in the share write's `Location` header. */
+const HEADER_PIN = 'r305-foreign-fork-review-address-off-json-leaf-fp'
+const ADDRESS = 'shr_Zq7Lm2Xw9T'
 const SHARE = 'prober_share'
 
 /** `c` with the prober's share write on fork A and every other hop on fork B. */
@@ -53,11 +57,89 @@ describe('a foreign-fork prober grant stays in the causal scan', () => {
   it('FP: an address shown on fork A that the fork B anchor names vetoes', () => {
     const v = evaluateTenancyCanary(forked(pinnedCase(PIN)))
     assert.equal(v.confirmed, false)
-    assert.match(v.reason, /causal grant provenance prober_identity_in_anchor/)
+    assert.match(v.reason, /run-wide grant prober_share/)
   })
   it('TP: the same fork A write whose address reaches no fork B hop still confirms', () => {
     const v = evaluateTenancyCanary(forked(unaddressed()))
     assert.equal(v.confirmed, true, v.reason)
+  })
+})
+
+describe('a foreign-fork grant whose value an owner write carries is not state-only', () => {
+  type Patch = Partial<PinnedCorpusCase['exchanges'][number]>
+  /** The forked header pin with the share write and the addressed recipient replaced. */
+  const verdictOf = (share: Patch, recipient: unknown = ADDRESS) =>
+    evaluateTenancyCanary(
+      forked(
+        variantOf(pinnedCase(HEADER_PIN), [], e => {
+          if (e.id === SHARE) return { ...e, ...share }
+          if (e.id !== 'setup') return e
+          return { ...e, requestJson: { ...(e.requestJson as object), recipient } }
+        }),
+      ),
+    )
+  const json = { 'content-type': 'application/json' }
+  const text = { 'content-type': 'text/plain' }
+  const BOX = 'alice@tenant-a.example'
+  it('the header pin rejects with its signed signature, unstamped and across forks', () => {
+    const v = pinnedVerdict(pinnedCase(HEADER_PIN))
+    assert.equal(`tenancy_canary/${v.rejectedBy}`, pinSignature(HEADER_PIN).signature)
+    assert.match(verdictOf({}).reason, /run-wide grant prober_share/)
+  })
+  const vetoed: readonly (readonly [string, Patch, unknown])[] = [
+    ['text body', { responseHeaders: text, body: `address ${ADDRESS}` }, ADDRESS],
+    ['URL leaf', { responseHeaders: json, body: `{"url":"https://a.test/s/${ADDRESS}"}` }, ADDRESS],
+    ['JSON key', { responseHeaders: json, body: `{"${ADDRESS}":{}}` }, ADDRESS],
+    ['short code', { responseHeaders: json, body: '{"address":"kx7q2"}' }, 'kx7q2'],
+    ['numeric id', { responseHeaders: json, body: '{"address":4711}' }, 4711],
+    ['prober-sent mailbox', { responseHeaders: json, requestJson: { email: BOX } }, BOX],
+    [
+      'owner-issued mailbox seat',
+      { persona: 'owner_b', responseHeaders: json, requestJson: { email: BOX } },
+      BOX,
+    ],
+  ]
+  for (const [name, share, recipient] of vetoed)
+    it(`FP: ${name}`, () => {
+      const v = verdictOf(share, recipient)
+      assert.equal(v.confirmed, false)
+      assert.match(v.reason, /run-wide grant prober_share/)
+    })
+  it('TP: an unrelated value, a colliding short decimal or an owner container id still confirms', () => {
+    const own = { persona: 'owner_b', responseHeaders: json, requestJson: { email: BOX } }
+    const cases: readonly (readonly [Patch, unknown])[] = [
+      [{}, 'shr_Other5Kd8Qp'],
+      [{ responseHeaders: json, body: '{"id":12}' }, 12],
+      [{ ...own, body: '{"workspace":"ws_9Kq2Lm4x"}' }, 'ws_9Kq2Lm4x'],
+    ]
+    for (const [share, recipient] of cases) {
+      const v = verdictOf(share, recipient)
+      assert.equal(v.confirmed, true, v.reason)
+    }
+  })
+})
+
+describe('a same-tenant prober (RBAC), where no causal scan runs', () => {
+  /** The veto over a settled RBAC verdict: the header pin's round with principal_a moved into principal_b's tenant. */
+  const veto = (recipient: string) => {
+    const c = variantOf(pinnedCase(HEADER_PIN), [], e =>
+      e.id === 'setup'
+        ? { ...e, requestJson: { ...(e.requestJson as object), assignee: recipient, recipient } }
+        : e,
+    )
+    const input = mapTenancyExchanges(forked(c), x =>
+      x.actorTenant === 'tenant-a' ? { ...x, actorTenant: 'tenant-b' } : x,
+    )
+    const v = { confirmed: true, evidence: {}, oracleId: 'intra_tenant_rbac_bfla', reason: '' }
+    return priorRunGrantVeto(input, v, 'tenant-b')
+  }
+  it('FP: an owner write naming the address the fork A grant showed vetoes', () => {
+    const v = veto(ADDRESS)
+    assert.equal(v.confirmed, false)
+    assert.match(v.reason, /run-wide grant prober_share/)
+  })
+  it('TP: an owner write naming another address leaves the verdict', () => {
+    assert.equal(veto('shr_Other5Kd8Qp').confirmed, true)
   })
 })
 
@@ -86,7 +168,7 @@ describe('clean-twin Family BC', () => {
       assert.ok(r.applied, `${p.variant}: ${r.applied ? '' : r.reason}`)
       const v = verdict(r.mutated)
       assert.equal(v.confirmed, false, `${p.variant} must reject`)
-      assert.match(v.reason, /prober_identity_in_anchor/, p.variant ?? '')
+      assert.match(v.reason, /run-wide grant kovo-clean-twin-bc-fork-write/, p.variant ?? '')
     }
   })
   it('skips a subject that is no read-mode tenancy input', () => {
