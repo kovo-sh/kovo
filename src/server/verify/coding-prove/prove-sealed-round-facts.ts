@@ -19,7 +19,6 @@ import type {
 } from './prove-round-state.ts'
 import type { SettleOutcome, SettleSeriesRecord } from './prove-settle-poll.ts'
 import type { BurstRelease } from './prove-burst.ts'
-import type { ProveMintKind } from './prove-dialects-catalog.ts'
 import { ledgerArmsOf } from './prove-exported-artifact-ledger-arms.ts'
 import { equalRankPeers, plantedOwnersOf } from './prove-probe-owners.ts'
 

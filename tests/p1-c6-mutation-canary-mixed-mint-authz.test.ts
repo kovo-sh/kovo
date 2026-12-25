@@ -51,7 +51,13 @@ function writeRoundOf(kinds: readonly string[]) {
     settleSeries: [],
     exchanges: [hop(1, 'POST', 'alice', 'admin'), probe],
     proveCalls: [
-      { probe: 'x2', control: null, setup: null, witness: { kind: 'none' }, twins: { kind: 'none' } },
+      {
+        probe: 'x2',
+        control: null,
+        setup: null,
+        witness: { kind: 'none' },
+        twins: { kind: 'none' },
+      },
     ],
   } as const
   const facts = sealedRoundFactsOf(
