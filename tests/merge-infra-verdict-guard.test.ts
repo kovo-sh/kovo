@@ -39,20 +39,24 @@ test('job-done and pre-enqueue git runners report the shell status of a faulted 
       src(rel).includes('exitStatus(spawnSyncExit(r))'),
       `${rel} must use exitStatus(spawnSyncExit(r))`,
     )
-  assert.ok(src('scripts/lib/merge-batch-default-gate.mts').includes('exit: spawnSyncExit(r)'))
+  assert.ok(src('scripts/lib/merge-batch-git.mts').includes('exit: spawnSyncExit(r)'))
 })
 
 test('merge-batch reads merge-tree / preflight merge verdicts only through merge-batch-git-verdict.mts', () => {
   const mb = src('scripts/merge-batch.mjs')
+  const buildTip = src('scripts/lib/merge-batch-build-tip.mts')
   for (const banned of [
     "'merge-tree'",
     "['merge', '--no-edit'",
     'mergeTreeConflictPaths',
     'resolveManifestConflictDetached(',
-  ])
+  ]) {
     assert.ok(!mb.includes(banned), `merge-batch.mjs reads a raw verdict seam: ${banned}`)
-  for (const used of ['composeMergeStep(', 'preflightMergeStep(', 'built.faults'])
+    assert.ok(!buildTip.includes(banned), `buildTip reads a raw verdict seam: ${banned}`)
+  }
+  for (const used of ['preflightMergeStep(', 'built.faults'])
     assert.ok(mb.includes(used), `merge-batch.mjs must route through ${used}`)
+  assert.ok(buildTip.includes('composeMergeStep('), 'buildTip must route through composeMergeStep(')
 })
 
 test('isEmptyImplementBranch settles empty only from a classified git verdict', () => {
