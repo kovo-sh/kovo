@@ -5,11 +5,13 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { rankClusters, scanRepo } from '../scripts/check-adt-primitive-debt.mts'
+// @ts-expect-error untyped script module
+import { SEAM_CONTRACT_PREAMBLE } from '../scripts/lib/kovo-dispatch-velocity.mjs'
 import {
   REJECT_CODE_REGISTRY_PATH,
   SEAM_RULES_CONTRACT,
@@ -19,13 +21,22 @@ import {
   renderSeamWorkerRules,
   seamFindingSeverity,
 } from '../scripts/lib/seam-rules-contract.mts'
+// @ts-expect-error untyped script module
+import { buildPrompt } from '../scripts/opus-diff-review.mjs'
+import type * as RejectLattice from '../src/server/verify/leads/reject-lattice.ts'
+import { REFUTED_KERNEL_REJECT_CODES } from '../src/server/verify/leads/refuted-reject-codes.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const unwrap = (text: string) => text.replace(/\s+/g, ' ')
-const surfaces = (id: string) => ({
-  worker: unwrap(renderSeamWorkerRules([id]).join('\n')),
-  reviewer: unwrap(renderSeamReviewerRules({ ids: [id] })),
-})
+const PROMPT: string = buildPrompt({ base: 'a', head: 'b', files: ['src/x.ts'], diff: '+x' })
+/** Rule `id` as each live surface states it (the shipped worker preamble and reviewer prompt carry it verbatim). */
+function surfaces(id: string) {
+  const worker = renderSeamWorkerRules([id]).join('\n')
+  const reviewer = renderSeamReviewerRules({ ids: [id] })
+  assert.ok(SEAM_CONTRACT_PREAMBLE.includes(worker), `worker preamble is missing ${id}`)
+  assert.ok(PROMPT.includes(reviewer), `reviewer prompt is missing ${id}`)
+  return { worker: unwrap(worker), reviewer: unwrap(reviewer) }
+}
 
 test('R6 blocks silent default-scope fallbacks and StateUniverse-blind cross-fork comparisons everywhere', () => {
   const r6 = SEAM_RULES_CONTRACT.find(r => r.id === 'R6')
@@ -43,13 +54,22 @@ test('R6 blocks silent default-scope fallbacks and StateUniverse-blind cross-for
   assert.equal(seamFindingSeverity('R6', 'src/server/engine/x.ts', 'P0'), 'P0')
 })
 
-test('R8 flags duplicated non-kernel reject-code tables as an advisory naming the live registry', () => {
+test('R8 flags duplicated non-kernel reject-code tables as an advisory naming the live registry', async () => {
   const { worker, reviewer } = surfaces('R8')
   assert.ok(worker.includes('no non-kernel switch, set, or map that re-lists kernel reject codes'))
   const advisory = reviewer.slice(reviewer.indexOf('P1 only, never blocks:'))
   assert.ok(advisory.includes('duplicated non-kernel reject-code tables'))
-  for (const text of [worker, reviewer]) assert.ok(text.includes(`\`${REJECT_CODE_REGISTRY_PATH}\``))
-  assert.ok(existsSync(join(ROOT, REJECT_CODE_REGISTRY_PATH)))
+  for (const text of [worker, reviewer])
+    assert.ok(text.includes(`\`${REJECT_CODE_REGISTRY_PATH}\``))
+  // The module the rule sends authors to is the real, exhaustive, fail-safe classifier.
+  const registry = (await import(join(ROOT, REJECT_CODE_REGISTRY_PATH))) as typeof RejectLattice
+  const refuted = Object.keys(REFUTED_KERNEL_REJECT_CODES)
+  assert.ok(refuted.length > 0)
+  assert.deepEqual(
+    refuted.filter(code => !registry.isClassifiedRejectCode(code)),
+    [],
+  )
+  assert.equal(registry.classifyKernelRejectCode('unregistered_code_x'), 'inconclusive')
   assert.ok(reviewer.split('Allowlist:')[1]?.includes('reject-codes/*.ts'))
 })
 
