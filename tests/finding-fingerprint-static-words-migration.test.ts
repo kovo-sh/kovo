@@ -211,10 +211,22 @@ test('a store already stamped v16 re-keys protocol operations on open, and a sec
   const graphql = (path: string) =>
     exchange(path, json, JSON.stringify({ query: 'mutation { renameTeam(id: "1") { id } }' }))
   const rpc = (path: string) =>
-    exchange(path, json, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'team.rename', params: {} }))
+    exchange(
+      path,
+      json,
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'team.rename', params: {} }),
+    )
   const cases = [
-    { path: '/account_settings', opId: `next-action:${actionId}`, hit: action('/account_settings', actionId) },
-    { path: '/graphql_endpoint', opId: 'gql:mutation:renameTeam', hit: graphql('/graphql_endpoint') },
+    {
+      path: '/account_settings',
+      opId: `next-action:${actionId}`,
+      hit: action('/account_settings', actionId),
+    },
+    {
+      path: '/graphql_endpoint',
+      opId: 'gql:mutation:renameTeam',
+      hit: graphql('/graphql_endpoint'),
+    },
     { path: '/rpc_endpoint', opId: 'jsonrpc:team.rename', hit: rpc('/rpc_endpoint') },
   ]
   const rows = cases.map((c, i) => ({
@@ -252,6 +264,13 @@ test('a store already stamped v16 re-keys protocol operations on open, and a sec
     const again = finding(r.path, keyOf(r.path, r.opId), [])
     assert.equal(store.upsertChainFinding(run, asset.id, again, '', [ORIGIN])?.id, r.id, r.opId)
   }
-  const otherAction = finding('/account_settings', keyOf('/account_settings', `next-action:${realAction}`), [])
-  assert.equal(store.upsertChainFinding(run, asset.id, otherAction, '', [ORIGIN])?.id, otherAction.id)
+  const otherAction = finding(
+    '/account_settings',
+    keyOf('/account_settings', `next-action:${realAction}`),
+    [],
+  )
+  assert.equal(
+    store.upsertChainFinding(run, asset.id, otherAction, '', [ORIGIN])?.id,
+    otherAction.id,
+  )
 })

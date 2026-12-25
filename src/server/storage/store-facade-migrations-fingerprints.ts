@@ -82,7 +82,11 @@ function formerTemplateOf(template: string): string {
 }
 
 /** Stored request body of one exchange, or `undefined` when it had none or its blob is gone. */
-function requestBodyOf(directory: string, runId: string, row: CitedExchangeRow): string | undefined {
+function requestBodyOf(
+  directory: string,
+  runId: string,
+  row: CitedExchangeRow,
+): string | undefined {
   const blobId = parseBlobRef(row.bodyId)
   if (blobId === null) return undefined
   const partitioned = tenantBlobFile(directory, row.tenantId, blobId)
@@ -143,7 +147,8 @@ export function rekeyFoldedFindingFingerprints(ctx: MigrationContext, directory:
       ELSE json_set(finding, '$.fingerprintHash', ?, '$.endpoint', ?) END
     WHERE id = ?
   `)
-  const templateOf = (path: string): string => normalizeEndpointTemplate(path, { preserveCase: true })
+  const templateOf = (path: string): string =>
+    normalizeEndpointTemplate(path, { preserveCase: true })
   const mayBeFolded = (template: string): boolean => formerTemplateOf(template).includes(':id')
 
   const rekeys: { readonly id: string; readonly hash: string; readonly template: string }[] = []
@@ -173,18 +178,17 @@ export function rekeyFoldedFindingFingerprints(ctx: MigrationContext, directory:
     ).map(exchange => ({
       template: templateOf(exchange.path),
       method: exchange.method,
-      opIds: [...new Set(['', exchangeOpId(directory, row.runId, exchange)])],
+      opIds: ['', exchangeOpId(directory, row.runId, exchange)],
     }))
     const own =
       ownTemplate === null
         ? []
-        : rekeyed(ownTemplate, row.method, [...new Set(['', ...cited.flatMap(c => c.opIds)])])
+        : rekeyed(ownTemplate, row.method, ['', ...cited.flatMap(c => c.opIds)])
     const explained = cited.some(c =>
       c.opIds.some(opId => hashOf(c.template, c.method, opId) === row.hash),
     )
     if (own.length === 0 && explained) continue
-    const found =
-      own.length > 0 ? own : cited.flatMap(c => rekeyed(c.template, c.method, c.opIds))
+    const found = own.length > 0 ? own : cited.flatMap(c => rekeyed(c.template, c.method, c.opIds))
     const [first] = found
     if (first === undefined || new Set(found.map(f => f.hash)).size !== 1) continue
     rekeys.push({ id: row.id, ...first })

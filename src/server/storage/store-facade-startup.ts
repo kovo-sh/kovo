@@ -62,7 +62,11 @@ export function repairKnownSchemaDrift(
 ): void {
   withBusyRetry(() => client.exec('BEGIN EXCLUSIVE'))
   try {
-    applyKnownSchemaDriftRepairs(sqliteMigrationContext(client), directory, installConfirmationGuards)
+    applyKnownSchemaDriftRepairs(
+      sqliteMigrationContext(client),
+      directory,
+      installConfirmationGuards,
+    )
     withBusyRetry(() => client.exec('COMMIT'))
   } catch (error) {
     try {
