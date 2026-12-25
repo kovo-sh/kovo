@@ -166,7 +166,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       '{unprobedRoutes, unprobedRoutesByOrigin: {declared_spec?, served_spec?, wire_index?, html_form?, source_attested?}, ' +
       'notFoundOnlyRoutes: [{op, strata}], liveRoutes: [{op, statuses, liveExemplar}], unprovedLive2xxOps, ' +
       'redirected_writes: [{op, sightings: [{persona, status, locationTemplate}]}], ' +
-      'routeStrataGaps: [{kind, op, missing? | liveExemplar?, unsentWriteSiblings?, sentAs?, via?, url?, queryNames?, fields?, ' +
+      'routeStrataGaps: [{kind, op, missing? | liveExemplar?, unsentWriteSiblings?, via?, url?, queryNames?, fields?, ' +
       'dispatchPairs?}], ' +
       'untouchedDirs, ' +
       'thrashRoutes: [{op, nonConfirming}]}',

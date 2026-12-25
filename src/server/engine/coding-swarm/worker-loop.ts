@@ -725,7 +725,6 @@ class MinimalCodingWorker {
       this.boardConfirmation({ oracle: settled, subject, receiptId: outcome.receiptId }, script)
     }
     this.boardAutoRefusedThenDone(outcome, script)
-    if (r.diagnostics) rt.telemetry.recordCounter('coding_prove.rejection_diagnostics_emitted')
     if (r.confirmed && outcome.escalation)
       rt.telemetry.recordCounter('coding_prove.confirm_escalation_rendered')
     const run = { script, output: r.text, exitCode: r.exitCode, outcome, confirmed: r.confirmed }

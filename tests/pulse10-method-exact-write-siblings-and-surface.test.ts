@@ -147,7 +147,6 @@ describe('(b) per-method live-2xx write siblings', () => {
         op: 'GET /api/items/:id',
         liveExemplar: null,
         unsentWriteSiblings: ['DELETE /api/items/{itemId}', 'PATCH /api/items/{itemId}'],
-        sentAs: [],
       },
     ])
   })
@@ -274,7 +273,6 @@ describe('(c) the signal-dense wait_for_workers surface', () => {
           op: 'GET /api/items/:id',
           liveExemplar: null,
           unsentWriteSiblings: ['DELETE /api/items/{itemId}', 'PATCH /api/items/{itemId}'],
-          sentAs: [],
         },
         {
           op: 'GET /api/items',
@@ -284,7 +282,6 @@ describe('(c) the signal-dense wait_for_workers surface', () => {
             'DELETE /api/items/{itemId}',
             'PATCH /api/items/{itemId}',
           ],
-          sentAs: [],
         },
       ],
       observedReadOnlyIdRoutes: [],

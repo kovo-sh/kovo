@@ -465,8 +465,7 @@ export class CapturedWireVault implements CapturedWireVaultPort {
     const respPayload = decodeWireResponsePayload(respBody.text, responseHeaders, origin)
     for (const payload of [reqJson.ok ? reqJson.value : undefined, respPayload]) {
       if (payload && typeof payload === 'object') {
-        for (const id of extractDeepEntityIds(payload, { path: pathTemplate, secrets }))
-          ids.add(id.resourceId)
+        for (const id of extractDeepEntityIds(payload, { secrets })) ids.add(id)
       }
     }
     this.seq += 1

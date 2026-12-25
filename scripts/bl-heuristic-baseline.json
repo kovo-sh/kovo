@@ -1,12 +1,12 @@
 {
   "schema": "kovo.bl-heuristic-baseline/v1",
   "root": "src/server",
-  "total": { "regexHits": 2893, "wordlistSets": 116 },
+  "total": { "regexHits": 2883, "wordlistSets": 116 },
   "debt": {
     "rejectedSyntacticTags": 52,
     "V2_map_entries": 29,
-    "V3_split_literal": 94,
-    "V4_probed_binding": 110,
+    "V3_split_literal": 93,
+    "V4_probed_binding": 109,
     "V5_inline_probed_array": 60,
     "lookup_record": 227
   },
@@ -16,7 +16,7 @@
     "boundary": { "regexHits": 207, "wordlistSets": 0 },
     "core": { "regexHits": 271, "wordlistSets": 8 },
     "discovery": { "regexHits": 36, "wordlistSets": 0 },
-    "engine": { "regexHits": 64, "wordlistSets": 0 },
+    "engine": { "regexHits": 54, "wordlistSets": 0 },
     "experiments": { "regexHits": 2, "wordlistSets": 0 },
     "kernel": { "regexHits": 1575, "wordlistSets": 78 },
     "orchestration": { "regexHits": 23, "wordlistSets": 0 },
@@ -105,7 +105,7 @@
       "engine/coding-swarm/run-artifacts.ts": 2, "engine/coding-swarm/run-failure-settlement.ts": 3,
       "engine/coding-swarm/seam-host-receipt.ts": 1, "engine/coding-swarm/seam-surface.ts": 2,
       "engine/coding-swarm/seed-manifest-intake.ts": 1, "engine/coding-swarm/shared-plane-surface.ts": 2,
-      "engine/coding-swarm/swarm-floor.ts": 2, "engine/deep-entity-ids.ts": 11,
+      "engine/coding-swarm/swarm-floor.ts": 2, "engine/deep-entity-ids.ts": 1,
       "engine/exchange-custody-helpers.ts": 1, "engine/live-egress.ts": 1,
       "engine/live-persona-login-identity.ts": 1, "engine/live-role-denial-ledger.ts": 3,
       "engine/live-role-denial-transcript.ts": 1, "engine/live-transcript-writer.ts": 2,

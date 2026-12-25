@@ -11,17 +11,9 @@ import { extractBaselineObjectIds } from '../src/server/verify/inline/live-tenan
 test('ids carrying any whitespace (ASCII or Unicode) never enter the ledger', () => {
   const ok = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
   for (const bad of ['7c9e6679\u00a07425', 'abc\u2003def123', 'abc\tdef123']) {
-    assert.deepEqual(
-      extractDeepEntityIds({ invoices: [{ id: bad }] }, { path: '/api/invoices' }),
-      [],
-      JSON.stringify(bad),
-    )
+    assert.deepEqual(extractDeepEntityIds({ invoices: [{ id: bad }] }), [], JSON.stringify(bad))
   }
-  const got = extractDeepEntityIds({ invoices: [{ id: ok }] }, { path: '/api/invoices' })
-  assert.deepEqual(
-    got.map(g => [g.resourceId, g.entityKind]),
-    [[ok, 'invoice']],
-  )
+  assert.deepEqual(extractDeepEntityIds({ invoices: [{ id: ok }] }), [ok])
 })
 
 test('row-attested column: a key-less collection binds its sole distinct opaque column under any key name', () => {
