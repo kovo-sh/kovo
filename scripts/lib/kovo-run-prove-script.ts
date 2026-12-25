@@ -35,11 +35,6 @@ export type ProveExchangeRole =
   | 'falseArm'
   | 'variant'
 
-export type ProveGuardScope = 'target' | 'sibling'
-export interface ProveGuardAnchorOptions {
-  readonly guardAnchor?: string
-  readonly guardScope?: ProveGuardScope
-}
 export interface ProveScriptRequest {
   readonly principalId: string
   readonly method: string
@@ -51,7 +46,6 @@ export interface ProveScriptRequest {
 
 const CAPTURE_RE = /<capture:(\d+):([^<>]+)>|\{\{step(\d+)\.([^{}]+)\}\}/g
 const EXCHANGE_RE = /^<exchange:(\d+)>$/
-const GUARD_ANCHOR_RE = /^[^\s:][^\s]*:[1-9]\d*$/
 const BOOLEAN_STYLES: ReadonlySet<string> = new Set(['numeric', 'single_quote', 'double_quote'])
 const QUERY_DIFF_MODES: ReadonlySet<string> = new Set(['sqli_boolean', 'sqli_error', 'nosqli'])
 const COMPUTE_EXPR_MODES: ReadonlySet<string> = new Set(['ssti', 'code_eval', 'cmdi'])
@@ -95,36 +89,6 @@ function stringHeaders(v: unknown): Readonly<Record<string, string>> | undefined
   return entries.length > 0 ? Object.fromEntries(entries) : undefined
 }
 
-/** Validate `--guard-anchor` (`relPath:line`) and `--guard-scope` (`target` | `sibling`), failing closed. */
-export function resolveProveGuardAnchor(
-  rawAnchor: unknown,
-  rawScope: unknown,
-): ProveGuardAnchorOptions {
-  const anchor = typeof rawAnchor === 'string' ? rawAnchor.trim() : undefined
-  const scope = typeof rawScope === 'string' ? rawScope.trim() : undefined
-  if (!anchor) {
-    if (scope) throw new Error('--guard-scope is only valid with --guard-anchor <relPath:line>')
-    return {}
-  }
-  if (!GUARD_ANCHOR_RE.test(anchor)) {
-    throw new Error(`--guard-anchor must be <relPath:line> (got '${anchor}')`)
-  }
-  if (scope && scope !== 'target' && scope !== 'sibling') {
-    throw new Error(`--guard-scope must be target or sibling (got '${scope}')`)
-  }
-  return { guardAnchor: anchor, ...(scope ? { guardScope: scope as ProveGuardScope } : {}) }
-}
-
-const guardBindLine = (g: ProveGuardAnchorOptions): string | null =>
-  g.guardAnchor
-    ? `kovo.bind(${JSON.stringify({ guardAnchor: g.guardAnchor, ...(g.guardScope ? { guardScope: g.guardScope } : {}) })})`
-    : null
-
-const guardArgsOf = (g: ProveGuardAnchorOptions): JsonRecord =>
-  g.guardAnchor
-    ? { guardAnchor: g.guardAnchor, ...(g.guardScope ? { guardScope: g.guardScope } : {}) }
-    : {}
-
 /** A string with capture placeholders -> a JS expression reading the captured response fields. */
 function bindExpr(value: string): string {
   const parts: string[] = []
@@ -159,13 +123,8 @@ function canaryBodyExpr(body: string): string | null {
  * One proof script: request `i` is bound to `r<i>`, so a later request may read `<capture:i:field>`. A `victimSetup`
  * request with a JSON object body carries a host-minted `victimCanary` (tenancy settlement needs one).
  */
-export function renderProveScript(
-  requests: readonly ProveScriptRequest[],
-  guard: ProveGuardAnchorOptions = {},
-): string {
+export function renderProveScript(requests: readonly ProveScriptRequest[]): string {
   const lines = [CAP_HELPER]
-  const bind = guardBindLine(guard)
-  if (bind) lines.push(bind)
   let minted = false
   requests.forEach((r, i) => {
     const canaryBody =
@@ -904,15 +863,12 @@ const MODE_D_COMPILERS: Readonly<
   headerContract: compileHeaderContract,
 }
 
-function proveModeDStep(
-  step: SynthChainStep,
-  guard: ProveGuardAnchorOptions,
-): SynthChainStep | null {
+function proveModeDStep(step: SynthChainStep): SynthChainStep | null {
   const parsed = str(step.args.script) ? parseModeDScript(str(step.args.script)!) : null
   if (!parsed) return null
   const stepOracle = str(step.args.oracle)
   const hypothesis = str(step.args.title) ?? str(step.args.hypothesis) ?? 'synth verdict claim'
-  const lines: string[] = [...(guardBindLine(guard) ? [guardBindLine(guard)!] : [])]
+  const lines: string[] = []
   let oracle: string | undefined
   let mode: string | undefined
   for (const entry of parsed) {
@@ -933,31 +889,16 @@ function proveModeDStep(
       oracle,
       hypothesis,
       ...(mode ? { mode } : {}),
-      ...guardArgsOf(guard),
       script: `${lines.join('\n')}\n`,
     },
   }
 }
 
-const stepGuardOf = (
-  args: JsonRecord,
-  fallback: ProveGuardAnchorOptions,
-): ProveGuardAnchorOptions =>
-  resolveProveGuardAnchor(
-    args.guardAnchor ?? args['guard-anchor'] ?? fallback.guardAnchor,
-    args.guardScope ?? args['guard-scope'] ?? fallback.guardScope,
-  )
-
 /** A legacy Mode A / Mode C / Mode D `verify_finding` claim -> one `kovo_prove` step (`null`: not expressible). */
-function proveStep(
-  step: SynthChainStep,
-  chain: readonly SynthChainStep[],
-  fallbackGuard: ProveGuardAnchorOptions,
-): SynthChainStep | null {
+function proveStep(step: SynthChainStep, chain: readonly SynthChainStep[]): SynthChainStep | null {
   const a = step.args
   if (step.tool !== 'verify_finding') return null
-  const guard = stepGuardOf(a, fallbackGuard)
-  if (a.script !== undefined) return proveModeDStep(step, guard)
+  if (a.script !== undefined) return proveModeDStep(step)
   const oracle = str(a.oracle)
   if (!oracle) return null
   const hypothesis = str(a.title) ?? str(a.hypothesis) ?? 'synth verdict claim'
@@ -984,23 +925,7 @@ function proveStep(
   })
   return {
     tool: 'kovo_prove',
-    args: { oracle, hypothesis, ...guardArgsOf(guard), script: renderProveScript(roled, guard) },
-  }
-}
-
-function withExistingProveGuard(
-  step: SynthChainStep,
-  fallbackGuard: ProveGuardAnchorOptions,
-): SynthChainStep {
-  if (step.tool !== 'kovo_prove') return step
-  const guard = stepGuardOf(step.args, fallbackGuard)
-  const bind = guardBindLine(guard)
-  if (!bind) return step
-  const existing = str(step.args.script)
-  const script = existing && !existing.includes('guardAnchor') ? `${bind}\n${existing}` : existing
-  return {
-    tool: 'kovo_prove',
-    args: { ...step.args, ...guardArgsOf(guard), ...(script !== undefined ? { script } : {}) },
+    args: { oracle, hypothesis, script: renderProveScript(roled) },
   }
 }
 
@@ -1008,10 +933,6 @@ function withExistingProveGuard(
  * A scripted chain on the unified `kovo-run` surface: Mode A/C citation claims and Mode D `ctx.prove.*` traces become
  * `kovo_prove` proof scripts targeting their real confirmation-kernel oracles.
  */
-export function kovoRunChain(
-  chain: readonly SynthChainStep[],
-  options: ProveGuardAnchorOptions = {},
-): SynthChainStep[] {
-  const guard = resolveProveGuardAnchor(options.guardAnchor, options.guardScope)
-  return chain.map(step => proveStep(step, chain, guard) ?? withExistingProveGuard(step, guard))
+export function kovoRunChain(chain: readonly SynthChainStep[]): SynthChainStep[] {
+  return chain.map(step => proveStep(step, chain) ?? step)
 }

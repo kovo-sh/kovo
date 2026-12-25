@@ -3,8 +3,8 @@
  * `intra_tenant_rbac` premise cascade `settleProveIntraTenantRbac` runs (`choreography/families/rbac.choreography.ts`), on a synthetic
  * probe view of the named operation:
  *   1. live-ledger denial witnesses (`ledgerWitnessesOf` + `resolveProbeLivePremise`),
- *   2. a named guard anchor (`--premise` names none) and host auto-resolution of a route guard never bind: the static
- *      source guard verifier is retired (`namedAnchor` is `not_named`, `autoGuard` is `unavailable`).
+ *   2. no source guard ever binds: the static source guard verifier is retired (`namedAnchor` is `not_named`,
+ *      `autoGuard` is `unavailable`).
  * The query sends nothing: its deps type carries no `memberAlive` / `ensureAnonControl` seam, so a resolver miss that a
  * proof round would answer with one host-brokered liveness read (`missing_member_active_exchange`) is reported as is.
  * It takes no lease, gates nothing, mints nothing and never reaches the kernel; the settlement shares these helpers.
@@ -58,12 +58,6 @@ export type RbacPremiseQueryDeps = Pick<
 
 /** Why no source guard anchor binds: the static source guard (AST) verifier is retired. */
 const GUARD_VERIFIER_RETIRED = 'static_guard_verifier_retired'
-
-/** A worker-named `--guard-anchor` / `kovo.bind({ guardAnchor })` never binds: its advisory fallthrough stage + hint. */
-export const RETIRED_GUARD_ANCHOR = {
-  failedStage: 'guard_anchor_unavailable',
-  hint: `static source guard anchors are not verified here (${GUARD_VERIFIER_RETIRED})`,
-} as const
 
 /** The host's in-scope origins a query target resolves against (a relative path binds to `targetOrigin`). */
 export interface RbacPremiseQueryScope {

@@ -105,7 +105,6 @@ test('each RBAC judgment seals the round in its own turn: custody refuted after 
     credentialFingerprintOf: p => `fp-${p}`,
     roleWitnesses: boundRoleWitnessTestPort(() => []),
     ensureAnonControl: async () => undefined,
-    scriptGuardAnchor: null,
     kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
     onCounter: () => undefined,
     factLogSeqOf: () => null,

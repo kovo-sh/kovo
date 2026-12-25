@@ -10,8 +10,7 @@
  * configured persona outranks; the privileged control is the bound `privilegedControl` slot, else a `control` the
  * probe's persona neither sent nor outranks, else the latest earlier same-tenant 2xx call of the probe's own operation +
  * path whose persona outranks the probe's. The host-verified premise is the live-ledger wire denial witness
- * (`rbac-witnesses.choreography.ts`). The static source guard verifier is retired: a named guard anchor never binds and
- * falls through (`RETIRED_GUARD_ANCHOR`, kept as telemetry).
+ * (`rbac-witnesses.choreography.ts`).
  *
  * Every judgment (tenant-wide here, refused-then-done in `prove-rbac-refused-then-done.ts`) seals one
  * `ProofRoundEnvelope` before anything else it reads, and never holds it across a send.
@@ -33,7 +32,6 @@
 import { isDenialWitness } from '../../../../core/auth/persona-rank.ts'
 import { framingHeadersOf, type FramingHeaderSet } from '../../../../core/http/framing-headers.ts'
 import type {
-  ProofScriptGuardAnchor,
   ProofScriptInput,
   RbacPremiseQuery,
   RbacPremiseQueryResult,
@@ -94,7 +92,6 @@ import {
 import { recordIntentReviewCell, type IntentReviewOutcome } from '../../prove-rbac-intent-sink.ts'
 import {
   queryRbacPremise,
-  RETIRED_GUARD_ANCHOR,
   settlementPersonaOrder,
   type RbacPremiseQueryDeps,
 } from '../../prove-rbac-premise-query.ts'
@@ -171,8 +168,6 @@ export const choreography: JudgedChoreography = {
 export interface ProveRbacSettlementDeps extends RbacArmBrokerDeps {
   readonly kernel: BoundKernel
   readonly ensureAnonControl: (probe: RecordedProveExchange) => Promise<void>
-  /** The round's script-named guard anchor, else null (advisory telemetry only: it never binds a premise). */
-  readonly scriptGuardAnchor: ProofScriptGuardAnchor | null
   /** KIS tap on the kernel evaluation (the lead tap's `premise_gap` admission replays a rejected round from it). */
   readonly kernelSnapshots: ProveKernelSnapshotPort
   /**
@@ -249,10 +244,6 @@ const refusedThenDoneConfirmed = (
   reasonCode: rtd.reasonCode,
   receipt: rtd.receipt,
 })
-
-/** Verdict suffix naming the retired advisory anchor the round fell through (`guard_anchor_<reason>` + its hint). */
-const anchorFallthroughNote = (): string =>
-  ` guard_anchor_fallthrough=${RETIRED_GUARD_ANCHOR.failedStage} (${RETIRED_GUARD_ANCHOR.hint})`
 
 /** The paired equal-rank peers of the probe persona plus the typed pivot (route + mode) they settle through. */
 export interface PeerWritePivot extends RolePremisePeerPivot {
@@ -486,7 +477,6 @@ export async function settleProveIntraTenantRbac(
 
   let premise: IntraTenantRolePremise | null =
     (input.rolePremise as IntraTenantRolePremise | null | undefined) ?? null
-  const namedAnchor = input.guardAnchor ?? deps.scriptGuardAnchor
   const arms =
     !premise && tenant
       ? await rbacWitnesses.beforeVerdict(
@@ -523,10 +513,6 @@ export async function settleProveIntraTenantRbac(
       .map(w => w.ownerExchange.persona),
   ]
 
-  // A named anchor never binds (retired static verifier): it is superseded by, or falls through to, the wire premise.
-  const advisory = !premise && namedAnchor ? RETIRED_GUARD_ANCHOR : null
-  if (advisory) deps.onCounter(`coding_prove.rbac.guard_anchor_fallthrough.${advisory.failedStage}`)
-  else if (premise && namedAnchor) deps.onCounter('coding_prove.rbac.guard_anchor_superseded')
   // The JSON field / DOM leaf the host-recorded afterRead carries the minted marker in (never script-supplied).
   const readbackField =
     mutationMarker && afterRead
@@ -681,7 +667,6 @@ export async function settleProveIntraTenantRbac(
             denialWitnessCount,
             unresolved,
             ...writeDenial,
-            autoGuardUnresolved: null,
             peerPivot: pivot ? { route: pivot.route, mode: pivot.mode, peers: pivot.peers } : null,
             crossTenantPivot,
             aliveProbe,
@@ -690,7 +675,7 @@ export async function settleProveIntraTenantRbac(
       return {
         confirmed: false,
         pathTemplate: resolvedPath,
-        failedStage: code === MISSING_ROLE_PREMISE_CODE && advisory ? advisory.failedStage : code,
+        failedStage: code,
         reasonCode: code,
         ...(gap
           ? {
@@ -705,7 +690,6 @@ export async function settleProveIntraTenantRbac(
           rbacRejectHintHead(verdict.reason, gap, probe, resolvedPath, served) +
           (gap ? writeDenialFactsNote(gap) + transcriptMiss : '') +
           interveningExchangeNote(code, verdict, recorded) +
-          (advisory ? anchorFallthroughNote() : '') +
           (controlHint !== null ? ` ${controlHint}` : '') +
           (rtd ? refusedRerouteNote(rtd) : '') +
           (probeRtd ? refusedThenDoneNote(probeRtd) : ''),
@@ -714,7 +698,6 @@ export async function settleProveIntraTenantRbac(
     return {
       confirmed: verdict.confirmed,
       pathTemplate: resolvedPath,
-      ...(advisory ? { hint: anchorFallthroughNote().trim() } : {}),
       reasonCode: machineCode('kernel_confirmed', verdict.reason),
       receipt: {
         oracle: verdict.oracleId,
@@ -789,7 +772,6 @@ async function settleTenantWideRbac(
     kernel: core.kernel,
     ensureAnonControl: (probe: RecordedProveExchange) =>
       armPlannedAnonReplay(core, state, input, probe),
-    scriptGuardAnchor: state.bindings.guardAnchor ?? null,
     kernelSnapshots: core.kernelSnapshots,
     originQuiesce: (window: readonly RecordedProveExchange[], mode: string) =>
       roundQuiesceWindowOf(core, state, window, mode, 'rbac', []),

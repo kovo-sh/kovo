@@ -66,6 +66,6 @@ export function freshPeerTenancyProofOf(
   if (resolveOracleRoute(settlementOracleName(called.oracle))?.settlement !== 'intra_tenant_rbac')
     return null
   onCounter('coding_prove.rbac.peer_tenancy_retargeted')
-  const { rolePremise: _premise, guardAnchor: _anchor, ...script } = called
+  const { rolePremise: _premise, ...script } = called
   return { ...script, oracle: retarget.route, mode: retarget.mode }
 }

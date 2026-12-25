@@ -60,7 +60,6 @@ const ORIGIN = 'http://127.0.0.1:9'
 const MARK = 'kovo_rb_5e2a9c7f1d3b4a6c8e0f2d4b6a8c0e1f'
 const SETTINGS = '/api/admin/settings'
 const ENTITY = '/api/projects/prj-owner-77'
-const STALE = { anchor: 'src/routes/admin.ts:1', scope: 'target' } as const
 const personas = [
   { id: 'owner', tenant: 'tenant-a', role: 'admin' },
   { id: 'member', tenant: 'tenant-a', role: 'member' },
@@ -168,7 +167,6 @@ function harness(roleWitnesses: ProveRoleWitnessPort) {
     credentialFingerprintOf: p => `fp-${p}`,
     roleWitnesses,
     ensureAnonControl: async () => void (spies.anonControls += 1),
-    scriptGuardAnchor: null,
     kernelSnapshots: {
       kind: 'bound',
       onRbacKernel: () => void (spies.kernelEvals += 1),
@@ -194,12 +192,12 @@ function harness(roleWitnesses: ProveRoleWitnessPort) {
     armIdentityOf: NO_ARM_IDENTITY,
     originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
   }
-  const settle = (path: string, guardAnchor: typeof STALE | null = null) => {
+  const settle = (path: string) => {
     exchanges = round(path)
     return settleProveIntraTenantRbac(
       deps,
       exchanges,
-      { oracle: 'intra_tenant_rbac', script: '', ...(guardAnchor ? { guardAnchor } : {}) },
+      { oracle: 'intra_tenant_rbac', script: '' },
       undefined,
       markerMintForTest(MARK),
       [],
@@ -229,15 +227,14 @@ describe('premise query parity with settleProveIntraTenantRbac', () => {
   it('no wire witness: the query names the same gap facts the missing-premise rejection carries', async () => {
     const h = harness({ kind: 'unavailable', reason: 'test_no_ledger' })
     const q = answered(h.query({ target: SETTINGS }))
-    const out = await h.settle(SETTINGS, STALE)
+    const out = await h.settle(SETTINGS)
     assert.equal(out.reasonCode, 'missing_role_restriction_premise')
-    assert.equal(out.failedStage, 'guard_anchor_unavailable')
+    assert.equal(out.failedStage, 'missing_role_restriction_premise')
     const gap = out.facts as RolePremiseGapFacts
     assert.equal(q.binds, null)
     assert.equal(q.roleLedger, 'unavailable')
     assert.equal(q.denialWitnessCount, gap.denialWitnessCount)
     assert.equal(q.unresolved, gap.unresolved)
-    assert.equal(gap.autoGuardUnresolved, null)
     assert.deepEqual(q.autoGuard, {
       status: 'unavailable',
       reason: 'static_guard_verifier_retired',

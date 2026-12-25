@@ -31,7 +31,7 @@ import {
   hydrateIntraTenantRbacInput,
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { bindHostRolePremise } from '../src/server/verify/leads/premise-substitution.ts'
+import { applyCounterfactualEdits } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   classifyKernelRejectCode,
   isClassifiedRejectCode,
@@ -402,7 +402,17 @@ test('victim_anchor_public_or_shared is refuted unless a same-object anon 401/40
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const MARKER = 'kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90'
-const EFFECT = { effectKind: 'api_key_rotation', changedField: 'keys' } as const
+/** The role-defining premise an attempt recorded without host verification. */
+const UNVERIFIED = {
+  kind: 'role_defining_mutation',
+  hostVerified: false,
+  operationKey: '',
+  requiredRole: 'owner',
+  effectKind: 'api_key_rotation',
+  changedField: 'keys',
+} as const
+const bindPremise = (s: KernelInputSnapshotV1): KernelInputSnapshotV1 | null =>
+  applyCounterfactualEdits(s, ['bindHostRolePremise'])
 
 function kx(
   id: string,
@@ -486,17 +496,13 @@ test('premise substitution re-runs the unchanged kernel: confirms only when the 
   const snap = rbacSnapshot()
   assert.equal(snap.verdict.confirmed, false)
   assert.equal(snap.verdict.reasonCode, 'missing_role_restriction_premise')
-  const edited = bindHostRolePremise(snap, () => EFFECT)
+  const edited = bindPremise({ ...snap, policyPremise: UNVERIFIED })
   assert.ok(edited?.policyPremise)
   assert.equal(edited.policyPremise.requiredRole, 'owner')
   assert.equal(wouldConfirm(edited), true)
-  assert.equal(
-    bindHostRolePremise(snap, () => null),
-    null,
-    'no structural effect -> no substitution',
-  )
+  assert.equal(bindPremise(snap), null, 'no recorded effect -> no substitution')
   const noPriv = rbacSnapshot({ dropPriv: true })
-  assert.equal(wouldConfirm(bindHostRolePremise(noPriv, () => EFFECT)!), false)
+  assert.equal(wouldConfirm(bindPremise({ ...noPriv, policyPremise: UNVERIFIED })!), false)
   assert.equal(wouldConfirm(snap), false)
 })
 

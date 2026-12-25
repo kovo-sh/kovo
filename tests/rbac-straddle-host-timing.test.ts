@@ -169,7 +169,6 @@ async function settle(hops: readonly Hop[], opts: SettleOpts = {}) {
       credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: opts.roleWitnesses ?? { kind: 'unavailable', reason: 'test_no_ledger' },
       ensureAnonControl: async () => undefined,
-      scriptGuardAnchor: null,
       kernelSnapshots: opts.onKernelInput
         ? {
             kind: 'bound',

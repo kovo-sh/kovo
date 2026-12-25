@@ -319,7 +319,6 @@ describe('W0C reject lattice + tactic engine consume the closed arms', () => {
     unresolved,
     writeDenialWitnesses: 0,
     writeDenialRoutes: [],
-    autoGuardUnresolved: null,
     peerPivot: null,
     crossTenantPivot: null,
     aliveProbe: { kind: 'not_probed' },

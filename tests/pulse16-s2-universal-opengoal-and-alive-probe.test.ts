@@ -305,7 +305,6 @@ async function roleRound(t: TestContext, twin: RoleTwin, shadow = false) {
           unresolved: 'no_witness_for_probe_persona',
           writeDenialWitnesses: 0,
           writeDenialRoutes: [],
-          autoGuardUnresolved: null,
           peerPivot: null,
           crossTenantPivot: null,
           aliveProbe: { kind: 'not_probed' },

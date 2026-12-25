@@ -29,7 +29,6 @@ const gap = (over: Partial<RolePremiseGapFacts>): RolePremiseGapFacts => ({
   unresolved: null,
   writeDenialWitnesses: 0,
   writeDenialRoutes: [],
-  autoGuardUnresolved: null,
   peerPivot: null,
   crossTenantPivot: null,
   aliveProbe: { kind: 'not_probed' },
@@ -98,7 +97,6 @@ describe('the RBAC settlement hands the facts its hint renders', () => {
         credentialFingerprintOf: p => `fp-${p}`,
         roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
         ensureAnonControl: async () => undefined,
-        scriptGuardAnchor: null,
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: () => undefined,
         hostOrder: () => ({ sentOrder: null, doneOrder: null }),
@@ -121,7 +119,6 @@ describe('the RBAC settlement hands the facts its hint renders', () => {
       gap({
         probeMethod: 'PUT',
         denialWitnessCount: 0,
-        autoGuardUnresolved: null,
       }),
     )
     assert.match(

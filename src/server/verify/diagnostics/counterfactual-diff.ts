@@ -15,7 +15,11 @@
  */
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { CREDENTIAL_HEADERS, isNonCredentialShapingHeader } from '../../core/http/credential-headers.ts'
-import { createKernel, evaluateHeaderContract } from '../../kernel/index.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
+import { createKernel, evaluateHeaderContract, type IntraTenantRolePremise } from '../../kernel/index.ts'
+import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
+import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
 import { rankRole } from '../../core/auth/persona-rank.ts'
 import type { KernelCitations } from '../../kernel/support/kernel-citations.ts'
 import {
@@ -24,7 +28,6 @@ import {
   type KernelInputSnapshotV1, type KisCanary, type KisClaims, type KisFact, type KisKernelResult,
 } from '../replay/kernel-input-snapshot.ts'
 import { citedIdsOf } from '../coding-prove/prove-rejection-facts.ts'
-import { bindHostRolePremise, type HostRoleEffect } from '../leads/premise-substitution.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { kisPayloadOf } from '../replay/kis-capsule-arms.ts'
 import { causalKisVerdictOf } from '../replay/kis-causal-capsule.ts'
@@ -299,14 +302,27 @@ function freshPass2Canary(s: KernelInputSnapshotV1): KernelInputSnapshotV1 | nul
   return withClaims({ ...s, canaries }, claims)
 }
 
+/** Probe operation key exactly as the kernel derives it (`buildOracleFactGraph`). */
+function kernelOperationKey(s: KernelInputSnapshotV1): string | null {
+  const probe = hydrateIntraTenantRbacInput(s).probeExchange
+  return buildOracleFactGraph([probe]).exchangesById.get(oracleFactId(probe))?.operationKey ?? null
+}
+
 /**
- * Role-defining effect from the snapshot's RECORDED premise metadata only (`effectKind` + `changedField` the attempt
- * already carried, e.g. unverified or bound to another operation); `null` (explicit unknown: the edit is inapplicable)
- * when none was recorded. Field / path words never imply an effect.
+ * Re-attest the role-defining premise the attempt RECORDED (e.g. unverified, or bound to another operation) on the
+ * probe's own operation. `null` (inapplicable) when none was recorded: field / path words never imply an effect.
  */
-function recordedEffect(s: KernelInputSnapshotV1): HostRoleEffect | null {
-  const p = s.policyPremise
-  return p?.kind === 'role_defining_mutation' && p.changedField.trim() ? { effectKind: p.effectKind, changedField: p.changedField } : null
+function bindHostRolePremise(s: KernelInputSnapshotV1): KernelInputSnapshotV1 | null {
+  const probe = factOf(s, s.claims.probe), prior = s.policyPremise
+  if (kernelFamilyOf(s.oracle) !== 'access_control' || !probe || isReplaySafeReadMethod(probe.method)) return null
+  if (prior?.kind !== 'role_defining_mutation' || !prior.requiredRole || !prior.changedField.trim()) return null
+  const operationKey = kernelOperationKey(s)
+  if (!operationKey || (prior.hostVerified === true && prior.operationKey === operationKey)) return null
+  const policyPremise: IntraTenantRolePremise = {
+    kind: 'role_defining_mutation', hostVerified: attestHostVerifiedPremise('role_defining_mutation'), operationKey,
+    requiredRole: prior.requiredRole, effectKind: prior.effectKind, changedField: prior.changedField,
+  }
+  return { ...s, policyPremise }
 }
 
 /** Pair an existing pre-probe, same-target, higher-role same-tenant 2xx exchange as the privileged control. */
@@ -372,7 +388,7 @@ function stripCitedGrants(s: KernelInputSnapshotV1, onEvaluation: () => void): K
 type EditFn = (s: KernelInputSnapshotV1, onEvaluation: () => void) => KernelInputSnapshotV1 | null
 const EDIT_FNS: Readonly<Record<CounterfactualEdit, EditFn>> = {
   stripCitedGrants, backfillTenantRef, stripEnvelopeHeaders, freshPass2Canary, supplyPrivilegedControl,
-  bindHostRolePremise: s => bindHostRolePremise(s, () => recordedEffect(s)),
+  bindHostRolePremise,
 }
 
 /**

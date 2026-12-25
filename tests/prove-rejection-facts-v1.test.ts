@@ -258,7 +258,6 @@ describe('ProveRejectionDiff v1: truncation telemetry and threshold-free repeatC
           unresolved: 'no_denial_witnesses',
           writeDenialWitnesses: 1,
           writeDenialRoutes: [longRoute],
-          autoGuardUnresolved: null,
           peerPivot: null,
           crossTenantPivot: null,
           aliveProbe: { kind: 'not_probed' },

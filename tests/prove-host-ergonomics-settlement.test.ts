@@ -4,9 +4,8 @@
  *     bound victim canary (`coding_prove.before_read.canary_matched`);
  *   - frozen `kovo.state` in proving rounds (snapshot readable, writes round-local, explore file untouched);
  *   - the retired `kovo.matrix` is no sandbox member: a script calling it fails and sends nothing;
- *   - `kovo.bind({ control, guardAnchor, guardScope })` aliases reach settlement; the static AST guard verifier is
- *     retired, so a named anchor never binds (advisory fallthrough) and no route guard auto-resolves (0 FP), pinned
- *     over the real sealed kernel (`createProveHostKernel`).
+ *   - the `kovo.bind({ control })` alias reaches settlement, the deleted `guardAnchor` / `guardScope` keys fail closed
+ *     as unknown, and no source guard ever binds a premise (0 FP over the real sealed `createProveHostKernel`).
  * Single settlement (a host-confirmed receipt persists via `persistHostConfirmedReceipt`) is pinned unmocked by
  * `tests/coding-swarm-seam-bridge.test.ts`.
  */
@@ -20,7 +19,6 @@ import {
   applyProveBindCall,
   newProveRoundBindings,
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import { type ProveRbacSettlementDeps } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { selectOwnerReadbacks } from '../src/server/verify/coding-prove/support/settlement-probe.ts'
 import {
@@ -159,7 +157,7 @@ describe('sandbox: frozen kovo.state and the retired kovo.matrix', () => {
   })
 })
 
-describe('RBAC: kovo.bind guard anchors never bind (retired static verifier)', () => {
+describe('RBAC: no source guard binds a premise; kovo.bind guard keys are unknown', () => {
   const personas = [
     { id: 'owner', tenant: 'tenant-a', role: 'owner' },
     { id: 'member', tenant: 'tenant-a', role: 'member' },
@@ -179,11 +177,7 @@ describe('RBAC: kovo.bind guard anchors never bind (retired static verifier)', (
     team('p', 'member', 2, 'probe'),
   ]
 
-  async function settle(
-    over: Partial<Pick<ProveRbacSettlementDeps, 'scriptGuardAnchor'>> = {},
-    cliAnchor?: { anchor: string; scope: 'target' | 'sibling' },
-  ) {
-    const counters = new Map<string, number>()
+  async function settle() {
     let seen: IntraTenantRbacInput | undefined
     // The real sealed kernel behind a pass-through recorder of the premise the host hands it (zero stubbed verdicts).
     const real = createProveHostKernel()
@@ -202,9 +196,8 @@ describe('RBAC: kovo.bind guard anchors never bind (retired static verifier)', (
         credentialFingerprintOf: p => `fp-${p}`,
         roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
         ensureAnonControl: async () => undefined,
-        scriptGuardAnchor: over.scriptGuardAnchor ?? null,
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
-        onCounter: n => void counters.set(n, (counters.get(n) ?? 0) + 1),
+        onCounter: () => undefined,
         hostOrder: () => ({ sentOrder: null, doneOrder: null }),
         factLogSeqOf: () => null,
         memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
@@ -214,42 +207,22 @@ describe('RBAC: kovo.bind guard anchors never bind (retired static verifier)', (
         originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
       },
       exchanges(),
-      { oracle: 'intra_tenant_rbac', script: '', ...(cliAnchor ? { guardAnchor: cliAnchor } : {}) },
+      { oracle: 'intra_tenant_rbac', script: '' },
       undefined,
       undefined,
       [],
     )
-    return { out, premise: seen?.premise ?? null, kernelCalled: seen !== undefined, counters }
+    return { out, premise: seen?.premise ?? null, kernelCalled: seen !== undefined }
   }
 
-  it('no route guard auto-resolves and a named kovo.bind({ guardAnchor }) falls through (0 FP)', async () => {
+  it('no route guard auto-resolves: the real kernel settles the premise-less round (0 FP)', async () => {
     const none = await settle()
     assert.equal(none.out.confirmed, false)
-    assert.equal(none.kernelCalled, true, 'the real kernel settles the premise-less round')
+    assert.equal(none.kernelCalled, true)
     assert.equal(none.premise, null)
-    const scriptGuardAnchor = { anchor: 'src/routes/teams.ts:4', scope: 'target' } as const
-    const named = await settle({ scriptGuardAnchor })
-    assert.equal(named.out.confirmed, false)
-    assert.equal(named.kernelCalled, true, 'the named anchor falls through to the real kernel')
-    assert.equal(named.premise, null)
-    assert.equal(
-      named.counters.get('coding_prove.rbac.guard_anchor_fallthrough.guard_anchor_unavailable'),
-      1,
-    )
-    assert.match(named.out.hint ?? '', /guard_anchor_fallthrough=guard_anchor_unavailable/)
   })
 
-  it('a ProofScriptInput.guardAnchor differing from the script anchor falls through too (0 FP)', async () => {
-    const both = await settle(
-      { scriptGuardAnchor: { anchor: 'src/routes/teams.ts:4', scope: 'target' } },
-      { anchor: 'src/routes/teams.ts:5', scope: 'target' },
-    )
-    assert.equal(both.out.confirmed, false)
-    assert.equal(both.kernelCalled, true)
-    assert.equal(both.premise, null)
-  })
-
-  it('kovo.bind control / guardAnchor / guardScope aliases', () => {
+  it('kovo.bind control alias binds; the deleted guard keys are unknown', () => {
     const rows = [
       ex({
         exchangeId: 'a',
@@ -260,33 +233,12 @@ describe('RBAC: kovo.bind guard anchors never bind (retired static verifier)', (
       ex({ exchangeId: 'b', seq: 2, actorPersona: 'member' }),
     ]
     const bindings = newProveRoundBindings()
-    applyProveBindCall(bindings, rows, {
-      control: { exchangeId: 'b' },
-      guardAnchor: 'src/routes/teams.ts:4',
-      guardScope: 'sibling',
-    })
+    applyProveBindCall(bindings, rows, { control: { exchangeId: 'b' } })
     assert.equal(rows[1]!.roleTag, 'control')
-    assert.deepEqual(bindings.guardAnchor, { anchor: 'src/routes/teams.ts:4', scope: 'sibling' })
-    assert.throws(
-      () => applyProveBindCall(bindings, rows, { guardScope: 'target' }),
-      /guardScope needs a guardAnchor/,
-    )
-    assert.throws(
-      () => applyProveBindCall(bindings, rows, { guardAnchor: 'x.ts:1', guardScope: 'both' }),
-      /expected 'target' or 'sibling'/,
-    )
-  })
-
-  it('a script kovo.bind({ guardAnchor }) reaches the real host settlement (no repo => advisory, falls through)', async () => {
-    const out = await stubHost(new Map()).runProofScript({
-      oracle: 'intra_tenant_rbac',
-      script: `
-        const c = await kovo.http('owner', { method: 'PATCH', url: '/api/teams/42', json: { name: 'a' } })
-        await kovo.diff({ probe: () => kovo.http('member', { method: 'PATCH', url: '/api/teams/42', json: { name: 'b' } }) })
-        kovo.bind({ control: c, guardAnchor: 'src/routes/teams.ts:4' })`,
-    })
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
-    assert.equal(out.failedStage, 'guard_anchor_unavailable', JSON.stringify(out))
+    for (const key of ['guardAnchor', 'guardScope'])
+      assert.throws(
+        () => applyProveBindCall(bindings, rows, { [key]: 'target' }),
+        new RegExp(`unknown key\\(s\\): ${key}`),
+      )
   })
 })

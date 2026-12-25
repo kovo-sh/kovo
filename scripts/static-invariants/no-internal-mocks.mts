@@ -140,7 +140,6 @@ export const INTERNAL_MOCK_BASELINE: Readonly<Record<string, number>> = {
   'prove-mint-reflection-window-disjoint': 1,
   'prove-origin-state-epoch': 1,
   'prove-persona-grant-routing-parity': 1,
-  'prove-rbac-guard-anchor-and-next-move': 1,
   'prove-retest-archive-binary-custody': 1,
   'prove-retest-round-session-handle-parity': 1,
   'prove-self-grant-adt-epoch': 1,

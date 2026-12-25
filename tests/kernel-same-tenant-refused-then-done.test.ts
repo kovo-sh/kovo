@@ -915,7 +915,6 @@ async function settle(
       credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
       ensureAnonControl: async () => undefined,
-      scriptGuardAnchor: null,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       onCounter: name => void counters.push(name),
       hostOrder: () => ({ sentOrder: null, doneOrder: null }),

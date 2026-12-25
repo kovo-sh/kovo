@@ -1,9 +1,9 @@
 /**
  * Rung-1 (<5s, `$0`, loopback-free) pins for the prove host's RBAC premise cascade (the host-verified premise reaching
  * the UNTOUCHED `intra_tenant_rbac` kernel is the live wire denial witness; the static AST guard verifier is retired):
- *   - a named anchor never binds nor aborts the round: with no wire witness the kernel's
- *     `missing_role_restriction_premise` carries the `guard_anchor_unavailable` stage and the coverage classifier keeps
- *     the obligation `open` (plain absence stays `not_applicable`); a bound live wire witness supersedes the anchor.
+ *   - with no wire witness the kernel's `missing_role_restriction_premise` settles the round and the coverage
+ *     classifier keeps the obligation `open` (zero denial witnesses: the restriction was never observed);
+ *   - a bound live wire witness confirms it.
  */
 import assert from 'node:assert/strict'
 import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
@@ -31,7 +31,6 @@ const ORIGIN = 'http://127.0.0.1:9'
 const MARK = 'kovo_rb_3f1c9a7e5d2b4c6a8e0f1d3b5a7c9e2f'
 const SETTINGS = '/api/admin/settings'
 const ENTITY = '/api/projects/prj-owner-77'
-const STALE = { anchor: 'src/routes/admin.ts:1', scope: 'target' } as const
 const personas = [
   { id: 'owner', tenant: 'tenant-a', role: 'admin' },
   { id: 'member', tenant: 'tenant-a', role: 'member' },
@@ -100,7 +99,6 @@ async function settle(opts: {
   readonly exchanges: RecordedProveExchange[]
   readonly roleWitnesses?: ProveRoleWitnessPort
 }) {
-  const counters = new Map<string, number>()
   const inputs: IntraTenantRbacInput[] = []
   let premise: IntraTenantRbacInput['premise'] | null = null
   let kernelCalls = 0
@@ -112,7 +110,6 @@ async function settle(opts: {
       credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: opts.roleWitnesses ?? { kind: 'unavailable', reason: 'test_no_ledger' },
       ensureAnonControl: async () => undefined,
-      scriptGuardAnchor: null,
       kernelSnapshots: {
         kind: 'bound',
         onRbacKernel: input => {
@@ -126,7 +123,7 @@ async function settle(opts: {
         onScenarioOracleEvaluated: () => undefined,
         onDirectKernelEvaluated: () => undefined,
       },
-      onCounter: n => void counters.set(n, (counters.get(n) ?? 0) + 1),
+      onCounter: () => undefined,
       hostOrder: sequentialRoundHostOrder(() => opts.exchanges),
       factLogSeqOf: preRoundFactLogTestSeq(() => opts.exchanges),
       memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
@@ -136,7 +133,7 @@ async function settle(opts: {
       originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
     },
     opts.exchanges,
-    { oracle: 'intra_tenant_rbac', script: '', guardAnchor: STALE },
+    { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
     markerMintForTest(MARK),
     [],
@@ -144,24 +141,23 @@ async function settle(opts: {
   return {
     out,
     premise: premise as IntraTenantRbacInput['premise'] | null,
-    counters,
     kernelCalls,
     inputs,
   }
 }
 
-describe('RBAC premise cascade: a failing named guard anchor is advisory, never an early abort', () => {
-  it('no wire premise: missing_role_restriction_premise keeps the guard_anchor_* stage -> obligation open', async () => {
+describe('RBAC premise cascade: the live wire denial witness is the only premise source', () => {
+  it("no wire premise: the kernel's missing_role_restriction_premise keeps the obligation open", async () => {
     const res = await settle({ exchanges: round() })
     assert.equal(res.out.confirmed, false)
     assert.equal(res.kernelCalls, 1, 'the round reaches the kernel instead of aborting')
     assert.equal(res.premise, null)
     assert.equal(res.out.reasonCode, 'missing_role_restriction_premise')
-    const stage = 'guard_anchor_unavailable'
-    assert.equal(res.out.failedStage, stage)
-    assert.equal(res.counters.get(`coding_prove.rbac.guard_anchor_fallthrough.${stage}`), 1)
-    assert.match(res.out.hint ?? '', new RegExp(`guard_anchor_fallthrough=${stage}`))
-    assert.equal(classifyProveOutcome(res.out), 'open')
+    assert.equal(res.out.failedStage, 'missing_role_restriction_premise')
+    assert.doesNotMatch(res.out.hint ?? '', /guard_anchor/)
+    // The prove host relays the settlement's typed gap facts as the rejection witness the classifier reads.
+    const witness = { kind: 'typed_fact', fact: res.out.facts }
+    assert.equal(classifyProveOutcome({ ...res.out, rejectionFacts: { witness } }), 'open')
     assert.equal('premise' in res.inputs[0]!, false)
     assert.equal('targetTenant' in res.inputs[0]!, false, 'no premise, so no tenant claim')
   })
@@ -179,7 +175,7 @@ describe('RBAC premise cascade: a failing named guard anchor is advisory, never 
     assert.deepEqual(input?.priorRunGrants, [])
   })
 
-  it('the bound live wire denial witness settles first (anchor superseded)', async () => {
+  it('the bound live wire denial witness confirms the round', async () => {
     const ledger = new LiveRoleDenialLedger({
       custodyOf: k => (k === 'member' ? ['member@example.test'] : ['owner@example.test']),
     })
@@ -220,15 +216,10 @@ describe('RBAC premise cascade: a failing named guard anchor is advisory, never 
     const ids = input?.transcript?.map(e => e.exchangeId) ?? []
     assert.ok(ids.includes('w-mem'), 'the injected ledger witness joins the transcript')
     assert.equal(new Set(ids).size, ids.length)
-    assert.equal(res.counters.get('coding_prove.rbac.guard_anchor_superseded'), 1)
-    assert.equal(
-      res.counters.get('coding_prove.rbac.guard_anchor_fallthrough.guard_anchor_unavailable'),
-      undefined,
-    )
   })
 })
 
-describe('coverage classifier: missing role premise is open only when an anchor candidate was rejected', () => {
+describe('coverage classifier: a recorded guard_anchor_* stage keeps a missing role premise open', () => {
   const code = 'missing_role_restriction_premise'
   it('missing premise + guard_anchor_* stage -> open', () => {
     assert.equal(

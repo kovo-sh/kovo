@@ -81,7 +81,6 @@ describe('intra_tenant_rbac: a target-denied probe settles through the kernel (n
         ensureAnonControl: async () => {
           calls.anon += 1
         },
-        scriptGuardAnchor: null,
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: () => undefined,
         hostOrder: () => ({ sentOrder: null, doneOrder: null }),

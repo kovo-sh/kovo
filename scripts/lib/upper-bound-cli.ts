@@ -8,7 +8,6 @@ import type {
   UpperBoundScorecard,
 } from '../oracle-upper-bound.ts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
-import { resolveProveGuardAnchor, type ProveGuardAnchorOptions } from './kovo-run-prove-script.ts'
 import { expandHome, runExternalBatch } from './upper-bound-batch.ts'
 import { ExternalCaseError, loadExternalCases } from './upper-bound-external-case.ts'
 
@@ -24,17 +23,6 @@ function positiveInt(raw: string | undefined, flag: string): number | undefined 
   const n = Number(raw)
   if (!Number.isInteger(n) || n <= 0) throw new UsageError(`${flag} must be a positive integer`)
   return n
-}
-
-function cliGuardAnchor(
-  rawAnchor: string | undefined,
-  rawScope: string | undefined,
-): ProveGuardAnchorOptions {
-  try {
-    return resolveProveGuardAnchor(rawAnchor, rawScope)
-  } catch (err) {
-    throw new UsageError((err as Error).message)
-  }
 }
 
 /** CLI entry shared by imports and the executable. */
@@ -62,8 +50,6 @@ export function createUpperBoundCli(run: typeof runUpperBound) {
           concurrency: { type: 'string' },
           verifier: { type: 'string' },
           'no-whitebox': { type: 'boolean' },
-          'guard-anchor': { type: 'string' },
-          'guard-scope': { type: 'string' },
           'external-case': { type: 'string', multiple: true },
           'external-cases': { type: 'string' },
           'external-cases-stdin': { type: 'boolean' },
@@ -76,7 +62,6 @@ export function createUpperBoundCli(run: typeof runUpperBound) {
       const verifier = values.verifier ?? 'stub'
       if (verifier !== 'stub' && verifier !== 'docker')
         throw new UsageError(`--verifier must be stub|docker (got '${verifier}')`)
-      const guard = cliGuardAnchor(values['guard-anchor'], values['guard-scope'])
       const farmDir = values['farm-dir'] ? resolve(expandHome(values['farm-dir'])) : undefined
       const personasFile = values.personas ? resolve(expandHome(values.personas)) : undefined
       const manifest = values['external-cases']
@@ -121,7 +106,6 @@ export function createUpperBoundCli(run: typeof runUpperBound) {
         ...(externalCases.length ? { externalCases } : {}),
         ...(dumpSnapshot ? { dumpSnapshotPath: resolve(expandHome(dumpSnapshot)) } : {}),
         fsSentinels,
-        ...guard,
         verifier,
       }
       if (batch) {

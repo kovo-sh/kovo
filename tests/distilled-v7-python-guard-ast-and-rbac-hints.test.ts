@@ -100,7 +100,6 @@ describe('intra_tenant_rbac settlement: kernel-cited intervening exchange', () =
         credentialFingerprintOf: p => `fp-${p}`,
         roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
         ensureAnonControl: async () => undefined,
-        scriptGuardAnchor: null,
         kernelSnapshots: {
           kind: 'bound',
           onRbacKernel: () => undefined,

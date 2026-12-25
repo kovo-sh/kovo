@@ -357,7 +357,6 @@ function scenario(alive: 'bound' | 'unbound', factLog: 'recorded' | 'unrecorded'
       credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: createRoleWitnessPort(ledger),
       ensureAnonControl: async () => undefined,
-      scriptGuardAnchor: null,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       onCounter: (k: string) => void counters.set(k, (counters.get(k) ?? 0) + 1),
       hostOrder: sequentialRoundHostOrder(() => round),

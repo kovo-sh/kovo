@@ -354,7 +354,6 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
         credentialFingerprintOf: p => `fp-${p}`,
         roleWitnesses: boundRoleWitnessTestPort(() => witnesses),
         ensureAnonControl: async () => undefined,
-        scriptGuardAnchor: null,
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: () => undefined,
         hostOrder: () => ({ sentOrder: null, doneOrder: null }),
