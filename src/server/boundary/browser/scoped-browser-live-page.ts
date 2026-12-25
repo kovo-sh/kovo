@@ -93,6 +93,7 @@ import {
   seededContextOptions,
 } from './browser-session-hydration.ts'
 import { hostCdpSessionOf } from './browser-witness-cdp.ts'
+import { routeEveryHop } from './wire-tap-native-hops.ts'
 import {
   CdpNavRequestListener,
   deniesOrigin,
@@ -190,7 +191,7 @@ function asLivePlaywrightContext(raw: unknown): BrowserContext {
 function tapContextOf(context: BrowserContext, entry: LiveEntryCustody): WireTapContext {
   return {
     route: async (url, handler) => {
-      await context.route(url, route =>
+      await routeEveryHop(context, url, route =>
         hopRequestStore.run(route.request(), () => entry.route(route, handler)),
       )
     },

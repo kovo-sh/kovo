@@ -290,8 +290,8 @@ interface LoggedDocument {
  * The ordered root documents of one live page lease. Wire loads come from the WireTap alone; a CDP session only adds
  * `Page.navigatedWithinDocument` routes to the document whose commit (`Page.frameNavigated`) it last saw. A commit that
  * joins no brokered document (`about:blank`, an error page) owns no fact, so its routes are dropped, never re-homed.
- * Chromium follows a redirect past the WireTap (Playwright never routes the followed request), so such a load ends on
- * its 3xx hop: the document behind it is never claimed as witnessed.
+ * Each redirect hop the WireTap brokers extends its chain; were one followed past the WireTap, the load would end on its
+ * 3xx hop: a document behind an unbrokered hop is never claimed as witnessed.
  */
 export class DocumentNavigationLog {
   readonly #scrub: (text: string) => string

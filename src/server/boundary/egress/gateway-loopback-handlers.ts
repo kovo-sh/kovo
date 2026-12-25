@@ -264,6 +264,12 @@ async function validateLoopbackHttpTarget(
   }
 }
 
+/**
+ * The one URL the proxy answers itself (`204`, to an authenticated client only), never a target: a browser that has yet
+ * to answer the proxy's credential challenge does so on it. RFC 6761 reserves `.invalid`, so no host has the name.
+ */
+export const LOOPBACK_PROXY_HANDSHAKE_URL = 'http://kovo-egress-proxy.invalid/'
+
 /** Authenticated plain-HTTP proxy request (absolute-form `http(s)://` request target). */
 export async function handleLoopbackHttpRequest(
   runtime: LoopbackProxyRuntime,
@@ -298,6 +304,11 @@ export async function handleLoopbackHttpRequest(
     }
   } catch {
     writeProxyErrorResponse(res, 400, 'invalid_url', 'Malformed proxy target URL.')
+    return
+  }
+
+  if (targetUrl.href === LOOPBACK_PROXY_HANDSHAKE_URL) {
+    res.writeHead(204, { connection: 'close' }).end()
     return
   }
 

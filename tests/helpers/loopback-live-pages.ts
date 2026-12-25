@@ -1,0 +1,85 @@
+/** Real live pages of one signed-in persona over a loopback app: Chromium, the WireTap and the broker are all genuine. */
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import type { TestContext } from 'node:test'
+import type { ResolvedPersona } from '../../src/server/boundary/custody/vault-types.ts'
+import {
+  buildPlaywrightChromiumLaunchOptions,
+  launchPlaywrightChromium,
+} from '../../src/server/boundary/browser/launch.ts'
+import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
+import { HOP_LEASE_ONLY } from '../../src/server/boundary/browser/wire-tap.ts'
+import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../../src/server/boundary/transport/broker.ts'
+import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
+import { bindLiveSeamBrowser } from '../../src/server/engine/live-seam-browser.ts'
+import { makeLabGrant } from '../v4-tier-helpers.ts'
+import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
+
+/** The persona's vault cookie: the broker alone holds it, so a request without it never crossed the broker. */
+export const VAULT_COOKIE = 'viewersession=loopbackLiveViewerSecret42'
+
+/** One request the app received. */
+export interface AppHit {
+  readonly method: string
+  readonly path: string
+  readonly cookie: string
+  readonly body: string
+}
+
+/** Serve `app` on loopback and open live pages on it; `null` (test skipped) on a node without Chromium. */
+export async function loopbackLivePages(
+  t: TestContext,
+  app: (hit: AppHit, res: ServerResponse) => void,
+) {
+  try {
+    const options = buildPlaywrightChromiumLaunchOptions({ env: process.env })
+    await (await launchPlaywrightChromium<{ close(): Promise<void> }>(options)).close()
+  } catch (err) {
+    t.skip(
+      `no Playwright Chromium on this node: ${err instanceof Error ? err.message : String(err)}`,
+    )
+    return null
+  }
+  const hits: AppHit[] = []
+  const server = createServer(async (req: IncomingMessage, res) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of req) chunks.push(chunk as Buffer)
+    const hit = {
+      method: req.method ?? '',
+      path: req.url ?? '',
+      cookie: req.headers.cookie ?? '',
+      body: Buffer.concat(chunks).toString('utf8'),
+    }
+    if (hit.path !== '/favicon.ico') hits.push(hit)
+    app(hit, res)
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const viewer = {
+    ...{ id: 'p_viewer', handle: 'viewer', roleLabel: 'viewer', tenantRef: 'org-a' },
+    ...{ privilege: 'member', originAllowlist: [origin], canaryMarkers: [], authKind: 'cookie' },
+    ...{ headerName: 'Cookie', secret: VAULT_COOKIE },
+  } as unknown as ResolvedPersona
+  const personas = new Map([['viewer', viewer]])
+  const grant = makeLabGrant(origin, { tier: 3, personas }) as unknown as Grant
+  const scoped = new ScopedBrowser(new RequestBroker({ rejectUnauthorized: false }))
+  const runtime = bindLiveSeamBrowser(scoped, grant, [origin], () => 'ex')
+  if (runtime === null) throw new Error('the live browser seam did not bind')
+  t.after(async () => {
+    await scoped.close()
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+  })
+  const open = () =>
+    runtime.openLivePage('viewer', {
+      signal: new AbortController().signal,
+      universe: CANONICAL_LOGIN,
+      quiesceOf: HOP_LEASE_ONLY,
+      requestGuard: UNGUARDED_REQUESTS,
+      dialogNonces: ['loopbackLiveNonce0123456789abcdefABCDEF'],
+      entry: { kind: 'navigate' },
+      jar: { jar: 'lease' },
+    })
+  return { origin, hits, open }
+}

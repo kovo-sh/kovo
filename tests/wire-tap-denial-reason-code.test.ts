@@ -1,6 +1,8 @@
 /**
  * WireTap ledger dispositions for broker denials are classified by the structured `BrokerDenied.reasonCode`
  * (closed-enum admission code), never by regex over the human-facing error message.
+ *
+ * H1-NEON-1: a declared body Chromium attests empty is sent; one it says exists but does not show is refused (B5).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -25,7 +27,11 @@ import type {
 } from '../src/server/boundary/transport/broker.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import type { RequestAdmissionEngineOptions } from '../src/server/boundary/transport/request-admission.ts'
+import { exposesNoBody } from '../src/server/boundary/browser/wire-tap-native-hops.ts'
+import { loopbackLivePages, VAULT_COOKIE } from './helpers/loopback-live-pages.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const APP = 'https://app.lab'
 const deps: WireTapDeps = {
@@ -255,5 +261,69 @@ describe('WireTap broker-denial disposition is keyed on BrokerDenied.reasonCode'
     assert.match(thrown.message, /budget-exhausted/)
     const row = await tapOnce(wireBroker(null), headers)
     assert.deepEqual(row, { disposition: 'denied_policy', denyReason: 'broker_denied' })
+  })
+})
+
+describe('a declared request body is empty only when Chromium says so', () => {
+  test('exposesNoBody: hasPostData with unread bytes is never an empty body', () => {
+    const request = { url: `${APP}/x`, method: 'POST' }
+    assert.equal(exposesNoBody(request), true)
+    assert.equal(exposesNoBody({ ...request, hasPostData: false }), true)
+    assert.equal(
+      exposesNoBody({ ...request, hasPostData: true, postDataEntries: [{ bytes: '' }] }),
+      true,
+    )
+    for (const postDataEntries of [undefined, [], [{}], [{ bytes: '' }, {}], [{ bytes: 'eA==' }]])
+      assert.equal(
+        exposesNoBody({
+          ...request,
+          hasPostData: true,
+          ...(postDataEntries ? { postDataEntries } : {}),
+        }),
+        false,
+        JSON.stringify(postDataEntries),
+      )
+  })
+
+  /** One page `fetch` of the real page: its answer's status, or `refused`. */
+  const PAGE = `<!doctype html><p id=out></p><script>
+    const typed = { 'content-type': 'application/json' }
+    const stream = () => new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{}')); c.close() } })
+    const send = (path, init) => fetch(path, { headers: typed, ...init }).then(r => r.status, () => 'refused')
+    ;(async () => {
+      const out = []
+      for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) out.push(await send('/empty', { method }))
+      out.push(await send('/empty', { method: 'POST', body: '' }))
+      out.push(await send('/empty', { method: 'POST', body: new Blob([]) }))
+      out.push(await send('/text', { method: 'POST', body: '{"a":1}' }))
+      out.push(await send('/stream', { method: 'POST', duplex: 'half', body: stream() }))
+      document.querySelector('#out').textContent = out.join()
+      document.body.dataset.done = '1'
+    })()
+  </script>`
+
+  test('empty typed writes reach the app as the persona; an unreadable upload is refused (0 FP)', async t => {
+    const app = await loopbackLivePages(t, (hit, res) => {
+      if (hit.path === '/')
+        return void res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE)
+      res.writeHead(hit.cookie.includes(VAULT_COOKIE) ? 204 : 401).end()
+    })
+    if (app === null) return
+    const live = await app.open()
+    try {
+      await live.goto(app.origin)
+      await live.locator('body[data-done]').waitFor()
+      assert.equal(await live.locator('#out').textContent(), '204,204,204,204,204,204,204,refused')
+    } finally {
+      await live.close()
+    }
+    assert.deepEqual(
+      app.hits.slice(1).map(h => `${h.method} ${h.path} ${h.body}`.trim()),
+      [
+        ...['POST /empty', 'PUT /empty', 'PATCH /empty', 'DELETE /empty'],
+        ...['POST /empty', 'POST /empty', 'POST /text {"a":1}'],
+      ],
+      'the unreadable upload never reaches the app, not even body-less',
+    )
   })
 })
