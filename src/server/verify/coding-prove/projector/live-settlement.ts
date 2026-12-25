@@ -2,8 +2,8 @@
  * The live settlement of one oracle family through its pure projector (`layer: verify`, synchronous, zero sends): a
  * custody builder (`projector/builders/<name>.ts`) seals the finished round's host records into the projector's custody,
  * the family's `GENERATED_ORACLE_PROJECTORS` module hands it to the untouched kernel, and the builder relays the
- * kernel's own verdict. `settleThroughProjector` (one kernel input) and `projectLive` (a builder that judges several) cover
- * the graph projectors without witness pointers, whose whole kernel input is custody (`judgeKernelWithKis` is their one KIS tap);
+ * kernel's own verdict. `settleThroughProjector` covers the graph projectors without witness pointers, whose whole kernel
+ * input is custody (`judgeKernelWithKis` is their one KIS tap; a builder that judges several inputs calls it itself);
  * `evaluateIdSlotRequest` covers the causal families, whose id-slot projector places the round's ledger.
  */
 import type { RawFactExchangeInput } from '../../../kernel/fact-graph/types.ts'
@@ -88,16 +88,6 @@ function judgeProjected<F extends LiveFamily>(
   })
   return judged.verdict.verdict
 }
-
-/**
- * {@link judgeProjected} for a builder that judges sealed inputs of its own. It names no probe, so a `direct` family
- * settled here registers none; such a builder calls `judgeKernelWithKis` itself to account for its rounds.
- */
-export const projectLive = <F extends LiveFamily>(
-  core: JudgePort,
-  family: F,
-  custody: LiveParts[F]['custody'],
-): LiveParts[F]['verdict'] => judgeProjected(core, family, custody, [])
 
 /** Settle a round through `family`'s projector over the custody `build` seals from the host's records. */
 export function settleThroughProjector<
