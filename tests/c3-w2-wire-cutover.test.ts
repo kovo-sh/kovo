@@ -186,7 +186,10 @@ function runEngine(t: TestContext, availableAgents = 11) {
     llm,
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     vaultSecrets: () => secrets,
-    hostMemory: () => ({ memAvailableBytes: availableAgents * AGENT, standbyReserveBytes: 4 * AGENT }),
+    hostMemory: () => ({
+      memAvailableBytes: availableAgents * AGENT,
+      standbyReserveBytes: 4 * AGENT,
+    }),
     workspaces: { kind: 'provisioned', ...sandbox, open: sandbox.openWorkspace },
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {

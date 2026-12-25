@@ -17,7 +17,10 @@ import { after, describe, it } from 'node:test'
 import type { SynthRequestView } from '../../scripts/lib/synth-llm/types.ts'
 import { createSynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import { codingSwarmEngine } from '../../src/server/engine/coding-swarm/coordinator-engine.ts'
-import { WorkerScratch, type WorkspaceLeaseMode } from '../../src/server/engine/coding-swarm/run-artifacts.ts'
+import {
+  WorkerScratch,
+  type WorkspaceLeaseMode,
+} from '../../src/server/engine/coding-swarm/run-artifacts.ts'
 import {
   settlementFailsClosed,
   SwarmRunFailedError,

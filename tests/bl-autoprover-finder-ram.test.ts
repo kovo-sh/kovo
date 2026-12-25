@@ -193,8 +193,11 @@ describe('finders and queued provers do not starve each other', () => {
 
   it('the ceiling never refuses a containerless agent, also past an overcommitted headroom', () => {
     const memory = { memAvailableBytes: 4 * SLOT, standbyReserveBytes: SLOT }
-    const at = (containerized: number, containerless: number, nextAgent: 'containerized' | 'containerless') =>
-      resolveSwarmAgentHostCeiling(memory, { containerized, containerless, nextAgent })
+    const at = (
+      containerized: number,
+      containerless: number,
+      nextAgent: 'containerized' | 'containerless',
+    ) => resolveSwarmAgentHostCeiling(memory, { containerized, containerless, nextAgent })
     assert.equal(at(1, 0, 'containerized'), 3)
     assert.equal(at(1, 40, 'containerized'), 43)
     assert.equal(at(3, 40, 'containerized'), 43, 'full: the next container is refused')
