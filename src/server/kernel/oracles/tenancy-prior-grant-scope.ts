@@ -1,5 +1,5 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
+import { mutationMayHaveCommitted, selectorValues } from '../fact-graph/builder.ts'
 import { isHttp2xx, isTransportHeaderKey, servedRecord } from '../fact-graph/predicates.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
@@ -443,7 +443,6 @@ export function windowGrantVetoes(
   const pool = proofPool(i),
     cv = sealScope([ex, w.end, w.anchor, ...pool, ...(i.priorRunGrants ?? [])])
   if (cv.before(w.end, ex)) return false
-  if (bare) return true
   // R3-05 review: the principal_b setup describes the proof object itself (parent / container links), so it stays proof.
   const pre = (x: OracleExchangeLike): boolean =>
     x !== i.victimSetupExchange && cv.before(x, w.anchor)
@@ -457,6 +456,8 @@ export function windowGrantVetoes(
       owner,
       i.probeExchange,
     )
+  if (foreignForkInert(ex, f, pool, ctx)) return false
+  if (bare) return true
   // S1-RK4: a strictly in-window inert grant-object read (`inertGrantObjectRead` only) by a non-prober re-scopes no one.
   const inWindow = cv.before(w.anchor, ex) && !sameObject && !proberIssued(ex, i.probeExchange)
   if (inWindow && TPR.inertGrantObjectRead(ex, f, ctx())) return false
@@ -492,10 +493,10 @@ export function preControlGrantVetoes(
     return false
   const pre = (x: OracleExchangeLike): boolean => cv.before(x, control)
   const run = [...(i.priorRunGrants ?? []), ...pool.filter(pre)],
-    proof = pool.filter(x => !pre(x))
-  return outsideGrantVetoes(ex, f, owner, i.probeExchange, false, () =>
-    scopeCtx(cv, proof, run, owner, i.probeExchange),
-  )
+    proof = pool.filter(x => !pre(x)),
+    ctx = () => scopeCtx(cv, proof, run, owner, i.probeExchange)
+  if (foreignForkInert(ex, f, pool, ctx)) return false
+  return outsideGrantVetoes(ex, f, owner, i.probeExchange, false, ctx)
 }
 /**
  * C10V4-INWINDOW-GRANT-SCOPE: a grant sealed strictly inside the window (sent after the anchor completed) is exempt only
@@ -656,6 +657,22 @@ function shownValueReachesOwner(g: OracleExchangeLike, f: FactExchange, ctx: Sco
   })
 }
 
+/**
+ * P48: `ex` (a grant, a bare `GET` action or an upload the host only hashed) changed state only on a lab fork no other
+ * `pool` hop touched, and no value it displayed or sent reaches the round (`foreignForkStateOnly`, no owner-side write).
+ */
+function foreignForkInert(
+  ex: OracleExchangeLike,
+  f: FactExchange,
+  pool: readonly OracleExchangeLike[],
+  ctx: () => ScopeCtx,
+): boolean {
+  const others = pool.filter(x => x !== ex)
+  if (!onForeignFork(ex, others)) return false
+  const c = ctx()
+  return TPR.foreignForkStateOnly(ex, f, c) && !shownValueReachesOwner(ex, f, c)
+}
+
 /** R305-GRANT-01: a run-wide effective grant (no proof copy, not `sentAfterProofWindow`) vetoes `v` per `outsideGrantVetoes`. */
 export function priorRunGrantVeto<
   V extends { confirmed: boolean; evidence: object; oracleId?: string; mode?: string },
@@ -670,15 +687,10 @@ export function priorRunGrantVeto<
   // P35: the run-wide hit, plus the `thirdPartyReachOf` conjunct when that arm vetoed (persisted in `evidence`).
   let hit: OracleExchangeLike | undefined,
     via: TPR.ThirdPartyReachVia | null = null
-  // P48: a grant that only changed state on a foreign fork re-scopes no proof hop. This scan alone skips it, and only when
-  // no owner-side write carries a value it displayed or sent; the causal scan below reads the whole run.
-  const stateOnly = (ex: OracleExchangeLike, f: FactExchange): boolean =>
-    TV.isEffectiveGrant(f, ex.isShareOrGrantMutation) &&
-    TPR.foreignForkStateOnly(ex, f, ctx) &&
-    !shownValueReachesOwner(ex, f, ctx)
   for (const ex of run) {
     if (ids.has(k(ex)) || TPR.sentAfterProofWindow(cv, pool, ex)) continue
-    if (stateOnly(ex, cv.fact(ex))) continue
+    // P48: this scan alone skips an inert foreign-fork hop; the causal scan below still reads every value it shows.
+    if (foreignForkInert(ex, cv.fact(ex), pool, () => ctx)) continue
     if (scopeBareGet(i, ex, cv.fact(ex), owner, sealScope)) {
       hit = ex
       break
@@ -771,6 +783,10 @@ function causalVeto(
     .filter(x => !proofFps.has(stableJson(x)) && principalOf(x) === 'owner')
     .map(x => ({ fact: cv.fact(x), body: sealedBodyKey(x) }))
     .filter(({ fact }) => !refusedOf(fact))
+  // P48: an inert foreign-fork prober hop can redeem nothing for this round, so its hashed request body counts by the
+  // selector values the host did read (text parts, target and headers). A served public read keeps it blind: it may have sent the value that read later showed.
+  const pool = proofPool(i),
+    publicRead = all.some(x => principalOf(x) === 'public')
   for (const x of all) {
     const fp = stableJson(x)
     if (seen.has(fp)) continue
@@ -782,8 +798,18 @@ function causalVeto(
     const reqKey = sealedBodyKey(x)
     const oversizedUndecoded =
       body.kind === 'wire' && body.json === undefined && body.text.length > MAX_WIRE_BODY_CHARS
-    const text =
-      body.kind === 'wire' && !oversizedUndecoded ? body.text : body.kind === 'none' ? '' : null
+    const setAside =
+      body.kind === 'lossy' &&
+      !publicRead &&
+      principal === 'prober' &&
+      foreignForkInert(x, f, pool, () => ctx)
+    const text = setAside
+      ? (selectorValues(f)?.join('\n') ?? null)
+      : body.kind === 'wire' && !oversizedUndecoded
+        ? body.text
+        : body.kind === 'none'
+          ? ''
+          : null
     const respBody = cv.response(x)
     const ownerRespHdrs =
       respBody !== null && principal === 'owner'
