@@ -284,8 +284,7 @@ describe('lab proxy egress sink', () => {
       runId: RUN_ID,
       proxyDir: dir,
       user: '1000:1000',
-      targetHost: 'kovo-lab-app-own',
-      targetPort: 8080,
+      ingress: { kind: 'live_and_forks', targetHost: 'kovo-lab-app-own', targetPort: 8080 },
       ownerLabels: { 'dev.kovo.owner-pid': '1' },
     })
     assert.equal(args[args.indexOf('--network-alias') + 1], LAB_EGRESS_SINK_ALIAS)
