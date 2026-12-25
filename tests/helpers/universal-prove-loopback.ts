@@ -5,6 +5,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { TestContext } from 'node:test'
+import { brokerBodyFields } from '../../src/server/boundary/transport/broker-wire-body.ts'
 import type { HttpMethod } from '../../src/domain.ts'
 import type { PersonaPlantedRow } from '../../src/domain/persona.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
@@ -187,7 +188,7 @@ export function loopbackBrokerSend(
       method: req.method.toUpperCase() as HttpMethod,
       pathAndQuery: `${url.pathname}${url.search}`,
       headers: { ...(req.headers ?? {}) },
-      ...(req.body !== undefined ? { body: req.body } : {}),
+      ...brokerBodyFields(req),
       ...(actor === 'anonymous' ? {} : { persona: actor }),
       ...(redirects === 'recorded' ? { followRedirects: false } : {}),
       ...(req.forkDial ? { forkDial: req.forkDial } : {}),

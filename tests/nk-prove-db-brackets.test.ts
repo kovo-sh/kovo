@@ -17,12 +17,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
+import { brokerBodyFields } from '../src/server/boundary/transport/broker-wire-body.ts'
+import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import type { HttpMethod } from '../src/domain.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
-import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
-import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
@@ -230,28 +230,24 @@ async function proveHost(t: TestContext, variant: Variant) {
         method: req.method.toUpperCase() as HttpMethod,
         pathAndQuery: `${url.pathname}${url.search}`,
         headers: { ...(req.headers ?? {}) },
-        ...(req.body !== undefined ? { body: req.body } : {}),
+        ...brokerBodyFields(req),
         ...(actor === 'anonymous' ? {} : { persona: actor }),
         followRedirects: req.followRedirects === true,
       }
-      const ex = await broker.executeHttp(brokerReq, grant, signal)
+      // The production hop recorder: a byte body reaches the fact log as its wire transcript.
       const exchangeId = `na02:x${++seq}`
-      const custody = ex.wireAuth
-        ? {
-            wireAuthCustody: hostWireAuthCustodyOf(
-              ex.wireAuth,
-              ex.wireCredentialProvenance ?? null,
-            ),
-          }
-        : {}
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
       recordedIds.add(exchangeId)
-      return {
-        status: ex.status,
-        headers: { ...ex.respHeaders, 'x-kovo-exchange-id': exchangeId },
-        body: ex.body,
-        ...responseWireRequestAttestationOf(req.headers, brokerReq, ex),
-      }
+      return await sendBrokerProveHop({
+        factLog,
+        exchangeIdOf: () => exchangeId,
+        scriptRequest: req,
+        brokerRequest: brokerReq,
+        execute: armed => broker.executeHttp(armed, grant, signal),
+        grant,
+        actorTenant: grant.personas?.get(actor)?.tenantRef ?? null,
+        onRecordedUnadmitted: () => undefined,
+        onWireBodyRecorded: () => undefined,
+      })
     },
     personas: attestedPersonas(
       IDS.map(id => ({
@@ -269,7 +265,7 @@ async function proveHost(t: TestContext, variant: Variant) {
 /** The agent's round: the owner's upload, the anonymous sibling write(s), the owner's library, the bare upload. */
 const scriptOf = (variant: Variant): string => `
 const upload = who => kovo.http(who, { method: 'POST', url: '/api/w/w1/media/upload', multipart: [
-  { name: 'file', filename: 'scan.bin', contentType: 'application/octet-stream', base64: 'UEsDBBQACAAIAEtVM1cAAAAA' },
+  { name: 'file', filename: 'scan.txt', contentType: 'text/plain', value: 'page one of two' },
 ] })
 kovo.bind({ control: await upload('owner') })
 await kovo.http('anonymous', 'POST /api/w/w1/media/folders', { json: { name: 'inbox' } })

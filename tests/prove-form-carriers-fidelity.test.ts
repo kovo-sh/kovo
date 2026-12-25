@@ -46,12 +46,13 @@ interface Sent {
   readonly url: string
   readonly headers: Readonly<Record<string, string>>
   readonly body: string | undefined
+  readonly multipartParts: unknown
 }
 
 async function run(script: string) {
   const sent: Sent[] = []
   const send = (async (_persona: string, req: Parameters<CodingProveHostOptions['send']>[1]) => {
-    sent.push({ url: req.url, headers: { ...req.headers }, body: req.body })
+    sent.push({ url: req.url, headers: { ...req.headers }, body: req.body, multipartParts: req.multipartParts })
     return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
   }) as CodingProveHostOptions['send']
   const host = createCodingProveHost({
@@ -97,9 +98,10 @@ describe('kovo.http form carriers', { skip: LINKEDOM_MISSING }, () => {
     assert.equal(contentType(form), 'application/x-www-form-urlencoded')
     assert.equal(form.body, 'a=1+2&b=x')
     assert.ok(query.url.endsWith('/query?a=1+2&b=x'), query.url)
-    assert.match(contentType(multi) ?? '', /^multipart\/form-data; boundary=/)
-    assert.match(multi.body ?? '', /name="a"\r\n\r\n1 2\r\n/)
-    assert.doesNotMatch(multi.body ?? '', /name="up"/)
+    assert.deepEqual(multi.multipartParts, [
+      { name: 'a', value: '1 2' },
+      { name: 'b', value: 'x' },
+    ])
   })
 
   it('a non-empty File in { form: fd } is sandbox_api_misuse with zero requests sent', async () => {
