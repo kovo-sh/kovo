@@ -486,11 +486,15 @@ function chromiumPort(
   return {
     kind: 'bound',
     // The round's lease lives on the test barrier, not on the broker: a page hop enters per hop (as the host's `send` does).
-    forRound: quiesceOf =>
-      withBrowserQuiesce(runtime, async origin => {
-        const { hopCustody, round } = await quiesceOf(origin)
-        return { kind: 'hop_lease', hopCustody, round }
-      }),
+    forRound: (quiesceOf, universe) =>
+      withBrowserQuiesce(
+        runtime,
+        async origin => {
+          const { hopCustody, round } = await quiesceOf(origin)
+          return { kind: 'hop_lease', hopCustody, round }
+        },
+        universe,
+      ),
     crossOriginRead: unavailable,
     crossSite: unavailable,
   }

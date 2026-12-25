@@ -60,6 +60,9 @@ function loopbackOriginOf(raw: string): LoopbackOrigin | null {
   return url.protocol === 'https:' ? { url, scheme: 'https', bind } : null
 }
 
+/** Whether a fork's forwarder could ever serve `origin`: a page there needs it before any fork is checked out. */
+export const forkServableOrigin = (origin: string): boolean => loopbackOriginOf(origin) !== null
+
 /**
  * `dial` as a validated, frozen target dial. A fork answers under its target's own scheme and host name
  * (`lab-fork-origin.ts`) or on `127.0.0.1`. `null` when the dial names no fork, either end is no loopback origin, the

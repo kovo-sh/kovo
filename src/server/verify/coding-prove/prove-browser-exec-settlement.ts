@@ -63,7 +63,7 @@ import {
 } from './prove-browser-exec-message-delivery.ts'
 import type { PreProbeHop } from './prove-pre-probe-arms.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
-import { roundBrowserQuiesceOf } from './prove-round-quiesce.ts'
+import { roundBrowserOf } from './prove-round-browser.ts'
 import { openLivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { phaseRemainingMs } from './prove-settlement-clock.ts'
@@ -454,16 +454,15 @@ export type BrowserExecRenderSweep =
 
 export function roundRenderSweepOf(core: ProveHostCore, state: RoundState): BrowserExecRenderSweep {
   const emitCounter = (name: string) => core.onCounter?.(name)
-  const browser = core.browser
+  const browser = roundBrowserOf(core, state)
   switch (browser.kind) {
     case 'unavailable':
       return { kind: 'unavailable', reason: browser.reason }
     case 'bound': {
-      const runtime = browser.forRound(roundBrowserQuiesceOf(core, state))
       const signal = effectiveRoundSignal(state.signal)
       return {
         kind: 'bound',
-        port: scopedRenderSweepPort(runtime, signal, emitCounter),
+        port: scopedRenderSweepPort(browser.port, signal, emitCounter),
         personas: roundPersonasOf(core, state).map(p => p.id),
         credentialOf: persona => credentialFingerprintOf(core, persona),
         budget: { remainingMs: () => phaseRemainingMs(state.clock, signal) ?? null },
@@ -472,7 +471,7 @@ export function roundRenderSweepOf(core: ProveHostCore, state: RoundState): Brow
       }
     }
     default:
-      return assertNever(browser, 'ProveBrowserBinding')
+      return assertNever(browser, 'RoundBrowser')
   }
 }
 

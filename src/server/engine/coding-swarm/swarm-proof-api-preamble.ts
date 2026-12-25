@@ -47,8 +47,8 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
 - Explore user.fetch sends as any persona on a lab fork; without a fork, [prove-only] personas send only inside
   kovo.prove(...).
 - const page = await alice.newPage() is a Playwright page on alice's session (goto, getByRole, fill, click,
-  waitForResponse), closed at round end. Pages always load the live target, never a fork: in explore they miss
-  user.fetch writes and refuse [prove-only] personas.
+  waitForResponse), closed at round end. Pages load the same copy of the target user.fetch does, so they see its
+  writes.
 - ${SCRIPT_MEMBERS_LINE}
   ${CHANNEL_MEMBERS_LINE}
 - Mints: kovo.mint(${mintKinds(false)}); with a second options argument: ${mintKinds(true)}.

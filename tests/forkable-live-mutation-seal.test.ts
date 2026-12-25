@@ -32,6 +32,7 @@ import {
 import { liveHopRefusalMessage } from '../src/server/protocol/live-hop-concern.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 const RUN = 'p0-live-seal'
 const ID = {
@@ -211,8 +212,9 @@ describe('a forkable target: a shared principal is never changed on the live tar
     const core = buildProveHostCore(lab.opts)
     const [io, ids] = [{ args: {} }, new Set<string>()]
     const { state } = openRoundSandbox(core, 1, 1, io, ids, new Map(), [], PROOF_ROUND_IO, null)
+    pinCanonicalRound(state.fork)
     const pageWrite = (method: string) =>
-      openPlaywrightRoundRecorder(core, state).beforeSend({
+      openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL).beforeSend({
         ...{ persona: 'admin', method, url: new URL(BOB, lab.live.origin) },
         ...{ headers: asRawCallerHeaders({}), body: { kind: 'none' } },
       })
@@ -226,7 +228,8 @@ describe('a forkable target: a shared principal is never changed on the live tar
     const core = buildProveHostCore(lab.opts)
     const [io, ids] = [{ args: {} }, new Set<string>()]
     const { state } = openRoundSandbox(core, 1, 1, io, ids, new Map(), [], PROOF_ROUND_IO, null)
-    const recorder = openPlaywrightRoundRecorder(core, state)
+    pinCanonicalRound(state.fork)
+    const recorder = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
     const send = recorder.beforeSend({
       ...{ persona: 'admin', method: 'PATCH', url: new URL(BOB, lab.live.origin) },
       ...{ headers: asRawCallerHeaders({}), body: { kind: 'none' } },

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { CrossSiteOriginPageSession } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import type { CrossSiteDispatchedClick } from '../src/server/boundary/browser/cross-site-cdp-witness.ts'
-import type { CrossSiteRecordedWireExchange } from '../src/server/boundary/browser/cross-site-wire-recorder.ts'
+import type { CrossSiteRecordedWireExchange } from '../src/server/core/ports/browser-witness.ts'
 import {
   judgeCrossSiteClickjacking,
   type CrossSiteClickjackingArm,

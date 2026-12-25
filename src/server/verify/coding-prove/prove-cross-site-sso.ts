@@ -27,7 +27,7 @@ import type {
   CrossSiteRecordedHeaders,
   CrossSiteRecordedWireExchange,
   CrossSiteWireExchange,
-} from '../../boundary/browser/cross-site-wire-recorder.ts'
+} from '../../core/ports/browser-witness.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import type { ProveHostCore } from './prove-host-core.ts'

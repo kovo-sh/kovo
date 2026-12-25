@@ -18,7 +18,7 @@ import { openRoundAuthHandshake } from '../src/server/verify/coding-prove/prove-
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
   assertCanonicalUniverse,
-  livePageDialOf,
+  openPageDialOf,
   releaseRoundFork,
   runInFork,
 } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
@@ -124,17 +124,24 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
     }
   })
 
-  it('user.loginAs inside a fork refuses fork_scope_unsupported with zero wire hops', async () => {
+  it('user.loginAs inside a fork signs in to that fork: no hop of it dials the live target', async () => {
     const h = harness()
     const handshake = openRoundAuthHandshake(h.core, h.state, {})
     const flow = { label: 'idp', steps: [{ request: { method: 'POST', url: `${ORIGIN}/login` } }] }
     await inFork(h, async () => {
-      await assert.rejects(
-        handshake.loginAs({ kind: 'external_flow', flow }, new AbortController().signal),
-        /fork_scope_unsupported/,
-      )
+      // The scripted target sets no session, so the flow itself fails after its one hop.
+      await handshake
+        .loginAs({ kind: 'external_flow', flow }, new AbortController().signal)
+        .catch(() => null)
     })
-    assert.equal(h.sends.length, 0)
+    assert.deepEqual(
+      h.sends.map(s => s.forkDial?.forkId),
+      [h.forks[0]],
+    )
+    assert.deepEqual(
+      h.state.fork.scopes.map(s => s.forkId),
+      [h.forks[0]],
+    )
   })
 
   it('a fork-round hop to a second allowed origin refuses before the wire', async () => {
@@ -164,7 +171,7 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
     await releaseRoundFork(h.state, h.core)
     assert.deepEqual(activeDialOf(h.state.fork), { kind: 'canonical' })
     assert.equal(roundUniverseUseOf(h.state.fork), 'fork')
-    assert.throws(() => livePageDialOf(h.state), /fork_scope_unsupported/)
+    await assert.rejects(openPageDialOf(h.core, h.state), /fork_scope_unsupported/)
     for (const [url, refusal] of [
       ['/late', /fork_unavailable — the explore round already released/],
       [`${SECOND}/late`, /fork_scope_unsupported/],

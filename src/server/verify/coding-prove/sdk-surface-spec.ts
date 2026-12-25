@@ -332,7 +332,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'KovoUsers',
     '`const { owner, outsider, peer, admin, anon, all } = kovo.users`: `kovo.personas` views + `fetch(url, init?)`',
     '(brokered `kovo.http` as that persona, no `role`: see `kovo.diff`) + `newPage()` (a Playwright page on its session,',
-    'always on the live target, closed at round end) + `secret(slot)`. Slots come from tenant +',
+    'on the same copy of the target, closed at round end) + `secret(slot)`. Slots come from tenant +',
     'declared rank alone; `anon` is always present, any other slot the topology cannot fill is `undefined`',
     'A fixed slot map, NOT an array and NOT keyed by persona id (`kovo.users.find` / `kovo.users.<personaId>` throw):',
     "by id `kovo.user('<personaId>')`; iterate / search `kovo.users.all.find(...)` / `kovo.users.all.map(...)`.",

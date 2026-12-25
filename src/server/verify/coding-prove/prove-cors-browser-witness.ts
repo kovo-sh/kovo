@@ -10,6 +10,7 @@
  * fail-closed rejection. Never fabricated: the leaked-leaf digest is computed from the bytes the page script read.
  */
 import { createHash, randomUUID } from 'node:crypto'
+import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import type {
   CorsCrossOriginReadOutcome,
   PersonaCorsReadTarget,
@@ -48,6 +49,8 @@ export interface CorsBrowserWitnessInput {
   /** The sealed credentialed variant (its persona, method and exact URL are replayed). */
   readonly victimRead: WitnessedWireExchange
   readonly anonControl: WitnessedWireExchange
+  /** The copy of the target the arms ran on. */
+  readonly universe: LoginUniverse
   readonly signal: AbortSignal
 }
 
@@ -111,6 +114,7 @@ export async function produceCorsBrowserWitness(
     canaryOrigin: input.canaryOrigin,
     targetUrl: new URL(v.path, v.origin).href,
     method,
+    universe: input.universe,
     signal: input.signal,
   })
   switch (outcome.kind) {
@@ -166,7 +170,9 @@ export type CorsReadWitness =
 export async function corsReadWitnessOf(
   core: Pick<ProveHostCore, 'browser' | 'onCounter'>,
   state: Pick<RoundState, 'signal'>,
-  arms: Omit<CorsBrowserWitnessInput, 'signal'>,
+  arms: Omit<CorsBrowserWitnessInput, 'signal' | 'universe'>,
+  /** The arms' own copy of the target: the live one never holds what a forked round created. */
+  universeOf: () => Promise<LoginUniverse>,
 ): Promise<CorsReadWitness> {
   const bare = evaluateHeaderContract({
     mode: 'cors_credentialed_read',
@@ -177,6 +183,7 @@ export async function corsReadWitnessOf(
     return { kind: 'none', gap: '' }
   const produced = await produceCorsBrowserWitness(corsReadPortOf(core), {
     ...arms,
+    universe: await universeOf(),
     signal: effectiveRoundSignal(state.signal),
   })
   if (produced.kind === 'none') {

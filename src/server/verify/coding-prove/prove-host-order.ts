@@ -10,7 +10,7 @@
  * fact-log exchange completion rides, so a hop's send / completion and a sensor event order on one causal axis
  * ({@link roundHostNsSpan}); a stamp of another epoch never orders against it.
  */
-import { crossSiteHostNow } from '../../boundary/browser/cross-site-wire-recorder.ts'
+import { crossSiteHostNow } from '../../boundary/browser/browser-witness-wire-ledger.ts'
 import type { HostOrderStamp } from '../../core/ports/kernel-host-ports.ts'
 import { processHostOrderClock } from '../../runtime/lab/physical-sensor-envelope.ts'
 import type { RoundState } from './prove-round-state.ts'

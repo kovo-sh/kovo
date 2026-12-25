@@ -19,14 +19,14 @@ import type {
   CrossSiteServedRoute,
 } from '../../boundary/browser/cross-site-origin-server.ts'
 import type { CrossSiteNonceArming } from '../../boundary/browser/cross-site-browser-session.ts'
-import type { CrossSiteWireExchange } from '../../boundary/browser/cross-site-wire-recorder.ts'
+import type { CrossSiteWireExchange } from '../../core/ports/browser-witness.ts'
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import type { ProveBrowserCustody } from './prove-browser.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import { enrolDiffArmCrossSitePage } from './prove-diff.ts'
 import { countPrimitiveCall, type ChoreographyDeps } from './prove-exchange-scope.ts'
-import type { GuardedCrossSitePort } from './prove-host-port-seams.ts'
+import type { RoundCrossSitePort } from './prove-host-port-seams.ts'
 import { pageIoOf } from './prove-playwright-page-io.ts'
 import { PLAYWRIGHT_DEFAULT_TIMEOUT_MS } from './prove-playwright-page-wait-url.ts'
 import {
@@ -75,7 +75,7 @@ export interface KovoCrossSiteDeps extends Pick<
   ChoreographyDeps,
   'gate' | 'callScript' | 'onCounter'
 > {
-  readonly port: GuardedCrossSitePort
+  readonly port: RoundCrossSitePort
   readonly targetOrigin: string
   readonly allowedOrigins: readonly string[]
   /** Whether `id` is a known persona id of this round (excluding `'anonymous'`). */
@@ -388,6 +388,7 @@ export function kovoCrossSiteApi(
           const record: CrossSitePageRecord = {
             origin: opened.origin,
             targetOrigin: opened.targetOrigin,
+            dial: opened.dial,
             session,
             actions: () => custody.actions(),
             twinReplay: {

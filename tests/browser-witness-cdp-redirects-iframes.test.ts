@@ -10,12 +10,14 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { CrossSiteOriginPageSession } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import { CROSS_SITE_CDP_MAX_RECORDS } from '../src/server/boundary/browser/cross-site-cdp-witness.ts'
+import type {
+  CrossSiteRecordedWireExchange,
+  CrossSiteWireLog,
+} from '../src/server/core/ports/browser-witness.ts'
 import {
   attachCrossSiteWireRecorder,
-  type CrossSiteRecordedWireExchange,
-  type CrossSiteWireLog,
   type CrossSiteWireRecorder,
-} from '../src/server/boundary/browser/cross-site-wire-recorder.ts'
+} from '../src/server/boundary/browser/cross-site-ws-recorder.ts'
 import type {
   PlaywrightBrowserContext,
   PlaywrightLivePage,

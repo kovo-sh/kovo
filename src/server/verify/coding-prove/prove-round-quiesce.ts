@@ -23,7 +23,7 @@ import {
 } from './prove-round-origin-lease.ts'
 import type { HopDial } from './prove-fork-round-ledger.ts'
 import type { HopCustody, RuntimeHopRound } from '../../core/ports/kovo-scan-runtime-http.ts'
-import { hopCustodyOf, livePageDialOf } from './prove-fork-universe.ts'
+import { hopCustodyOf, pageHopDialOf } from './prove-fork-universe.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 import {
@@ -239,12 +239,15 @@ export function settleRoundIsolation(core: ProveHostCore, session: string): void
   }
 }
 
-/** `kovo.browser`'s per-subrequest admission: {@link roundHopQuiesceOf} under the round's effective signal. */
-export function roundBrowserQuiesceOf(core: ProveHostCore, state: RoundState): ProveRoundQuiesceOf {
+/** Per-subrequest admission of a page living on `page`: {@link roundHopQuiesceOf} under the round's effective signal. */
+export function roundBrowserQuiesceOf(
+  core: ProveHostCore,
+  state: RoundState,
+  page: HopDial,
+): ProveRoundQuiesceOf {
   return async origin => {
-    // A page opened before the round's fork must not keep reading the live target beside forked `kovo.http` hops.
     // The hop's one dial decides its lane and its custody (an explore round's live page is a `shared_explore` hop).
-    const dial = livePageDialOf(state)
+    const dial = await pageHopDialOf(core, state, page, origin)
     const signal = effectiveRoundSignal(state.signal)
     const quiesce = await roundHopQuiesceOf(core, state, origin, signal, UNPLANTED_HOP, dial)
     return {

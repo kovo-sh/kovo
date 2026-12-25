@@ -492,7 +492,7 @@ function settleCandidate(
  * request. The first refusal aborts the request in the WireTap (it never reaches the target) and cancels the visit; the refused event comes back as `aborted`.
  */
 export function scopedRenderSweepPort(
-  runtime: ScopedBrowserRuntime,
+  runtime: Pick<ScopedBrowserRuntime, 'visitPage'>,
   roundSignal: AbortSignal,
   emitCounter: (name: string) => void,
 ): RenderSweepBrowserPort {

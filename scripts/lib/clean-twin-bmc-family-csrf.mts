@@ -290,7 +290,7 @@ function sealedRound(facts: BrowserCsrfRoundFacts, [before, request, after]: Rou
     status: request.status ?? 0,
     responseHeaders: {
       kind: 'lossless',
-      // The live CDP recorder seals one line per LF-separated value (`cross-site-wire-recorder.ts` `headerLines`).
+      // The live CDP recorder seals one line per LF-separated value (`browser-witness-wire-ledger.ts` `cdpHeaderLines`).
       lines: Object.entries(request.responseHeaders ?? {}).flatMap(([name, value]) =>
         value.split('\n').map(line => ({ name, value: line })),
       ),

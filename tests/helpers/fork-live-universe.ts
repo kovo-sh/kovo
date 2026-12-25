@@ -130,7 +130,7 @@ export async function universeProve(
       }
     },
   }
-  const { host, factLog } = loopbackProveHost(t, origin, MATRIX_PERSONAS, {
+  const { host, factLog, counters } = loopbackProveHost(t, origin, MATRIX_PERSONAS, {
     browserPort: browserBinding(origin),
     sendWebsocket: 'loopback_broker',
     forkUniverse:
@@ -141,5 +141,5 @@ export async function universeProve(
   const script =
     protocol.prelude + (universe === 'live' ? body : `await kovo.fork(async () => {${body}})`)
   const run = () => host.runProofScript({ ...proof, script })
-  return { run, forks, hops: () => factLog.orderedExchanges().length }
+  return { run, forks, counters, hops: () => factLog.orderedExchanges().length }
 }

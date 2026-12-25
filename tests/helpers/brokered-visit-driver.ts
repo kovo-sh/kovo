@@ -5,7 +5,11 @@
  * production `createBrowserPort` / `bindScopedBrowserGrant` seams, so only the Chromium page itself is stood in for.
  */
 import { createBrowserPort, type BrowserHandle } from '../../src/server/boundary/browser/port.ts'
-import { bindScopedBrowserGrant } from '../../src/server/boundary/browser/scoped-browser-grant.ts'
+import {
+  bindScopedBrowserGrant,
+  withBrowserQuiesce,
+} from '../../src/server/boundary/browser/scoped-browser-grant.ts'
+import { HOP_LEASE_ONLY } from '../../src/server/boundary/browser/wire-tap.ts'
 import type {
   BrowserVisitRequest,
   BrowserVisitResult,
@@ -46,6 +50,7 @@ function visitDriver(send: CodingProveHostOptions['send']): BrowserHandle {
         method: 'GET',
         headers: { accept: 'text/html' },
         round: { kind: 'no_round', reason: 'test' },
+        ...(req.forkDial ? { forkDial: req.forkDial } : {}),
       },
       signal,
     )
@@ -106,7 +111,7 @@ export function browserBinding(origin: string) {
     const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin] })
     return {
       kind: 'bound',
-      forRound: () => runtime,
+      forRound: (_quiesceOf, universe) => withBrowserQuiesce(runtime, HOP_LEASE_ONLY, universe),
       crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
       crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
     }

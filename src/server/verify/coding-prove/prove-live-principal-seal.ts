@@ -6,7 +6,7 @@
  * On a forkable target a state-changing hop that would dial the live target AND addresses a shared run persona's own
  * principal is therefore refused before the wire, in explore and proof rounds, on `kovo.http` hops (every host arm
  * included), every scoped browser page's requests (`prove-live-page-write-seal.ts`; a `user.newPage` hop once more at its
- * send tick) and cross-site page hops (judged at their proxy, `prove-fork-cross-site.ts`) alike. The same script inside
+ * send tick) and cross-site page hops (judged at their proxy, `prove-cross-site-port.ts`) alike. The same script inside
  * `kovo.fork` runs its setup, probe and revert in one universe, which is discarded whole.
  *
  * Which principal a path addresses is the run broker's wire-attested self-principal ledger, never a name, route or field
@@ -36,7 +36,7 @@ const CROSS_SITE_USAGE =
 const CROSS_SITE_SOCKET_USAGE =
   "const page = await xs.newPage(owner) // the page's script opens the socket and only reads what arrives"
 
-/** The plane a guarded hop rides: one a script can move into `kovo.fork`, or a cross-site page, which never forks. */
+/** The plane a guarded hop rides: one a script can move into `kovo.fork`, or a cross-site page, whose round forks whole. */
 type LiveWritePlane = 'forkable' | 'cross_site'
 
 /** The broker plane each guarded hop kind rides, so the refusal reads as the broker's would. */

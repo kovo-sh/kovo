@@ -226,6 +226,8 @@ export interface LoopbackProveHostPorts {
   readonly browserPort?: (
     send: CodingProveHostOptions['send'],
   ) => CodingProveHostOptions['browserPort']
+  /** The run's approved origins; the target's one unless given. */
+  readonly allowedOrigins?: CodingProveHostOptions['allowedOrigins']
   /** `unavailable` unless bound: the lab fork universe `kovo.fork` checks out (its hops ride the real broker fork dial). */
   readonly forkUniverse?: CodingProveHostOptions['forkUniverse']
   /** `unavailable` unless bound: the lab DB snapshot port the round's DB brackets read. */

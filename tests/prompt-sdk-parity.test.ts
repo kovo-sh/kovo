@@ -97,10 +97,10 @@ describe('fork-vs-live text matches the host fork custody', () => {
     const dial = roundHopDialOf({ fork: newRoundForkLedger(autoForkPlanOf(unbound)) }, origin)
     assert.equal(dial.kind, 'canonical')
     assert.equal(hopCustodyOf({ onCounter: undefined }, false, dial), 'isolated_prove')
-    assert.match(ROUND_TARGET_FACT, /a kovo\.prove round sends user\.fetch to its own fresh copy/)
+    assert.match(ROUND_TARGET_FACT, /a kovo\.prove round sends everything to its own fresh copy/)
     assert.match(
       ROUND_TARGET_FACT,
-      /or to the live target when it uses a page, kovo\.ws or user\.loginAs/,
+      /or to the live target when it needs a second origin or an OOB canary/,
     )
     assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.prove writes persist on the live target/)
   })
@@ -133,9 +133,9 @@ describe('one kovo-run form, newPage and the 2x-run rule', () => {
   it('newPage and the 2x rule reach both the prompt and the SDK; the slim index stays within 6144 bytes', () => {
     const dts = renderKovoSdkDts()
     assert.match(CORE, /await alice\.newPage\(\) is a Playwright page/)
-    assert.match(CORE, /Pages always load the live target, never a fork/)
+    assert.match(CORE, /Pages load the same copy of the target user\.fetch does/)
     assert.match(dts, /newPage\(\): Promise<KovoPage>/)
-    assert.match(dts, /always on the live target, closed at round end/)
+    assert.match(dts, /on the same copy of the target, closed at round end/)
     assert.match(
       dts,
       /The script runs twice \(fresh mints; a fresh target copy each, or the live target with no reset\)/,

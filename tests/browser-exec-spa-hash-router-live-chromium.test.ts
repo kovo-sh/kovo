@@ -108,7 +108,7 @@ function hostFor(app: SpaApp, scoped: ScopedBrowser) {
   if (runtime === null) throw new Error('scoped browser unbound')
   const browserPort: ProveBrowserBinding = {
     kind: 'bound',
-    forRound: () => withBrowserQuiesce(runtime, HOP_LEASE_ONLY),
+    forRound: (_quiesceOf, universe) => withBrowserQuiesce(runtime, HOP_LEASE_ONLY, universe),
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: { kind: 'unavailable', reason: 'test_unused' },
   }

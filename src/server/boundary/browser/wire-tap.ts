@@ -32,6 +32,7 @@ import type { NamedSecret } from '../../redact.ts'
 import { decodeOperationIntent, operationLedgerForRun } from '../ledger/operation-ledger.ts'
 import { BrokerCircuitOpen, BrokerDenied } from '../transport/broker.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
+import { classifyHostLiteral } from '../egress/gateway-address.ts'
 import type { AdmissionBudgetReasonCode } from '../transport/request-admission.ts'
 import { responseBodyCeilingCut } from '../transport/broker-response-custody.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -571,6 +572,19 @@ function brokerScopeOf(site: WireTapSite): DefinedBrokerScope {
   }
 }
 
+/**
+ * The broker scope of one hop. A fork's page loads a public passive asset (a CDN script or font) from the host that
+ * serves it: no fork has a copy, and the hop carries no jar. A loopback or private host may be the live lab under
+ * another name, so its hop keeps the fork dial and the broker refuses it.
+ */
+function hopScopeOf(site: WireTapSite, url: URL, assetHydration: boolean): DefinedBrokerScope {
+  const scope = brokerScopeOf(site)
+  const { forkDial, ...live } = scope
+  const elsewhere = forkDial !== undefined && url.origin !== forkDial.canonicalOrigin
+  const publicHost = url.protocol === 'https:' && (classifyHostLiteral(url.hostname) ?? 'public') === 'public'
+  return assetHydration && elsewhere && publicHost ? live : scope
+}
+
 async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, site: WireTapSite, req: TappedRequest, assetHydration: boolean, persona: string | undefined, tap: LedgerTap | null): Promise<void> {
   const { url, method, resourceType } = req
   // B5: an anonymous page's or a host control hop forwards no page-set credential value (a `kovo.diff` control page's
@@ -581,7 +595,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   const forwardedHeaders = browserForwardedHeaders(asRawCallerHeaders(req.headers), { assetHydration, principal })
   const facts = { method, resourceType, headers: forwardedHeaders, body: req.wireBody }
   let admission: BrowserHopQuiesce | null = null
-  const scope = brokerScopeOf(site)
+  const scope = hopScopeOf(site, url, assetHydration)
   const base = { method, url: '', origin: url.origin, resourceType }
   const cacheKey = staticChunkKey(site, req, assetHydration, persona)
   if (await serveCachedStaticChunk(route, site, req, cacheKey)) return

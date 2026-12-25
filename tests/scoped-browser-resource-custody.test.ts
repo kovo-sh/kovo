@@ -23,6 +23,7 @@ import {
   kovoCrossSiteApi,
   type KovoCrossSiteDeps,
 } from '../src/server/verify/coding-prove/prove-cross-site.ts'
+import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 
@@ -127,6 +128,7 @@ describe('cross-site origin sites (addendum b91d56d4b)', () => {
       openCrossSiteLiveOrigin(
         {
           targetOrigin: TARGET,
+          universe: CANONICAL_LOGIN,
           upstreams: new Map(),
           custody: { kind: 'read_only' },
           signal: controller.signal,
@@ -153,6 +155,7 @@ describe('cross-site origin sites (addendum b91d56d4b)', () => {
     const opening = scoped.openCrossSiteOrigin(
       {
         targetOrigin: TARGET,
+        universe: CANONICAL_LOGIN,
         upstreams: new Map(),
         custody: { kind: 'read_only' },
         signal: new AbortController().signal,

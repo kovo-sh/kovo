@@ -28,14 +28,15 @@
  * It does not join the phase's `ExchangeScope`: that scope feeds `kovo.diff`'s causal slot attribution, and a CDP
  * observation never stands in for a slot.
  */
-import type { CrossSiteWireExchange } from '../../boundary/browser/cross-site-wire-recorder.ts'
+import type { CrossSiteWireExchange } from '../../core/ports/browser-witness.ts'
 import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
 import { isStaticResourceType } from '../../boundary/browser/wire-tap-resource-types.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import { queryPairsOf } from './prove-exchange-views.ts'
 import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
-import { assertNoRefusedCrossSiteHop } from './prove-fork-cross-site.ts'
+import { recordForkScope } from './prove-fork-universe.ts'
+import { assertNoWithheldPageHop } from './prove-live-page-write-seal.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
 import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
@@ -133,7 +134,7 @@ export async function enrolCrossSitePageExchanges(
     if (ENROLLED_PAGES.has(page)) continue
     ENROLLED_PAGES.add(page)
     await page.session.close()
-    assertNoRefusedCrossSiteHop(state)
+    assertNoWithheldPageHop(state)
     const actor = crossSiteContextActor(page.session.browserContextId)
     const log = page.session.wireLog()
     if (log.kind !== 'lossless') core.onCounter?.(`${WIRE_LOG_GAP}.${log.kind}`)
@@ -152,7 +153,7 @@ export async function enrolCrossSitePageExchanges(
           : foldedLinesOf(e.responseLines)
       const responseBody = e.responseText ?? ''
       const body = e.requestText === '' ? undefined : e.requestText
-      commitRoundExchange(core, state, {
+      const recorded = commitRoundExchange(core, state, {
         channel: 'cdp_observed',
         build: stamp => ({
           ...stamp,
@@ -184,6 +185,7 @@ export async function enrolCrossSitePageExchanges(
           usedHandles: [],
         }),
       })
+      recordForkScope(state, recorded.exchangeId, page)
       core.onCounter?.(ENROLLED)
     }
   }
