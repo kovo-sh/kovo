@@ -89,7 +89,8 @@ import type { RejectionArmPolicy } from './support/prove-armer-helpers.ts'
 import { drainPrgFlash } from './prove-prg-flash-drain.ts'
 import {
   autoArmTenancyRejection,
-  tenancyAutoArmPorts,
+  jarReplayOnce,
+  type TenancyResettle,
 } from './oracles/tenancy/rejection-armer.obligation.ts'
 import { roundHopCredentialCustody } from './prove-prior-run-grants.ts'
 import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
@@ -332,12 +333,16 @@ async function settleTenancyCanary(
   const armsDue = settledAfterRead.kind === 'recorded'
   // recall-d35ee7d47c: a peer read whose baseline and probe drift on jar cookies alone gets its probe re-sent under the
   // baseline jar right after the probe, ahead of every post-probe arm (the armer re-settles on it, never before).
+  const attackerBaseline = state.exchanges.find(e => e.roleTag === 'attackerBaseline')
   const probeJarReplay: JarReplayOutcome = armsDue
-    ? await replayProbeOnBaselineJar(core, state, {
-        mode,
-        attackerBaseline: state.exchanges.find(e => e.roleTag === 'attackerBaseline'),
+    ? await jarReplayOnce(
+        core,
+        state,
+        'probe_jar',
         probe,
-      })
+        { mode, earlier: attackerBaseline, later: probe },
+        () => replayProbeOnBaselineJar(core, state, { mode, attackerBaseline, probe }),
+      )
     : { kind: 'ineligible', reason: 'resettlement' }
   if (armsDue)
     await armPlannedNegControls(core, state, {
@@ -457,10 +462,8 @@ async function settleTenancyCanary(
     victimTenant: ownerTenant,
     citations: verdict.citations,
   }
-  const resettle = (p: RejectionArmPolicy, a: SettledAfterRead) =>
-    settleTenancy(buffer, core, state, input, p, a)
-  const ports = tenancyAutoArmPorts(core, state, resettle)
-  const armed = await autoArmTenancyRejection(rejection, armPolicy, ports)
+  const resettle: TenancyResettle = (p, a) => settleTenancy(buffer, core, state, input, p, a)
+  const armed = await autoArmTenancyRejection(core, state, rejection, armPolicy, resettle)
   if (armed.kind === 'settled') return armed.result
   // PULSE9: an empty / command-envelope write response the HTTP canary kernel cannot read still settles on a bracketed
   // DB row diff (no bracket: `null`, the legacy rejection stands).
