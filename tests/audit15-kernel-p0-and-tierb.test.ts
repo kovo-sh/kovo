@@ -30,6 +30,7 @@ import {
 } from '../src/server/kernel/invariants/oracle-invariants-2.ts'
 import type { HostAttestedTier } from '../src/server/kernel/ir/oracle-invariants-types.ts'
 import { flattenJson, flattenJsonPathExact } from '../src/server/proof-kernel/reflection.ts'
+import { KERNEL_JSON_WALK_MAX_NODES } from '../src/server/kernel/support/bounded-json-walk.ts'
 import {
   corpusCausalSeeds,
   evaluateEither,
@@ -149,10 +150,12 @@ describe('Audit 15 finding 2: tenant names match by equality only (A2) @kernel',
 })
 
 describe('Audit 15 finding 3: a ceiling-cut flatten credits no delta (A1) @kernel', () => {
+  // W4 (S7-N19): the ceiling is the registered kernel walk budget (root + one node per entry), not a private 256-leaf
+  // cage: `wide(false)` fills it exactly and one benign leading field pushes the trailing `is_admin` past it.
   const wide = (extraLeading: boolean): Record<string, unknown> => {
     const o: Record<string, unknown> = {}
     if (extraLeading) o.aaa_note = 'benign added field'
-    for (let i = 0; i < 255; i++) o[`f${String(i).padStart(3, '0')}`] = 'v'
+    for (let i = 0; i < KERNEL_JSON_WALK_MAX_NODES - 2; i++) o[`f${String(i).padStart(4, '0')}`] = 'v'
     o.is_admin = false
     return o
   }
