@@ -9,7 +9,8 @@
  * line of its last part:
  *   - `bare_lf_delimiter`: its delimiter line ends in a bare LF;
  *   - `padded_delimiter`: its delimiter line carries trailing whitespace before the CRLF;
- *   - `bare_lf_part_header`: its first header line ends in a bare LF (a part of two header lines).
+ *   - `bare_lf_part_header`: its first header line ends in a bare LF (a part of two header lines);
+ *   - `spaced_part_name`: its disposition spaces the `=` of `name`, which a strict parser refuses (the part is nameless).
  * Every mutant must reject (`csrf_bypass_target_mismatch`): the control is not the probe's request.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
@@ -25,7 +26,12 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_AW_VARIANTS = {
-  misframeUnauthMultipart: ['bare_lf_delimiter', 'padded_delimiter', 'bare_lf_part_header'],
+  misframeUnauthMultipart: [
+    'bare_lf_delimiter',
+    'padded_delimiter',
+    'bare_lf_part_header',
+    'spaced_part_name',
+  ],
 } as const
 export type R305AWMutatorName = keyof typeof R305_AW_VARIANTS
 type V = (typeof R305_AW_VARIANTS)['misframeUnauthMultipart'][number]
@@ -43,6 +49,10 @@ function misframed(body: string, v: V): string | null {
   const [before, part] = [body.slice(0, at), body.slice(at + delimiter.length)]
   if (v === 'bare_lf_delimiter') return `${before}${CRLF}${line}\n${part}`
   if (v === 'padded_delimiter') return `${before}${CRLF}${line} ${CRLF}${part}`
+  if (v === 'spaced_part_name') {
+    const named = part.replace('; name="', '; name = "')
+    return named === part ? null : `${before}${delimiter}${named}`
+  }
   const headerEnd = part.indexOf(CRLF)
   if (headerEnd === part.indexOf(`${CRLF}${CRLF}`)) return null
   return `${before}${delimiter}${part.slice(0, headerEnd)}\n${part.slice(headerEnd + 2)}`
