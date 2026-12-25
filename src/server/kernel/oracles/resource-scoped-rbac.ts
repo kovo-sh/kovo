@@ -186,9 +186,7 @@ const granted = (f: Fx): boolean => servesSubstantive(f, 'credit') && settled(f)
  * readback. A read probe stays substantive (`granted`).
  */
 const probeGranted = (v: V, f: Fx): boolean =>
-  f.isReadOperation
-    ? granted(f)
-    : writeAcknowledgement(f, v.responseText(f)).kind !== 'unobserved'
+  f.isReadOperation ? granted(f) : writeAcknowledgement(f, v.responseText(f)).kind !== 'unobserved'
 const write = (f: Fx): boolean => !f.isReadOperation && mutationMayHaveCommitted(f)
 const by = (f: Fx, actor: string): boolean => norm(f.canonicalActor) === actor
 /** Served object: canonical response JSON, else the complete raw response text (`null`: neither shown, or exhausted). */
