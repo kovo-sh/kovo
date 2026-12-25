@@ -58,7 +58,6 @@ export type {
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { runInteractiveLoginCapture } from './browser-session-auth-capture.ts'
 import { bindCaptureEscrowHost } from './browser-session-auth-escrow.ts'
-import { bindBrowserSessionPersonaHost } from './browser-session-auth-persona.ts'
 import { refreshBrowserSessionWith } from './browser-session-auth-refresh.ts'
 import type { BrowserSessionRefreshHost } from './browser-session-auth-refresh.ts'
 import { classifyCapturedOriginsWithIdpHosts } from './browser-session-auth-interactive.ts'
@@ -132,11 +131,6 @@ export const DEFAULT_REFRESH_SETTLE_MS = 2_500
 export const DEFAULT_REFRESH_TIMEOUT_MS = 20_000
 export const MAX_CONCURRENT_CAPTURES = 4
 
-/** At most 32 non-empty operator-approved IdP origin entries are considered per persona metadata update. */
-function boundIdpOriginEntries(origins: readonly string[]): string[] {
-  return origins.slice(0, 32)
-}
-
 bindCaptureEscrowHost(
   Object.freeze({
     DEFAULT_CAPTURE_ESCROW_TTL_MS,
@@ -148,7 +142,6 @@ bindCaptureEscrowHost(
     startInteractiveLoginCapture,
   }),
 )
-bindBrowserSessionPersonaHost(Object.freeze({ boundIdpOriginEntries }))
 
 export interface StartInteractiveCaptureOptions {
   projectId: string

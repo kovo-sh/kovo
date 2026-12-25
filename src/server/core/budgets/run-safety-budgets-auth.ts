@@ -44,3 +44,12 @@ export const CREDENTIAL_PROVENANCE_BUDGET = Object.freeze({
    */
   settleDeadlineMs: 1_000,
 })
+
+/**
+ * Physical OOM ceiling on one persona session snapshot, as UTF-8 bytes of its normalized JSON (cookies, headers, web
+ * storage and IndexedDB together). It stays well under Chromium's 100 MiB DevTools message, which closes the browser. A
+ * snapshot past it is refused whole with `custody.snapshot.budget_exceeded`; no single entry is ever dropped for size.
+ */
+export const PERSONA_SESSION_SNAPSHOT_BUDGET = Object.freeze({
+  maxSerializedBytes: 16 * 1024 * 1024,
+})

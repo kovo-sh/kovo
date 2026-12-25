@@ -2,8 +2,7 @@
  * Browser-session persona persistence (split from `browser-session-auth.ts`): register/update a
  * `browser_session` persona from an operator action (redeeming the single-use capture escrow token) and
  * persist its login metadata (`verifyOrigin`, `verifyPath`, approved `idpOrigins`). Every origin is validated
- * for the project environment and admitted through the project scope before it is stored. The facade keeps
- * the bounded IdP-origin intake and binds it here once at load through {@link bindBrowserSessionPersonaHost}.
+ * for the project environment and admitted through the project scope before it is stored.
  */
 import { assetOriginForEnvironment } from '../../../domain.ts'
 import type { PersonaLoginConfig, PersonaPrivilege } from '../../../domain.ts'
@@ -20,28 +19,6 @@ import type { BrowserSessionLoginConfig } from '../custody/vault.ts'
 import { defaultCustodyVault as custodyVault } from '../custody/spi.ts'
 import { getCaptureEscrowStore } from './browser-session-auth-escrow.ts'
 import type { CaptureEscrowStore } from './browser-session-auth-escrow.ts'
-
-/** Facade-owned bounds applied to operator-supplied persona metadata. */
-export interface BrowserSessionPersonaHost {
-  /** Bounded intake of non-empty operator-approved IdP origin entries. */
-  readonly boundIdpOriginEntries: (origins: readonly string[]) => string[]
-}
-
-let boundBrowserSessionPersonaHost: BrowserSessionPersonaHost | undefined
-
-/** Bound exactly once by the `browser-session-auth.ts` facade at module load. */
-export function bindBrowserSessionPersonaHost(host: BrowserSessionPersonaHost): void {
-  boundBrowserSessionPersonaHost = host
-}
-
-function browserSessionPersonaHost(): BrowserSessionPersonaHost {
-  if (!boundBrowserSessionPersonaHost) {
-    throw new Error(
-      'Browser session persona host is not bound; import it through boundary/auth/browser-session-auth.ts.',
-    )
-  }
-  return boundBrowserSessionPersonaHost
-}
 
 function validateBrowserPersonaOrigins(
   environment: 'public' | 'local-lab',
@@ -87,7 +64,6 @@ function persistBrowserSessionLoginMeta(
     idpOrigins?: readonly string[] | null
   },
 ): void {
-  const { boundIdpOriginEntries } = browserSessionPersonaHost()
   const project = db.project(projectId)
   const row = readProjectPersonaLoginConfig(db, projectId, personaId)
   if (!row) throw new Error('Persona not found.')
@@ -123,9 +99,7 @@ function persistBrowserSessionLoginMeta(
         ...new Set(
           validateBrowserPersonaOrigins(
             project.environment,
-            boundIdpOriginEntries(
-              meta.idpOrigins.filter(o => typeof o === 'string' && o.trim().length > 0),
-            ),
+            meta.idpOrigins.filter(o => typeof o === 'string' && o.trim().length > 0),
           ),
         ),
       ]

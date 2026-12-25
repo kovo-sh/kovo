@@ -217,6 +217,7 @@ export const SECONDARY_FK_SCAN_BUDGETS = {
 } as const
 export { PHASE0_ROOT_PROBE_BUDGETS } from './core/budgets/run-safety-budgets-transport.ts'
 export { REQUEST_BODY_MAX_BYTES } from './core/budgets/request-body-budget.ts'
+export { PERSONA_SESSION_SNAPSHOT_BUDGET } from './core/budgets/run-safety-budgets-auth.ts'
 // ---- C58 W0: compose-lab boot wire / memory / disk ceilings (`core/budgets/run-safety-budgets-lab.ts`) ----
 export {
   DB_PLANT_READ_MAX_COMPOUND_TERMS,

@@ -60,10 +60,13 @@ const JSON_LITERAL_TOKENS: Readonly<Record<JsonLiteralToken, true>> = {
   false: true,
   null: true,
 }
-/** One RFC 6265 `cookie-pair`: a `token` name (bounded) `=` a value free of `;` / CR / LF. */
+/**
+ * One `cookie-pair`: a `token` name, also bracketed (`app[session]`), `=` a value free of `;` / CR / LF. Narrower than
+ * the custody cookie-name grammar on purpose: a URL or JSON secret that holds a `=` must stay one whole needle.
+ */
 const isSingleCookiePair = (text: string): boolean =>
-  // @syntactic-regex: rfc RFC 6265 §4.1.1 cookie-pair — RFC 9110 §5.6.2 tchar token name
-  /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}=[^;\r\n]*$/.test(text)
+  // @syntactic-regex: rfc RFC 6265 §4.1.1 cookie-pair — RFC 9110 §5.6.2 tchar token name, `[` and `]`
+  /^[!#$%&'*+\-.^_`|~0-9A-Za-z[\]]+=[^;\r\n]*$/.test(text)
 const isQuoteChar = (ch: string | undefined): boolean => ch === '"' || ch === "'"
 /** Drop one leading and one trailing quote character (`"` or `'`, independently) from a cookie value. */
 function stripEdgeQuotes(value: string): string {
