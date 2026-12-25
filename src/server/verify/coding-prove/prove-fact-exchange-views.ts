@@ -57,9 +57,9 @@ export function roundFactExchanges(
   state: RoundState,
 ): (RawFactExchangeInput &
   HostOrderFields & {
-  readonly wireAuthCustody: WireAuthCustodyPlane
-  readonly armIdentity: Readonly<HostArmIdentity>
-})[] {
+    readonly wireAuthCustody: WireAuthCustodyPlane
+    readonly armIdentity: Readonly<HostArmIdentity>
+  })[] {
   const factLog = evidenceFactLog(core.evidence)
   const out = state.exchanges.map(ex => {
     const fact = factLog?.getExchange(ex.exchangeId)
