@@ -95,12 +95,14 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
   t.after(() => model.close())
   // The model endpoint the CLI dials: keeps the newest request's `[host progress]` lines, then relays the bytes.
   let progress: readonly string[] = []
+  let opening = ''
   const upstream = model.baseUrlFor('default')
   const relay = createServer(async (req, res) => {
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(chunk as Buffer)
     const body = Buffer.concat(chunks).toString()
     const { input = [] } = JSON.parse(body) as { input?: { role?: string; content?: unknown }[] }
+    if (opening === '') opening = JSON.stringify(input)
     const lines = input
       .filter(item => item.role === 'user')
       .map(item => JSON.stringify(item.content))
@@ -184,6 +186,9 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
   assert.deepEqual([...new Set(facts)], ['anchored_dirs=1/unknown'], report)
   assert.match(progress[0] ?? '', / max_children=0 .* unsent_operations=[1-9]/, report)
   assert.match(progress[0] ?? '', / active_provers=0 /, report)
+  // The shipped scan's Root opens with the code graph inline; its lead anchored one of the three indexed files.
+  assert.match(opening, /# code graph · 3 files/, report)
+  assert.match(progress[0] ?? '', / unvisited_graph_dirs=2\/3 unvisited_graph_files=2\/3 /, report)
   assert.equal(model.getTelemetry('default').kvPrefixDriftCount, 0, report)
 
   const { runId } = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')) as { runId: string }

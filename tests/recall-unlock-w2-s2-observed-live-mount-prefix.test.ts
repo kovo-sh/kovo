@@ -112,6 +112,8 @@ describe('dynamic surfacing', () => {
       'mounts',
       'declared_spec_ops',
       'unanchored_sibling_files',
+      'unvisited_graph_dirs',
+      'unvisited_graph_files',
     ])
   })
 })

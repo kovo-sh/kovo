@@ -40,8 +40,8 @@ export interface AppPreludeFreeze {
 }
 
 /** The plane facts line, plus the `kovo-graph` facts once the run has a code graph. */
-const planeSections = (plane: RunSharedPlane, kind: SwarmSessionKind): string[] =>
-  [renderSharedPlaneFacts(plane), codeGraphOpeningLine(plane, kind)].filter(Boolean)
+const planeSections = (plane: RunSharedPlane): string[] =>
+  [renderSharedPlaneFacts(plane), codeGraphOpeningLine(plane)].filter(Boolean)
 
 const frozenAs = (prior: AppPreludeState, text: string): AppPreludeFreeze => ({
   prior,
@@ -53,7 +53,7 @@ const frozenAs = (prior: AppPreludeState, text: string): AppPreludeFreeze => ({
 export function freezeAppPrelude(plane: RunSharedPlane, appNote: string): AppPreludeFreeze {
   const path = join(plane.hostDir, APP_PRELUDE_FILE)
   if (existsSync(path)) return frozenAs('frozen', readFileSync(path, 'utf8'))
-  const text = [...planeSections(plane, 'child_verify'), redact(appNote.trim())]
+  const text = [...planeSections(plane), redact(appNote.trim())]
     .filter(Boolean)
     .join('\n')
   mkdirShared(plane.hostDir)
@@ -70,7 +70,7 @@ export function sharedOpeningHead(
   kind: SwarmSessionKind,
   counter: SwarmCounter,
 ): { readonly head: string; readonly update: string } {
-  const current = planeSections(plane, kind)
+  const current = planeSections(plane)
   switch (kind) {
     case 'root':
       return { head: current.join('\n'), update: '' }

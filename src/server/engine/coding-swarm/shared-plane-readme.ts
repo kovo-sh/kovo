@@ -159,7 +159,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "'source_attested'], authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
       'locationTemplate, workerId, roundId, exchangeId}], proofs: [{phase, oracle, persona, outcome, reasonCode, ' +
       'receiptId, attempts}], liveExemplar}], mounts: [{kind, origin, path}], anchoredDirs, declared_spec_ops, ' +
-      'unanchored_sibling_files: [path]}',
+      'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null} ' +
+      '(unvisited: indexed by the code graph, named by no verified file:line; null: no code graph)',
     oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,
   },
   {

@@ -25,7 +25,7 @@ import type { RunSharedPlane } from './run-artifacts.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
-import type { RouteLedgerTally, SurfaceCoverage } from './seam-surface-adapter.ts'
+import type { RouteLedgerTally, SurfaceCoverage, UnvisitedGraphTally } from './seam-surface-adapter.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
 import type { WorkerModeCounts } from './worker-mode.ts'
@@ -191,7 +191,7 @@ export interface RootFooterFacts {
   readonly refusedWrites: number
   /** Source directories a verified anchor names, of the checkout's live ones (`anchored_dirs`). */
   readonly anchoredDirs: AnchoredDirShare
-  /** Raw surface-ledger counts, `route_ledger` through `unanchored_sibling_files` (only the last is elided at zero). */
+  /** Raw surface-ledger counts, `route_ledger` through `unvisited_graph_files` (see `rootFooterSegments` for what is elided). */
   readonly surface: RouteLedgerTally
   /** Path commands read the latest `route-coverage.json` spill at (`null`: none written yet). */
   readonly routeCoverageFile: string | null
@@ -234,10 +234,26 @@ const spaced = (key: RootFooterKey, text: string): RootFooterSegment[] =>
 const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
   n === 0 ? [] : [{ key, text: `${key}=${n}` }]
 
+/** `unvisited_graph_dirs=<n>/<indexed> unvisited_graph_files=<n>/<indexed>`, zeros included; elided without a graph. */
+const unvisitedGraph = (g: UnvisitedGraphTally | null): RootFooterSegment[] =>
+  g === null
+    ? []
+    : [
+        {
+          key: 'unvisited_graph_dirs',
+          text: `unvisited_graph_dirs=${g.unvisitedDirs}/${g.indexedDirs}`,
+        },
+        {
+          key: 'unvisited_graph_files',
+          text: `unvisited_graph_files=${g.unvisitedFiles}/${g.indexedFiles}`,
+        },
+      ]
+
 /**
  * The footer's segments in render order. Elided segments (`active_finders`, `unassigned_leads`, `uncollected_reports`,
  * `transport_error_unresolved`, `reject_split`, `status_403`,
- * `board_leads`, `refused_writes`, `unanchored_sibling_files`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill). `active_provers`, `proves_run`,
+ * `board_leads`, `refused_writes`, `unanchored_sibling_files`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill,
+ * `unvisited_graph_*` on a run without a code graph). `active_provers`, `proves_run`,
  * `anchored_dirs` (`0/0` on a black-box run), `unsent_operations`, `live_routes`, `verbs_sent` and
  * `declared_spec_ops` always render, zeros included.
  */
@@ -285,6 +301,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     { key: 'verbs_sent', text: renderVerbsSent(f.surface) },
     { key: 'declared_spec_ops', text: `declared_spec_ops=${f.surface.declaredSpecOps}` },
     ...counted('unanchored_sibling_files', f.surface.unanchoredSiblingFiles),
+    ...unvisitedGraph(f.surface.codeGraph),
     ...(f.routeCoverageFile === null
       ? []
       : [{ key: 'route_coverage' as const, text: `route_coverage=${f.routeCoverageFile}` }]),
