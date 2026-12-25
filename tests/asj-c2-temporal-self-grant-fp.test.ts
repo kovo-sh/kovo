@@ -337,7 +337,13 @@ ${extra.end ?? ''}
 `
 }
 
-async function proveSelfGrant(t: TestContext, binds: Binds, script: string) {
+/** `vaultOf`: the persona whose vault credential the broker bound to a hop of the labelled persona (its own by default). */
+async function proveSelfGrant(
+  t: TestContext,
+  binds: Binds,
+  script: string,
+  vaultOf: (persona: string) => string = p => p,
+) {
   const roles: Record<string, string> = {}
   const origin = await serveApp(t, binds, roles)
   const counters: string[] = []
@@ -371,7 +377,7 @@ async function proveSelfGrant(t: TestContext, binds: Binds, script: string) {
       actorTenant: [...PERSONAS, GHOST].find(p => p.id === persona)?.tenant ?? null,
       // Live `recordV9Exchange` custody: the sealed broker wire-auth atoms, persona bound only on a persona hop.
       wireAuthCustody: wireAuthCustodyOf({
-        persona: anon ? null : persona,
+        persona: anon ? null : vaultOf(persona),
         headers,
         url,
         setCookie: res.headers.getSetCookie(),
@@ -413,6 +419,15 @@ describe('ASJ-C2 tag-free self_role_grant on a real loopback host', () => {
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data', r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.grantedAfter_not_2xx', r.brief)
+  })
+
+  test('self_grant_superior_vault_alias: a superior the broker bound to the principal is no superior', async t => {
+    // The label says `owner`, the sealed custody says principal_a's own vault credential opened `G`: no second principal
+    // ever controlled `G`, so the grant proves nothing.
+    const r = await proveSelfGrant(t, true, taglessScript(), p => (p === 'owner' ? 'alice' : p))
+    assert.equal(r.out.confirmed, false, r.brief)
+    assert.ok(r.counters.includes('coding_prove.self_grant.kernel_evaluated'), r.brief)
+    assert.equal(r.out.failedStage, 'prior_gate_access', r.brief)
   })
 
   test('self_grant_tagless_restore_write: a restore write after the probe never binds a probe', async t => {

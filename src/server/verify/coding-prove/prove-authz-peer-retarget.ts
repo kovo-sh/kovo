@@ -33,6 +33,7 @@ import {
   type ProveRbacSettlementResult,
 } from './prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import { sealJudgment, type SettlementPlan } from './projector/sealed-settlement.ts'
 import {
   inferPathTemplate,
@@ -73,6 +74,8 @@ export async function settleTenantWideRbac(
     kernelSnapshots: core.kernelSnapshots,
     originQuiesce: (window: readonly RecordedProveExchange[], mode: string) =>
       roundQuiesceWindowOf(core, state, window, mode, 'rbac', []),
+    sealEnvelope: (onCounter: ProveHostCore['onCounter']) =>
+      sealRoundEnvelope({ ...core, onCounter }, state),
     hostOrder: (id: string) => roundHostOrder(state, id),
     wireAuthCustodyOf: (id: string) => factLogWireAuthCustody(core, id),
     armIdentityOf: (id: string) => factLogArmIdentity(core, id),
