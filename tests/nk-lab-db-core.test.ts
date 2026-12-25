@@ -45,7 +45,10 @@ function exec(file: string, sql: string): void {
 }
 
 /** `intercept` answers a statement in place of the engine (an older release's version), or null to run it. */
-function sqlitePlant(file: string, intercept: (sql: string) => string | null = () => null): DbPlant {
+function sqlitePlant(
+  file: string,
+  intercept: (sql: string) => string | null = () => null,
+): DbPlant {
   return createDbPlant(
     { engine: 'sqlite', container: 'ctr-app', file },
     {
@@ -124,16 +127,18 @@ describe('R5C-01: binary primary keys', () => {
     assert.notEqual(await digestOf(plant), before)
   })
 
-  test('server engines hex exactly the catalog-typed binary columns', () => {
+  test('server catalogs attest the binary types; only a binary column reads as hex', () => {
+    const types = "('binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob')"
     for (const engine of ['mysql', 'mariadb'] as const) {
       const d = dialectOf(engine)
-      for (const type of ['binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob'])
-        assert.equal(d.operand('`id`', type), 'LOWER(HEX(`id`))', type)
-      for (const type of ['varchar', 'text', 'int', 'json'])
-        assert.equal(d.operand('`id`', type), '`id`', type)
+      assert.ok(d.introspection.columns.includes(`'bin', CASE WHEN c.DATA_TYPE IN ${types}`))
+      assert.equal(d.operand('`id`', true), 'LOWER(HEX(`id`))')
+      assert.equal(d.operand('`id`', false), '`id`')
     }
-    assert.equal(dialectOf('postgres').operand('"id"', 'bytea'), `encode("id", 'hex')`)
-    assert.equal(dialectOf('postgres').operand('"id"', 'uuid'), '"id"')
+    const pg = dialectOf('postgres')
+    assert.ok(pg.introspection.columns.includes("'bin', CASE WHEN c.data_type = 'bytea'"))
+    assert.equal(pg.operand('"id"', true), `encode("id", 'hex')`)
+    assert.equal(pg.operand('"id"', false), '"id"')
   })
 
   test('a mysql read of a BINARY(16) key selects and matches its hex', async () => {
@@ -144,6 +149,7 @@ describe('R5C-01: binary primary keys', () => {
       ty,
       cls,
       len: null,
+      bin: ty === 'binary' ? 1 : 0,
       fill: 'nullable',
     })
     const plant = createDbPlant(server('mysql'), {
@@ -234,20 +240,32 @@ describe('R5C-02 / R5C-06: the Postgres catalog', () => {
           ])
         if (sql.includes("contype = 'p'"))
           return JSON.stringify(
-            ['users', 'public."a.b"', 'billing.users', 'billing.invoices'].map(t => ({ t, c: 'id', seq: 1 })),
+            ['users', 'public."a.b"', 'billing.users', 'billing.invoices'].map(t => ({
+              t,
+              c: 'id',
+              seq: 1,
+            })),
           )
         if (sql.includes('information_schema.columns'))
           return JSON.stringify([
             ...cols('users', 'public', 'users', ['id', 'name']),
             ...cols('public."a.b"', 'public', 'a.b', ['id']),
             ...cols('billing.users', 'billing', 'users', ['id', 'name']),
-            ...cols('billing.invoices', 'billing', 'invoices', ['id', 'user_id', 'author_id', 'memo']),
+            ...cols('billing.invoices', 'billing', 'invoices', [
+              'id',
+              'user_id',
+              'author_id',
+              'memo',
+            ]),
           ])
         const db = new DatabaseSync(':memory:')
         try {
           db.exec(`ATTACH '${pub}' AS public; ATTACH '${billing}' AS billing;`)
           const lite = sql
-            .replace(/convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g, "CAST(X'$1' AS TEXT)")
+            .replace(
+              /convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g,
+              "CAST(X'$1' AS TEXT)",
+            )
             .replaceAll('json_agg(', 'json_group_array(')
             .replaceAll('json_build_object(', 'json_object(')
             .replaceAll("'[]'::json", "'[]'")
@@ -288,7 +306,10 @@ describe('R5C-02 / R5C-06: the Postgres catalog', () => {
     const { plant } = twoSchemas('plant')
     const cell = { table: 'billing.invoices', pk: '7', column: 'memo' }
     const under = (pk: string) =>
-      ({ cell, scope: { kind: 'cross_tenant', tenantRoot: { table: 'billing.users', pk } } }) as const
+      ({
+        cell,
+        scope: { kind: 'cross_tenant', tenantRoot: { table: 'billing.users', pk } },
+      }) as const
     assert.equal((await plant.plant(under('2'), signal)).kind, 'refused')
     assert.deepEqual(await plant.readback(cell, signal), { kind: 'value', value: 'due' })
     const out = await plant.plant(under('1'), signal)
@@ -299,7 +320,8 @@ describe('R5C-02 / R5C-06: the Postgres catalog', () => {
 
   test('a write outside the current schema moves the relation read; no write leaves it equal', async () => {
     const { plant, billing } = twoSchemas('digest')
-    const memo = () => plant.scanRows([{ table: 'billing.invoices', columns: ['id', 'memo'] }], signal)
+    const memo = () =>
+      plant.scanRows([{ table: 'billing.invoices', columns: ['id', 'memo'] }], signal)
     const before = await memo()
     assert.deepEqual(await memo(), before)
     exec(billing, "UPDATE invoices SET memo = 'paid'")

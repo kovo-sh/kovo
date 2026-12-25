@@ -85,6 +85,8 @@ export function buildSchemaGraph(
       declaredType: str(r, 'ty', 'columns'),
       valueClass: valueClass(r, 'cls', 'columns'),
       maxLength: len,
+      // SQLite renders none: its text form reads each cell's own storage class.
+      binary: r['bin'] !== undefined && num(r, 'bin', 'columns') === 1,
       fill: columnFill(r, 'fill', 'columns'),
     })
   }

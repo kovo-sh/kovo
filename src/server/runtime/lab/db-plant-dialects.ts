@@ -12,10 +12,10 @@ import type { DbEngine } from './db-plant.ts'
 interface Dialect {
   readonly ident: (name: string) => string
   /**
-   * The operand every text form / comparison below takes for a column of catalog type `declaredType`: a binary-typed
-   * column as its lowercase hex (its raw bytes are no valid text), any other column as is.
+   * The operand every text form / comparison below takes for a column: a `binary` one (`DbColumnSchema.binary`) as its
+   * lowercase hex (its raw bytes are no valid text), any other column as is.
    */
-  readonly operand: (column: string, declaredType: string) => string
+  readonly operand: (column: string, binary: boolean) => string
   /** Text literal of `value`, hex-encoded so no byte of it is SQL syntax. */
   readonly text: (value: string) => string
   /** `column` rendered as text (the form `DbRowRef.pk` and readbacks carry). */
@@ -192,7 +192,7 @@ function pgJsonObject(pairs: readonly (readonly [string, string])[]): string {
 
 const POSTGRES: Dialect = {
   ident: doubleQuoted,
-  operand: (c, declaredType) => (declaredType === 'bytea' ? `encode(${c}, 'hex')` : c),
+  operand: (c, binary) => (binary ? `encode(${c}, 'hex')` : c),
   text: v => `convert_from(decode('${hex(v)}', 'hex'), 'UTF8')`,
   asText: c => `CAST(${c} AS text)`,
   equals: (c, v) => `${pgBinaryText(c)} = convert_from(decode('${hex(v)}', 'hex'), 'UTF8')`,
@@ -205,9 +205,9 @@ const POSTGRES: Dialect = {
   typed: (type, v) => `CAST(convert_from(decode('${hex(v)}', 'hex'), 'UTF8') AS ${type})`,
   introspection: {
     columns:
-      "SELECT COALESCE(json_agg(json_build_object(" +
+      'SELECT COALESCE(json_agg(json_build_object(' +
       `'t', ${pgTableKey('cl', 'ns')}, 'ns', ns.nspname, 'rel', cl.relname, ` +
-      "'c', c.column_name, 'ty', c.data_type, " +
+      "'c', c.column_name, 'ty', c.data_type, 'bin', CASE WHEN c.data_type = 'bytea' THEN 1 ELSE 0 END, " +
       `'len', c.character_maximum_length, 'fill', ${PG_FILL}, 'cls', ${PG_VALUE_CLASS})), '[]'::json) ` +
       'FROM information_schema.columns AS c ' +
       'JOIN pg_catalog.pg_namespace AS ns ON ns.nspname = c.table_schema ' +
@@ -223,7 +223,7 @@ const POSTGRES: Dialect = {
         `'rt', ${pgTableKey('rcl', 'rns')}, 'rc', ra.attname`,
     ),
     uniqueKeys:
-      "SELECT COALESCE(json_agg(json_build_object(" +
+      'SELECT COALESCE(json_agg(json_build_object(' +
       `'t', ${pgTableKey('cl', 'ns')}, 'k', ic.relname, 'seq', k.seq, ` +
       "'c', a.attname)), '[]'::json) FROM pg_catalog.pg_index AS i " +
       'JOIN pg_catalog.pg_class AS cl ON cl.oid = i.indrelid JOIN pg_catalog.pg_class AS ic ON ic.oid = i.indexrelid ' +
@@ -265,19 +265,13 @@ const MYSQL_FILL =
   "WHEN c.IS_NULLABLE = 'YES' AND (c.COLUMN_DEFAULT IS NULL OR c.COLUMN_DEFAULT = 'NULL') THEN 'nullable' " +
   "WHEN c.COLUMN_DEFAULT IS NULL THEN 'required' ELSE 'engine_filled' END"
 
-/** The catalog `DATA_TYPE`s holding raw bytes: `CAST(... AS CHAR)` of one errors, yields NULL or loses bytes to `?`. */
-const MYSQL_BINARY_TYPES: ReadonlySet<string> = new Set([
-  'binary',
-  'varbinary',
-  'tinyblob',
-  'blob',
-  'mediumblob',
-  'longblob',
-])
+/** Whether the column holds raw bytes: `CAST(... AS CHAR)` of one errors, yields NULL or loses bytes to `?`. */
+const MYSQL_BINARY =
+  "CASE WHEN c.DATA_TYPE IN ('binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob') THEN 1 ELSE 0 END"
 
 const MYSQL: Dialect = {
   ident: name => `\`${name.replaceAll('`', '``')}\``,
-  operand: (c, declaredType) => (MYSQL_BINARY_TYPES.has(declaredType) ? `LOWER(HEX(${c}))` : c),
+  operand: (c, binary) => (binary ? `LOWER(HEX(${c}))` : c),
   text: v => `CONVERT(X'${hex(v)}' USING utf8mb4)`,
   asText: c => `CAST(${c} AS CHAR)`,
   equals: (c, v) => `CAST(CAST(${c} AS CHAR) AS BINARY) = CAST(X'${hex(v)}' AS BINARY)`,
@@ -291,7 +285,7 @@ const MYSQL: Dialect = {
   introspection: {
     columns:
       "SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('t', c.TABLE_NAME, 'c', c.COLUMN_NAME, 'ty', c.DATA_TYPE, " +
-      `'len', c.CHARACTER_MAXIMUM_LENGTH, 'fill', ${MYSQL_FILL}, 'cls', ${MYSQL_VALUE_CLASS}` +
+      `'len', c.CHARACTER_MAXIMUM_LENGTH, 'bin', ${MYSQL_BINARY}, 'fill', ${MYSQL_FILL}, 'cls', ${MYSQL_VALUE_CLASS}` +
       `)), JSON_ARRAY()) FROM ${MYSQL_BASE_COLUMNS}`,
     primaryKeys:
       "SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('t', TABLE_NAME, 'c', COLUMN_NAME, 'seq', ORDINAL_POSITION)), " +

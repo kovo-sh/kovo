@@ -326,16 +326,11 @@ export function tableSql(d: Dialect, graph: DbSchemaGraph, table: string): strin
 }
 
 /** `column` of `table` as the operand the dialect's text forms and comparisons take (binary types as hex). */
-export function columnSql(
-  d: Dialect,
-  graph: DbSchemaGraph,
-  table: string,
-  column: string,
-): string {
+export function columnSql(d: Dialect, graph: DbSchemaGraph, table: string, column: string): string {
   const schema = tableSchemaOf(graph, table).columns.get(column)
   if (schema === undefined)
     throw new Error(`lab db plant: ${JSON.stringify([table, column])} is no column of the graph`)
-  return d.operand(d.ident(column), schema.declaredType)
+  return d.operand(d.ident(column), schema.binary)
 }
 
 export const rowKey = (row: DbRowRef): string => JSON.stringify([row.table, row.pk])

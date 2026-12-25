@@ -133,6 +133,8 @@ export interface DbColumnSchema {
   readonly valueClass: DbValueClass
   /** Declared character length (null: unbounded / not declared). */
   readonly maxLength: number | null
+  /** The catalog types the column as raw bytes (`BINARY` / `BLOB` / `bytea`): SQL reads it as lowercase hex. */
+  readonly binary: boolean
   /** How a fresh row's INSERT fills it (`DbColumnFill`). */
   readonly fill: DbColumnFill
 }
