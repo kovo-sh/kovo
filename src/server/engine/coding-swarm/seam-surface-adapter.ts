@@ -5,7 +5,7 @@
  * never rewritten: workers slice it with `jq` / `rg`). It holds no second copy of the surface: `route-coverage.json`,
  * the footer counts and every differential below are reads of the ledger.
  *
- * A fold returns the arithmetic differentials the new exchanges opened, within one round or across rounds and workers:
+ * A fold returns the arithmetic differentials its operations hold, whichever lane drew the answers, that no fold returned yet:
  * a status-bucket split (unauthenticated against the rest, and among authenticated principals), and a state-changing
  * method answered 2xx for two or more personas. Raw wire facts only (Harness Law 3): no verdict, no coaching, no gate.
  *
@@ -500,7 +500,10 @@ export class RunSurfaceAdapter {
       this.openExchangeAnomalies(ex, identity, fold)
       const by = { persona, status, locationTemplate, workerId, roundId, exchangeId }
       const exemplar = hop === undefined ? null : liveExemplarOf(hop)
-      if (this.sight(identity, by, exemplar)) touched.add(identity.key)
+      this.sight(identity, by, exemplar)
+      // Every operation the round sent to, not only a new answer's: a proof, floor or direct-send hop may have drawn the
+      // same answers first (`recordHop`), and those opened nothing.
+      touched.add(identity.key)
     }
     if (lines.length > 0) {
       mkdirShared(fold.plane) // a workspace-less worker's host-only plane may not exist before its first round
@@ -516,7 +519,7 @@ export class RunSurfaceAdapter {
       for (const { kind, sightings } of differentialsOf(identity, answers, fold.personaCount)) {
         if (this.changed(key, kind, sightings))
           facts.push({ kind, route: this.shownRoute(identity), sightings })
-        // A lead is decided on the operation's FULL sightings at every new one, never on the deduped delta fact.
+        // A lead is decided on the operation's FULL sightings at every fold, never on the deduped delta fact.
         const exchangeIds = sightings.map(s => s.exchangeId)
         const detail = `sightings: ${sightings.map(renderSighting).join(', ')}`
         this.open(identity, { kind, exchangeIds, origin, detail }, ANY_ORACLE)
@@ -528,8 +531,9 @@ export class RunSurfaceAdapter {
 
   /**
    * One tapped, already scrubbed hop (`routeHopOf`). A proof-round hop is a plain sighting at once: it surfaces in the
-   * coverage like an explored route and never settles an operation (only `settleProve` does). An explore hop waits for
-   * `foldExplore`, which sights its round's exchanges.
+   * coverage like an explored route and never settles an operation (only `settleProve` does). It posts no lead: a proof
+   * sends its own controls, so a split there is routine until an explore round visits the operation. An explore hop waits
+   * for `foldExplore`, which sights its round's exchanges.
    */
   recordHop(hop: RouteHop): void {
     const { lane, method, persona, status, exchangeId } = hop
@@ -544,12 +548,12 @@ export class RunSurfaceAdapter {
     this.sight(identified.identity, by, liveExemplarOf(hop))
   }
 
-  /** Record one answer of an operation: `true` when this run had not seen it. */
+  /** Record one answer of an operation (a refused one is counted). */
   private sight(
     { origin, operation }: OperationIdentity,
     s: Omit<SurfaceAnswer, 'authenticated' | 'phase'>,
     liveExemplar: string | null,
-  ): boolean {
+  ): void {
     const { method, path } = spelledOperation(operation.key)
     const authenticated = this.authenticated.has(s.persona)
     const out = this.ledger.recordExchange({
@@ -560,9 +564,7 @@ export class RunSurfaceAdapter {
       authenticated,
       liveExemplar,
     })
-    if (out.kind === 'recorded') return out.fresh
-    this.counter(`route_ledger.${out.reason}`)
-    return false
+    if (out.kind === 'rejected') this.counter(`route_ledger.${out.reason}`)
   }
 
   /** One exchange's structural wire signals: a full-body foreign canary and a `3xx` to the minted redirect canary. */
