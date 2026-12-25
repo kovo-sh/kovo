@@ -29,7 +29,7 @@ function stubDocker(handler: (args: string[], signal: AbortSignal) => Promise<st
 const isCmd = (call: Call, ...head: string[]) => head.every((h, i) => call.args[i] === h)
 const rmTargets = (calls: Call[]) => calls
   .filter(c => isCmd(c, 'container', 'rm', '--force'))
-  .flatMap(c => c.args.slice(3))
+  .flatMap(c => c.args.slice(3).filter(arg => !arg.startsWith('--')))
 
 async function dockerAvailable() {
   try {

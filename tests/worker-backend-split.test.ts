@@ -6,7 +6,7 @@
  *  2. Facade env-default functions read the live host environment at call time; explicit `env` still wins.
  *  3. The auto-pull gate runs before image-reference validation (opt-out stays a zero-Docker no-op).
  *  4. A cold `LinuxWorkerBackend` session round-trips over the NDJSON stdio channel and is reaped on close.
- *  5. Both reapers (owner-scoped `removeInactive` + stale sweep) switch on the 3-way `OwnerLiveness` verdict: `alive`
+ *  5. Both sweeps (owner-scoped + stale) apply the 3-way `OwnerLiveness` verdict: `alive`
  *     is spared, `dead` is reaped, `foreign_ns` waits for the foreign-owner TTL (never read as alive or dead).
  */
 import assert from 'node:assert/strict'
@@ -46,7 +46,6 @@ const FACADE_VALUE_EXPORTS = [
   'dockerEnv',
   'dockerHost',
   'ensureWorkerImageAvailable',
-  'installLiveExitHooks',
   'isOwnerPidAlive',
   'prepareReposMount',
   'prepareSessionScratchDir',
@@ -260,20 +259,15 @@ describe('worker-backend split facade', () => {
     const owned = rowsOf('a')
     const stale = rowsOf('b')
     const createdAt = '2026-11-25 00:00:00 +0000 UTC'
-    // removeInactive columns: id, name, created-at label, CreatedAt, session, owner pid, pid ns, start time.
-    const ownedRows = owned.rows
-      .map(r =>
-        [r.id, owned.name(), r.created, createdAt, 'other-sess', r.pid, r.ns, '50'].join('\t'),
-      )
-      .join('\n')
-    // removeStaleCreated columns: id, name, created-at label, CreatedAt, owner pid, pool, pid ns, start time, session.
-    const staleRows = stale.rows
-      .map(r =>
-        [r.id, stale.name(), r.created, createdAt, r.pid, 'pool', r.ns, '50', 'other-sess'].join(
-          '\t',
-        ),
-      )
-      .join('\n')
+    // Sweep columns: id, name, created-at label, CreatedAt, owner pid, pool, pid ns, start time, session.
+    const listing = ({ rows, name }: ReturnType<typeof rowsOf>) =>
+      rows
+        .map(r =>
+          [r.id, name(), r.created, createdAt, r.pid, 'pool', r.ns, '50', 'other-sess'].join('\t'),
+        )
+        .join('\n')
+    const ownedRows = listing(owned)
+    const staleRows = listing(stale)
     const removed: string[] = []
     const backend = new LinuxWorkerBackend({
       workspace: { id: 'ws-owner-liveness', directory: tmpdir() },
