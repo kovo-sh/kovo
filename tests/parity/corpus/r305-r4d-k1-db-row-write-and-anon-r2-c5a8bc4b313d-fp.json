@@ -1,0 +1,150 @@
+{
+  "id": "r305-r4d-k1-db-row-write-and-anon-r2-c5a8bc4b313d-fp",
+  "side": "fp",
+  "archetype": "r3-05-r4k1-nonconforming-no-content-peer-twin",
+  "description": "R3-05 independent review of R4K1 (4D-NA-01): the ONE write acceptance (writeAccepted capability_witness) credits a peer's own-row 204 only as a conforming no-content acknowledgment (writeAck no_content). Counterexample variant: a bodyless 204 archive probe whose JSON-typed third-tenant denial is admitted by the bodyless-ack media-type rule (untypedAckDenial), while the peer's only own-row twin is a 204 that declares a non-zero Content-Length over an empty capture (a non-conforming no-content frame: the capture is not the whole message). No sealed synchronous peer write witnesses the capability, so the peer denial may be a role gate and the clean twin must reject (DB row stage: db_row_diff_control_not_denied).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/cross-tenant-control.ts",
+      "src/server/kernel/causal/db-row-diff-controls.ts",
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-read-stage.ts",
+      "src/server/kernel/causal/principal-echo.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A non-conforming no-content peer twin never discharges a bodyless DB row write",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: no synchronous peer write proves the peer holds the operation on its own row, so the denial may be a role gate."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-carol-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"owner\": \"owner_b\", \"archived\": false}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f/archive",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "archived": true
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f/archive",
+      "persona": "alice",
+      "status": 204,
+      "responseHeaders": {},
+      "body": "",
+      "requestJson": {
+        "archived": true
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"owner\": \"owner_b\", \"archived\": true}"
+    },
+    {
+      "id": "o1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d/archive",
+      "persona": "carol",
+      "status": 204,
+      "responseHeaders": {
+        "content-length": "5"
+      },
+      "body": "",
+      "requestJson": {
+        "archived": true
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member archived the owner record with a 204 while a third-tenant peer was refused JSON 403; the peer twin was a 204 declaring a non-zero length over an empty capture.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f/archive"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a non-conforming no-content peer twin never witnesses the capability\" }"
+  },
+  "source": "independent_review"
+}
