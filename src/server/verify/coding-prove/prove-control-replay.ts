@@ -34,7 +34,7 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
-import { replayProveWireBody } from './prove-wire-body.ts'
+import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 import { effectiveRoundSignal, HOST_SETTLE_TIMER } from './prove-round-lifecycle.ts'
 import { PROVE_SETTLE_POLL_INTERVAL_MS } from '../../run-safety-budgets.ts'
 

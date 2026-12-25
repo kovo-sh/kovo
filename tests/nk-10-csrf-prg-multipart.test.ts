@@ -14,10 +14,10 @@ import {
   requestBodyViewOf,
   requestJsonOf,
 } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
+import type { ProveWireBody } from '../src/server/verify/coding-prove/prove-http-body.ts'
 import {
   proveWireBodyTranscript,
-  type ProveWireBody,
-} from '../src/server/verify/coding-prove/prove-wire-body.ts'
+} from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 

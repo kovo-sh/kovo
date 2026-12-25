@@ -18,7 +18,7 @@
 import { createHash } from 'node:crypto'
 import { BrokerCircuitOpen, BrokerDenied } from '../../boundary/transport/broker.ts'
 import { hardMaxBodyBytes } from '../../boundary/transport/broker-types.ts'
-import { readCompleteBrokerBody } from '../../boundary/transport/broker-captured-body.ts'
+import { readCompleteBrokerBody } from '../../boundary/transport/broker-response-custody.ts'
 import {
   EXPLICIT_DENYLIST_PATH_RULE,
   type AdmissionReasonCode,

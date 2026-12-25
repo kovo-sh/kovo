@@ -43,7 +43,7 @@ import type {
   RoundState,
 } from '../../prove-round-state.ts'
 import { recordProveNote, type ProveHttpRequest } from '../../prove-sandbox-api.ts'
-import { replayProveWireBody } from '../../prove-wire-body.ts'
+import { replayProveWireBody } from '../../prove-recorded-wire-body.ts'
 import { withSubRound } from '../sub-round.ts'
 
 export type StoredSinkStep =

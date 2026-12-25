@@ -45,7 +45,7 @@ import {
   routeCircuitKey,
   routeScopeForHop,
 } from './broker-types.ts'
-import { capturedBodyText, readCompleteBrokerBody } from './broker-captured-body.ts'
+import { capturedBodyText, readCompleteBrokerBody } from './broker-response-custody.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { ExchangeJarLineage } from './broker-jar-incarnation.ts'
 

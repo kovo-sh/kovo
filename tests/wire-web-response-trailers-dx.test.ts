@@ -30,7 +30,7 @@ import { collectH2Body, h2Headers } from '../src/server/boundary/transport/trans
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { RuntimeHttpResponse } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { ProveHttpBodyError } from '../src/server/verify/coding-prove/prove-http-body.ts'
-import { mapProveWireBodyText } from '../src/server/verify/coding-prove/prove-wire-body.ts'
+import { mapProveWireBodyText } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 import { findHandleSpans } from '../src/server/verify/coding-prove/prove-handle-subst.ts'
 import { mintHandle } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { assertNoForgedMintHandle } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'

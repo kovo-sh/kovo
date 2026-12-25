@@ -10,7 +10,7 @@ import {
   RequestCarrierError,
   type BinaryCarrierProjection,
 } from '../src/server/protocol/request-body-encoder.ts'
-import { binaryCarrierBodyOf } from '../src/server/verify/coding-prove/prove-wire-body.ts'
+import { binaryCarrierBodyOf } from '../src/server/verify/coding-prove/prove-http-body.ts'
 
 test('binary projection union: text / wire kinds encode; an unprojected binary carrier throws', () => {
   const textHeaders: Record<string, string> = {}

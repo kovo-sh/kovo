@@ -430,7 +430,7 @@ export async function openIsolatedLivePage(
         if (deniesOrigin(denied)) blockedOrigins.add(denied.origin)
         entry.recordAttempt(navLedger.recordDenied(denied))
       },
-      onRecord: (record, event) => {
+      onRecord: (record, event, raw) => {
         const exchange = event.exchange
         if (event.assetHydration) return
         if (exchange === null) {
@@ -443,7 +443,7 @@ export async function openIsolatedLivePage(
             inOpener(() => round.onUnrecorded())
           return
         }
-        const exchangeRef = req.onExchange?.(exchange) ?? null
+        const exchangeRef = req.onExchange?.(exchange, raw) ?? null
         // Round ledger: operation-bearing hops only, stamped on the round's clock before Chromium is fulfilled.
         const sentOrder =
           event.hop.admission === null ? undefined : sentTicks.get(event.hop.admission)

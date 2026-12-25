@@ -27,7 +27,7 @@ import {
   temporalDiffAnchorOf,
   temporalSurfaceOf,
 } from '../../prove-temporal-diff-synthesis.ts'
-import { replayProveWireBody } from '../../prove-wire-body.ts'
+import { replayProveWireBody } from '../../prove-recorded-wire-body.ts'
 
 export type TemporalEffectInput = Pick<ProofScriptInput, 'oracle' | 'mode'>
 

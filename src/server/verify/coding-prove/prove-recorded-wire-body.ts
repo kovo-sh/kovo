@@ -1,12 +1,6 @@
 /**
- * Binary request-body carriers for `CodingProveHost` (`layer: verify`).
- *
- * `binaryCarrierBodyOf` is the ONE body projection for a script's binary carriers (`multipart`, `bodyBase64`, a
- * `Uint8Array` `body`), called only by the strict `normalizeProveHttpCall` normalizer. A byte-capable transport
- * (`CodingProveHostOptions.send.byteBodies`) receives them as structured `multipartParts` (`buildMultipartParts`) or
- * canonical `bodyBase64` (`canonicalBodyBase64`), so PNG / PDF / ZIP bytes reach the wire byte-identical; a text-only
- * transport gets the byte-exact UTF-8 projection (`wireTextOfBytes`), failing closed
- * (`binary_body_requires_byte_transport`) on non-UTF-8 bytes.
+ * The sealed wire body of a recorded exchange (`layer: verify`), once `binaryCarrierBodyOf` (`prove-http-body.ts`) has
+ * projected it: text mapping (mint substitution, twins), handle custody, the recorded transcript, and settlement replay.
  *
  * Recorded exchanges carry a secret-free text transcript of the wire body (text part values verbatim for mint-handle
  * custody, binary wire bodies only as a content digest); the wire body itself is sealed on the exchange record
@@ -14,7 +8,6 @@
  */
 import { createHash } from 'node:crypto'
 import { isUtf8 } from 'node:buffer'
-import { isAnyArrayBuffer } from 'node:util/types'
 
 import {
   renderRecordedBody,
@@ -22,19 +15,8 @@ import {
   type RecordedBody,
 } from '../../core/http/body-observation.ts'
 import { isBinaryResource } from '../../core/http/binary-resource.ts'
-import type {
-  RuntimeMultipartPart,
-  RuntimeWireBody,
-} from '../../core/ports/kovo-scan-runtime-http.ts'
-import type { BinaryCarrierProjection } from '../../protocol/request-body-encoder.ts'
-import {
-  buildMultipartBody,
-  buildMultipartParts,
-  canonicalBodyBase64,
-  decodeBodyBase64,
-  ProveHttpBodyError,
-  wireTextOfBytes,
-} from './prove-http-body.ts'
+import type { RuntimeMultipartPart } from '../../core/ports/kovo-scan-runtime-http.ts'
+import { decodeBodyBase64, ProveHttpBodyError, type ProveWireBody } from './prove-http-body.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { remapHostArchive } from './prove-sandbox-archive.ts'
 import { MINT_HANDLE_FRAME_CHARS, MINT_HANDLE_MIN_HEX } from './prove-handle-subst.ts'
@@ -42,53 +24,6 @@ import { carryScriptCall } from './unsat-callsite-table.ts'
 
 /** Byte length of the shortest host mint handle (a shorter plaintext cannot be length-matched). */
 const MINT_HANDLE_MIN_BYTES = MINT_HANDLE_FRAME_CHARS + MINT_HANDLE_MIN_HEX
-
-/** Structured byte-transport body: exactly one of `multipartParts` / `bodyBase64` (never beside a text `body`). */
-export type ProveWireBody = RuntimeWireBody
-
-/**
- * The projected body of a request's binary carrier (`multipart` / `bodyBase64` / `Uint8Array` `body`; the caller has
- * already refused conflicting carriers), or `undefined` when it carries none. `contentType: null` drops any script
- * content type (the byte transport owns the multipart boundary); `force` replaces a script content type.
- * Refusals throw `ProveHttpBodyError` with their structured reason.
- */
-export function binaryCarrierBodyOf(
-  raw: Readonly<Record<string, unknown>>,
-  byteBodies: boolean,
-): BinaryCarrierProjection<ProveWireBody> | undefined {
-  const octet = { contentType: 'application/octet-stream', force: false } as const
-  if (raw['multipart'] !== undefined && raw['multipart'] !== null) {
-    if (byteBodies) {
-      const multipartParts = buildMultipartParts(raw['multipart'])
-      return { kind: 'wire', wire: { multipartParts }, contentType: null, force: true }
-    }
-    const built = buildMultipartBody(raw['multipart'])
-    const text = wireTextOfBytes(built.bytes)
-    return { kind: 'text', text, contentType: built.contentType, force: true }
-  }
-  if (raw['bodyBase64'] !== undefined && raw['bodyBase64'] !== null) {
-    if (byteBodies)
-      return {
-        kind: 'wire',
-        wire: { bodyBase64: canonicalBodyBase64(raw['bodyBase64']) },
-        ...octet,
-      }
-    return { kind: 'text', text: wireTextOfBytes(decodeBodyBase64(raw['bodyBase64'])), ...octet }
-  }
-  const bytes = bodyBytesOf(raw['body'])
-  if (bytes === undefined) return undefined
-  // An empty in-memory byte `body` stays an empty text body on every transport.
-  if (byteBodies && bytes.byteLength > 0) {
-    return { kind: 'wire', wire: { bodyBase64: bytes.toString('base64') }, ...octet }
-  }
-  return { kind: 'text', text: wireTextOfBytes(bytes), ...octet }
-}
-
-/** The bytes of a Fetch `BodyInit` byte carrier (`ArrayBuffer` or any `ArrayBufferView`), else `undefined`. */
-function bodyBytesOf(body: unknown): Buffer | undefined {
-  if (ArrayBuffer.isView(body)) return Buffer.from(body.buffer, body.byteOffset, body.byteLength)
-  return isAnyArrayBuffer(body) ? Buffer.from(body) : undefined
-}
 
 /** The structured wire body a request carries, if any. */
 export function proveWireBodyOf(req: ProveWireBody): ProveWireBody | undefined {

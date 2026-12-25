@@ -45,7 +45,8 @@ import { decodedRequestOf } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { withHostSendFailure, type RejectionArmPolicy } from './support/prove-armer-helpers.ts'
 import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
-import { mapProveWireBodyText, replayProveWireBody, type ProveWireBody } from './prove-wire-body.ts'
+import type { ProveWireBody } from './prove-http-body.ts'
+import { mapProveWireBodyText, replayProveWireBody } from './prove-recorded-wire-body.ts'
 
 /** Why no complete witness was recorded (the `ineligible` counter suffix). */
 export type PrgWitnessIneligible =

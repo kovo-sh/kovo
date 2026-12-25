@@ -20,7 +20,7 @@ import {
   TAR_LAYOUT,
   ZIP_LAYOUT,
 } from '../src/server/verify/coding-prove/prove-sandbox-archive.ts'
-import { mapProveWireBodyText } from '../src/server/verify/coding-prove/prove-wire-body.ts'
+import { mapProveWireBodyText } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
