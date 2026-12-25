@@ -140,7 +140,11 @@ export function evaluateProveFlipGate(
     ...(requested.length === 0 ? ['no case ids requested'] : []),
     ...(report.fpP0 > 0 ? [`fpP0=${report.fpP0} decoy(s) confirmed`] : []),
     ...(report.fpP0 === 0 && !report.gatePassed
-      ? [`twins not explicitly rejected ${report.explicitlyRejectedTwins}/${report.decoysChecked}`]
+      ? [
+          report.decoysChecked === 0
+            ? 'no decoys replayed'
+            : `twins not explicitly rejected ${report.explicitlyRejectedTwins}/${report.decoysChecked}`,
+        ]
       : []),
     ...cases.filter(c => c.status !== 'confirmed').map(c => `${c.caseId} ${c.status}`),
   ]

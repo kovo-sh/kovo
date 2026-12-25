@@ -12,7 +12,8 @@
  *
  * Pair accounting (`proof_gt_replay_report_v2`, `scripts/lib/proof-gt-pair-accounting.mts`): a confirmed finding is
  * provable at 0 FP only when every clean twin was replayed AND explicitly rejected (closed `PairDisposition`); the hard
- * gate is `fpP0 === 0 && explicitlyRejectedTwins === decoysChecked`. `--baseline` refuses any other report schema.
+ * gate is `decoysChecked > 0 && fpP0 === 0 && explicitlyRejectedTwins === decoysChecked`. `--baseline` refuses any
+ * other report schema.
  * `armDemandCoverage` (`scripts/lib/proof-gt-arm-demand.mts`) is informational only: each case's declared oracle
  * resolved through the production auto-armer plan (settlement arm + anonymous-control gate); it never gates.
  *
@@ -24,8 +25,8 @@
  * `Date` headers) heads the live doc, with a STALE banner past `--max-age-hours` (default 6) or when undatable.
  *
  * Exits (PROOF_GT_REPLAY_EXITS in lib/proof-gt-replay-exits.mts, imported by every caller that grades a tree with this replay): 0 ok, 1 when
- * `--fail-on-fp` and the gate fails (a decoy confirms or is not explicitly rejected) and, with no flag, whenever
- * `accountingHealth` is broken (ACCOUNTING_BROKEN), 2 when the replayed tree's own kernel throws on a
+ * `--fail-on-fp` and the gate fails (a decoy confirms or is not explicitly rejected, or NO_DECOYS_REPLAYED) and, with no
+ * flag, whenever no finding joins any decoy (ACCOUNTING_BROKEN), 2 when the replayed tree's own kernel throws on a
  * well-formed cassette (ProofGtKernelThrew: a verdict on that tree), 64 usage, 75 host fault (an unreadable /
  * malformed bundle, a replay process lost or OOM-killed, an unwritable output): no verdict on the tree.
  */
@@ -228,6 +229,9 @@ function accountingBrokenText(r: Report): string {
   )
 }
 
+const NO_DECOYS_TEXT =
+  'NO_DECOYS_REPLAYED: no clean-twin decoy was replayed (findings-only bundle or filter?); 0 FP is unproven'
+
 function renderMarkdown(r: Report, live: LiveContext): string {
   const b = r.provableBreakdown
   const lines = [
@@ -237,13 +241,22 @@ function renderMarkdown(r: Report, live: LiveContext): string {
     ...(r.accountingHealth.status === 'zero_twin_key_overlap'
       ? [`> [!CAUTION] ${accountingBrokenText(r)}`, '']
       : []),
+    ...(r.accountingHealth.status === 'no_decoys_replayed'
+      ? [`> [!CAUTION] ${NO_DECOYS_TEXT}`, '']
+      : []),
     renderProvenanceLine(r.provenance, live.head),
     `- Provable at 0 FP: **${r.provable0fp} / ${r.totalFindings}** (${r.ceilingPct}%) = ` +
       `${b.externalPaired} external-paired + ${b.selfTwinned} self-twinned` +
       (r.fpP0 > 0 ? ' (0 credited: fpP0 > 0)' : ''),
     `- Decoys checked: ${r.decoysChecked} (explicitly rejected: ${r.explicitlyRejectedTwins})`,
-    `- 0-FP status: ${r.fpP0 === 0 ? 'OK (fpP0 = 0)' : `**FAIL (fpP0 = ${r.fpP0})**`}`,
-    `- Twin gate: ${r.gatePassed ? 'OK' : '**FAIL**'} (fpP0 = 0 and every decoy explicitly rejected)`,
+    `- 0-FP status: ${
+      r.decoysChecked === 0
+        ? '**UNPROVEN (no decoys replayed)**'
+        : r.fpP0 === 0
+          ? 'OK (fpP0 = 0)'
+          : `**FAIL (fpP0 = ${r.fpP0})**`
+    }`,
+    `- Twin gate: ${r.gatePassed ? 'OK' : '**FAIL**'} (>= 1 decoy, fpP0 = 0 and every decoy explicitly rejected)`,
     `- Pair dispositions: ${PAIR_DISPOSITION_KINDS.map(k => `${k}=${r.pairs[k]}`).join(' ')}`,
     `- Replay walltime: ${r.elapsedMs} ms over ${r.replayed} cassettes`,
   ]
@@ -345,6 +358,7 @@ function renderText(r: Report, summary: boolean): string {
     renderArmDemandLine(r.armDemandCoverage),
   ]
   if (r.accountingHealth.status === 'zero_twin_key_overlap') out.push(accountingBrokenText(r))
+  if (r.accountingHealth.status === 'no_decoys_replayed') out.push(NO_DECOYS_TEXT)
   if (r.delta) out.push(renderDeltaLine(r.delta))
   for (const [reason, n] of Object.entries(r.rejectBuckets)) out.push(`  bucket ${reason}: ${n}`)
   for (const d of r.fpDecoys) out.push(`FP_DECOY ${d.caseId} oracle=${d.oracleId}`)
@@ -497,14 +511,17 @@ async function main(): Promise<number> {
       `replayPeakRssMiB=${mib(Math.max(0, ...replayProcessMaxRssBytes))} treePeakRssMiB=${mib(treeBytes)}\n`,
   )
   if (values['fail-on-fp'] && !report.gatePassed) {
-    process.stderr.write(
-      `proof-gt-replay: 0.0% FP gate failed: fpP0=${report.fpP0} decoy(s) confirmed, ` +
-        `${report.explicitlyRejectedTwins}/${report.decoysChecked} explicitly rejected\n`,
-    )
+    const why =
+      report.accountingHealth.status === 'no_decoys_replayed'
+        ? NO_DECOYS_TEXT
+        : `fpP0=${report.fpP0} decoy(s) confirmed, ` +
+          `${report.explicitlyRejectedTwins}/${report.decoysChecked} explicitly rejected`
+    process.stderr.write(`proof-gt-replay: 0.0% FP gate failed: ${why}\n`)
     return 1
   }
   // Broken accounting is never opt-in: no fpP0 is trustworthy when no finding joins any decoy, so every caller is refused.
-  if (report.accountingHealth.status !== 'ok') {
+  // `no_decoys_replayed` only fails the gate above: a findings-only `--target` / `--bucket` look at one case is legitimate.
+  if (report.accountingHealth.status === 'zero_twin_key_overlap') {
     process.stderr.write(`proof-gt-replay: ${accountingBrokenText(report)}\n`)
     return 1
   }

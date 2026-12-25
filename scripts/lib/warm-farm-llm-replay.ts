@@ -76,6 +76,8 @@ export interface StartReplayLlmInput {
   readonly origins: readonly string[]
   /** Throwaway profile-source data dir (created; removed by `close()`). */
   readonly dataDir: string
+  /** Credential values that must never reach a request body (`secretLeaksDetected`), besides the replay profile key. */
+  readonly secrets: readonly string[]
 }
 
 /**
@@ -143,11 +145,11 @@ export async function startReplayLlm(input: StartReplayLlmInput): Promise<Replay
     return closed
   }
   try {
-    // The profile key is registered as a secret: it must never surface in a request body on the wire.
+    // The profile key and the caller's credentials are registered: none may surface in a request body on the wire.
     synth.registerSession(REPLAY_SESSION, {
       policy,
       seed: 1,
-      secrets: [key],
+      secrets: [key, ...input.secrets],
       keyOrigins: input.origins,
     })
     const endpoint = synth.baseUrlFor(REPLAY_SESSION)
