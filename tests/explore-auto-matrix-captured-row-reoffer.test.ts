@@ -199,7 +199,6 @@ async function rig(t: Pick<TestContext, 'after'>, twin: Twin) {
       factLog,
       persist: () => `p1c14:browser${(n += 1)}`,
       roleDenialLedger: new LiveRoleDenialLedger({ custodyOf: () => [] }),
-      pageExclusive: () => false,
     })
     const req: BrokerHttpRequest = {
       hopCustody: 'host_choreography',

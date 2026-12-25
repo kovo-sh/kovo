@@ -23,7 +23,6 @@
     "src/server/core/redact/redact-heuristic.ts": 3,
     "src/server/engine/cassette.ts": 3,
     "src/server/engine/live-transcript-writer.ts": 1,
-    "src/server/engine/principal-topology.ts": 1,
     "src/server/evidence-provenance.ts": 2,
     "src/server/kernel/support/stale-privilege-guard.ts": 2,
     "src/server/lab-proxy.ts": 1,

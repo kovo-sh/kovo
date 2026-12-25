@@ -124,7 +124,6 @@ function browserRun() {
     factLog: log,
     persist: () => `page_${(n += 1)}`,
     roleDenialLedger: { recordExchange: () => {}, markOriginTruncated: () => {} },
-    pageExclusive: () => false,
   })
   // A scoped-browser grant spreads the run grant: the hop carries the same scope object.
   const openHop = (grant: { readonly scopePolicy?: never } = { scopePolicy }): BrowserHopDispatch =>

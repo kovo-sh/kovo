@@ -398,13 +398,7 @@ export function closeRunSession(
   const threat = input.threatModel
   if (threat)
     guard('persist_threat_model', () =>
-      persistV9ThreatModel(
-        storage,
-        run,
-        threat.assets,
-        session.approvedCandidateOrigins,
-        threat.confirmedOrigins,
-      ),
+      persistV9ThreatModel(storage, run, session.approvedCandidateOrigins, threat.confirmedOrigins),
     )
   const sweep = input.sweep
   if (sweep)
@@ -415,9 +409,7 @@ export function closeRunSession(
       }),
     )
   if (settleSeeded)
-    guard('settle_seeded_steps', () =>
-      settleV9SeededSteps(storage, run, assignment.id, threat?.assets ?? null),
-    )
+    guard('settle_seeded_steps', () => settleV9SeededSteps(storage, run, assignment.id))
   // Tier 2: every worker settled; select + persist review leads from sealed facts BEFORE the report is written.
   guard('settle_review_leads', () => settleRunSessionLeads(graph, run, session.confirmedOperations))
   // Phase 2 review: a session that still owns the run it settles, or one Phase 1 stopped on its deadline; advisory, CI exit 0.

@@ -453,13 +453,11 @@ test('a cold failback gets the full uncached-prefill allowance, and the switch w
   // The live driver threads the run circuit's rolling p99 through `resolveV9TurnTimeouts`.
   const profile = { ...flashProfile(), thinkingLevel: 'high' as const }
   const live = resolveV9TurnTimeouts(profile, 600_000, undefined, {
-    role: 'reasoning',
     hasBackup: true,
     rollingLatencyP99Ms: 52_000,
   })
   assert.equal(live.firstEventTimeoutMs, 52_000)
   const liveCapped = resolveV9TurnTimeouts(profile, 600_000, undefined, {
-    role: 'reasoning',
     hasBackup: true,
     rollingLatencyP99Ms: 500_000,
   })

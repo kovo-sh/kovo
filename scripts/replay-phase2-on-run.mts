@@ -48,11 +48,7 @@ import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { createPostWorkerAdjudicator } from '../src/server/engine/coding-swarm/post-worker-adjudicator.ts'
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { buildV9LiveSeam } from '../src/server/engine/live-adapters.ts'
-import {
-  bootstrapV9Routes,
-  loadPhase0RuntimeCatalogsFromStorage,
-  mergePhase0CatalogRoutes,
-} from '../src/server/engine/live-bootstrap.ts'
+import { bootstrapV9Routes } from '../src/server/engine/live-bootstrap.ts'
 import { Execution } from '../src/server/execution.ts'
 import { approvedOriginsSet, permitted } from '../src/server/orchestration/execution-grants.ts'
 import { attorneyPoolOf } from '../src/server/orchestration/pinned-repo-reviewer.ts'
@@ -282,11 +278,7 @@ function sessionOf(
     ),
     repoDir,
     intakeSnapshotParent: join(storage.directory, 'tmp', 'intake-pins'),
-    routes: mergePhase0CatalogRoutes(
-      bootstrapV9Routes(storage, run),
-      loadPhase0RuntimeCatalogsFromStorage(storage, run.id),
-      origins,
-    ),
+    routes: bootstrapV9Routes(storage, run),
     personas,
     secrets: mergeRunSecretsWithCustody([], personaSecrets(personas), custody),
     maxDurationMs: maxDurationMsOf(storage, run),

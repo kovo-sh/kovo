@@ -149,7 +149,6 @@ function projectSeamRunResult(
   const measured = (name: string): number => snapshot.counters[name] ?? 0
   return {
     runId,
-    assets: [],
     forksCreated: 0,
     prefixCachePreservedCount: measured(PREFIX_CACHE_HIT_TURNS_COUNTER),
     negativeCacheHits: 0,

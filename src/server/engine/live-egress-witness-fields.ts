@@ -16,13 +16,11 @@ import {
 } from '../verify/fact-credential-custody.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import type { EgressUniverse } from './live-egress-disposable.ts'
-import type { ClosedWorldPageExclusivity } from './live-page-exclusivity.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 
-/** Same-tenant live role-denial store + its closed-world page exclusivity: fed every fact-logged exchange. */
+/** Same-tenant live role-denial store: fed every fact-logged exchange. */
 export interface LiveRoleDenialSink {
   readonly ledger: LiveRoleDenialLedger
-  readonly pageExclusive: ClosedWorldPageExclusivity
 }
 
 /**
@@ -181,7 +179,7 @@ export interface LiveRoleDenialWitness {
 }
 
 /**
- * C62: feed one fact-logged exchange to the live role-denial ledger; page exclusivity from closed-world sources only.
+ * C62: feed one fact-logged exchange to the live role-denial ledger.
  *
  * C2-W0 M1 (E1): the ledger is CANONICAL-universe custody. A prove-host fork-dial hop (`kovo.fork`) reached a lab fork
  * whose grants and denials never happened on the live target, yet its exchange records the canonical origin: it never
@@ -205,7 +203,6 @@ export function recordLiveRoleDenialWitness(
   const { res, sent, actorPersona } = w
   sink.ledger.recordExchange({
     factLogSeq: w.factLogSeq,
-    routeExclusiveVerified: sink.pageExclusive(res.origin, res.method, sent.pathAndQuery),
     exchangeId: w.exchangeId,
     origin: res.origin,
     method: res.method,

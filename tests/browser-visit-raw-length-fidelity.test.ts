@@ -117,7 +117,6 @@ async function visitHarness(
       return `ex_${persisted.length}`
     },
     roleDenialLedger: { recordExchange: ex => ledger.push(ex), markOriginTruncated: () => {} },
-    pageExclusive: () => false,
   })
   const exchangeIds: string[] = []
   const site: WireTapSite = {
@@ -207,7 +206,6 @@ describe('rendered-visit host facts keep the wire body length', () => {
       factLog,
       persist: () => 'ex_again',
       roleDenialLedger: { recordExchange: () => {}, markOriginTruncated: () => {} },
-      pageExclusive: () => false,
     })
     again.record(persisted[0]!)
     assert.ok(!factLog.getExchange('ex_again')?.rawResponseBody?.includes(TOKEN))

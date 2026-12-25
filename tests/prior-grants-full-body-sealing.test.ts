@@ -87,7 +87,6 @@ function priorRunGrantsOf(hop: BrokerExchangeResult): readonly TenancyCanaryExch
     factLog,
     persist: () => 'warmup_root',
     roleDenialLedger: { recordExchange: () => {}, markOriginTruncated: () => {} },
-    pageExclusive: () => false,
   })
   recorder.record(hop)
   const evidence = { kind: 'recorded', factLog, recordedIds: new Set<string>() } as const

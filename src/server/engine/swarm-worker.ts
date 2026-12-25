@@ -90,4 +90,3 @@ export function attachTurnUsage<T extends readonly object[]>(
 export function readTurnUsage(actions: readonly object[]): ContextTurnUsage | undefined {
   return TURN_USAGE.get(actions)
 }
-const ok = (data: Record<string, unknown>): string => JSON.stringify({ ok: true, ...data })

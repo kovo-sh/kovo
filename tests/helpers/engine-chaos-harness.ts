@@ -134,7 +134,6 @@ export function synthPool(
 export function seamLlm(
   runId: string,
   pool: readonly ResolvedModelProfile[],
-  target: string,
   turnTimeouts?: V9TurnTimeoutOverrides,
 ): { readonly llm: SwarmLlmPort; readonly events: SynthDriverEvent[] } {
   const events: SynthDriverEvent[] = []
@@ -167,7 +166,6 @@ export function seamLlm(
   })
   const llm = createSeamLlmPort(
     { turnDriver: driver, model: 'kovo-synth', contextWindow: 128_000 },
-    [target],
     () => undefined,
   )
   return { llm, events }

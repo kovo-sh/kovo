@@ -393,11 +393,6 @@ static_checks_declare() {
     static_check "live wire custody signed-log guard" node scripts/check-live-custody.mts
   fi
   doc_hygiene_checks_declare
-  # C8-S6 (<100ms): matrix-sweep actors resolve only through the N-tenant x M-role PrincipalTopologyGraph — no
-  # tenant-label literals/preferences, no role-literal actor picks, no local victim resolvers. Exports main().
-  if fixture_ships scripts/check-principal-topology.ts src/server/engine/principal-topology.ts; then
-    static_check "principal-topology guard (no 2-tenant singleton resolver)" node scripts/check-principal-topology.ts
-  fi
   # QA d3b9c4fcf (TS-AST, ~1-2s each): the seam-port ADT ratchets .agents/rules/seam-port-adts.md item 4 says
   # worker-gate enforces (boundary bans + primitive debt); both baselines are shrink-only.
   if fixture_ships scripts/check-adt-boundary-bans.mts; then

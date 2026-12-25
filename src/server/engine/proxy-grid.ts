@@ -71,26 +71,3 @@ export interface GridPrincipal {
  * broker `origin_not_in_persona_allowlist` denial loop. Only the synthetic `anon` principal may omit it.
  */
 export type GridPersonaPrincipal = GridPrincipal & { originAllowlist: string[] }
-
-export interface PrincipalScopePolicy { readonly allowedPrincipalIds: readonly string[]; readonly policyName?: string; readonly stage?: string }
-
-/** Structured fail-closed denial carrying the exact allowlist plus enforcement context. */
-export class PrincipalScopeDeniedError extends Error {
-  readonly code = 'PRINCIPAL_SCOPE_DENIED'
-  readonly principalId: string; readonly allowedPrincipalIds: readonly string[]
-  readonly origin?: string; readonly routeKey?: string; readonly policyName?: string; readonly stage?: string
-
-  constructor(
-    message: string,
-    details: { principalId: string; allowedPrincipalIds: readonly string[]; origin?: string; routeKey?: string; policyName?: string; stage?: string },
-  ) {
-    super(message)
-    this.name = 'PrincipalScopeDeniedError'
-    this.principalId = details.principalId
-    this.allowedPrincipalIds = [...details.allowedPrincipalIds]
-    if (details.origin !== undefined) this.origin = details.origin
-    if (details.routeKey !== undefined) this.routeKey = details.routeKey
-    if (details.policyName !== undefined) this.policyName = details.policyName
-    if (details.stage !== undefined) this.stage = details.stage
-  }
-}

@@ -33,7 +33,6 @@ import { LAB_OIDC_ISSUER } from '../../../domain/lab-vendor-routes.ts'
 import { parseSeedRecipe } from '../../../domain/seed-recipe.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
-import type { CrownJewelAsset } from '../../engine/engine-types.ts'
 import { createStallCreditedRunTimeHorizon } from '../../engine/coding-swarm/seam-contracts.ts'
 import { assertRunLimit, checkRunLimit } from '../../engine/live-egress.ts'
 import { isTextOnlySettle, readAssistantOutput } from '../../engine/live-transcript-writer.ts'
@@ -527,7 +526,7 @@ export interface SeedSynthModelHost {
 interface SeedSynthSession {
   readonly driver: ReturnType<typeof createV9TurnDriver>
   readonly metrics: V9LiveMetrics
-  readonly asset: CrownJewelAsset
+  readonly asset: { readonly assetId: string }
 }
 
 /**
@@ -599,19 +598,7 @@ function openSeedSynthSession(
     assertRunLimit: () => assertRunLimit(limits, runId, metrics, deadline),
     tools: SEED_SYNTH_TOOL_SCHEMAS,
   })
-  const asset: CrownJewelAsset = {
-    assetId: `seed-synth-${runId}`,
-    category: 'seed_synthesis',
-    title: name,
-    origins: [origin],
-    routes: [],
-    principals: [],
-    invariants: [],
-    crossServiceSecretFlows: [],
-    asymmetryCount: 0,
-    score: 0,
-  }
-  return { driver, metrics, asset }
+  return { driver, metrics, asset: { assetId: `seed-synth-${runId}` } }
 }
 
 /** One served tool call -> the synthesizer's call (a provider-flagged malformed argument stays malformed). */

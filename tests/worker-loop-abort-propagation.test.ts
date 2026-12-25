@@ -174,7 +174,6 @@ describe('signal forwarding through the LLM ports', () => {
           return [] // a refused (aborted) turn
         },
       },
-      [TARGET],
       () => {},
     )
     const ac = new AbortController()
