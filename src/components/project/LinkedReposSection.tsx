@@ -248,8 +248,9 @@ export function UnlinkRepoDialog({
               <DialogDescription className="text-[12.5px] leading-5 text-fg-muted">
                 Remove the local checkout of{' '}
                 <strong className="font-mono font-semibold text-fg">{repoToUnlink.fullName}</strong>{' '}
-                from this project. Imported snapshots &amp; specs remain until deleted separately,
-                and you can re-sync the repository anytime.
+                from this project. Specs imported from this repository are deleted too, including
+                any edits you made to them. Specs you added manually stay. Syncing the repository
+                again restores only its own version of the specs.
               </DialogDescription>
               <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-sunk px-3 py-2.5 tabular-nums">
                 {repoToUnlink.branch && (
@@ -297,7 +298,9 @@ export function UnlinkRepoDialog({
                     async () => {
                       setRepoToUnlink(null)
                       await refreshLinkedRepos()
-                      setGithubNotice(`Unlinked repository "${target.fullName}".`)
+                      setGithubNotice(
+                        `Unlinked repository "${target.fullName}" and deleted the specs imported from it.`,
+                      )
                     },
                   )
                 }}

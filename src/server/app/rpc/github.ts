@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { recordGithubConnectedTelemetry, recordReposConnectedTelemetry } from '../../orchestration/telemetry/telemetry-hooks.ts'
+import { replaceRepoDerivedSpecs } from '../../remediation/project-repo-resync.ts'
 import type { ActionContext } from '../action-context.ts'
 
 function getGithubStatus({ store, vcs }: ActionContext) {
@@ -89,17 +90,13 @@ async function syncGithubRepositories({ store, vcs }: ActionContext, data: { pro
   })
   if (synced.length > 0) recordReposConnectedTelemetry(db, synced.length)
   let specsImported = 0
+  let staleSpecsRemoved = 0
   const warnings: string[] = [...repoErrors]
   for (const repo of synced) {
     warnings.push(...repo.warnings)
-    for (const spec of repo.specs) {
-      db.upsertProjectSpecRaw(data.projectId, {
-        name: spec.name,
-        kind: spec.kind,
-        content: spec.content,
-      })
-      specsImported += 1
-    }
+    const specs = replaceRepoDerivedSpecs(db, data.projectId, repo)
+    specsImported += specs.specsImported
+    staleSpecsRemoved += specs.staleSpecsRemoved
   }
   return {
     repos: synced.map(r => ({
@@ -109,6 +106,7 @@ async function syncGithubRepositories({ store, vcs }: ActionContext, data: { pro
       specsCount: r.specs.length,
     })),
     specsImported,
+    staleSpecsRemoved,
     warnings,
   }
 }

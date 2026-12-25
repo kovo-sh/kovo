@@ -3,11 +3,12 @@
  * clone via `syncGithubRepos` + repo-derived spec upsert + stale-spec purge + `repo.resynced` event).
  *
  * Shared by the manual per-repo Re-sync RPC (`app/rpc/sources.ts`) and the automatic scan-start sync
- * (`./scan-start-repo-sync.ts`) so the clone / spec-invalidation logic never forks into two paths.
+ * (`./scan-start-repo-sync.ts`) so the clone / spec-invalidation logic never forks into two paths. The bulk
+ * Discover & sync RPC (`app/rpc/github.ts`) clones as one batch and shares `replaceRepoDerivedSpecs`.
  */
 import type { Store } from '../store.ts'
 import { projectReposDir, syncGithubRepos } from './github-repo-sync.ts'
-import type { GithubSyncOptions } from './github-repo-sync.ts'
+import type { GithubSyncOptions, SyncedGithubRepo } from './github-repo-sync.ts'
 
 export type ProjectRepoResyncStore = Pick<Store, 'directory' | 'event' | 'project' | 'projectsRepo' | 'upsertProjectSpecRaw'>
 
@@ -51,6 +52,24 @@ export function purgeRepoDerivedSpecs(
   return db.projectsRepo.purgeProjectSpecsByPrefix(projectId, `${fullName}:`, keepNames)
 }
 
+/**
+ * Make a project's `<fullName>:*` specs match a fresh checkout: upsert every spec found in it, then purge the ones
+ * that no longer exist upstream.
+ */
+export function replaceRepoDerivedSpecs(
+  db: Pick<Store, 'projectsRepo' | 'upsertProjectSpecRaw'>,
+  projectId: string,
+  repo: Pick<SyncedGithubRepo, 'fullName' | 'specs'>,
+): { specsImported: number; staleSpecsRemoved: number } {
+  const importedNames = new Set<string>()
+  for (const spec of repo.specs) {
+    db.upsertProjectSpecRaw(projectId, { name: spec.name, kind: spec.kind, content: spec.content })
+    importedNames.add(spec.name)
+  }
+  const staleSpecsRemoved = purgeRepoDerivedSpecs(db, projectId, repo.fullName, importedNames)
+  return { specsImported: repo.specs.length, staleSpecsRemoved }
+}
+
 export async function resyncProjectRepo(
   db: ProjectRepoResyncStore,
   projectId: string,
@@ -70,17 +89,9 @@ export async function resyncProjectRepo(
     throw new Error(`Repository "${repoSlug}" could not be synced.`)
   }
   const specsUnchanged = Boolean(skipSpecsIfUnchanged) && sameCommitSha(previousCommitSha, repo.commitSha)
-  let specsImported = 0
-  let staleSpecsRemoved = 0
-  if (!specsUnchanged) {
-    const importedNames = new Set<string>()
-    for (const spec of repo.specs) {
-      db.upsertProjectSpecRaw(projectId, { name: spec.name, kind: spec.kind, content: spec.content })
-      importedNames.add(spec.name)
-      specsImported += 1
-    }
-    staleSpecsRemoved = purgeRepoDerivedSpecs(db, projectId, repo.fullName, importedNames)
-  }
+  const { specsImported, staleSpecsRemoved } = specsUnchanged
+    ? { specsImported: 0, staleSpecsRemoved: 0 }
+    : replaceRepoDerivedSpecs(db, projectId, repo)
   db.event(null, 'repo.resynced', `Re-synced repository ${repo.fullName}.`, {
     projectId,
     repoSlug: repo.fullName,
