@@ -115,10 +115,7 @@ function commit(
   const body = JSON.stringify(file)
   parseStoredSessionFile(JSON.parse(body)) // never store what a later read would refuse
   // Needles first: a crash between the two writes over-redacts, never under-redacts.
-  retireNeedles(credentialPathOf(sessionPath), [
-    ...scrubTokens,
-    ...issuedHeaderValues(stored),
-  ])
+  retireNeedles(credentialPathOf(sessionPath), [...scrubTokens, ...issuedHeaderValues(stored)])
   replaceOwnerOnlyFile(sessionPath, body)
   return { ...sessionOfSnapshot(scoped), scrubTokens, updatedAt }
 }

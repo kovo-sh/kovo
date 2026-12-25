@@ -624,7 +624,8 @@ const STORED_FILE = z.strictObject({
 
 /** Read a stored v3 file; anything off its schema fails closed (its redaction needles must never be lost silently). */
 export function parseStoredSessionFile(json: unknown): StoredSessionFile {
-  if (!STORED_FILE.safeParse(json).success) throw new Error('Persona session snapshot is corrupted.')
+  if (!STORED_FILE.safeParse(json).success)
+    throw new Error('Persona session snapshot is corrupted.')
   // The strict schema proves the shape; its brands (`EpochMs`, `CanonicalOrigin`, `CustodyHeaderMap`) are type-only.
   return json as StoredSessionFile
 }
