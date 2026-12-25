@@ -69,7 +69,14 @@ function seedProject(dataDir: string, paths: readonly string[]): string {
     db.prepare(
       `INSERT INTO projects (id, workspace_id, tenant_id, name, environment, seeds, default_scope,
          sandbox_write_allowlist, created_at) VALUES (?, ?, 'default', 'Write rules', 'public', ?, ?, ?, ?)`,
-    ).run(id, ws.id, JSON.stringify([ORIGIN]), JSON.stringify([ORIGIN]), JSON.stringify(rules), Date.now())
+    ).run(
+      id,
+      ws.id,
+      JSON.stringify([ORIGIN]),
+      JSON.stringify([ORIGIN]),
+      JSON.stringify(rules),
+      Date.now(),
+    )
   })
   return id
 }
@@ -102,13 +109,22 @@ async function captureConflict(tab: Page, name: string): Promise<void> {
   for (const viewport of VIEWPORTS) {
     await tab.setViewportSize(viewport)
     await settleUi(tab)
-    await assertLayoutGates(tab, { label: `${name} ${viewport.width}`, cta: tab.getByRole('button', { name: 'Add rule' }) })
+    await assertLayoutGates(tab, {
+      label: `${name} ${viewport.width}`,
+      cta: tab.getByRole('button', { name: 'Add rule' }),
+    })
     if (!CAPTURE_DIR) continue
     mkdirSync(CAPTURE_DIR, { recursive: true })
     for (const mode of ['light', 'dark'] as const) {
-      await tab.evaluate(next => document.documentElement.setAttribute('data-appearance', next), mode)
+      await tab.evaluate(
+        next => document.documentElement.setAttribute('data-appearance', next),
+        mode,
+      )
       await settleUi(tab)
-      await tab.screenshot({ path: join(CAPTURE_DIR, `${name}-${viewport.width}-${mode}.png`), animations: 'disabled' })
+      await tab.screenshot({
+        path: join(CAPTURE_DIR, `${name}-${viewport.width}-${mode}.png`),
+        animations: 'disabled',
+      })
     }
     await tab.evaluate(() => document.documentElement.setAttribute('data-appearance', 'light'))
   }
@@ -188,14 +204,22 @@ describe('Approved write rules: two tabs', { timeout: 90_000 }, () => {
     await removeRule(current, '/api/r1')
     await current.getByText('Removed write rule.').waitFor()
 
-    await ruleRow(editing, '/api/r1').getByRole('button', { name: /^Edit rule/ }).click()
+    await ruleRow(editing, '/api/r1')
+      .getByRole('button', { name: /^Edit rule/ })
+      .click()
     await editing.locator('input[name="editAllowPathPattern"]').fill('/api/r1-new')
     await editing.getByRole('button', { name: 'Save', exact: true }).click()
-    await editing.getByRole('alert').filter({ hasText: /reload/i }).waitFor()
+    await editing
+      .getByRole('alert')
+      .filter({ hasText: /reload/i })
+      .waitFor()
     await captureConflict(editing, 'edit-conflict')
 
     await removeRule(removing, '/api/r1')
-    await removing.getByRole('alert').filter({ hasText: /reload/i }).waitFor()
+    await removing
+      .getByRole('alert')
+      .filter({ hasText: /reload/i })
+      .waitFor()
     await captureConflict(removing, 'remove-conflict')
     assert.deepEqual(storedPaths(booted!.dataDir, projectId), ['/api/r2'])
   })
@@ -204,11 +228,16 @@ describe('Approved write rules: two tabs', { timeout: 90_000 }, () => {
     if (skipReason) return t.skip(skipReason)
     const projectId = seedProject(booted!.dataDir, ['/api/r1', '/api/r2', '/api/r3'])
     const tab = await openTab(projectId)
-    await ruleRow(tab, '/api/r2').getByRole('button', { name: /^Edit rule/ }).click()
+    await ruleRow(tab, '/api/r2')
+      .getByRole('button', { name: /^Edit rule/ })
+      .click()
     await tab.locator('input[name="editAllowPathPattern"]').fill('/api/r2-new')
     await removeRule(tab, '/api/r1')
     await tab.getByText('Removed write rule.').waitFor()
-    assert.equal(await tab.locator('input[name="editAllowPathPattern"]').inputValue(), '/api/r2-new')
+    assert.equal(
+      await tab.locator('input[name="editAllowPathPattern"]').inputValue(),
+      '/api/r2-new',
+    )
     await tab.getByRole('button', { name: 'Save', exact: true }).click()
     await tab.getByText('Updated write rule.').waitFor()
     assert.deepEqual(storedPaths(booted!.dataDir, projectId), ['/api/r2-new', '/api/r3'])

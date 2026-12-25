@@ -105,16 +105,21 @@ function applySandboxWriteRuleChange(
   }
   const requireUnused = (rule: SandboxWriteRuleKey, others: readonly ApprovedEndpointPattern[]) => {
     if (others.some(entry => isSameSandboxWriteRule(entry, rule))) {
-      throw new Error('This write rule is already approved. Reload the page to see the current rules.')
+      throw new Error(
+        'This write rule is already approved. Reload the page to see the current rules.',
+      )
     }
   }
   switch (change.kind) {
     case 'add': {
       const rule = normalize(change.rule)
       requireUnused(rule, stored)
-      const next = sandboxWriteAllowlistSchema.safeParse([...stored, { ...rule, createdAt: Date.now() }])
-      if (!next.success) throw new Error(next.error.issues[0]?.message ?? 'Invalid write rule.')
-      return next.data
+      const next = [...stored, { ...rule, createdAt: Date.now() }]
+      const checked = sandboxWriteAllowlistSchema.safeParse(next)
+      if (!checked.success) {
+        throw new Error(checked.error.issues[0]?.message ?? 'Invalid write rule.')
+      }
+      return next
     }
     case 'change': {
       const found = requireStored(change.target)
