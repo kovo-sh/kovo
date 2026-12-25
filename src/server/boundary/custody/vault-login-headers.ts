@@ -284,6 +284,7 @@ function loginSessionCaptures(session: MintedPersonaSession): Record<string, str
 }
 
 function sessionPrimaryHeaders(session: MintedPersonaSession): Record<string, string> {
+  if (!session.value) return {} // a session held in web storage alone leads with no header
   switch (session.headerType) {
     case 'cookie':
       return { Cookie: session.value }

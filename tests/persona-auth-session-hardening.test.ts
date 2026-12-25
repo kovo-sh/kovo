@@ -13,6 +13,8 @@
  *     and storage-seed fingerprints that change after a token refresh.
  */
 import assert from 'node:assert/strict'
+import { custodyCookieOfRecord } from '../src/server/boundary/custody/session-snapshot-codec.ts'
+import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault-bundle.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -38,14 +40,14 @@ import {
 } from '../src/server/boundary/auth/auth-wire-observer.ts'
 import type { AuthPwRequest, AuthWireObserver } from '../src/server/boundary/auth/auth-wire-observer.ts'
 import { refreshPolicy } from './helpers/auth-origin-policy-helpers.ts'
-import { toPlaywrightSeedCookie } from '../src/server/boundary/browser/session-seed.ts'
+import { pageCookieOf } from '../src/server/boundary/browser/session-seed.ts'
 import { filterCookiesForOrigin } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { BrowserSeedCookie } from '../src/server/boundary/browser/scoped-browser.ts'
 import {
-  buildSessionFromBrowserBundle,
+  scopeToPersona,
   createProjectPersona,
   frameForSessionOrigin,
-  normalizeBrowserStorageBundle,
+  decodeCapture,
   resolveRunPersonas,
 } from '../src/server/boundary/custody/vault.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
@@ -455,7 +457,7 @@ test('capture keeps per-origin observed headers for multi-origin apps and the le
   assert.deepEqual(jwtOnly, { observedHeaders: { Authorization: `Bearer ${stored}` } })
 
   // End to end through the vault: each origin receives its own Authorization header.
-  const bundle = normalizeBrowserStorageBundle({
+  const bundle = decodeCapture({
     v: 1,
     kind: 'browser_session',
     targetOrigin: APP,
@@ -464,7 +466,7 @@ test('capture keeps per-origin observed headers for multi-origin apps and the le
     observedHeaders: multi.observedHeaders,
     observedHeadersByOrigin: multi.observedHeadersByOrigin,
   }, APP)
-  const session = buildSessionFromBrowserBundle(bundle, [APP, API], [])
+  const session = scopeToPersona(bundle, [APP, API], [])
   assert.equal(frameForSessionOrigin(session, [APP, API], API)?.headers.Authorization, 'Bearer api_scoped_token_1234567890')
   assert.equal(frameForSessionOrigin(session, [APP, API], APP)?.headers.Authorization, 'Bearer app_scoped_token_1234567890')
 })
@@ -565,31 +567,29 @@ test('refresh observer scopes header capture to exact origins, never same-host o
 // 4. Scoped browser: Playwright cookie normalization + storage seed freshness
 // ---------------------------------------------------------------------------
 
-test('toPlaywrightSeedCookie normalizes ms expiry and repairs SameSite=None so Chromium accepts the batch', () => {
+test('pageCookieOf spells ms expiry and repairs SameSite=None so Chromium accepts the batch', () => {
   const future = Date.now() + 3_600_000
-  const fromMs = toPlaywrightSeedCookie({ name: 'a', value: '1', domain: 'localhost', path: '/', expires: future }, 'http://localhost:3000')!
-  assert.equal(fromMs.expires, Math.floor(future / 1000))
-  const fromSec = toPlaywrightSeedCookie({ name: 'a', value: '1', domain: 'localhost', path: '/', expires: Math.floor(future / 1000) }, 'http://localhost:3000')!
-  assert.equal(fromSec.expires, Math.floor(future / 1000))
-  assert.equal(toPlaywrightSeedCookie({ name: 'a', value: '1', domain: 'localhost', path: '/', expires: Date.now() - 1000 }, 'http://localhost:3000'), null)
+  const local = { name: 'a', value: '1', domain: 'localhost', path: '/' }
+  const seedOf = (cookie: PersonaCookieRecord, origin = 'http://localhost:3000') =>
+    pageCookieOf(custodyCookieOfRecord(cookie), origin)
+  assert.equal(seedOf({ ...local, expires: future })?.expires, Math.floor(future / 1000))
+  assert.equal(seedOf({ ...local, expires: Date.now() - 1000 }), null)
 
-  const httpNone = toPlaywrightSeedCookie(
-    { name: 'b', value: '2', domain: '10.0.0.5', path: '/', sameSite: 'None', secure: false },
+  const httpNone = seedOf({ name: 'b', value: '2', domain: '10.0.0.5', path: '/', sameSite: 'None', secure: false },
     'http://10.0.0.5:8080',
   )!
   assert.equal(httpNone.sameSite, 'Lax')
   assert.equal(httpNone.secure, false)
   // Loopback is a potentially trustworthy origin, so SameSite=None is repaired with Secure instead of downgraded.
-  const loopNone = toPlaywrightSeedCookie(
-    { name: 'b', value: '2', domain: '127.0.0.1', path: '/', sameSite: 'None', secure: false },
+  const loopNone = seedOf({ name: 'b', value: '2', domain: '127.0.0.1', path: '/', sameSite: 'None', secure: false },
     'http://127.0.0.1:8080',
   )!
   assert.equal(loopNone.sameSite, 'None')
   assert.equal(loopNone.secure, true)
-  const httpsNone = toPlaywrightSeedCookie<BrowserSeedCookie>({ name: 'b', value: '2', domain: 'app.northstar.example', path: '/', sameSite: 'None' }, APP)!
+  const httpsNone = seedOf({ name: 'b', value: '2', domain: 'app.northstar.example', path: '/', sameSite: 'None' }, APP)!
   assert.equal(httpsNone.sameSite, 'None')
   assert.equal(httpsNone.secure, true)
-  assert.equal('expires' in httpsNone, false, 'session cookies carry no expiry')
+  assert.equal(httpsNone.expires, -1, 'session cookies carry no expiry')
 })
 
 test('a recorded Domain cookie seeds subdomains; a host-only cookie never leaks to one', () => {

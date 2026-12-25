@@ -3,7 +3,8 @@
  * its grants and refusals never happened on the live target, so it never enters the canonical ledger. A proof round that
  * runs on its own fork needs the denials it saw THERE: it opens one ledger for that fork, which only hops dialing the
  * fork feed and only that round reads, and closes it when it gives the fork up. A hop of a fork no round opened (explore,
- * twins, ablation siblings) enters no ledger at all.
+ * twins, ablation siblings) enters no ledger at all. Who a persona is does not change on a fork: its ledger starts with
+ * the login identities the canonical one learned, and with no exchange.
  */
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 
@@ -15,7 +16,7 @@ export class ForkRoleDenialLedgers {
     this.#fresh = fresh
   }
 
-  /** Open `forkId`'s empty ledger (a fork belongs to one round, so a second open is a host defect). */
+  /** Open `forkId`'s ledger, no exchange recorded yet (a fork belongs to one round, so a second open is a host defect). */
   open(forkId: string): LiveRoleDenialLedger {
     if (this.#open.has(forkId)) throw new Error(`role-denial ledger of ${forkId} is already open`)
     const ledger = this.#fresh()

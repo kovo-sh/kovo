@@ -23,9 +23,9 @@ import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
 import { crossSiteSeedCookies } from '../../src/server/boundary/browser/cross-site-browser-session.ts'
 import { attestedCrossSiteCookies } from '../../src/server/boundary/browser/cross-site-origin-server.ts'
 import {
-  buildSessionFromBrowserBundle,
+  scopeToPersona,
   frameForSessionOrigin,
-  normalizeBrowserStorageBundle,
+  decodeCapture,
 } from '../../src/server/boundary/custody/vault.ts'
 import type {
   PersonaCookieRecord,
@@ -186,8 +186,8 @@ describe('browser sign-in in real Chromium', () => {
       await page.goto(`${app}/login`)
       await page.click('button')
       await page.waitForURL('**/app/home')
-      const bundle = normalizeBrowserStorageBundle(await login.storageState(), app)
-      const session = buildSessionFromBrowserBundle(bundle, [app, api])
+      const bundle = decodeCapture(await login.storageState(), app)
+      const session = scopeToPersona(bundle, [app, api])
       const cookies = session.bundle?.cookies ?? []
       assert.equal(byName(cookies, 'shared')?.domain, '.apex-a.test')
       assert.equal(byName(cookies, 'local')?.domain, 'app.apex-a.test')

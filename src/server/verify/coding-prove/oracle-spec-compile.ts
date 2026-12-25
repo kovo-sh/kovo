@@ -3,8 +3,10 @@
  * `oracles/<canonical>.route.ts` route row (`oracle-spec-row-helpers.ts` grammar) and every kernel v8 family mode row.
  * A malformed row throws at module load (never a silent skip).
  */
+import { assertNever } from '../../run-status.ts'
 import { personaPreamble, type PersonaPairing } from './oracle-spec-persona-preamble.ts'
 import type {
+  AnonControlPolicy,
   IsolationClaim,
   ModeRow,
   OracleModeSyntax,
@@ -176,16 +178,70 @@ export function compileV8Mode(
   })
 }
 
+/** A route's control policies (`ProveOracleRoute` carries them beside, never inside, its registry spec). */
+export type RoutePolicy = Pick<RouteRow, 'anonControlPolicy' | 'preProbeIntent'>
+
+/** Whether a row's mode contracts can hold its declared anonymous-control policy. */
+function anonControlPolicyHolds(
+  policy: AnonControlPolicy,
+  modes: readonly OracleModeSpec[],
+): boolean {
+  const anon = modes.filter(m => m.requiresAnonControl)
+  const hostLegs = anon.some(m => m.hostRoles.length > 0)
+  switch (policy) {
+    case 'none':
+      return anon.length === 0
+    case 'host_replay':
+      return anon.length > 0 && !hostLegs
+    case 'host_role_legs':
+      return hostLegs
+    case 'script_bound':
+      return anon.length > 0 && !hostLegs
+    default:
+      return assertNever(policy)
+  }
+}
+
+/**
+ * The control policies a route row declares, checked against its compiled spec: an anonymous-control policy its mode
+ * contracts contradict, or pre-probe arms of a kernel its settlement does not dispatch to, throws at module load.
+ */
+export function compileRoutePolicy(
+  { anonControlPolicy, preProbeIntent }: RoutePolicy,
+  { canonicalName, settlement, modes }: RouteOracleSpec,
+): RoutePolicy {
+  if (!anonControlPolicyHolds(anonControlPolicy, modes))
+    throw new TypeError(
+      `oracle-spec-registry: route "${canonicalName}" mode contracts contradict anonControlPolicy ${anonControlPolicy}`,
+    )
+  if (preProbeIntent !== 'none' && preProbeIntent !== settlement)
+    throw new TypeError(
+      `oracle-spec-registry: route "${canonicalName}" settles ${settlement}, never preProbeIntent ${preProbeIntent}`,
+    )
+  return Object.freeze({ anonControlPolicy, preProbeIntent })
+}
+
 /**
  * One discovered route row as its compiled spec. `id` is the row's discovery key (its `oracles/<id>.route.ts` file);
- * the row's canonical name must equal it. `menuRank` only orders discovery, never reaches the compiled spec.
+ * the row's canonical name must equal it. `menuRank` only orders discovery, never reaches the compiled spec; neither do the
+ * row's control policies ({@link compileRoutePolicy} compiles them onto the routing table).
  */
 export function compileRouteRow(
   id: string,
   row: RouteRow,
   isPremiseMint: PremiseMintGuard,
 ): RouteOracleSpec {
-  const { route, modes, aliases = [], menuRank: _rank, personas, isolation, ...rest } = row
+  const {
+    route,
+    modes,
+    aliases = [],
+    menuRank: _rank,
+    anonControlPolicy: _anon,
+    preProbeIntent: _intent,
+    personas,
+    isolation,
+    ...rest
+  } = row
   const [canonicalName, settlement, kernelVulnClass] = route
   const kind = SETTLEMENT_KINDS.find(k => k === settlement)
   if (!kind || words(route.join(' ')).length !== route.length)

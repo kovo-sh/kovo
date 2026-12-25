@@ -30,11 +30,11 @@ import { join, posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
 import { DEFAULT_UNPRIVILEGED_LAB_USER, LAB_PROXY_IMAGE_DEFAULT } from '../../lab-proxy.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
-import { removeDockerArtifact } from '../sandbox/container-supervisor-proxy-denial.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
   connectForkBridgePeers,
   disconnectForkBridgePeer,
+  removeForkBridge,
   startForkSinkhole,
 } from './lab-fork-pg-bridge.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
@@ -52,11 +52,7 @@ import {
   removeForkVolume,
   settleForkSteps,
 } from './lab-fork-volume-clone.ts'
-import {
-  createLabNetworkOnSubnetSlot,
-  labOwnerLabelArgs,
-  releaseLabNetworkSubnet,
-} from './lab-proxy-container-args.ts'
+import { createLabNetworkOnSubnetSlot, labOwnerLabelArgs } from './lab-proxy-container-args.ts'
 import type { LabContainerResolver } from './lab-proxy-container-args.ts'
 import {
   LAB_LABELS,
@@ -87,7 +83,7 @@ export function isClonedServerEngine(conn: DbConnection): conn is ClonedServerLi
 /** What the cloned-server choreography needs from the run's supervisor: its write-ahead ledger, labels and reaper. */
 export type ForkSupervisor = Pick<
   ContainerSupervisor,
-  'stateDir' | 'ownerPid' | 'ownerExtraLabels' | 'removeContainerOutcome'
+  'stateDir' | 'claimArtifact' | 'releaseArtifact' | 'ownerExtraLabels' | 'removeContainerOutcome'
 >
 
 /** The engine and run handles every step runs through. */
@@ -574,7 +570,8 @@ export async function startForkIsolation(
   // The one lab-bridge path: an allocator-pinned `10.220.0.0/18` block, `inhibit_ipv4` (no host gateway address).
   // The bridge holds the fork app, one clone per server and each bridged peer (relay + sinkhole ride the infra headroom).
   const owner = labOwnerLabelArgs(io.supervisor.ownerExtraLabels())
-  // Ledgered before it is created: an aborted `network create` may still leave the bridge for the reaper to remove.
+  // Claimed and ledgered before it is created: an aborted `network create` may still leave the bridge to remove.
+  writeAheadAttachFork(io.supervisor, runId, { kind: 'fork_network', name: network })
   ledger.created.push({ kind: 'network', name: network })
   const { subnet } = await createLabNetworkOnSubnetSlot({
     docker: io.docker,
@@ -767,12 +764,7 @@ export async function stopForkIsolation(io: ForkIo, ledger: ForkLedger): Promise
         case 'network':
           if (pinned.has(resource.name))
             throw new Error(`network rm ${resource.name} skipped: a bridged peer failed to detach`)
-          if (
-            (await removeDockerArtifact(io.docker, ['network', 'rm', resource.name], new Set())) ===
-            'retained'
-          )
-            throw new Error(`lab fork server: network ${resource.name} was not removed`)
-          releaseLabNetworkSubnet(resource.name)
+          await removeForkBridge(io, ledger.runId, resource.name)
           break
         case 'attachment':
           await disconnectForkBridgePeer(io, resource.network, resource.container, signal).catch(

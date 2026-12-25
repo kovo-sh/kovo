@@ -32,6 +32,7 @@ import { readCanaryRelayConfig } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import { listenDisposable } from '../disposable-handles.ts'
+import { isMissingDockerObjectError } from '../sandbox/container-supervisor-proxy-denial.ts'
 import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
@@ -109,7 +110,7 @@ interface PeerHolder {
   readonly name: string
 }
 
-/** One host read of the peer map: every member IP across the sensor's networks, stamped with when the read began. */
+/** One host read of the peer map: every member IP across the networks it read, stamped with when the read began. */
 type PeerMapSnapshot =
   | {
       readonly kind: 'mapped'
@@ -144,6 +145,10 @@ const ATTEST_WINDOW_NS = BigInt(LAB_EGRESS_ATTEST_TIMEOUT_MS) * 1_000_000n
  *     exactly once forces a read begun after the observation (a just-started container), never a stale refusal.
  *   - Labels: cached per container id; Docker container ids are never reused and labels are immutable after create.
  *
+ * A fork bridge its own teardown removes while the read walks the proxy's networks is skipped, but only once a fresh
+ * read confirms the proxy left it: no peer reaches the sink over a bridge the proxy is not on. Every other failure, and
+ * any failure on a `fixed` network, fails the whole read.
+ *
  * Docker failures are never cached: their joiners fail closed (`attestation_failed`), the next peer reads afresh.
  */
 export function createLabNetworkPeerAttestor(
@@ -155,6 +160,21 @@ export function createLabNetworkPeerAttestor(
     null
   const labels = new Map<string, Promise<unknown>>()
 
+  /** `network`'s member map, or `null` when it is a sibling fork's bridge removed since the proxy's networks were read. */
+  const membersRaw = async (network: string): Promise<string | null> => {
+    try {
+      return await docker(
+        ['network', 'inspect', '--format', '{{json .Containers}}', network],
+        AbortSignal.timeout(LAB_EGRESS_ATTEST_TIMEOUT_MS),
+      )
+    } catch (err) {
+      if (input.networks.kind !== 'proxy_attached' || !isMissingDockerObjectError(err)) throw err
+      const now = await labProxyNetworks(docker, input.networks.proxyContainer)
+      if (now.kind === 'failed' || now.networks.includes(network)) throw err
+      return null
+    }
+  }
+
   const readPeerMap = async (startedNs: bigint): Promise<PeerMapSnapshot> => {
     const failed = (detail: string): PeerMapSnapshot => ({ kind: 'failed', startedNs, detail })
     try {
@@ -165,17 +185,18 @@ export function createLabNetworkPeerAttestor(
       if (reach.kind === 'failed') return failed(reach.detail)
       if (reach.networks.length === 0) return failed('no lab network to attest on')
       const holders = new Map<string, PeerHolder[]>()
+      const read: string[] = []
       for (const network of reach.networks) {
-        const raw = await docker(
-          ['network', 'inspect', '--format', '{{json .Containers}}', network],
-          AbortSignal.timeout(LAB_EGRESS_ATTEST_TIMEOUT_MS),
-        )
+        const raw = await membersRaw(network)
+        if (raw === null) continue
+        read.push(network)
         const members = parseNetworkInspectContainers(raw)
         if (members.kind === 'malformed') return failed(`network ${network}: ${members.detail}`)
         for (const m of members.members)
           for (const ip of m.ips) holders.set(ip, [...(holders.get(ip) ?? []), { network, ...m }])
       }
-      return { kind: 'mapped', startedNs, networks: reach.networks, holders }
+      if (read.length === 0) return failed('every lab network was removed while attesting')
+      return { kind: 'mapped', startedNs, networks: read, holders }
     } catch (err) {
       return failed(err instanceof Error ? err.message : String(err))
     }

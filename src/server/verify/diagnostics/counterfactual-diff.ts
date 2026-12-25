@@ -23,6 +23,7 @@ import {
   hydrateTenancyCanaryInput, kernelFamilyOf,
   type KernelInputSnapshotV1, type KisCanary, type KisClaims, type KisFact, type KisKernelResult,
 } from '../replay/kernel-input-snapshot.ts'
+import { citedIdsOf } from '../coding-prove/prove-rejection-facts.ts'
 import { bindHostRolePremise, type HostRoleEffect } from '../leads/premise-substitution.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { kisPayloadOf } from '../replay/kis-capsule-arms.ts'
@@ -31,6 +32,7 @@ import { evaluateScenarioSnapshot } from '../replay/kis-extended-capsules.ts'
 
 export const COUNTERFACTUAL_EDITS = [
   'backfillTenantRef', 'stripEnvelopeHeaders', 'freshPass2Canary', 'bindHostRolePremise', 'supplyPrivilegedControl',
+  'stripCitedGrants', // last: an earlier edit may uncover a grant veto
 ] as const
 export type CounterfactualEdit = typeof COUNTERFACTUAL_EDITS[number]
 
@@ -89,6 +91,7 @@ export const REASON_REMEDIATION_HINTS: Readonly<Record<string, CounterfactualEdi
   premise_operation_mismatch: 'bindHostRolePremise', cross_tenant_denial_not_role_premise: 'bindHostRolePremise',
   missing_privileged_control: 'supplyPrivilegedControl', invalid_privileged_control: 'supplyPrivilegedControl',
   privileged_control_not_before_readback: 'supplyPrivilegedControl',
+  intervening_share_or_grant: 'stripCitedGrants',
 })
 
 // ------------------------------------------------------------------------------------------------
@@ -323,17 +326,66 @@ function supplyPrivilegedControl(s: KernelInputSnapshotV1): KernelInputSnapshotV
   return pick ? withClaims(s, { privilegedControl: pick.exchangeId }) : null
 }
 
-const EDIT_FNS: Readonly<Record<CounterfactualEdit, (s: KernelInputSnapshotV1) => KernelInputSnapshotV1 | null>> = {
-  backfillTenantRef, stripEnvelopeHeaders, freshPass2Canary, supplyPrivilegedControl,
+/** Does any string leaf of `v` equal `id`? */
+const namesId = (v: unknown, id: string): boolean =>
+  v === id || (typeof v === 'object' && v !== null && Object.values(v).some(x => namesId(x, id)))
+
+/** Every place a snapshot cites an exchange as proof: all claims but the two background lists, the premise, the mints. */
+function isLoadBearing(s: KernelInputSnapshotV1, id: string): boolean {
+  const { transcript: _transcript, priorRunGrants: _priorRunGrants, ...proof } = s.claims
+  return namesId(proof, id) || namesId(s.policyPremise, id) || s.canaries.some(c => c.mintedInExchangeId === id)
+}
+
+/** The unchanged kernel's grant citation on `s`; empty when it would confirm or rejects for any other reason. */
+function citedGrantsOf(s: KernelInputSnapshotV1, onEvaluation: () => void): readonly string[] {
+  if (isRbacReplaySnapshot(s)) {
+    // An edited RBAC input that would confirm must never reach the minting facade.
+    onEvaluation()
+    if (variantWouldConfirm(s)) return []
+  }
+  onEvaluation()
+  const r = evaluateSnapshot(s)
+  return r === null || r.confirmed ? [] : citedIdsOf(r.citations, 'grant')
+}
+
+/**
+ * Peel a chain of grant vetoes: drop the exchange(s) the kernel cites as `grant`, re-evaluate, repeat until it cites no
+ * grant. Only the kernel's typed citation selects an exchange. A cited grant that is unrecorded or load-bearing in the
+ * proof makes the whole edit inapplicable. Each hop removes at least one fact, so the loop ends.
+ */
+function stripCitedGrants(s: KernelInputSnapshotV1, onEvaluation: () => void): KernelInputSnapshotV1 | null {
+  const family = kernelFamilyOf(s.oracle)
+  if (kisPayloadOf(s).kind !== 'exchange_facts' || (family !== 'tenancy_canary' && family !== 'access_control')) return null
+  let cur = s
+  for (let cited = citedGrantsOf(cur, onEvaluation); cited.length > 0; cited = citedGrantsOf(cur, onEvaluation)) {
+    if (cited.some(id => factOf(cur, id) === undefined || isLoadBearing(cur, id))) return null
+    const kept = (id: string): boolean => !cited.includes(id)
+    const { transcript, priorRunGrants } = cur.claims
+    cur = withClaims({ ...cur, facts: cur.facts.filter(f => kept(f.exchangeId)) }, {
+      transcript: transcript === null ? null : transcript.filter(kept),
+      ...(priorRunGrants === undefined ? {} : { priorRunGrants: priorRunGrants.filter(kept) }),
+    })
+  }
+  return cur === s ? null : cur
+}
+
+type EditFn = (s: KernelInputSnapshotV1, onEvaluation: () => void) => KernelInputSnapshotV1 | null
+const EDIT_FNS: Readonly<Record<CounterfactualEdit, EditFn>> = {
+  stripCitedGrants, backfillTenantRef, stripEnvelopeHeaders, freshPass2Canary, supplyPrivilegedControl,
   bindHostRolePremise: s => bindHostRolePremise(s, () => recordedEffect(s)),
 }
 
-/** Apply edits in canonical lattice order; `null` when ANY edit is inapplicable (the set is then not a real variant). */
-export function applyCounterfactualEdits(s: KernelInputSnapshotV1, edits: readonly CounterfactualEdit[]): KernelInputSnapshotV1 | null {
+/**
+ * Apply edits in canonical lattice order; `null` when ANY edit is inapplicable (the set is then not a real variant).
+ * `onEvaluation` fires once per kernel evaluation an edit itself spends (`stripCitedGrants`).
+ */
+export function applyCounterfactualEdits(
+  s: KernelInputSnapshotV1, edits: readonly CounterfactualEdit[], onEvaluation: () => void = () => {},
+): KernelInputSnapshotV1 | null {
   let cur: KernelInputSnapshotV1 | null = s
   for (const e of COUNTERFACTUAL_EDITS) {
     if (!edits.includes(e) || cur === null) continue
-    cur = EDIT_FNS[e](cur)
+    cur = EDIT_FNS[e](cur, onEvaluation)
   }
   return cur
 }
@@ -370,6 +422,7 @@ export function analyzeCounterfactuals(
   const t0 = performance.now()
   const buckets = new Map<string, Bucket>()
   let totalRejected = 0, skippedOverBudget = 0, unexplained = 0, unsupported = 0, replayDrift = 0, nowConfirmed = 0, evals = 0
+  const onEvaluation = (): void => { evals++ }
   const evalOnce = (v: KernelInputSnapshotV1): KisKernelResult | null => { evals++; return evaluateSnapshot(v) }
   const variantOnce = (v: KernelInputSnapshotV1): boolean => { evals++; return variantWouldConfirm(v) }
   const record = (editSet: CounterfactualEdit[], s: KernelInputSnapshotV1, pins: CounterfactualNegativeControlPin[]) => {
@@ -393,7 +446,7 @@ export function analyzeCounterfactuals(
     if (base.reasonCode !== s.reasonCode) replayDrift++
     const singles = new Map<CounterfactualEdit, boolean>()
     for (const e of COUNTERFACTUAL_EDITS) {
-      const v = applyCounterfactualEdits(s, [e])
+      const v = applyCounterfactualEdits(s, [e], onEvaluation)
       const ok = v !== null && variantOnce(v)
       singles.set(e, ok)
       if (ok) record([e], s, [{ editSet: [e], droppedEdit: e, expectedConfirmed: false }])
@@ -401,7 +454,7 @@ export function analyzeCounterfactuals(
     let explained = [...singles.values()].some(Boolean)
     for (const [a, b] of PAIRS) {
       if (singles.get(a) || singles.get(b)) continue
-      const v = applyCounterfactualEdits(s, [a, b])
+      const v = applyCounterfactualEdits(s, [a, b], onEvaluation)
       if (v === null || !variantOnce(v)) continue
       explained = true
       // Minimality already proves each single-edit variant rejects (both singles were evaluated above).

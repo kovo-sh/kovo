@@ -48,7 +48,7 @@ describe('containment lookup dialects', () => {
           if (sql.includes('pg_index')) return '[]'
           if (sql.includes("contype = 'p'"))
             return JSON.stringify([{ t: 'submissions', c: 'id', seq: 1 }])
-          if (sql.includes('information_schema.columns'))
+          if (sql.includes('attisdropped'))
             return JSON.stringify([
               {
                 t: 'submissions',

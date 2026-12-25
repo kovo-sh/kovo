@@ -111,6 +111,8 @@ function unwalkableOf(
   for (const fk of own === undefined ? [] : unwalkableFksOf(graph, own))
     if (fk.columns.every(c => (cells.get(c.column) ?? null) !== null))
       out.push({ table: fk.refTable, reason: 'fk_unwalkable' })
+  for (const via of own?.unreadableReferrers ?? [])
+    out.push({ table: via, reason: 'fk_unwalkable' })
   for (const [via, j] of graph.tables)
     if (unwalkableFksOf(graph, j).some(fk => fk.refTable === table))
       out.push({ table: via, reason: 'fk_unwalkable' })

@@ -65,7 +65,6 @@
     "src/server/boundary/browser/wire-tap.ts": { "ALIASED-CAP-CONST": 2 },
     "src/server/boundary/custody/derived.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/boundary/custody/persona-extra-headers.ts": { "COUNT-CAP-CONST": 2 },
-    "src/server/boundary/custody/vault-browser-session.ts": { "COUNT-CAP-CONST": 3 },
     "src/server/boundary/custody/vault-bundle.ts": { "COUNT-CAP-CONST": 6 },
     "src/server/boundary/custody/vault-credential-files.ts": { "ALIASED-CAP-CONST": 1 },
     "src/server/boundary/egress/gateway.ts": { "COUNT-CAP-CONST": 1, "ALIASED-CAP-CONST": 1 },

@@ -2,21 +2,14 @@
  * EXP-B3A issued `SameSite` custody of persona vault cookies (split out of `broker-session-isolation.ts`): the per-hop
  * attestation and the run's re-issue ledger it reads.
  */
+import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
 import type { PersonaCookieRecord } from '../custody/vault.ts'
 
 type IssuedSameSite = NonNullable<PersonaCookieRecord['issuedSameSite']>
 
-/** A raw-`Set-Cookie`-parsed `SameSite` (`null` / unrecognized = attribute absent) as an issued attribute. */
-const issuedSameSiteOf = (raw: string | null | undefined): IssuedSameSite => {
-  const lower = raw?.toLowerCase()
-  return lower === 'strict'
-    ? 'Strict'
-    : lower === 'lax'
-      ? 'Lax'
-      : lower === 'none'
-        ? 'None'
-        : 'omitted'
-}
+/** The attribute a jar cookie was issued with; a jar parses raw `Set-Cookie`, so any other origin reads as absent. */
+const issuedSameSiteOf = (sameSite: CustodyCookie['sameSite']): IssuedSameSite =>
+  sameSite.kind === 'wire_attested' ? sameSite.issued : 'omitted'
 
 /**
  * EXP-B3A: custody-attested issued `SameSite` of the vault cookies one hop transmitted (lowercased name -> attribute),
@@ -30,13 +23,13 @@ export function attestVaultCookieSameSite(params: {
   vaultCookieNames: readonly string[]
   vaultCookies: ReadonlyMap<string, string>
   records: readonly PersonaCookieRecord[] | undefined
-  jarCookies: Iterable<{ readonly name: string; readonly sameSite?: string | null }> | undefined
+  jarCookies: Iterable<Pick<CustodyCookie, 'name' | 'sameSite'>>
   reissued: ReadonlySet<string>
 }): Readonly<Record<string, IssuedSameSite>> | null {
   const records = params.records ?? []
   if (records.length === 0 || params.vaultCookieNames.length === 0) return null
   const jarIssued = new Map<string, Set<IssuedSameSite>>()
-  for (const entry of params.jarCookies ?? []) {
+  for (const entry of params.jarCookies) {
     const key = entry.name.toLowerCase()
     jarIssued.set(key, (jarIssued.get(key) ?? new Set()).add(issuedSameSiteOf(entry.sameSite)))
   }
@@ -78,11 +71,7 @@ export class VaultCookieReissueLedger {
     runKey: string,
     handle: string,
     records: readonly PersonaCookieRecord[] | undefined,
-    issued: Iterable<{
-      readonly name: string
-      readonly value: string
-      readonly sameSite?: string | null
-    }>,
+    issued: Iterable<Pick<CustodyCookie, 'name' | 'value' | 'sameSite'>>,
   ): void {
     const attested = (records ?? []).filter(r => r.issuedSameSite !== undefined)
     if (attested.length === 0) return

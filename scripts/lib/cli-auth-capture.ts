@@ -18,10 +18,10 @@ import { parseArgs } from 'node:util'
 import { personaHandle } from '../../src/domain.ts'
 import {
   startInteractiveLoginCapture,
-  summarizeBrowserStorageBundle,
+  summarizeCapture,
   type InteractiveLoginCaptureSession,
 } from '../../src/server/boundary/auth/browser-session-auth.ts'
-import type { BrowserStorageBundle } from '../../src/server/boundary/custody/vault.ts'
+import { captureDocumentOf, type CaptureSnapshot } from '../../src/server/boundary/custody/vault.ts'
 import { AGENT_EXIT_CODES, type AgentExitCode } from '../../src/shared/agent-contract/index.ts'
 import { validateOriginForCli } from './cli-args.ts'
 import { BROWSER_SESSION_PERSONA_FILE_KIND, loadPersonaFile } from './cli-persona-file.ts'
@@ -241,7 +241,7 @@ async function driveCapture(session: InteractiveLoginCaptureSession): Promise<'d
 /** The persona file body: the captured bundle plus its verify path, loadable by `loadPersonaFile`. */
 function browserSessionPersonaFile(
   args: AuthCaptureArgs,
-  bundle: BrowserStorageBundle,
+  capture: CaptureSnapshot,
   verifyPath: string,
 ): string {
   return `${JSON.stringify(
@@ -250,7 +250,7 @@ function browserSessionPersonaFile(
       roleLabel: args.handle,
       originAllowlist: [args.origin],
       verifyPath,
-      storageState: bundle,
+      storageState: captureDocumentOf(capture),
     },
     null,
     2,
@@ -299,7 +299,7 @@ export async function runAuthCaptureCli(argv: readonly string[]): Promise<AgentE
       return AGENT_EXIT_CODES.error
     }
     const bundle = await session.completeCapture()
-    const summary = summarizeBrowserStorageBundle(bundle, session.captureMetadata())
+    const summary = summarizeCapture(bundle, session.captureMetadata())
     writeOwnerOnlyFileAtomic(
       args.out,
       browserSessionPersonaFile(args, bundle, summary.verifyPath),

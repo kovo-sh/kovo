@@ -87,7 +87,12 @@ export type SwarmNoteAudience =
   | { readonly audience: 'board' }
   | ({ readonly audience: 'fact' } & LeadAnchor)
   | { readonly audience: 'worker'; readonly toWorkerId: string }
-  | ({ readonly audience: 'lead'; readonly targetArea: string } & LeadAnchor)
+  | ({
+      readonly audience: 'lead'
+      readonly targetArea: string
+      /** The path as the poster wrote it, ids unfolded (`route` folds them); `null`: posted by its `route` alone. */
+      readonly routePath: string | null
+    } & LeadAnchor)
   | { readonly audience: 'all_workers' }
   | {
       readonly audience: 'attempt_group'
@@ -108,7 +113,7 @@ export interface LeadAnchor {
 /** A lead naming no exact operation (a free-text hand-off): never settled by a confirmation. */
 export const UNANCHORED_LEAD: LeadAnchor = { route: null, oracle: null }
 
-/** `postLead` result: the appended lead, or the earlier identical lead (same area + route + normalized text hash). */
+/** `postLead` result: the appended lead, or the earlier identical lead (same area, route, posted path and text hash). */
 export type LeadPost =
   | { readonly kind: 'posted'; readonly event: SwarmBoardEvent }
   | { readonly kind: 'duplicate'; readonly event: SwarmBoardEvent }
@@ -502,14 +507,15 @@ export class SwarmBoard {
    * A `lead` hand-off for `targetArea`, delivered to every other worker whose area overlaps it. The area is
    * canonicalized to a whole-segment path prefix ({@link canonicalLeaseArea}, no whitespace inside a segment); any
    * other (label-style) area falls back to the poster's spawn area, so a lead never starves on a label no area can
-   * overlap (`board.lead_area_fallback`). An identical lead (same canonical area, route and whitespace-folded uncut
-   * text hash) is not re-appended (`board.lead_duplicate`).
+   * overlap (`board.lead_area_fallback`). An identical lead (same canonical area, route, posted path and
+   * whitespace-folded uncut text hash) is not re-appended (`board.lead_duplicate`).
    */
   postLead(
     workerId: string,
     targetArea: string,
     text: string,
     anchor: LeadAnchor = UNANCHORED_LEAD,
+    routePath: string | null = null,
   ): LeadPost {
     this.assertLive()
     const raw = targetArea.trim()
@@ -518,7 +524,7 @@ export class SwarmBoard {
     const area = this.leadAreaOf(workerId, raw)
     const body = boundBoardEntryText(text, this.onTruncated)
     if (body.length === 0) throw new Error('SwarmBoard.postLead: text must be non-empty')
-    const key = `${area}\u0000${route ?? ''}\u0000${oracle ?? ''}\u0000${leadTextHash(text)}`
+    const key = `${area}\u0000${route ?? ''}\u0000${routePath ?? ''}\u0000${oracle ?? ''}\u0000${leadTextHash(text)}`
     const prior = this.leadKeys.get(key)
     if (prior !== undefined) {
       this.count('board.lead_duplicate')
@@ -530,6 +536,7 @@ export class SwarmBoard {
       text: body,
       audience: 'lead',
       targetArea: area,
+      routePath,
       route,
       oracle,
     })

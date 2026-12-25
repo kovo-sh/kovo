@@ -9,6 +9,8 @@ export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
   nonAuthz: true,
   effectPlane: 'response',
+  anonControlPolicy: 'host_replay',
+  preProbeIntent: 'none',
   menuRank: 130,
   personas: 'any',
   route: ['header_contract', 'header_contract', 'open_redirect'],

@@ -422,6 +422,17 @@ export function probedObjectOf(snapshot: KernelInputSnapshotV1, f: KisFact): Pro
   return key === null ? { kind: 'path' } : { kind: 'args', key }
 }
 
+/** The exact object one recorded request reached: its concrete path, and what it names beyond that path. */
+export interface ExactTarget {
+  readonly path: string
+  readonly object: ProbedObject
+}
+
+export const exactTargetOf = (snapshot: KernelInputSnapshotV1, f: KisFact): ExactTarget => ({
+  path: f.path,
+  object: probedObjectOf(snapshot, f),
+})
+
 /**
  * `f` names the probe's concrete object: the same request path, and every decoded argument `f` carries equal to the
  * probe's (host mints masked). When the path itself names no id, the object can only be in the arguments, so both

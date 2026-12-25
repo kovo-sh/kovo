@@ -40,6 +40,12 @@ import {
 } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { ProveAdoptedValue } from './prove-explicit-bindings.ts'
 import { toTenancyExchange as tenancyViewOf } from './prove-exchange-views.ts'
+import {
+  AMBIGUOUS_PROBE_SLOT_COUNTER,
+  AMBIGUOUS_PROBE_TAG_CODE,
+  ambiguousProbeTagRejection,
+  probeSlotOf,
+} from './prove-probe-tag.ts'
 import type { RoundCredentialCustody } from './prove-round-credential-custody.ts'
 import { createdLocationReadbackOf } from './prove-redirect-create.ts'
 import { originQuiesceInputOf, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
@@ -65,6 +71,7 @@ export interface SecondaryFkBindingRejection {
   readonly reasonCode:
     | 'missing_fk_leaf_path'
     | 'missing_cross_tenant_probe'
+    | typeof AMBIGUOUS_PROBE_TAG_CODE
     | 'same_tenant_non_peer_probe'
     | 'fk_leaf_scan_truncated'
     | 'fk_leaf_path_unresolved'
@@ -327,7 +334,13 @@ export function planSecondaryFkSettlement(args: {
       hint: `Name the probe body leaf carrying the other tenant's id: --args '{"fkLeafPath":"/<field>"}'.`,
     }
   }
-  const probe = exchanges.find(e => e.roleTag === 'probe')
+  const slotted = probeSlotOf(exchanges)
+  if (slotted.kind === 'ambiguous') {
+    args.onCounter?.(AMBIGUOUS_PROBE_SLOT_COUNTER)
+    const { hint } = ambiguousProbeTagRejection(slotted.tag, undefined)
+    return { reasonCode: AMBIGUOUS_PROBE_TAG_CODE, hint }
+  }
+  const probe = slotted.kind === 'one' ? slotted.probe : undefined
   if (!probe || probe.credentialFingerprint === null || !isNamedTenant(probe.actorTenant)) {
     return {
       reasonCode: 'missing_cross_tenant_probe',

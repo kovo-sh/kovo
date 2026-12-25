@@ -61,6 +61,7 @@ const post = (oracle: string | null, route = ROUTE): BoardLeadPost => ({
   id: `post-${oracle}`,
   area: 'src',
   route,
+  routePath: null,
   oracle,
   text: `claim ${oracle}`,
 })
@@ -331,7 +332,7 @@ test('the live run stores every actor scope of one operation when the untagged c
   for (const oracle of ['bola', 'intra_tenant_rbac', null])
     board({
       ...{ source: 'board_lead', workerId: 'w1', area: 'src', targetArea: null, mode: 'child' },
-      ...{ route: ROUTE, oracle, text: `claim ${oracle}` },
+      ...{ route: ROUTE, routePath: null, oracle, text: `claim ${oracle}` },
     })
   const rows = () => storage.listSourceEvidencedFindingsForRun(runId)
   const cite = { path: 'src/orders.js', startLine: 1, endLine: 1 }

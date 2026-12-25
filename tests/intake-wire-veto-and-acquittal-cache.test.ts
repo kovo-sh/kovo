@@ -92,6 +92,7 @@ const post = (over: Partial<BoardLeadPost> = {}): BoardLeadPost => ({
   id: 'post-1',
   area: 'src',
   route: `POST ${ROTATE}`,
+  routePath: null,
   oracle: RBAC,
   text: 'No role check.',
   ...over,
@@ -290,7 +291,7 @@ async function liveRun(t: TestContext) {
   const claim = (route: string, oracle: string, text: string): void =>
     void board({
       ...{ source: 'board_lead', workerId: 'w1', area: 'src', targetArea: null, mode: 'child' },
-      ...{ route, oracle, text },
+      ...{ route, routePath: null, oracle, text },
     })
   const close = async () => {
     let argued = 0

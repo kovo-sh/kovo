@@ -498,7 +498,7 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
       settleMs: 300,
       resolveHost,
     })
-    assert.ok(apexRefresh.bundle.storageState.cookies.some(c => c.name === 'www_landing' && c.value === 'visited_www_1234'))
+    assert.ok(apexRefresh.capture.cookies.some(c => c.name === 'www_landing' && c.value === 'visited_www_1234'))
   })
 
   test('Interactive capture surfaces navigation errors cleanly instead of swallowing into a blank page', async t => {

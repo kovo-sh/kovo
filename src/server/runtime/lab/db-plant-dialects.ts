@@ -3,7 +3,7 @@
  * literals and the catalog introspection SQL per engine. Every value literal is hex-encoded and every identifier is
  * one the catalog returned, quoted per engine, so no caller string is ever spliced into SQL text.
  */
-import type { DbEngine } from './db-plant.ts'
+import type { DbCellForm, DbEngine, DbRelation } from './db-plant.ts'
 
 // ---------------------------------------------------------------------------
 // Engine dialects
@@ -12,14 +12,26 @@ import type { DbEngine } from './db-plant.ts'
 interface Dialect {
   readonly ident: (name: string) => string
   /**
-   * The operand every text form / comparison below takes for a column: a `binary` one (`DbColumnSchema.binary`) as its
-   * lowercase hex (its raw bytes are no valid text), any other column as is.
+   * `rel` as the source of a `SELECT` / the target of an `UPDATE` or `DELETE`: its own rows only. A Postgres parent of
+   * `INHERITS` children answers for their rows too unless read `ONLY`; a partitioned table holds none of its own.
    */
-  readonly operand: (column: string, binary: boolean) => string
+  readonly readFrom: (rel: DbRelation) => string
+  /** `rel` as the target of an `INSERT` (which takes no `ONLY`). */
+  readonly insertInto: (rel: DbRelation) => string
+  /**
+   * The operand every text form / comparison below takes for a column: a `bytes_hex` one as its lowercase hex (its raw
+   * bytes are no valid text), any other column as is.
+   */
+  readonly operand: (column: string, form: DbCellForm) => string
   /** Text literal of `value`, hex-encoded so no byte of it is SQL syntax. */
   readonly text: (value: string) => string
   /** `column` rendered as text (the form `DbRowRef.pk` and readbacks carry). */
   readonly asText: (column: string) => string
+  /**
+   * `operand` as the text a whole-database digest hashes (`DbPlant.scanDigestRows` alone, never a key or a readback):
+   * two cells the engine tells apart never share one. A statically typed column's own text form already is.
+   */
+  readonly digestCell: (operand: string) => string
   /** Exact (binary) text equality of `column` and `value`. */
   readonly equals: (column: string, value: string) => string
   /** Exact (binary) text equality of `column` and ANY of `values`: one `IN (...)` with `equals`' semantics. */
@@ -34,23 +46,29 @@ interface Dialect {
   /** `value` as the engine's own `uuid` / `json` type (the form a column of that value class assigns from). */
   readonly typed: (type: 'UUID' | 'JSON', value: string) => string
   readonly introspection: Introspection
-  /** The catalog of an engine release `introspection` cannot run on, and the read telling them apart (null: none). */
+  /** The catalog of an engine release `introspection` cannot run on, and the version telling them apart (null: none). */
   readonly olderCatalog: OlderCatalog | null
 }
 
 interface OlderCatalog {
-  /** One row whose `current` is 1 when the engine runs `introspection`, 0 when it needs the older one. */
+  /** One row whose `version` is the engine's own release text. */
   readonly probe: string
+  /** The first release that runs `introspection`: `[major, minor]`. */
+  readonly currentSince: readonly [number, number]
   readonly introspection: Introspection
 }
 
 interface Introspection {
   /**
    * One row per table column. `t` is the table's graph key; an engine with schemas also renders the `(ns, rel)` pair
-   * that addresses it.
+   * that addresses it, whether it is partitioned (`part`), and whether the session may not read the column (`denied`).
    */
   readonly columns: string
   readonly primaryKeys: string
+  /**
+   * One row per foreign-key component. `rt` is the referenced table's graph key; an engine whose foreign keys cross
+   * databases also renders whether it is a table of this one (`in`) and its own database (`rns`).
+   */
   readonly foreignKeys: string
   /**
    * Key columns of every non-primary, non-partial UNIQUE index / constraint over plain columns (`k` index, `seq` key
@@ -61,6 +79,24 @@ interface Introspection {
 
 const hex = (value: string): string => Buffer.from(value, 'utf8').toString('hex')
 const doubleQuoted = (name: string): string => `"${name.replaceAll('"', '""')}"`
+const qualified = (ident: (name: string) => string, { schema, name }: DbRelation): string =>
+  schema === null ? ident(name) : `${ident(schema)}.${ident(name)}`
+
+/** `Dialect.operand` of an engine with static column types, whose catalog never types a cell by its storage class. */
+const typedOperand =
+  (hexOf: (column: string) => string) =>
+  (column: string, form: DbCellForm): string => {
+    switch (form) {
+      case 'text':
+        return column
+      case 'bytes_hex':
+        return hexOf(column)
+      case 'by_storage_class':
+        throw new Error(`lab db plant: ${column} of a typed engine has no per-cell storage class`)
+      default:
+        return assertNever(form)
+    }
+  }
 const pairList = (pairs: readonly (readonly [string, string])[]): string =>
   pairs.map(([k, v]) => `'${k}', ${v}`).join(', ')
 
@@ -119,25 +155,37 @@ const pgTableKey = (cl: string, ns: string): string =>
   `THEN CAST(${cl}.relname AS text) ELSE quote_ident(${ns}.nspname) || '.' || quote_ident(${cl}.relname) END`
 
 /**
- * The column's value class from its type's own catalog row (never its name): the engine's integer / `uuid` / `json`
- * types by `pg_type.typname`, else its `typcategory` (`S` string, `D` date/time, `B` boolean, `E` enum).
- * Domains render their base type in `udt_name`; arrays (`A`) and every other category are `other`.
+ * Column `a`'s type as `ty`, every domain layer unwrapped to the type it stores: a domain's own length modifier applies
+ * where the column declares none, and a `NOT NULL` at any layer (`nn`) binds the column.
  */
-const PG_VALUE_CLASS =
-  "COALESCE((SELECT CASE WHEN ty.typname IN ('int2', 'int4', 'int8') THEN 'signed_int' " +
-  "WHEN ty.typname = 'uuid' THEN 'uuid' WHEN ty.typname IN ('json', 'jsonb') THEN 'json' " +
-  "ELSE CASE ty.typcategory WHEN 'S' THEN 'text' WHEN 'D' THEN 'temporal' WHEN 'B' THEN 'boolean' " +
-  "WHEN 'E' THEN 'enum' ELSE 'other' END END " +
-  'FROM pg_catalog.pg_type AS ty JOIN pg_catalog.pg_namespace AS ns ON ns.oid = ty.typnamespace ' +
-  "WHERE ty.typname = c.udt_name AND ns.nspname = c.udt_schema), 'other')"
+const PG_COLUMN_TYPE =
+  'LATERAL (WITH RECURSIVE u(id, typmod, nn) AS (SELECT a.atttypid, a.atttypmod, a.attnotnull UNION ALL ' +
+  'SELECT dt.typbasetype, CASE WHEN u.typmod = -1 THEN dt.typtypmod ELSE u.typmod END, u.nn OR dt.typnotnull ' +
+  "FROM u JOIN pg_catalog.pg_type AS dt ON dt.oid = u.id WHERE dt.typtype = 'd') " +
+  'SELECT bt.oid, bt.typname, bt.typcategory, u.typmod, u.nn ' +
+  "FROM u JOIN pg_catalog.pg_type AS bt ON bt.oid = u.id WHERE bt.typtype <> 'd') AS ty"
 
 /**
- * `DbColumnFill`: a default, an identity or a GENERATED ALWAYS (stored) column is engine-filled (naming a generated
- * column is an engine error); else NOT NULL is required.
+ * The column's value class from its (domain-unwrapped) type's own catalog row, never the column's name: the engine's
+ * integer / `uuid` / `json` types by `pg_type.typname`, else its `typcategory` (`S` string, `D` date/time, `B` boolean,
+ * `E` enum). Arrays (`A`) and every other category are `other`.
+ */
+const PG_VALUE_CLASS =
+  "CASE WHEN ty.typname IN ('int2', 'int4', 'int8') THEN 'signed_int' " +
+  "WHEN ty.typname = 'uuid' THEN 'uuid' WHEN ty.typname IN ('json', 'jsonb') THEN 'json' " +
+  "ELSE CASE ty.typcategory WHEN 'S' THEN 'text' WHEN 'D' THEN 'temporal' WHEN 'B' THEN 'boolean' " +
+  "WHEN 'E' THEN 'enum' ELSE 'other' END END"
+
+/** Declared character length: only `bpchar` / `varchar` carry one in `typmod` (plus the 4-byte varlena header). */
+const PG_LENGTH =
+  "CASE WHEN ty.typname IN ('bpchar', 'varchar') AND ty.typmod <> -1 THEN ty.typmod - 4 ELSE NULL END"
+
+/**
+ * `DbColumnFill`: a default, an identity or a GENERATED ALWAYS column (its expression is a `pg_attrdef` default too) is
+ * engine-filled (naming a generated column is an engine error); else NOT NULL is required.
  */
 const PG_FILL =
-  "CASE WHEN c.column_default IS NOT NULL OR c.is_identity = 'YES' OR c.is_generated <> 'NEVER' " +
-  "THEN 'engine_filled' WHEN c.is_nullable = 'NO' THEN 'required' ELSE 'nullable' END"
+  "CASE WHEN a.atthasdef OR a.attidentity <> '' THEN 'engine_filled' WHEN ty.nn THEN 'required' ELSE 'nullable' END"
 
 /**
  * Key columns of every `contype` constraint, read from `pg_constraint` by table OID (`conrelid`) and key position
@@ -195,9 +243,15 @@ function pgJsonObject(pairs: readonly (readonly [string, string])[]): string {
 
 const POSTGRES: Dialect = {
   ident: doubleQuoted,
-  operand: (c, binary) => (binary ? `encode(${c}, 'hex')` : c),
+  readFrom: rel =>
+    rel.kind === 'partitioned'
+      ? qualified(doubleQuoted, rel)
+      : `ONLY ${qualified(doubleQuoted, rel)}`,
+  insertInto: rel => qualified(doubleQuoted, rel),
+  operand: typedOperand(c => `encode(${c}, 'hex')`),
   text: v => `convert_from(decode('${hex(v)}', 'hex'), 'UTF8')`,
   asText: c => `CAST(${c} AS text)`,
+  digestCell: c => `CAST(${c} AS text)`,
   equals: (c, v) => `${pgBinaryText(c)} = convert_from(decode('${hex(v)}', 'hex'), 'UTF8')`,
   inValues: (c, vs) =>
     `${pgBinaryText(c)} IN (${vs.map(v => `convert_from(decode('${hex(v)}', 'hex'), 'UTF8')`).join(', ')})`,
@@ -210,12 +264,13 @@ const POSTGRES: Dialect = {
     columns:
       'SELECT COALESCE(json_agg(json_build_object(' +
       `'t', ${pgTableKey('cl', 'ns')}, 'ns', ns.nspname, 'rel', cl.relname, ` +
-      "'c', c.column_name, 'ty', c.data_type, 'bin', CASE WHEN c.data_type = 'bytea' THEN 1 ELSE 0 END, " +
-      `'len', c.character_maximum_length, 'fill', ${PG_FILL}, 'cls', ${PG_VALUE_CLASS})), '[]'::json) ` +
-      'FROM information_schema.columns AS c ' +
-      'JOIN pg_catalog.pg_namespace AS ns ON ns.nspname = c.table_schema ' +
-      'JOIN pg_catalog.pg_class AS cl ON cl.relnamespace = ns.oid AND cl.relname = c.table_name ' +
-      `WHERE ${PG_TABLES}`,
+      "'part', CASE WHEN cl.relkind = 'p' THEN 1 ELSE 0 END, " +
+      "'denied', CASE WHEN has_column_privilege(cl.oid, a.attnum, 'SELECT') THEN 0 ELSE 1 END, " +
+      "'c', a.attname, 'ty', format_type(ty.oid, NULL), 'bin', CASE WHEN ty.typname = 'bytea' THEN 1 ELSE 0 END, " +
+      `'len', ${PG_LENGTH}, 'fill', ${PG_FILL}, 'cls', ${PG_VALUE_CLASS})), '[]'::json) ` +
+      'FROM pg_catalog.pg_attribute AS a JOIN pg_catalog.pg_class AS cl ON cl.oid = a.attrelid ' +
+      'JOIN pg_catalog.pg_namespace AS ns ON ns.oid = cl.relnamespace ' +
+      `CROSS JOIN ${PG_COLUMN_TYPE} WHERE a.attnum > 0 AND NOT a.attisdropped AND ${PG_TABLES}`,
     primaryKeys: pgConstraintColumns(
       'p',
       `'t', ${pgTableKey('cl', 'ns')}, 'c', a.attname, 'seq', k.seq`,
@@ -289,11 +344,16 @@ const MYSQL_FILL =
 const MYSQL_BINARY =
   "CASE WHEN c.DATA_TYPE IN ('binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob') THEN 1 ELSE 0 END"
 
+const backQuoted = (name: string): string => `\`${name.replaceAll('`', '``')}\``
+
 const MYSQL: Dialect = {
-  ident: name => `\`${name.replaceAll('`', '``')}\``,
-  operand: (c, binary) => (binary ? `LOWER(HEX(${c}))` : c),
+  ident: backQuoted,
+  readFrom: rel => qualified(backQuoted, rel),
+  insertInto: rel => qualified(backQuoted, rel),
+  operand: typedOperand(c => `LOWER(HEX(${c}))`),
   text: v => `CONVERT(X'${hex(v)}' USING utf8mb4)`,
   asText: c => `CAST(${c} AS CHAR)`,
+  digestCell: c => `CAST(${c} AS CHAR)`,
   equals: (c, v) => `CAST(CAST(${c} AS CHAR) AS BINARY) = CAST(X'${hex(v)}' AS BINARY)`,
   inValues: (c, vs) =>
     `CAST(CAST(${c} AS CHAR) AS BINARY) IN (${vs.map(v => `CAST(X'${hex(v)}' AS BINARY)`).join(', ')})`,
@@ -311,9 +371,11 @@ const MYSQL: Dialect = {
       "JSON_OBJECT('t', TABLE_NAME, 'c', COLUMN_NAME, 'seq', ORDINAL_POSITION)",
       "information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'PRIMARY'",
     ),
+    // The server compares the two schema names itself, under its own `lower_case_table_names` collation.
     foreignKeys: mysqlRowStream(
       "JSON_OBJECT('t', TABLE_NAME, 'k', CONSTRAINT_NAME, 'seq', ORDINAL_POSITION, " +
-        "'c', COLUMN_NAME, 'rt', REFERENCED_TABLE_NAME, 'rc', REFERENCED_COLUMN_NAME)",
+        "'c', COLUMN_NAME, 'in', CASE WHEN REFERENCED_TABLE_SCHEMA = TABLE_SCHEMA THEN 1 ELSE 0 END, " +
+        "'rns', REFERENCED_TABLE_SCHEMA, 'rt', REFERENCED_TABLE_NAME, 'rc', REFERENCED_COLUMN_NAME)",
       'information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL',
     ),
     uniqueKeys: mysqlRowStream(
@@ -376,11 +438,23 @@ function sqliteIntrospection(tables: { readonly from: string; readonly where: st
 const sqliteText = (c: string): string =>
   `CASE WHEN typeof(${c}) = 'blob' THEN lower(hex(${c})) ELSE CAST(${c} AS TEXT) END`
 
+/**
+ * A cell under its own storage class, losslessly: a TEXT / BLOB as the hex of its bytes (a NUL or invalid UTF-8 kept), a
+ * number as the literal that reads back equal (`CAST(... AS TEXT)` rounds a REAL). So `X'00FF'` is never `'00ff'`, nor
+ * the integer `1` the text `'1'`.
+ */
+const sqliteDigestCell = (c: string): string =>
+  `CASE typeof(${c}) WHEN 'null' THEN NULL WHEN 'integer' THEN 'integer:' || quote(${c}) ` +
+  `WHEN 'real' THEN 'real:' || quote(${c}) ELSE typeof(${c}) || ':' || hex(${c}) END`
+
 const SQLITE: Dialect = {
   ident: doubleQuoted,
+  readFrom: rel => qualified(doubleQuoted, rel),
+  insertInto: rel => qualified(doubleQuoted, rel),
   operand: c => c,
   text: v => `CAST(X'${hex(v)}' AS TEXT)`,
   asText: sqliteText,
+  digestCell: sqliteDigestCell,
   equals: (c, v) => `${sqliteText(c)} = CAST(X'${hex(v)}' AS TEXT) COLLATE BINARY`,
   // The left operand's collation governs `IN`: `COLLATE BINARY` there overrides a `NOCASE` column (as `equals` does).
   inValues: (c, vs) =>
@@ -392,9 +466,8 @@ const SQLITE: Dialect = {
   typed: (_type, v) => `CAST(X'${hex(v)}' AS TEXT)`,
   introspection: sqliteIntrospection(SQLITE_TABLES),
   olderCatalog: {
-    // `3.34.1` past its `3.` casts to 34.
-    probe:
-      "SELECT json_group_array(json_object('current', CAST(substr(sqlite_version(), 3) AS INTEGER) >= 37))",
+    probe: "SELECT json_group_array(json_object('version', sqlite_version()))",
+    currentSince: [3, 37],
     introspection: sqliteIntrospection(SQLITE_TABLES_PRE_3_37),
   },
 }

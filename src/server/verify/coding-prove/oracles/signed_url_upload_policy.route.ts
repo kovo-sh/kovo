@@ -6,6 +6,8 @@ export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
   effectPlane: 'state',
+  anonControlPolicy: 'none',
+  preProbeIntent: 'none',
   menuRank: 160,
   personas: 'any',
   route: ['signed_url_upload_policy', 'signed_url_upload_policy', 'signed_url_mint'],

@@ -127,6 +127,7 @@ function sourceCasesOf(
           id: c.id,
           area: 'src',
           route: `${c.method} ${c.pathTemplate}`,
+          routePath: null,
           oracle: 'authz',
           text: CLAIM,
         })),

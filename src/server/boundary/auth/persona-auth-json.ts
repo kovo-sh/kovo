@@ -32,7 +32,7 @@ import { defaultUserAgent } from '../transport/transport-config.ts'
 import {
   frameForSessionOrigin,
   refreshPersonaSession,
-  writePersonaSessionFile,
+  commitPersonaSessionSnapshot,
 } from '../custody/vault.ts'
 import type {
   MintedPersonaSession,
@@ -189,7 +189,7 @@ function jsonBearerRefresh(
               currentRefreshToken = nextRefresh ?? currentRefreshToken
               recordPersonaRefreshToken(flightKey, currentRefreshToken, runId)
               const currentSession = refreshPersonaSession(persona) ?? session
-              writePersonaSessionFile(
+              commitPersonaSessionSnapshot(
                 persona.sessionPath!,
                 buildJsonBearerSession(
                   nextToken,

@@ -63,6 +63,7 @@ const CATALOG = {
 const sqliteOfPostgres = (sql: string): string =>
   sql
     .replace(/convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g, "CAST(X'$1' AS TEXT)")
+    .replace(/\b(FROM|UPDATE) ONLY /g, '$1 ')
     .replaceAll(' AS UUID)', ' AS BLOB)')
     .replaceAll(' AS JSON)', ' AS BLOB)')
     .replaceAll('COALESCE(json_agg(', 'COALESCE(json_group_array(')
@@ -83,7 +84,7 @@ function pgExec(file: string): DbPlantExecutor {
       if (sql.includes('pg_index')) return '[]'
       if (sql.includes("contype = 'f'")) return JSON.stringify(CATALOG.foreignKeys)
       if (sql.includes("contype = 'p'")) return JSON.stringify(CATALOG.primaryKeys)
-      if (sql.includes('information_schema.columns')) return JSON.stringify(CATALOG.columns)
+      if (sql.includes('attisdropped')) return JSON.stringify(CATALOG.columns)
       const db = new DatabaseSync(file)
       try {
         const lite = sqliteOfPostgres(sql)

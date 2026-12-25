@@ -132,7 +132,12 @@ describe('Tier 3 intake', () => {
         source: {
           ...NO_SOURCE_FACTS,
           approvedOrigins: [ORIGIN],
-          boardLeads: [{ id: 'post-1', area: 'src', route, oracle: 'bola', text: 'No check.' }],
+          boardLeads: [
+            {
+              ...{ id: 'post-1', area: 'src', route, routePath: null },
+              ...{ oracle: 'bola', text: 'No check.' },
+            },
+          ],
         },
       },
       hostDrawOf({ kind: 'seeded', seed: 1 }),

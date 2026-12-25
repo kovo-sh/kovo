@@ -24,7 +24,7 @@ import type {
 import type { AuthAdapterRegistry } from './spi.ts'
 import { resolveRunPersonas } from '../custody/vault.ts'
 import type { MintedPersonaSession } from '../custody/vault.ts'
-import { writePersonaSessionFile } from '../custody/vault.ts'
+import { commitPersonaSessionSnapshot } from '../custody/vault.ts'
 import { defaultCustodyVault } from '../custody/spi.ts'
 import type { CustodyVault } from '../custody/spi.ts'
 import { defaultEgressBoundary } from '../egress/spi.ts'
@@ -424,7 +424,7 @@ export abstract class PersonaAuthManagerBase {
     session: MintedPersonaSession,
     persist: boolean,
   ): MintedPersonaSession {
-    if (persist && sessionPath) writePersonaSessionFile(sessionPath, session)
+    if (persist && sessionPath) commitPersonaSessionSnapshot(sessionPath, session)
     return session
   }
 

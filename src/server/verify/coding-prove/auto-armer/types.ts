@@ -19,21 +19,9 @@ export interface ResolvedRoute {
 }
 
 /**
- * The settlement arms whose route settlement asks the negative-control planner (`prove-neg-control-planner.ts`) for
- * the host's anonymous replay of its probe. A call on any other arm whose kernel reads an anonymous control reads the
- * one its script binds: the planner never sends it one (its `anon_replay` request plans no arm off an armed gate).
- */
-export const HOST_ANON_REPLAY_ARMS = [
-  'tenancy',
-  'intra_tenant_rbac',
-  'field_scope_rls',
-  'header_contract',
-] as const satisfies readonly SettlementArm[]
-
-/**
  * Why the host brokers no anonymous control for a call (closed): no `+anon` mode contract of the call
- * (`kernel_consumes_no_anon_control`); a `+anon` contract on an arm outside {@link HOST_ANON_REPLAY_ARMS}, whose kernel
- * reads the script-bound anonymous control (`script_binds_anon_control`); or no canonical route at all, so the terminal
+ * (`kernel_consumes_no_anon_control`); a `+anon` contract the script binds itself, on a `script_bound` route or
+ * as a `host_role_legs` mode with no host role (`script_binds_anon_control`); or no canonical route at all, so the terminal
  * / kernel v8 family settlement reads only the controls the script binds (`unrouted_script_bound_controls`).
  */
 export type AnonControlDeclineReason =
@@ -43,9 +31,9 @@ export type AnonControlDeclineReason =
 
 /**
  * Whether the host brokers an anonymous control for the call: `armed` names the `+anon` registry modes of the
- * (oracle, mode) contract its host-replay arm settles; `host_role_legs` names the `+anon` modes outside
- * {@link HOST_ANON_REPLAY_ARMS} whose `kovo.diff` round leaves registry host roles (`hostRoles`) to the host (the
- * planner's `protocol_state_diff` legs, sent per unbound role, never a same-operation `anon_replay`); `declined`
+ * (oracle, mode) contract a `host_replay` route settles; `host_role_legs` names the `+anon` modes of a
+ * `host_role_legs` route (`RouteRow.anonControlPolicy`) whose `kovo.diff` round leaves registry host roles
+ * (`hostRoles`) to the host (the planner's `protocol_state_diff` legs, sent per unbound role, never a same-operation `anon_replay`); `declined`
  * names why none is ever brokered. The planner reads this same gate before every anonymous replay, so the dry run's
  * advertised gate IS the runtime send decision.
  */

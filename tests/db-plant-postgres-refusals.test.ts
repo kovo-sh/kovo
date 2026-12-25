@@ -124,6 +124,7 @@ function pgCatalog(ownerOfOrg: boolean) {
 function sqliteOfPostgres(sql: string): string {
   return sql
     .replace(/convert_from\(decode\('([0-9a-f]*)', 'hex'\), 'UTF8'\)/g, "CAST(X'$1' AS TEXT)")
+    .replace(/\b(FROM|UPDATE) ONLY /g, '$1 ')
     .replaceAll('COALESCE(json_agg(', 'COALESCE(json_group_array(')
     .replaceAll('json_build_object(', 'json_object(')
     .replaceAll("'[]'::json", "'[]'")
@@ -157,7 +158,7 @@ function pgLab(file: string, ownerOfOrg: boolean): PgLab {
       for (const [what, needle] of [
         ['foreignKeys', "contype = 'f'"],
         ['primaryKeys', "contype = 'p'"],
-        ['columns', 'information_schema.columns'],
+        ['columns', 'attisdropped'],
       ] as const) {
         if (!sql.includes(needle)) continue
         catalogSql.set(what, sql)
@@ -204,8 +205,8 @@ describe('DbPlant Postgres catalog (pg_constraint by table OID)', () => {
     for (const table of ['projects', 'ledgers', 'tasks'])
       assert.deepEqual(graph.tables.get(table)?.compositeForeignKeys, [], table)
     assert.deepEqual(graph.tables.get('projects')?.foreignKeys, [
-      { column: 'organization_id', refTable: 'organizations', refColumn: 'id' },
-      { column: 'user_id', refTable: 'users', refColumn: 'id' },
+      { column: 'organization_id', target: 'in_graph', refTable: 'organizations', refColumn: 'id' },
+      { column: 'user_id', target: 'in_graph', refTable: 'users', refColumn: 'id' },
     ])
     assert.equal(graph.tables.get('users')?.columns.get('created_at')?.valueClass, 'temporal')
     const fkSql = lab.catalogSql.get('foreignKeys')!

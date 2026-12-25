@@ -11,9 +11,13 @@
  *     before anything is signed; a keyless table the grant walk cannot hop through is named, never claimed covered.
  * Never throws (a typed refusal; an aborted read is `read_aborted`) and never branches on a table or column name.
  */
-import type { DbOmittedTable, DbRowObservation } from '../../host-db-snapshot-log.ts'
+import type {
+  DbOmittedTable,
+  DbRowObservation,
+  DbRowValueClass,
+} from '../../host-db-snapshot-log.ts'
 import type { DbForeignKey, DbPlant, DbRowRef, DbSchemaGraph } from './db-plant.ts'
-import { singlePkOf, walkableFksOf } from './db-plant-reads.ts'
+import { singlePkOf, unreadableTablesOf, walkableFksOf } from './db-plant-reads.ts'
 import type { CreatePlant } from './db-row-create-scan.ts'
 import {
   readTableRows,
@@ -54,6 +58,8 @@ async function addressedIn(
   pks: readonly [string, ...string[]],
   signal: AbortSignal,
 ): Promise<AddressedRowLocation> {
+  const unreadable = unreadableTablesOf(graph)
+  if (unreadable !== null) return { kind: 'refused', reason: unreadable }
   const keyed = [...graph.tables.keys()].sort(byText).flatMap(table => {
     const column = singlePkOf(graph, table)
     return column === null ? [] : [{ table, columns: [column], values: pks }]
@@ -151,9 +157,37 @@ function joinFold(s: string): string {
   return out
 }
 
+function assertNever(value: never): never {
+  throw new Error(`Unhandled DbRowValueClass ${JSON.stringify(value)}`)
+}
+
 /**
- * The `keyless` tables a row of which holds a value (`joinFold`) another row holds too, unless the cell spells the key
- * of a keyed table's row: the walk reaches both rows through that row, so that join is walked.
+ * Whether a cell of this catalog class can name what a grant joins through: a flag or an instant is no handle (the same
+ * classes the kernel's `actorLinked` joins no rows by). An integer stays one: it may be a small serial key, so a flag
+ * declared as a plain integer is still taken for a join.
+ */
+function joinsThrough(c: DbRowValueClass): boolean {
+  switch (c) {
+    case 'boolean':
+    case 'temporal':
+      return false
+    case 'text':
+    case 'signed_int':
+    case 'unsigned_int':
+    case 'uuid':
+    case 'json':
+    case 'enum':
+    case 'other':
+      return true
+    default:
+      return assertNever(c)
+  }
+}
+
+/**
+ * The `keyless` tables a row of which holds a value (`joinFold`) another row holds too, both in a column that can name
+ * an entity (`joinsThrough`), unless the cell spells the key of a keyed table's row: the walk reaches both rows through
+ * that row, so that join is walked.
  */
 function unwalkableKeyless(
   rows: readonly DbRowObservation[],
@@ -161,7 +195,9 @@ function unwalkableKeyless(
 ): Set<string> {
   const keys = new Set(rows.filter(r => !keyless.has(r.table)).map(r => r.pk))
   const texts = (r: DbRowObservation): string[] =>
-    r.cells.flatMap(c => (c.value.kind === 'text' ? [c.value.spelling] : []))
+    r.cells.flatMap(c =>
+      c.value.kind === 'text' && joinsThrough(c.valueClass) ? [c.value.spelling] : [],
+    )
   const holders = new Map<string, number>()
   for (const r of rows)
     for (const v of new Set(texts(r).map(joinFold))) holders.set(v, (holders.get(v) ?? 0) + 1)
@@ -232,6 +268,10 @@ export async function locateOwnedRowKeys(
   signal: AbortSignal,
 ): Promise<OwnedRowKeys> {
   const descents = descentsTo(graph, table)
+  // A table the session may not read could hold the row that leads from an anchor to `table`.
+  const hidden = [...descents.keys()].flatMap(t => graph.tables.get(t)!.unreadableReferrers)
+  if (hidden.length > 0)
+    return { kind: 'refused', reason: `unreadable_tables:${[...new Set(hidden)].sort().join(',')}` }
   const walk = async (view: DbPlant): Promise<OwnedRowKeys> => {
     const live = await resolveLiveRowOwnership(view, ownership.personas, signal, graph)
     const persona = live.personas.find(p => p.handle.trim().toLowerCase() === owner)

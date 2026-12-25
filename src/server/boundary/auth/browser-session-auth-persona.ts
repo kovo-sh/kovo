@@ -17,6 +17,7 @@ import {
 } from '../custody/vault.ts'
 import type { BrowserSessionLoginConfig } from '../custody/vault.ts'
 import { defaultCustodyVault as custodyVault } from '../custody/spi.ts'
+import { captureDocumentOf } from '../custody/session-snapshot-codec.ts'
 import { getCaptureEscrowStore } from './browser-session-auth-escrow.ts'
 import type { CaptureEscrowStore } from './browser-session-auth-escrow.ts'
 
@@ -147,7 +148,7 @@ export function registerBrowserSessionPersonaFromAction(
   const redeemed = data.captureToken
     ? escrow.redeemWithMetadata(data.captureToken, data.projectId)
     : null
-  const resolvedStorageState = redeemed ? redeemed.bundle : data.storageState
+  const resolvedStorageState = redeemed ? captureDocumentOf(redeemed.bundle) : data.storageState
   if (resolvedStorageState === undefined) {
     throw new Error('Provide either a captured session token or a storageState.json payload.')
   }
@@ -220,7 +221,7 @@ export function updateBrowserSessionPersonaFromAction(
   const redeemed = data.captureToken
     ? escrow.redeemWithMetadata(data.captureToken, data.projectId)
     : null
-  const resolvedStorageState = redeemed ? redeemed.bundle : data.storageState
+  const resolvedStorageState = redeemed ? captureDocumentOf(redeemed.bundle) : data.storageState
   const effectiveVerifyPath = data.verifyPath ?? redeemed?.metadata.verifyPath ?? data.verifyPath
   const updated = updateBrowserSessionPersona(db, {
     requestId: data.requestId,

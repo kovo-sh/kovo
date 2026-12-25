@@ -623,7 +623,7 @@ describe('source_evidenced_findings store', () => {
     const columns = (
       db.prepare('PRAGMA table_info(board_messages)').all() as { name: string }[]
     ).map(c => c.name)
-    for (const column of ['source', 'area', 'route', 'oracle', 'raw_body'])
+    for (const column of ['source', 'area', 'route', 'route_path', 'oracle', 'raw_body'])
       assert.ok(columns.includes(column), column)
   })
 })

@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
 import type { BoundaryStore } from '../../core/ports/boundary-storage.ts'
 import { readVerifiedSessionFile } from './vault-credential-files.ts'
+import { sessionPathOf } from './session-snapshot-store.ts'
 import { heldHeaders } from './vault-header-custody.ts'
 
 /**
@@ -18,7 +19,7 @@ export function peerHeaderCredentials(
   for (const row of storage.boundaryRows.listProjectPersonaRows(projectId)) {
     if (row.id === personaId || row.authKind !== 'login') continue
     const path = join(kovoCredentialsDir(storage.directory), row.credentialId)
-    const read = readVerifiedSessionFile(`${path}.session`)
+    const read = readVerifiedSessionFile(sessionPathOf(path))
     if (read === null) continue
     for (const [, value] of [...heldHeaders(read.session).values()].flat()) values.add(value)
   }
