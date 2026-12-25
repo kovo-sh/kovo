@@ -5,8 +5,8 @@
  * catalogs, never a hand-copied SDK: it fits the ~500-token budget, carries no hand-written skeleton scripts, lists
  * exactly the core `kovo.*` members, points at the generated SDK docs, names no verdict tool, and keeps the
  * no-module-syntax and source-to-live guidance. The bash schema carries the command grammar.
- * The documented read / write / RBAC recipes are executed, not pattern-matched: each is cut verbatim from the rendered
- * core and proved on a real 127.0.0.1 app (real broker, prove host and kernel), with clean twins that never confirm.
+ * The core's one syntax shape is cut verbatim and executed; read / write / RBAC proofs written over the same signature
+ * are proved on a real 127.0.0.1 app (real broker, prove host and kernel), with clean twins that never confirm.
  * Hermetic, `$0`, well under 5s.
  */
 import { after, before, describe, test } from 'node:test'
@@ -41,6 +41,18 @@ import {
 describe('proof API preamble contract: a static pointer into the host catalogs', () => {
   test('the core carries no hand-written skeleton scripts', () => {
     assert.doesNotMatch(CORE, /Skeleton|Template -|const c = kovo\.mint/)
+  })
+
+  test('the core shows one class-neutral shape and no per-class recipe', () => {
+    assert.equal(
+      CORE.match(/^ *(?:await )?kovo\.prove\(\{$/gm)?.length,
+      1,
+      'one multi-line example',
+    )
+    assert.equal(SHAPE.split('\n').length, 3)
+    // One user throughout: the shape shows syntax, never which actor pair (or class) to hunt.
+    assert.deepEqual([...new Set(SHAPE.match(/\b\w+(?=\.fetch\()/g))], ['alice'])
+    assert.doesNotMatch(CORE, /Cross-tenant (?:read|write)|RBAC|victimCanary'\)|mutationCanary'\)/)
   })
 
   test('the member line lists exactly the core kovo.* members, each a live SDK_SURFACE_SPEC member', () => {
@@ -143,17 +155,42 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
   })
 })
 
-/** The core's text between two of its own lines: one documented recipe, verbatim. */
-function recipeBetween(from: string, to: string): string {
-  const start = CORE.indexOf(from)
-  const end = CORE.indexOf(to, start + from.length)
-  assert.ok(start >= 0 && end > start, `recipe bounds: ${from} .. ${to}`)
-  return CORE.slice(start + from.length, end)
-}
+/** The core's one syntax shape, verbatim (its `alice` is the user the core's lookup idiom binds). */
+const SHAPE = /^  await kovo\.prove\(\{\n[\s\S]*? \}\)$/m.exec(CORE)?.[0] ?? ''
+
+/** Author-written proofs over the core's `kovo.prove` signature: the core itself carries no per-class recipe. */
 const RECIPES = {
-  read: recipeBetween('(the owner plants a victimCanary):\n', '  Cross-tenant write ('),
-  write: recipeBetween('observe reads it back):\n', '  Vertical RBAC ('),
-  rbac: recipeBetween('reads its own profile first):\n', '  Races: '),
+  read: `
+  await kovo.prove({
+    setup: async () => {
+      const init = { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }
+      return ((await (await owner.fetch('/api/items', init)).json()) as { id: string }).id
+    },
+    probe: id => outsider.fetch('/api/items/' + id),
+  })
+`,
+  write: `
+  await kovo.prove({
+    setup: async () => {
+      const init = { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }
+      return ((await (await owner.fetch('/api/items', init)).json()) as { id: string }).id
+    },
+    observe: id => owner.fetch('/api/items/' + id),
+    probe: id =>
+      outsider.fetch('/api/items/' + id, { method: 'PATCH', json: { note: String(kovo.mint('mutationCanary')) } }),
+  })
+`,
+  rbac: `
+  const add = async (note: string) =>
+    ((await (await admin.fetch('/api/admin/items', { method: 'POST', json: { note } })).json()) as { id: string }).id
+  await add('sibling')
+  const [twin, id] = [await add('twin'), await add('seed')]
+  await member.fetch('/api/me')
+  const drop = (user: KovoUser, itemId: string) => user.fetch('/api/admin/items/' + itemId, { method: 'DELETE' })
+  await kovo.prove({ control: () => drop(admin, twin), observe: () => admin.fetch('/api/admin/items/' + id),
+    probe: () => drop(member, id) })
+`,
+  shape: `const alice = owner\n${SHAPE}`,
 } as const
 
 const PERSONAS = {
@@ -174,7 +211,7 @@ const basicOf = (id: PersonaId): string =>
  */
 type Twin = 'vulnerable' | 'guarded' | 'public' | 'member_allowed'
 
-describe('the documented recipes run end to end on a loopback app', () => {
+describe('proofs over the documented signature run end to end on a loopback app', () => {
   let host: SeamScanSharedHost
   let origin = ''
   let twin: Twin = 'vulnerable'
@@ -244,7 +281,7 @@ describe('the documented recipes run end to end on a loopback app', () => {
     await new Promise<void>(r => server.close(() => r()))
   })
 
-  /** Runs one recipe as documented; only the `kovo.user('<id>')` lookups the core tells the author to write are added. */
+  /** Runs one proof as written; only the `kovo.user('<id>')` lookups the core tells the author to write are added. */
   async function run(on: Twin, recipe: keyof typeof RECIPES) {
     twin = on
     items.clear()
@@ -279,6 +316,19 @@ describe('the documented recipes run end to end on a loopback app', () => {
       assert.equal(out.confirmed, true, dump)
       assert.equal(out.oracle, oracle, dump)
     })
+
+  test('the syntax shape runs as printed and never confirms a user reading its own record', async () => {
+    const { out, dump } = await run('vulnerable', 'shape')
+    assert.equal(out.confirmed, false, dump)
+    assert.ok(
+      wire.some(hop => /^owner POST \/api\/items 201$/.test(hop)),
+      dump,
+    )
+    assert.ok(
+      wire.some(hop => /^owner GET \/api\/items\/[^/ ]+ 200$/.test(hop)),
+      dump,
+    )
+  })
 
   // The probe each recipe must land on the wire: a clean twin rejects the proof, never a script that failed to run.
   const PROBE = {

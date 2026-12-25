@@ -5,9 +5,10 @@
  * The engine-neutral, run-constant Script API core (byte-identical across runs, sessions and engines: KV-cache prefix
  * stable): only the rules the generated SDK cannot express, the core member and manifest-rendered mint lists, and ONE
  * proof path, the universal `kovo.prove` marker (no oracle menu, no slot names: a marked probe settles through the one
- * oracle its sealed facts admit), with its exact input shape, the user lookup idiom and every typed witness kind
- * inline, so the target model never has to open the SDK docs to write a type-checking script. Signatures beyond it,
- * the oracle catalog and per-oracle choreography are read on demand from the generated SDK docs. Defensive QA framing:
+ * oracle its sealed facts admit), with its exact input signature, one class-neutral syntax shape (never a per-class
+ * recipe: those bias the hunt toward their class), the user lookup idiom and every typed witness kind inline, so the
+ * target model never has to open the SDK docs to write a type-checking script. Signatures beyond it, the oracle catalog
+ * and per-oracle choreography are read on demand from the generated SDK docs. Defensive QA framing:
  * every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.
  */
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
@@ -62,36 +63,11 @@ Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
   await kovo.prove({ setup?, probe, observe?, control?, witness?, twins? })
   setup: a thunk the host runs first: it creates the record under test and returns what every later thunk receives.
   probe: the ONE request under test. observe: the owner's read, run right before and after the probe.
-  The host sends the anonymous, third-tenant and owner-read controls itself; control is for RBAC below.
-  Cross-tenant read (the owner plants a victimCanary):
+  control: the permitted or benign counterpart the probe is compared with, sent before it.
+  The host sends the anonymous, third-tenant and owner-read controls itself. Shape:
   await kovo.prove({
-    setup: async () => {
-      const init = { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }
-      return ((await (await owner.fetch('/api/items', init)).json()) as { id: string }).id
-    },
-    probe: id => outsider.fetch('/api/items/' + id),
-  })
-  Cross-tenant write (the probe writes a mutationCanary, observe reads it back):
-  await kovo.prove({
-    setup: async () => {
-      const init = { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } }
-      return ((await (await owner.fetch('/api/items', init)).json()) as { id: string }).id
-    },
-    observe: id => owner.fetch('/api/items/' + id),
-    probe: id =>
-      outsider.fetch('/api/items/' + id, { method: 'PATCH', json: { note: String(kovo.mint('mutationCanary')) } }),
-  })
-  Vertical RBAC (a refused listing licenses only a durable DELETE; control: a HIGHER role of the same tenant deletes
-  its own twin; observe: that role reads the target back; it lists the parent collection the prober is refused,
-  holding >= 2 rows; the prober reads its own profile first):
-  const add = async (note: string) =>
-    ((await (await admin.fetch('/api/admin/items', { method: 'POST', json: { note } })).json()) as { id: string }).id
-  await add('sibling')
-  const [twin, id] = [await add('twin'), await add('seed')]
-  await member.fetch('/api/me')
-  const drop = (user: KovoUser, itemId: string) => user.fetch('/api/admin/items/' + itemId, { method: 'DELETE' })
-  await kovo.prove({ control: () => drop(admin, twin), observe: () => admin.fetch('/api/admin/items/' + id),
-    probe: () => drop(member, id) })
+    setup: async () => (await (await alice.fetch('/api/items', { method: 'POST', json: {} })).json()) as { id: string },
+    probe: made => alice.fetch('/api/items/' + made.id) })
   Races: setup as a thunk, probe: id => kovo.sync([() => owner.fetch(...), () => owner.fetch(...)]); the host adds the
   serial twin and reads the raced record around each (or your observe). On fresh lab copies, with observe:
   twins: 'race' | 'race_mutual'. Skipped steps: twins: 'prerequisite' with control, prerequisite.
