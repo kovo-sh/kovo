@@ -39,7 +39,7 @@ import {
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import { NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const PERSONAS = { alice: { headers: { 'x-persona': 'alice' }, tenant: 't1', role: 'member' } }
@@ -243,6 +243,7 @@ describe('raw universe footer', () => {
             ...fork,
             fsSentinel: { kind: 'not_mounted' },
             warmReset: NO_WARM_RESET,
+            isAlive: FORK_ALIVE,
             dbSnapshots: NO_FORK_DB,
           },
         }),

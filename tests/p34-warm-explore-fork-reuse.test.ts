@@ -35,7 +35,7 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4021'
 const PERSONAS = attestedPersonas([
@@ -113,6 +113,7 @@ function lab(t: TestContext) {
             origin,
             fsSentinel: { kind: 'not_mounted' },
             warmReset: NO_WARM_RESET,
+            isAlive: FORK_ALIVE,
             dbSnapshots,
             dispose,
           },

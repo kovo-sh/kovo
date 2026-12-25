@@ -5,6 +5,8 @@
  *
  *   - Exclusive: a round takes its worker's fork out of the slot for its whole life ({@link WarmExploreForks.take}); a
  *     concurrent round of the same worker finds the slot empty and checks out its own, and no other worker sees it.
+ *   - Alive: a fork that idled is asked whether its containers still run before a round gets it. One that died, or whose
+ *     engine gives no answer, is disposed and the round checks out a fresh one.
  *   - Fail closed: a round's fork is kept only when the round is proven read-only ({@link spentReasonOf} is `null`):
  *     it settled clean, every fork hop was answered, it drew no host mint (an FS sentinel, an OOB canary or an exec
  *     challenge can leave a side effect behind) and the fork's OWN database reads back byte-identical: the host reads
@@ -174,8 +176,12 @@ export class WarmExploreForks {
     this.#onCounter = onCounter
   }
 
-  /** Take the caller's idle fork out of its slot (`null`: none; the round checks out a fresh one). */
-  take(caller: RuntimeRoundCaller): ProveForkUniverse | null {
+  /**
+   * Take the caller's idle fork out of its slot, once its containers are read running (`null`: none, or it is not
+   * proven alive and was disposed; the round checks out a fresh one). The slot empties before the read, so no other
+   * round sees the fork meanwhile.
+   */
+  async take(caller: RuntimeRoundCaller, signal: AbortSignal): Promise<ProveForkUniverse | null> {
     const owner = warmForkOwnerOf(caller)
     if (owner === null) return null
     const idle = this.#idle.get(owner.workerId)
@@ -188,9 +194,31 @@ export class WarmExploreForks {
     if (checkoutWarmPod(EXPLORE, pod).kind !== 'warm') return null // stays idle: a fresh checkout serves the round
     this.#idle.delete(owner.workerId)
     idle.unwatch()
+    if (!(await this.#tracked(this.#aliveOrDisposed(idle.fork, signal)))) return null
     this.#taken.set(idle.fork.forkId, { heapEpoch: idle.heapEpoch, db: idle.db })
     this.#onCounter?.('coding_prove.fork.explore_reused')
     return idle.fork
+  }
+
+  /** Whether `fork`'s containers still run; one that died or cannot be read is disposed (counted and warned). */
+  async #aliveOrDisposed(fork: ProveForkUniverse, signal: AbortSignal): Promise<boolean> {
+    const bound = AbortSignal.any([signal, this.#closing.signal])
+    try {
+      const vitality = await fork.isAlive(bound)
+      if (vitality.kind === 'alive') return true
+      this.#onCounter?.('coding_prove.fork.explore_idle_dead')
+      console.warn(
+        `[coding-prove] idle explore fork ${fork.forkId} died: ${vitality.container}: ${vitality.detail}`,
+      )
+    } catch (error) {
+      this.#onCounter?.('coding_prove.fork.explore_idle_unread')
+      if (!bound.aborted)
+        console.warn(
+          `[coding-prove] idle explore fork ${fork.forkId} vitality unread: ${forkErrorText(error)}`,
+        )
+    }
+    await disposeExploreFork(fork, this.#onCounter)
+    return false
   }
 
   /**
@@ -252,9 +280,13 @@ export class WarmExploreForks {
     while (this.#ending.size > 0) await Promise.all(this.#ending)
   }
 
-  /** `settling`, awaited by {@link close} too; its failure stays its round's to report. */
-  #tracked(settling: Promise<void>): Promise<void> {
-    const ending = settling.catch(() => undefined).finally(() => this.#ending.delete(ending))
+  /** `settling`, awaited by {@link close} too; its answer or failure stays its round's. */
+  #tracked<T>(settling: Promise<T>): Promise<T> {
+    const quiet = settling.then(
+      () => undefined,
+      () => undefined,
+    )
+    const ending = quiet.finally(() => this.#ending.delete(ending))
     this.#ending.add(ending)
     return settling
   }

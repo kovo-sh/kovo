@@ -86,10 +86,10 @@ export const hasServedFork = (core: Pick<ProveHostCore, 'forkUniverse'>): boolea
   forkedUniverses.has(core.forkUniverse)
 
 /**
- * Run `work` with the round clock paused (`holdForForkWait`): a cold freeze + container start is host wait, not script
- * time, so it never aborts the round as `sandbox_timeout`.
+ * Run `work` with the round clock paused (`holdForForkWait`): a cold freeze + container start, or the vitality read and
+ * teardown of an idle fork, is host wait, not script time, so it never aborts the round as `sandbox_timeout`.
  */
-async function heldForForkWait<T>(
+export async function heldForForkWait<T>(
   core: Pick<ProveHostCore, 'onCounter'>,
   state: Pick<RoundState, 'clock'>,
   work: () => Promise<T>,

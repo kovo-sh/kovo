@@ -39,6 +39,7 @@ import {
   checkoutFork,
   FORK_COUNTER,
   hasServedFork,
+  heldForForkWait,
   type ForkCheckout,
 } from './prove-fork-checkout.ts'
 import { enterForkSentinels, leaveForkSentinels } from './prove-fork-sentinel.ts'
@@ -322,11 +323,13 @@ async function checkoutExploreFork(
   core: ExploreForkCore,
   state: ExploreForkRound,
 ): Promise<ForkCheckout> {
-  const idle = core.warmExploreForks.take(state.caller)
+  const signal = effectiveRoundSignal(state.signal)
+  const idle = await heldForForkWait(core, state, () =>
+    core.warmExploreForks.take(state.caller, signal),
+  )
   const out =
     idle === null ? await checkoutFork(core, state) : ({ kind: 'forked', fork: idle } as const)
   if (out.kind !== 'forked') return out
-  const signal = effectiveRoundSignal(state.signal)
   return { kind: 'forked', fork: await core.warmExploreForks.leaseTo(state, out.fork, signal) }
 }
 
