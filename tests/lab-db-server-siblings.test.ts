@@ -204,7 +204,9 @@ describe('a MySQL server without MYSQL_DATABASE whose catalog cannot be listed r
         ...MARIADB_11,
         env,
         sql: (_sql, argv) => {
-          throw new Error(`Command failed: docker ${argv.join(' ')}\nERROR 1045 (28000): Access denied`)
+          throw new Error(
+            `Command failed: docker ${argv.join(' ')}\nERROR 1045 (28000): Access denied`,
+          )
         },
       })
       const scope = { kind: 'kovo_lab', runId: 'run-a' } as const

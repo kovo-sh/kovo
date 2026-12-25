@@ -46,7 +46,8 @@ function server(
       if (!sql.includes('FROM information_schema.SCHEMATA')) return answer(sql, database)
       // Serve the catalog as the server does: only what the statement itself excludes is left out.
       const listed = [...SYSTEM, ...schemas, '#mysql50#old-dir'].filter(
-        n => !sql.includes(`'${n}'`) && !(n.startsWith('#mysql50#') && sql.includes("'#mysql50#%'")),
+        n =>
+          !sql.includes(`'${n}'`) && !(n.startsWith('#mysql50#') && sql.includes("'#mysql50#%'")),
       )
       return mysqlRowLines(
         listed

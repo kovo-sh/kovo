@@ -499,8 +499,7 @@ export async function serverConnection(
     return { kind: 'catalog_login', conn: { engine, ...catalog } }
   }
   const app = async (): Promise<ServerCandidate> => as(await env('USER'), 'PASSWORD')
-  const root = (): Promise<ServerCandidate> =>
-    as({ kind: 'value', value: 'root' }, 'ROOT_PASSWORD')
+  const root = (): Promise<ServerCandidate> => as({ kind: 'value', value: 'root' }, 'ROOT_PASSWORD')
   const [first, second] = database.kind === 'value' ? [app, root] : [root, app]
   const found = await first()
   return found.kind === 'none' ? second() : found
