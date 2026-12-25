@@ -19,10 +19,10 @@ import type { FactExchange } from '../../kernel/fact-graph/types.ts'
 import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import type { BoundKernel, RefusedThenDoneEffect } from '../../kernel/index.ts'
-import { roundFactOf, toRbacExchange, withAttestedCredential } from './prove-exchange-views.ts'
-import { preRoundShift, type HostOrderFields } from './prove-host-order.ts'
+import { toRbacExchange } from './prove-exchange-views.ts'
 import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { authzRoundFacts, type ProofRoundEnvelope } from './prove-round-envelope.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
 
@@ -34,7 +34,8 @@ export interface RbacRefusedThenDoneDeps {
     window: readonly RecordedProveExchange[],
     mode: 'read' | 'write',
   ) => ProveQuiesceWindow
-  readonly hostOrder: (exchangeId: string) => HostOrderFields
+  /** Seals the round afresh for one judgment (never kept: the run log may refute a hop's custody at any time). */
+  readonly sealEnvelope: (onCounter: (name: string, delta?: number) => void) => ProofRoundEnvelope
 }
 
 /**
@@ -132,16 +133,9 @@ export function settleRefusedThenDone(
   if (unquiesced) return rejected('origin_quiesce', unquiesced)
   const seqs = exchanges.map(e => e.seq)
   const verdict = deps.kernel.evaluateSameTenantRefusedThenDone({
-    // The shared round fact view over the broker credential projection: the
-    // round records the script's headers while the broker injects the persona credential, so without the attested
-    // stamp an authenticated refusal reads credential-free and the kernel rejects it `principal_unbound`.
-    transcript: exchanges.map(ex =>
-      roundFactOf(withAttestedCredential(ex), {
-        kind: 'shifted_witness',
-        order: deps.hostOrder(ex.exchangeId),
-        shift: preRoundShift([]),
-      }),
-    ),
+    // Custody as the run log attests it now, over exactly the hops this judgment was sealed on: a persona label the
+    // broker bound to another vault principal is that principal, never a tenant peer of it.
+    transcript: authzRoundFacts(deps.sealEnvelope(deps.onCounter), exchanges),
     deniedId: d.exchangeId,
     replayId: replay.exchangeId,
     effect,

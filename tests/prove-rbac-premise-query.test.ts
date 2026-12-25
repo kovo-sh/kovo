@@ -160,7 +160,7 @@ function harness(roleWitnesses: ProveRoleWitnessPort) {
   const spies = { aliveSends: 0, anonControls: 0, kernelEvals: 0 }
   const counters = new Map<string, number>()
   let exchanges: RecordedProveExchange[] = []
-  const deps: ProveRbacSettlementDeps = {
+  const deps: Omit<ProveRbacSettlementDeps, 'sealEnvelope'> = {
     kernel: createProveHostKernel(),
     personas,
     personaInfoOf: p => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null },
