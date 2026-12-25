@@ -7,7 +7,7 @@
  *   - `RunTimeHorizon`  — a wall-clock-bounded run (deadline + abort signal together), or an explicitly unbounded one;
  *   - `TargetMode`      — what the run may read: source + live target (`whitebox` / `hybrid`) or the live target only;
  *   - `RunLlmBinding`   — how a cell's LLM port is served (the seam's own pool, a cassette observing / replaying it, or
- *                         an explicit `--no-llm` deterministic floor);
+ *                         an explicit no-LLM binding the engine fails closed);
  *   - `RunBrowserPort`  — the run's ONE `ScopedBrowser`, or the named reason none is bound;
  *   - `RunRepoPort`     — the run's repo mount (container `/repos`), or an explicit black-box absence;
  *   - `RunWorkspacePort` — the run's docker worker shell pool backing per-worker workspaces, or the named reason none is bound.
@@ -105,7 +105,7 @@ export type TargetMode =
 
 /**
  * How the engine's LLM port is served: the seam's provider pool (a cassette only observes / replays it), or an explicit
- * `--no-llm` cell whose engine runs its deterministic floor only (never a silent `null` port on a live cell).
+ * no-LLM binding (host-port harnesses; the engine fails such a run closed, `NO_LLM_RETIRED`; never a silent `null` port on a live cell).
  */
 export type RunLlmBinding =
   | { readonly kind: 'live' }

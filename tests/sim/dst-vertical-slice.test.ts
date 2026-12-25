@@ -151,10 +151,8 @@ describe('TP-1: the stop gate trips while three workers prove', () => {
     // A hard abort never cancels a request already on the wire (its write must stay on the record), so the expired
     // grace of the first case is sampled where the drain sees that last hop end.
     for (const { seed, maxDurationMs, afterTrip } of [
-      // The refused anonymous first rung of `MountSpecProbeAuthPlan` and the root spec walk beside the mounts shift the
-      // proofs by 300 ms (seed 1) and 150 ms (seed 6); each deadline samples the same proof phase as before them.
-      { seed: 1, maxDurationMs: 10_800, afterTrip: 'grace_expired' }, // mid-proof, too far from its end to settle
-      { seed: 6, maxDurationMs: 15_400, afterTrip: 'lands' }, // two findings durable, the third proof in flight
+      { seed: 1, maxDurationMs: 7_800, afterTrip: 'grace_expired' }, // mid-proof, too far from its end to settle
+      { seed: 6, maxDurationMs: 9_600, afterTrip: 'lands' }, // two findings durable, the third proof in flight
     ] as const) {
       const s = await scan({ ...UNHURRIED, seed, maxDurationMs })
       assert.equal(s.stopReason, 'deadline', `seed ${seed}`)

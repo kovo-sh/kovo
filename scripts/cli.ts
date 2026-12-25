@@ -301,7 +301,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
   let modelProfiles: CliModelProfileSource | null = null
   try {
     // A fresh --output-dir store holds no profile: mirror the operator store's before any Docker / LLM startup.
-    modelProfiles = opts.noLlm ? null : await ensureCliRuntimeModelProfiles(storage, operatorStore)
+    modelProfiles = await ensureCliRuntimeModelProfiles(storage, operatorStore)
     if (modelProfiles?.kind === 'unresolved') console.error(`[kovo] No runtime model profile: ${modelProfiles.reason}.`)
   } catch (err) {
     console.error(`[kovo] ${err instanceof Error ? err.message : String(err)}`)
@@ -317,7 +317,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     await labRunner.recoverAll(storage).catch(warnRecoveryFailure('Lab container recovery'))
   }
   const engine = new Execution(storage, {
-    labRunner, deterministicOnly: opts.noLlm, runtime: cliRuntime, ...cliExecutionDurationOptions(opts),
+    labRunner, runtime: cliRuntime, ...cliExecutionDurationOptions(opts),
     ...cliExecutionConcurrencyOptions(opts), turnTimeouts: productionTurnTimeouts(),
   })
   let auditorRunId: string | null = null

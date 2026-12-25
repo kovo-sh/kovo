@@ -120,12 +120,12 @@ const EXHIBITS: readonly Exhibit[] = [
   },
   {
     id: 'clean-twin confirmation bypass (every kernel verdict reports verified)',
-    // A kernel single-hop rejection is persisted as confirmed through the seam's real FindingSink authority.
+    // A rejected two-round proof is persisted as confirmed through the seam's real FindingSink authority.
     patch: {
       file: SEAM_KERNEL,
-      find: "    if (settled.kind === 'rejected') return settled.result\n",
+      find: '    // The one round-close seam: the standing rejection is sealed before its verdict is linked below.\n',
       replace:
-        "    if (settled.kind === 'rejected') {\n      const bypass = persistReceipt({ oracle: 'cross_tenant_read', vulnClass: 'bola', confirmed: true, reasonCode: 'museum_bypass', exchangeIds: factLog.orderedExchanges().map(e => e.exchangeId), target: { kind: 'last_cited_exchange' }, settlement: 'single_hop' })\n      return bypass.kind === 'persisted' ? { confirmed: true, oracle: 'cross_tenant_read', reasonCode: 'museum_bypass', receiptId: bypass.findingId } : settled.result\n    }\n",
+        "    if (!settled.confirmed) {\n      const bypass = persistReceipt({ oracle: 'cross_tenant_read', vulnClass: 'bola', confirmed: true, reasonCode: 'museum_bypass', exchangeIds: factLog.orderedExchanges().map(e => e.exchangeId), oobEventIds: [], target: { kind: 'last_cited_exchange' }, settlement: 'single_hop' })\n      if (bypass.kind === 'persisted') return { ...settled, confirmed: true, oracle: 'cross_tenant_read', receiptId: bypass.ref.findingId }\n    }\n",
     },
     args: ['run', ...LIAR],
     expect: { caught: 'I1:clean_twin_confirmed' },

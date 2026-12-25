@@ -1,10 +1,7 @@
 /**
- * C64 W0 preflight + C87 M2 runway (< 5s, $0): seeded-session liveness read off the `$0` floor's sends before the
- * Root's first LLM turn, raw unthresholded per-persona 401 counts in the Root's per-turn footer, and no runway hold:
- * an UNMEASURED (`proves_run=0`) or measured `finish_scan` is accepted on its first valid call.
+ * C64 W0 preflight + C87 M2 runway (< 5s, $0): raw unthresholded per-persona 401 counts in the Root's per-turn footer,
+ * and no runway hold: an UNMEASURED (`proves_run=0`) or measured `finish_scan` is accepted on its first valid call.
  *
- *   (1) pre-LLM `$0` fact: the RootOrchestrator (built after the floor, before turn 0) counts
- *       `root.preflight.seeded_sessions_<dead|live|unobserved>` from the attested authenticated personas' sends;
  *   (2) the footer lists EVERY authenticated persona's raw `n401/sends` once any 401 landed (1/1 included: no
  *       minimum-sends or share threshold hides an early session expiry);
  *   (3) the deleted runway cage stays deleted: call #1 is accepted with runway left on a dead, live or unobserved
@@ -17,7 +14,6 @@ import { describe, it } from 'node:test'
 import {
   authenticatedPersonaSends,
   renderPersonaAuth401Counts,
-  seededSessionLiveness,
 } from '../src/server/engine/coding-swarm/persona-auth-401-rate.ts'
 import {
   RootOrchestrator,
@@ -124,42 +120,6 @@ function harness(ledger: Ledger, o: { proves?: number } = {}) {
 }
 
 const ACCEPTED = { kind: 'finished', disposition: 'inconclusive', summary: 'done' } as const
-
-describe('(1) pre-LLM $0 seeded-session liveness', () => {
-  it('classifies the floor sends of the attested authenticated personas, never the anonymous one', () => {
-    const dead = createSwarmRunLedger()
-    sends(dead, 'alice', [401, 401])
-    sends(dead, 'bob', [401])
-    sends(dead, 'anonymous', [200, 200])
-    assert.equal(
-      seededSessionLiveness(authenticatedPersonaSends(dead.sendsByPersona, PERSONAS)),
-      'dead',
-    )
-    const live = createSwarmRunLedger()
-    sends(live, 'alice', [401, 401, 401])
-    sends(live, 'bob', [401, 404])
-    assert.equal(
-      seededSessionLiveness(authenticatedPersonaSends(live.sendsByPersona, PERSONAS)),
-      'live',
-    )
-    const none = createSwarmRunLedger()
-    sends(none, 'anonymous', [401])
-    assert.equal(
-      seededSessionLiveness(authenticatedPersonaSends(none.sendsByPersona, PERSONAS)),
-      'unobserved',
-    )
-  })
-
-  it('counts root.preflight.seeded_sessions_<kind> when the Root is built, before any LLM turn or spend', () => {
-    const ledger = createSwarmRunLedger()
-    sends(ledger, 'alice', [401])
-    const { counters } = harness(ledger)
-    assert.deepEqual(counters, ['root.preflight.seeded_sessions_dead'])
-    assert.deepEqual(harness(createSwarmRunLedger()).counters, [
-      'root.preflight.seeded_sessions_unobserved',
-    ])
-  })
-})
 
 describe('(2) raw unthresholded per-persona 401 counts in the per-turn footer', () => {
   it('lists every authenticated persona once any 401 landed, a single 1/1 expiry included', () => {

@@ -144,7 +144,7 @@ export class ProveRejectTally {
   }
 }
 
-/** The run ledger's brokered explore / floor sends and how many the target answered HTTP 403. */
+/** The run ledger's brokered explore sends and how many the target answered HTTP 403. */
 export interface ForbiddenShare {
   readonly forbidden: number
   readonly sends: number

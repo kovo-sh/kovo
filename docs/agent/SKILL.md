@@ -63,7 +63,7 @@ unprivileged container on an isolated network), never directly on the host.
 
    Exit `0` is clean, `2` means reportable findings at or above `--fail-on` (default `high`), `1` is an error. The
    SARIF report carries the findings; the run state (and its run ids) lives in `--output-dir` (default
-   `.kovo/cli-run`). Add `--no-llm` for a `$0` deterministic scan.
+   `.kovo/cli-run`).
 
 5. **Retest one finding after a fix.** Persona browser-session capture and the single-finding `$0` retest are
    not CLI commands in this build: capture a persona from the dashboard auth-capture flow, and re-verify a fix with
@@ -71,12 +71,12 @@ unprivileged container on an isolated network), never directly on the host.
 
 ## Model source
 
-- Model-backed steps (`kovo scan` without `--no-llm`, `kovo seed synthesize`) use the model profiles configured in
+- Model-backed steps (`kovo scan`, `kovo seed synthesize`) use the model profiles configured in
   Kovo's data directory (`KOVO_DATA_DIR`, keys in its owner-only `credentials/` directory). With none, `kovo scan`
   fails fast with `V9_MODEL_REQUIRED` (exit `1`) and `kovo seed synthesize` with `SEED_SYNTH_MODEL_REQUIRED`.
 - `kovo doctor --json` reports which source the env bootstrap would resolve (provider environment variables first
   when no profile is saved or `KOVO_MODEL` is set, otherwise the saved profiles), without printing the key.
-- `$0` steps (`seed apply`, `seed verify`, `scan --no-llm`) never need a model.
+- `$0` steps (`seed apply`, `seed verify`) never need a model.
 
 ## The `kovo.agent/v1` envelope
 

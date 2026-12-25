@@ -68,9 +68,6 @@ export interface CliOptions {
    * workerConcurrencyOverride` -> `explicitOverride`; pins the width, no burn-rate re-sizing). `null`: budget-scaled.
    */
   workerConcurrencyOverride: number | null
-  /** `--no-llm`: run `Execution` with zero LLM (no model profile required): the deterministic Recall v10 matrix sweep
-   *  (the sole `--no-llm` path; `KOVO_V10_MATRIX_SWEEP` only gates the agentic sweep). */
-  noLlm: boolean
   /** `--resume-run <runId>`: re-owe the OPEN coverage obligations that prior run (same `--output-dir`) saved. */
   resumeRunId?: string
   /** `--advisory-out <dir>`: Gate-6 auto-certify + local human-review advisory bundle per confirmed CVSS >= 7.0 finding. */
@@ -80,8 +77,7 @@ export interface CliOptions {
   /** `--report <path>`: external report staged at `/kovo-shared/external-report.*` as unverified hypotheses; the run is
    *  durably stamped `scoredBenchmarkEligible: false` (independent of `KOVO_VARIANT_LEADS_PATH`). */
   reportPath?: string
-  /** `--focus-report` (needs `--report`): a seeded-lead micro-run. The engine skips the full-repo floor crawl and the
-   *  depth-0 browser seed (the 1-GET/persona auth preflight still runs) and the Root brief points at the report. */
+  /** `--focus-report` (needs `--report`): a seeded-lead micro-run. The Root brief points at the report. */
   focusReport?: true
   /** `--focus-endpoint <spec>` (repeatable / comma-separated; trimmed, deduplicated): dev / diagnostic only. The Root's
    *  Turn-0 brief focuses on these endpoints first and the run is stamped `scoredBenchmarkEligible: false`. */
@@ -134,9 +130,7 @@ export function formatCliHelp(): string {
     '  --timeout-sec <n>          Maximum run duration in seconds (default: 900)',
     `  --worker-concurrency <n>   Pin the swarm to n total agents, 1..${maxWorkerConcurrency} (default: budget-scaled,`,
     '                             re-sized live by the realized USD burn up to the host-memory agent ceiling)',
-    '  --no-llm                   Zero-LLM scan (no model profile needed): runs the deterministic Recall v10 matrix',
-    '                             sweep (the sole --no-llm path).',
-    '                             Without it a live scan requires an enabled model profile (an empty --output-dir',
+    '  Model: a scan requires an enabled model profile (an empty --output-dir',
     "                             store mirrors the operator store's) and fails fast with V9_MODEL_REQUIRED",
     '  --advisory-out <dir>       Gate-6 auto-certify + write local GitHub PVR advisory bundles for confirmed',
     '                             CVSS >= 7.0 findings (human review only; never submitted). See "kovo advisory --help"',
@@ -144,8 +138,7 @@ export function formatCliHelp(): string {
     '  --report <path>            External report (SARIF / JSON / text) copied verbatim to /kovo-shared/external-report.*',
     '                             as unverified hypotheses: every entry still needs live proof + the confirmation kernel.',
     '                             The run is stamped scoredBenchmarkEligible=false (never scored as unassisted)',
-    '  --focus-report             Seeded-lead micro-run over --report (required): skip the deterministic floor crawl',
-    '                             and the browser seed (the 1-GET/persona auth preflight still runs); agentic only',
+    '  --focus-report             Seeded-lead micro-run over --report (required): the Root starts from its leads',
     '  --focus-endpoint <spec>    DEV/DIAGNOSTIC ONLY (excluded from graded sweeps): focus the Root on an endpoint',
     '                             such as "GET /api/records/:id" and its authz / controller / service / policy code',
     '                             first (repeatable or comma-separated); the run is stamped scoredBenchmarkEligible=false',
@@ -186,7 +179,6 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       outputDir: resolve('.kovo', 'cli-run'),
       timeoutSec: 900,
       workerConcurrencyOverride: null,
-      noLlm: false,
       focusEndpoints: [],
       help: true,
     }
@@ -207,7 +199,6 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     outputDir: resolve('.kovo', `cli-run-${Date.now()}`),
     timeoutSec: 900,
     workerConcurrencyOverride: null,
-    noLlm: false,
     focusEndpoints: [],
     help: false,
   }
@@ -336,8 +327,9 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
         opts.iast = true
         break
       case '--no-llm':
-        opts.noLlm = true
-        break
+        throw new Error(
+          '--no-llm was retired: the pre-LLM deterministic crawl was removed, so a scan needs an enabled model profile.',
+        )
       case '--resume-run':
         opts.resumeRunId = nextValue(arg, i++).trim()
         break
@@ -393,18 +385,12 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
   }
 
   opts.focusEndpoints = normalizeFocusEndpoints(focusEndpointValues)
-  if (opts.focusEndpoints.length > 0 && opts.noLlm)
-    throw new Error(
-      '--focus-endpoint is agentic only: --no-llm runs no Root agent that reads the focus.',
-    )
-  const auditorBackend = resolveAuditorBackendFlags(auditorFlags, opts.noLlm)
+  const auditorBackend = resolveAuditorBackendFlags(auditorFlags)
   if (auditorBackend.kind !== 'default') opts.auditorBackend = auditorBackend
   if (opts.knownAdvisoriesPath && !opts.advisoryOut)
     throw new Error('--known-advisories requires --advisory-out <dir>.')
   if (opts.focusReport && !opts.reportPath)
     throw new Error('--focus-report requires --report <path> (the leads the micro-run focuses on).')
-  if (opts.focusReport && opts.noLlm)
-    throw new Error('--focus-report is agentic only: --no-llm runs no agent that reads the report.')
   if (opts.seedRecipePath && !opts.seedManifestDir)
     throw new Error(
       '--seed-recipe requires --seed-manifest <dir> (the recipe pins a published generation).',

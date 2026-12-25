@@ -121,7 +121,7 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
   readonly runScratchDir?: string | null
 }
 
-/** Run ledger: the deterministic floor and every worker write into the same one (agentic adds to the floor). */
+/** Run ledger: the Root and every worker write into the same one. */
 export interface SwarmRunLedger extends SwarmFloorLedger {
   /** Completed LLM turns across all workers (including workers that later fail). */
   turns: number
@@ -630,7 +630,7 @@ class MinimalCodingWorker {
     } finally {
       ledger.replays.settle(workerId, id, () => readExploreStateSnapshot(this.scratch.root))
     }
-    // The seam's auto-matrix receipts board under the floor's method-exact `<METHOD> <path>` key (replay: `--from id`).
+    // The seam's auto-matrix receipts board under the method-exact `<METHOD> <path>` key (replay: `--from id`).
     for (const c of exploreAutoMatrixConfirmationsOf(out, n => this.swarmCounter(`explore.${n}`)))
       this.boardConfirmation(
         { oracle: c.oracle, subject: c.operationKey, receiptId: c.receiptId },
@@ -650,7 +650,7 @@ class MinimalCodingWorker {
     return { exitCode: out.exitCode, text }
   }
 
-  /** Tap host-recorded exchanges into the run ledger with the deterministic floor's op key (`GET /path`). */
+  /** Tap host-recorded exchanges into the run ledger with the op key (`GET /path`). */
   private recordRunExchanges(exchanges: readonly ExploreScriptExchange[]): void {
     const { ledger, target } = this.o
     const targetOrigin = new URL(target).origin

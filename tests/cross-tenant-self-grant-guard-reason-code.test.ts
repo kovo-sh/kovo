@@ -6,10 +6,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
-import {
-  readBrokerRefusalCode,
-  SeamBrokerRefusal,
-} from '../src/server/engine/coding-swarm/broker-refusal.ts'
+import { SeamBrokerRefusal } from '../src/server/engine/coding-swarm/broker-refusal.ts'
 import { proveSendFailureOf } from '../src/server/verify/coding-prove/prove-transport-error.ts'
 import {
   assertNoCrossTenantSelfGrant,
@@ -56,7 +53,7 @@ test('CrossTenantSelfGrantBlocked exposes the typed CROSS_PERSONA_MEMBERSHIP_GRA
 test('the seam broker refusal preserves the guard reasonCode and diagnostic, closed code stays BROKER_DENIED', () => {
   const err = blockedSelfGrant()
   const refusal = bridgeRefusalOf(err)
-  assert.equal(readBrokerRefusalCode(refusal), 'BROKER_DENIED')
+  assert.equal(refusal.error, 'BROKER_DENIED')
   assert.equal(refusal.reasonCode, 'CROSS_PERSONA_MEMBERSHIP_GRANT_BLOCKED')
   assert.ok(
     refusal.message.startsWith(

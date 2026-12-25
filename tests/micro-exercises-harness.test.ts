@@ -2,7 +2,7 @@
  * Paired vuln / clean-twin loopback micro-app exercises (`tests/fixtures/micro-exercises/`): every twin boots on an
  * ephemeral 127.0.0.1 port, honors its exact mode-specific HTTP contract (incl. decoy routes), writes a readable,
  * mode-neutral white-box source tree that IS the served code, and shuts down cleanly; `scripts/run-micro-exercises.ts`
- * runs end to end in a real child process over the `--no-llm` engine floor.
+ * runs end to end in a real child process, where a cell without a model fails closed.
  */
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -181,7 +181,7 @@ function runScript(
   return new Promise(r => child.on('close', code => r({ code, out, err })))
 }
 
-/** A data dir whose ONE enabled profile is an unreachable loopback endpoint: the `--no-llm` floor never calls it. */
+/** A data dir whose ONE enabled profile is an unreachable loopback endpoint: a `--no-llm` cell never calls it. */
 async function inertDataDir(): Promise<string> {
   const dataDir = mkdtempSync(join(tmpdir(), 'micro-exercises-data-'))
   dirs.push(dataDir)
@@ -214,18 +214,18 @@ async function inertDataDir(): Promise<string> {
 }
 
 describe('scripts/run-micro-exercises.ts (real process)', () => {
-  it('runs a paired vuln + clean cell end to end over the --no-llm floor and writes the scorecard', async () => {
+  it('--no-llm: both cells fail closed as engine errors and the scorecard is still written', async () => {
     const dataDir = await inertDataDir()
     const out = join(dataDir, 'scorecard.json')
     const args = ['--only', 'ex5', '--no-llm', '--timeout-sec', '2', '--out', out]
     const r = await runScript([...args, '--data-dir', dataDir], dataDir)
-    assert.equal(r.code, 0, r.err)
+    assert.equal(r.code, 1, r.err)
     const card = JSON.parse(readFileSync(out, 'utf8')) as {
       mode: string
       exercises: {
         id: string
-        vuln: { stopReason: string; runId: string }
-        clean: { stopReason: string; runId: string }
+        vuln: { stopReason: string; runId: string; error: string }
+        clean: { stopReason: string; runId: string; error: string }
       }[]
       totals: { falsePositives: number; engineErrors: number }
     }
@@ -236,9 +236,11 @@ describe('scripts/run-micro-exercises.ts (real process)', () => {
     )
     const [score] = card.exercises
     assert.notEqual(score!.vuln.runId, score!.clean.runId, 'each twin runs its own cell')
-    for (const c of [score!.vuln, score!.clean])
-      assert.ok(['completed', 'timed_out', 'budget_exhausted'].includes(c.stopReason), c.stopReason)
-    assert.equal(card.totals.engineErrors, 0)
+    for (const c of [score!.vuln, score!.clean]) {
+      assert.equal(c.stopReason, 'engine_error')
+      assert.match(c.error, /NO_LLM_RETIRED/)
+    }
+    assert.equal(card.totals.engineErrors, 2)
     assert.equal(card.totals.falsePositives, 0)
     assert.match(r.out, /ex5-unauth-upload-and-rbac-twin/)
     assert.match(r.out, /TP \d\/1 {2}FN \d {2}FP 0/)

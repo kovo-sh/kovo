@@ -100,9 +100,7 @@ const card = (planeHostDir: string, over: Partial<RootOrientationCardInput> = {}
     whitebox: false,
     planeHostDir,
     observed: [],
-    bootEvidence: [],
     authPaths: [],
-    floorSummary: 'floor ok',
     personas: [],
     maxBytes: resolveSwarmSessionBriefMaxBytes(128_000),
     ...over,
@@ -123,13 +121,12 @@ describe('declared_routes and live prefixes', () => {
       row('DELETE', '/notes/:noteId'), // the same shape under another placeholder spelling
       row('PUT', '/project-only'),
     ])
-    const live = ['/ctx/notes', '/ctx/tags', '/ctx/users']
     const { text } = card(plane, {
       whitebox: true,
-      bootEvidence: live.map(path => ({ kind: 'live_shape' as const, path })),
+      authPaths: ['/ctx/api/auth'],
     })
     assert.match(text, /^Structural counts: files=1 declared_routes=4 \(openapi-routes\.jsonl\)$/m)
-    assert.match(text, /^Observed live base prefix\(es\): \/ctx$/m)
+    assert.match(text, /^Observed live base prefix\(es\): \/ctx\/api$/m)
   })
 })
 

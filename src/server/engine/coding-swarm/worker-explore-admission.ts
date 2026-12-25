@@ -1,6 +1,6 @@
 /**
  * Auto-matrix admission of a swarm session's own explore round (`kovo-run`): the run seam consults it before EACH
- * two-round proof of the round's pending rows. It is the Turn-0 floor's `gate.open()` admission read through the run
+ * two-round proof of the round's pending rows. It reads the run
  * stop gate's ONE predicate (`RunStopGate.admits()`: refused from the first trip on — `turn_budget` included — or on a
  * spent USD budget / passed deadline), plus this session's own abort (the Root's `stop_worker`). A pure read: it never
  * trips the gate and never reserves an LLM turn (`admitTurn` does both).

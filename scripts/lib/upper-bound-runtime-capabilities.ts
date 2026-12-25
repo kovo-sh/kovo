@@ -7,7 +7,6 @@
  * (`browser_runtime_required`), never a spoofed witness and never a scored refutation. `docker` keeps the operator's
  * Playwright Chromium discovery (`execution-harness.ts` `harnessEnvFor`).
  */
-import ts from 'typescript-v6'
 import { resolveOracleRoute } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { SynthVerifierKind } from './synth-llm/execution-harness.ts'
 
@@ -26,34 +25,4 @@ export function verifierCapabilitySkip(
   return verifier === 'stub' && browserRuntimeRequired(oracleRoute)
     ? BROWSER_RUNTIME_REQUIRED
     : null
-}
-
-/** Keep the browser crawl for browser oracles and any script that may access the browser SDK. */
-export function externalBrowserFloor(oracleRoute: string, proveScript: string): 'visit' | 'skip' {
-  const oracle = oracleRoute.trim().toLowerCase()
-  if (
-    browserRuntimeRequired(oracle) ||
-    oracle === 'browser_exec' ||
-    oracle === 'dom_xss' ||
-    oracle === 'csrf_browser'
-  )
-    return 'visit'
-  const source = ts.createSourceFile('proof.ts', proveScript, ts.ScriptTarget.Latest, true)
-  const usesBrowser = (node: ts.Node): true | undefined => {
-    if (ts.isIdentifier(node) && node.text === 'kovo') {
-      const parent = node.parent
-      if (ts.isPropertyAccessExpression(parent) && parent.expression === node)
-        return parent.name.text === 'browser' ? true : undefined
-      if (
-        ts.isElementAccessExpression(parent) &&
-        parent.expression === node &&
-        ts.isStringLiteralLike(parent.argumentExpression)
-      )
-        return parent.argumentExpression.text === 'browser' ? true : undefined
-      // Aliasing, destructuring and computed SDK access may reach the browser at runtime.
-      return true
-    }
-    return ts.forEachChild(node, usesBrowser)
-  }
-  return usesBrowser(source) ? 'visit' : 'skip'
 }

@@ -1,73 +1,15 @@
 /**
  * Route shape keys (`METHOD /shape`, `normalizeRouteShape`: every id placeholder is `{id}`), the verbatim subtractions over
- * them, and the observed mount prefixes the served-spec probe walks. No route is ever rewritten under a mount: a declared
+ * them, and the base prefixes the attested auth pathnames show. No route is ever rewritten under a mount: a declared
  * or source route stays spelled as its document or code spells it, beside the live paths the wire answered.
  */
 import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
-import {
-  inferObservedLiveMountPrefixes,
-  inferSpecProbeMountPrefixes,
-  type MountPrefixEvidence,
-} from '../../core/url/mount-prefix.ts'
-import { isLiveRouteStatus, isStateChangingOp } from './route-write-siblings.ts'
+import { inferObservedLiveMountPrefixes } from '../../core/url/mount-prefix.ts'
+import { isStateChangingOp } from './route-write-siblings.ts'
 
-// The observed live mount-prefix primitive lives in `core` (shared with Phase-0 runtime spec discovery).
-export {
-  expandMountPrefixAncestors,
-  inferObservedLiveMountPrefixes,
-  type MountPrefixEvidence,
-} from '../../core/url/mount-prefix.ts'
-
-/**
- * Observed mount prefixes of the run's non-round wire evidence: the boot evidence (`bootMountEvidenceOf`: floor and
- * Phase-0 vault live pathnames, the target pathname) and the attested persona auth pathnames (`auth_path`).
- */
-export const bootMountPrefixesOf = (
-  authPaths: readonly string[],
-  evidence: readonly MountPrefixEvidence[],
-): string[] => inferObservedLiveMountPrefixes(withAuthPaths(authPaths, evidence))
-
-const withAuthPaths = (
-  authPaths: readonly string[],
-  evidence: readonly MountPrefixEvidence[],
-): MountPrefixEvidence[] => [
-  ...evidence,
-  ...authPaths.map(path => ({ kind: 'auth_path' as const, path })),
-]
-
-/** The ledger's explored operations by `METHOD /template` (the sighting statuses are all this module reads). */
-type SightedRoutes = ReadonlyMap<
-  string,
-  { readonly sightings: ReadonlyMap<string, { readonly status: number }> }
->
-
-/** `METHOD /template` of every explored route with a live sighting. */
-const liveOpsOf = (routes: SightedRoutes): string[] =>
-  [...routes]
-    .filter(([, e]) => [...e.sightings.values()].some(s => isLiveRouteStatus(s.status)))
-    .map(([op]) => op)
-
-const liveShapeEvidenceOf = (liveOps: readonly string[]): MountPrefixEvidence[] =>
-  liveOps.map(op => ({ kind: 'live_shape' as const, path: op.slice(op.indexOf(' ') + 1) }))
-
-/**
- * The mount prefixes `probeMountSpecs` walks, each on its own: those of the explored live routes, then those of the boot
- * evidence and attested auth pathnames (`inferSpecProbeMountPrefixes`; a declared route is never evidence).
- */
-export const specProbePrefixesOf = (
-  routes: SightedRoutes,
-  authPaths: readonly string[],
-  evidence: readonly MountPrefixEvidence[],
-): string[] => [
-  ...new Set([
-    ...inferSpecProbeMountPrefixes(liveShapeEvidenceOf(liveOpsOf(routes))),
-    ...inferSpecProbeMountPrefixes(withAuthPaths(authPaths, evidence)),
-  ]),
-]
-
-/** The path of each `METHOD path` op key, in order (a cross-origin `METHOD https://...` key is no mount evidence). */
-export const opPathsOf = (ops: Iterable<string>): string[] =>
-  [...ops].map(op => op.slice(op.indexOf(' ') + 1)).filter(path => path.startsWith('/'))
+/** The base prefixes the attested persona auth pathnames show (`auth_path` evidence only). */
+export const authMountPrefixesOf = (authPaths: readonly string[]): string[] =>
+  inferObservedLiveMountPrefixes(authPaths.map(path => ({ kind: 'auth_path' as const, path })))
 
 /** `METHOD /shape` of one `METHOD /template` key (every id placeholder syntax folds to `{id}`). */
 export function routeShapeKeyOf(op: string): string {

@@ -7,9 +7,8 @@
  * `origin_unreachable` (`ORIGIN_UNREACHABLE_PREFLIGHT`): EVERY approved origin is Phase-0 `transport_dead` (no HTTP
  * response on any sampled path), so no send of the run can reach the target and the run fails cleanly before any
  * spend. An origin that answered at all (401 / 403 roots, edge walls, 52x origin-down) is reachable and never refused. A partially dead target is
- * `healthy`: its live origins remain, and the run's breaker fails the dead ones fast. The seeded-session half
- * (`PERSONA_AUTH_UNHEALTHY_PREFLIGHT`) needs the `$0` floor's authenticated sends, so the engine reads it after its
- * floor and before the Root's Turn 0 (`coordinator-engine.ts`, over the broker's persona custody health).
+ * `healthy`: its live origins remain, and the run's breaker fails the dead ones fast. Dead persona
+ * sessions are not a preflight: the first send that finds one posts an `[auth_degraded]` board alert.
  */
 import { normalizeBreakerOrigin } from '../boundary/transport/origin-budget-breaker.ts'
 import type { V9PriorQuarantine } from '../engine/live-adapters.ts'

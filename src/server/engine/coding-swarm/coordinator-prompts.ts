@@ -2,7 +2,7 @@
  * Universal Root Agent prompts (C47-MWPI W1-S4 cutover of the C43 Coordinator prompts): pure renders of raw host facts.
  *
  *   - `renderRootBrief()` — the Root's assignment, appended once after its opening facts: target mode, the Turn-0
- *     orientation card (`buildRootOrientationCard`: floor result, live prefixes, declared + observed routes and, white-box,
+ *     orientation card (`buildRootOrientationCard`: live prefixes, declared + observed routes and, white-box,
  *     top directory rows, on-disk topology pointers + the code-graph summary; checkpoint resets re-deliver it verbatim), the resolved
  *     sub-worker topology (`max_children`, `spawn_worker` stays offered even at 0), the shared plane pointers and the
  *     run-shared wire index. The Root owns the full loop (read, explore, prove) and spawns only on its own judgment:
@@ -48,7 +48,7 @@ function targetModeLine(mode: TargetMode): string {
 export interface RootBriefFacts {
   readonly target: string
   readonly targetMode: TargetMode
-  /** The Turn-0 orientation card text (`buildRootOrientationCard`), floor result included. */
+  /** The Turn-0 orientation card text (`buildRootOrientationCard`). */
   readonly orientationCard: string
   /** Resolved sub-worker ceiling (`0` = solo Root: `spawn_worker` stays offered and is refused). */
   readonly maxChildren: number
@@ -77,8 +77,7 @@ function focusReportLines(focus: RootBriefFacts['focusReport']): string[] {
   return [
     `Focus report: /kovo-shared/${focus.sharedDoc} holds the operator's seeded leads (unverified hypotheses; ` +
       'rg / jq it; prove a lead yourself or hand it to a worker brief).',
-    'This --focus-report run skipped the deterministic floor crawl and the depth-0 browser seed; a lead counts ' +
-      'only once the kernel confirms its kovo.prove script.',
+    'A lead counts only once the kernel confirms its kovo.prove script.',
   ]
 }
 

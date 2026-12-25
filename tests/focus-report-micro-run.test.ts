@@ -4,9 +4,7 @@
  *     process; `--budget-usd` admits the 0.02 micro floor;
  *   - intake: the stamp carries `focusReport: true` beside `scoredBenchmarkEligible: false` and round-trips; a
  *     non-`true` focus flag is a malformed stamp; a full `--report` run keeps its exact pre-focus shape;
- *   - engine (REAL `codingSwarmEngine`, scripted LLM): the floor crawl and the depth-0 browser seed are skipped, one
- *     GET per persona feeds the `$0` auth preflight (custody-degraded personas fail before any LLM call, all-401 sends
- *     alone do not), the Root brief gains the 2 report lines after a byte-identical prefix, and the worker system prompt is byte-identical to a full run's.
+ *   - engine (REAL `codingSwarmEngine`, scripted LLM): the host sends nothing before Turn 0, the Root brief gains the 2 report lines after a byte-identical prefix, and the worker system prompt is byte-identical to a full run's.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -22,15 +20,12 @@ import {
   readExternalReportIntake,
   stampExternalReportIntake,
 } from '../src/server/discovery/external-report-intake.ts'
-import { personaAuthHealthFeed } from '../src/server/boundary/transport/persona-auth-health.ts'
 import type { KovoEngineConfig } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import {
   renderRootBrief,
   type RootBriefFacts,
 } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
-import { LANDING_VISIT_SCRIPT } from '../src/server/engine/coding-swarm/floor-bootstrap-scripts.ts'
-import { SwarmRunFailedError } from '../src/server/engine/coding-swarm/run-failure-settlement.ts'
 import { COORDINATOR_BOARD_ID } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import type {
   MinimalSwarmRuntime,
@@ -60,7 +55,7 @@ test('--focus-report fails closed without --report or with --no-llm; --budget-us
   const report = writeReport(t)
   assert.throws(
     () => parseCliArgs(['--report', report, '--focus-report', '--no-llm']),
-    /--focus-report is agentic only/,
+    /--no-llm was retired/,
   )
   const opts = parseCliArgs(['--report', report, '--focus-report', '--budget-usd', '0.02'])
   assert.equal(opts.focusReport, true)
@@ -141,7 +136,7 @@ const finish = (): SwarmLlmResponse => ({
   model: 'mock',
 })
 
-function harness(status: number, custody: 'ok' | 'degraded' = 'ok') {
+function harness() {
   const requests: SwarmLlmRequest[] = []
   const llm: SwarmLlmPort = {
     model: 'mock',
@@ -155,7 +150,6 @@ function harness(status: number, custody: 'ok' | 'degraded' = 'ok') {
   }
   const counters = new Map<string, number>()
   const sends: string[] = []
-  const landings: string[] = []
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     runId: 'run-focus-report',
@@ -168,14 +162,7 @@ function harness(status: number, custody: 'ok' | 'degraded' = 'ok') {
     broker: {
       send: async (persona, req) => {
         sends.push(`${persona} ${req.method} ${req.url}`)
-        if (custody === 'degraded')
-          personaAuthHealthFeed.publish('run-focus-report', {
-            kind: 'degraded',
-            persona,
-            generation: 1,
-            reason: 'liveness_401',
-          })
-        return { status, headers: {}, body: '{}' }
+        return { status: 200, headers: {}, body: '{}' }
       },
       factLogCount: () => 0,
     },
@@ -194,8 +181,7 @@ function harness(status: number, custody: 'ok' | 'degraded' = 'ok') {
         round: 1,
         receipt: {},
       }),
-      runExploreScript: async input => {
-        if (input.script === LANDING_VISIT_SCRIPT) landings.push('visit')
+      runExploreScript: async () => {
         return {
           ok: true,
           exitCode: 0 as const,
@@ -233,7 +219,7 @@ function harness(status: number, custody: 'ok' | 'degraded' = 'ok') {
       signal: AbortSignal.timeout(20_000),
       ...cfg,
     })
-  return { rt, run, requests, counters, sends, landings }
+  return { run, requests, sends }
 }
 
 const rootOpening = (reqs: readonly SwarmLlmRequest[]): SwarmLlmRequest =>
@@ -246,30 +232,12 @@ const userText = (req: SwarmLlmRequest): string =>
     .map(m => m.content ?? '')
     .join('\n')
 
-test('engine: --focus-report skips the floor crawl + browser seed, keeps 1 GET/persona, same system prompt', async () => {
-  const full = harness(200)
+test('engine: --focus-report sends nothing before Turn 0 and keeps the same system prompt', async () => {
+  const full = harness()
   await full.run({})
-  assert.ok(
-    (full.counters.get('coding_swarm.floor.ops_probed') ?? 0) > 0,
-    'the full run crawls the floor',
-  )
-  assert.ok(full.landings.length > 0, 'the full run seeds the browser')
-
-  const focus = harness(200)
+  const focus = harness()
   await focus.run({ focusReport: { sharedDoc: DOC } })
-  assert.equal(
-    focus.counters.get('coding_swarm.floor.ops_probed'),
-    undefined,
-    'floor crawl skipped',
-  )
-  assert.deepEqual(focus.landings, [], 'depth-0 browser seed skipped')
-  assert.equal(focus.counters.get('coding_swarm.focus_report.browser_seed_skipped'), 1)
-  assert.deepEqual(
-    focus.sends.slice(0, 2),
-    [`alice GET ${ORIGIN}/`, `bob GET ${ORIGIN}/`],
-    '1 GET per persona',
-  )
-  assert.equal(focus.counters.get('coding_swarm.focus_report.preflight_sends'), 2)
+  assert.deepEqual([full.sends, focus.sends], [[], []], 'the host sends no request of its own')
 
   const fullOpening = rootOpening(full.requests)
   const focusOpening = rootOpening(focus.requests)
@@ -282,30 +250,5 @@ test('engine: --focus-report skips the floor crawl + browser seed, keeps 1 GET/p
     userText(focusOpening),
     new RegExp(`Focus report: /kovo-shared/${DOC.replace('.', '\\.')}`),
   )
-  assert.match(
-    userText(focusOpening),
-    /focus-report boot \(\/kovo-shared\/external-report\.sarif\)/,
-  )
   assert.doesNotMatch(userText(fullOpening), /Focus report:/)
-})
-
-test('engine: --focus-report custody-degraded personas fail the $0 auth preflight before any LLM call', async () => {
-  const dead = harness(401, 'degraded')
-  await assert.rejects(dead.run({ focusReport: { sharedDoc: DOC } }), (err: unknown) => {
-    assert.ok(err instanceof SwarmRunFailedError)
-    assert.match(
-      String(err.errors[0]),
-      /PERSONA_AUTH_UNHEALTHY_PREFLIGHT: custody_degraded=alice,bob/,
-    )
-    return true
-  })
-  assert.equal(dead.requests.length, 0, '$0.00 LLM')
-  assert.equal(dead.sends.length, 2)
-})
-
-test('engine: all-401 sends without a custody-degraded persona still reach Root Turn 0', async () => {
-  const gated = harness(401)
-  await gated.run({ focusReport: { sharedDoc: DOC } })
-  assert.ok(gated.requests.length > 0, 'the Root ran')
-  assert.equal(gated.counters.get('coding_swarm.stop.persona_auth_unhealthy_preflight'), undefined)
 })

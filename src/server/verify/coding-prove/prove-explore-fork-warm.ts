@@ -119,7 +119,6 @@ function warmForkOwnerOf(caller: RuntimeRoundCaller): WarmForkOwner | null {
     case 'root_agent':
       return { workerId: caller.workerId, ends: [] } // the Root's session is the run: released at run close
     case 'run_session':
-    case 'host_probe':
     case 'post_worker_adjudicator':
       return null
     default:

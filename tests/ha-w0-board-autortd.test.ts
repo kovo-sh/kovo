@@ -1,12 +1,11 @@
 /**
- * Auto refused-then-done receipts reach the run board and run totals (`<5s`, `$0`, real worker + floor + run-facts
+ * Auto refused-then-done receipts reach the run board and run totals (`<5s`, `$0`, real worker + run-facts
  * ledger over a scripted kernel). Only a FindingSink-`persisted` row is receipt-bearing and scores (strict 0% FP):
  *   1. `persistAutoRefusedThenDone` keeps the persisted receipt's oracle on the row (boardable without the receipt);
  *   2. `kovo-run` explore AND `kovo-run --prove` rounds board their persisted rows exactly like a `--prove`
  *      confirmation (board == ledger == worker `confirmed`); an unpersisted kernel confirmation, a sink refusal and a
  *      rejection never score; the passive run-facts ledger counts every kernel filing, so boarding never trips
- *      `confirmed_without_kernel_call`;
- *   3. the Turn-0 floor lists a persisted row in its `confirmations` for `boardFloorConfirmations`.
+ *      `confirmed_without_kernel_call`.
  */
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import assert from 'node:assert/strict'
@@ -21,7 +20,6 @@ import type {
   ExploreScriptOutcome,
   ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { floorAutoMatrixConfirmationsOf } from '../src/server/engine/coding-swarm/host-confirmation-boarding.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import {
@@ -229,27 +227,5 @@ describe('worker: auto refused-then-done receipts board like a --prove confirmat
     assert.equal(summary.proveCalls, 6)
     assert.equal(summary.confirmedCount, 2)
     assert.deepEqual(summary.violations, [])
-  })
-})
-
-describe('floor: persisted auto refused-then-done rows join the floor confirmations', () => {
-  it('lists the persisted row and never a non-persisted one', () => {
-    const counters: string[] = []
-    const out = floorAutoMatrixConfirmationsOf(EXPLORED, n => void counters.push(n))
-    assert.deepEqual(out, [
-      {
-        opId: `POST ${TARGET}/settings`,
-        oracle: ORACLE,
-        receiptId: 'f-explore',
-        personas: ['member', 'admin'],
-      },
-    ])
-    assert.deepEqual(counters, [
-      'auto_refused_then_done.confirmed',
-      'auto_refused_then_done.unpersisted',
-      'auto_refused_then_done.sink_refused.host_receipt_sink_unbound',
-      'auto_refused_then_done.rejected.clean_twin',
-      'auto_refused_then_done.rejected.window',
-    ])
   })
 })

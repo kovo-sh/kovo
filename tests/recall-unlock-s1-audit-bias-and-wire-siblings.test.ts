@@ -147,9 +147,7 @@ describe('(c) declared_routes=0 orientation note', () => {
       whitebox: true,
       planeHostDir: dir,
       observed: [],
-      bootEvidence: [],
       authPaths: [],
-      floorSummary: 'floor ok',
       personas: [],
       maxBytes: 64 * 1024,
     }).text
