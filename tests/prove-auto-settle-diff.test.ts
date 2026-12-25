@@ -34,6 +34,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import { kovoDiffApi } from '../src/server/verify/coding-prove/prove-diff.ts'
+import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -227,7 +228,7 @@ describe('prove host: kovo.diff auto-settle reading (real sandbox, real registry
 
 describe('kovo.diff setup: the owner canary planting write maps onto victimSetup', () => {
   function diffRound(owned: ReadonlySet<string>) {
-    const bound: Record<string, string>[] = []
+    const bound: ProveSlotMap[] = []
     const records: unknown[] = []
     let seq = 0
     const send = async (who: string, method: string, handles: readonly string[] = []) => {
@@ -245,7 +246,7 @@ describe('kovo.diff setup: the owner canary planting write maps onto victimSetup
       gate: op => op(),
       callScript: async (fn, args) => fn(...args),
       onCounter: undefined,
-      bind: slots => void bound.push({ ...slots }),
+      bind: slots => void bound.push(slots),
       view: recorded => recorded.exchangeId,
       isOwnerCanary: handle => owned.has(handle),
       afterControl: async () => {},
@@ -267,7 +268,9 @@ describe('kovo.diff setup: the owner canary planting write maps onto victimSetup
       setup: async () => (await r.send('alice', 'GET'), await r.send('alice', 'POST', ['H1'])),
       ...arms(r.send),
     })
-    assert.deepEqual(r.bound, [{ victimSetup: 'ex2', control: 'ex3', probe: 'ex4' }])
+    assert.deepEqual(r.bound, [
+      { single: { victimSetup: 'ex2', probe: 'ex4' }, controls: ['ex3'] },
+    ])
     assert.deepEqual(r.records, [
       { victimSetup: 'ex2', control: 'ex3', beforeRead: null, probe: 'ex4', afterRead: null },
     ])
@@ -285,7 +288,7 @@ describe('kovo.diff setup: the owner canary planting write maps onto victimSetup
     for (const [name, setup] of setups) {
       const r = diffRound(new Set(['H1']))
       await r.diff({ setup: () => setup(r), ...arms(r.send) })
-      assert.equal(r.bound[0]?.['victimSetup'], undefined, name)
+      assert.equal(r.bound[0]?.single['victimSetup'], undefined, name)
     }
   })
 })

@@ -32,6 +32,7 @@ import {
   kovoDiffApi,
   type DiffCallRecord,
 } from '../src/server/verify/coding-prove/prove-diff.ts'
+import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
@@ -175,14 +176,14 @@ function openLease(tap: LiveRoundTap, persona: string) {
 }
 
 function diffOf(state: RoundState) {
-  const bound: Record<string, string>[] = []
+  const bound: ProveSlotMap[] = []
   const calls: DiffCallRecord[] = []
   const byId = (id: string) => state.exchanges.find(e => e.exchangeId === id)!
   const diff = kovoDiffApi({
     gate: op => op(),
     callScript: async (fn, args) => (fn as Fn)(...args),
     onCounter: undefined,
-    bind: slots => void bound.push({ ...slots }),
+    bind: slots => void bound.push(slots),
     view: recorded => `${recorded.method} ${recorded.path} ${recorded.status}`,
     isOwnerCanary: () => false,
     afterControl: async () => {},
@@ -506,8 +507,11 @@ describe('probe hop claim: one claim shared by script and page hops', () => {
       'the staged control slot bound on the claimed write, before its send',
     )
     assert.deepEqual(
-      bound.map(b => Object.keys(b)),
-      [['control'], ['probe']],
+      bound.map(b => [Object.keys(b.single), b.controls.length]),
+      [
+        [[], 1],
+        [['probe'], 0],
+      ],
     )
   })
 })

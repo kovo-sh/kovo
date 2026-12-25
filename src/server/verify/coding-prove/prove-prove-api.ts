@@ -60,6 +60,7 @@ import {
   PROVE_WITNESS_KINDS,
   type ProveCallRecord,
 } from './prove-sealed-round-facts.ts'
+import type { ProveSlotMap } from './prove-explicit-binding-keys.ts'
 import { proveParamsOf, proveRolesOf } from './prove-prove-roles.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
 import {
@@ -276,6 +277,7 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
       setup !== null && setup.usedHandles.some(deps.diff.isOwnerCanary) ? setup.exchangeId : null
     const recordedId = (a: ProveArm | null): string | null =>
       a?.kind === 'recorded' ? a.ex.exchangeId : null
+    const controls = control?.kind === 'recorded' ? [control.ex.exchangeId] : []
     if (probe.kind === 'recorded') {
       if (control?.kind === 'thunk')
         throw misuse('a control thunk needs a probe thunk (control < probe)')
@@ -304,12 +306,14 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
             : await runDiffReadback(deps.diff, 'afterRead', after.fn)
       const beforeId = recordedId(before)
       deps.diff.bind({
-        ...roles,
-        ...(victimSetup === null ? {} : { victimSetup }),
-        ...(control?.kind === 'recorded' ? { control: control.ex.exchangeId } : {}),
-        ...(beforeId === null ? {} : { beforeRead: beforeId }),
-        probe: probe.ex.exchangeId,
-        ...(afterEx === null ? {} : { afterRead: afterEx.exchangeId }),
+        single: {
+          ...roles,
+          ...(victimSetup === null ? {} : { victimSetup }),
+          ...(beforeId === null ? {} : { beforeRead: beforeId }),
+          probe: probe.ex.exchangeId,
+          ...(afterEx === null ? {} : { afterRead: afterEx.exchangeId }),
+        },
+        controls,
       })
       deps.record({
         probe: probe.ex.exchangeId,
@@ -333,14 +337,14 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
         'a recorded before precedes the control thunk (control < before): pass before as a thunk',
       )
     // Recorded arms sent before the probe thunk bind first, so its pre-probe host arms read them.
-    const preBound = {
+    const preBound: ProveSlotMap['single'] = {
       ...roles,
       ...(victimSetup === null ? {} : { victimSetup }),
-      ...(control?.kind === 'recorded' ? { control: control.ex.exchangeId } : {}),
       ...(before?.kind === 'recorded' ? { beforeRead: before.ex.exchangeId } : {}),
     }
     bindStaticParams()
-    if (Object.keys(preBound).length > 0) deps.diff.bind(preBound)
+    if (Object.keys(preBound).length + controls.length > 0)
+      deps.diff.bind({ single: preBound, controls })
     if (setupThunk === null) await bindParamsThunk(undefined)
     // The setup phase ends once its value named the params, so the control and the probe's host arms read them.
     let setupPending = setupThunk !== null

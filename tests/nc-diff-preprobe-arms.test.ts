@@ -22,6 +22,7 @@ import {
   type DiffCallRecord,
   type KovoDiffDeps,
 } from '../src/server/verify/coding-prove/prove-diff.ts'
+import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -31,7 +32,7 @@ const OWNER_CANARY = 'kovo-handle-owner'
 /** A host-side diff whose `send` stands in for the dispatcher: it claims the probe hop exactly like `prepareExchange`. */
 function diffRound() {
   const hops: string[] = []
-  const bound: Record<string, string>[] = []
+  const bound: ProveSlotMap[] = []
   const records: DiffCallRecord[] = []
   let seq = 0
   const send = async (persona: string, method: string, path: string, handles: string[] = []) => {
@@ -39,7 +40,7 @@ function diffRound() {
     const id = `ex${++seq}`
     hops.push(`${id} ${persona} ${method} ${path}${claimed ? ' [probe hop]' : ''}`)
     if (claimed)
-      hops.push(`  bound before the probe hop: ${JSON.stringify(Object.assign({}, ...bound))}`)
+      hops.push(`  bound before the probe hop: ${JSON.stringify(bound)}`)
     const ex = { exchangeId: id, method, path, actorPersona: persona, usedHandles: handles }
     recordScopedExchange(ex as unknown as RecordedProveExchange)
     return ex
@@ -48,7 +49,7 @@ function diffRound() {
     gate: op => op(),
     callScript: async (fn, args) => fn(...args),
     onCounter: undefined,
-    bind: slots => void bound.push({ ...slots }),
+    bind: slots => void bound.push(slots),
     view: recorded => ({ view: recorded.exchangeId }),
     isOwnerCanary: handle => handle === OWNER_CANARY,
     afterControl: async () => {},
@@ -75,14 +76,14 @@ describe('kovo.diff: slots staged and bound on the probe-hop claim', () => {
       'ex2 alice PATCH /notes/n1',
       'ex3 alice GET /notes/n1',
       'ex4 bob DELETE /notes/n1 [probe hop]',
-      '  bound before the probe hop: {"control":"ex2","victimSetup":"ex1","beforeRead":"ex3"}',
+      '  bound before the probe hop: [{"single":{"victimSetup":"ex1","beforeRead":"ex3"},"controls":["ex2"]}]',
       'ex5 alice GET /notes/n1',
     ])
     // The staged owner slots bind in ONE call on the claimed probe hop, then the probe, then afterRead.
     assert.deepEqual(r.bound, [
-      { victimSetup: 'ex1', control: 'ex2', beforeRead: 'ex3' },
-      { probe: 'ex4' },
-      { afterRead: 'ex5' },
+      { single: { victimSetup: 'ex1', beforeRead: 'ex3' }, controls: ['ex2'] },
+      { single: { probe: 'ex4' }, controls: [] },
+      { single: { afterRead: 'ex5' }, controls: [] },
     ])
     assert.deepEqual(out, { setup: 'n1', control: { view: 'ex2' }, probe: { view: 'ex4' } })
     assert.deepEqual(r.records, [
@@ -99,9 +100,12 @@ describe('kovo.diff: slots staged and bound on the probe-hop claim', () => {
     assert.deepEqual(r.hops, [
       'ex1 alice POST /notes',
       'ex2 bob DELETE /notes/n1 [probe hop]',
-      '  bound before the probe hop: {"victimSetup":"ex1"}',
+      '  bound before the probe hop: [{"single":{"victimSetup":"ex1"},"controls":[]}]',
     ])
-    assert.deepEqual(r.bound, [{ victimSetup: 'ex1' }, { probe: 'ex2' }])
+    assert.deepEqual(r.bound, [
+      { single: { victimSetup: 'ex1' }, controls: [] },
+      { single: { probe: 'ex2' }, controls: [] },
+    ])
     assert.deepEqual(out, { setup: 'n1', control: null, probe: { view: 'ex2' } })
     assert.deepEqual(r.records, [
       { victimSetup: 'ex1', control: null, beforeRead: null, probe: 'ex2', afterRead: null },
@@ -115,7 +119,10 @@ describe('kovo.diff: slots staged and bound on the probe-hop claim', () => {
       control: (id: string) => r.send('alice', 'GET', `/notes/${id}`),
       probe: (id: string) => r.send('bob', 'GET', `/notes/${id}`),
     })
-    assert.deepEqual(r.bound, [{ control: 'ex2' }, { probe: 'ex3' }])
+    assert.deepEqual(r.bound, [
+      { single: {}, controls: ['ex2'] },
+      { single: { probe: 'ex3' }, controls: [] },
+    ])
     assert.equal(r.records[0]?.victimSetup, null)
   })
 
@@ -137,7 +144,7 @@ describe('kovo.diff: slots staged and bound on the probe-hop claim', () => {
     )
     // The claimed hop was the preparation read, never the write the probe is attributed to.
     assert.ok(r.hops.includes('ex2 bob GET /form [probe hop]'), r.hops.join('\n'))
-    assert.deepEqual(r.bound, [{ control: 'ex1' }])
+    assert.deepEqual(r.bound, [{ single: {}, controls: ['ex1'] }])
     assert.deepEqual(r.records, [])
   })
 })

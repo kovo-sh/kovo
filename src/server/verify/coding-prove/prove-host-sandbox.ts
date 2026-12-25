@@ -523,7 +523,7 @@ export function openRoundSandbox(
   // `kovo.diff` and `kovo.prove` (a probe thunk runs through one `kovo.diff` call) share the round's diff ports.
   const diffDeps: KovoDiffDeps = {
     ...choreography,
-    bind: slots => bindRound(slots),
+    bind: ({ single, controls }) => bindRound({ ...single, controls }),
     view,
     isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
     record: c => diffCalls.push(c),

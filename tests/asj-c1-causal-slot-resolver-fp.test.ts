@@ -26,12 +26,13 @@ import {
 } from '../src/server/verify/coding-prove/prove-causal-slot-resolver.ts'
 import type { SandboxPersonaView } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { kovoDiffApi } from '../src/server/verify/coding-prove/prove-diff.ts'
+import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 
 /** A host-side `kovo.diff` round recording every request (with its jar) on the enclosing exchange scopes. */
 function diffRound() {
-  const bound: Record<string, string>[] = []
+  const bound: ProveSlotMap[] = []
   let seq = 0
   const send = async (jar: string, method: string, path: string, status = 200) => {
     const ex = {
@@ -50,7 +51,7 @@ function diffRound() {
     gate: op => op(),
     callScript: async (fn, args) => fn(...args),
     onCounter: undefined,
-    bind: slots => void bound.push({ ...slots }),
+    bind: slots => void bound.push(slots),
     view: recorded => ({ view: recorded.exchangeId }),
     isOwnerCanary: () => false,
     afterControl: async () => {},

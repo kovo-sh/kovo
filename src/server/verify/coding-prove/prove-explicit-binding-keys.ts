@@ -34,6 +34,16 @@ export const ARRAY_SLOTS: ReadonlyMap<string, string> = new Map([
   ['parallel', 'parallel'],
   ['serial', 'serial'],
 ])
+/**
+ * The host's settlement slots of one bind: `single` slot name -> its one arm, and the control arms, which carry no
+ * slot name (so no control entry can take a primary slot). `single` rejects the control keys at compile time.
+ */
+export interface ProveSlotMap<Arm = string> {
+  readonly single: Readonly<Record<string, Arm>> & {
+    readonly [K in typeof CONTROL_SLOT | 'controls']?: never
+  }
+  readonly controls: readonly Arm[]
+}
 /** Host-assigned control tags a script binding may restate as `controls` (never a script slot conflict). */
 export const HOST_CONTROL_TAGS: ReadonlySet<string> = new Set([
   CONTROL_SLOT,

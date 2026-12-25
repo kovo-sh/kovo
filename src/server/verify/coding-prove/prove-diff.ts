@@ -89,6 +89,7 @@ import {
   type CausalSlotRefusal,
 } from './prove-causal-slot-resolver.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
+import type { ProveSlotMap } from './prove-explicit-binding-keys.ts'
 import type { KovoPage } from './prove-playwright-page-wrap.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'
@@ -263,7 +264,7 @@ export type DiffCrossSitePort =
 
 export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScript' | 'onCounter'> {
   /** Bind recorded exchanges to settlement slots (the round's `kovo.bind`). */
-  readonly bind: (slots: Readonly<Record<string, string>>) => void
+  readonly bind: (slots: ProveSlotMap) => void
   /** The script-visible response view of a recorded exchange of this round. */
   readonly view: (recorded: RecordedProveExchange) => unknown
   /** True iff `handle` is one of this round's owner (`victimCanary`) canary mints. */
@@ -289,6 +290,8 @@ export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScrip
 const PROBE_NOT_FIRST =
   'probe sent a preparation request before its attributed request; the host arms its pre-probe negative ' +
   "controls on the probe phase's first request: move preparation into setup"
+
+const NO_SLOTS: ProveSlotMap = Object.freeze({ single: {}, controls: [] })
 
 const misuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`kovo.diff: ${problem}`, DIFF_USAGE)
@@ -510,10 +513,13 @@ export function runDiffArms(deps: KovoDiffDeps, arms: DiffArmCallbacks): Promise
     }
     // Slots resolved before the probe are staged, then bound in ONE call on the probe's claimed first hop (before
     // its pre-probe host arms read them), else together with the probe slot once the probe arm resolves.
-    let staged: Record<string, string> = {}
+    let staged: ProveSlotMap = NO_SLOTS
+    const stage = (single: ProveSlotMap['single']) => {
+      staged = { ...staged, single: { ...staged.single, ...single } }
+    }
     const bindStaged = () => {
-      if (Object.keys(staged).length > 0) deps.bind(staged)
-      staged = {}
+      if (staged !== NO_SLOTS) deps.bind(staged)
+      staged = NO_SLOTS
     }
     const runObserve = async (label: 'beforeRead' | 'afterRead') =>
       attributedExchange(
@@ -536,7 +542,7 @@ export function runDiffArms(deps: KovoDiffDeps, arms: DiffArmCallbacks): Promise
         if (after !== null) twinAfter = await runObserve('afterRead')
       } else {
         controlEx = attributedExchange('control', controlRun)
-        staged['control'] = controlEx.exchangeId
+        staged = { ...staged, controls: [controlEx.exchangeId] }
         await deps.afterControl(controlEx)
       }
     }
@@ -545,10 +551,10 @@ export function runDiffArms(deps: KovoDiffDeps, arms: DiffArmCallbacks): Promise
     const owner = controlEx?.actorPersona ?? planted[0]?.actorPersona
     const victimSetup =
       planted.length === 1 && planted[0]!.actorPersona === owner ? planted[0]!.exchangeId : null
-    if (victimSetup !== null) staged['victimSetup'] = victimSetup
+    if (victimSetup !== null) stage({ victimSetup })
     const beforeEx = before !== null ? await runObserve('beforeRead') : null
     if (beforeEx !== null && controlCrossSitePages.length === 0)
-      staged['beforeRead'] = beforeEx.exchangeId
+      stage({ beforeRead: beforeEx.exchangeId })
     // The probe's FIRST cross-site click reads the owner state once more right before it dispatches (the
     // framed-click stability readback); later clicks reuse it.
     let preClickStabilityReadback: RecordedProveExchange | null = null
@@ -587,11 +593,11 @@ export function runDiffArms(deps: KovoDiffDeps, arms: DiffArmCallbacks): Promise
       e => !probeRun.pageHopIds.has(e.exchangeId) || !isReplaySafeReadMethod(e.method),
     )
     if (claimable !== undefined && claimable !== probeEx) throw misuse(PROBE_NOT_FIRST)
-    staged['probe'] = probeEx.exchangeId
+    stage({ probe: probeEx.exchangeId })
     bindStaged()
     if (after !== null) await deps.afterProbe(probeEx)
     const afterEx = after !== null ? await runObserve('afterRead') : null
-    if (afterEx !== null) staged['afterRead'] = afterEx.exchangeId
+    if (afterEx !== null) stage({ afterRead: afterEx.exchangeId })
     bindStaged()
     deps.record({
       victimSetup,
