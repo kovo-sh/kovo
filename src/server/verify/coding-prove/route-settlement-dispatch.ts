@@ -45,7 +45,8 @@ export function armRouteSettlements<R>(
 }
 
 /**
- * One universal candidate: a route row whose `canSettle(facts)` held, settled through its own declared path.
+ * One universal candidate: a route row whose `canSettle(facts)` held, settled through its own declared path. A brokered
+ * send failing inside `settle` is that candidate's own `settlement_transport_error` result, never a throw.
  */
 export interface UniversalCandidate {
   readonly oracle: string
@@ -66,6 +67,18 @@ export function confirmedKernelIdentityOf(candidate: string, r: RoundExecutionRe
   const mode = r.receipt?.['mode']
   if (typeof oracle !== 'string' || oracle === '') return `candidate:${candidate}`
   return kernelIdentityKey(oracle, typeof mode === 'string' ? mode : undefined)
+}
+
+/** Whether a brokered-send failure ended the candidate's settlement before the kernel judged it. */
+const isUnsettled = (r: Pick<RoundExecutionResult, 'reasonCode'>): boolean =>
+  r.reasonCode === 'settlement_transport_error'
+
+/** The candidates of a universal round a send failure left unjudged, whether or not a sibling confirmed. */
+export function unsettledCandidatesOf(
+  witness: RoundExecutionResult['witness'],
+): readonly UniversalCandidateReject[] {
+  if (witness?.kind === 'settled') return witness.unsettled
+  return witness?.kind === 'unconfirmed' ? witness.rejects.filter(isUnsettled) : []
 }
 
 const AMBIGUOUS_MULTI_ORACLE = 'ambiguous_multi_oracle'
@@ -104,7 +117,8 @@ function ambiguousResult(
  * `{ oracle, citedExchangeIds }`; `0` returns the attributed candidate's raw rejection (its facts and `obligationUnsat`
  * verbatim; {@link attributedRejectOf}) with every candidate's reason prepended to the hint and every candidate's raw
  * facts on the `unconfirmed` witness (`rejects`: the attributed one first, then the rest in menu order; the verdict
- * renders the non-first ones too); no candidate (or no `kovo.prove` call) rejects
+ * renders the non-first ones too); a candidate a send failure left unjudged never voids a sibling's confirmation (the
+ * `settled` witness names it, `unsettled`); no candidate (or no `kovo.prove` call) rejects
  * `universal_no_candidate` with the sealed facts.
  */
 export async function settleUniversalSet(
@@ -155,7 +169,12 @@ export async function settleUniversalSet(
     onCounter(`coding_prove.universal.settled.${firstConfirmed.oracle}`)
     return {
       ...firstConfirmed.result,
-      witness: { kind: 'settled', oracle: firstConfirmed.oracle, candidates: names },
+      witness: {
+        kind: 'settled',
+        oracle: firstConfirmed.oracle,
+        candidates: names,
+        unsettled: settled.map(candidateRejectOf).filter(isUnsettled),
+      },
     }
   }
   onCounter('coding_prove.universal.unconfirmed')
@@ -175,7 +194,8 @@ export async function settleUniversalSet(
 }
 
 /**
- * The candidate an unconfirmed set's rejection is attributed to: the first whose reject is the kernel's verdict on the
+ * The candidate an unconfirmed set's rejection is attributed to: the first one a send failure left unjudged (the round
+ * stays inconclusive: a sibling's kernel reject never retires a claim no kernel judged), else the first whose reject is the kernel's verdict on the
  * round's own claim ({@link isVerdictBearingReject}), else the first in menu order. A cross-tenant round thus reports its
  * `tenancy_canary` kernel reject, never the `missing_role_restriction_premise` of an inapplicable RBAC twin.
  *
@@ -186,6 +206,8 @@ export async function settleUniversalSet(
 function attributedRejectOf<
   S extends { readonly oracle: string; readonly result: RoundExecutionResult },
 >(facts: SealedRoundFacts, settled: readonly S[]): S {
+  const unjudged = settled.find(s => isUnsettled(s.result))
+  if (unjudged !== undefined) return unjudged
   const specific = hasExclusiveNonAuthzMint(facts)
     ? settled.filter(s => {
         const route = resolveOracleRoute(s.oracle)

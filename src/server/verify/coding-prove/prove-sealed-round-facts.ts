@@ -394,7 +394,13 @@ export interface OracleCitation {
  * `canSettle(facts)` held, in menu order. Confirmed iff exactly ONE oracle id confirmed (`settled`).
  */
 export type UniversalSettlement =
-  | { readonly kind: 'settled'; readonly oracle: string; readonly candidates: readonly string[] }
+  | {
+      readonly kind: 'settled'
+      readonly oracle: string
+      readonly candidates: readonly string[]
+      /** The candidates a brokered-send failure left unjudged, in menu order (their claims stay open). */
+      readonly unsettled: readonly UniversalCandidateReject[]
+    }
   | {
       readonly kind: 'ambiguous'
       readonly confirming: readonly OracleCitation[]

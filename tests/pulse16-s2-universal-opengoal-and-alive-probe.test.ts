@@ -576,7 +576,7 @@ describe('(1c) only a 0-confirmation pass discharges a broker', () => {
     {
       confirmed: true,
       reasonCode: 'kernel_confirmed',
-      witness: { kind: 'settled', oracle: 'a', candidates: ['a'] },
+      witness: { kind: 'settled', oracle: 'a', candidates: ['a'], unsettled: [] },
     },
     {
       confirmed: false,

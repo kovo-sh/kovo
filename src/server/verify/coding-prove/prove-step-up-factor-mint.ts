@@ -14,6 +14,7 @@ import { mintHandle } from './prove-host-mints-nonauthz.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { roundSecretCustodyOf } from './prove-secret-placeholders.ts'
+import { phaseRemainingMs } from './prove-settlement-clock.ts'
 
 const STEP_UP_FACTOR_USAGE =
   "kovo.mint('stepUpFactor', { persona: owner.id }) // the valid code; { persona: owner.id, decoy: true }: a wrong one"
@@ -55,7 +56,7 @@ export function mintStepUpFactor(
 
 /**
  * Run `attempt` (a hop's secret check or draw), waiting out a time step whose code was already sent (a proof's round 2
- * re-runs round 1's script well inside one step). The wait stays inside the round's own deadline and runs in `pause`,
+ * re-runs round 1's script well inside one step). The wait stays inside the running phase's deadline and runs in `pause`,
  * where the caller yields the round's hold; a next step past that deadline rethrows the typed refusal at once.
  */
 export async function atUnspentFactorStep<T>(
@@ -70,7 +71,7 @@ export async function atUnspentFactorStep<T>(
       return attempt()
     } catch (err) {
       if (!(err instanceof FactorStepSpentError)) throw err
-      const remainingMs = state.clock.drainTimeoutMs()
+      const remainingMs = phaseRemainingMs(state.clock, signal)
       if (remainingMs !== undefined && err.retryAfterMs >= remainingMs) {
         core.onCounter?.('coding_prove.step_up.factor_step_spent.refused')
         throw err

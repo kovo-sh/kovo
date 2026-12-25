@@ -5,13 +5,14 @@ import { brokerThrottleOf } from '../../boundary/transport/broker-types.ts'
 import { TARGET_LOAD_POLICY_DEFAULTS } from '../../target-load-policy.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
+import { phaseRemainingMs } from './prove-settlement-clock.ts'
 
 /**
  * A pre-wire `BrokerThrottled` deferral (zero bytes left — typically an explore burst's 429 cooldown on the origin) is
- * pacing, never a round failure: the hop waits out `retryAfterMs` (else one circuit backoff base) inside its own round
+ * pacing, never a round failure: the hop waits out `retryAfterMs` (else one circuit backoff base) inside its own phase
  * deadline — `aroundWait` wraps the sleep, so an `origin_subspan` round yields its exclusive hold across it (C100 M3;
  * a quiet-window round keeps its window) — then re-admits with a fresh custody stamp. A retry window that already
- * reaches past the round clock's remaining budget is deferred at once (no doomed sleep): the hop surfaces the typed
+ * reaches past the phase's remaining budget ({@link phaseRemainingMs}) is deferred at once (no doomed sleep): the hop surfaces the typed
  * `BROKER_THROTTLED` fact, never an untyped `transport_error` / `sandbox_timeout`. Only the in-flight `send` pauses the
  * round clock ({@link heldForHttpWait}); a throttle sleep stays charged to the round.
  */
@@ -32,7 +33,7 @@ export async function sendThroughThrottle<T>(
         throttle.retryAfterMs > 0
           ? throttle.retryAfterMs
           : TARGET_LOAD_POLICY_DEFAULTS.circuitBackoffBaseMs
-      const remainingMs = clock.drainTimeoutMs()
+      const remainingMs = phaseRemainingMs(clock, signal)
       if (remainingMs !== undefined && waitMs >= remainingMs) {
         core.onCounter?.('coding_prove.broker_throttled_deferred')
         throw throttle

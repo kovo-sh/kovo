@@ -347,7 +347,12 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
   it('set combinator: a round 2 confirming another oracle id than round 1 rejects ambiguous_multi_oracle', () => {
     const settled = (oracle: string): RoundExecutionResult => ({
       ...confirmedBy(['p1']),
-      witness: { kind: 'settled', oracle, candidates: ['cross_tenant_write', 'intra_tenant_rbac'] },
+      witness: {
+        kind: 'settled',
+        oracle,
+        candidates: ['cross_tenant_write', 'intra_tenant_rbac'],
+        unsettled: [],
+      },
     })
     const u = UNIVERSAL_PROVE_ORACLE
     assert.equal(

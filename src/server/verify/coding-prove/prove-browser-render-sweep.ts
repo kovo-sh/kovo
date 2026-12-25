@@ -14,7 +14,7 @@
  * aborting is caught again post-hoc and fails closed the same way. A response `Set-Cookie` never aborts: a `consult`
  * visit binds no session jar (`WireTap` `brokerScopeOf`), so a page that refreshes a cookie on `GET` rotates nothing.
  *
- * The only bound is the operator's round deadline (`remainingMs`, the round clock's `drainTimeoutMs()`): each visit
+ * The only bound is the running phase's deadline (`remainingMs`, `phaseRemainingMs`): each visit
  * runs under the remaining budget and the sweep halts once it is spent; there is no candidate count cap.
  *
  * Clean twins are captured BEFORE the write (`capturePrewriteTwins`) for every persona distinct from the writer, keyed

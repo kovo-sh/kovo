@@ -15,6 +15,7 @@
 import type { OriginQuiesceHoldDeadline } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 
 type Counter = ((name: string, delta?: number) => void) | undefined
 
@@ -82,6 +83,18 @@ export function settlementPhaseRemainingMs(signal: AbortSignal): number {
   const deadline = phaseDeadlines.get(signal)
   if (deadline === undefined || signal.aborted) return 0
   return Math.max(0, deadline.atMs - deadline.runtime.monotonicNow())
+}
+
+/**
+ * Remaining budget (ms) of the host phase a call runs in, `signal` being the call's effective round signal: inside
+ * settlement the settlement phase's own budget (the script clock has ended and its leftover bounds only stragglers),
+ * else the round clock's. `undefined`: the round clock was never armed.
+ */
+export function phaseRemainingMs(
+  clock: Pick<ProveRoundClock, 'drainTimeoutMs'>,
+  signal: AbortSignal,
+): number | undefined {
+  return phaseDeadlines.has(signal) ? settlementPhaseRemainingMs(signal) : clock.drainTimeoutMs()
 }
 
 /** An armed settlement clock: its budget, the linked signal settlement sends run under, and its expiry. */

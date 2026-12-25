@@ -198,8 +198,9 @@ export interface ProofScriptOutcome {
   /** Rejection of a settled round only: structured host facts serialized on stdout as `ProveRejectionDiff` v1. */
   readonly rejectionFacts?: ProveRejectionFactsWire
   /**
-   * Rejection of an unconfirmed universal (flagless `kovo.prove`) set only: every NON-first candidate's own rejection
-   * facts in menu order (the first candidate's are `rejectionFacts`); absent: a declared oracle or a single candidate.
+   * Universal (flagless `kovo.prove`) set only: on a rejection every NON-first candidate's own rejection facts in menu
+   * order (the first candidate's are `rejectionFacts`); on a confirmation each round's candidates a failed settlement
+   * send left unjudged. Absent: a declared oracle or nothing beside the verdict.
    */
   readonly candidateRejects?: readonly ProveCandidateRejectWire[]
   /** Rejection of a settled round only: the script position the verdict's code frame points at. */

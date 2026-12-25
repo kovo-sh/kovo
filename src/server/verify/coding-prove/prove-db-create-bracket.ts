@@ -72,6 +72,7 @@ import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { phaseRemainingMs } from './prove-settlement-clock.ts'
 import { recordedProbeIntentOf } from './prove-universal-intent.ts'
 import {
   NonAuthzLeafDepthExceededError,
@@ -146,12 +147,12 @@ interface BoundedSignal {
 }
 
 /**
- * The span read's signal: the round's, bounded by half of what the round's own deadline has left. A snapshot of a
+ * The span read's signal: the round's, bounded by half of what the running phase's deadline has left. A snapshot of a
  * fixture-heavy database may take seconds, so no fixed read constant fits; whatever a read spends, the hops after it
  * keep at least as much. A round whose clock was never armed has no deadline to share: its signal alone bounds the read.
  */
 function boundedSpanRead(state: Pick<RoundState, 'clock'>, signal: AbortSignal): BoundedSignal {
-  const remainingMs = state.clock.drainTimeoutMs()
+  const remainingMs = phaseRemainingMs(state.clock, signal)
   if (remainingMs === undefined) return { signal, timedOut: () => false }
   const timeout = AbortSignal.timeout(Math.ceil(remainingMs / 2))
   return {
