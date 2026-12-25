@@ -106,9 +106,9 @@ export async function resolveManifestConflictInChild(
 async function main([step, json = '']: readonly string[]): Promise<object> {
   switch (step) {
     case 'tip': {
-      const { buildTip } = (await import(
-        new URL('../merge-batch.mjs', import.meta.url).href
-      )) as { buildTip: BuildTip }
+      const { buildTip } = (await import(new URL('../merge-batch.mjs', import.meta.url).href)) as {
+        buildTip: BuildTip
+      }
       const r = JSON.parse(json) as { repo: string; baseSha: string; branches: readonly Member[] }
       return buildTip(r.repo, r.baseSha, r.branches)
     }

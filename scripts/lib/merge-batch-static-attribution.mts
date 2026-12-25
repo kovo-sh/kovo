@@ -78,7 +78,10 @@ export interface StaticAttributionIo<B> {
   readonly git: GitRunner
   readonly repo: string
   /** base + this member alone, as a commit of `repo`. */
-  readonly compose: (baseSha: string, member: B) => InfraVerdict<string> | Promise<InfraVerdict<string>>
+  readonly compose: (
+    baseSha: string,
+    member: B,
+  ) => InfraVerdict<string> | Promise<InfraVerdict<string>>
   readonly rerun: RerunChecksAtCommits
   readonly say: (line: string) => void
   /** Decision-ledger sink (merge-batch-decision-ledger `static_attributed`). */

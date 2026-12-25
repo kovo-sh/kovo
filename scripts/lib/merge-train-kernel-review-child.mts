@@ -33,8 +33,7 @@ export const TRAIN_KERNEL_REVIEW_CLI = join(
 )
 
 /** `exec` keeps the group leader's pid for the command; the watcher reads EOF on fd 3 when the owner is gone. */
-const WATCH_OWNER =
-  '{ read -r _; kill -KILL 0; } <&3 >/dev/null 2>&1 &\nexec "$@" 3<&-'
+const WATCH_OWNER = '{ read -r _; kill -KILL 0; } <&3 >/dev/null 2>&1 &\nexec "$@" 3<&-'
 
 export interface TrainChildEnd {
   readonly exit: ChildExit
@@ -49,11 +48,15 @@ export function runTrainChild(o: {
   readonly env: NodeJS.ProcessEnv
   readonly say: (line: string) => void
 }): Promise<TrainChildEnd> {
-  const child = spawn('bash', ['-c', WATCH_OWNER, 'merge-train-child', process.execPath, ...o.args], {
-    env: ensureKovoTmpEnv(o.env),
-    detached: true,
-    stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
-  }) as ChildProcessByStdio<null, Readable, Readable> // node types a four-entry stdio as nullable streams
+  const child = spawn(
+    'bash',
+    ['-c', WATCH_OWNER, 'merge-train-child', process.execPath, ...o.args],
+    {
+      env: ensureKovoTmpEnv(o.env),
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
+    },
+  ) as ChildProcessByStdio<null, Readable, Readable> // node types a four-entry stdio as nullable streams
   let stdout = ''
   let partial = ''
   const errLines: string[] = []

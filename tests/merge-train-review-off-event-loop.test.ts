@@ -3,7 +3,7 @@
  * awaited child process. Real processes and real git; the stub range CLIs stand in for the checker's wait only.
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,6 +16,7 @@ import {
   reviewRangeInChild,
   TRAIN_KERNEL_REVIEW_CLI,
 } from '../scripts/lib/merge-train-kernel-review-child.mts'
+import { ProcessGroupSet } from '../scripts/lib/process-group-reaper.mts'
 import { gitFaultRepo } from './helpers/git-fault-shim.ts'
 
 const lib = (name: string) => new URL(`../scripts/lib/${name}`, import.meta.url).href
@@ -35,7 +36,8 @@ const VIOLATION = { kind: 'violation', ok: false, note: 'needs an independent re
 const FAULT = { kind: 'infra_fault', ok: false, note: 'not offloaded (pick: pool_saturated)' }
 const print = (v: object) => `console.log(${JSON.stringify(JSON.stringify(v))})\n`
 /** Blocks the child's own thread, as the capacity wait does. */
-const block = (ms: number) => `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms})\n`
+const block = (ms: number) =>
+  `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms})\n`
 
 function tempDir(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-review-child-'))
@@ -155,10 +157,17 @@ test('a stopped consumer leaves no review child, even when it is SIGKILLed', asy
   const src =
     `import { reviewRangeInChild } from ${JSON.stringify(lib('merge-train-kernel-review-child.mts'))}\n` +
     `await reviewRangeInChild({ worktree: '/wt', base: 'b', cli: ${JSON.stringify(cli)} })`
+  const owners = new ProcessGroupSet()
+  t.after(() => owners.reapAll())
   for (const sig of ['SIGTERM', 'SIGKILL'] as const) {
     rmSync(pidFile, { force: true })
-    const owner = spawn(process.execPath, ['--input-type=module', '-e', src], { stdio: 'ignore' })
-    await until('review child started', () => existsSync(pidFile) && !!readFileSync(pidFile, 'utf8'))
+    const owner = owners.spawn(process.execPath, ['--input-type=module', '-e', src], {
+      stdio: 'ignore',
+    })
+    await until(
+      'review child started',
+      () => existsSync(pidFile) && !!readFileSync(pidFile, 'utf8'),
+    )
     const pid = Number(readFileSync(pidFile, 'utf8'))
     assert.ok(alive(pid))
     owner.kill(sig)
@@ -213,7 +222,14 @@ async function batch(t: TestContext, kernelReview?: () => object) {
   const lines = captureStderr(t)
   const f = gitFaultRepo(t, { conflict: false })
   const s = await mb.runMergeBatch(
-    { repo: f.repo, branches: ['feature'], base: 'main', remoteGate: 'off', stateDir: f.dir, opusReview: false },
+    {
+      repo: f.repo,
+      branches: ['feature'],
+      base: 'main',
+      remoteGate: 'off',
+      stateDir: f.dir,
+      opusReview: false,
+    },
     {
       gate: async () => ({ ok: true }),
       landingChecks: async () => ({ ok: true, reason: '' }),
