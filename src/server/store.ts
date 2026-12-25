@@ -25,7 +25,7 @@ import { sweepRetiredModelCredentials } from './storage/store-facade-migrations-
 import { RunTelemetryRowsRepository } from './storage/repos/run-telemetry-rows.ts'
 import { VerificationLeadsRepository } from './storage/repos/verification-leads.ts'
 import { PolicyCorroboratedAssessmentsRepository } from './storage/repos/policy-corroborated-assessments.ts'
-import { listStoredBoardLeads, type StoredBoardLead } from './storage/repos/runs-board.ts'
+import { listStoredBoardLeads, writeBoardLeadRoute, type StoredBoardLead } from './storage/repos/runs-board.ts'
 import { recordSourceEvidencedFinding, SourceEvidencedFindingsRepository } from './storage/repos/source-evidenced-findings.ts'
 import { SealedEffectFactsRepository } from './storage/repos/sealed-effect-facts.ts'
 import { registerDefaultStoreAccessor } from './core/ports/storage-boundary-ports.ts'
@@ -507,6 +507,9 @@ export class Store {
   retireBoardMember(...args: Parameters<RunsRepository['retireBoardMember']>) { return this.runsRepo.retireBoardMember(...args) }
   postBoardMessage(...args: Parameters<RunsRepository['postBoardMessage']>) { return this.runsRepo.postBoardMessage(...args) }
   /** The run's structured `kovo-board lead` posts (the Tier 3 Source-Evidenced intake). */
+  routeBoardLead(messageId: string, at: Parameters<typeof writeBoardLeadRoute>[2], secrets: readonly NamedSecret[]) {
+    writeBoardLeadRoute(this.client, messageId, at, secrets)
+  }
   listBoardLeads(runId: string): StoredBoardLead[] { return listStoredBoardLeads(this.client, runId) }
   listBoardMessages(...args: Parameters<RunsRepository['listBoardMessages']>) { return this.runsRepo.listBoardMessages(...args) }
   taintBoardMessagesForRevokedOrigins(...args: Parameters<RunsRepository['taintBoardMessagesForRevokedOrigins']>) { return this.runsRepo.taintBoardMessagesForRevokedOrigins(...args) }

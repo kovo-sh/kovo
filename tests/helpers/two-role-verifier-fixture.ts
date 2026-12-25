@@ -546,6 +546,7 @@ export async function openTwoRoleRun(
       persistLead({
         ...lead,
         ...{ routePath: null, mode: 'child', targetArea: lead.area, source: 'board_lead' },
+        ...{ boardSeq: 1, attachedFrom: null },
       }),
     /** The run's sealed capsules, in attempt order. */
     capsules: (): { readonly id: string; readonly snapshot: KernelInputSnapshotV1 }[] => {
@@ -714,12 +715,11 @@ export async function openTwoRoleRun(
         dispose: () => board.dispose(),
         states: () => board.leads.rows().map(r => r.state.kind),
         /** The host's refusal of one shared-explore write of `workerId`, posted as the engine posts it. */
-        refuseWrite: (workerId: string, method: string, routeShape: string) =>
-          refusedWriteLeadSink(board, new RefusedWriteFrontier(), workerId, () => {}).refusedWrite(
-            method,
-            routeShape,
-            { kind: 'fork_available' },
-          ),
+        refuseWrite: (workerId: string, method: string, routeShape: string) => {
+          emitterOf(workerId) // the worker's session is open before any of its rounds runs
+          const sink = refusedWriteLeadSink(board, new RefusedWriteFrontier(), workerId, () => {})
+          sink.refusedWrite(method, routeShape, { kind: 'fork_available' })
+        },
         kovoBoard: (workerId: string, ...argv: string[]) =>
           emitterOf(workerId).runBoardCommand(argv, undefined),
         /** Fold one explore round the host ran for `workerId` into the route ledger. */
@@ -735,6 +735,7 @@ export async function openTwoRoleRun(
       tier2: storage.listPolicyCorroboratedAssessmentsForRun(run.id).length,
       tier3: storage.listSourceEvidencedFindingsForRun(run.id).length,
     }),
+    storedLeads: () => storage.listBoardLeads(run.id),
     eventsOf: (kind: string) => storage.eventsAfter(run.id, 0).filter(e => e.kind === kind),
   }
 }

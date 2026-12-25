@@ -54,12 +54,14 @@ import {
   type ScriptedReviewer,
   type Universe,
 } from './helpers/two-role-verifier-fixture.ts'
+import type { SpanClaimCheck } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 import { leadWitness } from './helpers/lead-witness.ts'
 
 const INVOICE = `/api/invoices/${SEEDED.invoice}`
 const ARCHIVE = `${INVOICE}/archive`
 const TEAM = `/api/teams/${SEEDED.team}`
+const CONSISTENT: SpanClaimCheck = { verify: async () => ({ kind: 'consistent' }) }
 const NO_ROWS = { tier1: 0, tier2: 0, tier3: 0 } as const
 
 let host: SeamScanSharedHost
@@ -289,18 +291,12 @@ describe('(b) a noisy lead is acquitted from source', () => {
     assert.deepEqual(decisions, ['excluded:already_source_reviewed', 'source_review:board_lead'])
   })
 
-  it('a Verifier acquits on the guard line alone; the acquittal outlives the board and covers only its pair', async t => {
+  it('a Verifier acquits on the guard line for the live board only; the blind review checks the lead once', async t => {
     const fx = await startTwoRoleFixture(t, 'vulnerable')
     const run = await openTwoRoleRun(t, host, fx)
     const path = 'src/teams/delete.mjs'
     const guard = lineOf(fx.tree, path, TENANT_CHECK)
     const comment = lineOf(fx.tree, path, '// Only a member')
-    const settle = async (oracle: string) => {
-      const board = run.openBoard()
-      const lead = ['--route', `DELETE ${TEAM}`, '--oracle', oracle, 'Any tenant may delete it.']
-      assert.equal(board.kovoBoard('w-explorer', 'lead', 'src/teams', ...lead).exitCode, 0)
-      return board
-    }
     const acquitAt = (line: number) =>
       [
         'acquit',
@@ -312,7 +308,12 @@ describe('(b) a noisy lead is acquitted from source', () => {
         'the guard runs first',
       ] as const
 
-    const board = await settle('cross_tenant_write')
+    const board = run.openBoard()
+    const lead = ['lead', 'src/teams', '--route', `DELETE ${TEAM}`, '--oracle', 'cross_tenant_write']
+    assert.equal(
+      board.kovoBoard('w-explorer', ...lead, 'Any tenant may delete it.').exitCode,
+      0,
+    )
     assert.equal(board.kovoBoard('w-verifier', 'claim', '1').exitCode, 0)
     for (const line of [comment, comment + 1])
       assert.equal(board.kovoBoard('w-verifier', ...acquitAt(line)).exitCode, 2)
@@ -320,17 +321,20 @@ describe('(b) a noisy lead is acquitted from source', () => {
     assert.equal(out.exitCode, 0, out.text)
     assert.deepEqual(board.states(), ['acquitted'], 'no lead is left unassigned')
     board.dispose()
-    assert.equal(run.eventsOf('coding_swarm.board.lead_acquitted').length, 1)
-    assert.deepEqual(await run.close(NO_REVIEWER), [])
+    const acquittals = run.eventsOf('coding_swarm.board.lead_acquitted')
+    assert.deepEqual(
+      acquittals.map(e => e.detail['scope']),
+      ['board_local'],
+    )
+    const briefs = await run.close(ACQUITS)
+    assert.equal(briefs.length, 1, 'the acquitted lead still reaches the blind review')
+    assert.match(briefs[0]!.caseFile, /class: cross_tenant_write/)
+    assert.ok(!briefs[0]!.caseFile.includes('the guard runs first'), 'the review stays blind')
     assert.deepEqual(hopsOn(fx.live, '/api'), [])
     assert.deepEqual([fx.forks.length, run.capsules().length], [0, 0])
     assert.deepEqual(run.tiers(), NO_ROWS)
-
-    // Another oracle on the same route was never ruled out, so it is argued.
-    ;(await settle('query_differential')).dispose()
-    const briefs = await run.close(ACQUITS)
-    assert.equal(briefs.length, 1)
-    assert.match(briefs[0]!.caseFile, /class: query_differential/)
+    assert.deepEqual(await run.close(NO_REVIEWER), [], 'a resumed run argues it no more')
+    assert.deepEqual(run.tiers(), NO_ROWS)
   })
 
   it('an empty queue closes without a reviewer, a request or a fork', async t => {
@@ -478,6 +482,32 @@ describe('(e) a defect only the wire shows is still proved', () => {
     assert.equal(live[lineOf(VULNERABLE, path, 'export const guardedReadExport') - 1], true)
     assert.equal(live[lineOf(VULNERABLE, path, 'signedIn(readExport)') - 1], true)
   })
+
+  for (const twin of ['vulnerable', 'clean'] as const)
+    it(`${twin}: a lead acquitted on the guard's own line is still judged on what the route table mounts`, async t => {
+      const fx = await startTwoRoleFixture(t, twin)
+      const run = await openTwoRoleRun(t, host, fx)
+      const board = run.openBoard()
+      const guards = 'src/middleware/guards.mjs'
+      const guard = lineOf(fx.tree, guards, 'row.tenant !== ctx.me.tenant')
+      const lead = ['--route', 'GET /api/exports/:id', '--oracle', 'cross_tenant_read']
+      for (const argv of [
+        ['lead', 'src/exports', ...lead, 'Is the guard mounted?'],
+        ['claim', '1'],
+        ['acquit', '1', '--basis', 'source', '--at', `${guards}:${guard}`, 'the guard refuses'],
+      ]) {
+        const out = board.kovoBoard('w-verifier', ...argv)
+        assert.equal(out.exitCode, 0, out.text)
+      }
+      assert.deepEqual(board.states(), ['acquitted'])
+      board.dispose()
+      const mounted = lineOf(fx.tree, 'src/app.mjs', "['GET', '/api/exports/:id'")
+      const convicts = convicting(['src/app.mjs', mounted], [guards, guard])
+      const briefs = await run.close(twin === 'vulnerable' ? convicts : ACQUITS, CONSISTENT)
+      assert.equal(briefs.length, 1)
+      assert.deepEqual(run.tiers(), { ...NO_ROWS, tier3: twin === 'vulnerable' ? 1 : 0 })
+      if (twin === 'clean') assert.deepEqual(await run.close(NO_REVIEWER), [])
+    })
 
   for (const view of ['whitebox', 'blackbox'] as const)
     it(`${view}: the live proof confirms Tier 1`, async t => {

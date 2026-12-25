@@ -182,6 +182,8 @@ describe('coding-swarm source leads persist at emission time', () => {
           routePath: '/orders/:id',
           oracle: null,
           source: 'board_lead',
+          boardSeq: 2, // #1 is its own spawn event
+          attachedFrom: null,
         },
         {
           workerId: 'w1',
@@ -209,6 +211,8 @@ describe('coding-swarm source leads persist at emission time', () => {
       routePath: null,
       oracle: null,
       source: 'board_lead',
+      boardSeq: 1,
+      attachedFrom: null,
     }
     const harness = (swarmRuntime: V9Option7ExecutionSeam['swarmRuntime']) => {
       const bumps: string[] = []
@@ -325,6 +329,8 @@ describe('coding-swarm source leads persist at emission time', () => {
       routePath: null,
       oracle: null,
       source: 'board_lead',
+      boardSeq: 1,
+      attachedFrom: null,
     })
     const rows = store.listBoardMessages(runId, {})
     assert.equal(rows.length, before + 1)
@@ -353,6 +359,8 @@ describe('coding-swarm source leads persist at emission time', () => {
       routePath: null,
       oracle: null,
       source: 'board_lead',
+      boardSeq: 1,
+      attachedFrom: null,
     })
     const [lead, ...rest] = store.listBoardLeads(runId)
     assert.deepEqual(rest, [])
@@ -372,7 +380,7 @@ describe('coding-swarm source leads persist at emission time', () => {
     const text = `renders <form action="/settings"> & uses ${synthetic} ${'handler detail '.repeat(100)}end`
     const base = { workerId: 'w1', mode: 'child', area: 'src/api', targetArea: null } as const
     const anchor = { route: 'POST /settings', routePath: null, oracle: 'csrf' }
-    persist({ ...base, ...anchor, text, source: 'board_lead' })
+    persist({ ...base, ...anchor, text, source: 'board_lead', boardSeq: 1, attachedFrom: null })
     persist({
       ...{ ...base, route: null, routePath: null, oracle: null },
       ...{ text: 'final words', source: 'final_reply' },

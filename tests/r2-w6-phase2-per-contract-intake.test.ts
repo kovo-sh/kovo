@@ -228,6 +228,7 @@ test('the live run threads the class from the sink and the store into the review
   ] as const)
     board({
       ...{ source: 'board_lead', workerId: 'w1', area: 'src', targetArea: null, mode: 'child' },
+      ...{ boardSeq: 1, attachedFrom: null },
       ...{ route, routePath: null, oracle, text: `claim ${oracle}` },
     })
 

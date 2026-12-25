@@ -331,6 +331,7 @@ test('the live run stores every actor scope of one operation when the untagged c
   for (const oracle of ['bola', 'intra_tenant_rbac', null])
     board({
       ...{ source: 'board_lead', workerId: 'w1', area: 'src', targetArea: null, mode: 'child' },
+      ...{ boardSeq: 1, attachedFrom: null },
       ...{ route: ROUTE, routePath: null, oracle, text: `claim ${oracle}` },
     })
   const rows = () => storage.listSourceEvidencedFindingsForRun(runId)
