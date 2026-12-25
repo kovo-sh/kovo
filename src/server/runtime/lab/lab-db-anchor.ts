@@ -426,17 +426,27 @@ export function declaredServerEngine(
   return has('MYSQL_') ? 'mysql' : null
 }
 
+/** A MySQL / MariaDB server login. */
+export type MysqlServerLogin = Exclude<DbConnection, { readonly engine: 'sqlite' }> & {
+  readonly engine: 'mysql' | 'mariadb'
+}
+
+/**
+ * A container's server login. `catalog_login`: the env names no database, so `conn` opens the engine's own
+ * `information_schema`, which is never a lab database: the server's databases are the ones its catalog lists
+ * (`catalogDatabaseConnections`).
+ */
 export type ServerCandidate =
   | { readonly kind: 'connection'; readonly conn: DbConnection }
+  | { readonly kind: 'catalog_login'; readonly conn: MysqlServerLogin }
   | { readonly kind: 'none' }
   | { readonly kind: 'refused'; readonly detail: string }
-  | { readonly kind: 'unattested'; readonly detail: string }
 
 /**
  * Server-engine client login per the official image env contract (`<ENGINE>_USER` / `_PASSWORD` / `_DB`, each also
- * via `_FILE`; MariaDB images accept the `MYSQL_*` spelling as an alias). A `refused` is always a `_FILE` refusal; a
- * MySQL / MariaDB server declaring a login (`*_ROOT_PASSWORD`, or `*_USER` + `*_PASSWORD`) but no `*_DATABASE` is
- * `unattested`: a live server the host cannot name a database of (never silently `none`).
+ * via `_FILE`; MariaDB images accept the `MYSQL_*` spelling as an alias). A `refused` is always a `_FILE` refusal. The
+ * MySQL / MariaDB image grants `*_USER` its `*_DATABASE` only, so the app login leads when the env names a database and
+ * `root` leads when it names none (`catalog_login`).
  */
 export async function serverConnection(
   meta: ContainerMeta,
@@ -477,43 +487,22 @@ export async function serverConnection(
   }
   const database = await env('DATABASE')
   if (database.kind === 'refused') return database
-  if (database.kind === 'absent') return mysqlWithoutDatabase(engine, env)
-  const appUser = await env('USER')
-  if (appUser.kind === 'refused') return appUser
-  if (appUser.kind === 'value') {
-    const appPassword = await env('PASSWORD')
-    if (appPassword.kind === 'refused') return appPassword
-    if (appPassword.kind === 'value')
-      return login(appUser.value, database.value, {
-        kind: 'password_env',
-        password: appPassword.value,
-      })
+  const as = async (user: EnvValue, passwordKey: string): Promise<ServerCandidate> => {
+    if (user.kind === 'refused') return user
+    if (user.kind === 'absent') return { kind: 'none' }
+    const password = await env(passwordKey)
+    if (password.kind === 'refused') return password
+    if (password.kind === 'absent') return { kind: 'none' }
+    const auth = { kind: 'password_env', password: password.value } as const
+    if (database.kind === 'value') return login(user.value, database.value, auth)
+    const catalog = { container: meta.id, user: user.value, database: 'information_schema', auth }
+    return { kind: 'catalog_login', conn: { engine, ...catalog } }
   }
-  const rootPassword = await env('ROOT_PASSWORD')
-  if (rootPassword.kind !== 'value')
-    return rootPassword.kind === 'refused' ? rootPassword : { kind: 'none' }
-  return login('root', database.value, { kind: 'password_env', password: rootPassword.value })
-}
-
-/** A MySQL / MariaDB server without `*_DATABASE`: `unattested` when it still declares a login (`serverConnection`). */
-async function mysqlWithoutDatabase(
-  engine: 'mysql' | 'mariadb',
-  env: (suffix: string) => Promise<EnvValue>,
-): Promise<ServerCandidate> {
-  for (const login of [['ROOT_PASSWORD'], ['USER', 'PASSWORD']]) {
-    let declared = true
-    for (const suffix of login) {
-      const v = await env(suffix)
-      if (v.kind === 'refused') return v
-      declared &&= v.kind === 'value'
-    }
-    if (declared)
-      return {
-        kind: 'unattested',
-        detail: `${engine} login ${login.join(' + ')} declared without a DATABASE: no database to attest`,
-      }
-  }
-  return { kind: 'none' }
+  const app = async (): Promise<ServerCandidate> => as(await env('USER'), 'PASSWORD')
+  const root = (): Promise<ServerCandidate> => as({ kind: 'value', value: 'root' }, 'ROOT_PASSWORD')
+  const [first, second] = database.kind === 'value' ? [app, root] : [root, app]
+  const found = await first()
+  return found.kind === 'none' ? second() : found
 }
 
 /** A server-engine login allowed to change the engine's global query-log settings (`target-log-reader.ts`). */

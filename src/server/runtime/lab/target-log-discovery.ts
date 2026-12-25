@@ -29,7 +29,7 @@ async function labContainerDbConnections(
     const engine = meta === null ? null : declaredServerEngine(meta.env)
     if (meta === null || engine === null) continue
     const server = await serverConnection(meta, engine, exec, signal)
-    if (server.kind === 'connection') conns.push(server.conn)
+    if (server.kind === 'connection' || server.kind === 'catalog_login') conns.push(server.conn)
   }
   return conns
 }
