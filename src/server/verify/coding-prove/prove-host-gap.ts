@@ -1,11 +1,11 @@
 /**
  * The round-close reading of a rejected proof round (`layer: verify`): the last host check on a settled round
  * (`adjudicatedLaunderingReject`) and the wire facts a round the HOST rejected would otherwise lose
- * ({@link closeSettledRound} -> {@link standingHostGapOf}).
+ * ({@link closeSettledRound} -> {@link ClosedRound}).
  *
  * A round is noted once, after its whole settlement (speculative DB-diff arms and open-goal tactics included) returned a
- * rejection and before its `afterEach` cleanups send anything. Only the driver's STANDING rejection is ever read back:
- * a superseded attempt's note is dropped with its transcript (weak key). Noting never reads or alters the verdict;
+ * rejection and before its `afterEach` cleanups send anything. The note travels on the attempt that recorded it, so a
+ * superseded attempt's note is dropped with the attempt. Noting never reads or alters the verdict;
  * whether the round already has a kernel capsule is decided where capsules are linked (`seam-role-witness-port.ts`).
  */
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
@@ -14,7 +14,7 @@ import type { HostGapRound } from '../replay/kis-host-gap-capsule.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
-import { rejectingOracleOf, type RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { rejectingOracleOf } from './prove-rejection-diagnostics.ts'
 import { adjudicatedProbeMutationOf, postProbeMutationError } from './prove-round-lifecycle.ts'
 import {
   inferPathTemplate,
@@ -25,6 +25,11 @@ import {
 import { hostMintLedgerOf } from './support/prove-exchange-custody-leaves.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 
+/** One closed round: its verdict and the wire facts of a rejection the host settled (`null`: none noted). */
+export interface ClosedRound {
+  readonly result: RoundExecutionResult
+  readonly hostGap: HostGapRound | null
+}
 /** One proof's verdict, its decisive probe, and the wire facts of a rejection the host settled (`null`: none noted). */
 export interface DecisiveProof {
   readonly outcome: ProofScriptOutcome
@@ -56,9 +61,6 @@ function adjudicatedLaunderingReject(
   return { ...rejection, failedStage: 'sandbox_api_misuse', errorClass: 'script_error' }
 }
 
-/** Keyed by the round's own transcript array: an entry lives exactly as long as its attempt. */
-const GAP_OF_ROUND = new WeakMap<readonly RecordedProveExchange[], HostGapRound>()
-
 function hostGapOf(
   core: ProveHostCore,
   state: RoundState,
@@ -68,7 +70,8 @@ function hostGapOf(
   const probe = roundProbeOf(state.exchanges)
   if (probe === undefined) return null
   const called = rejectingOracleOf(input.oracle, result)
-  const toKernel = roundKernelView(core.evidence, state, (n, d) => core.onCounter?.(n, d))
+  // A diagnostic projection is no settlement: its view never bumps the tenancy round-view counters.
+  const toKernel = roundKernelView(core.evidence, state, () => {})
   // The run's earlier exchanges ride along as the kernel's own capsules carry them: a grant that explains the access
   // must stay visible to the state-pollution scan.
   const { priorRunGrants } = priorRunGrantsOf(core, state.exchanges)
@@ -109,23 +112,17 @@ export function closeSettledRound(
   state: RoundState,
   input: ProofScriptInput,
   settled: RoundExecutionResult,
-): RoundExecutionResult {
+): ClosedRound {
   const result = adjudicatedLaunderingReject(core, state, input, settled)
-  if (result.confirmed || result.errorClass !== undefined) return result
-  if (core.kernelSnapshots.kind === 'unavailable') return result
+  if (result.confirmed || result.errorClass !== undefined) return { result, hostGap: null }
+  if (core.kernelSnapshots.kind === 'unavailable') return { result, hostGap: null }
   try {
-    const gap = hostGapOf(core, state, input, result)
-    if (gap !== null) GAP_OF_ROUND.set(state.exchanges, gap)
+    return { result, hostGap: hostGapOf(core, state, input, result) }
   } catch (err) {
     // Diagnostic custody never decides a round: an unprojectable transcript is counted, and the verdict stands.
     core.onCounter?.(
       `coding_prove.host_gap.unprojectable.${err instanceof Error ? err.name : typeof err}`,
     )
+    return { result, hostGap: null }
   }
-  return result
 }
-
-/** The noted facts of the attempt that recorded `exchanges` (`null`: none, e.g. a script failure). */
-export const standingHostGapOf = (
-  exchanges: readonly RecordedProveExchange[],
-): HostGapRound | null => GAP_OF_ROUND.get(exchanges) ?? null
