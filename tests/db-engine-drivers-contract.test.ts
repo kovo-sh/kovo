@@ -129,7 +129,7 @@ describe('operands and values', () => {
       ]
       for (const text of rendered) {
         assert.ok(text.includes(hex), `${engine}: ${text}`)
-        assert.ok(!text.includes('OR \'1\'') && !text.includes('--'), `${engine}: ${text}`)
+        assert.ok(!text.includes("OR '1'") && !text.includes('--'), `${engine}: ${text}`)
       }
     }
   })
@@ -161,7 +161,9 @@ describe('operands and values', () => {
   test('SQLite comparisons are binary, and tuples match component by component', () => {
     using db = new DatabaseSync(':memory:')
     db.exec('CREATE TABLE t (a TEXT COLLATE NOCASE, b)')
-    db.exec("INSERT INTO t VALUES ('x', 1), ('X', 1), ('x', 2), ('y', 2), ('x', NULL), ('k', X'00FF')")
+    db.exec(
+      "INSERT INTO t VALUES ('x', 1), ('X', 1), ('x', 2), ('y', 2), ('x', NULL), ('k', X'00FF')",
+    )
     const d = sqlite.sql
     const [a, b] = [d.column('a', 'by_storage_class'), d.column('b', 'by_storage_class')]
     const hits = (where: string) =>
@@ -175,11 +177,14 @@ describe('operands and values', () => {
       ['X', '1'],
       ['y', '2'],
     ])
-    const pairs = d.inTuples([a, b], [
-      ['x', '1'],
-      ['y', '2'],
-      ['k', '00ff'],
-    ])
+    const pairs = d.inTuples(
+      [a, b],
+      [
+        ['x', '1'],
+        ['y', '2'],
+        ['k', '00ff'],
+      ],
+    )
     assert.deepEqual(hits(pairs), [
       ['x', '1'],
       ['y', '2'],
@@ -196,7 +201,11 @@ describe('operands and values', () => {
     const d = sqlite.sql
     const v = d.column('v', 'by_storage_class')
     const of = (value: string, cell: string) =>
-      decodeStreamRows(printed(db, d.streamRows([cell], `(SELECT ${value} AS v)`)), 1, 'cell')[0]![0]
+      decodeStreamRows(
+        printed(db, d.streamRows([cell], `(SELECT ${value} AS v)`)),
+        1,
+        'cell',
+      )[0]![0]
     for (const [x, y] of [
       ["X'00FF'", "'00ff'"],
       ['1', "'1'"],
@@ -229,7 +238,13 @@ describe('catalog', () => {
       assert.equal(columns.length, 7)
       assert.deepEqual(cell('Users', 'email'), {
         ...{ t: 'Users', ns: null, rel: 'Users', part: '0', denied: '0', c: 'email' },
-        ...{ ty: 'VARCHAR(40)', form: 'by_storage_class', len: '40', fill: 'required', cls: 'text' },
+        ...{
+          ty: 'VARCHAR(40)',
+          form: 'by_storage_class',
+          len: '40',
+          fill: 'required',
+          cls: 'text',
+        },
       })
       assert.equal(cell('Users', 'id')?.fill, 'engine_filled')
       assert.equal(cell('Users', 'at')?.cls, 'temporal')
@@ -389,7 +404,10 @@ describe('client wire', () => {
     assert.equal(my.at(-1), '--execute=SET SESSION sql_log_off = 1; SELECT 1')
     // No other mode carries a silencing flag.
     for (const other of [oneShot, { kind: 'session' } as const]) {
-      assert.doesNotMatch(admitted(postgres, server('postgres'), psql, other).join(' '), /kovo|none/)
+      assert.doesNotMatch(
+        admitted(postgres, server('postgres'), psql, other).join(' '),
+        /kovo|none/,
+      )
       assert.doesNotMatch(admitted(mysql, server('mysql'), mariadb, other).join(' '), /sql_log_off/)
     }
   })
