@@ -29,7 +29,6 @@ import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const SESSION_CANARY = `sess_${randomBytes(12).toString('hex')}`
-const PLACEHOLDER = `kovo_ph_ck_${randomBytes(16).toString('hex')}`
 
 let server: Server
 let origin = ''
@@ -103,7 +102,7 @@ function driver(stats: DriverStats): BrowserHandle {
         const xhr = await fetch(url, { signal, headers })
         const body = await xhr.text()
         title = (JSON.parse(body) as { title: string }).title
-        dom = `<h1>${title}</h1> handle=${PLACEHOLDER}`
+        dom = `<h1>${title}</h1>`
         const mediaType = 'application/json'
         xhrRequests.push({
           method: 'GET',
@@ -222,7 +221,6 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
     assert.equal(counters.get('wire_catalog.from_browser'), 1)
     const serialized = JSON.stringify({ result, captured })
     assert.ok(!serialized.includes(SESSION_CANARY), 'session canary must never reach the script')
-    assert.ok(!serialized.includes(PLACEHOLDER), 'wire placeholders must never reach the script')
     assert.ok(!/set-cookie|"cookie"|authorization/i.test(serialized), 'no header material')
     assert.ok(Object.isFrozen(result) && Object.isFrozen(result.exchanges))
     assert.equal(stats.closes, 1, 'lease torn down after the visit')

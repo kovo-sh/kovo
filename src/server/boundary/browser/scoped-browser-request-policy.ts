@@ -3,7 +3,6 @@ import { BrokerDenied } from '../transport/broker.ts'
 import { isGrantedLoopbackOrigin } from '../transport/request-admission-scope.ts'
 import type { Grant } from '../transport/broker.ts'
 import type { WireTapDeps } from './wire-tap.ts'
-import type { NamedSecret } from '../../redact.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { RuntimeBrowserSubresources } from '../../core/ports/kovo-scan-runtime.ts'
@@ -22,7 +21,6 @@ import {
   htmlTokens,
 } from '../../core/http/html-wire-codec.ts'
 import { registrableDomain } from '../../public-suffix.ts'
-import { authCredentialOf } from './scoped-browser-wire-vault.ts'
 import {
   decodeProtocolRequest,
   isProtocolReadOperation,
@@ -32,7 +30,6 @@ import type {
   AssetOriginScope,
   BrowserHarvestMode,
   BrowserRequestClassification,
-  BrowserSessionBundle,
 } from './scoped-browser-types.ts'
 
 const ALLOWED_METHODS: Readonly<Record<string, true>> = {
@@ -43,28 +40,6 @@ const ALLOWED_METHODS: Readonly<Record<string, true>> = {
   PUT: true,
   PATCH: true,
   DELETE: true,
-}
-
-export function resolveBundleAllowedOrigins(
-  grant: Grant,
-  persona: string | undefined,
-  initialOrigin: string,
-): string[] {
-  const out = new Set<string>([initialOrigin])
-  if (persona) {
-    const resolved = grant.personas?.get(persona)
-    for (const candidate of resolved?.originAllowlist ?? []) {
-      try {
-        const parsed = new URL(candidate)
-        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-          out.add(parsed.origin)
-        }
-      } catch {
-        // Ignore malformed allowlist entries.
-      }
-    }
-  }
-  return [...out]
 }
 
 function isLoopbackHost(hostname: string): boolean {
@@ -483,34 +458,6 @@ export function classifyBrowserHttpRequest(input: {
 export const wireTapDeps: WireTapDeps = {
   classify: classifyBrowserHttpRequest,
   resolvePersona: resolvePersonaForBrowserRequest,
-}
-
-/** Collects secret material seeded into a browser context so EgressSanitizer scrubs every field (H-8). */
-export function collectBundleSecrets(
-  bundle: BrowserSessionBundle | null | undefined,
-): NamedSecret[] {
-  if (!bundle) return []
-  const out: NamedSecret[] = []
-  for (const c of bundle.cookies ?? []) {
-    if (c.value && c.value.length >= 6)
-      out.push({ value: c.value, placeholder: `[redacted:cookie:${c.name}]` })
-  }
-  for (const [k, v] of Object.entries(bundle.localStorage ?? {})) {
-    if (v && v.length >= 8) out.push({ value: v, placeholder: `[redacted:storage:${k}]` })
-  }
-  for (const [k, v] of Object.entries(bundle.sessionStorage ?? {})) {
-    if (v && v.length >= 8) out.push({ value: v, placeholder: `[redacted:storage:${k}]` })
-  }
-  for (const [k, v] of Object.entries(bundle.headers ?? {})) {
-    // Full value plus the RFC 9110 credential of any auth scheme (`Token x`, `Basic x`, ...).
-    const placeholder = `[redacted:header:${k.toLowerCase()}]`
-    const full = v.trim()
-    const credential = authCredentialOf(full)
-    if (full.length >= 6) out.push({ value: full, placeholder })
-    if (credential !== null && credential !== full && credential.length >= 6)
-      out.push({ value: credential, placeholder })
-  }
-  return out
 }
 
 export function validateSafeSelector(selector: string, origin: string, grant: Grant) {

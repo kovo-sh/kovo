@@ -121,8 +121,6 @@ const droppedResponseHeader = (lower: string): boolean =>
   RFC_CREDENTIAL_HEADERS.has(lower) ||
   HOP_BY_HOP_HEADERS.has(lower) ||
   CONNECTION_SPECIFIC.has(lower)
-/** Host placeholders the wire vault mints (`scoped-browser-wire-vault.ts` `BROWSER_PLACEHOLDER_MARKER`). */
-const PLACEHOLDER_MARKER = 'kovo_ph_'
 
 /**
  * One browser context's vendor hops: the cookies each vendor host set, sent back only to that host. Create one per
@@ -144,12 +142,7 @@ export class LabVendorSession {
     const forwarded = new Map<string, string>()
     for (const [name, value] of Object.entries(req.headers)) {
       const lower = name.toLowerCase()
-      if (
-        droppedRequestHeader(lower) ||
-        lower.startsWith(':') ||
-        value.includes(PLACEHOLDER_MARKER)
-      )
-        continue
+      if (droppedRequestHeader(lower) || lower.startsWith(':')) continue
       forwarded.set(lower, value)
     }
     const scan = carriesSecret(req, forwarded, secrets)

@@ -14,7 +14,7 @@
  * Before the replaying persona's broker jar binds its own credentials and its own
  * anti-forgery token (`csrf: 'auto'`), the host strips every value that belonged to the capturing page's custody:
  * credential headers (`CREDENTIAL_HEADERS`, RFC credential names), hop-by-hop / framing and fetch-metadata headers,
- * wire-vault placeholders, cache validators, the capturing page's `Origin` / `Referer`, canonical anti-forgery headers,
+ * cache validators, the capturing page's `Origin` / `Referer`, canonical anti-forgery headers,
  * any header carrying a custody secret, and every url-encoded or `multipart/form-data` anti-forgery text field (a
  * canonical anti-forgery name, or a run-attested token value); file parts ride untouched. A custody secret anywhere else
  * in the url or body cannot be removed losslessly, so the replay fails closed. Every refusal is `sandbox_api_misuse`
@@ -28,7 +28,6 @@ import type {
   ScopedLiveRequest,
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { capturedLiveRequestOf } from '../../boundary/browser/scoped-browser-live-locator.ts'
-import { BROWSER_PLACEHOLDER_MARKER } from '../../boundary/browser/scoped-browser-wire-vault.ts'
 import { browserForwardedHeaders } from '../../boundary/browser/wire-tap-resource-types.ts'
 import { attestedCsrfDigestOf } from '../../boundary/transport/broker-csrf-attestation.ts'
 import { FORBIDDEN_CALLER_HEADERS } from '../../boundary/transport/request-admission-headers.ts'
@@ -161,7 +160,7 @@ function secretValuesOf(custody: CapturedLiveRequestCustody) {
 }
 
 const carriesAny = (text: string, values: readonly string[]): boolean =>
-  text.includes(BROWSER_PLACEHOLDER_MARKER) || values.some(v => text.includes(v))
+  values.some(v => text.includes(v))
 
 /** A url-encoded body's decoded fields (WHATWG `application/x-www-form-urlencoded` parsing: lenient, never throws). */
 const formFieldsOf = (body: string): [string, string][] => [...new URLSearchParams(body)]

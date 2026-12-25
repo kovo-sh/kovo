@@ -336,7 +336,7 @@ export async function handleLoopbackHttpRequest(
   }
 
   // `Proxy-Authorization` (and every connection-specific field) is stripped before any upstream decision.
-  let forwardHeaders = strippedForwardHeaders(req.rawHeaders)
+  const forwardHeaders = strippedForwardHeaders(req.rawHeaders)
   const virtual = decideVirtualHttpUpstream(state.virtualUpstreams, targetUrl, forwardHeaders.host)
   if (virtual.kind === 'refused') {
     policy.onDenied?.({
@@ -360,9 +360,6 @@ export async function handleLoopbackHttpRequest(
   const pinned = validated.addresses[0]!
   announcePinnedDial(policy, validated.url, pinned)
   forwardHeaders.host = validated.url.host
-  if (state.transformRequestHeaders && virtual.kind === 'not_virtual') {
-    forwardHeaders = state.transformRequestHeaders(validated.url, forwardHeaders)
-  }
 
   const flowTarget = { url: validated.url.href, origin: validated.url.origin }
   const ksBound = bindLoopbackFlowKillSwitch(ks, tenantId, policy, flowTarget)

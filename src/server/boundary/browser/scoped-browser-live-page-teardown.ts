@@ -14,7 +14,7 @@ export interface LivePageTeardownSteps {
   readonly seal: () => Promise<void>
   /** Abort the lease's lifetime signal (every in-flight hop of the page). */
   readonly abortLifetime: () => void
-  /** Drop the lease's per-lease host state (wire placeholder vault, WebSocket frame ledger flush). */
+  /** Drop the lease's per-lease host state (WebSocket frame ledger flush). */
   readonly flushState: () => void
   /** Close the hardened context (absent before it opened); a failed or wedged close never blocks the remaining steps. */
   readonly closeContext: () => Promise<void>

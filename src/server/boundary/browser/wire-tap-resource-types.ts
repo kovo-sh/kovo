@@ -18,7 +18,6 @@ import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/heade
 import { HOP_BY_HOP_HEADERS } from '../../core/http/hop-by-hop.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { isRfcRequestCredentialHeader } from '../transport/request-admission-headers.ts'
-import { BROWSER_PLACEHOLDER_MARKER } from './scoped-browser-wire-vault.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 
 /** Passive sub-resources never carry an operation; ledgers record operation-bearing requests only. */
@@ -67,18 +66,17 @@ function isBrowserForwardForbidden(lower: string): boolean {
 }
 
 /**
- * The page request headers one hop forwards to the broker: broker-owned names, host wire-vault placeholders, cache
- * validators, every credential value on a credential-less hop, and (passive asset hydration) every `x-*` context header
- * dropped; `Origin`, `Referer` and the rest pass through byte for byte.
+ * The page request headers one hop forwards to the broker: broker-owned names, cache validators, every credential
+ * value on a credential-less hop, and (passive asset hydration) every `x-*` context header dropped; `Origin`,
+ * `Referer` and the rest pass through byte for byte.
  */
 export function browserForwardedHeaders(
   headers: RawCallerHeaders,
   hop: { readonly assetHydration: boolean; readonly principal: HopPrincipal },
 ): RawCallerHeaders {
-  const forwarded = Object.entries(headers).filter(([name, value]) => {
+  const forwarded = Object.entries(headers).filter(([name]) => {
     const lower = name.toLowerCase()
-    // Host placeholders (wire-vault) never travel to the broker: it injects the persona's real credentials itself.
-    if (isBrowserForwardForbidden(lower) || value.includes(BROWSER_PLACEHOLDER_MARKER)) return false
+    if (isBrowserForwardForbidden(lower)) return false
     if (isCacheValidatorHeader(lower)) return false
     if (hop.principal === 'credentialless' && CREDENTIAL_HEADERS.has(lower)) return false
     // Passive asset hydration never carries persona/tenant context (`x-*`) headers to a CDN origin.

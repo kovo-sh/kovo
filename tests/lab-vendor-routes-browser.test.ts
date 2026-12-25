@@ -282,9 +282,8 @@ test('no persona credential or cookie reaches the vendor host; only the cookies 
       signal(),
     )
   const first = await hop('/session', {
-    Authorization: 'Bearer kovo_ph_auth_deadbeef',
+    Authorization: 'Bearer page-token',
     cookie: 'app_csrf=abc',
-    'x-tenant': 'kovo_ph_hdr_0011',
     'proxy-authorization': 'Basic eA==',
   })
   assert.equal(first.kind, 'answered')
@@ -294,7 +293,7 @@ test('no persona credential or cookie reaches the vendor host; only the cookies 
       'the vendor cookie stays host-side',
     )
   const sent = lab.seen[0]!.headers
-  for (const name of ['authorization', 'cookie', 'x-tenant', 'proxy-authorization'])
+  for (const name of ['authorization', 'cookie', 'proxy-authorization'])
     assert.equal(sent[name], undefined, `${name} never reaches the vendor host`)
   await hop('/next', {})
   assert.equal(

@@ -2,7 +2,6 @@
   "version": 1,
   "description": "Shrink-only per-file ratchet of lossy identity keys (rules 13-15, QA lossy-identity-keys): a number-narrowed value stringified without a safe-integer check, decoded query pairs re-joined without encodeURIComponent, or a regex / JSON.parse part joined bare beside a delimiter folds wire-distinct values into one key; the dataflow half follows the value through locals, callbacks and containers (decoded-json-identity, unguarded-json-quantity). Read wire spellings (spelledJsonReading / exactNumerals), guard quantities with repeatsJsonKey, encode or escape every part, and prune with --write-pending.",
   "pending": {
-    "src/server/boundary/browser/scoped-browser-wire-vault.ts": 1,
     "src/server/kernel/causal/rbac-dynamic-premise-eval.ts": 1,
     "src/server/kernel/fact-graph/bounded-json-walk.ts": 1,
     "src/server/kernel/fact-graph/predicates.ts": 1,

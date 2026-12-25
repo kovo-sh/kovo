@@ -1,7 +1,7 @@
 {
   "schema": "kovo.bl-heuristic-baseline/v1",
   "root": "src/server",
-  "total": { "regexHits": 2836, "wordlistSets": 116 },
+  "total": { "regexHits": 2826, "wordlistSets": 116 },
   "debt": {
     "rejectedSyntacticTags": 52,
     "V2_map_entries": 28,
@@ -13,7 +13,7 @@
   "subdirs": {
     "<root>": { "regexHits": 166, "wordlistSets": 10 },
     "app": { "regexHits": 26, "wordlistSets": 0 },
-    "boundary": { "regexHits": 193, "wordlistSets": 0 },
+    "boundary": { "regexHits": 183, "wordlistSets": 0 },
     "core": { "regexHits": 261, "wordlistSets": 8 },
     "discovery": { "regexHits": 36, "wordlistSets": 0 },
     "engine": { "regexHits": 52, "wordlistSets": 0 },
@@ -44,10 +44,10 @@
       "boundary/auth/persona-token-discovery.ts": 2, "boundary/auth/session-liveness.ts": 15,
       "boundary/auth/session-wire-truth.ts": 8, "boundary/browser/har-scratch-sink.ts": 1,
       "boundary/browser/launch.ts": 3, "boundary/browser/scoped-browser-attestor.ts": 7,
-      "boundary/browser/scoped-browser-file-inputs.ts": 3, "boundary/browser/scoped-browser-grant.ts": 2,
+      "boundary/browser/scoped-browser-file-inputs.ts": 3,
       "boundary/browser/scoped-browser-launch-guards.ts": 1, "boundary/browser/scoped-browser-request-policy.ts": 3,
-      "boundary/browser/scoped-browser-session-bundle.ts": 1, "boundary/browser/scoped-browser-visit-validation.ts": 1,
-      "boundary/browser/scoped-browser-wire-vault.ts": 7, "boundary/browser/wire-tap.ts": 5,
+      "boundary/browser/scoped-browser-visit-validation.ts": 1,
+      "boundary/browser/wire-tap.ts": 5,
       "boundary/custody/custody-manifest-schema.ts": 1, "boundary/custody/derived-needle-gate.ts": 9,
       "boundary/custody/derived.ts": 9, "boundary/custody/persona-extra-headers.ts": 3,
       "boundary/custody/principal.ts": 3, "boundary/custody/vault-browser-session.ts": 4,

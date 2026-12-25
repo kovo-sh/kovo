@@ -1,8 +1,6 @@
 /**
- * Persona session seeding primitives for scoped browser contexts.
+ * Persona cookie seeding primitives for scoped browser contexts.
  *
- * - Storage hydration init scripts (origin-locked) plus a content fingerprint and the persona auth epoch, so a
- *   pooled context created with a pre-refresh token / pre-rotation auth epoch is retired instead of reused.
  * - Cookie normalization for Playwright `context.addCookies`: epoch-ms `expires` -> Unix seconds,
  *   `SameSite=None` without `Secure` repaired (Chromium otherwise rejects the WHOLE batch): marked `Secure` on a
  *   trustworthy origin (`https:` / loopback), downgraded to `Lax` elsewhere. A cookie's recorded domain is
@@ -10,42 +8,7 @@
  */
 import { recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
 import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
-import type { BrowserSeedCookie, BrowserSessionBundle } from './scoped-browser.ts'
-
-/** Wrap any storage hydration script so it executes ONLY when `window.location.origin === targetOrigin`. */
-export function originLockInitScript(script: string, targetOrigin: string): string {
-  const originJson = JSON.stringify(targetOrigin)
-  return `(() => {
-  try {
-    if (window.location.origin !== ${originJson}) return;
-  } catch { return; }
-  ${script}
-})();`
-}
-
-export function seedStorageInitScript(bundle: BrowserSessionBundle | null, origin: string): string | null {
-  if (!bundle) return null
-  if (bundle.initScript) {
-    return originLockInitScript(bundle.initScript, origin)
-  }
-  const local = bundle.localStorage ?? {}
-  const session = bundle.sessionStorage ?? {}
-  if (Object.keys(local).length === 0 && Object.keys(session).length === 0) return null
-  const payload = JSON.stringify({ origin, local, session })
-  return `(() => {
-  try {
-    const seed = ${payload};
-    if (window.location.origin !== seed.origin) return;
-    const apply = (store, entries) => {
-      for (const key of Object.keys(entries || {})) {
-        try { if (store.getItem(key) === null) store.setItem(key, entries[key]); } catch {}
-      }
-    };
-    apply(window.localStorage, seed.local);
-    apply(window.sessionStorage, seed.session);
-  } catch {}
-})();`
-}
+import type { BrowserSeedCookie } from './scoped-browser.ts'
 
 /**
  * Strictly filter bundle cookies to those applicable to `targetOrigin` (H9):

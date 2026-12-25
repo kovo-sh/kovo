@@ -15,7 +15,7 @@ import { admitVisitHop } from './wire-tap-request-guard.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import { NO_LAB_VENDOR_ROUTES } from '../egress/lab-vendor-route.ts'
 import { openLabVendorRelay, withLabVendorRelay } from './lab-vendor-relay.ts'
-import { filterCookiesForOrigin, originLockInitScript } from './session-seed.ts'
+import { filterCookiesForOrigin } from './session-seed.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type {
   BrowserVisitRequest,
@@ -53,7 +53,6 @@ import type {
 
 export type {
   BrowserSameSiteFetchRequest,
-  BrowserSessionBundle,
   AssetOriginScope,
   BrowserInteractiveAction,
   BrowserDomSinkTrace,
@@ -82,18 +81,13 @@ export {
   buildDomSinkHookScript,
 } from './scoped-browser-launch-guards.ts'
 export {
-  BROWSER_HTTPONLY_COOKIE_PLACEHOLDER_PREFIX,
-  BROWSER_AUTH_HEADER_PLACEHOLDER_PREFIX,
-  BrowserWirePlaceholderVault,
-} from './scoped-browser-wire-vault.ts'
-export {
   resolvePersonaForBrowserRequest,
   isAssetOriginAllowed,
   classifyBrowserHttpRequest,
 } from './scoped-browser-request-policy.ts'
 export { formatChromiumSandboxError, isChromiumSandboxFailure, isInsecureNoSandboxEnabled }
 export type { PlaywrightChromiumLaunchOptions }
-export { filterCookiesForOrigin, originLockInitScript }
+export { filterCookiesForOrigin }
 
 /** A cookie lifted from a persona session bundle; `httpOnly` is preserved for real hydration. */
 export interface BrowserSeedCookie {
@@ -246,7 +240,7 @@ export class ScopedBrowser {
     params: VisitLoopbackProxyParams,
     labVendorUpstreams: VirtualUpstreamMap,
   ): Promise<EgressLoopbackProxy> {
-    const { grant, tier, allowLocalLab, assetScope, wireVault, getBlockedOrigins } = params
+    const { grant, tier, allowLocalLab, assetScope, getBlockedOrigins } = params
     return await EgressGateway.createLoopbackProxy({
       virtualUpstreams: labVendorUpstreams,
       admitForward: hop => admitVisitHop(params.requestGuard, params.wsPermits, hop),
@@ -288,12 +282,6 @@ export class ScopedBrowser {
         }
         return { allowed: false, reason: decision.reason ?? `Browser proxy denied origin "${origin}".` }
       },
-      ...(wireVault
-        ? {
-            transformRequestHeaders: (url, headers) =>
-              wireVault.substituteWireHeaders(url, headers, origin => grant.canRead(origin)),
-          }
-        : {}),
       ...(this.options.proxyResolveHost ? { resolveHost: this.options.proxyResolveHost } : {}),
       onDenied: event => {
         if (event.origin) getBlockedOrigins().add(event.origin)
