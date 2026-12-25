@@ -31,6 +31,7 @@
  * A waiting operator `--fast-lane` (merge-train-fast-lane-wait.mts) ends it too, at every in-cycle claim point
  * (`SPECULATIVE_YIELD_FAST_LANE`, `PIPELINE_END reason=fast_lane_wait`). A candidate already gated on the main its head
  * just landed still lands first when its gate passes; any other verdict is `SPECULATIVE_DISCARD reason=fast_lane_wait`.
+ * A head that did not land gets no timing re-gate while a fast lane waits: its passed candidate is discarded as usual.
  * A candidate gate's post-gate checks start beside it (merge-batch-spec-checks.mts) and ride its reused verdict.
  *
  * Log lines (stderr): `SPECULATIVE gate=<k> on=<C_N sha> ...`, `SPECULATIVE_REUSE gate=<k> on=<sha> ...`,
@@ -804,7 +805,8 @@ export async function runSpeculativeBatches(
 
   /**
    * SPECULATIVE_KEEP (module doc): the head's exact tickets re-claimed for an immediate re-gate when `last` (the head
-   * pass, main unmoved since its gate) re-queued every head on timing evidence alone and `spec` PASSED; else null.
+   * pass, main unmoved since its gate) re-queued every head on timing evidence alone and `spec` PASSED; else null. A
+   * waiting fast lane goes first: this is an in-cycle claim point, and the candidate's base never landed.
    */
   const timingRegate = async (
     spec: Speculation,
@@ -818,6 +820,8 @@ export async function runSpeculativeBatches(
     if (!last.claims.every(c => timingOnly(rows.get(c.branch)?.logPath))) return null
     const r = await spec.result
     if (r.ok !== true || r.unavailable) return null
+    // Read after the await: a fast lane may arrive while the candidate still gates.
+    if (fastLaneWaits(`PIPELINE_END reason=fast_lane_wait gate=${spec.k}`)) return null
     const shas = new Map(last.claims.map(c => [c.branch, c.sha]))
     const claims = io.queue.dequeueReadyBatch({
       ...queueOpts,
