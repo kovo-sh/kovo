@@ -1,9 +1,9 @@
 /**
  * The proxy side of a scripted container engine (test helper, no Docker): what a run's `fork.sock` container does when
  * a fork is reached through it. {@link withForkIngress} wraps any scripted `docker`: an attach run's proxy `run` binds a
- * real `fork.sock` in the host dir it mounts on its own holder bridge, its `rm` closes it, and the vitality read answers every container of the
- * run as running unless it was removed or {@link ForkIngressEngine.kill}ed. {@link serveForkSocket} alone stands for a
- * booted lab's proxy, whose container the lab itself started.
+ * real `fork.sock` in the host dir it mounts on its own holder bridge, its `rm` closes it, and the vitality read
+ * answers every container of the run as running unless it was removed or {@link ForkIngressEngine.kill}ed.
+ * {@link serveForkSocket} alone stands for a booted lab's proxy, whose container the lab itself started.
  *
  * As the trusted proxy script does, a connection is `FORK <id>\n` then raw bytes, and only the host-written
  * `fork-<id>.target` decides whether it goes anywhere.
@@ -34,8 +34,14 @@ export interface ForkSocketServer {
   close(): void
 }
 
-/** Bind `<proxyDir>/fork.sock` now (a listening pipe is bound synchronously) and relay every fork to `app`. */
-export function serveForkSocket(proxyDir: string, app: ForkAppServer): ForkSocketServer {
+/** What a proxy dials for one `<host>:<port>` a target file names; `undefined` when nothing listens there. */
+export type ForkTargetDial = (target: string) => ForkAppServer | undefined
+
+/** Bind `<proxyDir>/fork.sock` now (a listening pipe is bound synchronously) and relay every fork to its app. */
+export function serveForkSocket(
+  proxyDir: string,
+  app: ForkAppServer | ForkTargetDial,
+): ForkSocketServer {
   const routed: string[] = []
   const open = new Set<Socket>()
   const server = createServer({ allowHalfOpen: true }, client => {
@@ -50,8 +56,11 @@ export function serveForkSocket(proxyDir: string, app: ForkAppServer): ForkSocke
       const line = head.subarray(0, end).toString('utf8')
       const targetFile = join(proxyDir, `fork-${line.replace(/^FORK /, '')}.target`)
       if (!line.startsWith('FORK ') || !existsSync(targetFile)) return void client.destroy()
-      routed.push(`${line} -> ${readFileSync(targetFile, 'utf8').trim()}`)
-      relay(client, head.subarray(end + 1), app)
+      const target = readFileSync(targetFile, 'utf8').trim()
+      routed.push(`${line} -> ${target}`)
+      const dialed = typeof app === 'function' ? app(target) : app
+      if (dialed === undefined) return void client.destroy()
+      relay(client, head.subarray(end + 1), dialed)
     }
     client.on('data', onData)
   })
