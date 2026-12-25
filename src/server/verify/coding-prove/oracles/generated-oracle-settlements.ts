@@ -23,6 +23,7 @@ import { prepare as intra_tenant_rbac_prepare } from '../preparations/intra-tena
 import { prepare as missing_authentication_prepare } from '../preparations/missing-authentication.ts'
 import { prepare as protocol_state_prepare } from '../preparations/protocol-state.ts'
 import { prepare as query_differential_prepare } from '../preparations/query-differential.ts'
+import { prepare as signed_url_upload_policy_prepare } from '../preparations/signed-url-upload-policy.ts'
 import { prepare as tenancy_prepare } from '../preparations/tenancy.ts'
 import { prepare as terminal_prepare } from '../preparations/terminal.ts'
 import { prepare as timing_dose_prepare } from '../preparations/timing-dose.ts'
@@ -83,6 +84,7 @@ const ARM_PREPARATIONS = {
   missing_authentication: missing_authentication_prepare,
   protocol_state: protocol_state_prepare,
   query_differential: query_differential_prepare,
+  signed_url_upload_policy: signed_url_upload_policy_prepare,
   tenancy: tenancy_prepare,
   terminal: terminal_prepare,
   timing_dose: timing_dose_prepare,

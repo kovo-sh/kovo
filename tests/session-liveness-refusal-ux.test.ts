@@ -1,9 +1,10 @@
+import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { assertBrowserSessionLive } from '../src/server/boundary/auth/browser-session-auth-document.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
-  PlaywrightBrowserLike,
   PlaywrightStorageState,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
 import {
@@ -175,59 +176,60 @@ interface PostLivenessNavigation {
 
 /** Live 2xx verify document; `afterLiveness` fires once liveness passed (while the refresher reads storage). */
 function browserWithPostLivenessNavigation(afterLiveness: PostLivenessNavigation) {
-  return async (_opts: BrowserSessionChromiumLaunchOptions): Promise<PlaywrightBrowserLike> => ({
-    async newContext() {
-      const listeners = new Map<string, (value: unknown) => void>()
-      const frame = {}
-      let currentUrl = ''
-      const document = (url: string, status = 200) => ({
-        url: () => url,
-        status: () => status,
-        headers: () => ({ 'content-type': 'text/html' }),
-        text: async () => AUTHED_HTML,
-        request: () => ({
-          isNavigationRequest: () => true,
-          frame: () => frame,
-          method: () => 'GET',
-        }),
-      })
-      const page = {
-        async goto() {
-          currentUrl = `${APP}${VERIFY_PATH}`
-          const response = document(currentUrl)
-          listeners.get('response')?.(response)
-          return response
-        },
-        async waitForLoadState() {},
-        async waitForTimeout() {},
-        url: () => currentUrl,
-        mainFrame: () => frame,
-        async content() {
-          return AUTHED_HTML
-        },
-        on(event: string, fn: (value: unknown) => void) {
-          listeners.set(event, fn)
-        },
-        async close() {},
-      }
-      return {
-        async newPage() {
-          return page
-        },
-        async addInitScript() {},
-        async route() {},
-        async routeWebSocket() {},
-        async storageState() {
-          currentUrl = afterLiveness.url
-          if (afterLiveness.newDocument) listeners.get('response')?.(document(afterLiveness.url))
-          listeners.get('framenavigated')?.(frame)
-          return STATE
-        },
-        async close() {},
-      }
-    },
-    async close() {},
-  })
+  return async (_opts: BrowserSessionChromiumLaunchOptions): Promise<AuthBrowserDriver> =>
+    asAuthBrowserDriver({
+      async newContext() {
+        const listeners = new Map<string, (value: unknown) => void>()
+        const frame = {}
+        let currentUrl = ''
+        const document = (url: string, status = 200) => ({
+          url: () => url,
+          status: () => status,
+          headers: () => ({ 'content-type': 'text/html' }),
+          text: async () => AUTHED_HTML,
+          request: () => ({
+            isNavigationRequest: () => true,
+            frame: () => frame,
+            method: () => 'GET',
+          }),
+        })
+        const page = {
+          async goto() {
+            currentUrl = `${APP}${VERIFY_PATH}`
+            const response = document(currentUrl)
+            listeners.get('response')?.(response)
+            return response
+          },
+          async waitForLoadState() {},
+          async waitForTimeout() {},
+          url: () => currentUrl,
+          mainFrame: () => frame,
+          async content() {
+            return AUTHED_HTML
+          },
+          on(event: string, fn: (value: unknown) => void) {
+            listeners.set(event, fn)
+          },
+          async close() {},
+        }
+        return {
+          async newPage() {
+            return page
+          },
+          async addInitScript() {},
+          async route() {},
+          async routeWebSocket() {},
+          async storageState() {
+            currentUrl = afterLiveness.url
+            if (afterLiveness.newDocument) listeners.get('response')?.(document(afterLiveness.url))
+            listeners.get('framenavigated')?.(frame)
+            return STATE
+          },
+          async close() {},
+        }
+      },
+      async close() {},
+    })
 }
 
 const refreshWith = (afterLiveness: PostLivenessNavigation) =>

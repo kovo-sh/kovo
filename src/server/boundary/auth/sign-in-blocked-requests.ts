@@ -4,9 +4,9 @@
  * renders no form, which looks exactly like a wrong sign-in URL: naming the refused request tells the two apart.
  * Secret-free: `origin + pathname` only, and every vault secret is redacted out of the proxy's reason.
  */
+import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import type { EgressDenyCode } from '../egress/gateway.ts'
 import type { SignInErrorResponse } from './login-observation.ts'
-import type { PlaywrightPageLike } from './browser-session-auth-types.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 
@@ -56,7 +56,7 @@ export interface RefusedWrite extends ProxyDenial {
 
 /** One sign-in's refused requests: the proxy reports each denial, the page tells what kind of resource it was. */
 export interface SignInBlockRecorder {
-  attach(page: PlaywrightPageLike): void
+  attach(page: Pick<AuthBrowserPage, 'on'>): void
   onDenied(denial: ProxyDenial): void
   onRefusedWrite(write: RefusedWrite): void
   onRefusedHop(hop: RefusedHop): void

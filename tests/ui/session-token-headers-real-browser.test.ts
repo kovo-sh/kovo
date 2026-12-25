@@ -6,6 +6,7 @@
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
+import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -17,7 +18,6 @@ import {
   launchDefaultChromium,
   PersonaAuthManager,
 } from '../../src/server/boundary/auth/persona-auth.ts'
-import type { PlaywrightFormBrowserLike } from '../../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../../src/server/boundary/auth/persona-auth-probe.ts'
 import {
   buildPersonaHeader,
@@ -46,7 +46,7 @@ const PROJECT = 'proj-9f8e7d6c5b4a3210'
 
 /** Why Playwright's Chromium cannot start with the production sign-in launch options here; null when it can. */
 const chromiumGap = await launchDefaultChromium(undefined, {
-  launch: async options => (await chromium.launch(options)) as unknown as PlaywrightFormBrowserLike,
+  launch: async options => (await chromium.launch(options)) as unknown as AuthBrowserDriver,
 }).then(
   async browser => {
     await browser.close()

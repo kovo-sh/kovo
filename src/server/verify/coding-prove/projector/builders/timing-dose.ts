@@ -24,10 +24,12 @@ import type {
 } from '../../prove-timing-dose-settlement.ts'
 import { judgeKernelWithKis } from '../kernel-kis-judge.ts'
 
-export const settle: ProjectorSettle = ({ core, state, input, prepared }) => {
-  if (prepared.kind !== 'timing_dose')
-    throw new Error(`timing_dose settled without its host-timed trials (${prepared.kind})`)
-  const { collection } = prepared
+export const settle: ProjectorSettle<TimingDoseCollection> = ({
+  core,
+  state,
+  input,
+  prepared: collection,
+}) => {
   // Closed union: a pre-kernel reject code not registered in `reject-codes/timing-dose.ts` is a compile error.
   const reject = (reasonCode: TimingDoseSettlementRejectCode, hint: string): RoundExecutionResult =>
     rejectedSettlement(inferPathTemplate(input, state), reasonCode, hint, 'timing_dose')

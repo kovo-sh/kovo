@@ -3,6 +3,11 @@
  * (custom CSRF header minted in a JSON body), JWT `exp` refresh scheduling, and the observed custody manifest's
  * exact-tuple allow/deny for a self-hosted IdP refresh endpoint. Pure loopback, no browser binary.
  */
+import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import type {
+  AuthBrowserDriver,
+  AuthBrowserPage,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { egressVerdict, refreshPolicy } from './helpers/auth-origin-policy-helpers.ts'
 import { once } from 'node:events'
@@ -28,16 +33,11 @@ import { decodeCapture } from '../src/server/boundary/custody/vault.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
-  PlaywrightBrowserLike,
   PlaywrightStorageState,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { runSignInPair } from '../src/server/boundary/auth/sign-in-pair.ts'
-import type {
-  PersonaAuthStrategyDeps,
-  PlaywrightFormBrowserLike,
-  PlaywrightFormPage,
-} from '../src/server/boundary/auth/persona-auth-types.ts'
+import type { PersonaAuthStrategyDeps } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { CLOSE_AFTER_SIGN_IN } from '../src/server/boundary/auth/persona-auth-types.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway.ts'
 import type { GlobalKillSwitch } from '../src/server/kill-switch.ts'
@@ -646,55 +646,56 @@ const AUTHED_HTML =
 
 /** Fake Chromium whose verify page is authenticated and sends no Authorization header at all. */
 function cookieOnlyBrowser(freshState: PlaywrightStorageState) {
-  return async (_opts: BrowserSessionChromiumLaunchOptions): Promise<PlaywrightBrowserLike> => ({
-    async newContext() {
-      const frame = {}
-      let currentUrl = ''
-      let onResponse: ((response: unknown) => void) | undefined
-      const page = {
-        async goto(url: string) {
-          currentUrl = url
-          const response = {
-            url: () => url,
-            status: () => 200,
-            headers: () => ({ 'content-type': 'text/html' }),
-            text: async () => AUTHED_HTML,
-            request: () => ({
-              isNavigationRequest: () => true,
-              frame: () => frame,
-              method: () => 'GET',
-            }),
-          }
-          onResponse?.(response)
-          return response
-        },
-        async waitForLoadState() {},
-        async waitForTimeout() {},
-        url: () => currentUrl,
-        mainFrame: () => frame,
-        async content() {
-          return AUTHED_HTML
-        },
-        on(event: string, listener: (response: unknown) => void) {
-          if (event === 'response') onResponse = listener
-        },
-        async close() {},
-      }
-      return {
-        async newPage() {
-          return page
-        },
-        async addInitScript() {},
-        async route() {},
-        async routeWebSocket() {},
-        async storageState() {
-          return freshState
-        },
-        async close() {},
-      }
-    },
-    async close() {},
-  })
+  return async (_opts: BrowserSessionChromiumLaunchOptions): Promise<AuthBrowserDriver> =>
+    asAuthBrowserDriver({
+      async newContext() {
+        const frame = {}
+        let currentUrl = ''
+        let onResponse: ((response: unknown) => void) | undefined
+        const page = {
+          async goto(url: string) {
+            currentUrl = url
+            const response = {
+              url: () => url,
+              status: () => 200,
+              headers: () => ({ 'content-type': 'text/html' }),
+              text: async () => AUTHED_HTML,
+              request: () => ({
+                isNavigationRequest: () => true,
+                frame: () => frame,
+                method: () => 'GET',
+              }),
+            }
+            onResponse?.(response)
+            return response
+          },
+          async waitForLoadState() {},
+          async waitForTimeout() {},
+          url: () => currentUrl,
+          mainFrame: () => frame,
+          async content() {
+            return AUTHED_HTML
+          },
+          on(event: string, listener: (response: unknown) => void) {
+            if (event === 'response') onResponse = listener
+          },
+          async close() {},
+        }
+        return {
+          async newPage() {
+            return page
+          },
+          async addInitScript() {},
+          async route() {},
+          async routeWebSocket() {},
+          async storageState() {
+            return freshState
+          },
+          async close() {},
+        }
+      },
+      async close() {},
+    })
 }
 
 const cookieState = (value: string): PlaywrightStorageState => ({
@@ -823,7 +824,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
       currentUrl = `${origin}/home`
     }
   }
-  const page: PlaywrightFormPage = {
+  const page: AuthBrowserPage = {
     async goto(url) {
       currentUrl = url
     },
@@ -844,7 +845,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
     evaluate: async <T>() => [] as T,
     async close() {},
   }
-  const browser: PlaywrightFormBrowserLike = {
+  const browser = asAuthBrowserDriver({
     async newContext() {
       return {
         async route() {},
@@ -862,7 +863,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
       }
     },
     async close() {},
-  }
+  })
   const deps = {
     killSwitch: { assertAllowed() {} } as unknown as GlobalKillSwitch,
     timeoutMs: 2_000,

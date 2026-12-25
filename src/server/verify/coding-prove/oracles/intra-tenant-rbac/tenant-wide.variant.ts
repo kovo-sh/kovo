@@ -12,26 +12,26 @@ import type { ProveHostCore } from '../../prove-host-core.ts'
 import { probeSlotOf } from '../../prove-probe-tag.ts'
 import { boundPrivilegedControlOf } from '../../prove-rbac-settlement.ts'
 import { globalDominanceCounterCell } from '../../prove-resource-rbac-settlement.ts'
-import type { SettlementPlan } from '../../projector/sealed-settlement.ts'
+import type { JudgeBuffer } from '../../projector/judge-buffer.ts'
 import type { RoundExecutionResult, RoundState } from '../../prove-round-state.ts'
 import { liveWitnessesOf, settleResourceScopedRound } from './resource-scoped-rbac.variant.ts'
 
 /** An unnamed `intra_tenant_rbac` round: the H2 scoped auto-route's confirmation, else the tenant-wide settlement. */
 export async function settleTenantWideRound(
-  plan: SettlementPlan,
+  buffer: JudgeBuffer,
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
 ): Promise<RoundExecutionResult> {
   return (
-    (await autoScopedRound(plan, core, state, input)) ??
-    settleTenantWideRbac(plan, core, state, input)
+    (await autoScopedRound(buffer, core, state, input)) ??
+    settleTenantWideRbac(buffer, core, state, input)
   )
 }
 
 /** The H2 auto-route (see the module doc): the scoped confirmation, else `null` (tenant-wide settles, and rejects an ambiguous probe slot). */
 async function autoScopedRound(
-  plan: SettlementPlan,
+  buffer: JudgeBuffer,
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
@@ -43,7 +43,7 @@ async function autoScopedRound(
   const ledger = liveWitnessesOf(core, probe, state.fork)
   if (!globalDominanceCounterCell(ledger, sup.actorPersona, probe.actorPersona)) return null
   core.onCounter?.('coding_prove.resource_rbac.auto_routed')
-  const scoped = await settleResourceScopedRound(plan, core, state, input)
+  const scoped = await settleResourceScopedRound(buffer, core, state, input)
   if (scoped?.confirmed) return scoped
   core.onCounter?.(
     `coding_prove.resource_rbac.auto_route_fallthrough.${scoped?.reasonCode ?? 'not_applicable'}`,

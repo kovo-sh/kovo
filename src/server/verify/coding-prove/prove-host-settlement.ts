@@ -264,14 +264,7 @@ async function settleDeclared(
   const armed = armRouteSettlements(
     GENERATED_ARM_SETTLEMENTS,
     () => settleTerminalArm({ core, state, input }, roles),
-    async (settle, p) =>
-      settlePreparedArm(settle, {
-        core,
-        state,
-        input,
-        usedPlaintexts,
-        plan: p,
-      }),
+    async p => settlePreparedArm({ core, state, input, usedPlaintexts, plan: p }),
     onCounter,
   )
   // Bound BEFORE the first settlement and kept across passes: a role-denial witness any pass lands counts as new.

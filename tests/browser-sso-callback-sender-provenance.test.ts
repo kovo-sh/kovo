@@ -75,6 +75,7 @@ const postMessage = (
 const navigation = (url: string, at: number, redirectFollowUp: boolean, status = 200) => {
   const exchange: CrossSiteWireExchange = {
     sealed: true,
+    loadFailed: false,
     browserContextId: 'ctx_receiver',
     frameId: null,
     initiatorOrigin: RECEIVER,

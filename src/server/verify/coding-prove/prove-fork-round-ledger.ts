@@ -191,9 +191,43 @@ export function roundUniverseUseOf({
   }
 }
 
-/** Whether the round is inside a twins scope, or an explore round's `kovo.fork` (a nested entry refuses). */
-export function forkScopeEntered({ universe }: Pick<RoundForkLedger, 'universe'>): boolean {
+/**
+ * Whether a twins scope, or an explore round's `kovo.fork`, is open (a nested entry refuses). It never says which
+ * universe the scope runs on: a `twins_live` scope is on the live target ({@link livePlaneOf}).
+ */
+export function forkEntryOpen({ universe }: Pick<RoundForkLedger, 'universe'>): boolean {
   return universe.kind === 'fork_scope' || universe.kind === 'twins_live'
+}
+
+/**
+ * What a plane only the live target serves meets in the round now. `on_live`: the open twins scope already runs there.
+ * `pins_round`: the round has not forked, so the plane keeps it live. `round_forked`: the round's auto-fork is dialed, or
+ * its checkout is in flight (a failed one frees the round). `scope_forked`: a fork scope is open or spent.
+ */
+export type LivePlane = 'on_live' | 'pins_round' | 'round_forked' | 'scope_forked'
+
+export function livePlaneOf({
+  universe,
+  explore,
+}: Pick<RoundForkLedger, 'universe' | 'explore'>): LivePlane {
+  switch (universe.kind) {
+    case 'twins_live':
+      return 'on_live'
+    case 'uncommitted':
+    case 'live':
+      return explore.kind === 'fork_on_first_hop' && explore.checkout !== null
+        ? 'round_forked'
+        : 'pins_round'
+    case 'prove_auto_fork':
+    case 'fork_settling':
+    case 'explore_fork':
+      return 'round_forked'
+    case 'fork_scope':
+    case 'fork_spent':
+      return 'scope_forked'
+    default:
+      return assertNever(universe, 'RoundUniverseState')
+  }
 }
 
 /**

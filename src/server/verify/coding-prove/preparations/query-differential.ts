@@ -5,7 +5,8 @@
  * stores were each followed by one identical handle-free read (`recordedTrigger`) by a two-step `store -> trigger`
  * schedule: the host mints K fresh pairs, draws each pair's orientation (true first or false first) by CSPRNG only after
  * every pre-window exchange committed, and sends two baselines plus the K pairs ADJACENTLY in pair order, with the
- * trigger read right after every store (`storedRandomizedWindow`). Every window is judged by the builder.
+ * trigger read right after every store (`storedRandomizedWindow`). Every window is judged once, as it
+ * lands (`projector/judge-buffer.ts`); the builder commits and relays.
  *
  * Council 2 M2: an `sqli_boolean` round whose run attached a DB statement journal first sends ONE statement probe
  * (`prove-statement-probe.ts`: the false arm re-sent with a host breakout canary in its `booleanPair` slot). When the
@@ -14,7 +15,7 @@
  */
 import { randomInt } from 'node:crypto'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
-import type { QueryDiffVulnClass } from '../../../kernel/causal/adapters/observational-quotient-adapter.ts'
+import { queryDifferentialOutcomeOf } from '../../inline/non-authz-dispatch.ts'
 import {
   STORED_SCHEDULE_PAIR_FLOOR,
   type StoredInjectedStep,
@@ -22,15 +23,17 @@ import {
   type StoredSchedule,
   type StoredStep,
 } from '../../../kernel/causal/effects/observational-quotient-effect.ts'
-import { settleQueryDifferentialRound } from '../../../kernel/index.ts'
 import type { ArmPrepare, RouteSettlementContext } from '../oracle-module-contract.ts'
 import {
+  judgeQueryDiffRound,
   queryDiffClassOf,
   sealContainmentRound,
   sealSixArmRound,
+  sealStoredRound,
+  type QueryDiffEvidence,
   type QueryDiffFallback,
-  type QueryDiffReplay,
 } from '../projector/builders/query-differential.ts'
+import { openJudgeBuffer } from '../projector/judge-buffer.ts'
 import { replayBooleanPairBaseline, replayExchange } from '../prove-control-replay.ts'
 import { resolveQueryDifferentialArms } from '../prove-query-diff-arms.ts'
 import {
@@ -48,17 +51,19 @@ import { inferPathTemplate, type RoundState } from '../prove-round-state.ts'
 import { sendStatementProbe } from '../prove-statement-probe.ts'
 
 /** A call naming no kernel class sends nothing: its builder names the gap. */
-export const prepare: ArmPrepare = async ctx => {
+export const prepare: ArmPrepare<QueryDiffEvidence> = async ctx => {
   const vulnClass = queryDiffClassOf(ctx.input)
-  return vulnClass === null
-    ? { kind: 'transcript' }
-    : { kind: 'query_differential', replay: await replayWindows(ctx, vulnClass) }
+  return {
+    kind: 'ready',
+    evidence:
+      vulnClass === null ? { kind: 'class_unresolved' } : await replayWindows(ctx, vulnClass),
+  }
 }
 
 async function replayWindows(
   { core, state, input, usedPlaintexts }: RouteSettlementContext,
-  vulnClass: QueryDiffVulnClass,
-): Promise<QueryDiffReplay> {
+  vulnClass: NonNullable<ReturnType<typeof queryDiffClassOf>>,
+): Promise<QueryDiffEvidence> {
   const pathTemplate = inferPathTemplate(input, state)
   const scripted = resolveQueryDifferentialArms(
     state.booleanPairs,
@@ -84,10 +89,16 @@ async function replayWindows(
     vulnClass === 'sqli_boolean'
       ? await sendStatementProbe(core, state, falseEx, trueEx, replay)
       : ({ kind: 'not_probed', reason: `vuln_class_${vulnClass}` } as const)
+  // Every window is judged here, once: its verdict plans the next send, and the builder commits its effects.
+  const buffer = openJudgeBuffer(core)
+  let containmentCode: string | null = null
   if (containment.kind === 'probed') {
     const sealed = sealContainmentRound(core, state, containment.record)
-    if (sealed.kind === 'sealed' && settleQueryDifferentialRound(sealed.round).confirmed)
-      return { kind: 'contained', path, record: containment.record }
+    if (sealed.kind === 'sealed') {
+      const judged = buffer.judge(port => judgeQueryDiffRound(port, sealed.round))
+      if (judged.verdict.confirmed) return { kind: 'contained', path, vulnClass, buffer, judged }
+      containmentCode = queryDifferentialOutcomeOf(judged.verdict).reasonCode
+    } else containmentCode = sealed.reason
   }
   const pair2 =
     resolved.pair2TrueEx && resolved.pair2FalseEx
@@ -97,31 +108,44 @@ async function replayWindows(
   const abba = [trueEx, falseEx, pair2.trueEx, pair2.falseEx]
   const first = await sixArmWindow(replayCtx, baselineEx, abba)
   if (first.kind === 'refused') return { ...first, path }
-  // Plans the next window only: the pure kernel's reading of the sealed one. The builder's own evaluation is the verdict.
-  const expected = (window: HostSixArmWindow) =>
-    settleQueryDifferentialRound(sealSixArmRound(core, state, vulnClass, window))
+  const judgeWindow = (window: HostSixArmWindow) =>
+    buffer.judge(port => judgeQueryDiffRound(port, sealSixArmRound(core, state, vulnClass, window)))
   const fallbacks: QueryDiffFallback[] = []
-  const planned = expected(first.window)
-  let confirmed: boolean = planned.confirmed
-  if (planned.reasonCode === 'true_arm_error' && isHttp2xx(baselineEx.status)) {
+  const firstJudged = judgeWindow(first.window)
+  let confirmed: boolean = firstJudged.verdict.confirmed
+  if (firstJudged.verdict.reasonCode === 'true_arm_error' && isHttp2xx(baselineEx.status)) {
     for await (const { style: label, arms } of untriedBooleanStyleReplays(replayCtx)) {
       const styled = await sixArmWindow(replayCtx, baselineEx, arms)
       if (styled.kind === 'refused') {
         fallbacks.push({ label, ...styled })
         continue
       }
-      fallbacks.push({ label, kind: 'six_arm', window: styled.window })
-      confirmed = expected(styled.window).confirmed
+      const judged = judgeWindow(styled.window)
+      fallbacks.push({ label, kind: 'judged', judged })
+      confirmed = judged.verdict.confirmed
       if (confirmed) break
     }
   }
   const trigger = confirmed ? null : recordedTrigger(state, trueEx, falseEx)
-  if (trigger !== null)
-    fallbacks.push({
-      label: 'store_then_trigger',
-      ...(await storedRandomizedWindow(replayCtx, baselineEx, trigger)),
-    })
-  return { kind: 'windows', path, first: first.window, fallbacks, containment }
+  if (trigger !== null) {
+    const label = 'store_then_trigger'
+    const stored = await storedRandomizedWindow(replayCtx, baselineEx, trigger)
+    fallbacks.push(
+      stored.kind === 'refused'
+        ? { label, ...stored }
+        : {
+            label,
+            kind: 'judged',
+            judged: buffer.judge(port =>
+              judgeQueryDiffRound(port, sealStoredRound(core, state, vulnClass, stored.schedule)),
+            ),
+          },
+    )
+  }
+  return {
+    ...{ kind: 'windows', path, vulnClass, buffer, first: firstJudged },
+    ...{ fallbacks, containmentCode },
+  }
 }
 
 /**

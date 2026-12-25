@@ -1,19 +1,20 @@
 /**
- * Persona-auth browser-driven primitives: the hardened login Chromium launch, SSRF-validated host pinning and
- * context egress guards (shared with `browserLoginStrategy`), and universal `browser_session`
+ * Persona-auth browser-driven primitives: the hardened login Chromium launch and context egress guards (shared with `browserLoginStrategy`), and universal `browser_session`
  * (operator-recorded storageState) authentication with auto-refresh.
  */
 
+import type {
+  AuthBrowserContext,
+  AuthBrowserDriver,
+  AuthBrowserPage,
+  AuthBrowserRoute,
+} from './auth-browser-driver.ts'
 import { playwrightStorageStateOf } from '../custody/session-snapshot-codec.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
   PersonaAuthStore,
   PersonaAuthStrategyDeps,
-  PlaywrightFormBrowserLike,
-  PlaywrightFormContext,
-  PlaywrightFormPage,
-  PlaywrightFormRoute,
 } from './persona-auth-types.ts'
 import {
   BrowserRefreshAbortedError,
@@ -27,7 +28,8 @@ import {
   revokePersona,
 } from '../custody/vault.ts'
 import type { BrowserSessionLoginConfig, ResolvedPersona } from '../custody/vault.ts'
-import { BrowserSessionRefreshBlockedError, refreshBrowserSession } from './browser-session-auth.ts'
+import { admitRefreshTarget, refreshBrowserSession } from './browser-session-auth-refresh.ts'
+import { BrowserSessionRefreshBlockedError } from './browser-session-auth-types.ts'
 import { labVendorRelayPin } from '../browser/lab-vendor-relay.ts'
 import {
   buildLabVendorRelayPlaywrightChromiumLaunchOptions,
@@ -55,7 +57,7 @@ import {
   type SignInDestination,
   type SignInRequest,
 } from './sign-in-write-surface.ts'
-import { isCredentialAddressAdmitted, isLabCredentialOrigin } from './auth-origin-policy.ts'
+import type { AuthContextGuard } from './auth-browser-session.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
 import type { RefusedHop, SignInBlockRecorder } from './sign-in-blocked-requests.ts'
@@ -70,10 +72,10 @@ import {
 export async function launchDefaultChromium(
   pinnedHosts?: ReadonlyMap<string, readonly string[]>,
   deps?: {
-    launch?: ChromiumPlaywrightLauncher<PlaywrightFormBrowserLike>['launch']
+    launch?: ChromiumPlaywrightLauncher<AuthBrowserDriver>['launch']
     env?: NodeJS.ProcessEnv
   },
-): Promise<PlaywrightFormBrowserLike> {
+): Promise<AuthBrowserDriver> {
   // A lab sign-in may pass a faked vendor page, served by the lab vendor relay (`lab-vendor-relay.ts`).
   const launchOptions = buildLabVendorRelayPlaywrightChromiumLaunchOptions(labVendorRelayPin(), {
     pinnedHosts,
@@ -82,55 +84,10 @@ export async function launchDefaultChromium(
   return await launchPlaywrightChromium(launchOptions, deps?.launch)
 }
 
-/**
- * Resolve form/OIDC browser candidate hosts ONCE and strip any unsafe SSRF/metadata/private/unlisted-loopback
- * addresses before pinning them into Chromium's `--host-resolver-rules` and loopback proxy. A host keeps loopback
- * only when an exact policy origin names it as a loopback literal, and loopback/private only when an exact policy
- * origin on it is a local-lab credential origin (`isLabCredentialOrigin`).
- */
-export async function resolveValidatedFormHosts(
-  deps: PersonaAuthStrategyDeps,
-  candidates: Iterable<string>,
-  policy: AuthOriginPolicy,
-): Promise<Map<string, string[]>> {
-  const allowedLoopbackHosts = new Set<string>()
-  const labHosts = new Set<string>()
-  for (const origin of policy.personaOrigins) {
-    if (!URL.canParse(origin)) continue
-    const norm = normalizeHostname(new URL(origin).hostname)
-    if (norm && isLoopbackLiteral(norm)) allowedLoopbackHosts.add(norm)
-    if (norm && isLabCredentialOrigin(policy, origin)) labHosts.add(norm)
-  }
-  const pinnedHosts = new Map<string, string[]>()
-  const uniqueCandidates = new Set<string>()
-  for (const c of candidates) {
-    const norm = normalizeHostname(c)
-    if (norm) uniqueCandidates.add(norm)
-  }
-  await Promise.all(
-    [...uniqueCandidates].map(async host => {
-      try {
-        const addresses = await deps.resolveHost(host)
-        if (!addresses.length) return
-        const grant = {
-          exactAllowlisted: allowedLoopbackHosts.has(host),
-          labOrigin: labHosts.has(host),
-        }
-        // Fail closed on any mixed/rebound private/metadata/loopback resolution!
-        if (!addresses.every(addr => isCredentialAddressAdmitted(addr, grant))) return
-        pinnedHosts.set(host, [...addresses])
-      } catch {
-        // Unresolvable hosts get no MAP rule and therefore cannot connect.
-      }
-    }),
-  )
-  return pinnedHosts
-}
-
 /** Form/OIDC login context egress guard: exact allowed origins, loopback-only `ws:` judged per message, host SSRF safety. */
 export async function installFormContextEgressGuards(
   deps: PersonaAuthStrategyDeps,
-  context: PlaywrightFormContext,
+  context: AuthBrowserContext,
   policy: AuthOriginPolicy,
 ): Promise<void> {
   await installBrowserContextEgressGuards(context, {
@@ -143,7 +100,7 @@ export async function installFormContextEgressGuards(
   })
 }
 
-type PlaywrightRequest = ReturnType<PlaywrightFormRoute['request']>
+type PlaywrightRequest = ReturnType<AuthBrowserRoute['request']>
 
 /** `form_login` policy, DNS pins, and the wire observer shared by the form/OIDC login request router. */
 export interface FormLoginRouteGuard {
@@ -163,11 +120,6 @@ export interface FormLoginRouteGuard {
   readonly onRefusedHop: SignInBlockRecorder['onRefusedHop']
 }
 
-export interface InstalledFormLoginGuard {
-  readonly attachPage: (page: PlaywrightFormPage) => Promise<void>
-  readonly dispose: () => Promise<void>
-}
-
 /**
  * Form/OIDC login request router: records wire bearers through the auth wire observer and only continues
  * requests the `form_login` policy admits (exact-allowed, or a read-only in-scope non-document subresource)
@@ -177,9 +129,9 @@ export interface InstalledFormLoginGuard {
  */
 export async function installFormLoginRouteGuard(
   deps: Pick<PersonaAuthStrategyDeps, 'timeoutMs' | 'browserHostSafety'>,
-  context: PlaywrightFormContext,
+  context: AuthBrowserContext,
   guard: FormLoginRouteGuard,
-): Promise<InstalledFormLoginGuard> {
+): Promise<AuthContextGuard> {
   const writes = guard.policy.signInWrites
   if (writes === null) throw new Error('Only a form_login policy has a sign-in route guard.')
   const isVendor = (url: URL): boolean =>
@@ -226,7 +178,7 @@ export async function installFormLoginRouteGuard(
     onRefusedWrite: guard.onRefusedWrite,
   })
   let routedHops = 0
-  let signInPage: PlaywrightFormPage | null = null
+  let signInPage: AuthBrowserPage | null = null
   /** A request Playwright routed here, as the CDP gate reads the ones that get past this router. */
   const readRouted = async (
     request: PlaywrightRequest,
@@ -452,23 +404,20 @@ export async function browserSessionLoginStrategy(
           const revocationEpoch = personaRevocationEpoch(revocationRunKey, persona.id)
           throwIfRefreshAborted(flight.signal, 'before replaying the stored storageState')
           const refreshed = await refreshBrowserSession({
+            // Run-modified paths are read right before this refresh, so its verify path is judged against the run as it is.
+            target: admitRefreshTarget({
+              ...{ targetOrigin, allowLocalLab, scopePolicy, modifiedPaths },
+              verifyPath: explicitVerifyPath,
+              livenessCalibration: capture.livenessCalibration ?? undefined,
+            }),
+            timers: deps.signInTimers,
             storageState: playwrightStorageStateOf(capture),
-            targetOrigin,
             originAllowlist: persona.originAllowlist,
             ...(approvedIdpOrigins && approvedIdpOrigins.length > 0
               ? { idpOrigins: approvedIdpOrigins }
               : {}),
-            scopePolicy,
-            requireScopePolicy: true,
-            modifiedPaths,
-            // R3-08: `refreshBrowserSessionWith` is the single verify-path owner — it resolves the path (explicit or
-            // same-origin calibration) and matches it against `modifiedPaths`; this caller has no extra signal.
-            verifyPathModifiedByRun: false,
-            ...(explicitVerifyPath !== undefined ? { verifyPath: explicitVerifyPath } : {}),
             loginUrl: config.loginUrl,
-            livenessCalibration: capture.livenessCalibration ?? undefined,
             custodyManifest: capture.custodyManifest ?? undefined,
-            allowLocalLab,
             priorObservedHeaders: capture.observedHeaders,
             priorObservedHeadersByOrigin: capture.observedHeadersByOrigin,
             ...(persist ? { persistCredentialPath: persona.secretPath! } : {}),

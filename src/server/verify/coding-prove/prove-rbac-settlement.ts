@@ -13,7 +13,7 @@
  * The untouched kernel judges premise, control and probe.
  */
 import { judgeKernelWithKis, type JudgePort } from './projector/kernel-kis-judge.ts'
-import { planned, type SettlementPlan } from './projector/sealed-settlement.ts'
+import type { JudgeBuffer } from './projector/judge-buffer.ts'
 import { isDenialWitness } from '../../core/auth/persona-rank.ts'
 import type {
   ProofScriptGuardAnchor,
@@ -142,7 +142,7 @@ export interface ProveRbacSettlementResult {
   readonly intentReview?: IntentReviewOutcome | undefined
 }
 
-/** A sealed RBAC round's verdict: a synchronous function of the port (`projector/sealed-settlement.ts`), zero sends. */
+/** A sealed RBAC round's verdict: a synchronous function of the port (`projector/judge-buffer.ts`), zero sends. */
 export type RbacJudge = (port: JudgePort) => ProveRbacSettlementResult
 
 /** The settlement deps as a judge reads them: the kernel, the KIS tap and the counters are the port's. */
@@ -152,19 +152,6 @@ const depsOn = (deps: ProveRbacSettlementDeps, port: JudgePort): ProveRbacSettle
   kernelSnapshots: port.kernelSnapshots,
   onCounter: (name, delta) => port.onCounter?.(name, delta),
 })
-
-/** The origin quiescence of each proof window, read (and counted) once however often a judge asks for it. */
-function quiesceOnce(
-  read: ProveRbacSettlementDeps['originQuiesce'],
-): ProveRbacSettlementDeps['originQuiesce'] {
-  const held = new Map<string, ProveQuiesceWindow>()
-  return (window, mode) => {
-    const key = JSON.stringify([mode, ...window.map(e => e.exchangeId)])
-    const quiesce = held.get(key) ?? read(window, mode)
-    held.set(key, quiesce)
-    return quiesce
-  }
-}
 
 /**
  * The privileged control a script bound by tag: the `privilegedControl` slot, else `kovo.diff`'s `control` arm (the SDK
@@ -400,11 +387,11 @@ function misorderedControlRejection(
 
 /**
  * Send every control the tenant-wide RBAC round still needs, then seal its verdict (`retargetPeerTenancy` closes it into
- * the settlement outcome ADT). A verdict that decides whether the host sends more is read on the plan's muted port first.
+ * the settlement outcome ADT). A verdict that decides whether the host sends more is judged on `buffer` first.
  */
 export async function settleProveIntraTenantRbac(
-  plan: SettlementPlan,
-  host: ProveRbacSettlementDeps,
+  buffer: JudgeBuffer,
+  deps: ProveRbacSettlementDeps,
   exchanges: RecordedProveExchange[],
   input: ProofScriptInput,
   pathTemplate: string | undefined,
@@ -412,7 +399,6 @@ export async function settleProveIntraTenantRbac(
   /** Every canary the round minted: a read probe's ledger names the owner canaries planted among them. */
   canaries: readonly ProveCanaryMint[],
 ): Promise<RbacJudge> {
-  const deps = { ...host, originQuiesce: quiesceOnce(host.originQuiesce) }
   const mutationMarker = markerMint?.plaintext
   const order = settlementPersonaOrder(deps)
   const outranked = (e: RecordedProveExchange): boolean =>
@@ -445,23 +431,12 @@ export async function settleProveIntraTenantRbac(
   // premise gap; every other refusal keeps the RBAC kernel's own reject.
   const served = probeServedFactOf(probe)
   const refused = refusalFactOf(probe) !== null
-  const scripted = [...exchanges]
-  const probeRtdOf = (port: JudgePort): RbacRefusedThenDone | null =>
-    refused ? settleRefusedThenDone(depsOn(deps, port), scripted, probe, mutationMarker) : null
-  /** The probe's own refused-then-done verdict when it confirms, else what `next` makes of the round beside it. */
-  const besideProbeRtd =
-    (
-      next: (port: JudgePort, rtd: RbacRefusedThenDone | null) => ProveRbacSettlementResult,
-    ): RbacJudge =>
-    port => {
-      const rtd = probeRtdOf(port)
-      return rtd?.kind === 'confirmed' ? refusedThenDoneConfirmed(rtd) : next(port, rtd)
-    }
-  const expectedRtd = planned(plan, probeRtdOf)
-  if (expectedRtd?.kind === 'confirmed')
-    return besideProbeRtd(() => {
-      throw new Error('refused-then-done judgment diverged from its expected confirmation')
-    })
+  const probeRtd = refused
+    ? buffer.judge(port =>
+        settleRefusedThenDone(depsOn(deps, port), [...exchanges], probe, mutationMarker),
+      )
+    : null
+  if (probeRtd?.kind === 'confirmed') return () => refusedThenDoneConfirmed(probeRtd)
 
   await deps.ensureAnonControl(probe)
 
@@ -470,15 +445,14 @@ export async function settleProveIntraTenantRbac(
   let beforeRead = exchanges.find(e => e.roleTag === 'beforeRead')
   let afterRead = exchanges.find(e => e.roleTag === 'afterRead')
   const k6 = await smallDomainK6Verdict(deps, exchanges, probe, beforeRead, afterRead)
-  if (k6 !== null) return besideProbeRtd(k6)
+  if (k6 !== null) return k6
   const misordered = privControl ? null : misorderedControlOf(exchanges, probe, order.outranks)
   const controlHint = misordered ? misorderedControlHint(misordered, probe) : null
   if (controlHint !== null) {
     const settled = [...exchanges]
     if (!peerBesideProbe(deps, settled, probe))
-      return besideProbeRtd(port =>
-        misorderedControlRejection(depsOn(deps, port), settled, probe, mutationMarker, controlHint),
-      )
+      return port =>
+        misorderedControlRejection(depsOn(deps, port), settled, probe, mutationMarker, controlHint)
   }
   const anonExchanges = exchanges.filter(e => e.actorPersona === 'anonymous')
   const controlExchanges = exchanges.filter(
@@ -610,7 +584,7 @@ export async function settleProveIntraTenantRbac(
     premise === null &&
     refused &&
     isTenantWideDenial({ probe, privControl, exchanges: recorded, mutationMarker })
-  return besideProbeRtd((port, probeRtd) => {
+  return port => {
     const { onCounter, sealEnvelope } = depsOn(deps, port)
     onCounter('coding_prove.projector.pure_settled.intra_tenant_rbac')
     if (quiesceReject) {
@@ -721,5 +695,5 @@ export async function settleProveIntraTenantRbac(
         exchangeIds: recorded.map(e => e.exchangeId),
       },
     }
-  })
+  }
 }

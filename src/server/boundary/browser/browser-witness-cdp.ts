@@ -24,6 +24,7 @@ import {
   cdpNum,
   cdpObj,
   cdpStr,
+  crossSiteHostNow,
   type CdpJson,
   type CdpSend,
   type CdpWitnessSession,
@@ -221,8 +222,8 @@ export async function attachCdpWitnessBus(
     child.joined.add(consumer)
     await consumer.instrument(child.session)
   }
-  const unwitnessed = (targetId: string, detail: string): void => {
-    gaps.push({ kind: 'attach_failed', target: 'oopif', detail })
+  const unwitnessed = (targetId: string, since: number, detail: string): void => {
+    gaps.push({ kind: 'attach_failed', target: 'oopif', detail, since })
     process.emitWarning(`cross-site witness OOPIF ${targetId}: ${detail}`, {
       code: 'KOVO_CROSS_SITE_OOPIF_WITNESS_GAP',
     })
@@ -263,6 +264,10 @@ export async function attachCdpWitnessBus(
     const info = cdpObj(params.targetInfo)
     const targetId = cdpStr(info.targetId)
     if (sessionId === null || targetId === null) return
+    // The browser process reports a target and a document navigation in order, so a frame reported after a navigation
+    // was issued sent nothing unseen before it (until then its requests are the parent session's, and witnessed). One
+    // older than the bus (a late-reported popup's) may have sent any time before.
+    const attachedAt = preexisting ? Number.NEGATIVE_INFINITY : crossSiteHostNow()
     const pending: ChildSession['pending'] = new Map()
     const listeners: ChildSession['listeners'] = new Map()
     const session: MutableSession = {
@@ -291,19 +296,19 @@ export async function attachCdpWitnessBus(
       // of a refused document sends none. A frame older than the bus is a late-reported popup's, whose own first
       // requests are just as unseen.
       if (late && !url.startsWith('chrome-error:'))
-        unwitnessed(targetId, 'the frame ran before it could be instrumented')
+        unwitnessed(targetId, attachedAt, 'the frame ran before it could be instrumented')
       for (const consumer of consumers) await instrumentOnce(child, consumer)
     }
     // A failed instrumentation still resumes (recorded, never hung); a frame that detached first never ran unseen.
     const task: Promise<void> = instrumented()
       .catch((err: unknown) => {
-        if (children.has(sessionId)) unwitnessed(targetId, errorOf(err).message)
+        if (children.has(sessionId)) unwitnessed(targetId, attachedAt, errorOf(err).message)
       })
       .then(() => session.send('Runtime.runIfWaitingForDebugger'))
       .then(
         () => undefined,
         (err: unknown) => {
-          if (children.has(sessionId)) unwitnessed(targetId, errorOf(err).message)
+          if (children.has(sessionId)) unwitnessed(targetId, attachedAt, errorOf(err).message)
         },
       )
       .finally(() => {
@@ -351,10 +356,12 @@ export async function attachCdpWitnessBus(
         exchange,
         redirectFollowUp,
       }))
-      const omitted = ledger.omitted()
+      const overflow = ledger.overflow()
       const [first, ...rest] = gaps
       const seen: CrossSiteWireLog =
-        omitted > 0 ? { kind: 'overflow', exchanges, omitted } : { kind: 'lossless', exchanges }
+        overflow === null
+          ? { kind: 'lossless', exchanges }
+          : { kind: 'overflow', exchanges, ...overflow }
       if (first === undefined) return seen
       return mergeCrossSiteWireLogs([
         seen,

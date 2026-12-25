@@ -1,8 +1,8 @@
 /**
- * `user.loginAs` on a forkable lab (pmr-1107f97a1944): a persona login no fork can serve (mailed link or code, sign-in
+ * `user.loginAs` and the round's universe (pmr-1107f97a1944, pmr-617745246af2): a persona login no fork can serve (mailed link or code, sign-in
  * provider, captured browser session, a step on another origin) runs on the live target, never as a rejected login of the
  * round's fork. Used first it pins the round live; after an auto-fork it refuses with zero logins and the runner replays
- * the round live once. A login the fork serves still signs in to the round's fork. The seam vault, prove host and round
+ * the round live once. Twins of a target attested unforkable already run live, so it signs in there. A login the fork serves still signs in to the round's fork. The seam vault, prove host and round
  * runner are real; the broker mint, the container checkout and the target are scripted. Hermetic, `$0`, <5s.
  */
 import assert from 'node:assert/strict'
@@ -14,7 +14,7 @@ import { seamCredentialVaultPort } from '../src/server/engine/coding-swarm/seam-
 import type { V9ProveRoundBroker } from '../src/server/engine/index.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { NO_FORK_DB, NO_WARM_RESET, FORK_ALIVE } from './helpers/fork-db-ports.ts'
-import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
+import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:41931'
@@ -39,7 +39,7 @@ const SERVED: Readonly<Record<string, LoginConfig>> = {
   'JSON login': { ...FORM, adapter: 'json', idpOrigins: ['https://idp.example'] },
 }
 
-function lab(loginConfig: LoginConfig) {
+function lab(loginConfig: LoginConfig, target: 'forkable' | 'unforkable' = 'forkable') {
   /** The universe of every upstream login and of every target hop, in order. */
   const logins: string[] = []
   const hops: string[] = []
@@ -76,16 +76,18 @@ function lab(loginConfig: LoginConfig) {
     forkUniverse: {
       kind: 'bound',
       port: {
-        forkability: forkableAtS0,
-        fork: async () => ({
-          kind: 'forked',
-          fork: {
+        forkability: target === 'forkable' ? forkableAtS0 : refusedAtS0('fork_peers_unreachable'),
+        fork: async () => {
+          if (target === 'unforkable')
+            return { kind: 'unavailable', reason: 'fork_peers_unreachable' }
+          const fork = {
             forkId: `kovo_fork_${String(++forks).padStart(16, '0')}`,
             ...{ origin: FORK_ORIGIN, dbSnapshots: NO_FORK_DB, warmReset: NO_WARM_RESET },
-            ...{ isAlive: FORK_ALIVE, fsSentinel: { kind: 'not_mounted' } },
+            ...{ isAlive: FORK_ALIVE, fsSentinel: { kind: 'not_mounted' } as const },
             dispose: async () => {},
-          },
-        }),
+          }
+          return { kind: 'forked', fork }
+        },
       },
     },
     send: async (_persona: string, req: RuntimeHttpRequest) => {
@@ -96,13 +98,27 @@ function lab(loginConfig: LoginConfig) {
   })
   const prove = (script: string) =>
     host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', timeoutMs: 4_000, script })
+  const proveTwins = () =>
+    host.runProofScript({ oracle: 'serial_twin_race', timeoutMs: 4_000, script: TWINS })
   const replays = () => counters.get('coding_prove.fork.prove_auto_canonical_replay') ?? 0
-  return { host, prove, logins, hops, replays, forks: () => forks }
+  const liveTwins = () => counters.get('coding_prove.fork.twins_live_fresh_state') ?? 0
+  return { host, prove, proveTwins, logins, hops, replays, liveTwins, forks: () => forks }
 }
 
 const LOGIN = 'const fresh = await kovo.users.anon.loginAs(kovo.users.owner)'
 const LOGIN_FIRST = `${LOGIN}; await fresh.fetch('/notes/1')`
 const HOP_FIRST = `await kovo.users.owner.fetch('/notes/1'); ${LOGIN}`
+/** Every twin's setup signs in its own session, then creates its fresh state with it. */
+const TWINS = `
+  kovo.bind({ params: { statePath: '/balance' } })
+  const read = ({ fresh }) => fresh.fetch('/balance')
+  await kovo.prove({
+    twins: 'race',
+    setup: async () => { ${LOGIN}; await fresh.fetch('/coupons', { method: 'POST' }); return { fresh } },
+    before: read,
+    probe: ({ fresh }) => kovo.sync([1, 2].map(() => () => fresh.fetch('/redeem', { method: 'POST' }))),
+    after: read,
+  })`
 
 describe('user.loginAs of a persona no lab fork can sign in', () => {
   for (const [name, config] of Object.entries(UNSERVED)) {
@@ -139,6 +155,28 @@ describe('user.loginAs of a persona no lab fork can sign in', () => {
     assert.equal(out.reasonCode, 'fork_scope_unsupported', JSON.stringify(out))
     assert.equal(l.replays(), 0)
     assert.deepEqual(l.logins, [])
+  })
+})
+
+describe('user.loginAs in the setup of a twins scope', () => {
+  for (const [name, config] of Object.entries({ ...UNSERVED, ...SERVED }))
+    it(`${name}: twins of an unforkable target sign in on the live target they run on`, async () => {
+      const l = lab(config, 'unforkable')
+      const out = await l.proveTwins()
+      assert.notEqual(out.reasonCode, 'fork_scope_unsupported', JSON.stringify(out))
+      assert.ok(l.liveTwins() >= 1, JSON.stringify(out))
+      assert.equal(l.logins.length, 2 * l.liveTwins(), JSON.stringify(out))
+      assert.deepEqual([...new Set(l.logins)], ['live'])
+      assert.deepEqual([...new Set(l.hops)], ['live'])
+      assert.equal(l.replays(), 0)
+    })
+
+  it('twins on forks still refuse a login no fork serves, with zero logins', async () => {
+    const l = lab(UNSERVED['mailed link']!)
+    const out = await l.proveTwins()
+    assert.equal(out.reasonCode, 'fork_scope_unsupported', JSON.stringify(out))
+    assert.equal(l.liveTwins(), 0)
+    assert.deepEqual([...l.logins, ...l.hops], [])
   })
 })
 

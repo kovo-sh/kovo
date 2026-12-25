@@ -42,8 +42,8 @@ const { SignInCustodyGate } = await import('../src/server/boundary/auth/form-log
 const { readSignInRequest } = await import('../src/server/boundary/auth/sign-in-write-surface.ts')
 const { LabVendorSession } = await import('../src/server/boundary/egress/lab-vendor-route.ts')
 const { asRawCallerHeaders } = await import('../src/server/core/http/header-planes.ts')
-type PlaywrightFormContext =
-  import('../src/server/boundary/auth/persona-auth-types.ts').PlaywrightFormContext
+type AuthBrowserContext =
+  import('../src/server/boundary/auth/auth-browser-driver.ts').AuthBrowserContext
 
 const cli = (name: string) =>
   import(pathToFileURL(join(resolve(import.meta.dirname, '../packages/cli/src'), name)).href)
@@ -204,7 +204,7 @@ async function routed(allowlist: string[], asked: { url: string; type: string; b
   const blocks = createSignInBlockRecorder()
   // What this router lets go, the CDP gate judges next; here nothing comes after it.
   const cdp = { send: async () => ({}), on: () => undefined, detach: async () => undefined }
-  let onRoute: Parameters<PlaywrightFormContext['route']>[1] | undefined
+  let onRoute: Parameters<AuthBrowserContext['route']>[1] | undefined
   await installFormLoginRouteGuard(
     { timeoutMs: 1_000, browserHostSafety: async () => ({ safe: true, addresses: [] }) },
     {
@@ -212,7 +212,7 @@ async function routed(allowlist: string[], asked: { url: string; type: string; b
       browser: () => ({ newBrowserCDPSession: async () => cdp }),
       newCDPSession: async () => cdp,
       cookies: async () => [],
-    } as unknown as PlaywrightFormContext,
+    } as unknown as AuthBrowserContext,
     {
       ...{ policy, pinnedHosts: new Map() },
       observer: createAuthWireObserver({

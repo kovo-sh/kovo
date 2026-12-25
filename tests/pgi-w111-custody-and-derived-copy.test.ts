@@ -141,6 +141,7 @@ describe('PGI W1.11-C1 (a): production runGrantCustody plumbing + KIS hydrate', 
     judgeTenancyCanary(
       core,
       sealTenancyCanary(core, { ...readInput(), bindingLedger: NO_BINDING_LEDGER }),
+      () => null,
     )
     assert.equal(kernelInputs.length, 1)
     const { runGrantCustody } = kernelInputs[0]!

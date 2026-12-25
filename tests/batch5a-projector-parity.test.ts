@@ -20,12 +20,9 @@ import { invariant } from '../scripts/static-invariants/no-async-oracle-adapters
 import { evaluateProtocolStateOracle } from '../src/server/kernel/index.ts'
 import {
   GENERATED_ARM_PREPARATIONS,
-  GENERATED_PROJECTOR_SETTLEMENTS,
   GENERATED_ROUTE_SETTLEMENTS,
 } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime, type SeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   balance,
@@ -34,7 +31,6 @@ import {
   shapeSerialTwinRaceRun,
   type Hop,
 } from './helpers/serial-twin-race-run.ts'
-import { sealRoundEnvelope } from '../src/server/verify/coding-prove/prove-round-envelope.ts'
 
 type Twin = 'vuln' | 'clean'
 type Json = Readonly<Record<string, unknown>>
@@ -299,26 +295,6 @@ describe('projector settlement structure', () => {
       assert.equal(Object.hasOwn(GENERATED_ROUTE_SETTLEMENTS, arm), false, arm)
       assert.equal(typeof GENERATED_ARM_PREPARATIONS[arm], 'function', arm)
     }
-  })
-
-  it('a round settled without its host preparation fails loudly, never as a verdict', () => {
-    const core = testProveHostCore()
-    const state = { round: 1, exchanges: [], canaries: [], bindings: {} } as unknown as RoundState
-    const prepared = { kind: 'timing_dose' } as never
-    for (const [arm, oracle] of [
-      ['terminal', 'oob_custody'],
-      ['missing_authentication', 'missing_authentication'],
-    ] as const)
-      assert.throws(
-        () =>
-          GENERATED_PROJECTOR_SETTLEMENTS[arm]({
-            envelope: sealRoundEnvelope(core, state),
-            ...{ core, state, prepared },
-            input: { oracle, script: '' },
-          }),
-        /settled without its/,
-        arm,
-      )
   })
 
   it('no arm settles through an async adapter', () => {

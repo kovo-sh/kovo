@@ -45,8 +45,8 @@ const { resolveAuthOriginPolicy } =
 const { createAuthWireObserver } = await import('../src/server/boundary/auth/auth-wire-observer.ts')
 const { RequestBroker } = await import('../src/server/boundary/transport/broker.ts')
 const { asRawCallerHeaders } = await import('../src/server/core/http/header-planes.ts')
-type PlaywrightFormContext =
-  import('../src/server/boundary/auth/persona-auth-types.ts').PlaywrightFormContext
+type AuthBrowserContext =
+  import('../src/server/boundary/auth/auth-browser-driver.ts').AuthBrowserContext
 const { installFormLoginRouteGuard } =
   await import('../src/server/boundary/auth/persona-auth-browser.ts')
 const { Store } = await import('../src/server/store.ts')
@@ -449,14 +449,15 @@ test('the scan browser follows the app redirect to a faked vendor page and answe
 
 test("the sign-in browser's route guard answers faked vendor pages through the gate, credentialless", async t => {
   const lab = await labFixture(t)
-  let handler: Parameters<PlaywrightFormContext['route']>[1] | null = null
+  let handler: Parameters<AuthBrowserContext['route']>[1] | null = null
   // The Playwright context (outer edge): only `route` is reached by the guard.
-  const context: PlaywrightFormContext = {
+  const context: AuthBrowserContext = {
     route: async (_url, h) => {
       handler = h
     },
     newPage: async () => assert.fail('no page'),
     cookies: async () => [],
+    storageState: async () => assert.fail('no snapshot'),
     close: async () => undefined,
   }
   const policy = resolveAuthOriginPolicy({
@@ -511,7 +512,7 @@ test("the sign-in browser's route guard answers faked vendor pages through the g
       fulfill: async (o: { status?: number; body?: unknown }) => {
         out.fulfilled = o
       },
-    }) satisfies Parameters<Parameters<PlaywrightFormContext['route']>[1]>[0]
+    }) satisfies Parameters<Parameters<AuthBrowserContext['route']>[1]>[0]
   await handler!(hop(`https://${PORTAL}/p/session/bps_1`, null))
   assert.equal(out.fulfilled?.status, 200)
   assert.equal(lab.seen[0]?.headers.cookie, undefined)

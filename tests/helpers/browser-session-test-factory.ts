@@ -1,9 +1,8 @@
 /**
  * R3-08 Test-Only Browser Session Refresher Factory.
  *
- * Production `refreshBrowserSession(...)` requires explicit host-derived security inputs
- * (`scopePolicy`, `requireScopePolicy: true`, `modifiedPaths`, `verifyPathModifiedByRun`) with
- * zero optional bypasses or `allowUnscopedRefreshForTest` switches.
+ * Production `refreshBrowserSession(...)` takes only the `AdmittedRefreshTarget` that `admitRefreshTarget` mints from
+ * host-derived inputs (`scopePolicy`, `modifiedPaths`), with zero optional bypasses or test-only switches.
  *
  * Unit tests that exercise lower-level refresher behavior directly may use this helper to
  * construct a scoped synthetic `ScopePolicy` and default run-modification guard inputs.
@@ -13,20 +12,18 @@
  * or any module under `tests/`.
  */
 import {
+  admitRefreshTarget,
   refreshBrowserSession,
   type RefreshBrowserSessionOptions,
   type RefreshedBrowserSession,
 } from '../../src/server/boundary/auth/browser-session-auth.ts'
+import type { RefreshTargetCandidate } from '../../src/server/boundary/auth/browser-session-auth-refresh.ts'
+import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import type { ScopePolicy } from '../../src/server/core/scope/policy.ts'
 
-export type TestRefreshBrowserSessionOptions = Omit<
-  RefreshBrowserSessionOptions,
-  'scopePolicy' | 'requireScopePolicy' | 'modifiedPaths' | 'verifyPathModifiedByRun'
-> & {
-  scopePolicy?: ScopePolicy
-  modifiedPaths?: readonly string[] | ReadonlySet<string>
-  verifyPathModifiedByRun?: boolean
-}
+export type TestRefreshBrowserSessionOptions = Omit<RefreshBrowserSessionOptions, 'target' | 'timers'> &
+  Pick<RefreshTargetCandidate, 'targetOrigin'> &
+  Partial<RefreshTargetCandidate>
 
 export function buildTestBrowserRefreshScopePolicy(params: {
   targetOrigin: string
@@ -54,12 +51,16 @@ export function createTestBrowserRefreshOptions(
     idpOrigins: options.idpOrigins,
     allowLocalLab: options.allowLocalLab,
   })
+  const { targetOrigin, verifyPath, modifiedPaths, allowLocalLab, livenessCalibration, ...rest } = options
+  delete rest.scopePolicy
   return {
-    ...options,
-    scopePolicy,
-    requireScopePolicy: true,
-    modifiedPaths: options.modifiedPaths ?? [],
-    verifyPathModifiedByRun: options.verifyPathModifiedByRun ?? false,
+    ...rest,
+    timers: liveHostRuntime,
+    target: admitRefreshTarget({
+      ...{ targetOrigin, scopePolicy, verifyPath, livenessCalibration },
+      allowLocalLab: allowLocalLab ?? false,
+      modifiedPaths: modifiedPaths ?? [],
+    }),
   }
 }
 

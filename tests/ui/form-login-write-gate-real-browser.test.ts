@@ -3,6 +3,7 @@
  * gate and egress proxy. Every app here keeps a ledger: a write that is refused must never have reached it. The gate's
  * own transitions: `tests/form-login-custody-gate.test.ts`.
  */
+import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { createHash, X509Certificate } from 'node:crypto'
 import { once } from 'node:events'
@@ -11,7 +12,6 @@ import { createServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { before, describe, test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
-import type { PlaywrightFormBrowserLike } from '../../src/server/boundary/auth/persona-auth.ts'
 import { buildPlaywrightChromiumLaunchOptions } from '../../src/server/boundary/browser/launch.ts'
 import {
   ACCOUNT,
@@ -577,7 +577,7 @@ const trusting =
     const key = new X509Certificate(cert).publicKey.export({ type: 'spki', format: 'der' })
     const pin = createHash('sha256').update(key).digest('base64')
     const args = [...options.args, `--ignore-certificate-errors-spki-list=${pin}`, ...extra]
-    return (await chromium.launch({ ...options, args })) as unknown as PlaywrightFormBrowserLike
+    return (await chromium.launch({ ...options, args })) as unknown as AuthBrowserDriver
   }
 
 describe('UI-H: a redirect that would repeat the sign-in’s write', () => {

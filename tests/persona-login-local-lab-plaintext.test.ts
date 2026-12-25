@@ -5,6 +5,7 @@
  * launch, or credential send, for the same origin without the lab grant and for a public `http:` name on a lab
  * project; the sign-in check reports that as a typed `refused` verdict (never a wrong-secret failure).
  */
+import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -14,7 +15,6 @@ import test from 'node:test'
 import type { TestContext } from 'node:test'
 import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
-import type { PlaywrightFormBrowserLike } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import type { PersonaLoginConfig } from '../src/domain.ts'
@@ -114,7 +114,7 @@ test('lab project + lab service origin over http: the form-login proxy admits on
     'loopback-pass-1',
   )
   const observed: Array<{ target: string; status: number; denied: string | undefined }> = []
-  const browser: PlaywrightFormBrowserLike = {
+  const browser: AuthBrowserDriver = {
     async newContext(options) {
       const proxy = (options as { proxy: ProxyConfig }).proxy
       const port = new URL(origin).port

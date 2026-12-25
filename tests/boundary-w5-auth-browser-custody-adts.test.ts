@@ -7,13 +7,13 @@
  * - persona routing-header validation and layering read the extra / routing bags through `HeaderBag` (frozen or
  *   absent bags accepted; frame headers still win a case-insensitive collision).
  */
+import type {
+  AuthBrowserContext,
+  AuthBrowserPage,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import type {
-  PlaywrightContextLike,
-  PlaywrightPageLike,
-} from '../src/server/boundary/auth/browser-session-auth-types.ts'
 import { readContextStorageState } from '../src/server/boundary/auth/context-storage-state.ts'
 import type { BrowserActionOutcome } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import {
@@ -114,9 +114,7 @@ test('routing headers layer beneath the frame from a frozen or absent bag', () =
 
 test('a sign-in snapshot asks for IndexedDB and names it when Playwright cannot serialize it', async t => {
   const warn = t.mock.method(console, 'warn', () => {})
-  const context = (serializable: boolean): PlaywrightContextLike => ({
-    newPage: () => Promise.reject(new Error('no page in this test')),
-    close: async () => {},
+  const context = (serializable: boolean): Pick<AuthBrowserContext, 'storageState'> => ({
     async storageState(options) {
       if (options?.indexedDB && !serializable) throw new Error('Unable to serialize IndexedDB: x')
       const indexedDB = options?.indexedDB ? [{ name: 'auth' }] : []
@@ -126,7 +124,10 @@ test('a sign-in snapshot asks for IndexedDB and names it when Playwright cannot 
       }
     },
   })
-  const page = { url: () => 'about:blank' } as unknown as PlaywrightPageLike
+  const page: Pick<AuthBrowserPage, 'evaluate' | 'url'> = {
+    url: () => 'about:blank',
+    evaluate: async () => ({}) as never,
+  }
   const full = await readContextStorageState(context(true), page)
   assert.deepEqual(full.origins[0]?.indexedDB, [{ name: 'auth' }])
   assert.equal(warn.mock.callCount(), 0)

@@ -1,4 +1,10 @@
 // @kernel @fixes R3-H-3
+import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import type {
+  AuthBrowserDriver,
+  AuthBrowserRoute,
+  AuthBrowserWebSocketRoute,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { cookieMatchesAllowedOrigins } from '../src/server/boundary/auth/auth-origin-policy.ts'
 import { egressVerdict, refreshPolicy, refreshProxy } from './helpers/auth-origin-policy-helpers.ts'
@@ -8,7 +14,6 @@ import { createServer, request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
-import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import {
   BrowserSessionRefreshBlockedError,
   formatChromiumSandboxLaunchError,
@@ -19,10 +24,7 @@ import { buildChromiumLaunchArgs, buildPlaywrightChromiumLaunchOptions } from '.
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
-  PlaywrightBrowserLike,
-  PlaywrightRouteLike,
   PlaywrightStorageState,
-  PlaywrightWebSocketRouteLike,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -32,15 +34,15 @@ const REPO_ROOT = resolve(import.meta.dirname, '..')
 function makeMockBrowser(capture: {
   launchOpts?: BrowserSessionChromiumLaunchOptions
   contextOpts?: Record<string, unknown>
-  routeHandler?: (route: PlaywrightRouteLike) => Promise<void> | void
-  wsHandler?: (ws: PlaywrightWebSocketRouteLike) => Promise<void> | void
+  routeHandler?: (route: AuthBrowserRoute) => Promise<void> | void
+  wsHandler?: (ws: AuthBrowserWebSocketRoute) => Promise<void> | void
   initScripts?: string[]
   onGoto?: (url: string, fireRequest: (req: { url: () => string; headers: () => Record<string, string> }) => void) => void
   returnedState?: PlaywrightStorageState
 }) {
-  return async (opts: BrowserSessionChromiumLaunchOptions): Promise<PlaywrightBrowserLike> => {
+  return async (opts: BrowserSessionChromiumLaunchOptions): Promise<AuthBrowserDriver> => {
     capture.launchOpts = opts
-    return {
+    return asAuthBrowserDriver({
       async newContext(ctxOpts) {
         capture.contextOpts = ctxOpts
         let requestListener: ((req: unknown) => void) | undefined
@@ -67,10 +69,10 @@ function makeMockBrowser(capture: {
             capture.initScripts ??= []
             capture.initScripts.push(script)
           },
-          async route(_pattern: string, handler: (route: PlaywrightRouteLike) => Promise<void> | void) {
+          async route(_pattern: string, handler: (route: AuthBrowserRoute) => Promise<void> | void) {
             capture.routeHandler = handler
           },
-          async routeWebSocket(_pattern: string, handler: (ws: PlaywrightWebSocketRouteLike) => Promise<void> | void) {
+          async routeWebSocket(_pattern: string, handler: (ws: AuthBrowserWebSocketRoute) => Promise<void> | void) {
             capture.wsHandler = handler
           },
           async storageState() {
@@ -80,7 +82,7 @@ function makeMockBrowser(capture: {
         }
       },
       async close() {},
-    }
+    })
   }
 }
 
@@ -550,19 +552,6 @@ test('R3-H-3: refreshBrowserSession refuses automated refresh on run-modified pa
   )
   assert.equal(launched, false, 'Chromium must NOT be launched when verifyPath was modified by the run')
 
-  // Flagged via verifyPathModifiedByRun boolean
-  await assert.rejects(
-    () => refreshBrowserSessionForTest({
-      storageState: { cookies: [], origins: [] },
-      targetOrigin: 'https://app.northstar.example',
-      verifyPath: '/',
-      verifyPathModifiedByRun: true,
-      launchBrowser: countingLauncher,
-      resolveHost: async () => ['93.184.216.34'],
-    }),
-    err => err instanceof BrowserSessionRefreshBlockedError && err.code === 'VERIFY_PATH_MODIFIED',
-  )
-  assert.equal(launched, false)
 })
 
 // ---------------------------------------------------------------------------
@@ -653,11 +642,10 @@ test('R3-H-6: Chromium launch options explicitly set chromiumSandbox: true by de
   }
 })
 
-test('R3-H-3 & R3-H-6 static invariant: browser-session-auth.ts has no wildcard https allow and always passes chromiumSandbox', () => {
-  // W1-A: read the canonical module (`scripts/path-moves.json`), never its D3=A shim.
-  const src = readFileSync(resolve(REPO_ROOT, resolveCanonicalPath('src/server/browser-session-auth.ts', loadRepoMoveLedger(REPO_ROOT))), 'utf8')
+test('R3-H-3 & R3-H-6 static invariant: the auth browser harness has no wildcard https allow, launches sandboxed and blocks service workers', () => {
+  const src = readFileSync(resolve(REPO_ROOT, 'src/server/boundary/auth/auth-browser-session.ts'), 'utf8')
   assert.equal(/if\s*\(\s*url\.protocol\s*===\s*'https:'\s*\)\s*return\s+true/.test(src), false, 'Must not allow arbitrary public HTTPS origins')
   assert.equal(/if\s*\(\s*method\s*===\s*'CONNECT'\s*\)\s*return\s+true/.test(src), false, 'Must not allow arbitrary CONNECT origins')
-  assert.match(src, /chromiumSandbox:\s*opts\.chromiumSandbox/, 'chromium.launch must explicitly pass chromiumSandbox')
-  assert.match(src, /serviceWorkers:\s*'block'/, 'Refresher context must block service workers')
+  assert.match(src, /launch\(buildPlaywrightChromiumLaunchOptions\(\{ pinnedHosts: pins \}\)\)/, 'Chromium launches only with the hardened, DNS-pinned options')
+  assert.match(src, /serviceWorkers:\s*'block'/, 'Every auth browser context must block service workers')
 })

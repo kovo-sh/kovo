@@ -5,12 +5,23 @@
  * beside the kernel-resolved opens it captured. No sensor, no mount, or no recorded open of the sentinel: nothing is sent.
  */
 import { evaluateFileBoundaryOracle } from '../../../kernel/index.ts'
-import type { ArmPrepare } from '../oracle-module-contract.ts'
-import { fileBoundaryBlindReadOf } from '../projector/builders/file-boundary.ts'
+import type { ArmPrepare, RouteSettlementContext } from '../oracle-module-contract.ts'
+import {
+  fileBoundaryBlindReadOf,
+  type FileBoundaryEvidence,
+} from '../projector/builders/file-boundary.ts'
 import { runVfsReadArms } from '../prove-file-boundary-vfs.ts'
 
-export const prepare: ArmPrepare = async ctx => {
-  const { core, state, input } = ctx
+export const prepare: ArmPrepare<FileBoundaryEvidence> = async ctx => ({
+  kind: 'ready',
+  evidence: await evidenceOf(ctx),
+})
+
+async function evidenceOf({
+  core,
+  state,
+  input,
+}: RouteSettlementContext): Promise<FileBoundaryEvidence> {
   const prepared = { kind: 'transcript' } as const
   if (core.planeCaptures.kind !== 'bound') return prepared
   const built = fileBoundaryBlindReadOf({ core, state, input, prepared })

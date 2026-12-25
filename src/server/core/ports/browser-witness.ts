@@ -31,9 +31,17 @@ export type CrossSiteAttachedCookies =
     }
   | { readonly kind: 'truncated' }
 
-/** One sealed CDP exchange (`sealed: false` = some fact is missing; it never proves anything). */
+/**
+ * One sealed CDP exchange (`sealed: false` = some fact is missing; it never proves anything). Sealed means the request
+ * and the response head crossed the wire, never that the page could read or display the answer (`loadFailed`).
+ */
 export interface CrossSiteWireExchange {
   readonly sealed: boolean
+  /**
+   * Chromium ended the load with `Network.loadingFailed` (CORS or framing refusal, 204 navigation, cut body, ...): the
+   * answer was never delivered whole. A reader that needs a displayed document must refuse it.
+   */
+  readonly loadFailed: boolean
   readonly browserContextId: string
   /** CDP frame the request was issued for (`Network.requestWillBeSent.frameId`; an iframe navigation: the iframe). */
   readonly frameId: string | null
@@ -58,18 +66,29 @@ export interface CrossSiteRecordedWireExchange {
   readonly redirectFollowUp: boolean
 }
 
-/** Why some requests of a browser context are unknown to its witness. */
+/**
+ * Why some requests of a browser context are unknown to its witness. `since`: host time no unseen request was sent before
+ * (the axis of every exchange's `hostSpan`).
+ */
 export type BrowserWitnessGap =
   | {
-      /** The target ran without a CDP witness, so none of its requests were seen. */
+      /** The frame ran without a CDP witness. `since`: Chromium reported its target. */
       readonly kind: 'attach_failed'
-      readonly target: 'popup' | 'oopif'
+      readonly target: 'oopif'
+      readonly detail: string
+      readonly since: number
+    }
+  | {
+      /** The popup ran without a CDP witness; it is reported only after it ran, so its requests have no known start. */
+      readonly kind: 'attach_failed'
+      readonly target: 'popup'
       readonly detail: string
     }
-  | { readonly kind: 'record_overflow'; readonly omitted: number }
+  | { readonly kind: 'record_overflow'; readonly omitted: number; readonly since: number }
 
 /**
- * A context's whole wire log. `overflow`: requests past the record ceiling were dropped (counted, never kept).
+ * A context's whole wire log. `overflow`: requests past the record ceiling were dropped (counted, never kept), the first
+ * at host time `since`.
  * `incomplete`: a popup or frame was never witnessed. A reader that counts requests, or needs one to be absent, must
  * fail closed on both, so it can never mistake the kept part for every request the context issued.
  */
@@ -79,6 +98,7 @@ export type CrossSiteWireLog =
       readonly kind: 'overflow'
       readonly exchanges: readonly CrossSiteRecordedWireExchange[]
       readonly omitted: number
+      readonly since: number
     }
   | {
       readonly kind: 'incomplete'
@@ -90,15 +110,21 @@ export type CrossSiteWireLog =
 export function mergeCrossSiteWireLogs(logs: readonly CrossSiteWireLog[]): CrossSiteWireLog {
   const exchanges = logs.flatMap(l => l.exchanges)
   let omitted = 0
+  let since = Number.POSITIVE_INFINITY
   const unseen: BrowserWitnessGap[] = []
   for (const log of logs) {
-    if (log.kind === 'overflow') omitted += log.omitted
-    else if (log.kind === 'incomplete') unseen.push(...log.gaps)
+    if (log.kind === 'overflow') {
+      omitted += log.omitted
+      since = Math.min(since, log.since)
+    } else if (log.kind === 'incomplete') unseen.push(...log.gaps)
   }
   const [first, ...rest] = unseen
   if (first !== undefined) {
-    const dropped: BrowserWitnessGap[] = omitted > 0 ? [{ kind: 'record_overflow', omitted }] : []
+    const dropped: BrowserWitnessGap[] =
+      omitted > 0 ? [{ kind: 'record_overflow', omitted, since }] : []
     return { kind: 'incomplete', exchanges, gaps: [first, ...rest, ...dropped] }
   }
-  return omitted > 0 ? { kind: 'overflow', exchanges, omitted } : { kind: 'lossless', exchanges }
+  return omitted > 0
+    ? { kind: 'overflow', exchanges, omitted, since }
+    : { kind: 'lossless', exchanges }
 }

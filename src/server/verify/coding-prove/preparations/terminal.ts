@@ -12,7 +12,8 @@ import { SECRET_READBACK_REPLY } from '../../../boundary/transport/canary-broker
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import { storedSinkPersonasOf } from '../auto-armer/families/stored-sink.ts'
 import { armTemporalEffect } from '../auto-armer/families/temporal-effect.ts'
-import type { PreparedRound, ProjectorSettlementContext } from '../oracle-module-contract.ts'
+import type { ArmPrepare, ProjectorSettlementContext } from '../oracle-module-contract.ts'
+import type { TerminalEvidence } from '../projector/builders/terminal.ts'
 import { ensureAuthContractCausalArms } from '../prove-auth-contract-arms.ts'
 import { settlesLiveConservation } from '../prove-conservation-producer.ts'
 import { drainCrossSiteRound, settlesCrossSite } from '../prove-cross-site-settlement.ts'
@@ -96,21 +97,21 @@ function oobHostArmPort(
 }
 
 /** Needs no resolved plan: an unrouted round has none. */
-export const prepare = async ({
+export async function prepareTerminalRound({
   core,
   state,
   input,
-}: ProjectorSettlementContext): Promise<PreparedRound> => {
+}: ProjectorSettlementContext): Promise<TerminalEvidence> {
   if (settlesTemporalSameSurface(input)) {
     await armTemporalEffect(core, state, input)
     await armTemporalDiffSynthesis(core, state)
-    return { kind: 'transcript' }
+    return { kind: 'temporal_same_surface' }
   }
   if (settlesCrossSite(input)) {
     await drainCrossSiteRound(state, input)
-    return { kind: 'transcript' }
+    return { kind: 'cross_site' }
   }
-  if (settlesLiveConservation(input, state)) return { kind: 'transcript' }
+  if (settlesLiveConservation(input, state)) return { kind: 'live_conservation' }
   const vulnClass = kernelVulnClassOf(core, input.oracle)
   const attestation =
     vulnClass !== null && isOobReceiptClass(vulnClass)
@@ -120,3 +121,8 @@ export const prepare = async ({
     await ensureAuthContractCausalArms(core, state, input)
   return { kind: 'oob_attestation', attestation }
 }
+
+export const prepare: ArmPrepare<TerminalEvidence> = async ctx => ({
+  kind: 'ready',
+  evidence: await prepareTerminalRound(ctx),
+})

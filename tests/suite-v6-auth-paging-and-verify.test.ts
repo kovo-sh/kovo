@@ -4,6 +4,7 @@
  * Consolidated verbatim from the former ticket-prefixed files (one `describe` per source file):
  * v6-auth, v6-sdk-helpers, v6-verifier-harden, v6-verify-loop.
  */
+import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -17,7 +18,6 @@ import {
   PersonaAuthError,
   PersonaAuthManager,
   PersonaSessionPool,
-  type PlaywrightFormBrowserLike,
 } from '../src/server/boundary/auth/persona-auth.ts'
 import { parseTotpSeed } from '../src/server/boundary/auth/totp.ts'
 import { totpCodeAt } from './helpers/totp-code.ts'
@@ -176,7 +176,7 @@ describe('v6-auth', () => {
   }
 
   function makeInteractiveBrowser(options: MockBrowserOptions): {
-    browser: PlaywrightFormBrowserLike
+    browser: AuthBrowserDriver
     filled: Array<{ selector: string; value: string }>
     route: (request: {
       url: string

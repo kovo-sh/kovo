@@ -15,6 +15,12 @@
  *   - persona-auth treats that cancellation as benign (zero `persona.refresh_failed` events, no
  *     circuit-breaker penalty), while genuine non-aborted failures still warn.
  */
+import { asAuthBrowserDriver, type AuthBrowserPageFake, type AuthBrowserContextFake } from './helpers/auth-browser-driver-fake.ts'
+import type {
+  AuthBrowserContext,
+  AuthBrowserDriver,
+  AuthBrowserPage,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -22,12 +28,7 @@ import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import {
-  type PlaywrightBrowserLike,
-  type PlaywrightContextLike,
-  type PlaywrightPageLike,
-  type PlaywrightStorageState,
-} from '../src/server/boundary/auth/browser-session-auth.ts'
+import { type PlaywrightStorageState } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { PersonaAuthManager, PersonaSessionPool } from '../src/server/boundary/auth/persona-auth.ts'
 import {
   BrowserRefreshAbortedError,
@@ -105,7 +106,7 @@ function createFakeChromium(opts: { gotoMode: () => GotoMode; contextGate?: Prom
     log.push(`${name}:end`)
   }
 
-  const makePage = (): PlaywrightPageLike => {
+  const makePage = (): AuthBrowserPageFake => {
     let closed = false
     let currentUrl = `${APP_ORIGIN}/`
     let rejectInFlight: ((err: Error) => void) | null = null
@@ -137,7 +138,7 @@ function createFakeChromium(opts: { gotoMode: () => GotoMode; contextGate?: Prom
     }
   }
 
-  const makeContext = (options?: Record<string, unknown>): PlaywrightContextLike => {
+  const makeContext = (options?: Record<string, unknown>): AuthBrowserContextFake => {
     const proxy = options?.proxy as { server?: string } | undefined
     proxyServer = proxy?.server
     let state = seedStorageState()
@@ -151,9 +152,9 @@ function createFakeChromium(opts: { gotoMode: () => GotoMode; contextGate?: Prom
     }
   }
 
-  const launchBrowser = async (): Promise<PlaywrightBrowserLike> => {
+  const launchBrowser = async (): Promise<AuthBrowserDriver> => {
     launchCalls += 1
-    return {
+    return asAuthBrowserDriver({
       async newContext(options?: Record<string, unknown>) {
         newContextCalls += 1
         proxyServer = (options?.proxy as { server?: string } | undefined)?.server
@@ -161,7 +162,7 @@ function createFakeChromium(opts: { gotoMode: () => GotoMode; contextGate?: Prom
         return makeContext(options)
       },
       close: closeStep('browser'),
-    }
+    })
   }
 
   return {
@@ -177,7 +178,7 @@ function createFakeChromium(opts: { gotoMode: () => GotoMode; contextGate?: Prom
   }
 }
 
-function baseRefreshOptions(launchBrowser: () => Promise<PlaywrightBrowserLike>, signal?: AbortSignal) {
+function baseRefreshOptions(launchBrowser: () => Promise<AuthBrowserDriver>, signal?: AbortSignal) {
   return {
     storageState: seedStorageState(),
     targetOrigin: APP_ORIGIN,

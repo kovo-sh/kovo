@@ -11,6 +11,8 @@ import {
   planStoredSinkArm,
   storedSinkPersonasOf,
 } from '../auto-armer/families/stored-sink.ts'
+import { judgeBrowserExec, type BrowserExecEvidence } from '../projector/builders/browser-exec.ts'
+import { openJudgeBuffer } from '../projector/judge-buffer.ts'
 import {
   mintBrowserExecNonce,
   roundRenderSweepOf,
@@ -18,7 +20,6 @@ import {
   sweptNavigationsOf,
 } from '../prove-browser-exec-settlement.ts'
 import { findHandlePlantingWrites } from '../prove-browser-planting-write.ts'
-import { settleSealedBrowserExec } from '../prove-causal-browser-exec-producer.ts'
 import { credentialFingerprintOf } from '../prove-host-core.ts'
 import { dispatchExchange } from '../prove-host-dispatch.ts'
 import { roundPersonasOf } from '../prove-host-persona-sessions.ts'
@@ -37,17 +38,15 @@ function committedNonceWriteOf(state: RoundState): RecordedProveExchange | null 
   return state.exchanges.findLast(e => planted.has(e.exchangeId)) ?? null
 }
 
-export const prepare: ArmPrepare = async ({ core, state, input }) => {
+export const prepare: ArmPrepare<BrowserExecEvidence> = async ({ core, state, input }) => {
   const round = await sealHostBrowserExecRound(core, state, input)
-  // Plans the re-arm only: the pure kernel's reason on the sealed request. The builder's own evaluation is the round's
-  // verdict and its one KIS capture.
-  const expected = settleSealedBrowserExec(round, request =>
-    core.kernel.evaluateCausalProof(request),
-  )
+  // The round's one evaluation: its reason plans the re-arm, and the builder commits it.
+  const buffer = openJudgeBuffer(core)
+  const judged = buffer.settle(port => judgeBrowserExec(port, round))
   const write = committedNonceWriteOf(state)
   const credentialOf = (persona: string) => credentialFingerprintOf(core, persona)
   const plan = planStoredSinkArm({
-    rejectCode: expected.confirmed ? null : expected.reasonCode,
+    rejectCode: judged.confirmed ? null : judged.reasonCode,
     write,
     // Every run persona's seed markers are read (a cross-round persona's planted state is never replanted); only the
     // round's own personas are planned as actors.
@@ -78,5 +77,5 @@ export const prepare: ArmPrepare = async ({ core, state, input }) => {
     dispatch: (sub, persona, req) => dispatchExchange(core, sub, persona, req),
     onCounter: name => core.onCounter?.(name),
   })
-  return { kind: 'browser_exec', round, rearmed }
+  return { kind: 'ready', evidence: { round: buffer.seal(judged), rearmed } }
 }

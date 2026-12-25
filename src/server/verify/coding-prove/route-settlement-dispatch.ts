@@ -30,14 +30,13 @@ import { isUnjudged } from './unjudged-reason.ts'
 export function armRouteSettlements<R>(
   index: ArmSettlementTable,
   unrouted: (plan: UnroutedAutoArmerPlan) => R,
-  settleRoute: (settle: ArmSettlementTable[SettlementArm], plan: ResolvedAutoArmerPlan) => R,
+  settleRoute: (plan: ResolvedAutoArmerPlan) => R,
   onCounter: (name: string) => void,
 ): ArmedSettlementTable<R> {
   const routed = (Object.keys(index) as SettlementArm[]).map(arm => {
-    const settle = index[arm]
     const handler = (plan: ResolvedAutoArmerPlan): R => {
       onCounter(`coding_prove.route_settlement.dispatched.${arm}`)
-      return settleRoute(settle, plan)
+      return settleRoute(plan)
     }
     return [arm, handler] as const
   })

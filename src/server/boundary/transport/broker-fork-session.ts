@@ -36,7 +36,7 @@ export async function runForkSessionSentinel(
   const flight = await keeper.refresh(loginKey, x.refresh, x.callerSignal)
   if (flight.kind === 'aborted') return { kind: 'aborted' }
   const { result, joined } = flight
-  if (result.kind === 'recovered' && joined) x.clearJoinedJar(result.rebuilt)
+  if (result.kind === 'recovered' && joined) x.clearJar(result.rebuilt)
   if (result.kind === 'failed' && result.errorClass !== null)
     host.event(
       FORK_RELOGIN_FAILED_EVENT,
