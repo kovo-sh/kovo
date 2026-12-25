@@ -1,6 +1,6 @@
 /**
- * C57 Rung-3 regression after `78bb41ba2`: every fixture recorded 9–21 steps, settled without a tool call, ignored
- * the one-shot nudge, and exited `ended_without_recipe` with `lastDrift: null` and `0` clean replays. The recorded
+ * C57 Rung-3 regression after `78bb41ba2`: every fixture recorded 9–21 steps, settled without a tool call,
+ * and exited `ended_without_recipe` with `lastDrift: null` and `0` clean replays. The recorded
  * work never reached the clean room. Now a tool-less settle that leaves a draft plus recorded steps no clean-room
  * replay has judged since their last change is submitted as-is (draft + every recorded step, recording order) through
  * the same clean-room path as `propose_recipe`, against a real loopback app and the real `applySeedRecipe` replay.
@@ -195,7 +195,6 @@ describe('C57 rung-3 settle with unreplayed recorded steps', () => {
     assert.equal(boots(), 1)
     assert.equal(result.counters['seed.synthesize.settle_finalizes'], 1)
     assert.equal(result.counters['seed.synthesize.clean_replay_verified'], 1)
-    assert.equal(result.counters['seed.synthesize.settle_nudges'], 0)
     assert.equal(
       seen.length,
       4,
@@ -233,16 +232,14 @@ describe('C57 rung-3 settle with unreplayed recorded steps', () => {
     assert.equal(boots(), 2)
     assert.equal(result.counters['seed.synthesize.settle_finalizes'], 2)
     assert.equal(result.counters['seed.synthesize.clean_replay_drift'], 1)
-    assert.equal(result.counters['seed.synthesize.settle_nudges'], 0)
     assert.equal(result.kvPrefix.mutations, 0)
   })
 
-  it('a settle with nothing new since the last replay is nudged once, then ends with the last drift', async t => {
-    const { result, seen, boots } = await synthesize(t, [[setDraft], [runStep(signup)], [], [], []])
+  it('a settle with nothing new since the last replay ends with the last drift', async t => {
+    const { result, seen, boots } = await synthesize(t, [[setDraft], [runStep(signup)], [], []])
     assert.equal(boots(), 1, 'already-judged work is never replayed again')
     assert.equal(result.counters['seed.synthesize.settle_finalizes'], 1)
-    assert.equal(result.counters['seed.synthesize.settle_nudges'], 1)
-    assert.equal(seen.length, 5)
+    assert.equal(seen.length, 4)
     assert.deepEqual(result.outcome, { kind: 'ended_without_recipe' })
     assert.equal(result.stopReason, 'model_settled_without_tool_call')
     assert.equal(result.lastDrift?.path, '$.personas[0].whoami')
@@ -255,20 +252,18 @@ describe('C57 rung-3 settle with unreplayed recorded steps', () => {
       [runStep(signup), runStep(login)],
       [propose],
       [],
-      [],
     ])
     assert.equal(boots(), 1)
     assert.equal(result.counters['seed.synthesize.settle_finalizes'], 0)
-    assert.equal(result.counters['seed.synthesize.settle_nudges'], 1)
     assert.deepEqual(result.outcome, { kind: 'ended_without_recipe' })
     assert.equal(result.lastDrift?.reason, 'STATUS_MISMATCH')
   })
 
-  it('clean twin: a settle with no recorded steps keeps the plain one-shot nudge (no clean room)', async t => {
-    const { result, boots } = await synthesize(t, [[setDraft], [], []])
+  it('clean twin: a settle with no recorded steps ends the run at once (no clean room)', async t => {
+    const { result, seen, boots } = await synthesize(t, [[setDraft], []])
     assert.equal(boots(), 0)
+    assert.equal(seen.length, 2)
     assert.equal(result.counters['seed.synthesize.settle_finalizes'], 0)
-    assert.equal(result.counters['seed.synthesize.settle_nudges'], 1)
     assert.deepEqual(result.outcome, { kind: 'ended_without_recipe' })
   })
 })

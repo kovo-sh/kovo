@@ -6,7 +6,6 @@
  *     predicate (`exchangeAuthHeaderPredicate`, empty attestation) plus the anti-forgery pair, not a private copy of the
  *     header vocabulary: a paired TP (a header-less anonymous 401 control confirms) and clean twins (the same control
  *     presenting any floor credential header is not anonymous and rejects).
- *   - `formatHintEndpoint` is `METHOD /segs` only: a remediation hint never echoes a query (or a query secret).
  *   - family-1 stub classification keeps epoch timestamps and `estado` HTTP codes as metadata.
  *   - `tenancy-peer-midtier.ts` no longer re-exports `peerTierOf`.
  */
@@ -25,11 +24,6 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/proof-receipt.ts'
 import { isJobOrHandleStub } from '../src/server/kernel/oracles/family-2.ts'
 import * as midtier from '../src/server/kernel/oracles/tenancy-peer-midtier.ts'
-import {
-  collectDeniedResourceControlTargets,
-  formatHintEndpoint,
-  type ConversionEntryLike,
-} from '../src/server/kernel/support/conversion-guards.ts'
 
 const ORIGIN = 'https://app.example.test'
 const SIGNING_KEY = 'dj-bl4-s2-wordlist-regex-diet-test-key'
@@ -215,35 +209,6 @@ test('@kernel clean-twin: an anonymous control presenting any floor or anti-forg
       `${name}: ${res.reason}`,
     )
   }
-})
-
-test('@kernel formatHintEndpoint is METHOD /segs only and a denied control hint never echoes its query', () => {
-  assert.equal(formatHintEndpoint(' get ', ['v1', 'audit', 'vault']), 'GET /v1/audit/vault')
-  assert.equal(formatHintEndpoint('POST', ['a\nb']), 'POST /a b')
-  assert.ok(
-    formatHintEndpoint(
-      'GET',
-      Array.from({ length: 80 }, (_, i) => `seg${i}`),
-    ).length <= 120,
-  )
-  const ctl = (exchangeId: string, pathAndQuery: string): ConversionEntryLike => ({
-    exchangeId,
-    step: { method: 'GET', status: 403, arm: 'control', pathAndQuery },
-  })
-  const segsOf = (e: ConversionEntryLike) =>
-    (e.step.pathAndQuery ?? '').split('?')[0]!.split('/').filter(Boolean)
-  const targets = collectDeniedResourceControlTargets({
-    citedReadbacks: [
-      { exchangeId: 'rb', step: { method: 'GET', status: 200, pathAndQuery: '/v1/tokens' } },
-    ],
-    controlPool: [
-      ctl('c1', '/v1/audit/vault?tenant=t1&api_key=k_live_123&sig=abc'),
-      ctl('c2', '/v1/reports?page=2'),
-    ],
-    segsOf,
-    isEligibleControl: () => true,
-  })
-  assert.deepEqual(targets, ['GET /v1/audit/vault', 'GET /v1/reports'])
 })
 
 test('@kernel family-1 stub classification stays structural: epoch timestamps and `estado` codes remain metadata', () => {

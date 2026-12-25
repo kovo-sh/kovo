@@ -2,7 +2,7 @@
  "id": "r305-2t-edit-flag-review-route-fp",
  "side": "fp",
  "archetype": "v10-tenancy-canary-r305-2t-edit-flag-review-route",
- "description": "R3-05 rejecting FP (canary-less custody W1b, /edit + /flag secondary review route clean twin): tenant-a owns an item; a tenant-b member flags it on the /flag route (served, the owner's /edit review readback shows the flag). The only credentialed denial is the flagger's own canonical read of the item, another request by the prober's own principal, so it contrasts no principal on the probe's request and the claim must reject.",
+ "description": "R3-05 rejecting FP (canary-less custody W1b, /edit + /flag secondary review route clean twin): tenant-a owns an item; a tenant-b member flags it on the /flag route (served, the owner's /edit review readback shows the flag). The only credentialed denial is the flagger's own canonical read of the item, another request by the prober's own principal, so it contrasts no principal on the probe's request and the claim must reject. S6-001: a 2-tenant `scope_partition` control is unrepresentable (deleted: it could never discharge), so the only cross-tenant control this two-tenant wire can express is a denial of ANOTHER request, which never discharges.",
  "covers": {
   "files": [
    "src/server/kernel/causal/cross-tenant-control.ts",

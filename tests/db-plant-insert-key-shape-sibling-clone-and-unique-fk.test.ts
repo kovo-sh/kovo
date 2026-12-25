@@ -255,7 +255,6 @@ describe('Postgres: pg_index unique keys feed the 1:1 guard and the key shape', 
         assertSandboxRuleArgv(argv, 'lab')
         assert.ok(argv.includes('psql'), JSON.stringify(argv))
         const sql = argv.at(-1)!.replace(/^--command=/, '')
-        if (sql.includes('pg_policies')) return '[]'
         if (sql.includes('pg_index')) {
           catalogSql.push(sql)
           return JSON.stringify(PG_CATALOG.uniqueKeys)

@@ -7,7 +7,7 @@
  * unstamped arm and a truncated / contradicted request with typed misses. The producer's settled round is the one
  * authoritative `query_differential` verdict (one telemetry tag per settlement); a round that never repeated its baseline is
  * host-replayed as a full fresh six-arm window (`replayHostSixArmWindow`). HTTP boolean-pair operands (numeric, 64-bit
- * safe) clear the plane's 16-bit round floor (the 127-bit floor binds the snapshot plane), and a volatile request-id
+ * safe) clear the plane's 16-bit round floor (a cast non-`http_abba` plane rejects `plane_unsupported`), and a volatile request-id
  * / timestamp is projected out as repeat-drift Noise; a clean twin whose true / false arms differ only inside Noise
  * rejects `ambiguous_*`. All fixtures are synthetic (`app-a`).
  */
@@ -217,16 +217,14 @@ describe('observational_quotient adapter: six-arm host round', () => {
     assert.equal(reason(settle(both)), 'request_contradicted')
   })
 
-  it('operand custody covers every plane: a model-supplied snapshot canary rejects operand_not_host_fresh', () => {
-    const snap = edit(x => {
-      x.plane = {
-        kind: 'db_snapshot_diff',
-        originQuiesce: { kind: 'broker_origin_quiesced' },
-        snapshots: {},
-        operandCanaries: { round_1: minted('a'.repeat(32)), round_2: MODEL },
-      } as unknown as Round['plane']
+  it('S6-003: a cast plane of any other kind (the retired db_snapshot_diff) rejects plane_unsupported', () => {
+    assert.equal(reason(settle(vulnerableTwin())), 'confirmed')
+    const retired = edit(x => {
+      x.plane = { ...x.plane, kind: 'db_snapshot_diff' } as unknown as Round['plane']
     })
-    assert.equal(reason(settle(snap)), 'operand_not_host_fresh')
+    const out = settle(retired)
+    assert.equal(out.ok ? 'confirmed' : out.rejectCode, 'causal_spec_malformed')
+    assert.equal(reason(out), 'plane_unsupported')
   })
 
   it('pure: the same round always settles to the same result', () => {

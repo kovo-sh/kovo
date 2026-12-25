@@ -72,9 +72,6 @@
     "src/server/retest-health.ts::observeRetestArm",
     "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
-    "src/server/runtime/lab/lab-ext-transport.ts::describeLabExtTransportError",
-    "src/server/runtime/lab/lab-ext-transport.ts::openLabExtTransport",
-    "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
@@ -146,24 +143,6 @@
       "key": "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
       "owner": "del-legacy-w2a2",
       "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-ext-transport.ts::describeLabExtTransportError",
-      "owner": "c58-w1-lab-bridge-launcher",
-      "ticket": "c58-cutover",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-ext-transport.ts::openLabExtTransport",
-      "owner": "c58-w1-lab-bridge-launcher",
-      "ticket": "c58-cutover",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
-      "owner": "r3s-20-del-oss-dead",
-      "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
       "expires": "2027-01-31"
     },
     {
