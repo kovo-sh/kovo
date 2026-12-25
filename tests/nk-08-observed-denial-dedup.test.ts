@@ -21,17 +21,20 @@ const LEAD = { origin: ORIGIN, method: 'PUT', pathTemplate: '/api/other' }
 
 type Hit = readonly [personaHandle: string, status: number, pathAndQuery: string]
 
-const denialsOf = (method: string, templates: readonly string[], hits: readonly Hit[], lead = LEAD) =>
+const denialsOf = (
+  method: string,
+  templates: readonly string[],
+  hits: readonly Hit[],
+  lead = LEAD,
+) =>
   observedDenialIndexOf({
-    rows: hits.map(
-      ([personaHandle, status, pathAndQuery]): BrokerExchangeOriginLike => ({
-        origin: ORIGIN,
-        method,
-        pathAndQuery,
-        personaHandle,
-        status,
-      }),
-    ),
+    rows: hits.map(([personaHandle, status, pathAndQuery]): BrokerExchangeOriginLike => ({
+      origin: ORIGIN,
+      method,
+      pathAndQuery,
+      personaHandle,
+      status,
+    })),
     routes: templates.map(pathTemplate => ({ origin: ORIGIN, method, pathTemplate })),
     personas: PERSONAS,
   })(lead)
@@ -68,10 +71,11 @@ test('TP twin: a more literal route still wins over both spellings, and each rou
 })
 
 test('a concrete-id spelling merges with its placeholder route without widening to undeclared literals', () => {
-  const both = denialsOf('GET', ['/api/projects/42', '/api/projects/{projectId}'], [
-    ...pair('/api/projects/7'),
-    ...pair('/api/projects/alpha'),
-  ])
+  const both = denialsOf(
+    'GET',
+    ['/api/projects/42', '/api/projects/{projectId}'],
+    [...pair('/api/projects/7'), ...pair('/api/projects/alpha')],
+  )
   assert.deepEqual(
     both.map(f => f.refused.path),
     ['/api/projects/7', '/api/projects/alpha'],

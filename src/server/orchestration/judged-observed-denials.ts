@@ -70,10 +70,7 @@ interface DeclaredRoute {
 function routeIdentityOf(template: string): string {
   const { path, opId } = splitOperationSuffix(template)
   const query = path.indexOf('?')
-  return withOperationSuffix(
-    `${erasedRoute(path)}${query === -1 ? '' : path.slice(query)}`,
-    opId,
-  )
+  return withOperationSuffix(`${erasedRoute(path)}${query === -1 ? '' : path.slice(query)}`, opId)
 }
 
 const declaredRouteOf = (template: string): DeclaredRoute => ({
@@ -152,7 +149,13 @@ export function observedDenialIndexOf(
     const key = `${origin} ${method} ${route.identity}`
     let group = groups.get(key)
     if (group === undefined) {
-      group = { origin, method, routeTemplate: route.template, refused: new Map(), served: new Map() }
+      group = {
+        origin,
+        method,
+        routeTemplate: route.template,
+        refused: new Map(),
+        served: new Map(),
+      }
       groups.set(key, group)
     }
     const fact: ObservedExchangeFact = { persona: personaOf(handle), path, status }
