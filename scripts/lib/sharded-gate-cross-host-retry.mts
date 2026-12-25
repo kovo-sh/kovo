@@ -16,7 +16,8 @@
  * `timed_out=`), or a node:test case times out (`test timed out after Nms`, its cancelled-by-parent cascades beside
  * it). For those files the retry decides the gate: when EVERY failing file was a hand-off or a timeout by the shared
  * all-timeout classifier (`gateTimeoutFiles`: every failing case a timeout or a shard CPU-budget overrun, no
- * assertion / open-handle hang / other failure anywhere for it; fail closed) and the retry gate passed (a conclusive `worker-gate: PASS`, exit 0, not lost) with each of them run and passing, the outcome is
+ * assertion / open-handle hang / other failure anywhere for it; fail closed), or beside one a file the shard's own
+ * isolated retry already passed (`FLAKY_PASS:`, never a gate failure by itself), and the retry gate passed (a conclusive `worker-gate: PASS`, exit 0, not lost) with each of them run and passing, the outcome is
  * `host_cleared` (the caller turns the FAIL into an inconclusive, unblamed gate: its cancelled siblings left the
  * selection unverified, so it is never a PASS). Anything else (skip, lost, failed again, any other failure) is
  * `fail_stands`: the conclusive FAIL is final (fail closed).
@@ -56,6 +57,8 @@ const FAIL_RE = /^worker-gate: FAIL \(\d+s\)\s*$/m
 const tick = () => new Promise(resolveP => setTimeout(resolveP, BATCH_POLL_MS))
 /** contended-timeout-retry.mts hand-off line of a timed-out file the overloaded host did not re-run. */
 const OVERLOADED_HANDOFF_RE = /\bCONTENDED_RETRY_CROSS_HOST file=(\S+) /g
+/** A file that failed under load and passed its isolated retry in the same shard: no failure of the gate. */
+const FLAKY_PASS_RE = /^\s*FLAKY_PASS: (?:\[[^\]]*\] )?(tests\/\S+)/gm
 const readLog = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '')
 
 /** Re-run `failed`'s failing test files (from its gate `output`) on another host; appends the evidence section. */
@@ -150,21 +153,23 @@ export async function retryFailedShardCrossHost(
   return cleared ? { kind: 'host_cleared', files, to: node.name } : { kind: 'fail_stands' }
 }
 
-/** The failed gate `output`'s overloaded hand-offs and all-timeout files (`gateTimeoutFiles`). Pure. */
+/** The failed gate `output`'s overloaded hand-offs, all-timeout files (`gateTimeoutFiles`) and flaky passes. Pure. */
 function crossHostRetryEvidence(output: string): {
   readonly handedOff: ReadonlySet<string>
   readonly timedOut: ReadonlySet<string>
+  readonly flakyPassed: ReadonlySet<string>
 } {
   return {
     handedOff: new Set([...output.matchAll(OVERLOADED_HANDOFF_RE)].map(m => m[1])),
     timedOut: gateTimeoutFiles(output),
+    flakyPassed: new Set([...output.matchAll(FLAKY_PASS_RE)].map(m => m[1])),
   }
 }
 
 /**
  * Whether a cross-host retry decides `host_cleared` (see the header): the retry gate passed (`retryPassed`), every
- * failing file of the failed gate `output` ran and passed there (`passed`), and each was a hand-off or a timeout by
- * `gateTimeoutFiles` (a shard CPU-budget overrun included) in `output`. Pure.
+ * failing file of the failed gate `output` ran and passed there (`passed`), and in `output` each was a hand-off or a
+ * timeout by `gateTimeoutFiles` (a shard CPU-budget overrun included; at least one), or a `FLAKY_PASS`. Pure.
  */
 export function crossHostRetryClears(
   output: string,
@@ -172,11 +177,13 @@ export function crossHostRetryClears(
   passed: readonly string[],
   retryPassed: boolean,
 ): boolean {
-  const { handedOff, timedOut } = crossHostRetryEvidence(output)
+  const { handedOff, timedOut, flakyPassed } = crossHostRetryEvidence(output)
+  const timing = (f: string) => handedOff.has(f) || timedOut.has(f)
   return (
     retryPassed &&
     files.every(f => passed.includes(f)) &&
-    files.every(f => handedOff.has(f) || timedOut.has(f))
+    files.some(timing) &&
+    files.every(f => timing(f) || flakyPassed.has(f))
   )
 }
 
