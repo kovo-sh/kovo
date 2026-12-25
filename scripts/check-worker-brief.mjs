@@ -16,8 +16,11 @@
  * Rules are data (`{ id, pattern, replacement, rationale }`) and never contain probe strings.
  *
  * CLI: node scripts/check-worker-brief.mjs <promptFile> [--json] [--strict-callers] [--repo-root <dir>]
- *      [--require-deliverable-check] (exit 0 ok, 1 findings, 2 usage). An explicit --repo-root also fails a Design-Jam
- *      brief whose Deliverable Check already passes on that checkout (DELIVERABLE_VACUOUS_ON_BASE). Seam-caller lease advisories (`SEAM_CALLER_WARN`)
+ *      [--require-deliverable-check] [--mode implement|research|review|ops] (exit 0 ok, 1 findings, 2 usage).
+ *      --mode (default implement) scopes RAW_FACTS_JUSTIFICATION_MISSING (lib/raw-facts-brief-gate.mts).
+ *      An explicit --repo-root also fails a Design-Jam brief whose Deliverable Check already passes on that checkout
+ *      (DELIVERABLE_VACUOUS_ON_BASE).
+ *      Seam-caller lease advisories (`SEAM_CALLER_WARN`)
  *      and caller-neighborhood gaps of a `must_not_exist` manifest (`LEASE_CALLER_GAP_WARNING`,
  *      lib/brief-lease-caller-gap.mts) go to stderr and only fail the run (exit 1) under `--strict-callers`.
  */
@@ -38,6 +41,7 @@ import {
 } from './lib/design-jam-brief-gates.mts'
 import { selfFileCallerFindings } from './lib/brief-self-file-caller.mts'
 import { followupAndRoundtripFindings } from './lib/brief-followup-and-roundtrip-gates.mts'
+import { RAW_FACTS_CODE, rawFactsFindings } from './lib/raw-facts-brief-gate.mts'
 import { fileURLToPath } from 'node:url'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 
@@ -238,6 +242,7 @@ const UNWAIVABLE_RULE_IDS = new Set([
   DELIVERABLE_REQUIRED_RULE_ID,
   DELIVERABLE_DUPLICATE_GATE_RULE_ID,
   ...DESIGN_JAM_GATE_CODES,
+  RAW_FACTS_CODE,
 ])
 
 /**
@@ -291,11 +296,20 @@ function deliverableCheckFindings(brief, requireDeliverableCheck) {
  * gates of a brief citing a `DESIGN-JAM-<ID>: <opt>` heading (lib/design-jam-brief-gates.mts) fail independently
  * of execution context.
  * A non-null `repoRoot` (the base checkout) also fails a jam manifest that already passes there
- * (DELIVERABLE_VACUOUS_ON_BASE). `claudeBackend: false` (codex jobs) skips the `claudeOnly` classifier-trigger rules.
+ * (DELIVERABLE_VACUOUS_ON_BASE). An `implement` brief whose `lease` / own scope touches host reasoning dirs needs a
+ * `Raw-Facts / Subtraction:` line (RAW_FACTS_JUSTIFICATION_MISSING).
+ * `claudeBackend: false` (codex jobs) skips the `claudeOnly` classifier-trigger rules.
  */
 export function lintWorkerBrief(
   text,
-  { claudeBackend = true, requireDeliverableCheck = false, stream = '', repoRoot = null } = {},
+  {
+    claudeBackend = true,
+    requireDeliverableCheck = false,
+    stream = '',
+    repoRoot = null,
+    mode = 'implement',
+    lease = [],
+  } = {},
 ) {
   const brief = String(text ?? '')
   const executionContext = EXECUTION_CONTEXT_PATTERN.test(brief)
@@ -338,6 +352,7 @@ export function lintWorkerBrief(
   findings.push(...leaseBaselineFindings(brief, String(stream ?? '')))
   findings.push(...followupAndRoundtripFindings(brief, String(stream ?? '')))
   findings.push(...selfFileCallerFindings(brief, repoRoot ?? SCRIPT_REPO_ROOT))
+  findings.push(...rawFactsFindings(brief, { mode, lease }))
   const vacuous = repoRoot === null ? null : vacuousDeliverableFinding(brief, repoRoot)
   if (vacuous) findings.push(vacuous)
   const matchedTriggerTerms = [...triggerTerms].sort()
@@ -397,7 +412,8 @@ export function formatBriefLintFailure(
  * `isClaudeJob(job)` (kovo-dispatch: not a codex model) gates the `claudeOnly` rules. A cutover-shaped stream
  * (`*-cutover*`, `*-delete-*`, `*-retire-*`) or a brief citing a `DESIGN-JAM-<ID>: <option>` authority in a heading
  * must carry a `## Deliverable Check` block (`deliverableCheckRequirement`), and a jam manifest that already passes
- * on `repoRoot` (default: this checkout, the dispatch base) fails as DELIVERABLE_VACUOUS_ON_BASE.
+ * on `repoRoot` (default: this checkout, the dispatch base) fails as DELIVERABLE_VACUOUS_ON_BASE. `leaseOf(job)` is the
+ * job's structured lease (`dagLeaseOf`); a job without `mode` is an implement job, the dispatcher's default.
  */
 export function lintDispatchJobs(
   jobs,
@@ -406,6 +422,7 @@ export function lintDispatchJobs(
     isClaudeJob = () => true,
     readFile = p => readFileSync(p, 'utf8'),
     repoRoot = SCRIPT_REPO_ROOT,
+    leaseOf = () => [],
   } = {},
 ) {
   const results = jobs.map(job => {
@@ -424,6 +441,8 @@ export function lintDispatchJobs(
       claudeBackend: Boolean(isClaudeJob(job)),
       stream: String(job.stream ?? ''),
       repoRoot,
+      mode: job.mode,
+      lease: leaseOf(job),
       requireDeliverableCheck:
         deliverableCheckRequirement({ stream: String(job.stream ?? ''), brief: text }).kind ===
         'required',
@@ -589,6 +608,7 @@ function parseCliArgs(argv) {
     requireDeliverableCheck: false,
     repoRoot: fileURLToPath(new URL('../', import.meta.url)),
     explicitRepoRoot: false,
+    mode: 'implement',
     files: [],
   }
   for (let i = 0; i < argv.length; i += 1) {
@@ -596,7 +616,10 @@ function parseCliArgs(argv) {
     if (arg === '--json') opts.json = true
     else if (arg === '--strict-callers') opts.strictCallers = true
     else if (arg === '--require-deliverable-check') opts.requireDeliverableCheck = true
-    else if (arg === '--repo-root') {
+    else if (arg === '--mode') {
+      opts.mode = argv[(i += 1)]
+      if (!DEFENSIVE_QA_BANNER_MODES.includes(opts.mode)) return null
+    } else if (arg === '--repo-root') {
       if (argv[i + 1] === undefined) return null
       opts.repoRoot = resolve(argv[(i += 1)])
       opts.explicitRepoRoot = true
@@ -638,7 +661,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr }
   if (!opts || opts.files.length !== 1 || opts.files[0].startsWith('-')) {
     stderr.write(
       'Usage: node scripts/check-worker-brief.mjs <promptFile> [--json] [--strict-callers] [--repo-root <dir>]' +
-        ' [--require-deliverable-check]\n',
+        ' [--require-deliverable-check] [--mode implement|research|review|ops]\n',
     )
     return 2
   }
@@ -653,6 +676,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr }
     return 2
   }
   const verdict = lintWorkerBrief(text, {
+    mode: opts.mode,
     requireDeliverableCheck:
       opts.requireDeliverableCheck ||
       deliverableCheckRequirement({ stream: '', brief: text }).kind === 'required',

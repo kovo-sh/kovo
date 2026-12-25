@@ -2,6 +2,8 @@
  * ci-auto-heal worker briefs (scripts/ci-auto-heal.mjs): the heal / owned-fix prompt built from the bounded failure
  * dossier, and the fresh-session R3-05 kernel review prompt. Pure string builders.
  */
+import { generatedRawFactsLine } from './raw-facts-justification.mts'
+
 const { neutralizeSecurityBriefText } = (await import(
   new URL('../check-worker-brief.mjs', import.meta.url).href
 )) as { neutralizeSecurityBriefText(text: string): string }
@@ -97,6 +99,8 @@ function rawHealPrompt({
         ]
       : []),
     `Work on branch \`agents/${stream}\` (your worktree) and commit a clean, minimal fix there.`,
+    '',
+    generatedRawFactsLine('repair'),
     '',
     '## Structured failure dossier',
     ...jobs,

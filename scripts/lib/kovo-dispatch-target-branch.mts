@@ -26,6 +26,7 @@ import { writeGeneratedBrief } from './log-redact.mts'
 import { join } from 'node:path'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import { splitTrainOwned } from './merge-train-owned-paths.mts'
+import { generatedRawFactsLine } from './raw-facts-justification.mts'
 import { resolveStateDir } from './post-merge-review-ledger.mts'
 
 type GitResult = { code: number; stdout: string; stderr?: string }
@@ -364,6 +365,8 @@ export function resolverBrief(req: Omit<ResolverRequest, 'argv' | 'stream'>): st
   const { ref, upstream: u, files, kernelFiles } = req
   return [
     `# Target-sync merge resolution: \`${ref}\``,
+    '',
+    generatedRawFactsLine('repair'),
     '',
     `TARGET_SYNC could not merge \`${u.ref}\` (\`${u.sha}\`) into the integration branch \`${ref}\`.`,
     `This worktree starts at the tip of \`${ref}\`.`,

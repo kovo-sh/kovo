@@ -38,6 +38,7 @@ import type { SessionVerdict } from './kovo-dispatch-review-commit.mts'
 import { KERNEL_PARITY_CASE_BRIEF_LINES } from './kernel-parity-case-brief.mts'
 import type { EscalateDecision } from './kovo-dispatch-gate-repair.mts'
 import { carryDeliverableCheck } from './deliverable-check-carry.mts'
+import { RAW_FACTS_SCOPE_DIRS, withGeneratedRawFactsLine } from './raw-facts-justification.mts'
 import { repairDeliverableCheck } from './repair-deliverable-check.mts'
 
 const require = createRequire(import.meta.url)
@@ -124,6 +125,14 @@ export function buildRepairPrompt({
   ].join('\n')
 }
 
+/** A repair brief carries no lease: naming a raw-facts scope file is what makes the brief lint ask for the line. */
+const repairBrief = (text: string): { readonly kind: 'brief'; readonly text: string } => ({
+  kind: 'brief',
+  text: RAW_FACTS_SCOPE_DIRS.some(dir => text.includes(dir))
+    ? withGeneratedRawFactsLine(text, 'repair')
+    : text,
+})
+
 /**
  * The auto-repair brief as dispatched (kovo-dispatch-dag.mjs `repairMergeFailedRow` redispatch): any repair prompt
  * (mechanical, bounded, opus-review, escalated) plus the stream's `## Deliverable Check`. The job's own brief section
@@ -149,7 +158,7 @@ export function autoRepairBrief(
       reason: 'original_brief_unreadable',
       detail: `${o.originalPromptFile}: ${carried.error}; its Deliverable Check cannot ride the repair brief`,
     }
-  if (carried?.kind === 'carried') return { kind: 'brief', text: carried.prompt }
+  if (carried?.kind === 'carried') return repairBrief(carried.prompt)
   const check = repairDeliverableCheck({
     stream: o.stream,
     originals: () => [],
@@ -157,7 +166,7 @@ export function autoRepairBrief(
     tag: '[kovo-dispatch] AUTO_REPAIR',
     say: o.say,
   })
-  return check.kind === 'escalate' ? check : { kind: 'brief', text: `${prompt}${check.text}` }
+  return check.kind === 'escalate' ? check : repairBrief(`${prompt}${check.text}`)
 }
 
 /**

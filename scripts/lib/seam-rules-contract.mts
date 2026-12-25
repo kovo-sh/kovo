@@ -7,6 +7,8 @@
  * rule and then bounced by the reviewer for another (`tests/seam-rules-parity.test.ts` pins the parity).
  */
 
+import { RAW_FACTS_SCOPE_DIRS } from './raw-facts-justification.mts'
+
 /** One seam rule: `worker` is the implementer summary, `reviewer` + `allowlist` the Opus gate wording. */
 export interface SeamRule {
   readonly id: string
@@ -31,6 +33,11 @@ export const SEAM_BUDGET_REGISTRY_PATHS: readonly string[] = Object.freeze([
 ])
 
 const BUDGET_PATHS_TEXT = SEAM_BUDGET_REGISTRY_PATHS.map(p => `\`${p}\``).join(' or ')
+
+const RAW_FACTS_PATHS_TEXT = RAW_FACTS_SCOPE_DIRS.map(d => `\`${d}**\``).join(', ')
+/** The one exemption of the raw-facts / subtraction clauses (R2 choreography, R5 duplicate helpers + side channels). */
+const RAW_FACTS_ALLOWLIST_TEXT =
+  'pure wire/auth/CSRF/fork/sensor custody, pure 0.0%-FP confirmation kernel code, and net-deletion refactors'
 
 /** Wrap width for rendered rule lines (R8: added lines stay <= 140 chars). */
 export const SEAM_RULE_WRAP_COLUMNS: number = 116
@@ -61,13 +68,20 @@ export const SEAM_RULES_CONTRACT: readonly SeamRule[] = Object.freeze(
         worker:
           'Zero keyword/wordlist heuristics: never classify authz, tenancy, privilege, roles, sensitivity, PII, or ' +
           'error semantics with English wordlists or name-matching regexes; use AST, ORM/SQL schema declarations, ' +
-          'or attested runtime values.',
+          'or attested runtime values. Raw facts / subtraction: in ' +
+          `${RAW_FACTS_PATHS_TEXT} never add host-side route projection, ranking, link folding, pruning, or ` +
+          'multi-step auto-arming choreography when raw host facts + LLM reasoning would suffice; delete it instead ' +
+          `(exempt: ${RAW_FACTS_ALLOWLIST_TEXT}).`,
         reviewer:
           'regexes or hardcoded English word lists that guess auth, roles, sensitivity, PII, or error semantics ' +
-          '(e.g. matching words like admin/owner/billing/secret, or a path substring check for an admin segment).',
+          '(e.g. matching words like admin/owner/billing/secret, or a path substring check for an admin segment). ' +
+          `Raw facts / subtraction: a diff touching ${RAW_FACTS_PATHS_TEXT} that adds host-side route projection, ` +
+          'ranking, link folding, pruning, or multi-step auto-arming choreography when raw host facts + LLM reasoning ' +
+          'would suffice.',
         allowlist:
           'wire/protocol/syntax parsers (HTTP headers, URL templates, UUID/JWT format, ANSI stripping, AST tokens, ' +
-          'git trailers, CLI flags).',
+          'git trailers, CLI flags). Raw facts / subtraction: ' +
+          `${RAW_FACTS_ALLOWLIST_TEXT}.`,
       },
       {
         id: 'R3',
@@ -99,12 +113,17 @@ export const SEAM_RULES_CONTRACT: readonly SeamRule[] = Object.freeze(
         title: 'Pipeline feature flags & dual paths',
         worker:
           'No pipeline feature flags or dual paths: no new default-OFF stage flag (`KOVO_V*`, `KOVO_ENABLE_*`) and ' +
-          'no second implementation beside an existing path; extend the shared primitive and retire the old path.',
+          'no second implementation beside an existing path; extend the shared primitive and retire the old path. ' +
+          `In ${RAW_FACTS_PATHS_TEXT} never add a duplicate helper beside an existing primitive or a new side-channel ` +
+          `\`WeakMap\` that carries state across seams (exempt: ${RAW_FACTS_ALLOWLIST_TEXT}).`,
         reviewer:
           'new default-OFF pipeline/stage flags (KOVO_V*, KOVO_ENABLE_*, ...) or a second implementation added ' +
-          'beside an existing path instead of replacing it.',
+          'beside an existing path instead of replacing it. ' +
+          `Also a diff touching ${RAW_FACTS_PATHS_TEXT} that adds a duplicate helper beside an existing primitive, or ` +
+          'a new side-channel `WeakMap` that carries state across seams.',
         allowlist:
-          'operational config (KOVO_DATA_DIR, timeouts, KOVO_OFFLINE, opt-out kill switches).',
+          'operational config (KOVO_DATA_DIR, timeouts, KOVO_OFFLINE, opt-out kill switches). Duplicate helpers and ' +
+          `\`WeakMap\` side channels: ${RAW_FACTS_ALLOWLIST_TEXT}.`,
       },
       {
         id: 'R6',
