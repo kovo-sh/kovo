@@ -42,6 +42,7 @@ import {
   patchSqlite,
   proxyEnv,
   TOKEN_PARAM,
+  type TracedRead,
   type UnitState,
   type UnitTraceLine,
 } from './gate-unit-cache-tracer-hooks.mts'
@@ -228,8 +229,9 @@ export const UNIT_SEGMENT_API = 'kovo.gate-unit-trace.segment'
 
 /**
  * Per-file units of one long-lived traced root (GATE-CACHE S2b-3, `fast-test-runner-driver.mts`): each `open` starts
- * the next unit's own record (a `start` with that unit's token) and replays every read and taint the process already
- * holds, so a unit's trace is the process's whole cumulative read set (its key orders the files run before it).
+ * the next unit's own record (a `start` with that unit's token) and replays the process's boot reads and every taint it
+ * holds. Reads of earlier files are not replayed: each unit notes its own afresh. A module an earlier file loaded is
+ * cached, so the unit's trace lacks what it read, and the host records only a process's first unit (its trace: boot + itself).
  */
 export interface UnitSegmentApi {
   open(o: {
@@ -245,6 +247,8 @@ export interface UnitSegmentApi {
 
 function segmentApi(st: UnitState, boot: UnitStream): UnitSegmentApi {
   let stream: UnitStream | null = boot
+  /** What the process read before its first unit (null until then). */
+  let bootReads: ReadonlyMap<string, TracedRead> | null = null
   const start = (): UnitTraceLine => ({
     t: 'start',
     v: UNIT_TRACE_VERSION,
@@ -264,6 +268,10 @@ function segmentApi(st: UnitState, boot: UnitStream): UnitSegmentApi {
       st.ownDirs.length = 0
       st.listens.clear()
       st.connects.clear()
+      bootReads ??= new Map(st.reads)
+      st.reads.clear()
+      for (const [key, read] of bootReads) st.reads.set(key, read)
+      st.scopeDirs.clear()
       // An unopenable unit dir: this unit gets no record (no `start`), so it misses; the process runs on untraced.
       if (stream === null) {
         st.emit = () => {}
