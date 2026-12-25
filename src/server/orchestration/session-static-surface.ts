@@ -74,17 +74,17 @@ function gatedAttempt(signal: AbortSignal, deadlineMs: number) {
 /** The repo's declared GraphQL SDL operations over the surface walk's file list, truncation reported (never silent). */
 function declaredSdlOperations(
   repoDir: string,
-  { digest }: SurfaceTopology,
+  topology: SurfaceTopology,
 ): {
   readonly operations: readonly GraphqlSdlOperation[]
   readonly walkedRels: readonly string[]
   readonly truncated: boolean
 } {
-  const { documents, unread } = readSdlDocuments(repoDir, digest)
+  const { documents, unread } = readSdlDocuments(repoDir, topology)
   return {
     operations: documents.flatMap(d => parseGraphqlSdlOperations(d.code, d.rel)),
     walkedRels: documents.map(d => d.rel),
-    truncated: digest.telemetry.truncated > 0 || unread > 0,
+    truncated: topology.digest.telemetry.truncated > 0 || unread > 0,
   }
 }
 

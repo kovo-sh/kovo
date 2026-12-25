@@ -24,6 +24,8 @@ import type { RouteIRResult } from './route-ir/types.ts'
 /** One repo walk: the topology digest plus the declared-spec routes read from its file list. */
 export interface SurfaceTopology {
   readonly digest: RepoTopologyDigest
+  /** SDL files the digest withholds as sensitive paths (`RepoTopologyWalk.withheldSdlPaths`), for `readSdlDocuments`. */
+  readonly withheldSdlPaths: readonly string[]
   readonly openapiRoutes: RouteIRResult
 }
 
@@ -47,7 +49,7 @@ export function buildSurfaceTopology(
   const root = resolve(repoRoot)
   if (latest?.root === root && repoWalkSealHolds(root, latest.seal)) return latest.topology
   const startedAt = Date.now()
-  const { digest, withheldSpecPaths, seal } = walkRepoTopology(root)
+  const { digest, withheldSpecPaths, withheldSdlPaths, seal } = walkRepoTopology(root)
   const complete = digest.telemetry.truncated === 0
   // The walker admits each listed file against the registered declared-spec ceilings (per-file + total bytes, OOM guard)
   // BEFORE reading it and drops non-spec JSON / YAML at once; every drop is a `truncated` row. A digest that lost entries
@@ -58,7 +60,7 @@ export function buildSurfaceTopology(
       : { kind: 'root', root },
     signal,
   })
-  const topology: SurfaceTopology = { digest, openapiRoutes }
+  const topology: SurfaceTopology = { digest, withheldSdlPaths, openapiRoutes }
   latest =
     complete && seal.newestChangeMs < startedAt - SEAL_SETTLE_MS ? { root, seal, topology } : null
   return topology
