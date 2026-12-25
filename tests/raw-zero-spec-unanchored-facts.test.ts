@@ -40,11 +40,11 @@ function harness(t: TestContext) {
   const host: RootOrchestrationHost = {
     launch: () => assert.fail('no spawn'),
     isRunning: () => false,
-    stopWorker: () => false,
+    stopWorker: () => 'not_running',
     activeChildren: () => 0,
     activeModes: () => ({ finder: 0, prover: 0 }),
     uncollectedReports: () => 0,
-    waitForWorkers: async () => '',
+    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,

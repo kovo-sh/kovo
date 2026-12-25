@@ -34,7 +34,12 @@ import {
   type RunSurfaceAdapterOptions,
 } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { discoveredOps, liveRoutes } from './helpers/route-coverage.ts'
-import { EMPTY_COVERAGE, emptySurfaceHost, EMPTY_TALLY, surfaceRow } from './helpers/root-surface-host.ts'
+import {
+  EMPTY_COVERAGE,
+  emptySurfaceHost,
+  EMPTY_TALLY,
+  surfaceRow,
+} from './helpers/root-surface-host.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const NOW = 1_000_000

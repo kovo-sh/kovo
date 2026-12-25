@@ -152,7 +152,15 @@ const fullFacts: RootFooterFacts = {
   boardLeads: 2,
   refusedWrites: 3,
   anchoredDirs: 1,
-  surface: { discovered: 3, wireSent: 2, unsent: 1, live: 5, verbsSent: { GET: 4, POST: 1 }, declaredSpecOps: 2, unanchoredSiblingFiles: 1 },
+  surface: {
+    discovered: 3,
+    wireSent: 2,
+    unsent: 1,
+    live: 5,
+    verbsSent: { GET: 4, POST: 1 },
+    declaredSpecOps: 2,
+    unanchoredSiblingFiles: 1,
+  },
   routeCoverageFile: '/kovo-shared/route-coverage.json',
 }
 
