@@ -181,6 +181,7 @@ it('a solo Root claims #<n>, reads its unread directories and never drifts the K
     report,
   )
   assert.match(progress[0] ?? '', / max_children=0 .* dirs_touched=0\/3 /, report)
+  assert.match(progress[0] ?? '', / active_provers=0 /, report)
   assert.equal(model.getTelemetry('default').kvPrefixDriftCount, 0, report)
 
   const { runId } = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')) as { runId: string }

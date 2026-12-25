@@ -55,6 +55,7 @@ export type {
   PlaywrightStorageOrigin,
   PlaywrightStorageState,
 }
+import { INTERACTIVE_CAPTURE_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { runInteractiveLoginCapture } from './browser-session-auth-capture.ts'
 import { bindCaptureEscrowHost } from './browser-session-auth-escrow.ts'
@@ -123,13 +124,13 @@ export const DEFAULT_CAPTURE_TTL_MS = 5 * 60 * 1000 // 5 minutes
 export const MAX_CAPTURE_TTL_MS = 5 * 60 * 1000
 export const DEFAULT_CAPTURE_ESCROW_TTL_MS = 5 * 60 * 1000 // 5 minutes
 export const MAX_CAPTURE_ESCROW_TTL_MS = 5 * 60 * 1000
-export const MAX_CAPTURE_ESCROW_ENTRIES = 64
+export const MAX_CAPTURE_ESCROW_ENTRIES = INTERACTIVE_CAPTURE_BUDGET.maxEscrowEntries
 export const CAPTURE_TOKEN_PREFIX = 'cap_tok_'
 export const DEFAULT_CAPTURE_VIEWPORT = { width: 1280, height: 800 } as const
-export const DEFAULT_SCREENCAST_QUALITY = 75
+export const DEFAULT_SCREENCAST_QUALITY = INTERACTIVE_CAPTURE_BUDGET.screencastJpegQuality
 export const DEFAULT_REFRESH_SETTLE_MS = 2_500
 export const DEFAULT_REFRESH_TIMEOUT_MS = 20_000
-export const MAX_CONCURRENT_CAPTURES = 4
+export const MAX_CONCURRENT_CAPTURES = INTERACTIVE_CAPTURE_BUDGET.maxConcurrentCaptures
 
 bindCaptureEscrowHost(
   Object.freeze({

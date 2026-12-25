@@ -17,6 +17,7 @@ import { createV9TurnDriver } from '../src/server/engine/live-turn-driver.ts'
 import { runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { decideProfileCooldown } from '../src/server/runtime/llm/failure-policy.ts'
+import { llmConcurrencyGovernorFor } from '../src/server/runtime/llm/llm-concurrency-governor.ts'
 import {
   privateModelProfiles,
   recordProfileFailure,
@@ -53,17 +54,30 @@ function scratchStore(t: TestContext) {
   return store
 }
 
-/** The live driver over scripted profiles (priority = key order); each fault applies to every request of its profile. */
-async function rig(t: TestContext, faults: Readonly<Record<string, FaultPlan | undefined>>) {
+/** The fault of every request of one profile, or of its `n`-th (1-based) request. */
+type FaultScript = FaultPlan | undefined | ((n: number) => FaultPlan | undefined)
+
+/** The live driver over scripted profiles (priority = key order); a plain fault applies to every request of its profile. */
+async function rig(t: TestContext, faults: Readonly<Record<string, FaultScript>>) {
   const storage = scratchStore(t)
   const { runId } = await setupApprovedRun(storage)
   t.after(() => disposeRunScope(runId))
+  const hopCauses: unknown[] = []
+  const persistEvent = storage.event.bind(storage)
+  storage.event = (id, type, message, data) => {
+    if (type === 'v9.option7.provider_failover')
+      hopCauses.push((data as { failoverCause: unknown }).failoverCause)
+    return persistEvent(id, type, message, data)
+  }
   const runtime = createSimRuntime(1)
   const provider = createSimProvider({
     seed: 1,
     latency: createSimTapes(1).latency,
     runtime,
-    profiles: Object.entries(faults).map(([id, fault]) => ({ id, fault: () => fault })),
+    profiles: Object.entries(faults).map(([id, fault]) => ({
+      id,
+      fault: typeof fault === 'function' ? fault : () => fault,
+    })),
     brain: () => ({ kind: 'text', label: 'served', text: 'the turn was served' }),
   })
   const driver = createV9TurnDriver({
@@ -103,6 +117,9 @@ async function rig(t: TestContext, faults: Readonly<Record<string, FaultPlan | u
   }
   return {
     circuit: runProviderCircuit(runId),
+    /** `failoverCause` of every hop, in order. */
+    hopCauses,
+    permits: (profileId: string) => llmConcurrencyGovernorFor(profileId, runtime).snapshot(),
     /** Serve one turn; the profiles that received a request, in order. */
     async servedBy(): Promise<readonly string[]> {
       const actions = await runtime.run(() => driver(request))
@@ -144,6 +161,28 @@ describe('live turn windows', () => {
   test('control: without that latency history the same pause switches to the backup', async t => {
     const { servedBy } = await rig(t, { p1: midStreamPause(14_000), p2: undefined })
     assert.deepEqual(await servedBy(), ['p1', 'p2'])
+  })
+})
+
+describe('one provider attempt per hop', () => {
+  const rateLimited: FaultPlan = { http: { kind: 'http_429', retryAfter: 'numeric', seconds: 1 } }
+
+  test('a faulted lead costs one request, shrinks its own limit, and hands over', async t => {
+    const { hopCauses, permits, servedBy } = await rig(t, { p1: rateLimited, p2: undefined })
+    assert.deepEqual(await servedBy(), ['p1', 'p2'])
+    assert.deepEqual(hopCauses, ['provider_fault'])
+    const [lead, backup] = [permits('p1'), permits('p2')]
+    assert.deepEqual([lead.permitsGranted, lead.inFlight, lead.decreases], [1, 0, 1])
+    assert.deepEqual([backup.permitsGranted, backup.inFlight, backup.decreases], [1, 0, 0])
+  })
+
+  test('a lone profile is re-sent as a retry, releasing its permit between attempts', async t => {
+    const { hopCauses, permits, servedBy } = await rig(t, {
+      p1: n => (n === 1 ? rateLimited : undefined),
+    })
+    assert.deepEqual(await servedBy(), ['p1', 'p1'])
+    assert.deepEqual(hopCauses, ['same_profile_retry'])
+    assert.deepEqual([permits('p1').permitsGranted, permits('p1').inFlight], [2, 0])
   })
 })
 

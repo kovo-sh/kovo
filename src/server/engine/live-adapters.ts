@@ -419,7 +419,7 @@ export function buildV9LiveSeam(
         ...projectSpecOpenapiRowsOf(host.storage, run, [...approvedOrigins]),
         ...phase0Specs.rows,
       ],
-      phase0SpecDigests: phase0Specs.primaryDigests,
+      phase0SpecDocuments: phase0Specs.primaryDocuments,
       ...(workerShellPool ? { closeWorkerShellPool: () => workerShellPool.close() } : {}),
       hostBreaker: breaker,
       personas: grant.personas ?? new Map(),

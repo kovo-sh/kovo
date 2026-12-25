@@ -12,6 +12,7 @@
  *   - `plantedWriteAnchorOf` selects only an owner read of a `db_plant_custody` row the probe addresses, whose marker no
  *     non-owner ever sent.
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { PersonaPlantedRow } from '../src/domain/persona.ts'
@@ -94,6 +95,7 @@ const counterCore = (counters: string[]): ProveHostCore =>
 
 const stateOf = (exchanges: RecordedProveExchange[], plaintexts: string[] = []): RoundState =>
   ({
+    hostClock: newRoundOrderClock(),
     exchanges,
     canaries: plaintexts.map(p => ({ handle: `h-${p}`, kind: 'victimCanary', plaintext: p })),
     deltaMints: new Map(),

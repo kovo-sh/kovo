@@ -11,6 +11,7 @@
  *
  * Defensive QA verification only: in-memory fact log, no network.
  */
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -99,7 +100,7 @@ const recorded = (factLog: HostFactLog) =>
   ({ kind: 'recorded', factLog, recordedIds: new Set<string>() }) as const
 
 /** A fresh round state: no host ticks recorded (only the `unbound` arm reads them). */
-const freshRound = (): RoundState => ({}) as RoundState
+const freshRound = (): RoundState => ({ hostClock: newRoundOrderClock() }) as RoundState
 
 const armOf = (x: TenancyCanaryExchange): WindowArm => ({
   seq: x.seq ?? Number.NaN,

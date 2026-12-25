@@ -7,6 +7,11 @@
  * depth / walk budget exhausted, unparseable form body) all fail closed and escalate to the
  * Safety Judge / human operator.
  */
+import {
+  decodeMultipartEnvelope,
+  multipartBoundaryOf,
+  type MultipartPart,
+} from '../../protocol/codecs/multipart-envelope.ts'
 import { parseStrictJson } from './policy-strict-json.ts'
 
 // Physical OOM/DoS ceilings for the walk, registered through the `run-safety-budgets.ts` facade
@@ -100,6 +105,56 @@ function scanFormBody(trimmed: string, visitor: LeaseBodyKeyVisitor): LeaseBodyS
   return SAFE
 }
 
+/**
+ * Multipart reading of a lease body through the shared RFC 2046 decoder. `declared: false` = framing inferred from a
+ * body whose `Content-Type` is not multipart: a server may still read the raw text, so callers judge both readings.
+ */
+export type LeaseMultipartReading =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'malformed' }
+  | {
+      readonly kind: 'parts'
+      readonly declared: boolean
+      readonly parts: readonly MultipartPart[]
+    }
+
+export function readLeaseMultipart(
+  body: string | null | undefined,
+  contentType: string,
+): LeaseMultipartReading {
+  const text = body ?? ''
+  const declared = contentType.trim().toLowerCase().startsWith('multipart/')
+  if (declared) {
+    if (multipartBoundaryOf(contentType, undefined) === null) return { kind: 'malformed' }
+    if (!text.trim()) return { kind: 'parts', declared, parts: [] }
+  }
+  const envelope = decodeMultipartEnvelope(declared ? contentType : undefined, text)
+  if (envelope !== null) return { kind: 'parts', declared, parts: envelope.parts }
+  // An undeclared body that opens on a delimiter line but does not decode is a cut or ambiguous envelope: fail closed.
+  const opensOnDelimiter =
+    text.trimStart().startsWith('--') && multipartBoundaryOf(undefined, text) !== null
+  return { kind: declared || opensOnDelimiter ? 'malformed' : 'none' }
+}
+
+/** Every named field is one key/value pair; a JSON-shaped non-file field is walked like a JSON body. */
+function scanMultipartParts(
+  parts: readonly MultipartPart[],
+  visitor: LeaseBodyKeyVisitor,
+): LeaseBodyScanResult {
+  for (const { name, rawBody, filename } of parts) {
+    // A nameless part (`multipart/mixed` batch: an embedded request) is no form field, so nothing here can judge it.
+    if (name === null)
+      return { kind: 'unscannable', reason: 'multipart part declares no field name' }
+    const hit = visit(visitor, name, rawBody)
+    if (hit) return hit
+    const value = rawBody.trim()
+    if (filename !== undefined || (value[0] !== '{' && value[0] !== '[')) continue
+    const nested = scanJsonBody(value, visitor)
+    if (nested.kind !== 'safe') return nested
+  }
+  return SAFE
+}
+
 /** Classify a request body for durable approval-lease eligibility; only `safe` may be lease-authorized. */
 export function scanLeaseBody(
   body: string | null | undefined,
@@ -113,6 +168,14 @@ export function scanLeaseBody(
       kind: 'unscannable',
       reason: `body exceeds LEASE_BODY_SCAN_MAX_CHARS (${LEASE_BODY_SCAN_MAX_CHARS})`,
     }
+  }
+  const multipart = readLeaseMultipart(body, contentType)
+  if (multipart.kind === 'malformed') {
+    return { kind: 'unscannable', reason: 'multipart envelope is malformed or ambiguous' }
+  }
+  if (multipart.kind === 'parts') {
+    const fields = scanMultipartParts(multipart.parts, visitor)
+    if (multipart.declared || fields.kind !== 'safe') return fields
   }
   if (trimmed[0] === '{' || trimmed[0] === '[') return scanJsonBody(trimmed, visitor)
   if (

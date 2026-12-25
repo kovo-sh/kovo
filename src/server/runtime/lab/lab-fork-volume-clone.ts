@@ -19,13 +19,17 @@
  *   - The live volume also holds the run's other `S_0` / fork files, which the warm pool mints and drops while `cp` walks
  *     it. `cp` copies everything else and exits 1 naming each one that vanished; that exact outcome is a whole clone
  *     ({@link onlyTolerableVanished}). A vanished app file, any other complaint or any other exit status still fails.
- *   - A SQLite fork's clone also outlives its own live file's journals ({@link rebasedSqliteSidecarPaths}): the app
- *     unlinks them as it commits, and {@link installForkSqliteSnapshot} deletes them from the clone anyway. Only that
- *     caller names them, by exact path: a server engine's or a patch-swap's clone tolerates no journal.
+ *   - A SQLite fork's clone (`sqlite_fork` {@link LabVolumeCloneContent}) installs `S_0` in the same helper that copies,
+ *     and also outlives its own live file's journals ({@link rebasedSqliteSidecarPaths}): the app unlinks them as it
+ *     commits, and the helper drops them anyway. A server engine's or a patch-swap's `whole` clone tolerates no journal.
+ *   - One helper fills one volume: only mounting it at the data dir of its own image (or at `/tmp`) seeds an empty volume
+ *     writable for a non-root user. Several volumes are filled by helpers side by side ({@link settleForkSteps}).
+ *   - Every copy shares blocks where the volume's filesystem can (`cp --reflink=auto`, {@link CLONE_SCRIPT}).
  *   - A refused `volume create` or copy (by the engine, or an engine-socket source by the sandbox rule) is a
  *     {@link LabVolumeCloneError}; the caller's own abort stays that abort.
  */
 import { posix } from 'node:path'
+import { assertNever } from '../../../shared/run-status.ts'
 import { LAB_CONTAINER_RM_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import {
   isMissingContainerError,
@@ -48,10 +52,18 @@ const LAB_VOLUME_CLONE_TIMEOUT_MS = 120_000
 const LAB_VOLUME_CLONE_SOURCE = '/kovo-baseline'
 
 /**
+ * What a data-volume clone holds: the `whole` source, or a SQLite fork's own state (the source with the `S_0` snapshot
+ * `forkFile` moved over `liveFile` and `liveFile`'s journals dropped; both are absolute paths under the data dir).
+ */
+export type LabVolumeCloneContent =
+  | { readonly kind: 'whole' }
+  | { readonly kind: 'sqlite_fork'; readonly liveFile: string; readonly forkFile: string }
+
+/**
  * The live SQLite file's `-journal` / `-wal` / `-shm` as the clone helper sees them: `liveFile` rebased from the
  * volume's `dataDir` onto {@link LAB_VOLUME_CLONE_SOURCE}. None when `liveFile` is not strictly under `dataDir`.
  */
-export function rebasedSqliteSidecarPaths(dataDir: string, liveFile: string): readonly string[] {
+function rebasedSqliteSidecarPaths(dataDir: string, liveFile: string): readonly string[] {
   if (!posix.isAbsolute(dataDir) || !posix.isAbsolute(liveFile)) return []
   const rel = posix.relative(dataDir, liveFile)
   if (rel === '' || rel === '..' || rel.startsWith('../')) return []
@@ -99,9 +111,9 @@ export async function createLabVolumeClone(
 
 /**
  * Copies `fromVolume` into the clone `into` (`cp -a` in an unprivileged `--network none` `--read-only` helper on
- * `imageName`, run as `into.user`, the source mounted read-only). Mounting the fresh clone at the primary's data dir
- * seeds the image's ownership first. Never removes the clone: the caller owns its cleanup. A source file that vanishes
- * mid-copy fails it, unless it is a warm-pool file or exactly one of `tolerableVanishedPaths` (none by default).
+ * `imageName`, run as `into.user`, the source mounted read-only) and leaves `content` there. Mounting the fresh clone at
+ * the primary's data dir seeds the image's ownership first. Never removes the clone: the caller owns its cleanup. A
+ * source file that vanishes mid-copy fails it, unless it is a warm-pool file or a journal `content` drops anyway.
  */
 export async function copyIntoLabVolumeClone(
   docker: DockerRunner,
@@ -111,15 +123,14 @@ export async function copyIntoLabVolumeClone(
     readonly imageName: string
     readonly labels: readonly string[]
     readonly context: string
-    /** Exact paths under the helper's source mount ({@link rebasedSqliteSidecarPaths}). */
-    readonly tolerableVanishedPaths?: readonly string[]
+    readonly content: LabVolumeCloneContent
   },
   signal: AbortSignal | undefined,
 ): Promise<void> {
-  const { into, fromVolume, tolerableVanishedPaths = [], ...helper } = input
+  const { into, fromVolume, ...helper } = input
   const source = `type=volume,source=${fromVolume}`
   const copy = { from: `${LAB_VOLUME_CLONE_SOURCE}/.`, to: `${into.dataDir}/` }
-  await runCloneHelper(docker, { ...helper, into, source, copy, tolerableVanishedPaths }, signal)
+  await runCloneHelper(docker, { ...helper, into, source, copy }, signal)
 }
 
 /** Where a mount clone's helper mounts the fresh volume: every image's `/tmp` seeds it world-writable (`1777`). */
@@ -152,11 +163,32 @@ export async function copyMountIntoLabVolumeClone(
   const into = { volumeName, user, dataDir: LAB_MOUNT_CLONE_ROOT }
   const to = `${LAB_MOUNT_CLONE_ROOT}/${LAB_MOUNT_CLONE_SUBPATH}`
   const copy = { from: LAB_VOLUME_CLONE_SOURCE, to }
-  await runCloneHelper(docker, { ...helper, into, copy, tolerableVanishedPaths: [] }, signal)
+  const content = { kind: 'whole' } as const
+  await runCloneHelper(docker, { ...helper, into, copy, content }, signal)
 }
 
 /** `cp`'s status once it walked the whole source but could not copy some entry (a killed `cp` exits 128 + n). */
 const CP_PARTIAL_EXIT_CODE = 1
+
+/**
+ * The clone helper's `sh` script; every path is an argument (`$1` from, `$2` to, then a SQLite fork's live and `S_0`
+ * files), nothing is spliced in. `--reflink=auto` only where this `cp` lists it (BusyBox refuses the option). `S_0` is
+ * also installed after a partial copy, whose status stays the script's: the host judges it by what `cp` printed
+ * ({@link onlyTolerableVanished}). A failed install has its own status, never `cp`'s partial one.
+ */
+const CLONE_SCRIPT = [
+  'case "$(cp --help 2>&1)" in',
+  '  *--reflink*) cp -a --reflink=auto "$1" "$2" ;;',
+  '  *) cp -a "$1" "$2" ;;',
+  'esac',
+  'copied=$?',
+  `[ "$copied" -le ${CP_PARTIAL_EXIT_CODE} ] || exit "$copied"`,
+  'if [ "$#" -eq 4 ]; then',
+  '  rm -f -- "$3-wal" "$3-shm" "$3-journal" || exit 70',
+  '  mv -f -- "$4" "$3" || exit 71',
+  'fi',
+  'exit "$copied"',
+].join('\n')
 
 const CP_SOURCE_GONE =
   // @syntactic-regex: wire-grammar coreutils / busybox `cp` stderr for a source operand that is gone (ENOENT)
@@ -179,6 +211,24 @@ function onlyTolerableVanished(err: unknown, tolerable: readonly string[]): bool
   })
 }
 
+/** The {@link CLONE_SCRIPT} arguments that install `content`, and the journals that may vanish because it drops them. */
+function installOf(
+  content: LabVolumeCloneContent,
+  dataDir: string,
+): { readonly args: readonly string[]; readonly tolerable: readonly string[] } {
+  switch (content.kind) {
+    case 'whole':
+      return { args: [], tolerable: [] }
+    case 'sqlite_fork':
+      return {
+        args: [content.liveFile, content.forkFile],
+        tolerable: rebasedSqliteSidecarPaths(dataDir, content.liveFile),
+      }
+    default:
+      return assertNever(content)
+  }
+}
+
 /** The one unprivileged `cp -a` helper: `source` read-only at {@link LAB_VOLUME_CLONE_SOURCE}, the clone writable. */
 async function runCloneHelper(
   docker: DockerRunner,
@@ -189,11 +239,12 @@ async function runCloneHelper(
     readonly imageName: string
     readonly labels: readonly string[]
     readonly context: string
-    readonly tolerableVanishedPaths: readonly string[]
+    readonly content: LabVolumeCloneContent
   },
   signal: AbortSignal | undefined,
 ): Promise<void> {
   const { into, source, copy, imageName, labels } = input
+  const install = installOf(input.content, into.dataDir)
   const cloneSignal = AbortSignal.any([
     AbortSignal.timeout(LAB_VOLUME_CLONE_TIMEOUT_MS),
     ...(signal ? [signal] : []),
@@ -202,10 +253,11 @@ async function runCloneHelper(
   const argv = [
     ...['run', '--rm', '--pull=never', '--name', name, '--network', 'none', '--user', into.user],
     ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', ...labels],
-    ...['--entrypoint', 'cp'],
+    ...['--entrypoint', 'sh'],
     ...['--mount', `${source},target=${LAB_VOLUME_CLONE_SOURCE},readonly`],
     ...['--mount', volumeMount(into.volumeName, into.dataDir)],
-    ...['--', assertSafeLabImageReference(imageName, input.context), '-a', copy.from, copy.to],
+    ...['--', assertSafeLabImageReference(imageName, input.context), '-c', CLONE_SCRIPT],
+    ...['kovo-clone', copy.from, copy.to, ...install.args],
   ]
   try {
     assertSandboxRuleArgv(argv, 'lab')
@@ -214,7 +266,7 @@ async function runCloneHelper(
     // A cut-off CLI leaves its container running: only its removal releases the volume.
     if (cloneSignal.aborted) await removeCloneHelper(docker, name, err)
     if (signal?.aborted) throw err
-    if (!cloneSignal.aborted && onlyTolerableVanished(err, input.tolerableVanishedPaths)) return
+    if (!cloneSignal.aborted && onlyTolerableVanished(err, install.tolerable)) return
     throw new LabVolumeCloneError(input.context, err)
   }
 }
@@ -231,6 +283,32 @@ async function removeCloneHelper(
     if (isMissingContainerError(err)) return
     throw new AggregateError([copyErr, err], `lab volume clone helper ${name} was not removed`)
   }
+}
+
+/**
+ * Every value of the fork `steps` running side by side, in order, once ALL of them settled: a failed one never leaves a
+ * sibling still creating what the caller's teardown is about to remove. A lone failure is thrown as it is, and several
+ * failed volume clones stay a {@link LabVolumeCloneError}. The caller's own abort stays that abort, unless a cut-off
+ * helper was not removed ({@link removeCloneHelper}).
+ */
+export async function settleForkSteps<T>(
+  steps: readonly Promise<T>[],
+  context: string,
+  signal: AbortSignal,
+): Promise<T[]> {
+  const values: T[] = []
+  const failures: unknown[] = []
+  for (const step of await Promise.allSettled(steps))
+    if (step.status === 'fulfilled') values.push(step.value)
+    else failures.push(step.reason)
+  if (failures.length === 0) return values
+  const unreaped = failures.some(err => err instanceof AggregateError)
+  if (failures.length === 1 || (signal.aborted && !unreaped)) throw failures[0]
+  const texts = failures.map(err => (err instanceof Error ? err.message : String(err)))
+  const all = new AggregateError(failures, `${context}: ${texts.join('; ')}`)
+  throw failures.every(err => err instanceof LabVolumeCloneError)
+    ? new LabVolumeCloneError(context, all)
+    : all
 }
 
 /**
@@ -260,53 +338,6 @@ export function forkVolumeMountArgs(
       `lab fork: the primary's data volume ${live.volumeName} is not mounted exactly once at ${live.dataDir}`,
     )
   return next
-}
-
-/** Moves the fork's `S_0` file over the live file path inside `forkVolume` and drops the live file's journals. */
-export async function installForkSqliteSnapshot(
-  docker: DockerRunner,
-  input: {
-    readonly runId: string
-    readonly forkVolume: LabPrimaryVolume
-    readonly imageName: string
-    readonly liveFile: string
-    readonly forkFile: string
-  },
-  signal: AbortSignal,
-): Promise<void> {
-  const { runId, forkVolume, imageName, liveFile, forkFile } = input
-  const helper = (entrypoint: 'rm' | 'mv', args: readonly string[]): string[] => [
-    'run',
-    '--rm',
-    '--pull=never',
-    '--network',
-    'none',
-    '--user',
-    forkVolume.user,
-    '--cap-drop',
-    'ALL',
-    '--security-opt',
-    'no-new-privileges',
-    '--read-only',
-    '--label',
-    `${LAB_LABELS.lab}=1`,
-    '--label',
-    `${LAB_LABELS.run}=${runId}`,
-    '--entrypoint',
-    entrypoint,
-    '--mount',
-    volumeMount(forkVolume.volumeName, forkVolume.dataDir),
-    assertSafeLabImageReference(imageName, 'lab fork volume helper'),
-    ...args,
-  ]
-  const steps = [
-    helper('rm', ['-f', '--', `${liveFile}-wal`, `${liveFile}-shm`, `${liveFile}-journal`]),
-    helper('mv', ['-f', '--', forkFile, liveFile]),
-  ]
-  for (const argv of steps) {
-    assertSandboxRuleArgv(argv, 'lab')
-    await docker(argv, signal)
-  }
 }
 
 /** Removes a fork's clone volume (after its container is reaped); `--force`: one never created is already gone. */

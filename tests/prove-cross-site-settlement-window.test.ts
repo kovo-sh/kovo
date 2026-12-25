@@ -21,7 +21,10 @@ import {
 import { settleCrossSiteRound } from '../src/server/verify/coding-prove/prove-cross-site-settlement.ts'
 import { crossSiteContextActor } from '../src/server/verify/coding-prove/prove-cross-site-enrol.ts'
 import { CROSS_SITE_CDP_TAG } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
-import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import {
+  newRoundOrderClock,
+  recordHostOrder,
+} from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
@@ -31,7 +34,11 @@ const COOKIE: CrossSiteSessionCookie = { name: 'sid', valueHmac: 'h', sameSite: 
 
 /** A round ledger: every exchange carries its commit `seq`, host order stamps and host clock span. */
 function round() {
-  const state = { exchanges: [] as RecordedProveExchange[], deferred: [] } as unknown as RoundState
+  const state = {
+    hostClock: newRoundOrderClock(),
+    exchanges: [] as RecordedProveExchange[],
+    deferred: [],
+  } as unknown as RoundState
   let tick = 0
   const commit = (
     method: string,

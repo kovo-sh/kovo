@@ -28,6 +28,7 @@ import {
   type DisposableLease,
   type EphemeralMint,
 } from './prove-disposable-pool.ts'
+import type { RoundState } from './prove-round-state.ts'
 
 /** One registered placeholder: a vault persona slot (`user.secret`), a lease's ephemeral mint or a step-up factor. */
 export type SecretPlaceholderEntry =
@@ -179,11 +180,8 @@ export function resolveSecretPlaceholders(
   return { kind: 'resolved', text: out, used }
 }
 
-/**
- * Round state -> every placeholder registry the round opened (`openRoundAuthHandshake`). Keyed on the round state (a
- * `WeakMap`): disposed with its round, never an unbounded run map.
- */
-const ROUND_SECRET_CUSTODY = new WeakMap<object, SecretPlaceholderCustody[]>()
+/** The round (or sub-round) member holding every placeholder registry the round opened (`openRoundAuthHandshake`). */
+type SecretCustodyRound = Pick<RoundState, 'secretCustody'>
 
 /**
  * Whether any of `texts` carries the recorded label of a `stepUpFactor` handle: a replay built from a recorded request
@@ -201,10 +199,11 @@ export function carriesFactorLabel(
 }
 
 /** Bind `custody` to its round, so a raw `kovo.http` hop of that round can refuse its placeholders. */
-export function bindRoundSecretCustody(round: object, custody: SecretPlaceholderCustody): void {
-  const bound = ROUND_SECRET_CUSTODY.get(round)
-  if (bound === undefined) ROUND_SECRET_CUSTODY.set(round, [custody])
-  else bound.push(custody)
+export function bindRoundSecretCustody(
+  round: SecretCustodyRound,
+  custody: SecretPlaceholderCustody,
+): void {
+  round.secretCustody.push(custody)
 }
 
 /**
@@ -212,7 +211,10 @@ export function bindRoundSecretCustody(round: object, custody: SecretPlaceholder
  * retired one; a `stepUpFactor` handle is no credential placeholder). A raw hop never substitutes one: it would put the
  * literal placeholder token on the wire, so the hop fails closed before it is sent.
  */
-export function carriesRoundSecretPlaceholder(round: object, texts: readonly string[]): boolean {
+export function carriesRoundSecretPlaceholder(
+  round: SecretCustodyRound,
+  texts: readonly string[],
+): boolean {
   return roundSecretCustodyOf(round).some(custody =>
     [...custody.placeholders].some(
       ([placeholder, entry]) =>
@@ -246,8 +248,10 @@ export function factorPersonasIn(
 }
 
 /** Every placeholder registry bound to `round` (`bindRoundSecretCustody`), in bind order. */
-export function roundSecretCustodyOf(round: object): readonly SecretPlaceholderCustody[] {
-  return ROUND_SECRET_CUSTODY.get(round) ?? []
+export function roundSecretCustodyOf(
+  round: SecretCustodyRound,
+): readonly SecretPlaceholderCustody[] {
+  return round.secretCustody
 }
 
 /** One text carrier with its vault placeholders substituted: the wire form and its labeled (record) twin. */

@@ -213,10 +213,10 @@ async function booted(
     exec,
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
     volumes: {
-      clone: (runId, data, fromVolume, imageName, sig, tolerableVanishedPaths) =>
+      clone: (runId, data, fromVolume, imageName, sig, content) =>
         cloneLabPrimaryVolume(
           { docker, supervisor },
-          { runId, data, fromVolume, imageName, signal: sig, tolerableVanishedPaths },
+          { runId, data, fromVolume, imageName, signal: sig, content },
         ),
     },
     supervisor,
@@ -453,11 +453,15 @@ test('a SQLite fork beside an unattested live compose sibling is refused on both
   }
 })
 
+/** The one-volume copy helper, named after the volume it fills. */
+const isCloneHelper = (argv: readonly string[]): boolean =>
+  argv[0] === 'run' && (flagValues(argv, '--name')[0] ?? '').startsWith('kovo-lab-volclone-')
+
 /** The clone volume the `cp` helper seeded read-only from `source` (a `--mount` value's `type=...,source=...`). */
 function cloneOf(calls: readonly string[][], source: string): string {
   const helper = calls.find(
     a =>
-      a[a.indexOf('--entrypoint') + 1] === 'cp' &&
+      isCloneHelper(a) &&
       flagValues(a, '--mount').includes(`${source},target=/kovo-baseline,readonly`),
   )
   assert.ok(helper, `a clone helper copied ${source}`)
@@ -469,7 +473,7 @@ function cloneOf(calls: readonly string[][], source: string): string {
 
 /** No copy helper ever mounted live volume `source`. */
 const assertNeverCopied = (calls: readonly string[][], source: string): void =>
-  assert.ok(!calls.some(a => a.includes('cp') && a.some(v => v.includes(`source=${source},`))))
+  assert.ok(!calls.some(a => isCloneHelper(a) && a.some(v => v.includes(`source=${source},`))))
 
 test('every mount but a writer-free read-only volume is a clone on both paths, readonly where the primary holds it so', async t => {
   const dir = hostDir(t)
@@ -570,7 +574,7 @@ function assertNeverShared(calls: readonly string[][], source: string): void {
   const holders = calls.filter(a => a[0] === 'run' && a.some(v => v.includes(`source=${source},`)))
   assert.ok(holders.length > 0, 'the mount was cloned')
   for (const argv of holders) {
-    assert.equal(argv[argv.indexOf('--entrypoint') + 1], 'cp')
+    assert.ok(isCloneHelper(argv))
     assert.deepEqual(flagValues(argv, '--network'), ['none'])
   }
 }

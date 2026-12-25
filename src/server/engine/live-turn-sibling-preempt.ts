@@ -9,6 +9,7 @@
  * are preempted: a newer sibling has not yet out-waited anything and keeps its own warm-cache window.
  */
 import { LLM_COUNTERS } from '../core/ports/llm-telemetry.ts'
+import { assertNever } from '../run-status.ts'
 import { ProviderFailureError } from '../runtime/llm/provider.ts'
 
 /** One in-flight provider attempt, tracked so a sibling's stall trip can preempt it. */
@@ -73,12 +74,34 @@ export type HopFailoverCounter =
   | typeof LLM_COUNTERS.profileFailovers
   | null
 
+/** Why a turn's attempt was discarded for another one (`failoverCause` of `v9.option7.provider_failover`). */
+export type HopCause =
+  /** The profile itself failed; the turn moves to the next one. */
+  | 'provider_fault'
+  /** A sibling's stall on the profile preempted this silent attempt. */
+  | 'sibling_preemption'
+  /** A lone-profile pool re-sends to the profile that failed. */
+  | 'same_profile_retry'
+
+export function hopCauseOf(single: boolean, preempted: boolean): HopCause {
+  if (preempted) return 'sibling_preemption'
+  return single ? 'same_profile_retry' : 'provider_fault'
+}
+
 /**
  * Counter for a discarded hop that has a next hop: a lone-profile re-send is a retry, a multi-profile hop a failover,
  * and a preempted hop counts nothing: the stalling turn already counted the cascade's ONE failover (`N+1` turns
  * switching off one provider fault never read as `N+1` independent failovers).
  */
-export function hopFailoverCounter(single: boolean, preempted: boolean): HopFailoverCounter {
-  if (preempted) return null
-  return single ? LLM_COUNTERS.retries : LLM_COUNTERS.profileFailovers
+export function hopFailoverCounter(cause: HopCause): HopFailoverCounter {
+  switch (cause) {
+    case 'provider_fault':
+      return LLM_COUNTERS.profileFailovers
+    case 'same_profile_retry':
+      return LLM_COUNTERS.retries
+    case 'sibling_preemption':
+      return null
+    default:
+      return assertNever(cause, 'Unknown hop cause')
+  }
 }

@@ -52,13 +52,15 @@ import { machineCode } from './prove-terminal-evidence.ts'
 import { wireSwapMint } from './prove-handle-subst.ts'
 import type { ProveConsoleBuffer } from './prove-console.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
+import { newRoundOrderClock, type RoundOrderClock } from './prove-host-order.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 import { ExploreStateError } from './prove-explore-state.ts'
 import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbox-api.ts'
 import type { BooleanOperandsMintRecord } from './prove-byte-parity.ts'
 import type { RoundSettlementIntent } from './prove-arm-plan.ts'
 import type { RoundRetryAfterPolicy } from './prove-rate-limit-probe.ts'
-import { ProveWsRequestError } from './prove-ws-external.ts'
+import { type CodingProveWsInput, ProveWsRequestError } from './prove-ws-external.ts'
+import type { SecretPlaceholderCustody } from './prove-secret-placeholders.ts'
 import type { SettleSeriesRecord } from './prove-settle-poll.ts'
 import type { RegisteredRejectCode } from '../leads/reject-codes/types.ts'
 import type {
@@ -235,6 +237,12 @@ export interface BooleanMintRecord {
   readonly challenge: HostMintedBooleanPairChallenge
 }
 
+/** A round's `kovo.ws` ordinal (its last minted id's) and planned inputs by exchange id (the anonymous control's plan). */
+export interface RoundWsLedger {
+  ordinal: number
+  readonly inputs: Map<string, CodingProveWsInput>
+}
+
 export interface RoundState {
   /** `0` = explore round: isolated ephemeral mint oracle, zero custody stamps, per-hop route-family leases. */
   readonly round: 0 | 1 | 2
@@ -251,6 +259,14 @@ export interface RoundState {
   /** Real broker OOB canaries minted this proof round (explore rounds mint none). */
   readonly oobMints: ProveOobMint[]
   seq: number
+  /** The round's ONE causal clock (`prove-host-order.ts`), shared by reference with every sub-round. */
+  readonly hostClock: RoundOrderClock
+  /** Subscribers of the round jar's rotations (`onRoundJarRotated`), shared with every sub-round: one session, one jar. */
+  readonly jarRotationListeners: Set<(origin: string) => void>
+  /** Every secret placeholder registry the round opened (`bindRoundSecretCustody`), shared with every sub-round. */
+  readonly secretCustody: SecretPlaceholderCustody[]
+  /** The round's `kovo.ws` conversations, shared with every sub-round: they mint ids under the one round session. */
+  readonly wsLedger: RoundWsLedger
   /** Script signal: aborted on timeout or when the script phase ends; NEVER re-armed (host phases own theirs). */
   readonly signal: AbortSignal
   /** The round's ONE deadline (script phase, cleanups, realm microtask drains), paused while queued for a lease. */
@@ -362,9 +378,13 @@ export interface RoundDbSnapshotLedger {
   createBracket: DbCreateBracket | null
 }
 
-/** Fresh, empty round-scoped browser-exec / websocket / proof-chain ledgers (spread into every new `RoundState`). */
+/** Fresh, empty round-scoped clock and browser-exec / websocket / proof-chain ledgers (spread into every new `RoundState`). */
 export const newRoundExecLedgers = (): Pick<
   RoundState,
+  | 'hostClock'
+  | 'jarRotationListeners'
+  | 'secretCustody'
+  | 'wsLedger'
   | 'browserAttestations'
   | 'browserExecNonces'
   | 'deltaMints'
@@ -376,6 +396,10 @@ export const newRoundExecLedgers = (): Pick<
   | 'fork'
   | 'jarSnapshots'
 > => ({
+  hostClock: newRoundOrderClock(),
+  jarRotationListeners: new Set(),
+  secretCustody: [],
+  wsLedger: { ordinal: 0, inputs: new Map() },
   browserAttestations: [],
   browserExecNonces: [],
   deltaMints: new Map(),
@@ -396,6 +420,34 @@ export const newRoundExecLedgers = (): Pick<
   fork: newSharedRoundForkLedger(),
   jarSnapshots: new Map(),
 })
+
+/** The ledgers a sub-round never shares silently: each caller names its own copy (or its parent's). */
+type SubRoundLedgers = Pick<
+  RoundState,
+  'exchanges' | 'canaries' | 'bindings' | 'browserAttestations'
+>
+
+/**
+ * THE sub-round constructor: `parent` under its `own` ledgers. The causal clock, jar-rotation listeners, secret
+ * custody and WebSocket ledger are the parent's objects, so the copy shares them; `seq` is a plain number that several channels increment in place, so it is
+ * bridged to the parent's (a copied value would mint colliding `seq` / `x<seq>` ids).
+ */
+export function subRoundOf(
+  parent: RoundState,
+  own: SubRoundLedgers,
+  onCounter: (name: string) => void,
+): RoundState {
+  const sub: RoundState = { ...parent, ...own }
+  Object.defineProperty(sub, 'seq', {
+    get: () => parent.seq,
+    set: (v: number) => {
+      parent.seq = v
+    },
+    enumerable: true,
+  })
+  onCounter('coding_prove.host_clock.sub_round_shared')
+  return sub
+}
 
 /**
  * Close every socket the round still holds and empty the set. Every close is attempted; close failures are

@@ -215,9 +215,9 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
   n === 0 ? [] : [{ key, text: `${key}=${n}` }]
 
 /**
- * The footer's segments in render order. Elided segments (`active_finders`, `active_provers`, `unassigned_leads`,
- * `uncollected_reports`, `transport_error_unresolved`, `reject_split`, `status_403`,
- * `board_leads`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill). `proves_run`,
+ * The footer's segments in render order. Elided segments (`active_finders`, `unassigned_leads`, `uncollected_reports`,
+ * `transport_error_unresolved`, `reject_split`, `status_403`,
+ * `board_leads`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill). `active_provers`, `proves_run`,
  * `dirs_touched` (`0/0` on a black-box run), `live_routes` and `verbs_sent` always render, zeros included.
  */
 export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
@@ -229,7 +229,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     { key: 'left', text: renderRunway(f) },
     { key: 'active_children', text: `active_children=${f.activeChildren}` },
     ...counted('active_finders', f.activeModes.finder),
-    ...counted('active_provers', f.activeModes.prover),
+    { key: 'active_provers', text: `active_provers=${f.activeModes.prover}` },
     ...counted('unassigned_leads', f.unassignedLeads),
     {
       key: 'idle_worker_slots',
