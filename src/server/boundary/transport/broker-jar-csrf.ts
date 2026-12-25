@@ -157,9 +157,9 @@ export function csrfCustodyKey(mapKey: string, custody: CsrfCustody): string {
 
 const FORM_ACTION_CUSTODY_SUFFIX = '\0form_action'
 
-/** Map key of the token a form submitting to `actionPath` on `origin` carries. */
-export const formActionCsrfKey = (origin: string, actionPath: string): string =>
-  `${origin}\0${actionPath}${FORM_ACTION_CUSTODY_SUFFIX}`
+/** Map key of the token a form submitting to `actionPath` on `on`'s origin carries. */
+export const formActionCsrfKey = (on: URL, actionPath: string): string =>
+  `${on.origin}\0${actionPath}${FORM_ACTION_CUSTODY_SUFFIX}`
 
 export const isFormActionCsrfKey = (mapKey: string): boolean =>
   mapKey.endsWith(FORM_ACTION_CUSTODY_SUFFIX)
@@ -328,7 +328,7 @@ function formActionCsrfOf(
     const [only] = echoed.values()
     if (only !== undefined && echoed.size === 1) return only
   }
-  const key = formActionCsrfKey(hop.url.origin, hop.url.pathname)
+  const key = formActionCsrfKey(hop.url, hop.url.pathname)
   const stamp = jarSessionPairStamp(jar, hop.url)
   const paired = (t: StoredCsrfToken | undefined): boolean => t?.pairStamp === stamp
   const [own, ...siblings] = maps.map(map => map.get(key))

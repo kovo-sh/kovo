@@ -166,7 +166,7 @@ export function captureJarCookiesAndCsrf(
     for (const { actionPath, ...field } of extractFormActionCsrf(body.mediaType, body.text, url))
       host.writeCsrf(
         jar,
-        formActionCsrfKey(url.origin, actionPath),
+        formActionCsrfKey(url, actionPath),
         { ...field, sourceKind: 'hidden_input' },
         opts,
       )
