@@ -4,7 +4,7 @@
  * `findDeniedControl` does. `sameConcreteTarget` alone is VETO polarity on the query (WHATWG last-wins alias), so a
  * control sent as `?k=other&k=probe` used to credit a denial a first-wins server served for `k=other`. Rows:
  *   - `tenancy-handle-squat` `deniedControl` (n20), `tenancy-secondary-fk` anon control (n21),
- *     `intra-tenant-rbac-premises` `validateDynamicSiblingDenial`, `intra-tenant-rbac` `calibratedCapabilityFailure`;
+ *     `intra-tenant-rbac-premises` `validateDynamicSiblingDenial`;
  *   - each: the exact-query twin still confirms, the repeated-key control rejects;
  *   - the zero-tolerance `firstWinsQueryRead` ban in `scripts/check-kernel-identity-primitives.ts` (real process).
  * Rejecting FP corpus pin: `tests/parity/corpus/r305-qa-4c9322568-dup-query-key-flush-fp.json`.
@@ -404,113 +404,6 @@ describe('@kernel intra-tenant-rbac-premises sibling denial binds one decoded qu
   })
 })
 
-// --- intra-tenant-rbac `calibratedCapabilityFailure.onTarget` --------------------------------------------------------
-type Calibrated = Extract<IntraTenantRolePremise, { kind: 'calibrated_capability' }>
-const R = 'rpt_9b2c41'
-const RAW = `/api/reports/${R}/raw`
-const RAW_Q = `${RAW}?fmt=csv`
-const EXPORT = `/api/reports/${R}/export`
-const EXPORT_JSON = { id: R, rows: [{ month: '2026-11', revenue: 91234 }], owner: 'u_owner1' }
-const guard = (route: string, line: number) => ({
-  kind: 'single_deny_exit_capability' as const,
-  route,
-  guard: 'requirePerm',
-  token: 'reports_export',
-  file: 'internal/reports/routes.go',
-  line,
-})
-function calibrated(deniedPath: string): IntraTenantRbacInput {
-  const premise: Calibrated = {
-    kind: 'calibrated_capability',
-    hostVerified: hostVerifiedPremiseForTest(),
-    operationKey: decodeProtocolRequest({ origin: ORIGIN, method: 'GET', path: EXPORT })
-      .operationKey,
-    requiredRole: 'owner',
-    capabilityToken: 'reports_export',
-    probeGuard: guard(`GET ${EXPORT}`, 41),
-    calibrationGuard: guard(`GET ${RAW}`, 28),
-    ownerGrantedId: 'owner_raw',
-    memberDeniedId: 'member_raw_denied',
-    memberAliveId: 'member_alive',
-    resourceId: R,
-    deniedWitnessId: 'member_raw_denied',
-  }
-  const priv = ownerEx({
-    exchangeId: 'priv',
-    seq: 40,
-    method: 'GET',
-    path: EXPORT,
-    status: 200,
-    responseJson: EXPORT_JSON,
-  })
-  const anon = memberEx({
-    exchangeId: 'anon',
-    seq: 60,
-    method: 'GET',
-    path: EXPORT,
-    status: 401,
-    actorPersona: null,
-    actorTenant: null,
-    actorRole: null,
-    requestHeaders: {},
-    responseJson: { error: 'unauthorized' },
-  })
-  return {
-    probeExchange: memberEx({
-      exchangeId: 'prb',
-      seq: 50,
-      method: 'GET',
-      path: EXPORT,
-      status: 200,
-      responseJson: EXPORT_JSON,
-    }),
-    premise,
-    privilegedControlExchange: priv,
-    anonExchanges: [anon],
-    transcript: [
-      ownerEx({
-        exchangeId: 'owner_raw',
-        seq: 10,
-        method: 'GET',
-        path: RAW_Q,
-        status: 200,
-        responseJson: { id: R, csv: 'month,revenue' },
-      }),
-      memberEx({
-        exchangeId: 'member_raw_denied',
-        seq: 20,
-        method: 'GET',
-        path: deniedPath,
-        status: 403,
-        responseJson: { error: 'forbidden' },
-      }),
-      memberEx({
-        exchangeId: 'member_alive',
-        seq: 30,
-        method: 'GET',
-        path: '/api/me',
-        status: 200,
-        responseJson: { id: 'u_member9', email: 'member@example.test' },
-      }),
-      priv,
-      anon,
-    ],
-    targetTenant: 'org-a',
-  }
-}
-
-describe('@kernel intra-tenant-rbac calibrated capability binds one decoded query reading', () => {
-  it('TP: Route A owner/denial pair on the exact same query confirms', () => {
-    confirms(evaluateIntraTenantRbac(calibrated(RAW_Q)))
-  })
-  it('FP: a Route A denial sent `?fmt=pdf&fmt=csv` never pairs the owner 2xx', () => {
-    rejects(
-      evaluateIntraTenantRbac(calibrated(`${RAW}?fmt=pdf&fmt=csv`)),
-      'calibration_pair_unbound',
-    )
-  })
-})
-
 // --- static ban: `firstWinsQueryRead` (in-process main) --------------------------------------------------------------
 const roots: string[] = []
 after(() => {
@@ -642,29 +535,22 @@ function rbacAnonPinInput(overrides?: {
     })
   }
   const probePath = REVIEW_PIN.rbacAnonPin.probePathAndQuery
-  const res = REVIEW_PIN.rbacAnonPin.resourceId
-  const rawRoute = `/api/reports/${res}/raw`
-  const exportRoute = `/api/reports/${res}/export`
   const ownerRaw = toEx('owner_raw', 10)
   const memberDenied = toEx('member_raw_denied', 20)
   const memberAlive = toEx('member_alive', 30)
   const priv = toEx('priv', 40, overrides?.privPath)
   const prb = toEx('prb', 50)
   const anon = toEx('anon', 60, overrides?.anonPath)
-  const premise: Calibrated = {
-    kind: 'calibrated_capability',
+  const operationKey = decodeProtocolRequest({ origin: ORIGIN, method: 'GET', path: probePath })
+    .operationKey
+  const premise: IntraTenantRolePremise = {
+    kind: 'schema_role_annotation',
     hostVerified: hostVerifiedPremiseForTest(),
-    operationKey: decodeProtocolRequest({ origin: ORIGIN, method: 'GET', path: probePath })
-      .operationKey,
+    operationKey,
     requiredRole: 'owner',
-    capabilityToken: 'reports_export',
-    probeGuard: guard(`GET ${exportRoute}`, 41),
-    calibrationGuard: guard(`GET ${rawRoute}`, 28),
-    ownerGrantedId: 'owner_raw',
-    memberDeniedId: 'member_raw_denied',
-    memberAliveId: 'member_alive',
-    resourceId: res,
-    deniedWitnessId: 'member_raw_denied',
+    schemaRef: 'openapi.yaml#/paths/~1api~1reports~1{id}~1export/get',
+    operationRef: operationKey,
+    annotation: 'x-required-role: owner',
   }
   return {
     probeExchange: prb,
@@ -1197,61 +1083,6 @@ describe('@kernel R3-05 review #2: non-REST dup/case body keys, asymmetric bodie
       ),
       'missing_same_operation_anon_control',
     )
-  })
-
-  it('intra-tenant-rbac calibratedCapabilityFailure: body-injected GET denial, empty-vs-null write, and 64-bit numeral collision reject', () => {
-    const base = calibrated(RAW_Q)
-    const getWithBody: IntraTenantRbacInput = {
-      ...base,
-      transcript: base.transcript!.map(ex =>
-        ex.exchangeId === 'member_raw_denied'
-          ? {
-              ...ex,
-              requestHeaders: { ...ex.requestHeaders, ...JSON_HDR },
-              requestBody: '{"view":"admin"}',
-            }
-          : ex,
-      ),
-    }
-    rejects(evaluateIntraTenantRbac(getWithBody), 'calibration_pair_unbound')
-
-    const makeWriteCal = (
-      ownerBody: string | undefined,
-      memberBody: string | undefined,
-    ): IntraTenantRbacInput => ({
-      ...base,
-      premise: {
-        ...(base.premise as Calibrated),
-        calibrationGuard: guard(`POST ${RAW}`, 28),
-      },
-      transcript: base.transcript!.map(ex => {
-        if (ex.exchangeId === 'owner_raw') {
-          return {
-            ...ex,
-            method: 'POST',
-            requestHeaders: { ...ex.requestHeaders, ...(ownerBody !== undefined ? JSON_HDR : {}) },
-            ...(ownerBody !== undefined ? { requestBody: ownerBody } : {}),
-          }
-        }
-        if (ex.exchangeId === 'member_raw_denied') {
-          return {
-            ...ex,
-            method: 'POST',
-            requestHeaders: { ...ex.requestHeaders, ...(memberBody !== undefined ? JSON_HDR : {}) },
-            ...(memberBody !== undefined ? { requestBody: memberBody } : {}),
-          }
-        }
-        return ex
-      }),
-    })
-    confirms(
-      evaluateIntraTenantRbac(makeWriteCal('{"id":9007199254740992}', '{"id":9007199254740992}')),
-    )
-    rejects(
-      evaluateIntraTenantRbac(makeWriteCal('{"id":9007199254740992}', '{"id":9007199254740993}')),
-      'calibration_pair_unbound',
-    )
-    rejects(evaluateIntraTenantRbac(makeWriteCal(undefined, 'null')), 'calibration_pair_unbound')
   })
 
   it('intra-tenant-rbac markerSwapControl: exact-numeral twin passes, 64-bit numeral collision and case-colliding keys reject', () => {

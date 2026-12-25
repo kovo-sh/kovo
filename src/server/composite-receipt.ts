@@ -51,6 +51,5 @@ export type { TerminalContractKind } from './v8-oracle-hydrate.ts'
 export { sha256Hex, signHostRecord, verifyHostRecordSignature } from './kernel/invariants/index.ts'
 export {
   UNIVERSAL_EVIDENCE_PRIMITIVES,
-  resolveUniversalPrimitive,
   type UniversalEvidencePrimitive,
 } from './v8-oracle-families.ts'

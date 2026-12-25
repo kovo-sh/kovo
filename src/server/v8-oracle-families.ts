@@ -22,7 +22,6 @@ export {
   isJobOrHandleStub,
   hasSubstantivePayload,
   UNIVERSAL_EVIDENCE_PRIMITIVES,
-  resolveUniversalPrimitive,
   isMaskedReadPayload,
   distinctSurfaceCount,
   evaluateJsonPathNumber,

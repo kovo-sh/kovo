@@ -11,9 +11,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { extractPrgRedirectId } from '../src/server/kernel/oracles/tenancy-location-id.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { redirectCreatedSetupOf } from '../src/server/verify/coding-prove/prove-redirect-create.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -170,16 +167,6 @@ describe('HTML PRG created id: true positives', () => {
       }),
       'confirmed',
     )
-  })
-  it('the canary token containing the id digit never counts as a request mention (whole-token custody)', () => {
-    const { create, all } = round()
-    const g = buildOracleFactGraph(all, [])
-    const mf = g.exchangesById.get(oracleFactId(create))!
-    assert.deepEqual(extractPrgRedirectId(mf, g.exchanges), {
-      id: '4',
-      segments: ['edit', '4'],
-      index: 1,
-    })
   })
 })
 

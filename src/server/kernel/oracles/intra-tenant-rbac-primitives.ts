@@ -98,37 +98,8 @@ export type IntraTenantRolePremise =
             readonly effectKind: RoleDefiningEffectKind
             readonly changedField: string
           }
-        | CalibratedCapabilityPremise
       ))
   | DynamicRolePremise
-/** C68-W2-K3 (h1): a verified `SingleDenyExitCapabilityFact` applied to one route (`RouteGuardBinding`). */
-export type CapabilityGuardBinding = {
-  readonly kind: 'single_deny_exit_capability'
-  /** `METHOD /template` of the bound route (compared to the fact's decoded method and path template). */
-  readonly route: string
-  readonly guard: string
-  readonly token: string
-  readonly file: string
-  readonly line: number
-}
-/**
- * C68-W2-K3 (h1) calibrated opaque capability: `requiredRole` is the role of the principal that Route A's guard over
- * the opaque token `T` served, while the probe principal was denied there. Route B (the probe) carries the same guard
- * over `T`, and the probe principal holds a pre-probe Route A denial bound to Route B's resource.
- */
-export type CalibratedCapabilityPremise = {
-  readonly kind: 'calibrated_capability'
-  /** Opaque token `T`: byte-compared across guard facts only, never matched against role names. */
-  readonly capabilityToken: string
-  readonly probeGuard: CapabilityGuardBinding
-  readonly calibrationGuard: CapabilityGuardBinding
-  readonly ownerGrantedId: string
-  readonly memberDeniedId: string
-  readonly memberAliveId: string
-  /** Route B's resource: the probe's and witness's leaf segment under the same canonical resource path prefix. */
-  readonly resourceId: string
-  readonly deniedWitnessId: string
-}
 /** Moved to `kernel/support/rbac-wire-principal.ts` (rank-2); re-exported for existing callers. */
 export type { IntraTenantRbacExchange }
 export type Ex = IntraTenantRbacExchange

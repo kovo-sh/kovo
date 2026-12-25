@@ -11,9 +11,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { extractPrgRedirectId } from '../src/server/kernel/oracles/tenancy-location-id.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 
 const ORIGIN = 'http://127.0.0.1:4417'
 const CANARY = 'kovo_tc_4c7e1a9d3b6f48a2c0e5d8b1f7a3c962'
@@ -151,16 +148,13 @@ function readVerdict(r: ReadRound): string {
 const UNBOUND = 'victim_object_binding_missing'
 const UNSCOPED = 'collection_audience_unscoped'
 
-/** `extractPrgRedirectId` over a lone owner `POST path -> 302 loc` after `earlier`. */
-function prgId(path: string, loc: string, earlier: readonly Spec[] = []) {
-  const all = [...earlier.map(ex), ex(create(loc, path))]
-  const g = buildOracleFactGraph(all, [])
-  return extractPrgRedirectId(g.exchangesById.get(oracleFactId(all.at(-1)!))!, g.exchanges)
-}
-
 // 1: POST /en/123/items -> 302 /en/123/items/9876 (an id-bearing POST prefix is inherited scope).
-const prefixRound = (loc: string, o: Partial<ReadRound> = {}): ReadRound => ({
-  setup: create(loc, '/en/123/items'),
+const prefixRound = (
+  loc: string,
+  o: Partial<ReadRound> = {},
+  post = '/en/123/items',
+): ReadRound => ({
+  setup: create(loc, post),
   owner: [own('follow', 11, loc, page(CANARY)), own('readback', 12, loc, page(CANARY))],
   probe: { path: loc },
   ...o,
@@ -168,13 +162,11 @@ const prefixRound = (loc: string, o: Partial<ReadRound> = {}): ReadRound => ({
 describe('PRG fresh-segment diff against the POST path', () => {
   it('binds the one fresh segment below an id-bearing POST prefix', () => {
     assert.equal(readVerdict(prefixRound('/en/123/items/9876')), 'confirmed')
-    assert.deepEqual(prgId('/en/123/items', '/en/123/items/9876'), {
-      id: '9876',
-      segments: ['en', '123', 'items', '9876'],
-      index: 3,
-    })
-    assert.equal(prgId('/v1/items', '/v1/items/42')?.id, '42')
-    assert.equal(prgId('/parent/10/child/', '/parent/10/child/77/')?.id, '77')
+    assert.equal(readVerdict(prefixRound('/v1/items/42', {}, '/v1/items')), 'confirmed')
+    assert.equal(
+      readVerdict(prefixRound('/parent/10/child/77/', {}, '/parent/10/child/')),
+      'confirmed',
+    )
   })
   it('a redirect to a pre-existing id (linked before the create) rejects', () => {
     const earlier = [
@@ -187,10 +179,12 @@ describe('PRG fresh-segment diff against the POST path', () => {
   })
   it('two fresh digit segments, a re-placed POST id or no fresh segment rejects', () => {
     assert.equal(readVerdict(prefixRound('/en/123/items/9876/55')), UNBOUND)
-    assert.equal(prgId('/en/123/items', '/en/123/items/9876/55'), null)
-    assert.equal(prgId('/a/1/b', '/c/1/d/9'), null)
-    assert.equal(prgId('/teams/5/join', '/teams/5/'), null)
-    assert.equal(prgId('/en/123/items', '/en/124/items/9876'), null)
+    assert.equal(readVerdict(prefixRound('/c/1/d/9', {}, '/a/1/b')), UNBOUND)
+    assert.equal(
+      readVerdict(prefixRound('/teams/5/', {}, '/teams/5/join')),
+      'victim_anchor_public_or_shared',
+    )
+    assert.equal(readVerdict(prefixRound('/en/124/items/9876')), UNBOUND)
   })
 })
 
