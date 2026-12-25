@@ -167,7 +167,11 @@ describe('browser_csrf when the page never gets the answer (real Chromium)', () 
       if (chromiumGap) return t.skip(chromiumGap)
       const { app, result, detail } = await run(t, 'session', 'None')
       assert.equal(result.confirmed, true, detail)
-      assert.equal(app.state.writes, 2, 'only the victim arm wrote, on each of the two proof rounds')
+      assert.equal(
+        app.state.writes,
+        2,
+        'only the victim arm wrote, on each of the two proof rounds',
+      )
     })
 
     for (const [name, accepts, sameSite, reason] of [
