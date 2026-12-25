@@ -128,6 +128,14 @@ describe('form-scoped markup issuance', () => {
 })
 
 describe('lossless wire body', () => {
+  it('a JSON data block issues its token at any nesting depth the target picks', () => {
+    const depth = 50_000
+    const data = `${'['.repeat(depth)}{"t":"${TOKEN}"}${']'.repeat(depth)}`
+    const page: Hop = { html: `<script type="application/json">${data}</script>` }
+    const control: Hop = { form: 'theme=dark', headers: { 'X-Session-Csrf': TOKEN } }
+    assert.equal(stateOf(page, control, dropped), 'missing')
+  })
+
   it('keeps every repeated JSON key in wire order and rejects malformed text', () => {
     assert.deepEqual(losslessJsonOf('{"t":"a","t":"b"}'), {
       members: [

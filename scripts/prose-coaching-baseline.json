@@ -4,10 +4,6 @@
     "reject-code-prose-map": [],
     "open-prose-dictionary": [
       "src/server/engine/coding-swarm/tool-surface.ts#BASH_TOOL/function/parameters/properties/stdin/description@dee68ee15e332e5daebbfb452c371f823e6fff4334146696fe941c2c636296e6",
-      "src/server/verify/coding-prove/prove-lossless-wire-body.ts#JSON_ESCAPES/f@ef6cbd2161eaea7943ce8693b9824d23d1793ffb1c0fca05b600d3899b44c977",
-      "src/server/verify/coding-prove/prove-lossless-wire-body.ts#JSON_ESCAPES/n@01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
-      "src/server/verify/coding-prove/prove-lossless-wire-body.ts#JSON_ESCAPES/r@9d1e0e2d9459d06523ad13e28a4093c2316baafe7aec5b25f30eba2e113599c4",
-      "src/server/verify/coding-prove/prove-lossless-wire-body.ts#JSON_ESCAPES/t@2b4c342f5433ebe591a1da77e013d1b72475562d48578dca8b84bac6651c3cb9",
       "src/server/verify/coding-prove/sdk-surface-spec.ts#EXCHANGE_ROLES/afterRead@27ace380e00c6ef9dcb4bf09a01561800f7719f005f5269123b3c4f44ea3d911",
       "src/server/verify/coding-prove/sdk-surface-spec.ts#EXCHANGE_ROLES/aliveAfter@583162ec2e4eadf2419b538fcadae8c893d38ac90f0a8d25691fbce964067e85",
       "src/server/verify/coding-prove/sdk-surface-spec.ts#EXCHANGE_ROLES/aliveBefore@c31cb363df8445d8fd237a7ca80d6cdf09ab00899137bda5ce9b7329299376c7",
