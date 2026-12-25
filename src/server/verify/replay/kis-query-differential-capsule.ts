@@ -3,9 +3,9 @@
  * `store_then_trigger`) `settleQueryDifferentialRound` judged, carried verbatim as the `scenario` capsule of its own
  * family, so an offline replay re-derives the live verdict and reject code.
  *
- * Tier 1 replay and diagnosis only. The kernel's round names no actor, so the capsule projects NO fact view
- * (`capsuleFactViewOf` -> `[]`): an actor-less arm would read as an anonymous serve, and a row without its probe fact
- * can neither open a lead, refute one, nor mark its operation attempted (`lead-admission.ts`).
+ * The kernel's round names no actor, so every arm of its fact view is marked `actorless_capsule`
+ * ({@link queryDiffFactOf}): it never reads as an anonymous serve, and the capsule can neither open a lead, refute one,
+ * nor mark its operation attempted (`lead-admission.ts`).
  */
 import type {
   QueryDiffExchange,
@@ -20,7 +20,14 @@ import type {
 import { settleQueryDifferentialRound } from '../../kernel/index.ts'
 import { isRec, mapQueryDiffExchanges } from './kis-capsule-arms.ts'
 import type { KisScenarioSnapshotV1 } from './kis-extended-capsules.ts'
-import type { KisCanary, KisCaptureMeta, KisKernelResult } from './kernel-input-snapshot.ts'
+import type {
+  KisCanary,
+  KisCaptureMeta,
+  KisFact,
+  KisKernelResult,
+} from './kernel-input-snapshot.ts'
+import { kisArmIdentityOf } from './kis-arm-identity.ts'
+import type { ArmIdentitySchema } from '../../core/ports/arm-identity-port.ts'
 
 const ARM_NAMES: readonly QuotientArmName[] = [
   'base_1',
@@ -41,6 +48,36 @@ export function queryDiffExchangesOf(round: QueryDiffRound): readonly QueryDiffE
   const out: QueryDiffExchange[] = []
   mapQueryDiffExchanges(round, e => (out.push(e), e))
   return out
+}
+
+/** One sealed arm as a fact with no actor; `null`: no origin, status or absolute path (`line`) was recorded. */
+export function queryDiffFactOf(
+  e: QueryDiffExchange,
+  line: Pick<KisFact, 'path' | 'query' | 'queryPairs'> | null,
+  schema: ArmIdentitySchema,
+): KisFact | null {
+  if (!e.origin || line === null || typeof e.status !== 'number') return null
+  const requestBody = e.requestBody ?? e.requestJson
+  return {
+    exchangeId: e.exchangeId,
+    seq: null,
+    origin: e.origin,
+    method: e.method,
+    ...line,
+    ...(e.requestHeaders ? { requestHeaders: { ...e.requestHeaders } } : {}),
+    ...(requestBody !== undefined && requestBody !== null ? { requestBody } : {}),
+    status: e.status,
+    ...(e.responseHeaders ? { responseHeaders: { ...e.responseHeaders } } : {}),
+    ...(typeof e.responseBody === 'string' ? { responseBody: e.responseBody } : {}),
+    ...(e.responseJson !== undefined ? { responseJson: e.responseJson } : {}),
+    actorPersona: null,
+    actorTenant: null,
+    anonServeEligibility: 'actorless_capsule',
+    ...kisArmIdentityOf(e, schema),
+    ...(e.stamp.kind === 'stamped'
+      ? { sentOrder: e.stamp.span.startOrder, doneOrder: e.stamp.span.endOrder }
+      : {}),
+  }
 }
 
 /** The round's host-minted operand words: each rides the wire on its own, so each is its own shielded canary. */

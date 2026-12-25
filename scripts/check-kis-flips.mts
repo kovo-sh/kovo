@@ -49,6 +49,8 @@ function tally() {
     unsupportedSnapshots: 0,
     /** `custody: 'host_gap'` rows: rounds the host rejected before any kernel ran, so there is no verdict to replay. */
     hostGapSnapshots: 0,
+    /** `custody: 'kernel_direct'` rows: rounds a codec-less kernel judged, so there is no recorded input to replay. */
+    kernelDirectSnapshots: 0,
     remainingVetoes: {} as Record<string, number>,
   }
 }
@@ -108,6 +110,7 @@ function replayDatabase(path: string, t: Tally, changes: KisFlipChange[]): void 
     )
     if (after === null) {
       if (s.custody === 'host_gap') ++t.hostGapSnapshots
+      else if (s.custody === 'kernel_direct') ++t.kernelDirectSnapshots
       else ++t.unsupportedSnapshots
       continue
     }
@@ -246,6 +249,10 @@ function render(report: Report): string {
   }
   if (totals.hostGapSnapshots > 0)
     lines.push(`Host gaps (no kernel verdict to replay): ${totals.hostGapSnapshots} snapshots.`)
+  if (totals.kernelDirectSnapshots > 0)
+    lines.push(
+      `Codec-less kernel rounds (no recorded input to replay): ${totals.kernelDirectSnapshots} snapshots.`,
+    )
   for (const c of report.changes) {
     lines.push(
       `${c.kind.toUpperCase()} ${c.app} ${c.oracle} ${c.opId ?? '-'}: ${c.beforeRejectCode ?? 'confirmed'} -> ` +

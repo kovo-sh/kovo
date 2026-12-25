@@ -37,6 +37,7 @@ import {
 } from '../../verify/adjudicator/v11-claim-adjudicator.ts'
 import {
   captureHostGapSnapshot,
+  captureKernelDirectSnapshot,
   type HostGapRound,
 } from '../../verify/replay/kis-host-gap-capsule.ts'
 import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
@@ -45,10 +46,6 @@ import {
   type KernelInputSnapshotV1,
 } from '../../verify/replay/kernel-input-snapshot.ts'
 import { kisInsertExchangeResolver } from '../../verify/replay/kis-v3-store-codec.ts'
-import {
-  classifyKernelRejectCode,
-  isHardDropRejectClass,
-} from '../../verify/leads/reject-lattice.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { LiveRoleDenialLedger } from '../live-role-denial-ledger.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -142,9 +139,9 @@ export interface SeamKernelSnapshots {
   readonly port: ProveKernelSnapshotPort
   readonly linkage: SeamKisLinkage
   /**
-   * Seal the standing rejection of one settled proof as a `custody: 'host_gap'` capsule, unless a kernel capsule
-   * already holds the round, or a codec-less kernel judged it and its reject class can carry no review lead. Called
-   * once per final verdict, never from inside a settlement arm.
+   * Seal the standing rejection of one settled proof as a non-codec capsule (`kernel_direct`: a codec-less kernel judged
+   * it; `host_gap`: none did), unless a kernel capsule already holds the round. Called once per final verdict, never
+   * from inside a settlement arm.
    */
   readonly captureHostGap: (round: HostGapRound) => void
 }
@@ -165,7 +162,7 @@ export function seamKernelSnapshotPort(
   // Run-scoped: owned by the run's kernel port and released with it; entries bounded by `ceilingBytes`.
   const byProbe = new Map<string, KisSnapshotId>()
   // Probes a codec-less kernel evaluation judged (one per evaluation, released with the port). No kernel capsule exists
-  // for them: `captureHostGap` seals their round only when its rejection can still carry a review lead.
+  // for them: `captureHostGap` seals their rejected round under `kernel_direct` custody.
   const directEvaluatedProbes = new Set<string>()
   // c111 W0-B: content-addressed bodies already stored for the run (each counted once; bounded by `ceilingBytes`).
   const storedDigests = new Set<string>()
@@ -253,15 +250,14 @@ export function seamKernelSnapshotPort(
     // A kernel may judge a round on another of its exchanges than the decisive probe: that round is no host gap either.
     const judgedIn = (probes: { has(id: string): boolean }): boolean =>
       round.claims.transcript?.some(id => probes.has(id)) ?? false
-    // A codec-less kernel left no capsule: a rejection the lead selector may admit (a premise gap, a custody block)
-    // keeps its wire facts here, or the lead would vanish without a drop reason.
-    const leadless = isHardDropRejectClass(classifyKernelRejectCode(round.reasonCode))
-    if (judgedIn(byProbe) || (leadless && judgedIn(directEvaluatedProbes)))
-      return bump('kis.host_gap.kernel_sealed')
+    if (judgedIn(byProbe)) return bump('kis.host_gap.kernel_sealed')
+    const [custody, capture] = judgedIn(directEvaluatedProbes)
+      ? (['kernel_direct', captureKernelDirectSnapshot] as const)
+      : (['host_gap', captureHostGapSnapshot] as const)
     persistV11Kis({ kisSink: getSink(), personas }, round.oracle, ps =>
-      captureHostGapSnapshot(round, { personas: ps }),
+      capture(round, { personas: ps }),
     )
-    bump(byProbe.has(round.claims.probe) ? 'kis.host_gap.captured' : 'kis.host_gap.not_persisted')
+    bump(`kis.${custody}.${byProbe.has(round.claims.probe) ? 'captured' : 'not_persisted'}`)
   }
   return { port, linkage, captureHostGap }
 }

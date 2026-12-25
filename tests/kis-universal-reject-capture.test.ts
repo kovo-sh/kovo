@@ -4,7 +4,9 @@
  *     filter) AND rejected (parameterized clean twin), and its activation counter fires;
  *   - those capsules stay Tier 1 diagnosis: they open no lead and mark no operation attempted;
  *   - both capsules round-trip losslessly through `readKernelInputSnapshot`, and a malformed one is refused;
- *   - `check-kis-flips` counts host gaps apart, never as a veto shift.
+ *   - a query-differential capsule projects its sealed arms as actorless facts, which never read as anonymous serves;
+ *   - a causal capsule keeps the kernel's leaf reason; a browser-only round is sealed on its WireTap document load;
+ *   - `check-kis-flips` counts host gaps and codec-less kernel rounds apart, never as a veto shift.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -13,14 +15,27 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { settleQueryDifferentialRound } from '../src/server/kernel/index.ts'
+import {
+  settleQueryDifferentialRound,
+  type CausalProofFacadeResult,
+} from '../src/server/kernel/index.ts'
 import type { KernelInputSnapshotInsert } from '../src/server/store.ts'
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { createWireLeadAccumulator } from '../src/server/verify/leads/lead-admission.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
-import { anonVetoScopeOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
+import {
+  anonVetoScopeOf,
+  isAnonymousKisFact,
+} from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import { captureQueryDifferentialSnapshot } from '../src/server/verify/replay/kis-query-differential-capsule.ts'
-import { captureHostGapSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
+import {
+  captureHostGapSnapshot,
+  captureKernelDirectSnapshot,
+} from '../src/server/verify/replay/kis-host-gap-capsule.ts'
+import {
+  causalKisVerdictOf,
+  causalLeafReasonOf,
+} from '../src/server/verify/replay/kis-causal-capsule.ts'
 import {
   inlineKernelInputSnapshot,
   readKernelInputSnapshot,
@@ -38,6 +53,13 @@ import {
   createSeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { browserBinding } from './helpers/brokered-visit-driver.ts'
+import {
+  loopbackKisCapture,
+  loopbackProveHost,
+  startJsonFixture,
+  type LoopbackProveHostPorts,
+} from './helpers/universal-prove-loopback.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const TOKEN = 'reader-token-5d1f0c7be2'
@@ -63,7 +85,7 @@ const differential = (path: string) => `
   await get(bp.falseArm);
 `
 
-function hostGap(): KernelInputSnapshotV1 {
+function hostGap(capture = captureHostGapSnapshot): KernelInputSnapshotV1 {
   const fact = {
     seq: 1,
     origin: 'http://127.0.0.1:4000',
@@ -74,7 +96,7 @@ function hostGap(): KernelInputSnapshotV1 {
     responseBody: '{"ok":true}',
     actorTenant: 'tenant-b',
   }
-  return captureHostGapSnapshot(
+  return capture(
     {
       oracle: 'tenancy_canary',
       reasonCode: 'causal_write_unarmed',
@@ -161,6 +183,17 @@ test('judgeKernelWithKis captures query_differential live: replayable, secret-fr
     assert.ok(!JSON.stringify(inlineKernelInputSnapshot(snapshot)).includes(TOKEN))
     assert.deepEqual(reread(inlineKernelInputSnapshot(snapshot)), { ...read, storage: 'v2_tagged' })
     leads.add({ id: row.id, snapshot })
+    // The sealed arms are readable facts, and none of them (all 2xx, no persona) is an anonymous serve.
+    assert.deepEqual(
+      snapshot.facts.map(f => f.exchangeId),
+      snapshot.claims.transcript,
+    )
+    assert.ok(snapshot.facts.some(f => f.exchangeId === snapshot.claims.probe))
+    for (const f of snapshot.facts) {
+      assert.deepEqual([f.origin, f.status], [target, 200])
+      assert.equal(f.anonServeEligibility, 'actorless_capsule')
+      assert.equal(isAnonymousKisFact(snapshot, f), false)
+    }
   }
   assert.deepEqual(leads.attemptedOperations(), [], 'explore_unproved is never suppressed')
   const selection = leads.select([])
@@ -204,6 +237,158 @@ test('a stored store -> trigger round replays its live verdict from the persiste
   )
 })
 
+test('an actorless arm never makes a public object of the route an authenticated lead probed', async t => {
+  const round = await storedRound(
+    await storeTarget(t, labelTwin('stored_label_exact')),
+    hostDraw(),
+  )
+  const { read } = persisted(
+    captureQueryDifferentialSnapshot(round, settleQueryDifferentialRound(round)),
+  )
+  assert.ok(read.ok && 'baselines' in round)
+  const arm = read.snapshot.facts.find(f => f.exchangeId === round.baselines[0].trigger.exchangeId)
+  assert.ok(arm)
+  const selectWith = (facts: (typeof arm)[]) => {
+    const leads = createWireLeadAccumulator()
+    const probe = { ...arm, exchangeId: 'authed', actorPersona: 'member-b', actorTenant: 'tenant-b' }
+    const { anonServeEligibility: _, ...authed } = probe
+    const lead = hostGap()
+    leads.add({
+      id: 'lead',
+      snapshot: {
+        ...lead,
+        facts: [authed],
+        claims: { ...lead.claims, probe: 'authed', transcript: ['authed'] },
+      } as KernelInputSnapshotV1,
+    })
+    leads.add({ id: 'round', snapshot: { ...read.snapshot, facts } as KernelInputSnapshotV1 })
+    const { leads: admitted, drops } = leads.select([])
+    return [admitted.length, drops.get('operation_anon_2xx') ?? 0]
+  }
+  const { anonServeEligibility: _, ...anonymous } = arm
+  assert.deepEqual(selectWith([...read.snapshot.facts]), [1, 0])
+  // Non-vacuous: the same arms read as anonymous serves would veto the lead.
+  const poisoned = read.snapshot.facts.map(({ anonServeEligibility: _tag, ...f }) => f)
+  assert.deepEqual(selectWith([anonymous, ...poisoned]), [0, 1])
+})
+
+test('a query-differential arm with no recorded origin or status projects no fact', async t => {
+  const round = await storedRound(
+    await storeTarget(t, labelTwin('stored_label_exact')),
+    hostDraw(),
+  )
+  assert.ok('baselines' in round)
+  const [first, second] = round.baselines
+  const cut = {
+    ...round,
+    baselines: [
+      {
+        store: { ...first.store, origin: undefined },
+        trigger: { ...first.trigger, status: undefined },
+      },
+      second,
+    ] as const,
+  }
+  const { read } = persisted(captureQueryDifferentialSnapshot(cut, settleQueryDifferentialRound(cut)))
+  assert.ok(read.ok)
+  const ids = read.snapshot.facts.map(f => f.exchangeId)
+  assert.ok(!ids.includes(first.store.exchangeId) && !ids.includes(first.trigger.exchangeId))
+  assert.ok(ids.includes(second.store.exchangeId))
+})
+
+test('causalLeafReasonOf keeps the leaf reason apart from the 3-field verdict', () => {
+  const miss = (unsat: object) =>
+    ({
+      ...{ ok: false, confirmed: false, family: 'browser_exec' },
+      ...{ rejectCode: 'causal_boundary_uncontrolled', unsat },
+    }) as unknown as CausalProofFacadeResult
+  const primitive = (reason: string) => miss({ kind: 'primitive', primitive: 'neg_control', reason })
+  assert.equal(causalLeafReasonOf(primitive('control_not_denied:x-9')), 'control_not_denied')
+  assert.equal(
+    causalLeafReasonOf(miss({ kind: 'adapter', family: 'browser_exec', reason: 'twin_fired' })),
+    'twin_fired',
+  )
+  assert.equal(causalLeafReasonOf(miss({ cause: { kind: 'before' }, code: 'c' })), null)
+  assert.deepEqual(Object.keys(causalKisVerdictOf(primitive('a:b'))).sort(), [
+    'confirmed',
+    'reason',
+    'reasonCode',
+  ])
+})
+
+const VIEWER = [{ handle: 'viewer', tenant: 't-a', role: 'member', token: 'sess-viewer-41d0b7' }]
+type BrowserPort = NonNullable<LoopbackProveHostPorts['browserPort']>
+
+/** One rejected browser-only round: two visits, no `kovo.http` hop. */
+async function browserOnlyGap(t: TestContext, wrap: (inner: BrowserPort) => BrowserPort) {
+  const origin = await startJsonFixture(t, VIEWER, () => [200, { page: 'plain' }])
+  const { host, factLog } = loopbackProveHost(t, origin, VIEWER, {
+    kernelSnapshots: loopbackKisCapture(origin, VIEWER).port,
+    browserPort: wrap(browserBinding(origin)),
+  })
+  const { outcome, hostGap } = await host.runProofScriptDecisive({
+    oracle: 'xss_reflected',
+    script: `
+      const n = kovo.mint('browserExecNonce')
+      await kovo.browser.visit('viewer', '/search?q=plain', { attestationNonce: n, role: 'control' })
+      await kovo.browser.visit('viewer', '/search?q=' + n, { attestationNonce: n, role: 'probe' })`,
+  })
+  assert.equal(outcome.confirmed, false, JSON.stringify(outcome))
+  return { hostGap, factLog }
+}
+
+test('a browser-only round is sealed on its WireTap document load, never on a page-reported URL', async t => {
+  const { hostGap, factLog } = await browserOnlyGap(t, inner => inner)
+  assert.ok(hostGap !== null)
+  const { claims, facts } = hostGap
+  const probe = facts.find(f => f.exchangeId === claims.probe)
+  assert.equal(probe?.path, '/search')
+  assert.notEqual(probe?.query?.['q'], 'plain')
+  assert.equal(probe?.actorPersona, 'viewer')
+  assert.ok(factLog.getExchange(claims.probe), 'the probe is a sealed run exchange')
+  assert.equal(claims.controls.length, 1)
+  assert.ok(claims.transcript?.includes(claims.probe))
+  assert.ok(!claims.priorRunGrants?.includes(claims.probe))
+  const { read } = persisted(captureHostGapSnapshot(hostGap))
+  assert.ok(read.ok, 'unreadable === 0')
+
+  // The same visits whose loads cite no sealed exchange: `finalUrl` alone seals nothing.
+  const unsealed = await browserOnlyGap(t, inner => send => {
+    const port = inner(send)
+    if (port.kind !== 'bound') return port
+    return {
+      ...port,
+      forRound: (...args) => {
+        const runtime = port.forRound(...args)
+        return {
+          ...runtime,
+          visitPage: async (...visit: Parameters<typeof runtime.visitPage>) => {
+            const result = await runtime.visitPage(...visit)
+            const { documentLoad } = result
+            if (documentLoad === undefined) return result
+            const hops = documentLoad.hops.map(({ exchangeId: _id, ...hop }) => hop)
+            return { ...result, documentLoad: { ...documentLoad, hops } }
+          },
+        }
+      },
+    }
+  })
+  assert.equal(unsealed.hostGap, null)
+})
+
+test('a kernel_direct capsule parses under its own custody and replays as nothing', () => {
+  const direct = hostGap(captureKernelDirectSnapshot)
+  const { read } = persisted(direct)
+  assert.ok(read.ok, 'unreadable === 0')
+  assert.equal(read.snapshot.custody, 'kernel_direct')
+  assert.deepEqual(read.snapshot, { ...hostGap(), custody: 'kernel_direct' })
+  assert.equal(evaluateSnapshot(read.snapshot), null)
+  assert.deepEqual(reread({ ...direct, outcome: 'confirmed' }), {
+    ok: false,
+    reason: 'invalid_capsule',
+  })
+})
+
 test('a host_gap capsule round-trips losslessly, replays as nothing and is refused in any other shape', () => {
   const gap = hostGap()
   const { read } = persisted(gap)
@@ -228,7 +413,7 @@ test('a host_gap capsule round-trips losslessly, replays as nothing and is refus
     assert.deepEqual(reread({ ...gap, ...patch }), { ok: false, reason: 'invalid_capsule' }, name)
 })
 
-test('check-kis-flips counts host gaps apart with zero veto shifts', async t => {
+test('check-kis-flips counts non-codec rounds apart with zero veto shifts', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kis-host-gap-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const path = join(dir, 'kovo.sqlite')
@@ -236,10 +421,9 @@ test('check-kis-flips counts host gaps apart with zero veto shifts', async t => 
     using db = new DatabaseSync(path)
     db.exec(`CREATE TABLE kernel_input_snapshots (id TEXT PRIMARY KEY, run_id TEXT, attempt_index INTEGER,
       oracle TEXT, outcome TEXT, snapshot_json TEXT)`)
-    const gap = hostGap()
-    db.prepare('INSERT INTO kernel_input_snapshots VALUES (?, ?, ?, ?, ?, ?)').run(
-      ...['kis-0', 'run-1', 0, gap.oracle, gap.outcome, JSON.stringify(gap)],
-    )
+    const insert = db.prepare('INSERT INTO kernel_input_snapshots VALUES (?, ?, ?, ?, ?, ?)')
+    for (const [i, s] of [hostGap(), hostGap(captureKernelDirectSnapshot)].entries())
+      insert.run(`kis-${i}`, 'run-1', i, s.oracle, s.outcome, JSON.stringify(s))
   }
   const cli = join(REPO_ROOT, 'scripts', 'check-kis-flips.mts')
   const args = [cli, '--sqlite', path, '--fail-on-regression']
@@ -250,8 +434,9 @@ test('check-kis-flips counts host gaps apart with zero veto shifts', async t => 
   ])
   assert.equal(json.status, 0, json.stderr)
   const { totals } = JSON.parse(json.stdout) as { totals: Record<string, number> }
-  const { snapshots, hostGapSnapshots, vetoShifts, regressions } = totals
-  assert.deepEqual([snapshots, hostGapSnapshots, vetoShifts, regressions], [1, 1, 0, 0])
+  const { snapshots, hostGapSnapshots, kernelDirectSnapshots, vetoShifts, regressions } = totals
+  assert.deepEqual([snapshots, hostGapSnapshots, kernelDirectSnapshots], [2, 1, 1])
+  assert.deepEqual([vetoShifts, regressions], [0, 0])
   assert.deepEqual([totals.invalidSnapshots, totals.unsupportedSnapshots], [0, 0])
   assert.ok(
     text.stdout.includes('Host gaps (no kernel verdict to replay): 1 snapshots.'),
