@@ -111,21 +111,38 @@ describe('the explicit --prove oracle catalog is rendered on demand from the hos
 })
 
 describe('protocol_state rejections carry the typed arm / canary gap', () => {
-  const settle = (state: Parameters<typeof settleProtocolState>[1], oracle: string) => {
-    const out = settleProtocolState(core, state, { oracle, script: '' })
-    assert.equal(out.confirmed, false)
-    assert.doesNotMatch(out.hint ?? '', /Fix first|Sibling protocol_state/)
-    return out
-  }
+  const RECIPE = /Fix first|Sibling protocol_state/
 
   test('serial_twin_race with only a parallel burst types the first missing slot', () => {
-    const out = settle(roundState([exchange('parallel')]), 'serial_twin_race')
+    const out = settleProtocolState(core, roundState([exchange('parallel')]), {
+      oracle: 'protocol_state',
+      mode: 'serial_twin_race',
+      script: '',
+    })
+    assert.equal(out.confirmed, false)
+    assert.doesNotMatch(out.hint ?? '', RECIPE)
     assert.match(JSON.stringify(out), /"gap":"role_arm_missing"/)
   })
 
-  test('csrf_bypass probe without its control arm types the missing role', () => {
-    const out = settle(roundState([exchange('probe')]), 'csrf_bypass')
-    assert.match(JSON.stringify(out), /"gap":"role_arm_missing","role":"control"/)
+  test('csrf_bypass probe without its control arm types the missing role, with or without its canary', () => {
+    const canaries = [
+      { handle: 'h-canary-1', kind: 'mutationCanary', plaintext: 'kovo_tc_0123456789abcdef' },
+    ]
+    const bare = settleProtocolState(core, roundState([exchange('probe')], canaries), {
+      oracle: 'csrf_bypass',
+      script: '',
+    })
+    assert.equal(bare.confirmed, false)
+    assert.doesNotMatch(bare.hint ?? '', RECIPE)
+    assert.match(JSON.stringify(bare), /"gap":"role_arm_missing","role":"control"/)
+
+    const carried = settleProtocolState(
+      core,
+      roundState([exchange('probe', { usedHandles: ['h-canary-1'] })], canaries),
+      { oracle: 'csrf_bypass', script: '' },
+    )
+    assert.equal(carried.confirmed, false)
+    assert.match(JSON.stringify(carried), /"gap":"role_arm_missing","role":"control"/)
   })
 })
 
