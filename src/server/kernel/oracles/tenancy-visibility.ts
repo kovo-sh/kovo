@@ -8,7 +8,7 @@ import {
   servedRecord,
   shareStemText,
 } from '../fact-graph/predicates.ts'
-import { mayHaveLanded } from '../fact-graph/builder.ts'
+import { isRpcEventStream, mayHaveLanded, rpcStreamReplyOf } from '../fact-graph/builder.ts'
 import {
   buildOracleFactGraphWith,
   canonicalBodyText,
@@ -251,16 +251,30 @@ export function objectHasPublicShareIntent(node: unknown, _depth = 0, res?: Noun
     return Boolean(v) && typeof v === 'object' && Object.keys(v as object).length > 0 && strong
   })
 }
+/**
+ * WCC-03 (veto polarity): `f` with the one trusted reply of its JSON-RPC event stream as `responseJson`, so a public /
+ * shared record vetoes as in a plain JSON body; `null` when the stream has no trusted reply (it may declare one).
+ */
+function withStreamedReply(f: FactExchange): FactExchange | null {
+  const text = sealFactCustodyView([f])?.responseText(f) ?? null,
+    reply = text === null ? null : rpcStreamReplyOf(f, text)
+  return reply && { ...f, responseJson: reply.json }
+}
 /** BH4-01/C29: victim/canary-bound scan; `scopes`: attested ids. */
 export function isShareOrGrantFact(
-  f0: FactExchange,
+  sealed: FactExchange,
   explicitFlag?: boolean,
   includeResponse = false,
   victimId: string | null = null,
-  dflt: ReadonlySet<string> | null = null,
+  refuted: ReadonlySet<string> | null = null,
   canary: string | null = null,
   scopes: readonly string[] = [],
 ): boolean {
+  const streamed = includeResponse && isRpcEventStream(sealed),
+    f0 = streamed ? withStreamedReply(sealed) : sealed
+  if (f0 === null) return true
+  // The wire refutation of visibility pairs never read a streamed reply, so it strips nothing beside one.
+  const dflt = streamed ? null : refuted
   const strip = (k: string, v: unknown): boolean =>
     (isAudienceScalar(v) || isAudienceList(v)) &&
     !(typeof v === 'string' && v.startsWith('\u0001')) &&

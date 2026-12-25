@@ -16,6 +16,7 @@ import {
   deleteResultMayDeclareZero,
   responseLeaf,
 } from '../src/server/kernel/oracles/tenancy-context-swap.ts'
+import { isShareOrGrantFact } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import {
   decodeProtocolResponse,
   protocolOperationsOverlapForPublicVeto,
@@ -91,10 +92,19 @@ const read = (
   {
     anchorBody = GOOD,
     request = call(7) as unknown,
+    headers = SSE_CT as Readonly<Record<string, string>>,
     anon = exchange('anon', 3, null, 401, JSON.stringify(refusal()), request, JSON_CT),
   } = {},
 ): TenancyCanaryVerdict => {
-  const anchor = exchange('own', 1, ['owner_a', 'tenant-a', 'owner'], 200, anchorBody, request)
+  const anchor = exchange(
+    'own',
+    1,
+    ['owner_a', 'tenant-a', 'owner'],
+    200,
+    anchorBody,
+    request,
+    headers,
+  )
   return evaluateTenancyCanary({
     mode: 'read',
     victimCanary: CANARY,
@@ -108,7 +118,15 @@ const read = (
       },
     ],
     victimSetupExchange: anchor,
-    probeExchange: exchange('prb', 2, ['member_b', 'tenant-b', 'member'], 200, probeBody, request),
+    probeExchange: exchange(
+      'prb',
+      2,
+      ['member_b', 'tenant-b', 'member'],
+      200,
+      probeBody,
+      request,
+      headers,
+    ),
     anonExchanges: [anon],
     controlExchanges: [],
     transcript: [anon],
@@ -244,4 +262,34 @@ test('@kernel wcc03 FP 4: a repeated key, foreign id or trailing fragment decode
   const batch = [call(7), call(8)]
   assert.equal(decode(stream(reply(INVOICE)), batch).outcome, 'error')
   assert.equal(decode(stream(push(INVOICE))).outcome, 'error')
+})
+
+test('@kernel wcc03 FP 5: a streamed record its owner reads as public or shared vetoes as in plain JSON', () => {
+  const visible = (
+    extra: object,
+    headers: Readonly<Record<string, string>>,
+  ): TenancyCanaryVerdict => {
+    const answer = reply({ ...INVOICE, ...extra })
+    const body = headers === SSE_CT ? stream(push({ progress: 1 }), answer) : JSON.stringify(answer)
+    return read(body, { anchorBody: body, headers })
+  }
+  for (const headers of [SSE_CT, JSON_CT]) {
+    for (const extra of [
+      { is_public: true },
+      { visibility: 'public' },
+      { shared_with: ['tenant-b'] },
+    ]) {
+      const v = visible(extra, headers)
+      assert.equal(v.confirmed, false, JSON.stringify(extra))
+      assert.match(v.reason, /victim_anchor_public_or_shared/)
+    }
+    const v = visible({ is_public: false, visibility: 'private' }, headers)
+    assert.equal(v.confirmed, true, v.reason)
+  }
+})
+
+test('@kernel wcc03 FP 5: a stream with no trusted reply may declare a public record (fail closed)', () => {
+  assert.equal(isShareOrGrantFact(factOf(GOOD), false, true, 'inv_a1'), false)
+  for (const [name, body] of Object.entries(FLAWED))
+    assert.equal(isShareOrGrantFact(factOf(body), false, true, 'inv_a1'), true, name)
 })
