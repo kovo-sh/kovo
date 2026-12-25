@@ -53,6 +53,7 @@ import {
   drainJoinedIndependentSignalCount,
 } from './persona-refresh-flight.ts'
 import type { ReauthOutcome } from './session-liveness.ts'
+import type { RefreshTrigger } from './persona-auth-types.ts'
 import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import type { ScopeEvaluator } from '../../core/scope/spi.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
@@ -374,11 +375,6 @@ export abstract class PersonaAuthManagerBase {
     return this.sessionPool.clone(handle, workerId, runId)
   }
 
-  /** Log out one worker clone without invalidating siblings or the shared credential. */
-  logoutSession(handle: string, cloneId: string, runId?: string): boolean {
-    return this.sessionPool.logoutClone(handle, cloneId, runId)
-  }
-
   /**
    * Invoked on a persona-bound expiry (401, session-expired 403, login redirect, GraphQL/tRPC UNAUTHENTICATED, SPA
    * login shell). Returns a typed {@link ReauthOutcome}: refresh failures, kill-switch trips, and missing pool
@@ -387,7 +383,7 @@ export abstract class PersonaAuthManagerBase {
    */
   async requestReauthOutcome(
     handle: string,
-    observedGeneration?: number,
+    trigger: RefreshTrigger,
     runId?: string,
     signal?: AbortSignal,
   ): Promise<ReauthOutcome> {
@@ -396,17 +392,12 @@ export abstract class PersonaAuthManagerBase {
     if (this.sessionPool.has(handle, runId)) {
       if (this.killSwitch.isActive(this.sessionPool.tenantId(handle, runId)))
         return { kind: 'skipped', reason: 'kill_switch' }
-      const runSignal = normalizedRunId
-        ? this.runControllers.get(normalizedRunId)?.controller.signal
-        : undefined
-      const effectiveSignal =
-        signal && runSignal ? AbortSignal.any([signal, runSignal]) : (signal ?? runSignal)
-      if (effectiveSignal?.aborted) return { kind: 'skipped', reason: 'aborted' }
+      // `signal` detaches this caller only; the run's own stop cancels the renewal, which then settles after teardown.
+      const run = normalizedRunId ? this.runControllers.get(normalizedRunId) : undefined
+      if (run?.controller.signal.aborted) return { kind: 'skipped', reason: 'aborted' }
       try {
         return poolRefreshToReauthOutcome(
-          await this.sessionPool.refresh(handle, observedGeneration, runId, {
-            signal: effectiveSignal,
-          }),
+          await this.sessionPool.refresh(handle, trigger, runId, { signal }),
         )
       } catch (err) {
         return {

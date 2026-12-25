@@ -30,6 +30,7 @@ import { refreshBrowserSessionForTest } from './helpers/browser-session-test-fac
 import { listenDisposable } from './helpers/disposable.ts'
 import { FORM } from './helpers/form-login-driver.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { expiredAt } from './helpers/refresh-trigger.ts'
 
 const LAB_HOST = 'shop-0123abcd-web'
 /** A dotted public name: never lab-shaped, so outside the plaintext lab grant even when allowlisted. */
@@ -222,7 +223,7 @@ describe('a Secure session cookie on a plain-http lab origin', () => {
     t.after(() => manager.stopAll())
     await manager.startRunRefreshers(storage, runId, projectId, [persona.id])
     const before = signIns
-    const outcome = await manager.requestReauthOutcome('ada', undefined, runId)
+    const outcome = await manager.requestReauthOutcome('ada', expiredAt(1), runId)
     assert.equal(outcome.kind, 'refreshed', JSON.stringify(outcome))
     assert.ok(signIns > before, 'the refresh signed in again')
     const held = manager.cloneSession('ada', undefined, runId)?.cookiesFor(origin)

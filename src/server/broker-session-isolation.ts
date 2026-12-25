@@ -751,7 +751,7 @@ function assertNeverMintOutcome(outcome: never): never {
   throw new Error(`unhandled isolated-session mint outcome: ${JSON.stringify(outcome)}`)
 }
 
-/** Wall-clock ceiling of one broker-triggered persona re-auth (browser re-login included), beside the caller signal. */
+/** How long one exchange waits for a broker-triggered persona re-auth: it detaches the caller, never the re-login. */
 export const BROKER_REAUTH_DEADLINE_MS = 15_000
 
 /** C92 `persona_login` generation login (isolated-session mint): minted headers stay host custody; else fail closed. */

@@ -32,7 +32,6 @@ import { DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS } from '../egress/gatewa
 import { globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import { canonicalPersonaLoginAdapter, isLocalLabEnvEnabled } from '../../../domain.ts'
-import { reauthSucceeded } from './session-liveness.ts'
 import type { ScopeEvaluator } from '../../core/scope/spi.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
@@ -185,7 +184,6 @@ export function scanJwtCandidatesLinear(text: string): string[] {
 }
 
 export { fingerprintLoginShell } from './session-liveness.ts'
-export { reauthSucceeded }
 export type { ReauthOutcome, SessionExpiryReason, SessionExpiryResponseInput, SessionExpirySignal } from './session-liveness.ts'
 
 const LOGIN_ADAPTER_LABELS: Readonly<Record<AuthenticateResult['adapterUsed'], string>> = Object.freeze({

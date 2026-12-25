@@ -2,23 +2,32 @@
  * Persona session pool: the per-worker session clone pool with coordinated single-flight refresh.
  *
  * v6 replaces the v5 60 s per-persona global lockout with generation-based coordination:
- * - concurrent 401s from sibling clones join one upstream refresh (the entry's `joinRunRefreshFlight` flight; each
- *   caller detaches on its own signal and only the last pre-send detach aborts the renewer);
- * - a clone that saw an older generation is told "already fresh" and retries immediately;
+ * - an entry has at most one renewal in progress; concurrent callers await it, each detaching on its own signal. A
+ *   detached caller never cancels the renewal (only its run does), so a rotated credential always reaches the entry;
+ * - a caller that saw an older generation is told "already fresh" and retries immediately; a rejection of the current
+ *   generation inside the pacing window is `paced`, never a success;
+ * - every committed renewal is announced once to the run's rotation observers (custody + session jars);
  * - a clone logout/rotation is local to that clone and never cascades 401s to siblings;
  * - `rotate()` bumps the shared generation after an out-of-band rotation (logout probe,
  *   token swap) so sibling workers retry with the fresh credential instead of re-authenticating.
  */
 
 import type {
+  CredentialGeneration,
+  PersonaPoolRotation,
   PersonaSessionClone,
   PersonaSessionPoolOptions,
   PersonaSessionRefreshOptions,
   PersonaSessionRefreshOutcome,
   PersonaSessionRegistration,
+  RefreshTrigger,
 } from './persona-auth-types.ts'
-import { randomUUID } from 'node:crypto'
-import { PersonaRateLimitedError } from './persona-auth-types.ts'
+import {
+  credentialGeneration,
+  PersonaRateLimitedError,
+  UNATTRIBUTED_GENERATION,
+} from './persona-auth-types.ts'
+import { untilSettledOrDetached } from '../../core/async/ref-counted-flight.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { frameForSessionOrigin, isSessionExpired } from '../custody/vault.ts'
 import type {
@@ -26,8 +35,7 @@ import type {
   PersonaCookieRecord,
   PersonaStorageSnapshot,
 } from '../custody/vault.ts'
-import { isPersonaRefreshCancellation } from './refresh-abort.ts'
-import { joinRunRefreshFlight, personaRefreshFlightKey } from './persona-refresh-flight.ts'
+import { BrowserRefreshAbortedError, isPersonaRefreshCancellation } from './refresh-abort.ts'
 import { cookieCodec, promoteFlatSessionBundle } from './auth-credential-codec.ts'
 
 interface ResolvedSessionPoolPolicy {
@@ -37,7 +45,6 @@ interface ResolvedSessionPoolPolicy {
   circuitBreakerThreshold: number
   circuitBreakerOpenMs: number
   now: () => number
-  strictRunScope: boolean
 }
 
 const DEFAULT_SESSION_POOL_POLICY: ResolvedSessionPoolPolicy = {
@@ -47,7 +54,6 @@ const DEFAULT_SESSION_POOL_POLICY: ResolvedSessionPoolPolicy = {
   circuitBreakerThreshold: 3,
   circuitBreakerOpenMs: 60_000,
   now: () => Date.now(),
-  strictRunScope: false,
 }
 
 export function normalizePoolRunId(runId?: string | null): string | undefined {
@@ -78,10 +84,12 @@ interface PersonaSessionPoolEntry {
   session: MintedPersonaSession
   allowlist: string[]
   generation: number
-  refresh?: (signal?: AbortSignal) => Promise<MintedPersonaSession | null>
+  refresh?: NonNullable<PersonaSessionRegistration['refresh']>
   onRefreshError?: (error: unknown) => void
-  /** This entry's single-flight key (unique per entry, so separate pools never share a flight). */
-  flightKey: string
+  /** The renewal in progress (`null` = none). */
+  renewing: Promise<PersonaSessionRefreshOutcome> | null
+  /** Announces a committed renewal to the run's observers. */
+  announce: (rotation: PersonaPoolRotation) => void
   refreshCount: number
   lastRefreshedAt: number
   consecutiveFailures: number
@@ -233,20 +241,16 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
     if (this.loggedOut) return 'logged-out'
     if (this.disposed || this.entry.retired) return 'unknown'
     const observed = observedGeneration ?? this.seenGeneration
-    const outcome = await this.entryPoolRefresh(observed, options)
+    const trigger: RefreshTrigger = {
+      kind: 'expiry',
+      servedGeneration: credentialGeneration(observed),
+    }
+    const outcome = await PersonaSessionPool.refreshEntry(this.entry, trigger, options)
     if (outcome === 'refreshed' || outcome === 'already-fresh') {
       this.seenGeneration = this.entry.generation
       this.lastServedGeneration = this.entry.generation
     }
     return outcome
-  }
-
-  private entryPoolRefresh(
-    observed: number,
-    options?: PersonaSessionRefreshOptions,
-  ): Promise<PersonaSessionRefreshOutcome> {
-    // The pool owns the single-flight promise; this indirection keeps the clone bound to its entry.
-    return PersonaSessionPool.refreshEntry(this.entry, observed, options)
   }
 
   logout(): void {
@@ -265,6 +269,8 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
 export class PersonaSessionPool {
   private readonly entries = new Map<string, PersonaSessionPoolEntry>()
   private readonly policy: ResolvedSessionPoolPolicy
+  /** Rotation observers by run (`observeRotations`). */
+  private readonly observers = new Map<string, Set<(rotation: PersonaPoolRotation) => void>>()
 
   constructor(options: PersonaSessionPoolOptions = {}) {
     this.policy = {
@@ -289,30 +295,26 @@ export class PersonaSessionPool {
         options.circuitBreakerOpenMs ?? DEFAULT_SESSION_POOL_POLICY.circuitBreakerOpenMs,
       ),
       now: options.now ?? DEFAULT_SESSION_POOL_POLICY.now,
-      strictRunScope: options.strictRunScope ?? DEFAULT_SESSION_POOL_POLICY.strictRunScope,
     }
   }
 
+  /** Exactly the named scope's entry: a run-less lookup never resolves some run's entry. */
   private resolveEntry(handle: string, runId?: string): PersonaSessionPoolEntry | undefined {
-    const normalized = normalizePoolRunId(runId)
-    if (normalized) {
-      return this.entries.get(entrySlot(handle, normalized))
+    return this.entries.get(entrySlot(handle, normalizePoolRunId(runId)))
+  }
+
+  /** Observe every upstream renewal committed to `runId`'s entries, synchronously; returns the unsubscribe. */
+  observeRotations(
+    runId: string | undefined,
+    observer: (rotation: PersonaPoolRotation) => void,
+  ): () => void {
+    const scope = normalizePoolRunId(runId) ?? ''
+    const run = this.observers.get(scope) ?? new Set()
+    this.observers.set(scope, run.add(observer))
+    return () => {
+      run.delete(observer)
+      if (run.size === 0 && this.observers.get(scope) === run) this.observers.delete(scope)
     }
-    const exact = this.entries.get(entrySlot(handle, undefined))
-    if (exact) return exact
-    if (this.policy.strictRunScope) return undefined
-    // Backwards-compatible fallback ONLY when unambiguous (exactly one run holds this handle);
-    // fail closed if multiple concurrent runs share the handle to prevent cross-run bleed.
-    let matched: PersonaSessionPoolEntry | undefined
-    let count = 0
-    for (const entry of this.entries.values()) {
-      if (entry.handle === handle) {
-        matched = entry
-        count += 1
-        if (count > 1) return undefined
-      }
-    }
-    return count === 1 ? matched : undefined
   }
 
   register(handle: string, registration: PersonaSessionRegistration, runId?: string): void {
@@ -343,7 +345,10 @@ export class PersonaSessionPool {
       handle,
       session: registration.session,
       allowlist: [...registration.allowlist],
-      flightKey: personaRefreshFlightKey('pool', { id: randomUUID() }),
+      renewing: null,
+      announce: rotation => {
+        for (const observer of this.observers.get(effectiveRunId ?? '') ?? []) observer(rotation)
+      },
       generation: 1,
       ...(registration.refresh ? { refresh: registration.refresh } : {}),
       ...(registration.onRefreshError ? { onRefreshError: registration.onRefreshError } : {}),
@@ -390,8 +395,8 @@ export class PersonaSessionPool {
     return this.resolveEntry(handle, runId) !== undefined
   }
 
-  generation(handle: string, runId?: string): number {
-    return this.resolveEntry(handle, runId)?.generation ?? 0
+  generation(handle: string, runId?: string): CredentialGeneration {
+    return credentialGeneration(this.resolveEntry(handle, runId)?.generation ?? 0)
   }
 
   session(handle: string, runId?: string): MintedPersonaSession | null {
@@ -416,19 +421,6 @@ export class PersonaSessionPool {
     const entry = this.resolveEntry(handle, runId)
     if (!entry) return null
     return new PersonaSessionCloneImpl(entry.handle, entry, id)
-  }
-
-  /** Log out one tracked clone; siblings and the shared credential are untouched. */
-  logoutClone(handle: string, cloneId: string, runId?: string): boolean {
-    const entry = this.resolveEntry(handle, runId)
-    if (!entry) return false
-    for (const clone of entry.clones) {
-      if (clone.id === cloneId) {
-        clone.logout()
-        return true
-      }
-    }
-    return false
   }
 
   /** Replace the shared credential without an upstream call (logout probe / token swap). */
@@ -457,13 +449,13 @@ export class PersonaSessionPool {
 
   async refresh(
     handle: string,
-    observedGeneration?: number,
+    trigger: RefreshTrigger,
     runId?: string,
     options?: PersonaSessionRefreshOptions,
   ): Promise<PersonaSessionRefreshOutcome> {
     const entry = this.resolveEntry(handle, runId)
     if (!entry) return 'unknown'
-    return PersonaSessionPool.refreshEntry(entry, observedGeneration, options)
+    return PersonaSessionPool.refreshEntry(entry, trigger, options)
   }
 
   private static recordRefreshFailure(
@@ -489,28 +481,32 @@ export class PersonaSessionPool {
 
   static async refreshEntry(
     entry: PersonaSessionPoolEntry,
-    observedGeneration?: number,
+    trigger: RefreshTrigger,
     options?: PersonaSessionRefreshOptions,
   ): Promise<PersonaSessionRefreshOutcome> {
-    const force = options?.force === true
     const signal = options?.signal
-    if (signal?.aborted) return 'failed'
-    if (!force && observedGeneration !== undefined && entry.generation > observedGeneration) {
-      return 'already-fresh'
-    }
+    if (signal?.aborted) return 'aborted'
+    const served = trigger.kind === 'expiry' ? trigger.servedGeneration : UNATTRIBUTED_GENERATION
+    if (served !== UNATTRIBUTED_GENERATION && entry.generation > served) return 'already-fresh'
     const refresh = entry.refresh
     if (!refresh) return 'unknown'
+    const joined = entry.renewing !== null
+    entry.renewing ??= PersonaSessionPool.runRefresh(entry, refresh, trigger).finally(() => {
+      entry.renewing = null
+    })
     try {
-      // Concurrent callers join the starter's flight (and share its outcome); each detaches on its own signal.
-      return await joinRunRefreshFlight(
-        entry.flightKey,
-        flight =>
-          PersonaSessionPool.runRefresh(entry, refresh, observedGeneration, force, flight.signal),
-        { persist: true, runId: entry.runId, signal },
+      const outcome = await untilSettledOrDetached(
+        entry.renewing,
+        signal,
+        () => undefined,
+        detached =>
+          detached.reason instanceof KillSwitchTrippedError
+            ? detached.reason
+            : new BrowserRefreshAbortedError('Persona refresh caller detached.'),
       )
+      return joined && outcome === 'refreshed' ? 'already-fresh' : outcome
     } catch (err) {
-      if (err instanceof KillSwitchTrippedError) throw err
-      if (isPersonaRefreshCancellation(err, signal)) return 'failed' // this caller detached: no backoff, no warning
+      if (isPersonaRefreshCancellation(err, signal)) return 'aborted'
       throw err
     }
   }
@@ -518,10 +514,9 @@ export class PersonaSessionPool {
   private static async runRefresh(
     entry: PersonaSessionPoolEntry,
     refresh: NonNullable<PersonaSessionPoolEntry['refresh']>,
-    observedGeneration: number | undefined,
-    force: boolean,
-    signal: AbortSignal,
+    trigger: RefreshTrigger,
   ): Promise<PersonaSessionRefreshOutcome> {
+    const force = trigger.kind === 'forced_remint'
     const policy = entry.policy
     const now = policy.now()
     if (entry.circuitOpenUntil > now) {
@@ -530,17 +525,14 @@ export class PersonaSessionPool {
     if (entry.nextRetryAt > now) {
       return 'paced'
     }
+    // The credential refreshed moments ago is itself rejected: pace it, never report the rejected credential as fresh.
     if (
       !force &&
       entry.lastRefreshedAt > 0 &&
       policy.minRefreshIntervalMs > 0 &&
       now - entry.lastRefreshedAt < policy.minRefreshIntervalMs
-    ) {
-      // A refresh already completed moments ago:
-      // - callers omitting observedGeneration (legacy broker retries) retry with the fresh credential
-      // - callers that already observed the latest generation are paced without thrashing the IdP.
-      return observedGeneration === undefined ? 'already-fresh' : 'paced'
-    }
+    )
+      return 'paced'
 
     // A refreshed credential that reports unauthorized (past the pacing window) before ANY success is a failed
     // refresh. Apply its backoff before calling the renewer. Each generation is charged once toward the breaker.
@@ -562,9 +554,10 @@ export class PersonaSessionPool {
     const superseded = (): PersonaSessionRefreshOutcome | null =>
       entry.retired ? 'unknown' : entry.generation !== startGeneration ? 'already-fresh' : null
     try {
-      const next = await refresh(signal)
+      const next = await refresh()
       const stale = superseded()
       if (stale) return stale
+      if (next === 'unchanged') return 'unchanged'
       if (!next) {
         PersonaSessionPool.recordRefreshFailure(entry)
         return 'failed'
@@ -579,10 +572,9 @@ export class PersonaSessionPool {
       if (!priorRefreshDead) entry.consecutiveFailures = 0
       entry.nextRetryAt = 0
       entry.circuitOpenUntil = 0
-      return 'refreshed'
     } catch (err) {
       if (err instanceof KillSwitchTrippedError) throw err
-      if (isPersonaRefreshCancellation(err, signal)) return 'failed' // cancellation: no backoff, no warning
+      if (isPersonaRefreshCancellation(err)) return 'aborted' // cancellation: no backoff, no warning
       const stale = superseded()
       if (!stale) PersonaSessionPool.recordRefreshFailure(entry, policy.now(), err)
       try {
@@ -592,5 +584,9 @@ export class PersonaSessionPool {
       }
       return stale ?? 'failed'
     }
+    const { handle, session } = entry
+    const generation = credentialGeneration(entry.generation)
+    entry.announce({ handle, generation, session, trigger })
+    return 'refreshed'
   }
 }

@@ -15,6 +15,11 @@ import {
   type ServedIsolatedLogin,
 } from '../../broker-session-isolation.ts'
 import { reauthSurface, refreshBrokerPersonaHeadersForRetry } from './broker-reauth-recovery.ts'
+import {
+  type CredentialGeneration,
+  credentialGeneration,
+  UNATTRIBUTED_GENERATION,
+} from '../auth/persona-auth-types.ts'
 import type { NamedSecret } from '../../redact.ts'
 import {
   type AdmissionDecision,
@@ -105,6 +110,8 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     localLab: boolean
     personaHandle: string | undefined
     resolvedPersonaHeaders: Record<string, string> | undefined
+    /** Pool generation `resolvedPersonaHeaders` was built from (stamped in the same tick). */
+    servedGeneration: CredentialGeneration
     syntheticAuthHeader?: { name: string; value: string }
     cleanHeaders: Record<string, string>
     ephemeralObservedAuth: boolean
@@ -181,6 +188,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       personaHandle && !syntheticAuth
         ? this.resolvePersonaHeadersForRequest(req, grant, initialOrigin, personaHandle)
         : undefined
+    const servedGeneration = this.servedGenerationOf(grant, personaHandle)
 
     const cleanHeaders = {
       ...(decision.normalizedHeaders ??
@@ -220,6 +228,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       localLab,
       personaHandle,
       resolvedPersonaHeaders,
+      servedGeneration,
       cleanHeaders,
       ephemeralObservedAuth,
       preparedBody,
@@ -229,6 +238,15 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       maxRps,
       timeoutMs,
     }
+  }
+
+  /** Pool generation of the credential `personaHandle`'s headers were last built from. */
+  protected servedGenerationOf(
+    grant: Grant,
+    personaHandle: string | undefined,
+  ): CredentialGeneration {
+    const served = personaHandle && grant.personas?.get(personaHandle)?.session?.generation
+    return served ? credentialGeneration(served) : UNATTRIBUTED_GENERATION
   }
 
   /** Run one body-staging step; a refusal is audited (secret-free) before it propagates. */
@@ -450,7 +468,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
   protected refreshPersonaHeadersForRetry(params: {
     req: BrokerHttpRequest
     grant: Grant
-    prepared: { initialOrigin: string }
+    prepared: { initialOrigin: string; servedGeneration: CredentialGeneration }
     urlOrigin: string
     personaHandle: string
     isolatedKey: string | null
@@ -475,6 +493,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
         ? { mintIsolatedSession: this.mintIsolatedSessionHandler }
         : {}),
       ...(this.reauthHandler !== undefined ? { reauthHandler: this.reauthHandler } : {}),
+      servedGeneration: prepared.servedGeneration,
       callerSignal: params.callerSignal,
       rebuildSharedHeaders: () => {
         const p = grant.personas?.get(personaHandle)

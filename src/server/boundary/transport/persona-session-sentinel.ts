@@ -125,7 +125,8 @@ export async function runPersonaSessionSentinel(
     // The shared heal runs INSIDE the flight: exactly one custody generation per refresh, whoever joins or detaches.
     const flight = await sharedRecoveryFlight(x, async flightSignal => {
       const settled = await refresh(flightSignal)
-      if (settled.kind === 'recovered' && !isolated) custody.noteRefreshed(exchange, host)
+      const rotated = settled.kind === 'recovered' && settled.credential === 'rotated'
+      if (rotated && !isolated) custody.noteRefreshed(exchange, host)
       return settled
     })
     // This caller's own abort is no session evidence: the shared refresh runs on for the remaining joiners.
@@ -136,6 +137,8 @@ export async function runPersonaSessionSentinel(
       await custody.probeSessionConcurrency(exchange, mintStartedAt, host, null)
     if (isolated) custody.isolatedRelogin(exchange, result, host)
     if (ok || isolated) return result
+    // The renewal outlived this exchange's wait: its outcome is still open, so nothing here confirms a death.
+    if (result.kind === 'aborted') return result
     if (result.kind === 'unconfigured') runReauth = NO_REFRESH_HANDLER
   }
   if (isolated) return null

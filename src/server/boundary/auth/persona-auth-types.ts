@@ -86,8 +86,9 @@ export class PersonaRateLimitedError extends PersonaAuthError {
  * Adapter session renewer. `recovery` tells the run refresher what a rejection leaves: `credential_login` — the
  * renewer is a distinct grant (e.g. a refresh-token POST), so a full credential login can still recover; `none` — the
  * renewer already repeats the adapter's own login/re-mint, so the rejection is surfaced without a duplicate attempt.
+ * `'unchanged'` = a local credential re-read found the bytes already served: nothing was renewed upstream.
  */
-export type PersonaSessionRenewer = ((signal?: AbortSignal) => Promise<void>) & {
+export type PersonaSessionRenewer = ((signal?: AbortSignal) => Promise<void | 'unchanged'>) & {
   readonly recovery: 'credential_login' | 'none'
 }
 
@@ -253,10 +254,49 @@ export interface CredentialTargetScope {
   readonly plaintext: CredentialPlaintextGrant
 }
 
-/** Outcome of one coordinated `PersonaSessionPool` refresh request. */
+declare const credentialGenerationBrand: unique symbol
+
+/** Pool generation of one shared persona credential (the pool issues them from `1`). */
+export type CredentialGeneration = number & { readonly [credentialGenerationBrand]: true }
+
+export const credentialGeneration = (generation: number): CredentialGeneration =>
+  generation as CredentialGeneration
+
+/**
+ * A credential no pool clone served (a static or vault-read persona). Nothing shows it is older than the pool's current
+ * one, so its rejection is handled as a rejection of the current credential, and its success vouches for none.
+ */
+export const UNATTRIBUTED_GENERATION = credentialGeneration(0)
+
+/**
+ * Why a shared persona credential is renewed. An `expiry` always names the generation the rejected request carried, so
+ * a request sent under a replaced credential is told apart from a rejection of the current one.
+ */
+export type RefreshTrigger =
+  | { readonly kind: 'expiry'; readonly servedGeneration: CredentialGeneration }
+  | {
+      readonly kind: 'forced_remint'
+      readonly reason: 'preflight_expired' | 'periodic_cadence' | 'state_restore_invalidation'
+    }
+
+/** One upstream renewal committed to a run's pool entry (never an out-of-band `rotate()`). */
+export interface PersonaPoolRotation {
+  readonly handle: string
+  readonly generation: CredentialGeneration
+  readonly session: MintedPersonaSession
+  readonly trigger: RefreshTrigger
+}
+
+/**
+ * Outcome of one coordinated `PersonaSessionPool` refresh request. `refreshed` goes to the ONE caller that started the
+ * renewal; `unchanged`: the renewer re-read the same credential bytes; `aborted`: this caller detached, or the renewal
+ * was cancelled with its run.
+ */
 export type PersonaSessionRefreshOutcome =
   | 'refreshed'
   | 'already-fresh'
+  | 'unchanged'
+  | 'aborted'
   | 'paced'
   | 'circuit-open'
   | 'failed'
@@ -264,9 +304,7 @@ export type PersonaSessionRefreshOutcome =
   | 'unknown'
 
 export interface PersonaSessionRefreshOptions {
-  /** Bypass the post-success pacing window (used by scheduled periodic timers). */
-  force?: boolean
-  /** AbortSignal threaded into the upstream refresh closure. */
+  /** This caller's own cancellation: it detaches the caller, never the renewal. */
   signal?: AbortSignal | undefined
 }
 
@@ -283,15 +321,13 @@ export interface PersonaSessionPoolOptions {
   circuitBreakerOpenMs?: number
   /** Injectable clock for deterministic tests. */
   now?: () => number
-  /** When true, omitting `runId` never falls back to a run-scoped entry. */
-  strictRunScope?: boolean
 }
 
 export interface PersonaSessionRegistration {
   session: MintedPersonaSession
   allowlist: readonly string[]
-  /** Upstream renewer (adapter refresh closure or full re-authentication). */
-  refresh?: (signal?: AbortSignal) => Promise<MintedPersonaSession | null>
+  /** Upstream renewer (adapter refresh closure or full re-authentication), bound to its run's own cancellation. */
+  refresh?: () => Promise<MintedPersonaSession | 'unchanged' | null>
   /** Optional run namespace so concurrent runs sharing a handle never overwrite each other. */
   runId?: string
   /** Optional tenant scope for kill-switch enforcement on background/on-demand refreshes. */

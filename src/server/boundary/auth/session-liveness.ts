@@ -13,6 +13,7 @@ import { z } from 'zod'
 import { PERSONA_SESSION_KEEPER_LIMITS, SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { bearerChallengeErrors } from './http-auth-challenge.ts'
 import { joinRunRefreshFlight } from './persona-refresh-flight.ts'
+import type { PersonaSessionRefreshOutcome } from './persona-auth-types.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { decodeProtocolResponse, formatOperationKey } from '../../protocol/operation-ir.ts'
 import { semanticHttpStatus } from '../../protocol/investigator-status.ts'
@@ -484,30 +485,32 @@ export {
 } from './session-wire-truth.ts'
 export type { StorageTokenCandidate, StorageTokenKind, WireTruthCredential } from './session-wire-truth.ts'
 
-/** Typed result of one re-auth attempt; callers branch on `kind`, never on a swallowed boolean. */
+/**
+ * Typed result of one re-auth attempt; callers branch on `kind`, never on a swallowed boolean. Only `refreshed` replaced
+ * the credential; `already_fresh`: the rejected request rode an older one; `unchanged`: re-read, same dead bytes.
+ */
 export type ReauthOutcome =
   | { readonly kind: 'refreshed' }
   | { readonly kind: 'already_fresh' }
+  | { readonly kind: 'unchanged' }
   | { readonly kind: 'skipped'; readonly reason: 'aborted' | 'kill_switch' | 'no_handler' | 'paced' | 'circuit_open' | 'logged_out' }
   | { readonly kind: 'failed'; readonly reason: 'refresh_failed' | 'handler_threw' | 'kill_switch_tripped'; readonly errorClass?: string }
 
-/** True only when the caller may retry with a fresh credential. */
-export function reauthSucceeded(outcome: ReauthOutcome): boolean {
-  return outcome.kind === 'refreshed' || outcome.kind === 'already_fresh'
-}
-
 /** Map a session-pool refresh outcome onto the typed {@link ReauthOutcome} (`unknown` entry = no refresh handler). */
 export function poolRefreshToReauthOutcome(
-  outcome: 'refreshed' | 'already-fresh' | 'paced' | 'circuit-open' | 'failed' | 'logged-out' | 'unknown',
+  outcome: PersonaSessionRefreshOutcome,
 ): ReauthOutcome {
   switch (outcome) {
     case 'refreshed': return { kind: 'refreshed' }
     case 'already-fresh': return { kind: 'already_fresh' }
+    case 'unchanged': return { kind: 'unchanged' }
+    case 'aborted': return { kind: 'skipped', reason: 'aborted' }
     case 'paced': return { kind: 'skipped', reason: 'paced' }
     case 'circuit-open': return { kind: 'skipped', reason: 'circuit_open' }
     case 'logged-out': return { kind: 'skipped', reason: 'logged_out' }
     case 'unknown': return { kind: 'skipped', reason: 'no_handler' }
-    default: return { kind: 'failed', reason: 'refresh_failed' }
+    case 'failed': return { kind: 'failed', reason: 'refresh_failed' }
+    default: return assertNever(outcome, 'PersonaSessionRefreshOutcome')
   }
 }
 

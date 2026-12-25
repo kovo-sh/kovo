@@ -1,6 +1,6 @@
 /**
  * Broker persona re-auth is bounded by the caller: the exchange's abort signal (plus the re-auth deadline) settles a
- * hanging re-login promptly, the observed pool generation reaches the re-auth handler for single-flight dedup, and
+ * hanging re-login promptly, the served pool generation reaches the re-auth handler for stale-generation dedup, and
  * `disableAutoReauth` requests never trigger a re-login on an expired-session response (401 or 200 GraphQL envelope).
  */
 import assert from 'node:assert/strict'
@@ -23,6 +23,7 @@ import { composeExecutionServices } from '../src/server/app/compose/compose-app.
 import type { ReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { expiredAt } from './helpers/refresh-trigger.ts'
 
 const APP_ORIGIN = 'https://app.reauth-deadline.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -145,7 +146,7 @@ test(
   },
 )
 
-test('a live bounded signal (and no generation baseline) is forwarded into the re-auth handler', async t => {
+test('a live signal and the served credential generation are forwarded into the re-auth handler', async t => {
   const calls: Array<{ runId: string | undefined; options: BrokerReauthOptions | undefined }> = []
   const { broker } = makeBroker(async (_handle, runId, _origin, options) => {
     calls.push({ runId, options })
@@ -160,8 +161,7 @@ test('a live bounded signal (and no generation baseline) is forwarded into the r
   assert.equal(res.status, 401)
   assert.equal(calls.length, 1)
   assert.equal(calls[0]!.runId, 'run-gen')
-  // Stale-generation dedup is the broker's persona custody generation, never a pool-generation baseline.
-  assert.deepEqual(Object.keys(calls[0]!.options ?? {}), ['signal'])
+  assert.deepEqual(calls[0]!.options?.trigger, expiredAt(7), 'the generation the request carried')
   assert.equal(calls[0]!.options?.signal?.aborted, false)
 })
 
@@ -236,12 +236,16 @@ test('composed broker threads the caller signal into the real PersonaAuthManager
   const aborted = new AbortController()
   aborted.abort()
   assert.deepEqual(
-    await composed('member_a', 'run-1', APP_ORIGIN, { signal: aborted.signal }),
+    await composed('member_a', 'run-1', APP_ORIGIN, {
+      ...{ trigger: expiredAt(1), signal: aborted.signal },
+    }),
     { kind: 'skipped', reason: 'aborted' },
     'an aborted caller signal settles the composed re-auth as aborted, never a refresh',
   )
   assert.deepEqual(
-    await composed('member_a', 'run-1', APP_ORIGIN, { signal: new AbortController().signal }),
+    await composed('member_a', 'run-1', APP_ORIGIN, {
+      ...{ trigger: expiredAt(1), signal: new AbortController().signal },
+    }),
     { kind: 'skipped', reason: 'no_handler' },
     'a live signal reaches the manager, which has no registered session for the persona',
   )

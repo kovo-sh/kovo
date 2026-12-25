@@ -41,11 +41,14 @@ import { BrokerDenied, type BrokerHttpRequest, normalizeRunKey } from './broker-
 import { sessionScopeOf } from '../../core/auth/principal-binding.ts'
 import { invokeBrokerReauth, reauthSurface } from './broker-reauth-recovery.ts'
 import { headerCI } from '../../core/http/header-read.ts'
+import { resolveIsolatedSessionKey } from '../../broker-session-isolation.ts'
+import type { MintedPersonaSession } from '../custody/vault.ts'
 import { recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
 import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
 import { cookieExpired, jarReaches, jarredCookieAdmits } from './broker-hop-cookies.ts'
 import type { Grant, JarKeyScope } from './broker.ts'
 import {
+  isFrozenForkRole,
   type ResolvedJarKey,
   RUN_SCOPED_PERSONA_JAR,
   resolveJarKey,
@@ -100,6 +103,16 @@ const CLONED_COOKIES = new WeakSet<JarCookieEntry>()
 function jarTeardownAtSettle(jar: SessionJar, scopeFloor: number): JarTeardownCause | null {
   if (jar.lifecycle.kind === 'torn_down') return jar.lifecycle.cause
   return jar.scopeRevision < scopeFloor ? 'scope_revoked' : null
+}
+
+/** Whether a persona jar pairs with the run's live shared login. */
+function ridesSharedLogin(jar: SessionJar): boolean {
+  if (jar.csrfWorkers !== null) return true
+  const { runId, assignmentId, session, persona } = jar
+  if (jar.assignmentKey !== `${runId}\0${assignmentId}` || isFrozenForkRole(jar.role)) return false
+  const sessionGroupRole = jar.role === 'default' ? {} : { sessionGroupRole: jar.role }
+  const scope = { assignmentId, session, ...sessionGroupRole }
+  return resolveIsolatedSessionKey(scope, persona ? { personaHandle: persona } : {}) === null
 }
 
 /** Redaction-binding options threaded through every CSRF jar write. */
@@ -703,6 +716,27 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     for (const [worker, key] of sessionBoundCsrfTokens(jar)) this.dropJarCsrfToken(jar, worker, key)
   }
 
+  /**
+   * The run's shared session of `personaHandle` rotated to `session`: every live jar riding it drops its stale copies.
+   * A jar of an isolated login or a lab fork pairs with its own session, and a frozen fork replays a past one.
+   */
+  protected clearRotatedPersonaJars(
+    runKey: string,
+    personaHandle: string,
+    session: MintedPersonaSession,
+  ): number {
+    const bundled = (session.bundle?.cookies ?? []).map(c => `${c.name}=${c.value}`)
+    const flat = session.headerType === 'cookie' ? [session.value] : []
+    const refreshed = { Cookie: [...bundled, ...flat].join('; ') }
+    let cleared = 0
+    for (const jar of this.sessionJars.values()) {
+      if (jar.runId !== runKey || jar.persona !== personaHandle || !ridesSharedLogin(jar)) continue
+      this.clearRefreshedJarCookies(jar, refreshed)
+      cleared += 1
+    }
+    return cleared
+  }
+
   private dropRefreshedCookies(jar: SessionJar, cookieHeader: string): void {
     const refreshedNames = new Set(parseCookieHeaderPairs(cookieHeader).keys())
     const cleared: JarCookieWrite[] = []
@@ -748,7 +782,8 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     const runId = input.runId ?? input.grant?.scopePolicy?.runId ?? undefined
     const surface = reauthSurface(input.grant?.storage ?? this.options.storage, runKey)
     const { personaHandle, origin } = input
-    const call = { handler: this.reauthHandler, personaHandle, runId, origin }
+    const trigger = { kind: 'forced_remint', reason: 'state_restore_invalidation' } as const
+    const call = { handler: this.reauthHandler, personaHandle, runId, origin, trigger }
     // DJ-RCP S2 (CE-2): the re-mint login is an external channel of the persona from its start to its settle.
     const login = this.lineageRegistry.beginExternalChannel(runKey, personaHandle)
     try {

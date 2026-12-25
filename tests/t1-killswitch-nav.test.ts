@@ -333,11 +333,9 @@ test('H-22: PersonaSessionPool isolates identical persona handles across concurr
   assert.equal(pool.has('user-a', 'run-2'), true)
   assert.equal(pool.session('user-a', 'run-2')?.value, 'sid=run2-token-v1')
 
-  // Backwards-compatible fallback when callers omit runId
-  assert.equal(pool.has('user-a'), true)
-  const fallbackClone = pool.clone('user-a', 'legacy-worker')!
-  assert.ok(fallbackClone)
-  assert.equal(fallbackClone.headersFor(origin)?.Cookie, 'sid=run2-token-v1')
+  // A run-less lookup never guesses a run's entry, even when only one run holds the handle
+  assert.equal(pool.has('user-a'), false)
+  assert.equal(pool.clone('user-a', 'legacy-worker'), null)
 
   // PersonaAuthManager run-scoped registration & stopRunRefreshers isolation
   const mgr = new PersonaAuthManager()

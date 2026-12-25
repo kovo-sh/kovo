@@ -376,7 +376,7 @@ describe('v6-auth', () => {
     assert.ok(clones.every(clone => clone.headersFor(appOrigin)?.Cookie === 'app_sid=app-cookie-value-1234567890'))
     const generations = clones.map(clone => clone.generation)
     const outcomes = await Promise.all(clones.map(clone => clone.reportUnauthorized()))
-    assert.deepEqual(outcomes, ['refreshed', 'refreshed', 'refreshed'])
+    assert.deepEqual(outcomes, ['refreshed', 'already-fresh', 'already-fresh'])
     assert.equal(upstreamCalls, 1, 'one upstream refresh for three sibling clones')
     assert.equal(pool.refreshCount('bundle_user'), 1)
     for (const [index, clone] of clones.entries()) {
