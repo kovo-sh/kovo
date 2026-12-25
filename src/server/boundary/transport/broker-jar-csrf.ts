@@ -23,6 +23,7 @@ import { cookiePathMatches, storedCookieHostAdmits } from '../../core/http/cooki
 import {
   type CsrfCarrierPresentation,
   csrfCarrierSecretEntries,
+  csrfTokenDigest,
 } from './broker-csrf-attestation.ts'
 
 /** The session state of a jar a CSRF token pairs with. */
@@ -44,7 +45,7 @@ export function jarSessionPairStamp(jar: CsrfPairJar, url: URL, now = Date.now()
   return createHash('sha256').update(lines.sort().join('\n')).digest('hex')
 }
 
-/** Origin URL of a CSRF map key (`origin\0pathPrefix[\0form_field]`), or `null` when the key is not origin-shaped. */
+/** Origin URL of a CSRF map key (`origin\0pathPrefix[\0form_field | \0form_action]`), or `null` when the key is not origin-shaped. */
 export function csrfKeyOriginUrl(mapKey: string): URL | null {
   const origin = mapKey.split('\0', 1)[0] ?? ''
   return URL.canParse(origin) ? new URL(origin) : null
@@ -144,6 +145,7 @@ export const newerCsrf = (a: StoredCsrfToken | undefined, b: StoredCsrfToken): b
 /**
  * CSRF custody slot of a jar token: `header` carriers (cookie / `<meta>` / response header / JSON) vs the hidden
  * `<input>` `form_field` a urlencoded submit echoes, so a `<meta>` token never shadows the form field's name or value.
+ * A third class, one `<form>`'s own field under its action path, is read by exact path only ({@link formActionCsrfOf}).
  */
 export type CsrfCustody = 'header' | 'form_field'
 const FORM_FIELD_CUSTODY_SUFFIX = '\0form_field'
@@ -153,7 +155,17 @@ export function csrfCustodyKey(mapKey: string, custody: CsrfCustody): string {
   return custody === 'header' ? mapKey : `${mapKey}${FORM_FIELD_CUSTODY_SUFFIX}`
 }
 
+const FORM_ACTION_CUSTODY_SUFFIX = '\0form_action'
+
+/** Map key of the token a form submitting to `actionPath` on `on`'s origin carries. */
+export const formActionCsrfKey = (on: URL, actionPath: string): string =>
+  `${on.origin}\0${actionPath}${FORM_ACTION_CUSTODY_SUFFIX}`
+
+export const isFormActionCsrfKey = (mapKey: string): boolean =>
+  mapKey.endsWith(FORM_ACTION_CUSTODY_SUFFIX)
+
 const inCsrfCustody = (key: string, custody: CsrfCustody): boolean =>
+  !isFormActionCsrfKey(key) &&
   key.endsWith(FORM_FIELD_CUSTODY_SUFFIX) === (custody === 'form_field')
 
 /**
@@ -281,14 +293,60 @@ export interface CsrfCarrierBinding {
   readonly wireBinding: WireCsrfBinding | null
 }
 
+type FormSubmitHop = Pick<CsrfCarrierHop, 'url' | 'body' | 'multipartParts' | 'callerHeaders'>
+
+/** The request text the script wrote. A custody placeholder's hex digest survives every form / JSON encoding of it. */
+function scriptTextOf(hop: FormSubmitHop): string {
+  const body = Buffer.isBuffer(hop.body) ? hop.body.toString('latin1') : (hop.body ?? '')
+  const parts = (hop.multipartParts ?? []).map(p => p.content ?? '')
+  return [body, ...parts, ...Object.values(hop.callerHeaders ?? {})].join('\n')
+}
+
+/**
+ * The per-form token `hop` submits (`undefined`: the page-level custody applies), read only from the hop's own jar:
+ *   1. the one per-form token whose custody placeholder the script echoed, so a token copied out of one form and sent to
+ *      a sibling object's path is that form's token, as it was when the script held the raw value;
+ *   2. else the token of the form whose action is exactly this path (own worker map first), unless the session rotated
+ *      since it was rendered while the page-level token (`pageField`) pairs with the current session.
+ */
+function formActionCsrfOf(
+  jar: SessionJar,
+  hop: FormSubmitHop,
+  pageField: StoredCsrfToken | undefined,
+): StoredCsrfToken | undefined {
+  const maps = csrfMapsOf(jar).map(([, map]) => map)
+  const originPrefix = `${hop.url.origin}\0`
+  const held = maps.flatMap(map =>
+    [...map].filter(([k]) => isFormActionCsrfKey(k) && k.startsWith(originPrefix)),
+  )
+  if (held.length === 0) return undefined
+  const text = scriptTextOf(hop)
+  if (text.includes('sha256-')) {
+    const echoed = new Map(
+      held.flatMap(([, t]) => (text.includes(csrfTokenDigest(t.value)) ? [[t.value, t]] : [])),
+    )
+    const [only] = echoed.values()
+    if (only !== undefined && echoed.size === 1) return only
+  }
+  const key = formActionCsrfKey(hop.url, hop.url.pathname)
+  const stamp = jarSessionPairStamp(jar, hop.url)
+  const paired = (t: StoredCsrfToken | undefined): boolean => t?.pairStamp === stamp
+  const [own, ...siblings] = maps.map(map => map.get(key))
+  const newest = (tokens: readonly (StoredCsrfToken | undefined)[]): StoredCsrfToken | undefined =>
+    tokens.reduce((hit, t) => (t && newerCsrf(hit, t) ? t : hit), undefined)
+  const current = paired(own) ? own : newest(siblings.filter(paired))
+  return current ?? (paired(pageField) ? undefined : (own ?? newest(siblings)))
+}
+
 // @syntactic-regex: rfc RFC 9110 §9.2.1 unsafe methods — a CSRF carrier rides on them.
 const UNSAFE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 const headerEntry = (headers: HeaderBag, lower: string) =>
   Object.entries(headers ?? {}).find(([k]) => k.toLowerCase() === lower)
 
 /**
- * CSRF token to bind on a same-origin hop: the configured cookie, else the jar's stored header-custody token, else a
- * double-submit cookie supplied by the Persona Vault.
+ * CSRF token to bind on a same-origin hop: the configured cookie, else the jar's stored header-custody token (a hidden
+ * `<input>` there yields to `formAction`, the field of the form that submits to this hop), else a double-submit cookie
+ * supplied by the Persona Vault.
  */
 function resolveHopCsrfToken(
   jar: SessionJar,
@@ -296,6 +354,7 @@ function resolveHopCsrfToken(
   cookieName: string | undefined,
   vaultCookies: ReadonlyMap<string, string>,
   decodeToken: (raw: string) => string,
+  formAction: StoredCsrfToken | undefined,
 ): StoredCsrfToken | undefined {
   const now = Date.now()
   const jarCookieToken = (named: (name: string) => boolean): StoredCsrfToken | undefined => {
@@ -327,6 +386,7 @@ function resolveHopCsrfToken(
   if (stored && stored.sourceKind !== 'hidden_input') return stored
   const doubleSubmit = jarCookieToken(name => csrfCookieNameRegex.test(name))
   if (doubleSubmit) return doubleSubmit
+  if (formAction) return { ...formAction, value: decodeToken(formAction.value) }
   if (stored) return stored
   for (const [name, value] of vaultCookies)
     if (csrfCookieNameRegex.test(name) && value)
@@ -377,7 +437,8 @@ function bindCsrfHeader(
 }
 
 /**
- * Form-field carrier of a urlencoded / multipart submit: the hidden-input custody token; the header token only fills a
+ * Form-field carrier of a urlencoded / multipart submit: the submitting form's own field, else the page-level
+ * hidden-input custody token; the header token only fills a
  * field name no hidden input claims (a `<meta>` header token never renames or re-values the form field). `null` = no
  * attested name is known: the binder never invents one.
  */
@@ -386,8 +447,9 @@ function resolveFormCarrier(
   url: URL,
   configuredField: string | undefined,
   headerToken: StoredCsrfToken,
+  formAction: StoredCsrfToken | undefined,
 ): { name: string; token: StoredCsrfToken } | null {
-  const field = lookupCsrfCustody(jar, url, 'form_field')
+  const field = formAction ?? lookupCsrfCustody(jar, url, 'form_field')
   const name = configuredField ?? field?.detectedName ?? headerToken.detectedName
   if (name === undefined) return null
   return { name, token: field?.detectedName === name ? field : headerToken }
@@ -469,7 +531,10 @@ export function bindCsrfCarrier(hop: CsrfCarrierHop, ports: CsrfCarrierPorts): C
   if (!bind || hop.crossOrigin) return unbound()
   const cfg = bind === true ? {} : bind
   const decode = ports.decodeToken
-  const stored = jar && resolveHopCsrfToken(jar, hop.url, cfg.cookieName, hop.vaultCookies, decode)
+  const formAction =
+    jar && formActionCsrfOf(jar, hop, lookupCsrfCustody(jar, hop.url, 'form_field'))
+  const stored =
+    jar && resolveHopCsrfToken(jar, hop.url, cfg.cookieName, hop.vaultCookies, decode, formAction)
   if (!jar || !stored) return unbound()
   // A cookie-carried token presents the value of the cookie the hop actually sends (double-submit custody).
   const token = mirrorOutgoingCsrfCookie(stored, hop.outgoingCookies, ports.decodeToken)
@@ -482,9 +547,12 @@ export function bindCsrfCarrier(hop: CsrfCarrierHop, ports: CsrfCarrierPorts): C
   const headerOnlyHop =
     hop.vaultCookies.size === 0 &&
     hop.vaultHeaderNames.length > 0 &&
-    !(hop.outgoingCookies.size > 0 && serverNamedFormField(jar, hop.url))
+    !(
+      hop.outgoingCookies.size > 0 &&
+      (formAction !== undefined || serverNamedFormField(jar, hop.url))
+    )
   const bindsBody = UNSAFE_METHODS.has(hop.method) && !headerOnlyHop
-  const field = resolveFormCarrier(jar, hop.url, cfg.fieldName, token)
+  const field = resolveFormCarrier(jar, hop.url, cfg.fieldName, token, formAction)
   const headerName = (cfg.headerName ?? csrfRequestHeaderOf(token)).toLowerCase()
   const validHeader = !/[\r\n\0]/.test(headerName)
   const jsonKey = jsonCarrierKeyOf(cfg, token)

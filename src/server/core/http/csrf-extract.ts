@@ -8,6 +8,7 @@ import {
   type HtmlToken,
   decodeHtmlWireCharRefs,
   htmlAttributeOf,
+  htmlFormScopes,
   htmlTokens,
 } from './html-wire-codec.ts'
 
@@ -15,6 +16,12 @@ import {
 export interface CsrfFormFieldToken {
   value: string
   detectedName: string
+}
+
+/** One rendered `<form>`'s own anti-forgery field, bound to the same-origin path the form submits to. */
+export interface CsrfFormActionToken extends CsrfFormFieldToken {
+  /** Pathname of the form's `action`, resolved as a browser resolves it (`<base href>`, else the page URL). */
+  readonly actionPath: string
 }
 
 /**
@@ -139,6 +146,42 @@ function firstHiddenCsrfField(tokens: readonly HtmlToken[]): CsrfFormFieldToken 
   return generic
 }
 
+const looksLikeHtml = (mediaType: string, body: string): boolean =>
+  mediaType.toLowerCase().includes('html') || /^\s*</.test(body)
+
+/** `href` resolved against `base` (`null` when it is no valid URL). */
+const resolvedUrlOf = (href: string, base: URL): URL | null =>
+  URL.canParse(href, base) ? new URL(href, base) : null
+
+/**
+ * Every rendered `<form>` of an HTML page that carries an anti-forgery field, with the path it submits to: a page's
+ * logout form and edit form each keep their own token, and a form served at `/items/new` that posts to `/api/v1/items`
+ * binds there. An absent / empty `action` submits to the page itself. A form posting to another origin is left out (a
+ * jar token never leaves its origin); of several forms with one action path, the first in document order wins.
+ */
+export function extractFormActionCsrf(
+  mediaType: string,
+  body: string,
+  pageUrl: URL,
+): readonly CsrfFormActionToken[] {
+  if (!body || !looksLikeHtml(mediaType, body)) return []
+  const html = boundedCsrfHtmlScanWindow(body)
+  const baseHref = renderedTags(htmlTokens(html), 'base')
+    .map(tag => attributeOf(tag, 'href'))
+    .find(href => href !== null)
+  const base = (baseHref ? resolvedUrlOf(baseHref, pageUrl) : null) ?? pageUrl
+  const byPath = new Map<string, CsrfFormActionToken>()
+  for (const { form, contents } of htmlFormScopes(html)) {
+    const field = firstHiddenCsrfField(contents)
+    if (!field) continue
+    const action = attributeOf(form, 'action')
+    const target = action ? resolvedUrlOf(action, base) : pageUrl
+    if (target?.origin !== pageUrl.origin || byPath.has(target.pathname)) continue
+    byPath.set(target.pathname, { ...field, actionPath: target.pathname })
+  }
+  return [...byPath.values()]
+}
+
 /**
  * First CSRF token in an HTML (`<meta>`, else hidden `<input>`) or JSON (top-level / `data.*`) response body; an HTML
  * body's hidden `<input>` also rides separately as `formField`. HTML tags come from the WHATWG `html-wire-codec`
@@ -148,8 +191,7 @@ function firstHiddenCsrfField(tokens: readonly HtmlToken[]): CsrfFormFieldToken 
 export function extractCsrfFromBody(mediaType: string, body: string): CsrfBodyToken | null {
   if (!body) return null
   const lowerMedia = mediaType.toLowerCase()
-  const looksHtml = lowerMedia.includes('html') || /^\s*</.test(body)
-  if (looksHtml) {
+  if (looksLikeHtml(mediaType, body)) {
     const tokens = htmlTokens(boundedCsrfHtmlScanWindow(body))
     const formField = firstHiddenCsrfField(tokens)
     const meta = firstCsrfMeta(tokens)

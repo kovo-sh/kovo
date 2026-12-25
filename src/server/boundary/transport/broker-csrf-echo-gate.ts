@@ -8,7 +8,8 @@
  * slots (its anti-forgery header, its form carrier field, its JSON carrier key) is that carrier left for the binder:
  * the slot carries THIS hop's jar token, exactly what this principal's browser submits. The fill value is always the
  * binder's own carrier token, never a digest lookup: a placeholder is a custody handle, never a credential, and one
- * principal's jar never fills another principal's placeholder elsewhere in the request.
+ * principal's jar never fills another principal's placeholder elsewhere in the request. (Which of ITS OWN per-form
+ * tokens the binder carries may follow the script's echo, `formActionCsrfOf`; another jar's digest never matches there.)
  *
  * Every other placeholder (any other header, field, part, JSON leaf or body text; or any slot of a hop the binder does
  * not bind) stays verbatim on the wire, never stripped, and its carrier name is recorded in

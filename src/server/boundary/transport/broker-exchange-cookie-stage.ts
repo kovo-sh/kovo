@@ -16,6 +16,7 @@ import {
   type CsrfFormFieldToken,
   csrfCookieNameRegex,
   extractCsrfFromBody,
+  extractFormActionCsrf,
 } from '../../core/http/csrf-extract.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import {
@@ -25,6 +26,7 @@ import {
   type SessionJar,
   type StoredCsrfToken,
 } from './broker-jar.ts'
+import { formActionCsrfKey } from './broker-jar-csrf.ts'
 import type { BrowserRequestInitiator, RawHttpResponse } from './broker-types.ts'
 import {
   allSetCookiesToleratedForJar,
@@ -159,6 +161,15 @@ export function captureJarCookiesAndCsrf(
 
   const bodyCsrf = extractCsrfFromBody(body.mediaType, body.text)
   if (!bodyCsrf) return
+  // Each `<form>`'s own field also lands under the path that form submits to (page-level custody stays the fallback).
+  if (bodyCsrf.formField)
+    for (const { actionPath, ...field } of extractFormActionCsrf(body.mediaType, body.text, url))
+      host.writeCsrf(
+        jar,
+        formActionCsrfKey(url, actionPath),
+        { ...field, sourceKind: 'hidden_input' },
+        opts,
+      )
   const decoded = { ...bodyCsrf, value: host.decodeToken(bodyCsrf.value) }
   host.writeCsrf(jar, csrfMapKey, decoded, opts, bodyCsrf.value)
   if (bodyCsrf.sourceKind === 'json')

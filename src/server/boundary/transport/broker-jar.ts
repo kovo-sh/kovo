@@ -24,6 +24,7 @@ import {
   csrfCustodyKey,
   csrfMapsOf,
   csrfSlotKey,
+  isFormActionCsrfKey,
   jarHoldsOriginCsrf,
   lookupCsrfCustody,
   restampCsrfPairsSince,
@@ -548,6 +549,8 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
   /**
    * Single generation-stamped CSRF slot write (LRU-evicting): redaction-bind the decoded token (and its raw form when
    * it differs) BEFORE storing it, so a redaction-cap overflow fails closed and never leaves an unredacted jar token.
+   * Per-form action slots and page-level (header / form-field) slots evict only within their own class, so a page of many
+   * forms never pushes out the header token.
    */
   private writeJarCsrfSlot(
     jar: SessionJar,
@@ -558,9 +561,10 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
   ): StoredCsrfToken | null {
     const maxTokens = Math.max(1, Math.min(this.options.maxCookiesPerJar ?? 32, 64))
     if (!jar.csrfTokens.delete(mapKey)) {
-      // re-inserting an existing key refreshes its LRU slot; otherwise evict oldest
-      for (const oldest of jar.csrfTokens.keys()) {
-        if (jar.csrfTokens.size < maxTokens) break
+      // re-inserting an existing key refreshes its LRU slot; otherwise evict the oldest of the key's own class
+      const formAction = isFormActionCsrfKey(mapKey)
+      const peers = [...jar.csrfTokens.keys()].filter(k => isFormActionCsrfKey(k) === formAction)
+      for (const oldest of peers.slice(0, Math.max(0, peers.length - maxTokens + 1))) {
         const evicted = csrfSlotKey(jar.csrfWorker, oldest)
         this.releaseJarSecretSlot(jar, `csrf:${evicted}`, bindOpts.retiredSecrets)
         this.releaseJarSecretSlot(jar, `csrf_raw:${evicted}`, bindOpts.retiredSecrets)
