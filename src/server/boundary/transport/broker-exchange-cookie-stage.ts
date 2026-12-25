@@ -4,7 +4,7 @@
  * learns which cookie the app's OWN page JS echoes onto a request header (browser-originated requests only, never a
  * broker / agent replay) and an `HttpOnly` cookie is never a header token (app JS cannot read it).
  *
- * Split out of `broker-exchange-stages.ts`; `BrokerExchangeStagesBase` is the only caller.
+ * Split out of `broker-exchange-stages.ts`; `BrokerExchangeProjectionBase` is the only caller.
  */
 import type { NamedSecret } from '../../redact.ts'
 import type { SecondOrderStore } from './canary-broker.ts'

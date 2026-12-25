@@ -1,5 +1,5 @@
 /**
- * WS redaction secret set: the exact HTTP projection / recording union (`broker-exchange-stages.ts`,
+ * WS redaction secret set: the exact HTTP projection / recording union (`broker-exchange-projection.ts`,
  * `broker-recording.ts`). Persona + grant + request secrets plus run-registered secrets (jar cookie / CSRF
  * slots, adopted or re-minted persona tokens, jwt original/mutated values) bound via `redactedSecretsByRun`.
  */

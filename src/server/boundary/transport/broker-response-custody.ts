@@ -1,6 +1,6 @@
 /**
  * Broker response custody (council `c54` M1/M3, Seam Edge E1): lossless redacted binary body custody and the
- * header-ceiling truncation signal. `projectExchangeResult` (`broker-exchange-stages.ts`) is the single caller that
+ * header-ceiling truncation signal. `projectExchangeResult` (`broker-exchange-projection.ts`) is the single caller that
  * projects the Wave-0 reader fields (`rawBytes`, `locationCount`, `headerTruncated`) onto `BrokerExchangeResult`.
  */
 import { isUtf8 } from 'node:buffer'
