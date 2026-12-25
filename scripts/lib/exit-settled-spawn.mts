@@ -1,6 +1,6 @@
 /**
  * Exit-settled child capture for the standing merge-queue consumer's awaited children (merge-queue-consumer.mts
- * `spawnGroup`: the consume cycle, the legacy merge command, red-revert; merge-train-standing-consumer.mts: the
+ * `spawnGroup`: the consume cycle, red-revert; merge-train-standing-consumer.mts: the
  * post-landing recheck).
  *
  * A child's `'close'` event waits until EVERY holder of its stdio pipes has closed them, not just the child: a

@@ -207,7 +207,7 @@ export function queueStandingConsumerPath(env = process.env) {
  * O_CLOEXEC, so spawned children never inherit (and never pin) the lock.
  * Returns `{ lease, release }` or `null` when the lock is busy. `lease` (`{ lockPath, pid, nonce }`, the nonce also in
  * the `.owner` record) is what the holder hands to the ONE child acting under the lock (kovo-dispatch-merge-lock.mjs
- * `queueLockTokenEnv`); ancestry alone never lets a child (merge-stream.sh) inherit it.
+ * `QUEUE_LOCK_TOKEN_ENV`); ancestry alone never lets a child (merge-stream.sh) inherit it.
  */
 export function acquireQueueLock(lockPath, waitSeconds = 0) {
   mkdirSync(dirname(lockPath), { recursive: true })
