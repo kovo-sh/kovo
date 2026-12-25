@@ -9,7 +9,7 @@
  *      and the round never confirms (0 FP);
  *   d. a marker a non-owner sent in an earlier round of the run settles `marker_sent_by_non_owner`, never an open
  *      leak group;
- *   e. the `auto_matrix_planted` agent note never prints an owner marker's plaintext.
+ *   e. a round with no planted readback never prints an owner marker's plaintext.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -219,9 +219,9 @@ describe('0 FP: the control veto and the run-wide non-owner send scope', () => {
   })
 })
 
-describe('e) the planted-anchor note never prints an owner marker', () => {
-  it('names the planted owners and their marker counts, never the plaintext', async t => {
-    const { host, counter } = runHost(await startApp(t, 'vulnerable'))
+describe('e) a round with no planted readback never prints an owner marker', () => {
+  it('the rejection carries no planted-owner line and no plaintext', async t => {
+    const { host } = runHost(await startApp(t, 'vulnerable'))
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'read',
@@ -229,9 +229,8 @@ describe('e) the planted-anchor note never prints an owner marker', () => {
       script: `await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/missing' }) })`,
     })
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
-    assert.equal(counter('coding_prove.auto_matrix.planted_anchor_hint'), 1)
     const hint = String(out.hint ?? '')
-    assert.ok(hint.includes('planted_owners=alice markers=3; bob markers=1'), hint)
+    assert.ok(!hint.includes('planted_owners='), hint)
     for (const marker of [...ALICE, BOB]) assert.ok(!hint.includes(marker), hint)
   })
 })

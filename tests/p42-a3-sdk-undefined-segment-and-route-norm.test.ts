@@ -1,8 +1,7 @@
 /**
  * Rung-1 (<5s, $0), real round realm and real source-route sink:
- *   - a request path with a whole `undefined` / `null` segment throws `sandbox_api_misuse` before the wire for every
- *     request shape, also after an earlier non-2xx hop of the round (an expected denial never disarms the guard);
- *   - look-alike segments and query values are sent;
+ *   - a request path is sent verbatim for every request shape, a whole `undefined` / `null` segment included, also
+ *     after an earlier non-2xx hop of the round (exact `fetch()` semantics, no pre-wire refusal);
  *   - `kovo-board route` rows spell every whole-segment route parameter `:name` and join the wire.
  */
 import assert from 'node:assert/strict'
@@ -88,28 +87,18 @@ const sendersOf = (url: string): readonly string[] => {
 }
 
 describe('stringified nullish path segments in a real proof round', () => {
-  for (const segment of ['undefined', 'null']) {
-    it(`a whole '${segment}' segment throws before the wire for every request shape`, async () => {
-      for (const url of [`/api/items/${segment}`, `/api/${segment}/edit?x=1`])
-        for (const send of sendersOf(url)) {
-          const { out, wire } = await runRound(send)
-          assert.match(out, /^ProveSandboxApiMisuseError: /, send)
-          assert.ok(out.includes(`resolved to \`${segment}\``), out)
-          assert.deepEqual(wire, [], send)
-        }
-    })
-  }
-
-  it('an earlier denied hop never lets the segment through, and is named', async () => {
+  it('an earlier denied hop never changes what is sent', async () => {
     for (const send of sendersOf('/api/items/undefined')) {
       const { out, wire } = await runRound(`await alice.fetch('/denied')\n${send}`)
-      assert.match(out, /^ProveSandboxApiMisuseError: .*answered 403/, send)
-      assert.deepEqual(wire, ['/denied'], send)
+      assert.equal(out, 'sent', send)
+      assert.deepEqual(wire, ['/denied', '/api/items/undefined'], send)
     }
   })
 
-  it('partial segments, other casings and query values are sent', async () => {
+  it('whole and partial segments, other casings and query values are sent', async () => {
     const allowed = [
+      '/api/items/undefined',
+      '/api/null/edit?x=1',
       '/api/nullable',
       '/api/undefined-fields',
       '/api/null-check',

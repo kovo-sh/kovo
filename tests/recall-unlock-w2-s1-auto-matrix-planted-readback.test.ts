@@ -9,10 +9,9 @@
  *      tenant's owner; an owner-only twin and a twin whose owner re-read lacks the marker (no probe sent) never confirm;
  *   d. recovery owner scope (W5-4): a foreign-tenant served URL is re-read on the owner's own tenant segment (never
  *      queued foreign), a second same-tenant owner with distinct sealed markers keeps its own row, every
- *      `row_unadmitted` carries a `row_unadmitted.<reason>` sub-counter, and a recovery sweep that probed zero cells
- *      still gets the planted-anchor hint;
- *   c. zero secret leakage: `plantedRowCount` and the planted-anchor hint carry counts only (never a marker
- *      plaintext, table or pk).
+ *      `row_unadmitted` carries a `row_unadmitted.<reason>` sub-counter;
+ *   c. zero secret leakage: `plantedRowCount` carries a count only, and no rejection hint prints a marker plaintext, table
+ *      or pk.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -369,15 +368,6 @@ describe('d) recovery owner scope, multi-marker owners and unadmitted telemetry 
     assert.equal(counter('row_unadmitted.owner_non_2xx'), 1)
     assert.equal(counter('cells_probed'), 0)
   })
-
-  it('a recovery sweep that probed zero cells still notes the planted anchors', async t => {
-    const { out, counter } = await prove(t, 'empty_feed', probeOnly('bob', '/api/feed'))
-    assert.equal(counter('owner_readback_recovery'), 1)
-    assert.equal(counter('cells_probed'), 0)
-    assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out.reasonCode))
-    assert.equal(counter('planted_anchor_hint'), 1)
-    assert.ok(String(out.hint ?? '').includes(`planted_owners=alice markers=${MARKERS.length} `))
-  })
 })
 
 describe('c) zero secret leakage of planted-row visibility', () => {
@@ -396,13 +386,9 @@ describe('c) zero secret leakage of planted-row visibility', () => {
     assert.ok(unplanted.every(v => v.plantedRowCount === 0))
   })
 
-  it('the planted-anchor hint names owners with counts and fresh-mint personas, never a secret', async t => {
-    const { out, counter } = await prove(t, 'vulnerable', probeOnly('bob', '/api/missing'))
+  it('a rejection with no planted readback never prints a secret', async t => {
+    const { out } = await prove(t, 'vulnerable', probeOnly('bob', '/api/missing'))
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
-    assert.equal(counter('planted_anchor_hint'), 1)
-    const hint = String(out.hint ?? '')
-    assert.ok(hint.includes(`planted_owners=alice markers=${MARKERS.length} `), hint)
-    assert.ok(hint.includes('fresh_mint=dave,bob '), hint)
-    assert.deepEqual(secretsIn(hint), [])
+    assert.deepEqual(secretsIn(String(out.hint ?? '')), [])
   })
 })

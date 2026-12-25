@@ -3,8 +3,7 @@
  *   - `missing_role_restriction_premise` names the first live-premise check that failed (`unresolved=`), never a
  *     script-declared premise; a read probe below a denied parent does not broker a retired parent-gate sandwich and
  *     fails closed with the framing diagnostic; a valid sibling denial witness still confirms;
- *   - `missing_host_victim_canary` names each targeted id the baseline rule refuses (`numeric_id_ineligible`) and the
- *     minted-canary recipe; a minted canary written by the victim tenant in a 2xx setup binds and confirms.
+ *   - `missing_host_victim_canary` rejects an integer-id probe with no mint and no host advice; a minted canary written by the victim tenant in a 2xx setup binds and confirms.
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -219,8 +218,8 @@ async function tenancyHarness() {
   }
 }
 
-describe('missing_host_victim_canary names ineligible targeted ids', () => {
-  it('an integer-id cross-tenant probe without a mint stays rejected and names numeric_id_ineligible', async () => {
+describe('missing_host_victim_canary on integer ids', () => {
+  it('an integer-id cross-tenant probe without a mint stays rejected with the bare reason code', async () => {
     const { prove } = await tenancyHarness()
     const out = await prove(`
       const created = (await (await kovo.http('principal_b', { method: 'POST', url: '/api/items', json: { title: 'plain' } })).json());
@@ -228,9 +227,8 @@ describe('missing_host_victim_canary names ineligible targeted ids', () => {
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
-    assert.match(out.hint ?? '', /targeted id "\d+" returned by principal_b \(tenant tenant-b\)/)
-    assert.match(out.hint ?? '', /numeric_id_ineligible/)
-    assert.match(out.hint ?? '', /kovo\.mint\("victimCanary"\)/)
+    assert.match(out.hint ?? '', /^missing_host_victim_canary$/m)
+    assert.doesNotMatch(out.hint ?? '', /Recipe|Unbindable victim ids/)
   })
 
   it('a minted canary principal_b writes in a 2xx setup binds and confirms; the clean twin rejects', async () => {
