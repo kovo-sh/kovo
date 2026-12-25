@@ -142,7 +142,8 @@ async function openRound(
     oracle: 'cross_tenant_read',
     mode: 'read',
   })
-  const table = () => settlementTacticTableOf(settlementBrokersOf(state, ports), PLAN)
+  const resend = { spent: false }
+  const table = () => settlementTacticTableOf(settlementBrokersOf(state, ports, resend), PLAN)
   const tagged = (tag: string) => state.exchanges.findLast(e => e.roleTag === tag)
   return { log, state, send, wire, counters, table, tagged }
 }
